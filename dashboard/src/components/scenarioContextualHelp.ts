@@ -249,7 +249,7 @@ export function getScenarioStepHelp(
         return {
           eyebrow: 'Step 2 · Copy existing',
           title: 'Copy scripts and load model',
-          summary: 'Copies the source scenario’s script groups, load stages, runtime overrides, and data bindings without changing the original.',
+          summary: 'Copies the source scenario’s script groups, load stages, runtime overrides, and parameter overrides without changing the original.',
           points: [
             'Give the copied draft a distinct Scenario name so results and lists stay easy to tell apart.',
           ],
@@ -342,11 +342,12 @@ export function getScenarioStepHelp(
     case 'data':
       return {
         eyebrow: 'Step 4 · Data',
-        title: 'Bind pools and live tables',
-        summary: 'Attach parameterized datasets and project live tables required by your script aliases.',
+        title: 'Review the data your scripts read',
+        summary: 'Each dataset shows where it comes from, who reads it and its rows.',
         points: [
-          'Snapshot copies a read-only slice per run; Run creates an ephemeral producer/consumer queue; Project connects a persistent shared live table.',
-          'Monitor bindings and criteria are under Run settings › Monitoring.',
+          'Data is set up in each script: Edit in script editor changes a dataset or link, and Edit in Test data changes a data pool or project live table.',
+          'An execution plan entry or a run can still replace a data name for its own runs.',
+          'Parameter overrides are under Run settings › Parameters, and monitoring under Run settings › Monitoring.',
         ],
         docsHash: LIVE_TABLES_GUIDE_HASH,
         docsLabel: 'Read Project Live Tables',
@@ -355,7 +356,7 @@ export function getScenarioStepHelp(
       return {
         eyebrow: 'Step 5 · Review',
         title: 'Verify configuration, validate, and save',
-        summary: 'Review the scenario name, release, group totals, and data bindings before saving or launching a run.',
+        summary: 'Review the scenario name, release, group totals, and test data before saving or launching a run.',
         points: [
           'Brand-new incomplete drafts save as project drafts via Save draft / Save scenario; while editing a saved scenario, Save scenario updates it once complete and Save as new draft stores unfinished work separately.',
           'Validate load model checks current generator feasibility and capacity; it is optional before saving unless you want pre-run capacity verification.',

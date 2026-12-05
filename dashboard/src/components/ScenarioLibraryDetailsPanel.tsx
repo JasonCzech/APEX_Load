@@ -10,7 +10,7 @@ import ActorAttributionValue from './ActorAttributionValue'
 import { type ActorAttribution, resolveCreatorAttribution, resolveLastEditorAttribution } from './objectAttribution'
 import ReferenceKeyBadge from './ReferenceKeyBadge'
 import { runtimeBrowserSettings } from './runtimeSettingsModel'
-import { dataPoolList, hostTargets, peakVUsers, resultCount } from './scenarioRowModels'
+import { hostTargets, peakVUsers, resultCount } from './scenarioRowModels'
 import { formatDateTime } from '../utils/dateTime'
 import BadgeIcon from './ux/BadgeIcon'
 import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
@@ -147,7 +147,6 @@ export default function ScenarioLibraryDetailsPanel({
   const busy = openingScenarioId === scenario.id || deletingScenarioIds.has(scenario.id) || assigningScenarioIds.has(scenario.id)
   const hosts = hostTargets(scenario)
   const browserSummary = formatBrowserRuntimeSummary(runtimeBrowserSettings(scenario.runtime_settings))
-  const poolsText = dataPoolList(scenario)
   const repairIssues = scenario.runtime_settings_issues ?? []
   const scriptsNeedReview = (scenario.scripts || []).some(group => scriptReadinessById?.get(group.script_id)?.blocked)
   const associatedReleases = Array.from(new Set((scenario.associated_releases || []).map(release => release.name))).join(', ')
@@ -218,7 +217,7 @@ export default function ScenarioLibraryDetailsPanel({
                 Edit run settings
               </button>
               <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || busy} onClick={() => onEdit(scenario, 'data')}>
-                Edit data
+                Review data
               </button>
               <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || busy} onClick={() => onChangeAssignment(scenario)}>
                 Change application/releases…
@@ -300,7 +299,6 @@ export default function ScenarioLibraryDetailsPanel({
           <div><dt>Assignment</dt><dd>{assignmentSummary(scenario.library_assignment)}</dd></div>
           <div><dt>Generator placement</dt><dd>{hosts || 'Automatic'}</dd></div>
           {browserSummary && <div><dt>Browser</dt><dd>{browserSummary}</dd></div>}
-          <div><dt>Data pools</dt><dd>{poolsText || 'None'}</dd></div>
           <div><dt>Run releases</dt><dd>{associatedReleases || 'None'}</dd></div>
           <div><dt>Results count</dt><dd>{resultCount(scenario)}</dd></div>
           <div><dt>Created by</dt><dd><ActorAttributionValue actor={resolveCreatorAttribution(scenario.activity, { createdAt: scenario.created_at })} fallbackDate={scenario.created_at} /></dd></div>

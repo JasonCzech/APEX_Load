@@ -623,7 +623,7 @@ func TestBindingColumnWithNoValueBlocks(t *testing.T) {
 		if !loadModelItemContains(items, "blocked", `no row has a value for "tier" yet`) {
 			t.Fatalf("load-model items = %#v", items)
 		}
-		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, DataPools: []storage.ScenarioDataPoolBinding{binding}, Groups: []EffectiveInputsGroupRequest{{ScriptID: scriptID}}}, store)
+		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, Run: &EffectiveInputsLayer{DataPools: []storage.ScenarioDataPoolBinding{binding}}, Groups: []EffectiveInputsGroupRequest{{ScriptID: scriptID}}}, store)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1072,7 +1072,7 @@ func TestEffectiveInputsReportsAnEmptyOrUnreadableBoundDataPool(t *testing.T) {
 	binding := storage.ScenarioDataPoolBinding{PoolID: "pool-bound-empty", Alias: "accounts", AccessMode: "read_only", SelectionStrategy: "sequential"}
 	evaluate := func(poolStore dataPoolPersistence) string {
 		t.Helper()
-		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, DataPools: []storage.ScenarioDataPoolBinding{binding}, Groups: []EffectiveInputsGroupRequest{{ScriptID: scriptID}}}, poolStore)
+		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, Run: &EffectiveInputsLayer{DataPools: []storage.ScenarioDataPoolBinding{binding}}, Groups: []EffectiveInputsGroupRequest{{ScriptID: scriptID}}}, poolStore)
 		if err != nil {
 			t.Fatal(err)
 		}

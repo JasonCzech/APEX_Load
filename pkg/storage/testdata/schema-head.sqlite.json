@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 110,
-  "fingerprint": "1e1d1e2ba1792a01e32af183dfed1888c510840043f61acbf232d5591214b62f",
+  "version": 111,
+  "fingerprint": "c866f954506f680f7f2a1755e36ff0725af252c4c5b6471958b0304346b266a3",
   "tables": [
     {
       "name": "admin_support_requests",

@@ -166,7 +166,6 @@ func buildPlanEntryCreateRequest(planName, projectID string, planTimeslot *strin
 		// labels that always degraded to read-only at execution; the build boundary
 		// canonicalizes those legacy labels while plan create/update rejects them.
 		req.allowLegacyDataPoolModes = true
-		req.dataPoolOverridesByAlias = true
 	}
 	if len(entry.ParameterOverrides) > 0 {
 		req.planEntryParameterOverrides = cloneGroupParameterOverrides(entry.ParameterOverrides)

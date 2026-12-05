@@ -59,13 +59,13 @@ it('preserves group SLA overrides when applying a new load shape', () => {
   expect(group.vusers).toBe(10)
 })
 
-it('reopens every pool binding without maintaining first-binding shadow fields', () => {
- const scenario={id:'scenario',created_at:'',updated_at:'',script_count:0,name:'Pools',duration:'1m',scripts:[],data_pools:[{pool_id:'first',alias:'customers',access_mode:'read_only',selection_strategy:'unique'},{pool_id:'second',alias:'orders',access_mode:'read_only',selection_strategy:'random'}]} as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
- const form=scenarioFormStateFromStoredScenario(scenario,'script')
- expect(form.data_pools).toEqual(scenario.data_pools)
- expect(form).not.toHaveProperty('data_pool_id')
- form.data_pools![0].alias='changed'
- expect(scenario.data_pools![0].alias).toBe('customers')
+it('a stored scenario\'s data bindings do not reach the form (retired)', () => {
+ const scenario={id:'scenario',created_at:'',updated_at:'',script_count:0,name:'Pools',duration:'1m',scripts:[],data_pools:[{pool_id:'first',alias:'customers',access_mode:'read_only',selection_strategy:'unique'}]} as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
+ for (const clone of [false, true]) {
+  const form=scenarioFormStateFromStoredScenario(scenario,'script',clone)
+  expect(form).not.toHaveProperty('data_pools')
+  expect(form).not.toHaveProperty('data_pool_id')
+ }
 })
 
 describe('seededScenarioRuntime', () => {
@@ -166,18 +166,6 @@ describe('scenario builder fingerprints', () => {
     expect(scenarioConstituentScriptsFingerprint(['script-1', 'missing', undefined], [replaced])).not.toBe(before)
   })
 })
-
-it('preserves explicit live binding options through edit and clone without aliasing source columns', () => {
- const scenario = { id: 'scenario', created_at: '', updated_at: '', script_count: 0, name: 'Live', duration: '1m', scripts: [], data_pools: [{ id: 'binding', pool_id: 'pool', alias: 'work', access_mode: 'live', selection_strategy: 'lease', live_options: { profile: 'native_queue', columns: ['id'], end_mode: 'discard' } }, { id: 'project-binding', pool_id: '', scope: 'project', project_table_id: 'shared', alias: 'shared_work', access_mode: 'live', selection_strategy: 'manual' }] } as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
- for (const clone of [false, true]) {
-  const form = scenarioFormStateFromStoredScenario(scenario, 'script', clone)
-  expect(form.data_pools![0]).toMatchObject({ access_mode: 'live', selection_strategy: 'lease', live_options: { profile: 'native_queue', columns: ['id'] } })
-  expect(form.data_pools![1]).toMatchObject({ scope: 'project', project_table_id: 'shared', pool_id: '', access_mode: 'live' })
-  form.data_pools![0].live_options!.columns!.push('changed')
-  expect(scenario.data_pools![0].live_options!.columns).toEqual(['id'])
- }
-})
-
 
 // The authored flag as the form's select reads it: through the shared row resolver, undefined
 // when the row leaves it to the default (continue-on-error is then on).
@@ -359,36 +347,15 @@ describe('partial runtime overrides in the scenario form', () => {
 })
 
 describe('mergeCloneWithScriptSelections', () => {
-  it('keeps the draft data bindings and scripts and takes the copy load model', () => {
-    const current = {
-      ...emptyScenarioForm('mine'),
-      name: 'Mine',
-      data_pools: [{ pool_id: 'pool-1', alias: 'users', access_mode: 'read_only' as const, selection_strategy: 'unique' as const }],
-    }
-    const cloned = {
-      ...emptyScenarioForm('theirs'),
-      name: 'Theirs',
-      duration: '7m',
-      data_pools: [{ pool_id: 'pool-2', alias: 'orders', access_mode: 'read_only' as const, selection_strategy: 'sequential' as const }],
-    }
+  it('keeps the draft scripts and takes the copy load model', () => {
+    const current = { ...emptyScenarioForm('mine'), name: 'Mine' }
+    const cloned = { ...emptyScenarioForm('theirs'), name: 'Theirs', duration: '7m' }
     const { form: result, droppedOverrideGroups } = mergeCloneWithScriptSelections(current, cloned)
     expect(result.name).toBe('Mine')
     expect(result.duration).toBe('7m')
     expect(result.groups[0].script_id).toBe('mine')
-    expect(result.data_pools).toEqual(current.data_pools)
+    expect(result).not.toHaveProperty('data_pools')
     expect(droppedOverrideGroups).toEqual([])
-  })
-
-  it('leaves a draft without bindings without any', () => {
-    const current = { ...emptyScenarioForm('mine'), name: 'Mine', data_pools: undefined }
-    const cloned = {
-      ...emptyScenarioForm('theirs'),
-      name: 'Theirs',
-      duration: '7m',
-      data_pools: [{ pool_id: 'pool-2', alias: 'orders', access_mode: 'read_only' as const, selection_strategy: 'sequential' as const }],
-    }
-    const { form: result } = mergeCloneWithScriptSelections(current, cloned)
-    expect(result.data_pools).toBeUndefined()
   })
 
   it('drops cloned parameter overrides and reports affected groups when keeping a different script', () => {

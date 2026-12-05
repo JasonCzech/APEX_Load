@@ -793,11 +793,16 @@ test('leave prompt after an unsaved promote names the data pool, and an undo off
   await expect.poll(async () => (await pools()).some(pool => pool.id === created.id)).toBe(false)
 })
 
-test('a promoted data pool that a scenario binds is not offered for deletion after an undo', async ({ page }) => {
+test('a promoted data pool that another script links is not offered for deletion after an undo', async ({ page }) => {
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
-  const { request, workspace, scriptId, created } = await promoteUsers(page, 'Bound users')
-  // Someone binds the new data pool in a scenario before the undo.
-  await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Uses bound users', duration: '1m', groups: [{ name: 'Load', script_id: scriptId, vusers: 1 }], data_pools: [{ pool_id: created.id, alias: 'users', access_mode: 'read_only', selection_strategy: 'sequential' }] } }))
+  const { request, workspace, created } = await promoteUsers(page, 'Bound users')
+  // Another script links the new data pool before the undo.
+  await json(await request.post('/api/v1/scripts', { data: {
+    project_id: workspace.projectId,
+    script: { name: 'Uses bound users', version: '1.0.0', protocol: 'http', config: { base_url: 'http://127.0.0.1:1' },
+      data_sources: [{ name: 'users', type: 'data_pool', pool_id: created.id }],
+      actions: [{ name: 'get', type: 'request', method: 'GET', target: '/u/{{data.users.name}}' }] },
+  } }))
   await page.getByRole('button', { name: 'Undo structural edit', exact: true }).click()
   const offer = page.getByRole('region', { name: 'Data pools created while editing' })
   await expect(offer).toContainText('It is not offered for deletion. Something uses it now: a scenario binds it, or a script links it.')

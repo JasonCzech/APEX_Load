@@ -150,8 +150,9 @@ type GeneratedDataPoolRow = NonNullable<GetDataPoolBody['rows'][number]>
 type ListDataPoolsBody = JsonSuccessResponseBody<'handleListDataPools', '200'>
 type GeneratedDataPoolListEntry = ListDataPoolsBody['data_pools'][number]
 type SaveProjectLiveTableAsPoolBody = JsonSuccessResponseBody<'handleSaveProjectLiveTableAsPool', '201'>
+// Scenario-level bindings are retired; runs still send them.
 type GeneratedPoolBinding = NonNullable<
-  JsonRequestBody<'handleUpdateScenarioDataPools'>['data_pools']
+  JsonRequestBody<'handleCreateTest'>['data_pools']
 >[number]
 
 // --- goal targets ----------------------------------------------------------

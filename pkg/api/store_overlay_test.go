@@ -5886,15 +5886,6 @@ func (o *sqliteStoreOverlay) ListProjectSecretMetadata(a0 string) ([]storage.Pro
 	return o.base().ListProjectSecretMetadata(a0)
 }
 
-func (o *sqliteStoreOverlay) ListProjectSharedAssetBindings(a0 string) ([]storage.SharedAssetScenarioBinding, error) {
-	if fake, ok := o.fake.(interface {
-		ListProjectSharedAssetBindings(string) ([]storage.SharedAssetScenarioBinding, error)
-	}); ok {
-		return fake.ListProjectSharedAssetBindings(a0)
-	}
-	return o.base().ListProjectSharedAssetBindings(a0)
-}
-
 func (o *sqliteStoreOverlay) ListProjectSharedAssetScripts(a0 string, a1 bool) ([]storage.SharedAssetScript, error) {
 	if fake, ok := o.fake.(interface {
 		ListProjectSharedAssetScripts(string, bool) ([]storage.SharedAssetScript, error)

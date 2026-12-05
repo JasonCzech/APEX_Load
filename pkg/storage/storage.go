@@ -1562,7 +1562,7 @@ type TestRecord struct {
 	// run (0 = primary/default). SaveTest never writes it; only slot-binding
 	// transitions set it (migration 104).
 	ExecutionSlot int `json:"-"`
-	// Phase 3 (migration 107) placement-state, advisory intended_slot,
+	// Phase 3 (migration 108) placement-state, advisory intended_slot,
 	// grant-term fencing, and durable quota ceiling fields. Controller-owned
 	// and excluded from testRowColumnNames so full-row saves never overwrite them.
 	PlacementState  string `json:"-"`

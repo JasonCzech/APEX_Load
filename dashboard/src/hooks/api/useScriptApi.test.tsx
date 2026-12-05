@@ -136,10 +136,6 @@ describe('useScriptApi import wrappers', () => {
     expect(request).toHaveBeenCalledTimes(1)
     expect((request as Mock).mock.lastCall?.[1]).not.toHaveProperty('headers')
 
-    const baseline = scenarioAuthoringFixture({}, 'scenario-1')
-    await api.updateScenarioDataPools('scenario-1', [], baseline)
-    expect(request).toHaveBeenLastCalledWith('/scenarios/scenario-1/data-pools', expect.objectContaining({ method: 'PUT', headers: { 'If-Match': baseline.etag } }))
-    expect(() => api.updateScenarioDataPools('scenario-2', [], baseline)).toThrow('supported scenario revision')
   })
 
   it('loads a strict paired authoring projection through the bounded envelope', async () => {

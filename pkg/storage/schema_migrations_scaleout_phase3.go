@@ -54,7 +54,7 @@ const (
 )
 
 var (
-	// placementRunChangeTrackedColumns are tracked by Migration 107's additive
+	// placementRunChangeTrackedColumns are tracked by Migration 108's additive
 	// run_change_log trigger without altering sealed baseline triggers.
 	placementRunChangeTrackedColumns = []string{
 		"execution_slot",
@@ -67,11 +67,11 @@ var (
 		"reserved_vusers",
 	}
 
-	sqliteTestsSlotGuardInsertV107TriggerSQL = `CREATE TRIGGER apexload_tests_slot_guard_insert BEFORE INSERT ON tests WHEN NEW.execution_slot <> 0 OR NEW.grant_slot <> 0 OR NEW.intended_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END`
-	sqliteTestsSlotGuardUpdateV107TriggerSQL = `CREATE TRIGGER apexload_tests_slot_guard_update BEFORE UPDATE ON tests WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 OR NEW.grant_slot <> 0 OR OLD.grant_slot <> 0 OR NEW.intended_slot <> 0 OR OLD.intended_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END`
-	sqliteTestsSlotGuardDeleteV107TriggerSQL = `CREATE TRIGGER apexload_tests_slot_guard_delete BEFORE DELETE ON tests WHEN OLD.execution_slot <> 0 OR OLD.grant_slot <> 0 OR OLD.intended_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END`
+	sqliteTestsSlotGuardInsertV108TriggerSQL = `CREATE TRIGGER apexload_tests_slot_guard_insert BEFORE INSERT ON tests WHEN NEW.execution_slot <> 0 OR NEW.grant_slot <> 0 OR NEW.intended_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END`
+	sqliteTestsSlotGuardUpdateV108TriggerSQL = `CREATE TRIGGER apexload_tests_slot_guard_update BEFORE UPDATE ON tests WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 OR NEW.grant_slot <> 0 OR OLD.grant_slot <> 0 OR NEW.intended_slot <> 0 OR OLD.intended_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END`
+	sqliteTestsSlotGuardDeleteV108TriggerSQL = `CREATE TRIGGER apexload_tests_slot_guard_delete BEFORE DELETE ON tests WHEN OLD.execution_slot <> 0 OR OLD.grant_slot <> 0 OR OLD.intended_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END`
 
-	postgresTestsSlotGuardV107FunctionSQL = `CREATE OR REPLACE FUNCTION apexload_guard_tests_slot()
+	postgresTestsSlotGuardV108FunctionSQL = `CREATE OR REPLACE FUNCTION apexload_guard_tests_slot()
 		RETURNS TRIGGER AS $body$
 		BEGIN
 			IF (
@@ -164,9 +164,9 @@ var (
 	sqliteCapacityInstanceIntentsSlotGuardUpdateSQL     = sqliteExecutionSlotGuardUpdateTriggerSQL(sqliteCapacityInstanceIntentsSlotGuardUpdateName, "capacity_instance_intents", "worker-slot capacity intents require PostgreSQL")
 	sqliteCapacityInstanceIntentsSlotGuardDeleteSQL     = sqliteExecutionSlotGuardDeleteTriggerSQL(sqliteCapacityInstanceIntentsSlotGuardDeleteName, "capacity_instance_intents", "worker-slot capacity intents require PostgreSQL")
 
-	postgresLeaseSlotGuardV107FunctionSQL = buildPostgresLeaseSlotGuardV107To110(false, false)
-	postgresLeaseSlotGuardV109FunctionSQL = buildPostgresLeaseSlotGuardV107To110(true, false)
-	postgresLeaseSlotGuardV110FunctionSQL = buildPostgresLeaseSlotGuardV107To110(true, true)
+	postgresLeaseSlotGuardV108FunctionSQL = buildPostgresLeaseSlotGuardV108To111(false, false)
+	postgresLeaseSlotGuardV110FunctionSQL = buildPostgresLeaseSlotGuardV108To111(true, false)
+	postgresLeaseSlotGuardV111FunctionSQL = buildPostgresLeaseSlotGuardV108To111(true, true)
 )
 
 func postgresExecutionSlotGuardFunctionSQL(fnName, table, pkCol string) string {
@@ -209,7 +209,7 @@ func postgresPinSearchPathStmt(fnName string) string {
 	return `DO $$ BEGIN EXECUTE format('ALTER FUNCTION %I.` + fnName + `() SET search_path = %I, pg_temp', current_schema(), current_schema()); END $$`
 }
 
-func buildPostgresLeaseSlotGuardV107To110(includePoolsTargets, includeIntents bool) string {
+func buildPostgresLeaseSlotGuardV108To111(includePoolsTargets, includeIntents bool) string {
 	extraBlockers := ""
 	if includePoolsTargets {
 		extraBlockers += ` OR EXISTS (SELECT 1 FROM fleet_pools WHERE execution_slot > 0) OR EXISTS (SELECT 1 FROM execution_targets WHERE execution_slot > 0)`
@@ -308,7 +308,7 @@ func buildPostgresLeaseSlotGuardV107To110(includePoolsTargets, includeIntents bo
 		$body$ LANGUAGE plpgsql`
 }
 
-// testsPlacementAndGrantMigration (107) adds durable ownership-regime state
+// testsPlacementAndGrantMigration (108) adds durable ownership-regime state
 // (placement_state), advisory intended_slot, grant-term fencing columns, and
 // reserved_vusers to tests, backfills existing rows before attaching the
 // additive run_change_log trigger, and upgrades slot-aware triggers.
@@ -322,7 +322,7 @@ func testsPlacementAndGrantMigration() schemaMigration {
 	backfillCompleted := `UPDATE tests SET placement_state = 'completed', intended_slot = execution_slot WHERE placement_state = 'unbound' AND status IN ` + terminalIn
 
 	return schemaMigration{
-		version: 107,
+		version: 108,
 		name:    testsPlacementAndGrantMigrationName,
 		sqlite: []string{
 			`ALTER TABLE tests ADD COLUMN placement_state TEXT NOT NULL DEFAULT 'unbound' CHECK (placement_state IN ('unbound', 'bound_idle', 'granted', 'in_window', 'completed'))`,
@@ -340,11 +340,11 @@ func testsPlacementAndGrantMigration() schemaMigration {
 			backfillCompleted,
 			sqliteRunChangePlacementUpdateTriggerSQL,
 			`DROP TRIGGER IF EXISTS ` + sqliteTestsSlotGuardInsertTriggerName,
-			sqliteTestsSlotGuardInsertV107TriggerSQL,
+			sqliteTestsSlotGuardInsertV108TriggerSQL,
 			`DROP TRIGGER IF EXISTS ` + sqliteTestsSlotGuardUpdateTriggerName,
-			sqliteTestsSlotGuardUpdateV107TriggerSQL,
+			sqliteTestsSlotGuardUpdateV108TriggerSQL,
 			`DROP TRIGGER IF EXISTS ` + sqliteTestsSlotGuardDeleteTriggerName,
-			sqliteTestsSlotGuardDeleteV107TriggerSQL,
+			sqliteTestsSlotGuardDeleteV108TriggerSQL,
 		},
 		postgres: []string{
 			`ALTER TABLE tests ADD COLUMN placement_state TEXT NOT NULL DEFAULT 'unbound' CONSTRAINT tests_placement_state_valid CHECK (placement_state IN ('unbound', 'bound_idle', 'granted', 'in_window', 'completed'))`,
@@ -363,20 +363,20 @@ func testsPlacementAndGrantMigration() schemaMigration {
 			postgresRunChangePlacementFunctionSQL,
 			postgresPinSearchPathStmt(postgresRunChangePlacementFunctionName),
 			postgresRunChangePlacementTriggerSQL,
-			postgresTestsSlotGuardV107FunctionSQL,
+			postgresTestsSlotGuardV108FunctionSQL,
 			postgresPinSearchPathStmt(postgresTestsSlotGuardFunctionName),
-			postgresLeaseSlotGuardV107FunctionSQL,
+			postgresLeaseSlotGuardV108FunctionSQL,
 			postgresPinSearchPathStmt(postgresLeaseSlotGuardFunctionName),
 		},
 	}
 }
 
-// testQuotaReservationsMigration (108) creates the Primary-owned durable quota
+// testQuotaReservationsMigration (109) creates the Primary-owned durable quota
 // reservation ledger and backfills active 'in_window' rows.
 func testQuotaReservationsMigration() schemaMigration {
 	loadGenIn := sqlLiteralIn(runcontract.LoadGeneratingRunStatuses)
 	return schemaMigration{
-		version: 108,
+		version: 109,
 		name:    testQuotaReservationsMigrationName,
 		sqlite: []string{
 			`CREATE TABLE test_quota_reservations (
@@ -566,12 +566,12 @@ func computeMigrationQuotaCeilingAndPool(totalVUsers int, groupsJSON, goalJSON, 
 	return peak + max(0, assign.RecoverySpareVUsers), strings.TrimSpace(assign.PoolID)
 }
 
-// fleetPoolsAndTargetsExecutionSlotMigration (109) binds fleet pools and
+// fleetPoolsAndTargetsExecutionSlotMigration (110) binds fleet pools and
 // execution targets to a controller execution slot for generator fleet
 // partitioning (WP3.4).
 func fleetPoolsAndTargetsExecutionSlotMigration() schemaMigration {
 	return schemaMigration{
-		version: 109,
+		version: 110,
 		name:    fleetPoolsAndTargetsExecutionSlotMigrationName,
 		sqlite: []string{
 			`ALTER TABLE fleet_pools ADD COLUMN execution_slot INTEGER NOT NULL DEFAULT 0 CHECK (execution_slot >= 0)`,
@@ -596,17 +596,17 @@ func fleetPoolsAndTargetsExecutionSlotMigration() schemaMigration {
 			postgresExecutionTargetsSlotGuardFunctionSQL,
 			postgresPinSearchPathStmt(postgresExecutionTargetsSlotGuardFunctionName),
 			postgresExecutionTargetsSlotGuardTriggerSQL,
-			postgresLeaseSlotGuardV109FunctionSQL,
+			postgresLeaseSlotGuardV110FunctionSQL,
 			postgresPinSearchPathStmt(postgresLeaseSlotGuardFunctionName),
 		},
 	}
 }
 
-// capacityIntentsExecutionSlotMigration (110) partitions provisioning requests
+// capacityIntentsExecutionSlotMigration (111) partitions provisioning requests
 // and capacity instance intents by owning controller execution slot (WP3.3).
 func capacityIntentsExecutionSlotMigration() schemaMigration {
 	return schemaMigration{
-		version: 110,
+		version: 111,
 		name:    capacityIntentsExecutionSlotMigrationName,
 		sqlite: []string{
 			`ALTER TABLE provisioning_requests ADD COLUMN execution_slot INTEGER NOT NULL DEFAULT 0 CHECK (execution_slot >= 0)`,
@@ -631,7 +631,7 @@ func capacityIntentsExecutionSlotMigration() schemaMigration {
 			postgresCapacityInstanceIntentsSlotGuardFunctionSQL,
 			postgresPinSearchPathStmt(postgresCapacityInstanceIntentsSlotGuardFunctionName),
 			postgresCapacityInstanceIntentsSlotGuardTriggerSQL,
-			postgresLeaseSlotGuardV110FunctionSQL,
+			postgresLeaseSlotGuardV111FunctionSQL,
 			postgresPinSearchPathStmt(postgresLeaseSlotGuardFunctionName),
 		},
 	}

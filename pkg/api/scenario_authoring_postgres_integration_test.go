@@ -130,8 +130,9 @@ func TestPostgresScenarioStrictPolicyFlipIsFencedInTransaction(t *testing.T) {
 	if response := authoringAPIRequest(t, owner, http.MethodPut, "/api/v1/scenarios/"+scenarioID, request("Raced policy", 2), ""); response.Code != http.StatusPreconditionRequired {
 		t.Fatalf("ordinary save after policy flip: %d %s", response.Code, response.Body.String())
 	}
-	if response := authoringAPIRequest(t, owner, http.MethodPut, "/api/v1/scenarios/"+scenarioID+"/data-pools", map[string]any{"data_pools": []any{}}, ""); response.Code != http.StatusPreconditionRequired {
-		t.Fatalf("data-pool writer after policy flip: %d %s", response.Code, response.Body.String())
+	// The retired binding route writes nothing: it answers 410 before any fence.
+	if response := authoringAPIRequest(t, owner, http.MethodPut, "/api/v1/scenarios/"+scenarioID+"/data-pools", map[string]any{"data_pools": []any{}}, ""); response.Code != http.StatusGone {
+		t.Fatalf("retired data-pool route after policy flip: %d %s", response.Code, response.Body.String())
 	}
 	if after, err := ownerStore.GetScenarioAuthoringSnapshot(scenarioID); err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("fenced writes mutated the scenario: %v", err)

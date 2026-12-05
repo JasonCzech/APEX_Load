@@ -286,7 +286,7 @@ func managedTestHasProjectLiveTables(test *ManagedTest) bool {
 	if test == nil {
 		return false
 	}
-	return hasProjectLiveTables(test.DataPools) || hasProjectLiveTables(test.scenarioDataPools)
+	return hasProjectLiveTables(test.DataPools)
 }
 
 func (tr *TestRunner) resolveTestSlotConstraint(id string) (*int, error) {

@@ -57,7 +57,7 @@ import { useSettingFieldSelection } from './useSettingFieldSelection'
 import type { ScenarioDraftSummary } from '../types/scenarioDrafts'
 import { scenarioScriptReadiness } from './scenarioScriptReadiness'
 import { flushSync } from 'react-dom'
-import { ApplicationRepository, DashboardAuthEffectiveAccessResource, DraftCapacityEstimate, GeneratorAssignmentSettings, GoalConfig, LoadModelSupportEntry, LoadModelTemplate, LoadModelValidationReport, LoadStageDraft, Release, RunArchiveReport, RuntimeSettingsOverride, ScenarioDataPoolBinding, ScenarioRuntimeSettingsDraft, ScenarioValidationContext, StoredScenario, StoredScript, SystemInventoryGenerator, TestSummary, TrafficProfileDeriveResponse } from '../types'
+import { ApplicationRepository, DashboardAuthEffectiveAccessResource, DraftCapacityEstimate, GeneratorAssignmentSettings, GoalConfig, LoadModelSupportEntry, LoadModelTemplate, LoadModelValidationReport, LoadStageDraft, Release, RunArchiveReport, RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft, ScenarioValidationContext, StoredScenario, StoredScript, SystemInventoryGenerator, TestSummary, TrafficProfileDeriveResponse } from '../types'
 import { describeValidationContextChanges, scenarioValidationContextChanges, type ValidationStaleCause } from './scriptAuthoringSession'
 import { type ScriptConfig } from '../types/scripts'
 import { useApi } from '../hooks/useApi'
@@ -149,7 +149,10 @@ import {
   validateGroupExecutionEnvelope,
   type ObserverRoleClampSnapshot,
 } from './observerGroupModel'
-import { ScenarioScriptDetailsProvider } from './useScenarioScriptDetails'
+import { ScenarioScriptDetailsProvider, useScenarioScriptDetails } from './useScenarioScriptDetails'
+import { useProjectLiveTables } from './useProjectLiveTables'
+import { buildScenarioDataView, datasetKindsSummary } from './scenarioData/scenarioDataModel'
+import { scriptEditorHref } from './assetLinks'
 import { validateGeneratorAssignment } from './generatorAssignmentValidation'
 import {
   scenarioScriptConflict,
@@ -188,10 +191,7 @@ import { formatEstimate } from './generatorNames'
 import { trafficProfileMappingForGroup } from './trafficProfilePreviewModel'
 import { useEffectiveInputs } from './useEffectiveInputs'
 import { groupOverridesFor, normalizeGroupName, overrideCount } from './inputsModel'
-import { isUntouchedDataBinding } from './scenarioDataBindingModel'
-import { type EffectiveInputsGroup, type EffectiveInputsIssue, type EffectiveInputsRequest, type GroupParameterOverrides } from '../types/inputs'
-import { aliasForPool, dataBindingErrors } from './scenarioDataBindingModel'
-import { COLUMN_NAME_RULE, isReferenceableColumnName } from './ux/dataRowGridModel'
+import { type EffectiveInputsGroup, type EffectiveInputsIssue, type EffectiveInputsRequest, type EffectiveInputsResponse, type GroupParameterOverrides } from '../types/inputs'
 import type { RunLoadProfilePreview } from './newTestRunModel'
 import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 import { retargetRecent } from '../desktop/desktopRecents'
@@ -208,6 +208,8 @@ const ExecutionPlansPanel = lazy(() => import('./ExecutionPlansPanel'))
 const TrafficProfileSourcePanel = lazy(() => import('./TrafficProfileSourcePanel'))
 const CSVDrivenSourcePanel = lazy(() => import('./CSVDrivenSourcePanel'))
 const InputsPanel = lazy(() => import('./InputsPanel'))
+const ScenarioDataReview = lazy(() => import('./scenarioData/ScenarioDataReview'))
+const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 const ScenarioMonitorBindings = lazy(() => import('./ScenarioMonitorBindings'))
 const NewTestReadiness = lazy(() => import('./NewTestReadiness'))
 
@@ -237,7 +239,7 @@ interface Props {
   canCreateReleases?: boolean
 }
 
-const SCENARIO_SORT_FIELDS = ['updated_at', 'name', 'scripts', 'vusers', 'assignment', 'created_by', 'data_pools', 'created_at', 'associated_releases', 'last_run_test_id', 'last_run_at', 'last_run_ended_at', 'result_count'] as const
+const SCENARIO_SORT_FIELDS = ['updated_at', 'name', 'scripts', 'vusers', 'assignment', 'created_by', 'created_at', 'associated_releases', 'last_run_test_id', 'last_run_at', 'last_run_ended_at', 'result_count'] as const
 type ScenarioSortField = (typeof SCENARIO_SORT_FIELDS)[number]
 const ARCHIVE_STATES = ['active', 'archived', 'all'] as const
 const SORT_DIRECTIONS = ['asc', 'desc'] as const
@@ -719,8 +721,6 @@ function getScenarioSortValue(scenario: StoredScenario, field: ScenarioSortField
       return assignmentSummary(scenario.library_assignment).toLowerCase()
     case 'created_by':
       return formatActorSortValue(resolveCreatorAttribution(scenario.activity))
-    case 'data_pools':
-      return (scenario.data_pools || []).length
     case 'created_at':
       return new Date(scenario.created_at || 0).getTime()
     case 'last_run_test_id':
@@ -773,7 +773,6 @@ function scenarioSearchText(scenario: StoredScenario) {
     assignmentSummary(scenario.library_assignment),
     ...(scenario.assignment?.selected_targets || []),
     ...(scenario.scripts || []).map(script => script.script_name || script.name || script.script_id),
-    ...(scenario.data_pools || []).map(pool => `${pool.alias} ${pool.pool_name || pool.pool_id}`),
     ...(scenario.associated_releases || []).map(release => release.name),
     formatBrowserRuntimeSummary(runtimeBrowserSettings(scenario.runtime_settings)),
     ...actorSearchTerms(resolveCreatorAttribution(scenario.activity)),
@@ -854,7 +853,7 @@ function ScenarioModelPreviewPanel({
   model,
   runPlan,
   shapeLabel,
-  dataPoolLabel,
+  dataLabel,
   validationStatus,
   compositionGroups,
   openEnded = false,
@@ -863,7 +862,8 @@ function ScenarioModelPreviewPanel({
   /** The draft as New Test will run it: the VUser picture every page draws. */
   runPlan: RunLoadProfilePreview
   shapeLabel: string
-  dataPoolLabel: string
+  /** What the scenario's scripts read, by kind. */
+  dataLabel: string
   validationStatus: string
   compositionGroups?: CompositionTimelineGroup[]
   /** The draft runs until its iterations finish, so it has no length to draw. */
@@ -933,7 +933,7 @@ function ScenarioModelPreviewPanel({
           <span><strong>{formatModelTimeLabel(durationSeconds)}</strong> duration</span>
           <span><strong>{groupSeries.length}</strong> groups</span>
           <span>{shapeLabel}</span>
-          <span>{dataPoolLabel}</span>
+          <span>{dataLabel}</span>
           <span>{validationStatus}</span>
         </div>
       </div>
@@ -1032,9 +1032,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [scenarioStartPath, setScenarioStartPath] = useState<'new' | 'copy'>('new')
   const [selectedShapeId, setSelectedShapeId] = useState('')
   const [prerequisiteScript, setPrerequisiteScript] = useState<'start-new' | 'source' | null>(null)
-  const [newPoolColumns, setNewPoolColumns] = useState('')
-  const [newPoolName, setNewPoolName] = useState('')
-  const [poolCreating, setPoolCreating] = useState(false)
   const [authoringDraft, setAuthoringDraft] = useState<ScenarioAuthoringDraft | null>(() => readScenarioDraftCheckpoint(activeProjectId || ''))
   const checkpointBaselineRef = useRef('')
   const activeCheckpointSavedAtRef = useRef('')
@@ -1391,8 +1388,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   effectiveAccessScopeKeyRef.current = effectiveAccessScopeKey
   if (currentProjectIdRef.current !== activeProjectId) {
     setPrerequisiteScript(null)
-    setNewPoolName('')
-    setNewPoolColumns('')
     currentProjectIdRef.current = activeProjectId
     refreshGenerationRef.current += 1
     scenarioDraftGenerationRef.current += 1
@@ -1438,9 +1433,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     scenarioDraftGenerationRef.current += 1
     setGoalSizingError('')
     setGoalBaselineLoadingId('')
-    setNewPoolName('')
-    setNewPoolColumns('')
-    setPoolCreating(false)
     goalGuardrailsEditedRef.current = false
     setEditingId(null)
     editingBaselineFormRef.current = ''
@@ -1916,15 +1908,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const showModelPreview = showForm && wizardStep !== 'scripts' && !sourcePending && (wizardStep !== 'source' || Boolean(scenarioStartChoice))
   const showCompositionPreview = wizardStep === 'run' && runSettingsTab === 'scenario' && form.scenario_mode === 'vuser_driven' && !isSteppedRamp && !isGuidedClosedVUser && !isGoalDriven
 
-  const scenarioBindings: ScenarioDataPoolBinding[] = useMemo(
-    () => (form.data_pools || []).map(binding => ({ ...binding, access_mode: binding.access_mode === 'live' ? 'live' : 'read_only' })),
-    [form.data_pools],
-  )
-  const bindingErrors = dataBindingErrors(scenarioBindings)
-  const updateDataBindings = (bindings: ScenarioDataPoolBinding[]) => {
-    setSavedInputWarnings([])
-    setForm(current => ({ ...current, data_pools: bindings.map(binding => ({...binding})) }))
-  }
 
   const requestGroupNames = useMemo(
     () => disambiguatedFormGroupNames(formGroups),
@@ -1932,7 +1915,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   )
 
   const scenarioInputsRequest = useMemo<EffectiveInputsRequest | null>(() => {
-    if (!showForm || (wizardStep !== 'data' && !parametersTabActive)) return null
+    if (!showForm || !parametersTabActive) return null
     const groups = formGroups.flatMap((group, index) => (
       group.script_id.trim()
         ? [{ name: requestGroupNames[index], script_id: group.script_id }]
@@ -1943,11 +1926,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       ...(activeProjectId ? { project_id: activeProjectId } : {}),
       groups,
     }
-  }, [activeProjectId, formGroups, parametersTabActive, requestGroupNames, showForm, wizardStep])
+  }, [activeProjectId, formGroups, parametersTabActive, requestGroupNames, showForm])
   const scenarioInputs = useEffectiveInputs(scenarioInputsRequest, { debounceMs: 300 })
 
+  // The data check feeds the Data step review, Review's blockers and Inspect.
+  const scenarioDataCheckActive = (showForm && (wizardStep === 'data' || wizardStep === 'review' || parametersTabActive)) || inspectingScenario
   const scenarioCheckRequest = useMemo<EffectiveInputsRequest | null>(() => {
-    if (!showForm || (wizardStep !== 'data' && !parametersTabActive)) return null
+    if (!scenarioDataCheckActive) return null
     const groups = formGroups.flatMap((group, index) => (
       group.script_id.trim()
         ? [{
@@ -1963,10 +1948,74 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     return {
       ...(activeProjectId ? { project_id: activeProjectId } : {}),
       groups,
-      data_pools: scenarioBindings.filter(binding => !isUntouchedDataBinding(binding)),
     }
-  }, [activeProjectId, formGroups, parametersTabActive, requestGroupNames, scenarioBindings, showForm, wizardStep])
+  }, [activeProjectId, formGroups, requestGroupNames, scenarioDataCheckActive])
   const scenarioCheck = useEffectiveInputs(scenarioCheckRequest, { debounceMs: 600 })
+
+  // The read-only Data step: what the scripts read, resolved against the
+  // project's data pools and live tables. One nonce refreshes all of it when
+  // the author comes back from the script editor or Test data.
+  const [scenarioDataRefresh, setScenarioDataRefresh] = useState(0)
+  const [scenarioTestDataDialog, setScenarioTestDataDialog] = useState<{ kind: 'data_pool' | 'project_live_table'; id: string } | null>(null)
+  const scenarioDataScriptRefs = useMemo(
+    // Loaded whenever the builder or Inspect is open, so a refresh after a
+    // script edit from any step reaches the Data step's file rows.
+    () => showForm || inspectingScenario
+      ? formGroups.filter(group => group.script_id.trim()).map(group => ({ id: group.script_id }))
+      : [],
+    [formGroups, inspectingScenario, showForm],
+  )
+  const scenarioScriptDetails = useScenarioScriptDetails(scenarioDataScriptRefs, { projectId: activeProjectId, refresh: scenarioDataRefresh })
+  const scenarioCheckUsesProjectTables = Boolean(scenarioCheck.data?.groups.some(group => group.data.some(need => need.source === 'project_table')))
+  const scenarioProjectTables = useProjectLiveTables(activeProjectId, scenarioDataCheckActive && scenarioCheckUsesProjectTables)
+  // The check runs on the steps that show it; elsewhere the rail and preview
+  // keep the last result for the same scenario rather than "not checked".
+  // Keyed by the builder session and the groups' scripts, so a result never
+  // outlives the draft or the scripts it was taken for.
+  // Every switch to another scenario starts a new builder session, so the
+  // first save of a new scenario keeps its result. The groups part mirrors
+  // what the request sends (names, scripts and parameter overrides).
+  const scenarioCheckKey = `${activeProjectId || ''}|${builderSessionRef.current}|${JSON.stringify(formGroups.map((group, index) => [requestGroupNames[index], group.script_id, group.parameterOverrides ?? null]))}`
+  const [lastScenarioCheck, setLastScenarioCheck] = useState<{ key: string; data: EffectiveInputsResponse } | null>(null)
+  // The hook keeps an earlier request's result while a new one loads; only a
+  // result for the current request is shown or remembered, so a scenario
+  // switch never labels the new draft with the old one's data.
+  const scenarioCheckOwnData = scenarioCheck.dataIsCurrent ? scenarioCheck.data : undefined
+  const scenarioCheckSettled = scenarioCheck.loading || scenarioCheck.error ? undefined : scenarioCheckOwnData
+  useEffect(() => {
+    if (scenarioCheckSettled) setLastScenarioCheck({ key: scenarioCheckKey, data: scenarioCheckSettled })
+  }, [scenarioCheckSettled, scenarioCheckKey])
+  const scenarioCheckData = scenarioCheckOwnData ?? (lastScenarioCheck?.key === scenarioCheckKey ? lastScenarioCheck.data : undefined)
+  // The labels may show the last result; blockers read only the current
+  // check, so a stale result never blocks launching. While a check reloads
+  // or after it failed, blockers do not read the kept result (fail open).
+  const currentScenarioCheck = scenarioCheckSettled
+  const scenarioDataView = useMemo(() => buildScenarioDataView({
+    response: currentScenarioCheck,
+    scriptsById: scenarioScriptDetails.scriptsById,
+    pools: dataPoolsState.pools,
+    poolsLoaded: dataPoolsState.loaded,
+    projectTables: scenarioProjectTables.tables,
+  }), [dataPoolsState.loaded, dataPoolsState.pools, currentScenarioCheck, scenarioProjectTables.tables, scenarioScriptDetails.scriptsById])
+  // Labels keep showing the last result while a check reloads or after a
+  // reload failed, rather than reading "No test data".
+  const scenarioLabelView = useMemo(() => currentScenarioCheck || !scenarioCheckData
+    ? scenarioDataView
+    : buildScenarioDataView({ response: scenarioCheckData, scriptsById: scenarioScriptDetails.scriptsById, pools: dataPoolsState.pools, poolsLoaded: dataPoolsState.loaded, projectTables: scenarioProjectTables.tables }), [currentScenarioCheck, dataPoolsState.loaded, dataPoolsState.pools, scenarioCheckData, scenarioDataView, scenarioProjectTables.tables, scenarioScriptDetails.scriptsById])
+  const scenarioDataLabel = scenarioCheckData
+    ? datasetKindsSummary(scenarioLabelView.summary) || 'No test data'
+    : scenarioCheck.loading ? 'Checking…' : scenarioCheck.error ? 'Check failed' : 'Not checked yet'
+  const scenarioCheckRetry = scenarioCheck.retry
+  const scenarioInputsRetry = scenarioInputs.retry
+  const refreshScenarioData = useCallback(() => {
+    setScenarioDataRefresh(value => value + 1)
+    // A refresh off the checked steps has no request to rerun: forget the
+    // kept result rather than show findings from before the change.
+    setLastScenarioCheck(null)
+    scenarioCheckRetry()
+    scenarioInputsRetry()
+    if (activeProjectId) invalidateDataPools(activeProjectId)
+  }, [activeProjectId, scenarioCheckRetry, scenarioInputsRetry])
 
   const inheritedByFormIndex = useMemo(() => {
     const byIndex = new Map<number, EffectiveInputsGroup>()
@@ -2042,8 +2091,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }, [scenarioGroupDisplayKeys])
 
   const scenarioIssues = useMemo<EffectiveInputsIssue[]>(
-    () => [...(scenarioCheck.data?.issues || []), ...savedInputWarnings],
-    [savedInputWarnings, scenarioCheck.data?.issues],
+    () => [...(scenarioCheckData?.issues || []), ...savedInputWarnings],
+    [savedInputWarnings, scenarioCheckData?.issues],
   )
   const buildScenarioDraftPayload = useCallback((draftForm: ScenarioFormState = form, shapeId: string = selectedShapeId) => (
     scenarioUpsertPayload(scenarioDraftFromForm(draftForm), { projectId: activeProjectId, workloadShapeId: shapeId, fallbackName: 'Draft scenario' })
@@ -2244,13 +2293,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           scenarioDraftFromForm({
             ...form,
             name: '',
-            data_pools: [],
           }),
           { projectId: activeProjectId },
         )
         : null
     ),
-    // Omit form.name and form.data_pools so non-capacity keystrokes never re-trigger estimateTest.
+    // Omit form.name so non-capacity keystrokes never re-trigger estimateTest.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       activeProjectId,
@@ -2914,16 +2962,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setForm(prev => ({
       ...prev,
       name: `${scenario.name} (Copy)`,
-      data_pools: prev.data_pools?.map(binding => ({
-        pool_id: binding.pool_id,
-        scope: binding.scope,
-        project_table_id: binding.project_table_id,
-        pool_name: binding.pool_name,
-        alias: binding.alias,
-        access_mode: binding.access_mode === 'live' ? 'live' : 'read_only',
-        selection_strategy: binding.selection_strategy,
-        ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}),
-      })),
     }))
   }
 
@@ -2990,6 +3028,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     return true
   }
 
+  // Every entry into the script editor detour checks unsaved monitor bindings first.
   const startScriptDetour = (target: { scriptId: string; dataSource?: string; parameter?: string }) => {
     if (!monitorBindingsBlockDetour()) openScriptDetour(target)
   }
@@ -3983,7 +4022,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     : ''
 
   const validateLoadModel = async () => {
-    if (bindingErrors.length) { setLoadModelValidationError(bindingErrors.join(' ')); setWizardStepAndRoute('data'); return }
     if (sourcePending) { setLoadModelValidationError(sourcePendingMessage); setWizardStepAndRoute('source'); return }
     const revision = ++validationRevision.current
     validatedScriptsFingerprintRef.current = null
@@ -4169,7 +4207,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       setError(aggregateEnvelopeError)
       return null
     }
-    if (bindingErrors.length) { setError(bindingErrors.join(' ')); setWizardStepAndRoute('data'); return null }
     if (assignmentValidationError) {
       setError(assignmentValidationError)
       return null
@@ -4296,11 +4333,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       if (!stillCurrent() || builderSessionRef.current !== submittedSession) return null
       const rawMessage = getErrorMessage(err, 'Unable to save scenario')
       const groupMessage = rawMessage.startsWith('group[') || rawMessage.startsWith('group "')
-      const message = groupMessage && /data binding/i.test(rawMessage)
-        ? (wizardStep !== 'data' ? `${rawMessage} Open Data to fix it.` : rawMessage)
-        : groupMessage && !parametersTabActive && /parameter override/i.test(rawMessage)
-          ? `${rawMessage} Open Run settings › Parameters to fix it.`
-          : rawMessage
+      const message = groupMessage && !parametersTabActive && /parameter override/i.test(rawMessage)
+        ? `${rawMessage} Open Run settings › Parameters to fix it.`
+        : rawMessage
       if (err instanceof AuthoringCreateNeedsNewIntent && !editingId) setCreateNeedsNewIntent(message)
       if (editingId && scenarioSaveNeedsReconciliation(err)) setScenarioConflict({ reason: scenarioConflictReason(err), loading: false, current: null })
       else setError(message)
@@ -4338,7 +4373,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     return { baselineTag, baselineForm, baselineShapeId: originalShapeIdRef.current }
   }
   const buildBrowserDraft = (): ScenarioAuthoringDraft => ({
-    version: 3, projectId: activeProjectId || '', savedAt: new Date().toISOString(),
+    version: 4, projectId: activeProjectId || '', savedAt: new Date().toISOString(),
     editingId, editingUpdatedAt: editingBaselineUpdatedAtRef.current || scenarios.find(item => item.id === editingId)?.updated_at || '',
     ...recordedScenarioBaseline(),
     form, source: scenarioSourceMode, startChoice: scenarioStartChoice,
@@ -5121,8 +5156,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }), [discardAutosavedCheckpoint, externalGuardDescription, hasExternalOrUnappliedDirty])
   useNavigationGuard(showForm ? scenarioBuilderGuard : null, scenarioBuilderDirty)
   const returnFromReviewScript = useCallback(
-    () => void runGuarded(() => { setScriptDetour(null); void refresh() }, [scenarioBuilderGuard.id]),
-    [refresh, runGuarded, scenarioBuilderGuard.id],
+    () => void runGuarded(() => { setScriptDetour(null); void refresh(); refreshScenarioData() }, [scenarioBuilderGuard.id]),
+    [refresh, refreshScenarioData, runGuarded, scenarioBuilderGuard.id],
   )
   const returnFromPrerequisiteScript = useCallback(
     () => void runGuarded(() => {
@@ -5254,7 +5289,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
   }, [api, showForm])
 
-  const dataPoolLabel = scenarioBindings.length ? scenarioBindings.map((binding, index) => `${binding.alias || `Binding ${index + 1}`}: ${binding.scope === 'project' ? 'Project live table' : binding.access_mode === 'live' && binding.live_options?.seed_policy === 'empty' ? 'Empty live table' : binding.access_mode === 'live' && binding.live_options?.seed_policy === 'original_seed' ? 'Prior run seed' : !binding.pool_id ? 'no data pool chosen yet' : dataPoolsState.nameOf(binding.pool_id) || 'Unavailable data pool'}`).join(', ') : 'No data pool'
   const shapeLabel = selectedTemplate?.name || selectedShape?.support.name || (scenarioSourceMode === 'existing' ? 'Modeled from scenario' : scenarioSourceMode === 'csv_driven' ? 'CSV Driven' : 'Manual shape')
   const goalSizingIncomplete = isGoalDriven && formGroups.some((_, index) => !(Number(goalDrivenConfig.groups[goalDrivenGroupKey(index)]?.art?.art_ms) > 0))
   const validationLabel = loadModelValidationLoading ? 'Checking' : loadModelValidationError ? 'Validation failed' : loadModelValidation ? formatLoadModelDimension(loadModelValidation.status) : 'Not validated'
@@ -5299,14 +5333,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             : !(form.termination_mode === 'iterations' || isValidDurationInput(form.duration))
               ? 'Set a valid scenario duration to continue.'
               : blockingStageTimelineMessage || steppedRampBlockingMessage || closedVUserBlockingMessage || goalDrivenBlockingMessage || slaEditorError || jointEvidenceBlockingMessage || '')
-        : wizardStep === 'data'
-          ? (bindingErrors[0] || '')
-          : ''
+        : ''
   const wizardStepCompletion: Record<ScenarioWizardStep, boolean> = {
     source: sourceStepComplete,
     scripts: Boolean(form.name.trim() && formGroups.length > 0 && formGroups.every(group => group.script_id) && !scenarioGroupNameError),
     run: Boolean(sourceStepComplete && (!isGoalDriven || formGroups.every((_, index) => goalDrivenConfig.groups[goalDrivenGroupKey(index)]?.art)) && (form.termination_mode === 'iterations' || isValidDurationInput(form.duration)) && !blockingStageTimelineMessage && !steppedRampBlockingMessage && !closedVUserBlockingMessage && !goalDrivenBlockingMessage && !slaEditorError && !jointEvidenceBlockingMessage),
-    data: bindingErrors.length === 0,
+    // Broken data never blocks Next; it blocks only "Save and configure run".
+    // The tick follows the same result as the rail's Test data row.
+    data: !scenarioLabelView.rows.some(row => row.state === 'error') && !scenarioLabelView.unattachedIssues.some(issue => issue.severity === 'error'),
     review: Boolean(
       requiredDraftReady
       && !sourcePending
@@ -5338,7 +5372,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           : !(form.termination_mode === 'iterations' || isValidDurationInput(form.duration)) ? 'set a valid duration.'
             : sourcePending ? 'apply the workload source.'
               : goalSizingIncomplete ? 'size every goal-driven group.'
-                : bindingErrors[0] || blockingStageTimelineMessage || steppedRampBlockingMessage || closedVUserBlockingMessage || goalDrivenBlockingMessage
+                : blockingStageTimelineMessage || steppedRampBlockingMessage || closedVUserBlockingMessage || goalDrivenBlockingMessage
                   || observerEnvelopeError || aggregateEnvelopeError || assignmentValidationError || (scenarioGroupNameError ? 'give each group its own name.' : '')
   const draftSaveHelp = scenarioIncompleteReason
     ? editingId
@@ -5349,10 +5383,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     | { kind: 'scripts' }
     | { kind: 'step'; step: ScenarioWizardStep }
     | { kind: 'run'; tab: RunSettingsTab; section?: ScenarioSettingsSection }
+    | { kind: 'script'; scriptId: string; dataSource?: string }
 
   const jumpToReviewBlocker = (target: ReviewBlockerTarget) => {
     if (target.kind === 'scripts') {
       openScriptComposition()
+      return
+    }
+    if (target.kind === 'script') {
+      startScriptDetour({ scriptId: target.scriptId, ...(target.dataSource ? { dataSource: target.dataSource } : {}) })
       return
     }
     if (target.kind === 'run') {
@@ -5378,7 +5417,31 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     else if (loadModelValidationError) push(loadModelValidationError, 'Fix', { kind: 'step', step: 'review' })
     else if (loadModelValidation?.status === 'blocked') push('Resolve blocked items in Load model validation.', 'Fix', { kind: 'step', step: 'review' })
     if (blockedScriptGroups.length > 0) push('Review and fix scripts that are not ready.', 'Fix in Start', { kind: 'scripts' })
-    for (const msg of bindingErrors) push(msg, 'Fix in Data', { kind: 'step', step: 'data' })
+    // Broken data blocks launching (never saving): a link whose data pool or
+    // table is gone, conflicting live table declarations, error findings.
+    // The check fails open: while it loads, or when it failed, nothing blocks
+    // here (run creation refuses a broken link on the server anyway).
+    for (const row of scenarioDataView.rows) {
+      if (row.state !== 'error') continue
+      const firstError = row.issues.find(issue => issue.severity === 'error')
+      // The script of the group the finding names, else the first user.
+      const use = (firstError?.group && row.usedBy.find(item => item.groupName.toLowerCase() === firstError.group!.toLowerCase())) || row.usedBy[0]
+      const message = firstError?.message
+        || (row.kind === 'project_live_table'
+          ? `${use?.scriptName || 'A script'} links "${row.aliases[0] || row.name}" to a project live table that is not chosen.`
+          : row.key.startsWith('pool-missing:')
+            ? `${use?.scriptName || 'A script'} links "${row.aliases[0] || row.name}" to a data pool, but none is chosen.`
+            : `${use?.scriptName || 'A script'} links "${row.aliases[0] || row.name}" to a data pool that is not available in this project.`)
+      if (canManageScripts && use) push(message, 'Fix in script editor', { kind: 'script', scriptId: use.scriptId, dataSource: use.alias })
+      else push(message, 'Review data', { kind: 'step', step: 'data' })
+    }
+    for (const issue of scenarioDataView.unattachedIssues) {
+      if (issue.severity !== 'error') continue
+      // Scenario-layer findings come from the scenario's parameter overrides,
+      // even those that name no parameter (approval, protected parameters).
+      if (issue.parameter || issue.layer === 'scenario') push(issue.message, 'Fix parameters', { kind: 'run', tab: 'parameters' })
+      else push(issue.message, 'Review data', { kind: 'step', step: 'data' })
+    }
     if (blockingStageTimelineMessage) push(blockingStageTimelineMessage, 'Fix stages', { kind: 'run', tab: 'scenario', section: 'stages' })
     if (steppedRampBlockingMessage) push(steppedRampBlockingMessage, 'Fix ramp', { kind: 'run', tab: 'scenario', section: steppedRampErrorSection(steppedRampBlockingMessage) })
     if (closedVUserBlockingMessage) push(closedVUserBlockingMessage, 'Fix timing', { kind: 'run', tab: 'scenario', section: closedVUserErrorSection(closedVUserBlockingMessage) })
@@ -5401,8 +5464,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }, [
     aggregateEnvelopeError,
     assignmentValidationError,
-    bindingErrors,
     blockedScriptGroups.length,
+    canManageScripts,
+    scenarioDataView.rows,
+    scenarioDataView.unattachedIssues,
     blockingStageTimelineMessage,
     closedVUserBlockingMessage,
     form.duration,
@@ -5433,8 +5498,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       || Boolean(blockingStageTimelineMessage || steppedRampBlockingMessage || closedVUserBlockingMessage || goalDrivenBlockingMessage || slaEditorError || jointEvidenceBlockingMessage || (observerEnvelopeError && !observerNeedsBrowserScript) || aggregateEnvelopeError || assignmentValidationError)
     const monitorRuleCount = form.goal_config?.monitor_rules?.length || 0
     const parameterOverrideTotal = overrideCount(scenarioParameterOverrides)
-    const dataParts: string[] = []
-    if (scenarioBindings.length > 0) dataParts.push(dataPoolLabel)
     const groupPlacementOverrides = formGroups.filter(group => !isGroupPlacementInherited(group.assignment)).length
     const slaGroupOverrides = formGroups.filter(group => group.transactionResponseTimeSlaMs !== undefined).length
     const placementModeLabel = rootAssignment.mode && rootAssignment.mode !== 'auto'
@@ -5548,14 +5611,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       {
         id: 'data',
         label: 'Test data',
-        value: dataParts.length > 0 ? dataParts.join(' · ') : 'No data pool',
-        status: bindingErrors.length > 0
+        value: scenarioDataLabel,
+        status: scenarioLabelView.rows.some(row => row.state === 'error') || scenarioLabelView.unattachedIssues.some(issue => issue.severity === 'error')
           ? 'attention'
-          : scenarioBindings.length > 0
+          : scenarioLabelView.rows.length > 0
             ? 'configured'
             : 'default',
         step: 'data',
-        jumpLabel: 'Open Data',
+        jumpLabel: 'Review data',
       },
       {
         id: 'validation',
@@ -5570,11 +5633,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     aggregateEnvelopeError,
     applicationContext?.releases,
     assignmentValidationError,
-    bindingErrors.length,
     blockedScriptGroups.length,
     blockingStageTimelineMessage,
     closedVUserBlockingMessage,
-    dataPoolLabel,
     effectiveScenarioReleaseId,
     form,
     formGroups,
@@ -5589,8 +5650,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     rootAssignment.mode,
     rootAssignment.recovery_spare_vusers,
     rootAssignment.tolerate_generator_loss,
-    scenarioBindings.length,
     savedInputWarnings.length,
+    scenarioDataLabel,
+    scenarioLabelView.rows,
+    scenarioLabelView.unattachedIssues,
     scenarioGroupNameError,
     scenarioIssues,
     scenarioParameterOverrides,
@@ -5930,13 +5993,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         return { currentValueText: rootAssignment.tolerate_generator_loss ? 'Enabled' : 'Disabled', statusBadge: rootAssignment.tolerate_generator_loss ? 'Configured' : 'Default' }
       case 'placement.failover_continuity':
         return { currentValueText: rootAssignment.failover_policy === 'continue' ? 'Enabled' : 'Disabled', statusBadge: rootAssignment.failover_policy === 'continue' ? 'Configured' : 'Default' }
-      case 'data.pool_source':
-        return { currentValueText: `${scenarioBindings.length} data binding${scenarioBindings.length === 1 ? '' : 's'}`, statusBadge: scenarioBindings.length ? 'Configured' : 'Default' }
-      case 'data.table_lifetime': {
-        const binding = scenarioBindings[rowIdx]
-        const choice = binding ? (binding.access_mode === 'live' ? (binding.scope === 'project' ? 'project' : 'run') : 'snapshot') : undefined
-        return { currentValueText: choice || 'Snapshot', activeOptionValue: choice, statusBadge: choice ? 'Configured' : 'Default' }
-      }
       case 'run.monitor_rules': {
         const rules = form.goal_config?.monitor_rules?.length || 0
         return { currentValueText: `${rules} criterion${rules === 1 ? '' : ' criteria'}`, statusBadge: monitorEditorError ? 'Needs attention' : rules > 0 ? 'Configured' : 'Default' }
@@ -7460,7 +7516,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     inheritedLoading={scenarioInputs.loading}
                     inheritedError={scenarioInputs.error}
                     onRetryInherited={scenarioInputs.retry}
-                    bindings={scenarioBindings}
+                    bindings={[]}
                     parameterOverrides={scenarioParameterOverrides}
                     onParameterOverridesChange={updateScenarioParameterOverrides}
                     scripts={scripts.filter(script => formGroups.some(group => group.script_id === script.id))}
@@ -7589,68 +7645,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         <section className="scenario-wizard-panel scenario-data-editor">
           <div className="scenario-wizard-panel-header">
             <h4 id="scenario-data-step-heading" tabIndex={-1}>Test data</h4>
-            <p>Bind data pools and live tables for this scenario. Each group's parameters are shown for reference.</p>
+            <p>The data this scenario's scripts read. Data is set up in each script.</p>
           </div>
-          <details><summary>Create a data pool without leaving this draft</summary>
-            <p>{canManageDataPools
-              ? "Name the data pool and its columns; add rows afterwards in the data pool's row editor, or import a CSV from the binding's preview."
-              : 'Creating a data pool requires data-pool management permission. Ask an editor or a project administrator to create it in Shared assets › Test data.'}</p>
-            <label data-scenario-field="data.pool_source">New data pool name<input value={newPoolName} onChange={event => setNewPoolName(event.target.value)} /></label>
-            <label data-scenario-field="data.pool_source">Columns (parameter names, separated by commas)<input value={newPoolColumns} placeholder="customer_id, email" onChange={event => setNewPoolColumns(event.target.value)} /></label>
-            <button className="btn btn-secondary" disabled={!canManageDataPools || poolCreating || !newPoolName.trim()} onClick={async () => {
-              const project = activeProjectId
-              const generation = scenarioDraftGenerationRef.current
-              const isCurrentDraft = () => currentProjectIdRef.current === project && scenarioDraftGenerationRef.current === generation
-              if (!project) return
-              setPoolCreating(true)
-              try {
-                const columns = [...new Set(newPoolColumns.split(',').map(column => column.trim()).filter(Boolean))]
-                const unusable = columns.filter(column => !isReferenceableColumnName(column))
-                if (unusable.length) {
-                  setError(`Column ${unusable.join(', ')} can't be used. ${COLUMN_NAME_RULE}`)
-                  return
-                }
-                const pool = await api.createDataPool({ name: newPoolName.trim(), project_id: project, ...(columns.length ? { columns } : {}) })
-                if (!isCurrentDraft()) return
-                invalidateDataPools(pool.project_id || activeProjectId)
-                setForm(previous => ({...previous, data_pools: [...(previous.data_pools || []), {pool_id: pool.id, alias: aliasForPool(pool.name, (previous.data_pools || []).map(binding => binding.alias)), access_mode: 'read_only', selection_strategy: 'sequential'}]}))
-                setNewPoolName(''); setNewPoolColumns(''); setError('')
-              } catch (error) { if (isCurrentDraft()) setError(getErrorMessage(error, 'Unable to create data pool. Your scenario draft is retained.')) }
-              finally { if (isCurrentDraft()) setPoolCreating(false) }
-            }}>{poolCreating ? 'Creating…' : 'Create and attach data pool'}</button>
-          </details>
-
           {scenarioGroupNameError && (
             <Notice tone="warning" action={<button type="button" className="btn btn-sm btn-secondary" onClick={openScriptComposition}>Rename groups</button>}>
               {scenarioGroupNameError} Duplicate groups are labeled with (#position) until renamed.
             </Notice>
           )}
-          <p className="scenario-data-parameters-note">
-            Parameters are edited in Run settings.{' '}
-            <button type="button" className="btn btn-sm btn-secondary" onClick={openParametersTab}>{canManageTests ? 'Edit in Run settings' : 'View in Run settings'}</button>
-          </p>
-          <LazyLoadBoundary title="Data inputs could not be loaded.">
-            <Suspense fallback={<LoadingState what="data inputs" inline />}>
-              <InputsPanel
-                projectId={activeProjectId}
-                layer="scenario"
-                inherited={scenarioInputs.data}
-                inheritedLoading={scenarioInputs.loading}
-                inheritedError={scenarioInputs.error}
-                onRetryInherited={scenarioInputs.retry}
-                bindings={scenarioBindings}
-                onBindingsChange={updateDataBindings}
-                parameterOverrides={scenarioParameterOverrides}
-                onParameterOverridesChange={updateScenarioParameterOverrides}
-                scripts={scripts.filter(script => formGroups.some(group => group.script_id === script.id))}
-                capabilities={{ editBindings: canManageTests, tableChoices: ['snapshot', 'run', 'project'], editParameters: false }}
-                onEditParameters={canManageTests ? openParametersTab : undefined}
-                canManageDataPools={canManageDataPools}
-                canImportRows={canManageDataPools}
-                issues={scenarioIssues}
-              />
-            </Suspense>
-          </LazyLoadBoundary>
+          {renderScenarioDataReview(true)}
         </section>
       )
     }
@@ -7755,9 +7757,41 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       ...(group.parameterOverrides ? { parameter_overrides: group.parameterOverrides } : {}),
       runtime_settings: group.runtimeSettings ? buildRuntimeSettingsPayload(group.runtimeSettings) as StoredScenario['scripts'][number]['runtime_settings'] : undefined,
     })),
-    data_pools: scenarioBindings,
+    data_pools: [],
     runtime_settings: form.runtime_settings,
-  }), [editingId, form.runtime_settings, formGroups, scenarioBindings, scriptsById])
+  }), [editingId, form.runtime_settings, formGroups, scriptsById])
+
+  // The read-only data review: in the builder it links to the script editor
+  // detour and opens Test data in place; in Inspect it links out.
+  const renderScenarioDataReview = (inBuilder: boolean) => (
+    <LazyLoadBoundary title="Test data could not be loaded.">
+      <Suspense fallback={<LoadingState what="test data" inline />}>
+        <ScenarioDataReview
+          check={{ data: scenarioCheckOwnData, loading: scenarioCheck.loading, error: scenarioCheck.error, retry: scenarioCheck.retry }}
+          scriptGroupCount={formGroups.filter(group => group.script_id.trim()).length}
+          scriptsById={scenarioScriptDetails.scriptsById}
+          unavailableScripts={scenarioScriptDetails.unavailable}
+          pools={dataPoolsState.pools}
+          poolsLoaded={dataPoolsState.loaded}
+          projectTables={scenarioProjectTables.tables}
+          permissions={{ canManageScripts, canManageDataPools, canManageTests }}
+          links={inBuilder
+            ? {
+                onEditScript: target => startScriptDetour({ scriptId: target.scriptId, dataSource: target.dataSource }),
+                onOpenTestData: target => setScenarioTestDataDialog(target),
+                onEditParameters: openParametersTab,
+              }
+            : {
+                scriptHref: target => scriptEditorHref(target.scriptId, activeProjectId || '', { dataSource: target.dataSource }),
+                onOpenTestData: target => setScenarioTestDataDialog(target),
+              }}
+          refreshKey={scenarioDataRefresh}
+          onRefresh={refreshScenarioData}
+          {...(inBuilder ? { onGoToStart: openScriptComposition } : {})}
+        />
+      </Suspense>
+    </LazyLoadBoundary>
+  )
 
   const renderReviewSummaryGrid = () => (
     <div className="scenario-review-grid">
@@ -7765,7 +7799,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       <div className="scenario-review-card"><span>Scripts</span><strong>{formGroups.length} group{formGroups.length === 1 ? '' : 's'}</strong></div>
       <div className="scenario-review-card"><span>{form.termination_mode === 'iterations' ? 'Completion' : 'Duration'}</span><strong>{form.termination_mode === 'iterations' ? 'All per-user iterations' : form.duration}</strong></div>
       <div className="scenario-review-card"><span>Mode</span><strong>{form.scenario_mode === 'goal_oriented' ? 'Goal oriented' : 'VUser driven'}</strong></div>
-      <div className="scenario-review-card"><span>Data</span><strong>{dataPoolLabel}</strong></div>
+      <div className="scenario-review-card"><span>Data</span><strong>{scenarioDataLabel}</strong></div>
       <div className="scenario-review-card"><span>Parameter overrides</span><strong>{overrideCount(scenarioParameterOverrides) || 'None'}</strong></div>
       <div className="scenario-review-card"><span>Shakeout</span><strong>{form.script_shakeout ? 'Enabled' : 'Disabled'}</strong></div>
     </div>
@@ -7787,7 +7821,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       {showEditButtons && (
         <>
           <button type="button" className="btn btn-secondary" onClick={() => setWizardStepAndRoute('run')}>Edit runtime and placement</button>
-          <button type="button" className="btn btn-secondary" onClick={() => setWizardStepAndRoute('data')}>Edit data bindings</button>
+          <button type="button" className="btn btn-secondary" onClick={() => setWizardStepAndRoute('data')}>Review data</button>
           <button type="button" className="btn btn-secondary" onClick={openScriptComposition}>Edit scripts and acceptance</button>
         </>
       )}
@@ -7834,7 +7868,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         ? applicationContext?.releases.find(release => release.id === scenarioReleaseId)?.name || scenarioReleaseId
         : ''
     )
-    const dataPoolNameById = new Map(dataPoolsState.pools.map(pool => [pool.id, pool.name]))
     return (
       <section className="page-section scenario-inspect-view" aria-label="Inspect scenario">
         <div className="scenario-builder-header">
@@ -7869,29 +7902,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
           <div className="workspace-companion-main scenario-inspect-main">
             {renderReviewSummaryGrid()}
             {renderRuntimePlacementSummary(false, 'h3')}
-            {scenarioBindings.length > 0 && (
-              <section className="scenario-review-details" aria-label="Data bindings summary">
-                <h3>Data bindings</h3>
-                <ul>
-                  {scenarioBindings.map((binding, index) => {
-                    const bindingSource = binding.pool_name
-                      || dataPoolNameById.get(binding.pool_id)
-                      || (binding.scope === 'project'
-                        ? binding.project_table_id || 'Project table'
-                        : binding.access_mode === 'live' && binding.live_options?.seed_policy === 'empty'
-                          ? 'Empty live table'
-                          : binding.access_mode === 'live' && binding.live_options?.seed_policy === 'original_seed'
-                            ? 'Prior run seed'
-                            : binding.pool_id || 'Unbound')
-                    return (
-                      <li key={`${binding.alias || 'binding'}-${index}`}>
-                        <strong>{binding.alias || `Binding ${index + 1}`}</strong>: {bindingSource} · {binding.access_mode === 'live' ? `${binding.scope === 'project' ? 'Project' : 'Run'} live table` : `Snapshot (${binding.selection_strategy})`}
-                      </li>
-                    )
-                  })}
-                </ul>
-              </section>
-            )}
+            <section className="scenario-review-details" aria-label="Test data">
+              <h3>Test data</h3>
+              {renderScenarioDataReview(false)}
+            </section>
             <LazyLoadBoundary title="Readiness checks could not be loaded.">
               <Suspense fallback={<LoadingState what="readiness checks" inline />}>
                 <NewTestReadiness headingLevel="h3" projectId={activeProjectId || ''} scenario={reviewReadinessScenario} inputsStepLabel="Data" compact />
@@ -7917,7 +7931,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         model={scenarioModel}
                         runPlan={scenarioRunPlan}
                         shapeLabel={shapeLabel}
-                        dataPoolLabel={dataPoolLabel}
+                        dataLabel={scenarioDataLabel}
                         validationStatus={validationLabel}
                         openEnded={form.termination_mode === 'iterations'}
                       />
@@ -7940,7 +7954,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }
 
   if (reviewScriptId) {
-    return <section aria-label="Review scenario script">{!hasTopbarContributionProvider && <button type="button" className="btn btn-secondary" onClick={returnFromReviewScript}>Return to scenario builder</button>}<p>Your scenario draft is retained while you review this script.</p><NavigationGuardRunnerContext.Provider value={prerequisiteNavigationRunner}><LazyLoadBoundary title="The script editor could not be loaded."><Suspense fallback={<LoadingState what="script editor" />}><ScriptsPage applicationRepository={applicationRepository} initialMode="edit" initialEditId={reviewScriptId} {...(scriptDetour?.dataSource || scriptDetour?.parameter ? { initialEditTab: 'parameter-data', initialFocusedDataSourceName: scriptDetour.dataSource, initialFocusedParameterName: scriptDetour.parameter } : {})} onReturnToScenario={returnFromReviewScript} onScriptSaved={(script, handoff) => { setScripts(previous => previous.map(item => item.id === script.id ? script : item)); if (!handoff?.keepAuthoringOpen) setScriptDetour(null) }} /></Suspense></LazyLoadBoundary></NavigationGuardRunnerContext.Provider></section>
+    return <section aria-label="Review scenario script">{!hasTopbarContributionProvider && <button type="button" className="btn btn-secondary" onClick={returnFromReviewScript}>Return to scenario builder</button>}<p>Your scenario draft is retained while you review this script.</p><NavigationGuardRunnerContext.Provider value={prerequisiteNavigationRunner}><LazyLoadBoundary title="The script editor could not be loaded."><Suspense fallback={<LoadingState what="script editor" />}><ScriptsPage applicationRepository={applicationRepository} initialMode="edit" initialEditId={reviewScriptId} {...(scriptDetour?.dataSource || scriptDetour?.parameter ? { initialEditTab: 'parameter-data', initialFocusedDataSourceName: scriptDetour.dataSource, initialFocusedParameterName: scriptDetour.parameter } : {})} onReturnToScenario={returnFromReviewScript} onScriptSaved={(script, handoff) => { setScripts(previous => previous.map(item => item.id === script.id ? script : item)); refreshScenarioData(); if (!handoff?.keepAuthoringOpen) setScriptDetour(null) }} /></Suspense></LazyLoadBoundary></NavigationGuardRunnerContext.Provider></section>
   }
 
   if (prerequisiteScript) {
@@ -8059,7 +8073,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   projectId={activeProject?.id}
                   canManage={canManageTests}
                   canAdmin={canManageProjects}
-                  scenarioOptions={scenarios.map(scenario => ({ id: scenario.id, name: scenario.name, ref_key: scenario.ref_key, data_pools: scenario.data_pools, runtime_settings: scenario.runtime_settings }))}
+                  scenarioOptions={scenarios.map(scenario => ({ id: scenario.id, name: scenario.name, ref_key: scenario.ref_key, runtime_settings: scenario.runtime_settings }))}
                   onOpenTest={onSelectTest}
                   seedScenarioId={planSeedScenarioId ?? undefined}
                   onSeedConsumed={() => setPlanSeedScenarioId(null)}
@@ -8090,6 +8104,21 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         </div>
       )}
 
+      {scenarioTestDataDialog && activeProjectId && (
+        <LazyLoadBoundary dialog title="Test data could not be loaded." onDismiss={() => setScenarioTestDataDialog(null)}>
+          <Suspense fallback={null}>
+            <SharedAssetsDialog
+              projectId={activeProjectId}
+              section="test-data"
+              resourceId={scenarioTestDataDialog.id}
+              onClose={() => {
+                setScenarioTestDataDialog(null)
+                refreshScenarioData()
+              }}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
+      )}
       {inspectingScenario && (
         awaitingInspectDeepLink
           ? <div className="page-section"><LoadingState what="scenario inspection" /></div>
@@ -8213,7 +8242,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     model={scenarioModel}
                     runPlan={scenarioRunPlan}
                     shapeLabel={shapeLabel}
-                    dataPoolLabel={dataPoolLabel}
+                    dataLabel={scenarioDataLabel}
                     validationStatus={validationLabel}
                     compositionGroups={showCompositionPreview ? compositionTimelineGroups : undefined}
                     openEnded={form.termination_mode === 'iterations'}
@@ -8274,7 +8303,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             { message: slaEditorError, onResolve: openSlaErrorTarget },
             { message: jointEvidenceBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', 'advanced') },
             { message: monitorEditorError, onResolve: () => openRunSettingsTarget('monitoring') },
-            { message: bindingErrors[0] || '', onResolve: () => setWizardStepAndRoute('data') },
             { message: observerEnvelopeError, onResolve: () => observerEnvelopeError.toLowerCase().includes('browser-protocol script') ? openScriptComposition() : openRunSettingsTarget('scenario', 'composition') },
             { message: aggregateEnvelopeError, onResolve: () => openRunSettingsTarget('scenario', 'composition') },
             { message: assignmentValidationError, onResolve: () => openRunSettingsTarget('infrastructure') },
@@ -8333,7 +8361,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 const nextIndex = Math.min(scenarioWizardSteps.length - 1, currentWizardIndex + 1)
                 setWizardStepAndRoute(scenarioWizardSteps[nextIndex].id)
               }}
-              disabled={savePending || currentWizardIndex === scenarioWizardSteps.length - 1 || (wizardStep === 'source' && !sourceStepComplete && !goalVariantOnNext) || (wizardStep === 'run' && !wizardStepCompletion.run) || (wizardStep === 'scripts' && !wizardStepCompletion.scripts) || (wizardStep === 'data' && !wizardStepCompletion.data)}
+              disabled={savePending || currentWizardIndex === scenarioWizardSteps.length - 1 || (wizardStep === 'source' && !sourceStepComplete && !goalVariantOnNext) || (wizardStep === 'run' && !wizardStepCompletion.run) || (wizardStep === 'scripts' && !wizardStepCompletion.scripts)}
             >
               Next
             </button>}

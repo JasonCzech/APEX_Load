@@ -65,26 +65,3 @@ func TestValidateScenarioLoadModelRejectsForeignPoolBeforeReadingRows(t *testing
 		t.Fatalf("foreign pool row reads = %d, want 0", spy.rowReads)
 	}
 }
-
-func TestValidateAndSaveUseTheSameDataPoolBindingNormalization(t *testing.T) {
-	spy := &loadModelDataPoolSpy{pool: &storage.SharedDataPool{ID: "pool-a", ProjectID: "project-a", Name: "Pool A"}}
-	runner := loadModelProjectRunner(t, spy)
-	req := CreateScenarioRequest{
-		Name: "Duplicate aliases", Duration: "1m",
-		Groups: []CreateGroupEntry{{ScriptID: "script-project-a", VUsers: 1}},
-		DataPools: []storage.ScenarioDataPoolBinding{
-			{PoolID: "pool-a", Alias: " Customers "},
-			{PoolID: "pool-a", Alias: "customers"},
-		},
-	}
-	_, validationErr := runner.ValidateScenarioLoadModel(req)
-	_, saveErr := runner.StoreScenario(req)
-	for operation, err := range map[string]error{"validate": validationErr, "save": saveErr} {
-		if err == nil || !strings.Contains(err.Error(), "duplicate data pool binding alias") {
-			t.Fatalf("%s error = %v, want duplicate alias rejection", operation, err)
-		}
-	}
-	if spy.rowReads != 0 {
-		t.Fatalf("row reads = %d, want normalization failure before row access", spy.rowReads)
-	}
-}

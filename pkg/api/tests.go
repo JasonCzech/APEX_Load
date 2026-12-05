@@ -1298,7 +1298,6 @@ func cloneManagedTestFieldsLocked(test *ManagedTest) *ManagedTest {
 	cloned.browserClockTracker = nil
 	cloned.FolderID = cloneStringPtr(test.FolderID)
 	cloned.DataPools = cloneScenarioDataPoolBindings(test.DataPools)
-	cloned.scenarioDataPools = cloneScenarioDataPoolBindings(test.scenarioDataPools)
 	cloned.Groups = scrubTestGroupAssignments(cloneArchiveTestGroups(test.Groups))
 	cloned.CapacityAdvisory = cloneCapacityAdvisory(test.CapacityAdvisory)
 	cloned.RuntimeSettingsReview = cloneRuntimeSettingsReview(test.RuntimeSettingsReview)

@@ -45,14 +45,10 @@ func TestCreateTestRequestFromScenarioPreservesRevisionDataPoolSnapshot(t *testi
 		}
 	})
 
-	t.Run("omitted bindings inherit the current scenario", func(t *testing.T) {
+	t.Run("omitted bindings stay empty: a scenario supplies none", func(t *testing.T) {
 		got := createTestRequestFromScenario(CreateTestRequest{}, scenario)
-		if len(got.DataPools) != 1 || got.DataPools[0] != currentBinding {
-			t.Fatalf("omitted bindings did not inherit scenario bindings: %+v", got.DataPools)
-		}
-		got.DataPools[0].Alias = "mutated"
-		if scenario.DataPools[0].Alias != "customers" {
-			t.Fatalf("inherited request aliases the mutable scenario snapshot: %+v", scenario.DataPools)
+		if len(got.DataPools) != 0 {
+			t.Fatalf("omitted bindings inherited the scenario's (retired) bindings: %+v", got.DataPools)
 		}
 	})
 }

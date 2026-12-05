@@ -318,7 +318,7 @@ func TestPostgresPhase3PreChangeRefusalRotationAndTerminateExpiredLease(t *testi
 	}
 }
 
-func TestPostgresPhase3RebindIdleFleetPoolSlotAndV109V110Guards(t *testing.T) {
+func TestPostgresPhase3RebindIdleFleetPoolSlotAndV110V111Guards(t *testing.T) {
 	pg, dsn := newPostgresTestStore(t, "phase3_q3_rebind")
 	s := pg.SQLiteStore
 	ctx := context.Background()
@@ -388,7 +388,7 @@ func TestPostgresPhase3RebindIdleFleetPoolSlotAndV109V110Guards(t *testing.T) {
 		t.Fatalf("expected bumped generation & cleared owner on slot 1 lease, got %+v err=%v", slot1Lease, err)
 	}
 
-	// Non-slot-aware session must be blocked from acquiring Primary while a worker-slot fleet pool exists (v109 guard).
+	// Non-slot-aware session must be blocked from acquiring Primary while a worker-slot fleet pool exists (v110 guard).
 	if err := s.ReleaseSchedulerLease(ExecutionLeaseName, term0.OwnerID); err != nil {
 		t.Fatalf("release primary lease: %v", err)
 	}
@@ -398,7 +398,7 @@ func TestPostgresPhase3RebindIdleFleetPoolSlotAndV109V110Guards(t *testing.T) {
 	}
 	defer rawDB.Close()
 	if _, err := rawDB.ExecContext(ctx, `UPDATE scheduler_leases SET owner_id = 'legacy', acquired_at = clock_timestamp(), expires_at = clock_timestamp() + INTERVAL '1 minute' WHERE name = $1`, ExecutionLeaseName); err == nil {
-		t.Fatal("expected v109 trigger to block non-slot-aware Primary takeover while fleet_pools.execution_slot > 0 exists")
+		t.Fatal("expected v110 trigger to block non-slot-aware Primary takeover while fleet_pools.execution_slot > 0 exists")
 	}
 
 	// Re-acquire Primary cleanly with slot-aware store, then rebind pool back 1 -> 0.

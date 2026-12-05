@@ -1968,15 +1968,6 @@ export function useScriptApi() {
 
   const listScenarioDataPools = useCallback((scenarioId: string) => request<ScenarioDataPoolResponse>(`/scenarios/${scenarioId}/data-pools`), [])
 
-  // Data-pool bindings have no revision of their own, so the write presents
-  // the baseline the caller's bindings were read with.
-  const updateScenarioDataPools = useCallback(
-    (scenarioId: string, dataPools: ScenarioDataPoolBinding[], baseline: ScenarioAuthoringBaseline) => {
-      const admitted = admitScenarioAuthoringBaseline(baseline?.projection, baseline?.etag ?? null, scenarioId)
-      return request<ScenarioDataPoolResponse>(`/scenarios/${encodeURIComponent(scenarioId)}/data-pools`, { method: 'PUT', headers: { 'If-Match': admitted.etag }, body: JSON.stringify({ data_pools: dataPools }) })
-    },
-    [],
-  )
 
   return useMemo(
     () => ({
@@ -2117,7 +2108,6 @@ export function useScriptApi() {
       importDataPoolRows,
       exportDataPoolRows,
       listScenarioDataPools,
-      updateScenarioDataPools,
     }),
     [
       listScripts,
@@ -2257,7 +2247,6 @@ export function useScriptApi() {
       importDataPoolRows,
       exportDataPoolRows,
       listScenarioDataPools,
-      updateScenarioDataPools,
     ],
   )
 }

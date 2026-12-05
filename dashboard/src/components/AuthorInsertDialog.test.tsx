@@ -13,7 +13,6 @@ let root: Root
 const usage: DataAliasUsage[] = [{ alias: 'orders', columns: ['id'], operations: ['read'], nativeOperations: [], mutates: false, kinds: [], readsEachIteration: false, suppliedByScript: false, steps: [] }]
 const sharedData: InsertSharedData = {
   usage,
-  bindings: new Map([['orders', [{ scenarioId: 's', scenarioName: 'Checkout', binding: { alias: 'orders', pool_id: '', access_mode: 'live', selection_strategy: 'manual' }, choice: 'run', kind: 'vts_columns' }]]]),
   context: alias => ({ alias, columns: ['id'], taken: new Set(['row', 'orders']), names: new Set(), earlier: { record_id: [], record_version: [], lease: [] }, variables: new Set() }),
 }
 
@@ -68,14 +67,12 @@ describe('AuthorInsertDialog shared data', () => {
     expect(onInsert).toHaveBeenCalledWith({ name: 'Read a row by ID or position (orders)', type: 'live_table', target: '', params: { alias: 'orders', operation: 'read', result_prefix: 'order_row', position: 1, on_empty: 'error' } })
   })
 
-  it('inserts a linked template, saying which kind of table it needs and where the alias is bound otherwise', async () => {
+  it('inserts a linked template, saying which kind of table it needs', async () => {
     const onInsertMany = vi.fn()
     await render({ onInsertMany })
     await select('template:lease_ack')
-    expect(dialog().textContent).toContain('Needs a work queue table. orders is a shared columns table in Checkout.')
-    // A stray space does not hide where the alias is bound.
+    expect(dialog().textContent).toContain('Needs a work queue table.')
     await type(field('Table alias'), 'orders ')
-    expect(dialog().textContent).toContain('orders is a shared columns table in Checkout.')
     expect(dialog().textContent).toContain('Inserts 3 steps: Lease a row from orders, When a row was leased, Acknowledge the leased row. Your own steps go before “Acknowledge the leased row”.')
     await type(field('Table alias'), '1bad')
     await click('Insert 3 steps')

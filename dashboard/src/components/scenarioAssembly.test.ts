@@ -77,18 +77,12 @@ function testFromCreate(payload: CreateTestPayload, id: string): TestSummary {
 }
 
 describe('scenario assembly', () => {
-  it('preserves explicit live bindings through form edits, save, reopen, and run creation', () => {
+  it('the scenario save payload has no data_pools', () => {
     const stored = kitchenSinkScenario()
-    const binding = { pool_id: '', alias: 'work', access_mode: 'live' as const, selection_strategy: 'manual' as const, live_options: { seed_policy: 'empty' as const, columns: ['id', 'email'], end_mode: 'discard' as const } }
     const form = scenarioFormStateFromStoredScenario(stored, '')
-    form.data_pools = [binding]
-    const draft = scenarioDraftFromForm(form)
-    const saved = scenarioUpsertPayload(draft)
-    expect(saved.data_pools).toEqual([binding])
-    expect(scenarioUpsertPayload(scenarioDraftFromStoredScenario(storedFromUpsert(saved, stored.id))).data_pools).toEqual([binding])
-    expect(scenarioCreatePayload(draft).data_pools).toEqual([binding])
-    binding.live_options.columns.push('later_edit')
-    expect(draft.dataPools?.[0].live_options?.columns).toEqual(['id', 'email'])
+    expect(form).not.toHaveProperty('data_pools')
+    const saved = scenarioUpsertPayload(scenarioDraftFromForm(form))
+    expect(saved).not.toHaveProperty('data_pools')
   })
   it('round-trips every field of a saved scenario through save and reload (TestHub)', () => {
     const stored = kitchenSinkScenario()
@@ -102,8 +96,9 @@ describe('scenario assembly', () => {
       assignment: { mode: 'specific_hosts', selected_targets: ['gen-a:9090', 'gen-b:9090'], required_labels: { zone: 'east' }, tolerate_generator_loss: true, failover_policy: 'continue', recovery_spare_vusers: 0 },
       goal_config: { p95_latency_ms: 800, max_error_pct: 0, stop_on_sla_breach: false, stop_on_max_errors: true, sla_breach_window: '45s', transaction_rules: [{ transaction: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 900 }] },
       traffic_profile: stored.traffic_profile,
-      data_pools: [{ pool_id: 'pool-1', pool_name: 'Users', alias: 'users', access_mode: 'read_only', selection_strategy: 'sequential' }],
     })
+    // Scenario data bindings are retired: a save sends none.
+    expect(first).not.toHaveProperty('data_pools')
     expect(first.runtime_settings).toMatchObject({
       pacing: { type: 'fixed_delay', delay_ms: 0 }, error_handling: { continue_on_error: false, snapshot_on_error: true },
       run_logic: { iterations: 3, auto_transactions: 'per_action' }, log: { level: 'debug' }, env: { REGION: 'east' },
@@ -201,10 +196,10 @@ describe('scenario assembly', () => {
     const draft = scenarioDraftFromStoredScenario(kitchenSinkScenario(), )
     const created = scenarioCreatePayload(buildInitialScenarioDraft(draft, []), { projectId: 'proj', folderId: null })
     expect(created).toMatchObject({ project_id: 'proj', folder_id: null, name: 'Checkout' })
-    // A new run keeps the scenario's traffic profile and pool bindings: it
-    // has no source run to inherit them from.
+    // A new run keeps the scenario's traffic profile: it has no source run to
+    // inherit it from. A scenario's (retired) data bindings are not carried.
     expect(created.traffic_profile).toEqual(kitchenSinkScenario().traffic_profile)
-    expect(created.data_pools).toEqual(kitchenSinkScenario().data_pools)
+    expect(created.data_pools).toBeUndefined()
     // The queued run reloads into the revision editor; saving it unchanged
     // creates the same run (a new queued copy of it).
     const revision = scenarioCreatePayload(buildScenarioDraftFromTest(testFromCreate(created, 'run-1')))

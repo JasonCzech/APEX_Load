@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -150,11 +151,9 @@ func TestLiveTableDomainPolicyAppliesToAuthoringAndMaterialization(t *testing.T)
 	if _, err := server.runner.CreateTest(directDataPoolContractRequest(scriptID, live)); err == nil || !strings.Contains(err.Error(), "disabled for this domain") {
 		t.Fatalf("live materialization bypassed policy: %v", err)
 	}
-	if _, err := server.runner.StoreScenario(CreateScenarioRequest{Name: "Live scenario", Duration: "1m", Groups: []CreateGroupEntry{{ScriptID: scriptID, VUsers: 1}}, DataPools: live}); err == nil || !strings.Contains(err.Error(), "disabled for this domain") {
-		t.Fatalf("live scenario bypassed policy: %v", err)
-	}
-	if err := server.validateScenarioDataPoolProjects(storage.DefaultProjectID, live); err == nil || !strings.Contains(err.Error(), "disabled for this domain") {
-		t.Fatalf("binding edit bypassed policy: %v", err)
+	// A scenario carries no bindings at all (retired), live or not.
+	if _, err := server.runner.StoreScenario(CreateScenarioRequest{Name: "Live scenario", Duration: "1m", Groups: []CreateGroupEntry{{ScriptID: scriptID, VUsers: 1}}, DataPools: live}); !errors.Is(err, errScenarioDataBindingsRetired) {
+		t.Fatalf("live scenario: %v, want errScenarioDataBindingsRetired", err)
 	}
 	if _, err := server.runner.CreateTest(directDataPoolContractRequest(scriptID, []storage.ScenarioDataPoolBinding{{PoolID: poolID, Alias: "jobs", AccessMode: "read_only"}})); err != nil {
 		t.Fatalf("readonly affected by live policy: %v", err)

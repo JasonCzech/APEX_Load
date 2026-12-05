@@ -57,7 +57,6 @@ export interface BuildDataWorkspaceNavOptions {
   sharedUsage: DataAliasUsage[]
   unreviewedRawDatasets?: ReadonlySet<number>
   unboundAliases?: ReadonlySet<string>
-  mismatchAliases?: ReadonlySet<string>
 }
 
 function datasetSubtitle(script: ScriptDefinition, index: number): string {
@@ -93,10 +92,8 @@ export function buildDataWorkspaceNav({
   sharedUsage,
   unreviewedRawDatasets,
   unboundAliases,
-  mismatchAliases,
 }: BuildDataWorkspaceNavOptions): DataWorkspaceNav {
   const unboundKeys = new Set(Array.from(unboundAliases || [], alias => normalizeParameterDataLookup(alias)))
-  const mismatchKeys = new Set(Array.from(mismatchAliases || [], alias => normalizeParameterDataLookup(alias)))
   const usagesByName = allParameterUsagesByCanonicalName(script)
 
   const parameters: DataWorkspaceNavItem[] = (script.parameters || []).map((parameter, index) => {
@@ -165,13 +162,11 @@ export function buildDataWorkspaceNav({
     const subtitle = [modeSummary, opsSummary || (modeSummary ? '' : 'Shared alias'), colsSummary].filter(Boolean).join(' · ')
     const aliasKey = normalizeParameterDataLookup(item.alias)
     const isUnbound = unboundKeys.has(aliasKey)
-    const hasMismatch = mismatchKeys.has(aliasKey)
     const badges: string[] = []
     if (isUnbound) badges.push('Not supplied')
-    if (hasMismatch) badges.push('Binding mismatch')
     if (item.suppliedByScript) badges.push('Also a dataset in this script')
     const badge = badges[0]
-    const badgeTone = isUnbound || hasMismatch ? 'warning' : badges.length > 0 ? 'info' : undefined
+    const badgeTone = isUnbound ? 'warning' : badges.length > 0 ? 'info' : undefined
     return {
       section: 'shared',
       key: `shared:${item.alias}`,

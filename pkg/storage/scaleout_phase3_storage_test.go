@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func TestPhase3Migrations107Through110AndSlotGuardsSQLite(t *testing.T) {
+func TestPhase3Migrations108Through111AndSlotGuardsSQLite(t *testing.T) {
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "phase3_schema.db"))
 	if err != nil {
 		t.Fatalf("NewSQLiteStore: %v", err)
@@ -18,7 +18,7 @@ func TestPhase3Migrations107Through110AndSlotGuardsSQLite(t *testing.T) {
 	defer store.Close()
 
 	ctx := context.Background()
-	for _, version := range []int{107, 108, 109, 110} {
+	for _, version := range []int{108, 109, 110, 111} {
 		var count int
 		if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, version).Scan(&count); err != nil {
 			t.Fatalf("query schema_migrations(%d): %v", version, err)

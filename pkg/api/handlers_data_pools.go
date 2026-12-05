@@ -940,142 +940,18 @@ func (s *Server) requireDataPoolRow(w http.ResponseWriter, poolID string, rowID 
 	return nil, false
 }
 
+// handleListScenarioDataPools answers an empty list: scenario data bindings
+// are retired (scripts link their own data).
 func (s *Server) handleListScenarioDataPools(w http.ResponseWriter, r *http.Request) {
-	if s.store == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"data_pools": []storage.ScenarioDataPoolBinding{}, "count": 0})
-		return
-	}
-	bindings, err := s.store.ListScenarioDataPoolBindings(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if bindings == nil {
-		bindings = []storage.ScenarioDataPoolBinding{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data_pools": bindings, "count": len(bindings)})
+	writeJSON(w, http.StatusOK, map[string]any{"data_pools": []storage.ScenarioDataPoolBinding{}, "count": 0})
 }
 
+// handleUpdateScenarioDataPools refuses every request: scenario data bindings
+// are retired.
+//
+// OpenAPI-Responses: 410
 func (s *Server) handleUpdateScenarioDataPools(w http.ResponseWriter, r *http.Request) {
-	if s.store == nil {
-		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
-		return
-	}
-	scenarioID := r.PathValue("id")
-	scenario, ok := s.runner.GetScenario(scenarioID)
-	if !ok {
-		writeError(w, http.StatusNotFound, "scenario not found")
-		return
-	}
-	scenarioID = scenario.ID
-	admission, admitted := s.admitScenarioWriter(w, r, scenarioID, scenario.ProjectID)
-	if !admitted {
-		return
-	}
-	var req struct {
-		DataPools []storage.ScenarioDataPoolBinding `json:"data_pools"`
-	}
-	if !decodeJSONBody(w, r, &req) {
-		return
-	}
-	bindings, err := normalizeScenarioDataPoolBindings(scenarioID, req.DataPools)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := s.validateScenarioDataPoolProjects(scenario.ProjectID, bindings); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	for i, ref := range scenario.Scripts {
-		stored, ok := s.runner.GetScript(ref.ScriptID)
-		if !ok || stored == nil || stored.Script == nil {
-			continue
-		}
-		groupName := effectiveGroupName(ref.Name, stored.Name, i, len(scenario.Scripts))
-		patched, _ := dsl.ApplyParameterPatches(stored.Script.Parameters, ref.ParameterOverrides)
-		if _, err := checkScenarioBindingReplacement(s.store, scenario.ProjectID, groupName, stored.Script, patched, bindings); err != nil {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("group %q: %s", groupName, err))
-			return
-		}
-	}
-	var updatedAt time.Time
-	var revision string
-	var updated bool
-	if admission.guarded() {
-		updatedAt, revision, updated, err = admission.store.UpdateScenarioDataPoolBindingsGuarded(scenarioID, bindings, scenario.UpdatedAt, admission.guard)
-	} else {
-		updater, ok := s.store.(interface {
-			UpdateScenarioDataPoolBindingsIfUnchanged(string, []storage.ScenarioDataPoolBinding, time.Time) (time.Time, bool, error)
-		})
-		if !ok {
-			writeError(w, http.StatusNotImplemented, "optimistic scenario data-pool updates are not supported by this storage backend")
-			return
-		}
-		updatedAt, updated, err = updater.UpdateScenarioDataPoolBindingsIfUnchanged(scenarioID, bindings, scenario.UpdatedAt)
-	}
-	if err != nil {
-		if writeScenarioWriterError(w, err) {
-			if errors.Is(err, storage.ErrScenarioAuthoringOutcomeUnknown) {
-				s.runner.refreshScenariosAfterDurableMismatch()
-			}
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if !updated {
-		// The compare-and-swap proves the cached updated_at is not the stored
-		// one, whether or not the content token moved, so the retry the
-		// response asks for must see a rebuilt cache.
-		s.runner.forgetScenarioContentToken()
-		s.runner.refreshScenariosForHARead(true)
-		writeError(w, http.StatusConflict, "scenario changed while data-pool bindings were being updated; reload and retry")
-		return
-	}
-	if !s.runner.replaceScenarioDataPools(scenarioID, bindings, scenario.UpdatedAt, updatedAt) {
-		s.runner.refreshScenariosAfterDurableMismatch()
-	}
-	setScenarioWriterETag(w, revision)
-	s.recordAuditEvent(r, "scenario.data_pools.update", "success", "scenario", scenarioID, scenario.ProjectID, map[string]any{"binding_count": len(bindings)})
-	writeJSON(w, http.StatusOK, map[string]any{"data_pools": bindings, "count": len(bindings)})
-}
-
-func (s *Server) validateScenarioDataPoolProjects(projectID string, bindings []storage.ScenarioDataPoolBinding) error {
-	if hasLiveDataPools(bindings) {
-		if err := s.runner.validateLiveTablePolicy(normalizeProjectID(projectID)); err != nil {
-			return err
-		}
-	}
-	if s.store == nil || len(bindings) == 0 {
-		return nil
-	}
-	expectedProjectID := normalizeProjectID(projectID)
-	for _, binding := range bindings {
-		if binding.Scope == "project" {
-			if err := validateProjectLiveTableReference(s.store, expectedProjectID, binding); err != nil {
-				return err
-			}
-			continue
-		}
-		if liveTableBindingHasNoPool(binding) || liveTableBindingUsesFrozenSeed(binding) {
-			continue
-		}
-		pool, err := s.store.GetDataPool(binding.PoolID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("data pool %q not found", binding.PoolID)
-			}
-			return fmt.Errorf("load data pool %q: %w", binding.PoolID, err)
-		}
-		if normalizeProjectID(pool.ProjectID) != expectedProjectID {
-			return fmt.Errorf("data pool %q does not belong to scenario project", binding.PoolID)
-		}
-		if err := errDataPoolArchived(pool); err != nil {
-			return err
-		}
-	}
-	return nil
+	writeScenarioDataBindingsRetired(w, http.StatusGone, scenarioDataBindingsRetiredMessage)
 }
 
 // handleImportDataPoolRows bulk-loads rows from an uploaded CSV/DAT file.

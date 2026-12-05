@@ -288,7 +288,7 @@ describe('ExecutionPlansPanel', () => {
     expect(plansApiMock.updateExecutionPlan).toHaveBeenCalledWith('p1', expect.objectContaining({ revision: 7, name: 'renamed' }))
   })
 
-  it('keeps a live override as saved and shows the scenario live tables', async () => {
+  it('keeps a live override as saved and notes run-scoped tables in a sequential plan', async () => {
     const live = { pool_id: '', alias: 'work', access_mode: 'live' as const, selection_strategy: 'lease' as const, scope: 'run' as const, live_options: { profile: 'native_queue' as const, seed_policy: 'empty' as const, columns: ['job_id'] } }
     const existing = plan({ run_mode: 'sequential', entries: [{ order: 0, scenario_id: 's1', enabled: true, data_pools: [live] }] })
     plansApiMock.listExecutionPlans.mockResolvedValue({ execution_plans: [existing], count: 1 })
@@ -311,7 +311,7 @@ describe('ExecutionPlansPanel', () => {
     await flush()
     const inputsDialog = document.querySelector('[data-testid="plan-entry-inputs-dialog"]')
     expect(inputsDialog?.textContent).toContain('work — live table, this run only')
-    expect(inputsDialog?.textContent).toContain("The scenario's live tables: jobs (this run only).")
+    // Scenario data bindings are retired: the note names no scenario live tables.
     expect(inputsDialog?.textContent).toContain('rows do not pass from one entry to the next')
     await act(async () => {
       Array.from(inputsDialog?.querySelectorAll<HTMLButtonElement>('button') || []).find(button => button.textContent === 'Cancel')?.click()
