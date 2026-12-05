@@ -27,6 +27,20 @@ DESTRUCTIVE = "Destructive or admin action; requires confirm=true and reason."
 # Runtime override rows (scenario, group, run, plan entry and session
 # runtime settings). docs/RUNTIME_SETTINGS_PARITY.md is the one reference.
 RUNTIME_OVERRIDE_REFERENCE = "docs/RUNTIME_SETTINGS_PARITY.md#runtime-override-rows"
+
+# Search and sort for the two data pool row reads (GET /data-pools/{id} and
+# GET /data-pools/{id}/rows).
+DATA_POOL_ROW_QUERY_HINT = (
+    "Rows page with query.limit (at most 100) and query.offset. query.search keeps rows with a value containing it, "
+    "ignoring letter case (at most 200 characters; keys and row status are not searched); query.sort names a column "
+    "and query.order is asc (default) or desc: numbers by value, then text, with blank values last; ties keep stored "
+    "order. total is how many rows match, unfiltered_total the data pool's row count, and has_more is offset+count < total. "
+    "A sorted read pages up to row 10,000: a page reaching past it is cut short, and offset 10,000 or more answers 400 (narrow the search). Pass back the revision of the first page "
+    "as query.revision on later pages: if the rows changed in between the answer is 409, so reload from offset 0. "
+    "An empty revision (the rows kept changing while the page was read) fences nothing: read again before using it as if_rows_revision. "
+    "Search, sort, order and revision cannot be combined with query.cursor. A 503 means row searches are busy: retry."
+)
+
 RUNTIME_ROW_HINT = (
     "A runtime settings row with a non-empty override_fields applies only the listed paths (list valid paths with dsl_config_catalog, query.scope=scenario); "
     "without override_fields each section it gives replaces the script's whole section, except web_runtime, java_vuser, the compact browser block and env, which merge. "
@@ -278,10 +292,10 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
 
     EndpointTool("data_pool_list", "GET", "/data-pools", f"{READ} List shared data pools.", default_project=True),
     EndpointTool("data_pool_create", "POST", "/data-pools", f"{WRITE} Create a shared data pool. payload.id is optional: a UUID you choose, so a retry after a lost answer can tell whether the first attempt created the data pool. An id already in use, in any project, answers 409 with code data_pool_id_exists and overwrites nothing.", True, False, True),
-    EndpointTool("data_pool_get", "GET", "/data-pools/{id}", f"{READ} Get a shared data pool. Pass query.run_columns=true to also get run_columns, what a run reads of its columns: columns (the listed columns, then the other keys of active rows), row_columns (the keys active rows carry, spelled as a script must read them), empty_columns (columns no active row has a value for; a test or replay that reads one is refused), active_rows, scanned_rows, and complete, which is false when the scan stopped at 50,000 stored rows, so a column or value may still be in later rows."),
+    EndpointTool("data_pool_get", "GET", "/data-pools/{id}", f"{READ} Get a shared data pool. Pass query.run_columns=true to also get run_columns, what a run reads of its columns: columns (the listed columns, then the other keys of active rows), row_columns (the keys active rows carry, spelled as a script must read them), empty_columns (columns no active row has a value for; a test or replay that reads one is refused), active_rows, scanned_rows, and complete, which is false when the scan stopped at 50,000 stored rows, so a column or value may still be in later rows. {DATA_POOL_ROW_QUERY_HINT}"),
     EndpointTool("data_pool_update", "PUT", "/data-pools/{id}", f"{WRITE} Update a shared data pool.", True),
     EndpointTool("data_pool_delete", "DELETE", "/data-pools/{id}", f"{DESTRUCTIVE} Delete a shared data pool. Refused with 409 and code data_pool_in_use while a scenario binds it or a script dataset links it (type data_pool). To delete it only while it is as you read it, pass any of query.if_updated_at (data_pool.updated_at as data_pool_get returned it, RFC 3339), query.if_rows_revision (the revision data_pool_get returned) and query.if_columns (data_pool.columns as data_pool_get returned them, in order, as a list or its JSON text; [] when it lists none; not run_columns): a data pool changed since answers 409 with code data_pool_changed and is kept.", True, True),
-    EndpointTool("data_pool_row_list", "GET", "/data-pools/{id}/rows", f"{READ} List data-pool rows."),
+    EndpointTool("data_pool_row_list", "GET", "/data-pools/{id}/rows", f"{READ} List data-pool rows. {DATA_POOL_ROW_QUERY_HINT}"),
     EndpointTool("data_pool_row_create", "POST", "/data-pools/{id}/rows", f"{WRITE} Create a data-pool row.", True),
     EndpointTool("data_pool_row_update", "PUT", "/data-pools/{id}/rows/{row_id}", f"{WRITE} Update a data-pool row.", True),
     EndpointTool("data_pool_row_delete", "DELETE", "/data-pools/{id}/rows/{row_id}", f"{DESTRUCTIVE} Delete a data-pool row.", True, True),

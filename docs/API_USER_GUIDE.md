@@ -636,9 +636,21 @@ Data pools are project-scoped reusable row sets. They can be bound to scenarios 
 
 Row `status` is free text; rows whose status is `consumed`, `used`, `disabled`, `inactive`, or `exhausted` are excluded from run snapshots, exports with `?status=active`, and load-model row counts — every other status (including blank) executes. Archiving a data pool (`archived_at`) blocks new bindings, imports, and run creation until it is restored; on `PUT /api/v1/data-pools/{id}` an omitted `archived_at` leaves the archive state unchanged, an explicit `null` restores, and a timestamp archives. `PUT` requests must echo the previously read `updated_at` (data pools) or `version` (rows) as an optimistic-concurrency token; a mismatch returns `409`.
 
+`GET /api/v1/data-pools/{id}` and `GET /api/v1/data-pools/{id}/rows` page rows with `limit` (at most 100) and `offset`, or with `cursor` for a stable keyset sweep. They also search and sort on the server:
+
+- `search` keeps rows that have a value containing the text, ignoring letter case. Keys and row status are not searched. It is trimmed and holds at most 200 characters.
+- `sort` names a column; `order` is `asc` (the default) or `desc`. Numbers sort by value, then text by its lower-case form, and blank or missing values come last in both directions. Rows with equal values keep their stored order. A column the data pool lists, or that any row carries, can be sorted; another answers `400`.
+- `total` is how many rows match, `unfiltered_total` the data pool's row count, and `has_more` is `offset + count < total`.
+- A sorted read pages up to row 10,000: a page that reaches past it is cut short there (the answer's `limit` says so), and an `offset` of 10,000 or more answers `400`, so narrow the search.
+- Send the `revision` of the first page back as `revision` on later pages. If the rows changed in between, the answer is `409`: reload from offset 0. This works for plain offset pages too. A page read while the rows kept changing comes back with an empty `revision`, which fences nothing: read it again before using it as a precondition (for example `if_rows_revision` on delete).
+- `search`, `sort`, `order` and `revision` cannot be combined with `cursor` (`400`).
+- A search or sort reads the whole data pool, so the controller runs two at a time; a request that waits more than 10 seconds for its turn gets `503` with `Retry-After: 1`.
+
 - `GET /api/v1/data-pools` — List data pools
 - `POST /api/v1/data-pools` — Create a data pool
+- `GET /api/v1/data-pools/{id}` — Get a data pool with a page of its rows (search, sort and paging as above)
 - `PUT /api/v1/data-pools/{id}` — Update or archive a data pool
+- `GET /api/v1/data-pools/{id}/rows` — List a page of rows (search, sort and paging as above)
 - `POST /api/v1/data-pools/{id}/rows/import` — Import rows (MCP `full` toolset: `data_pool_rows_import`, with optional `dry_run` preview)
 - `GET /api/v1/data-pools/{id}/rows/export` — Export rows (MCP `full` toolset: `data_pool_rows_export`)
 - `POST /api/v1/scenarios/effective-inputs` — Preview effective data bindings and parameters for a scenario, execution-plan entry, or run draft

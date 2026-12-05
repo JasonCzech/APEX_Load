@@ -6659,6 +6659,15 @@ func (o *sqliteStoreOverlay) PublishRunEvidenceReceipts(a0 string) (int64, error
 	return o.base().PublishRunEvidenceReceipts(a0)
 }
 
+func (o *sqliteStoreOverlay) QueryDataPoolRows(a0 context.Context, a1 string, a2 storage.DataPoolRowQuery) (storage.DataPoolRowQueryResult, error) {
+	if fake, ok := o.fake.(interface {
+		QueryDataPoolRows(context.Context, string, storage.DataPoolRowQuery) (storage.DataPoolRowQueryResult, error)
+	}); ok {
+		return fake.QueryDataPoolRows(a0, a1, a2)
+	}
+	return o.base().QueryDataPoolRows(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) QueueMonitorObjectCleanup(a0 string, a1 string, a2 string) error {
 	if fake, ok := o.fake.(interface {
 		QueueMonitorObjectCleanup(string, string, string) error
