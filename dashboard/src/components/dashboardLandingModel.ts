@@ -1,5 +1,6 @@
 import type { RunArchiveReport, TestSummary } from '../types'
 import { formatDateTime } from '../utils/dateTime'
+import { liveRunErrorPercent } from '../utils/liveErrorRate'
 import { rcaSummaryLine } from './rca/rcaModel'
 
 export type AcceptanceState = 'Pass' | 'Fail' | 'Inconclusive' | 'Not assessed' | 'Unavailable' | 'Loading'
@@ -85,8 +86,9 @@ export function buildDashboardAttention(
   }
   for (const test of active) {
     const metrics = test.live_metrics
-    if (metrics && metrics.error_pct >= 1) {
-      items.push({ id: `run-errors:${test.id}`, tone: 'danger', title: `${test.name} errors`, detail: `${metrics.error_pct.toFixed(2)}% current error rate`, testId: test.id })
+    const errorPct = liveRunErrorPercent(metrics) ?? metrics?.error_pct
+    if (metrics && errorPct !== undefined && errorPct >= 1) {
+      items.push({ id: `run-errors:${test.id}`, tone: 'danger', title: `${test.name} errors`, detail: `${errorPct.toFixed(2)}% current error rate`, testId: test.id })
     }
     if (metrics && metrics.avg_response_ms >= 1000) {
       items.push({ id: `run-latency:${test.id}`, tone: 'warning', title: `${test.name} latency`, detail: `${metrics.avg_response_ms.toFixed(0)} ms average response`, testId: test.id })

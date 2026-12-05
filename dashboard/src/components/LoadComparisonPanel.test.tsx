@@ -64,11 +64,36 @@ async function choose(label: string, value: string) {
 describe('LoadComparisonPanel', () => {
   it('renders three aligned charts and an accessible evidence table', async () => {
     const getLoadComparison = vi.fn().mockResolvedValue(transactionComparison())
+    const onHelpContextChange = vi.fn()
     await act(async () => {
       root.render(
         <LoadComparisonPanel
           applicationId="app-1"
           getLoadComparison={getLoadComparison}
+          runsById={{
+            'run-1': {
+              id: 'run-1',
+              ref_key: 'run-base-001',
+              name: 'Baseline Checkout',
+              status: 'COMPLETE',
+              groups: [],
+              total_vusers: 10,
+              duration: '1m',
+              created_at: '2026-06-01T10:00:00Z',
+            },
+            'run-2': {
+              id: 'run-2',
+              ref_key: 'run-cand-002',
+              name: 'Candidate Checkout',
+              status: 'COMPLETE',
+              groups: [],
+              total_vusers: 10,
+              duration: '1m',
+              created_at: '2026-06-01T11:00:00Z',
+            },
+          }}
+          contextChip="2 archived runs across application releases"
+          onHelpContextChange={onHelpContextChange}
         />,
       )
     })
@@ -82,6 +107,7 @@ describe('LoadComparisonPanel', () => {
     )
     expect(container.textContent).toContain('Error rate (%)')
     expect(container.textContent).toContain('Comparison: Unverified')
+    expect(container.textContent).toContain('2 archived runs across application releases')
     expect(
       container.querySelector(
         '.ux-segmented-control[aria-label="Load comparison scope"]',
@@ -91,13 +117,18 @@ describe('LoadComparisonPanel', () => {
     await choose('Latency statistic', 'average_ms')
     expect(container.textContent).toContain('-10.0 ms')
 
-    const populationHelp = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="About comparison metric population"]',
-    )
-    expect(populationHelp).not.toBeNull()
-    await act(async () => populationHelp!.click())
-    expect(document.body.textContent).toContain(
-      'Request / action attempts only; enclosing business transactions are excluded.',
+    expect(container.querySelectorAll('.field-help-tip')).toHaveLength(0)
+    expect(container.querySelector('[data-help-topic="load-scope"]')).not.toBeNull()
+    expect(container.querySelector('[data-help-topic="load-population"]')).not.toBeNull()
+    expect(container.querySelector('[data-help-topic="load-window-limits"]')).not.toBeNull()
+    expect(container.querySelector('[data-help-topic="load-series-view"]')).not.toBeNull()
+    expect(container.querySelector('[data-help-topic="load-limit-summary"]')).not.toBeNull()
+    expect(onHelpContextChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'transaction',
+        population: 'action',
+        sourceNote: 'Request / action attempts only; enclosing business transactions are excluded.',
+      }),
     )
   })
   it('switches populations and groups without displaying stale measurements', async () => {
@@ -232,6 +263,49 @@ describe('LoadComparisonPanel', () => {
     expect(csv).toContain('"Population","action"')
     expect(csv).toContain('"Baseline","rel-1"')
     expect(csv).toContain('"Excluded run","bad","Unreadable"')
+  })
+
+  it('displays human-readable run reference keys for individual run series selectors', async () => {
+    const base = transactionComparison()
+    const withRunSeries: LoadComparisonResponse = {
+      ...base,
+      run_series: [
+        { ...base.releases[0], run_id: 'run-1', run_name: 'Baseline Checkout' },
+        { ...base.releases[1], run_id: 'run-2', run_name: 'Candidate Checkout' },
+      ],
+    }
+    await act(async () =>
+      root.render(
+        <LoadComparisonPanel
+          applicationId="app-1"
+          getLoadComparison={vi.fn().mockResolvedValue(withRunSeries)}
+          runsById={{
+            'run-1': {
+              id: 'run-1',
+              ref_key: 'run-base-001',
+              name: 'Baseline Checkout',
+              status: 'COMPLETE',
+              groups: [],
+              total_vusers: 10,
+              duration: '1m',
+              created_at: '2026-06-01T10:00:00Z',
+            },
+            'run-2': {
+              id: 'run-2',
+              ref_key: 'run-cand-002',
+              name: 'Candidate Checkout',
+              status: 'COMPLETE',
+              groups: [],
+              total_vusers: 10,
+              duration: '1m',
+              created_at: '2026-06-01T11:00:00Z',
+            },
+          }}
+        />,
+      ),
+    )
+    expect(container.textContent).toContain('run-base-001')
+    expect(container.textContent).toContain('run-cand-002')
   })
 })
 function transactionComparison(

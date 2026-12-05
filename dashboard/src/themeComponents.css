@@ -74,7 +74,7 @@
 }
 
 /* Sidebar: brand-highlight marker on the current page (AT&T blue in Light). */
-:root[data-theme] body .sidebar .nav-item.active:not(.nav-item-primary) {
+:root[data-theme] body .sidebar .nav-item.active {
   box-shadow: inset 3px 0 0 var(--brand-highlight);
 }
 

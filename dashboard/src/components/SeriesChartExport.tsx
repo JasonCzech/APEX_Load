@@ -5,8 +5,8 @@ import type { ChartExportColumn } from './exportableChartUtils'
 export interface ExportSeries { key: string; label: string; unit?: string }
 
 // Export exactly the displayed rows/series. Empty cells retain missing evidence.
-export default function SeriesChartExport<T extends object>({ id, title, rows, series, axes, context = {}, note, children }: {
-  id: string; title: string; rows: readonly T[]; series: readonly ExportSeries[]
+export default function SeriesChartExport<T extends object>({ id, title, heading, rows, series, axes, context = {}, note, children }: {
+  id: string; title: string; heading?: ReactNode; rows: readonly T[]; series: readonly ExportSeries[]
   axes: readonly ChartExportColumn<T>[]; context?: Record<string, unknown>; note?: string; children: ReactNode
 }) {
   const columns: ChartExportColumn<T>[] = [
@@ -18,5 +18,5 @@ export default function SeriesChartExport<T extends object>({ id, title, rows, s
   // The selection context travels with the exported SVG and CSV, not in what
   // assistive technology announces for the chart.
   const exportDescription = Object.keys(context).length ? `${description} ${JSON.stringify(context)}` : description
-  return <ExportableChart hideCaption definitionId={id} title={title} description={description} exportDescription={exportDescription} rows={rows} columns={columns} note={note}>{children}</ExportableChart>
+  return <ExportableChart hideCaption={!heading} heading={heading} definitionId={id} title={title} description={description} exportDescription={exportDescription} rows={rows} columns={columns} note={note}>{children}</ExportableChart>
 }

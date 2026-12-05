@@ -161,13 +161,15 @@ describe('standalone layout fixes', () => {
     expect(pagesCss).not.toContain('aspect-ratio')
 
     const dashboardCss = read('src/components/DashboardPage.css')
+    const dashboardPageSource = read('src/components/DashboardPage.tsx')
+    const dashboardRailSource = read('src/components/DashboardRightRail.tsx')
+    expect(dashboardPageSource).toContain('<DashboardRightRail')
+    expect(dashboardPageSource).toContain('workspace-companion-layout')
+    expect(dashboardRailSource).toContain('<WorkspaceCompanionRail')
     expect(dashboardCss).not.toContain('grid-template-columns: minmax(0, 1fr) 54px')
-    expect(cssRule(dashboardCss, '.release-panel-card')).toContain('100vh / var(--dashboard-zoom, 1) - 112px')
-    expect(cssRule(dashboardCss, '.release-panel-card')).toContain('100dvh / var(--dashboard-zoom, 1) - 112px')
-    expect(dashboardCss).toContain('@media (width <= 980px)')
-    expect(dashboardCss).toContain('@media (width > 980px) and (width <= 1380px)')
-    expect(dashboardCss).toContain('@media (width > 980px)')
-    expect(dashboardCss).not.toMatch(/@media\s*\([^)]*(?:min-width:\s*981px|max-width:\s*980px)\)/)
+    expect(cssRule(dashboardCss, '.load-comparison-select select')).toContain('min-height: 34px;')
+    expect(cssRule(dashboardCss, '.load-comparison-select select')).toContain('white-space: nowrap;')
+    expect(dashboardCss).toContain('@media (max-width: 780px)')
     expect(dashboardCss).not.toContain('aspect-ratio')
 
     const monitoringCss = read('src/components/MonitoringRightRail.css')
@@ -663,6 +665,20 @@ describe('standalone layout fixes', () => {
         .filter(line => /\b\d+(?:\.\d+)?d?v[wh]\b/.test(line) && !line.includes('--dashboard-zoom'))
       expect(uncompensated, `${label} has uncompensated viewport units`).toEqual([])
     }
+  })
+
+  it('styles the sidebar New run primary action without an outline box', async () => {
+    // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const sidebarCss = readFileSync(`${cwd}/src/components/Sidebar.css`, 'utf8') as string
+    const themeCss = readFileSync(`${cwd}/src/themeComponents.css`, 'utf8') as string
+
+    expect(cssRule(sidebarCss, '.nav-item-primary')).not.toContain('box-shadow:')
+    expect(cssRule(sidebarCss, '.nav-item-primary:hover')).not.toContain('box-shadow:')
+    expect(cssRule(sidebarCss, '.nav-item-primary.active,\n.nav-item-primary.active:hover')).not.toContain('box-shadow:')
+    expect(themeCss).not.toContain(':not(.nav-item-primary)')
+    expect(cssRule(themeCss, ':root[data-theme] body .sidebar .nav-item.active')).toContain('box-shadow: inset 3px 0 0 var(--brand-highlight);')
   })
 })
 
