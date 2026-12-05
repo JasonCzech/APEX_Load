@@ -645,16 +645,16 @@ export const SCENARIO_FIELD_HELP: Readonly<Record<string, ScenarioFieldHelpEntry
     scopeLabel: 'Per script group',
     whatItDoes: 'Inspects effective script parameter values and binds or overrides scenario-level inputs per group.',
   },
-  'data.monitor_bindings': {
-    key: 'data.monitor_bindings',
+  'run.monitor_bindings': {
+    key: 'run.monitor_bindings',
     label: 'Monitor source bindings',
-    scopeLabel: 'Saved scenario · Step 4',
+    scopeLabel: 'Saved scenario · Run settings',
     whatItDoes: 'Attaches telemetry monitor sources directly to the saved scenario so launches capture infrastructure metrics alongside load.',
   },
-  'data.monitor_rules': {
-    key: 'data.monitor_rules',
+  'run.monitor_rules': {
+    key: 'run.monitor_rules',
     label: 'Monitoring performance criteria',
-    scopeLabel: 'Scenario · Step 4',
+    scopeLabel: 'Scenario · Run settings',
     whatItDoes: 'Defines optional terminal pass/fail criteria on settled monitor buckets (Prometheus, Elastic, or Dynatrace). These criteria evaluate after collection and never stop load execution early.',
   },
   'review.scenario_name': {

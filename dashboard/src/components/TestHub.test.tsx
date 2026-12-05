@@ -209,6 +209,10 @@ describe('TestHub', () => {
   }
 
   // A run settings tab, or inside the runtime editor the canonical group that shows a panel.
+  const openMonitoringTab = async () => {
+    await clickWizardStep('Run settings')
+    await clickRunSettingsTab('Monitoring')
+  }
   const clickRunSettingsTab = async (text: string) => {
     const button = Array.from(container.querySelectorAll('.scenario-run-settings-tab')).find(item => item.textContent?.includes(text))
       ?? (container.querySelector('[data-testid="runtime-settings-canonical-groups"]') ? runtimePanelButton(container, text) : undefined)
@@ -2409,6 +2413,7 @@ describe('TestHub', () => {
     expect(tabs.map(tab => tab.textContent)).toEqual([
       'Target load', 'Ramp pattern', 'Run phases', 'Advanced settings',
       'Runtime settings',
+      'Monitoring',
       'Controller/generator',
     ])
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
@@ -8061,8 +8066,10 @@ describe('TestHub', () => {
       </ApplicationContext.Provider>,
     ))
     await flushPromises()
-    await clickWizardStep('Data')
-    expect(container.textContent).toContain('Run-bound monitor selections are saved directly against saved scenarios')
+    await openMonitoringTab()
+    const monitoringPanel = container.querySelector('#scenario-run-settings-panel')
+    expect(monitoringPanel?.getAttribute('aria-labelledby')).toBe('scenario-run-settings-monitoring-tab')
+    expect(monitoringPanel?.textContent).toContain('Run-bound monitor selections are saved against saved scenarios and become available after saving.')
 
     // InfoPopovers on Start (Initialization & Role) are accessible and outside <label>.
     await clickWizardStep('Start')
@@ -8210,18 +8217,19 @@ describe('TestHub', () => {
     // Fix SLA draft so Save draft can now check monitorEditorError.
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA in seconds"]')!, '1'))
 
-    // Case 2: Invalid monitor criterion dimensions blocks Save draft and opens Data step.
-    await clickWizardStep('Data')
+    // Case 2: Invalid monitor criterion dimensions blocks Save draft and opens Run settings › Monitoring.
+    await openMonitoringTab()
     const dimInput = container.querySelector<HTMLInputElement>('input[aria-label="Criterion 1 entity dimensions"]')!
     await act(async () => setInputValue(dimInput, '{bad-json'))
     await clickWizardStep('Review')
     await clickButton('Save draft')
     expect(apiMock.createScenarioDraft).not.toHaveBeenCalled()
-    expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
+    expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
     expect(container.textContent).toContain('Enter a valid JSON object of string dimensions before saving or launching.')
   })
 
-  it('disables guard Save changes for unapplied traffic source and preserves ScenarioMonitorBindings across Data <-> Review', async () => {
+  it('disables guard Save changes for unapplied traffic source and preserves ScenarioMonitorBindings across Monitoring <-> Review', async () => {
     function GuardTrigger({ onProceed }: { onProceed: () => void }) {
       const runner = useNavigationGuardRunner()
       return <button type="button" onClick={() => runner.runGuarded(onProceed)}>Leave builder via guard</button>
@@ -8273,15 +8281,17 @@ describe('TestHub', () => {
       expect(dialog.textContent).toContain('workload source changes have not been applied')
       await act(async () => { Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === 'Keep editing')?.click() })
 
-      // Now edit a saved scenario, toggle a monitor binding on Step 4, visit Review, return to Data, and verify selection & guard canSave=false.
+      // Now edit a saved scenario, toggle a monitor binding under Run settings › Monitoring, visit Review, return, and verify selection & guard canSave=false.
       await act(async () => {
         root.render(
           <NavigationGuardProvider>
             <GuardTrigger onProceed={vi.fn()} />
-            <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-1" initialScenarioStep="data" />
+            <TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-1" initialScenarioStep="run" />
           </NavigationGuardProvider>,
         )
       })
+      await flushPromises()
+      await clickRunSettingsTab('Monitoring')
       await flushPromises()
       const checkbox = () => Array.from(container.querySelectorAll<HTMLInputElement>('fieldset[aria-label="Scenario monitor bindings"] input[type="checkbox"]')).find(input => input.parentElement?.textContent?.includes('Linux host'))
       expect(checkbox()?.checked).toBe(false)
@@ -8289,15 +8299,92 @@ describe('TestHub', () => {
       expect(checkbox()?.checked).toBe(true)
 
       await clickWizardStep('Review')
-      await clickWizardStep('Data')
+      await openMonitoringTab()
       expect(checkbox()?.checked).toBe(true)
 
       await clickButton('Leave builder via guard')
       dialog = document.body.querySelector('[role="dialog"]')!
       expect(dialog).toBeTruthy()
       expect(dialog.textContent).not.toContain('Save changes')
-      expect(dialog.textContent).toContain('Monitor bindings')
+      expect(dialog.textContent).toContain('Monitor bindings are saved separately in Run settings › Monitoring.')
       await act(async () => { Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === 'Discard changes')?.click() })
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it.each([
+    ['Review script on Start', 'script-1'],
+    ['Create script', 'script-1'],
+    ['Import script', 'script-1'],
+    ['Review script on Review', 'script-missing'],
+  ] as const)('refuses the script detour (%s) while monitor bindings are unsaved, and opens it after Discard', async (entry, scriptId) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      if (url.includes('/capabilities')) return Response.json({ monitoring_enabled: true })
+      if (url.includes('/monitor-sources')) return Response.json([{ id: 'src-linux', name: 'Linux host', pack: 'linux-hosts', enabled: true, revision: 1 }])
+      if (url.includes('/monitor-bindings')) return Response.json({ revision: 2, sources: [] })
+      return Response.json({})
+    })
+    try {
+      apiMock.listScenarios.mockResolvedValue({
+        scenarios: [{
+          ...scenarioFixture('scenario-mon-detour', 'Monitor Detour Scenario'),
+          script_count: 1,
+          scripts: [{ order: 0, script_id: scriptId, script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }],
+        }],
+        count: 1,
+      })
+      apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }] }] })
+      const onScenarioRouteChange = vi.fn()
+      await act(async () => {
+        root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-detour" initialScenarioStep="run" onScenarioRouteChange={onScenarioRouteChange} />)
+      })
+      await flushPromises()
+      await clickRunSettingsTab('Monitoring')
+      await flushPromises()
+      const checkbox = () => Array.from(container.querySelectorAll<HTMLInputElement>('fieldset[aria-label="Scenario monitor bindings"] input[type="checkbox"]')).find(input => input.parentElement?.textContent?.includes('Linux host'))!
+      await act(async () => { checkbox().click() })
+
+      const openDetour = async () => {
+        if (entry === 'Review script on Review') {
+          await clickWizardStep('Review')
+          const blocked = container.querySelector('.scenario-source-pending')
+          const button = Array.from(blocked?.querySelectorAll<HTMLButtonElement>('button') || []).find(b => b.textContent === 'Review script')
+          expect(button).toBeTruthy()
+          await act(async () => button?.click())
+        } else if (entry === 'Review script on Start') {
+          await clickWizardStep('Start')
+          await clickButton('Review script')
+        } else {
+          await clickWizardStep('Start')
+          const picker = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-script-group-card button')).find(b => b.getAttribute('aria-label')?.includes('Group 1'))
+          expect(picker).toBeTruthy()
+          await act(async () => picker?.click())
+          await clickButton(entry)
+        }
+        await flushPromises()
+      }
+      await openDetour()
+      expect(container.querySelector('[aria-label="Embedded script authoring"]')).toBeNull()
+      expect(container.textContent).toContain('Save or discard your monitor bindings in Run settings › Monitoring before opening the script editor.')
+      expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+      expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
+      expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ view: 'builder', scenarioId: 'scenario-mon-detour', scenarioStep: 'run', scenarioRunTab: 'monitoring' })
+      // Nothing keeps a modal lock (the script picker closes with the refusal).
+      expect(document.querySelector('[inert]')).toBeNull()
+      expect(document.body.style.overflow).not.toBe('hidden')
+      expect(document.querySelector('#scenario-script-library-dialog-title')).toBeNull()
+      // The unsaved selection is still there.
+      expect(checkbox().checked).toBe(true)
+
+      // Discard returns to the saved set and clears the refusal; the detour then opens.
+      await clickButton('Discard changes')
+      expect(checkbox().checked).toBe(false)
+      expect(document.activeElement?.textContent).toBe('Save monitor bindings')
+      expect(container.textContent).not.toContain('Save or discard your monitor bindings')
+      await openDetour()
+      expect(container.querySelector('[aria-label="Embedded script authoring"]')).not.toBeNull()
     } finally {
       fetchSpy.mockRestore()
     }
@@ -8335,7 +8422,7 @@ describe('TestHub', () => {
     expect(peakInput().value).toBe('27')
   })
 
-  it('routes Configured rail Tune run jump to SLA Advanced and marks Data & monitors Set with monitor rules or parameter overrides', async () => {
+  it('routes Configured rail Tune run jump to SLA Advanced and marks Monitoring Set with monitor rules', async () => {
     apiMock.listScenarios.mockResolvedValue({
       scenarios: [{
         ...scenarioFixture('scenario-rail-check', 'Rail Sync Source'),
@@ -8351,7 +8438,7 @@ describe('TestHub', () => {
       }],
       count: 1,
     })
-    await act(async () => { root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-rail-check" initialScenarioStep="run" />) })
+    await act(async () => { root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={vi.fn()} initialView="builder" initialScenarioId="scenario-rail-check" initialScenarioStep="run" />) })
     await flushPromises()
 
     await clickRunSettingsTab('Advanced')
@@ -8368,11 +8455,15 @@ describe('TestHub', () => {
     expect(container.querySelector('input[aria-label="Default transaction SLA in seconds"]')).toBeTruthy()
 
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA in seconds"]')!, '2'))
-    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Data & monitors'))!
-    expect(dataItem.textContent).toContain('Set')
+    const monitoringItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Monitoring'))!
+    expect(monitoringItem.textContent).toContain('Set')
+    expect(monitoringItem.textContent).toContain('1 criterion')
+    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Data & parameters'))!
+    expect(dataItem.textContent).toContain('Default')
+    await act(async () => Array.from(monitoringItem.querySelectorAll('button')).find(b => b.textContent === 'Edit monitoring')!.click())
+    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
 
-    // Incomplete draft with monitorEditorError disables Save scenario and Save as new draft jumps to Data.
-    await clickWizardStep('Data')
+    // Incomplete draft with monitorEditorError disables Save scenario and Save as new draft jumps to Monitoring.
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Criterion 1 entity dimensions"]')!, '{bad-json'))
     await clickWizardStep('Start')
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, ''))
@@ -8382,12 +8473,130 @@ describe('TestHub', () => {
     const saveScenarioBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Save scenario')!
     expect(saveScenarioBtn.disabled).toBe(true)
     expect(saveScenarioBtn.getAttribute('aria-describedby')).toBe('scenario-save-incomplete-reason')
+    expect(Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Monitoring'))?.textContent).toContain('Needs attention')
+    const monitoringSelected = () => container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')
+    // Review's blocker and the error summary both open Run settings › Monitoring.
+    const blockerFix = Array.from(container.querySelectorAll('#scenario-review-blockers li')).find(li => li.textContent?.includes('Enter a valid JSON object'))?.querySelector('button')
+    expect(blockerFix?.textContent).toBe('Fix monitoring')
+    await act(async () => blockerFix?.click())
+    expect(monitoringSelected()).toBe('true')
+    expect(container.querySelectorAll('#scenario-run-settings-panel')).toHaveLength(1)
+    await clickRunSettingsTab('Target load')
+    expect(container.querySelectorAll('#scenario-run-settings-panel')).toHaveLength(1)
+    expect(container.querySelector('.scenario-run-settings-monitoring')?.hasAttribute('hidden')).toBe(true)
+    await clickWizardStep('Review')
+    const summaryFix = Array.from(container.querySelectorAll('section.ux-form-errors li')).find(li => li.textContent?.includes('Enter a valid JSON object'))?.querySelector('button')
+    await act(async () => summaryFix?.click())
+    expect(monitoringSelected()).toBe('true')
+    await clickWizardStep('Review')
     await clickButton('Save as new draft')
-    expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
+    expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
     expect(container.textContent).toContain('Enter a valid JSON object of string dimensions before saving or launching.')
   })
 
-  it('remounts ScenarioMonitorBindings on same-scenario conflict reload while staying on Data', async () => {
+  it('opens a saved scenario on the Run settings tab its link names and reports that tab on each move', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{ ...scenarioFixture('scenario-run-tab', 'Run Tab Scenario'), script_count: 1, scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }] }],
+      count: 1,
+    })
+    const onScenarioRouteChange = vi.fn()
+    await act(async () => {
+      root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-run-tab" initialScenarioStep="run" initialScenarioRunTab="monitoring" onScenarioRouteChange={onScenarioRouteChange} />)
+    })
+    await flushPromises()
+    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('#scenario-run-settings-panel')?.getAttribute('aria-labelledby')).toBe('scenario-run-settings-monitoring-tab')
+    expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ scenarioId: 'scenario-run-tab', scenarioStep: 'run', scenarioRunTab: 'monitoring' })
+
+    await clickRunSettingsTab('Controller/generator')
+    expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ scenarioStep: 'run', scenarioRunTab: 'infrastructure' })
+    await clickRunSettingsTab('Target load')
+    expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ scenarioStep: 'run' })
+    expect(onScenarioRouteChange.mock.lastCall?.[0].scenarioRunTab).toBeUndefined()
+    await clickRunSettingsTab('Monitoring')
+    await clickWizardStep('Review')
+    expect(onScenarioRouteChange.mock.lastCall?.[0].scenarioRunTab).toBeUndefined()
+    // Coming back to Run settings keeps the tab, and says so.
+    await clickWizardStep('Run settings')
+    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
+    expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ scenarioStep: 'run', scenarioRunTab: 'monitoring' })
+  })
+
+  it('moves an open scenario, or a new scenario, to the Run settings tab a later link names', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{ ...scenarioFixture('scenario-relink', 'Relink Scenario'), script_count: 1, scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }] }],
+      count: 1,
+    })
+    const render = async (props: Partial<Parameters<typeof TestHub>[0]>) => {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" {...props} />))
+      await flushPromises()
+    }
+    const selected = () => container.querySelector('.scenario-run-settings-tab[aria-selected="true"]')?.id
+    await render({ initialScenarioId: 'scenario-relink', initialScenarioStep: 'run', initialScenarioRunTab: 'monitoring' })
+    expect(selected()).toBe('scenario-run-settings-monitoring-tab')
+    const fetches = apiMock.getScenario.mock.calls.length
+    await render({ initialScenarioId: 'scenario-relink', initialScenarioStep: 'run', initialScenarioRunTab: 'infrastructure' })
+    expect(selected()).toBe('scenario-run-settings-infrastructure-tab')
+    expect(apiMock.getScenario.mock.calls.length).toBe(fetches)
+
+    root.unmount()
+    root = createRoot(container)
+    await render({ initialScenarioStep: 'run', initialScenarioRunTab: 'monitoring' })
+    expect(selected()).toBe('scenario-run-settings-monitoring-tab')
+    await render({ initialScenarioStep: 'run', initialScenarioRunTab: 'runtime' })
+    expect(selected()).toBe('scenario-run-settings-runtime-tab')
+    await render({ initialScenarioStep: 'run' })
+    expect(selected()).toBe('scenario-settings-composition-tab')
+  })
+
+  it('returns from monitor source setup to the address the builder has when the link is followed', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input)
+      if (url.includes('/capabilities')) return Response.json({ monitoring_enabled: true })
+      if (url.includes('/monitor-sources')) return Response.json([])
+      if (url.includes('/monitor-bindings')) return Response.json({ revision: 1, sources: [] })
+      return Response.json({})
+    })
+    const previousHash = window.location.hash
+    try {
+      apiMock.listScenarios.mockResolvedValue({
+        scenarios: [{ ...scenarioFixture('scenario-setup-link', 'Setup Link Scenario'), script_count: 1, scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 10 }] }],
+        count: 1,
+      })
+      window.history.replaceState(null, '', '#/tests?view=builder&scenarioId=scenario-setup-link&step=run&runTab=runtime')
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-setup-link" initialScenarioStep="run" initialScenarioRunTab="monitoring" />))
+      await flushPromises()
+      const link = Array.from(container.querySelectorAll('a')).find(a => a.textContent === 'Configure monitor sources')!
+      expect(link).toBeTruthy()
+      // The address moved on (as App rewrites it) without re-rendering the editor.
+      window.history.replaceState(null, '', '#/tests?view=builder&scenarioId=scenario-setup-link&step=run&runTab=monitoring')
+      const stopNavigation = (event: Event) => event.preventDefault()
+      document.addEventListener('click', stopNavigation)
+      await act(async () => link.click())
+      document.removeEventListener('click', stopNavigation)
+      expect(decodeURIComponent(link.getAttribute('href') || '')).toContain('returnTo=#/tests?view=builder&scenarioId=scenario-setup-link&step=run&runTab=monitoring')
+    } finally {
+      window.history.replaceState(null, '', previousHash || '#/')
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it('opens a project draft on the Run settings tab its link names', async () => {
+    const onScenarioRouteChange = vi.fn()
+    apiMock.getScenarioDraft.mockResolvedValueOnce({ id: 'run-tab-draft', project_id: 'project-1', name: 'Run tab draft', revision: 1, created_at: '', updated_at: '', document: { version: 3, projectId: 'project-1', savedAt: '2026-10-13T10:00:00Z', editingId: null, editingUpdatedAt: '', form: emptyFormForDraft('Run tab draft'), source: 'shape', startChoice: '', shapeId: '', templateId: '', cloneId: '', step: 'scripts', visited: 0 } })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioDraftId="run-tab-draft" initialScenarioStep="run" initialScenarioRunTab="infrastructure" onScenarioRouteChange={onScenarioRouteChange} />))
+    await flushPromises()
+    expect(container.querySelector('#scenario-run-settings-infrastructure-tab')?.getAttribute('aria-selected')).toBe('true')
+    expect(onScenarioRouteChange.mock.lastCall?.[0]).toMatchObject({ scenarioDraftId: 'run-tab-draft', scenarioStep: 'run', scenarioRunTab: 'infrastructure' })
+    // A link to the open draft that names another tab moves to it.
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioDraftId="run-tab-draft" initialScenarioStep="run" initialScenarioRunTab="monitoring" onScenarioRouteChange={onScenarioRouteChange} />))
+    await flushPromises()
+    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
+    expect(apiMock.getScenarioDraft).toHaveBeenCalledTimes(1)
+  })
+
+  it('remounts ScenarioMonitorBindings on same-scenario conflict reload while staying on Monitoring', async () => {
     let bindingsFetches = 0
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
@@ -8414,9 +8623,11 @@ describe('TestHub', () => {
         .mockResolvedValueOnce(withScenarioAuthoring({ ...scenario, name: 'Monitor Reload Updated' }, 'b'))
 
       await act(async () => {
-        root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-reload" initialScenarioStep="data" />)
+        root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scenario-mon-reload" initialScenarioStep="run" />)
       })
       await flushTimeouts()
+      await flushPromises()
+      await clickRunSettingsTab('Monitoring')
       await flushPromises()
       const initialFetches = bindingsFetches
       expect(initialFetches).toBe(1)
@@ -8438,7 +8649,8 @@ describe('TestHub', () => {
       await flushTimeouts()
       await flushPromises()
 
-      expect(wizardStepButton('Data')?.getAttribute('aria-current')).toBe('step')
+      expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+      expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
       expect(bindingsFetches).toBeGreaterThan(initialFetches)
       expect(checkbox().checked).toBe(false)
       expect(container.textContent).not.toContain('The scenario changed after this builder loaded it.')
@@ -8511,11 +8723,11 @@ describe('TestHub', () => {
     await act(async () => { stepFix.click() })
     expect(getDurationFieldByLabel(container, 'Duration')?.input.value).toBe('10')
 
-    // Configured rail Tune run also lands on Run phases for divisibility, and Data & monitors reflects parameter overrides without "No data pool".
+    // Configured rail Tune run also lands on Run phases for divisibility, and Data & parameters reflects parameter overrides without "No data pool".
     const rail = container.querySelector('.scenario-right-rail')!
     const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.startsWith('Configured'))!
     await act(async () => configuredTab.click())
-    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Data & monitors'))!
+    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Data & parameters'))!
     expect(dataItem.textContent).toContain('Set')
     expect(dataItem.textContent).toContain('1 parameter override(s)')
     expect(dataItem.textContent).not.toContain('No data pool')
@@ -8557,7 +8769,7 @@ describe('TestHub', () => {
       await flushPromises()
       expect(container.textContent).toContain('Prior Historical Run')
 
-      await clickWizardStep('Data')
+      await openMonitoringTab()
       await flushTimeouts()
       await flushPromises()
       vi.useFakeTimers()
@@ -8792,7 +9004,7 @@ describe('TestHub', () => {
     expect(container.textContent).not.toContain('Closed VUser setup')
   })
 
-  it('defers MonitorRuleEditor mount until Data step unless rules already exist and ignores name changes for estimateTest', async () => {
+  it('defers MonitorRuleEditor mount until the Monitoring tab unless rules already exist and ignores name changes for estimateTest', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const url = String(input)
       if (url.includes('/capabilities')) return Response.json({ monitoring_enabled: true })
@@ -8819,7 +9031,11 @@ describe('TestHub', () => {
       await flushPromises()
       expect(apiMock.estimateTest).toHaveBeenCalledTimes(estimateCallsBeforeRename)
 
+      // The Data step no longer mounts it; Run settings › Monitoring does.
       await clickWizardStep('Data')
+      await flushPromises()
+      expect(container.querySelector('fieldset[aria-label="Monitoring performance criteria"]')).toBeNull()
+      await openMonitoringTab()
       await flushPromises()
       expect(container.querySelector('fieldset[aria-label="Monitoring performance criteria"]')).not.toBeNull()
 

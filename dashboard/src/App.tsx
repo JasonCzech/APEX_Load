@@ -4279,6 +4279,7 @@ function AppShell({
                   initialView={view.scenarioView}
                   initialScenarioId={view.scenarioId}
                   initialScenarioStep={view.scenarioStep}
+                  initialScenarioRunTab={view.scenarioRunTab}
                   initialScenarioDraftId={view.scenarioDraftId}
                   returnTo={view.returnTo}
                   effectiveAccessResources={visibleEffectiveAccessResources}
