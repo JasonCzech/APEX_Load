@@ -1990,9 +1990,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     poolsLoaded: dataPoolsState.loaded,
     projectTables: scenarioProjectTables.tables,
   }), [dataPoolsState.loaded, dataPoolsState.pools, currentScenarioCheck, scenarioProjectTables.tables, scenarioScriptDetails.scriptsById])
-  const scenarioLabelView = useMemo(() => scenarioCheck.data || !scenarioCheckData
+  // Labels keep showing the last result while a check reloads or after a
+  // reload failed, rather than reading "No test data".
+  const scenarioLabelView = useMemo(() => currentScenarioCheck || !scenarioCheckData
     ? scenarioDataView
-    : buildScenarioDataView({ response: scenarioCheckData, pools: dataPoolsState.pools, poolsLoaded: dataPoolsState.loaded, projectTables: scenarioProjectTables.tables }), [dataPoolsState.loaded, dataPoolsState.pools, scenarioCheck.data, scenarioCheckData, scenarioDataView, scenarioProjectTables.tables])
+    : buildScenarioDataView({ response: scenarioCheckData, scriptsById: scenarioScriptDetails.scriptsById, pools: dataPoolsState.pools, poolsLoaded: dataPoolsState.loaded, projectTables: scenarioProjectTables.tables }), [currentScenarioCheck, dataPoolsState.loaded, dataPoolsState.pools, scenarioCheckData, scenarioDataView, scenarioProjectTables.tables, scenarioScriptDetails.scriptsById])
   const scenarioDataLabel = scenarioCheckData
     ? datasetKindsSummary(scenarioLabelView.summary) || 'No test data'
     : scenarioCheck.loading ? 'Checking…' : 'Not checked yet'
@@ -5424,7 +5426,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
     for (const issue of scenarioDataView.unattachedIssues) {
       if (issue.severity !== 'error') continue
-      if (issue.parameter) push(issue.message, 'Fix parameters', { kind: 'run', tab: 'parameters' })
+      // Scenario-layer findings come from the scenario's parameter overrides,
+      // even those that name no parameter (approval, protected parameters).
+      if (issue.parameter || issue.layer === 'scenario') push(issue.message, 'Fix parameters', { kind: 'run', tab: 'parameters' })
       else push(issue.message, 'Review data', { kind: 'step', step: 'data' })
     }
     if (blockingStageTimelineMessage) push(blockingStageTimelineMessage, 'Fix stages', { kind: 'run', tab: 'scenario', section: 'stages' })
@@ -5597,7 +5601,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         id: 'data',
         label: 'Test data',
         value: scenarioDataLabel,
-        status: scenarioLabelView.rows.some(row => row.state === 'error')
+        status: scenarioLabelView.rows.some(row => row.state === 'error') || scenarioLabelView.unattachedIssues.some(issue => issue.severity === 'error')
           ? 'attention'
           : scenarioLabelView.rows.length > 0
             ? 'configured'
@@ -5638,6 +5642,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     savedInputWarnings.length,
     scenarioDataLabel,
     scenarioLabelView.rows,
+    scenarioLabelView.unattachedIssues,
     scenarioGroupNameError,
     scenarioIssues,
     scenarioParameterOverrides,
