@@ -202010,6 +202010,7 @@ paths:
                   nullable: true
                 data_pools:
                   type: array
+                  description: 'Retired: a non-empty list is refused with 400 and code scenario_data_bindings_retired; an empty or omitted list is accepted and nothing is stored. Link the data in the script, or bind it on an execution plan entry or a run.'
                   items:
                     type: object
                     properties:
@@ -215847,6 +215848,7 @@ paths:
                   nullable: true
                 data_pools:
                   type: array
+                  description: 'Retired: a non-empty list is refused with 400 and code scenario_data_bindings_retired; an empty or omitted list is accepted and nothing is stored. Link the data in the script, or bind it on an execution plan entry or a run.'
                   items:
                     type: object
                     properties:
@@ -228072,8 +228074,6 @@ paths:
       description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'
       operationId: handleUpdateScenarioDataPools
       responses:
-        2XX:
-          description: Successful response; exact status is selected by the handler.
         "401":
           description: Authentication required or invalid.
           content:
@@ -228091,7 +228091,11 @@ paths:
               example:
                 error: Insufficient permissions for this operation.
         "410":
-          description: Gone
+          description: Scenario data bindings are retired (code scenario_data_bindings_retired); link the data in the script, or bind it on an execution plan entry or a run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'
@@ -250418,6 +250422,7 @@ paths:
                   nullable: true
                 data_pools:
                   type: array
+                  description: 'Retired: a non-empty list is refused with 400 and code scenario_data_bindings_retired; an empty or omitted list is accepted and nothing is stored. Link the data in the script, or bind it on an execution plan entry or a run.'
                   items:
                     type: object
                     properties:

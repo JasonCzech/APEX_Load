@@ -248318,9 +248318,6 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      "2XX": {
-        content?: never;
-      };
       "401": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -248332,7 +248329,9 @@ export interface operations {
         };
       };
       "410": {
-        content?: never;
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
       };
       "default": {
         content?: never;

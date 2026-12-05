@@ -648,13 +648,15 @@ func (tr *TestRunner) buildStoredScenarioFromPartsLocked(scenario *storage.Scena
 		TelemetryBudgetPolicyID:     scenario.TelemetryBudgetPolicyID,
 		Scripts:                     refs,
 		Schedules:                   schedules,
-		DataPools:                   dataPools,
-		ArchivedAt:                  scenario.ArchivedAt,
-		CreatedAt:                   scenario.CreatedAt,
-		UpdatedAt:                   scenario.UpdatedAt,
-		ScriptCount:                 len(refs),
-		RuntimeSettingsIssues:       runtimeIssues,
-		unreadableRuntimeSettings:   rootUnreadable,
+		// Scenario data bindings are retired: a stray row (one an older
+		// controller wrote during a rolling upgrade) is never shown or used.
+		DataPools:                 nil,
+		ArchivedAt:                scenario.ArchivedAt,
+		CreatedAt:                 scenario.CreatedAt,
+		UpdatedAt:                 scenario.UpdatedAt,
+		ScriptCount:               len(refs),
+		RuntimeSettingsIssues:     runtimeIssues,
+		unreadableRuntimeSettings: rootUnreadable,
 	}
 }
 

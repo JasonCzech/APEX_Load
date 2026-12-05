@@ -6576,6 +6576,35 @@ describe('TestHub', () => {
     }
   })
 
+  it('routes scenario-layer findings without a parameter to Fix parameters and others to Review data', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }] }] })
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      groups: [{ name: 'Checkout Flow', group_index: 0, script_id: 'script-1', script_name: 'Checkout Flow', data: [], parameters: [] }],
+      issues: [
+        { severity: 'error', code: 'approval_required', group: 'Checkout Flow', layer: 'scenario', message: 'Parameter overrides alter the approved content.' },
+        { severity: 'error', code: 'data_check_failed', group: 'Checkout Flow', message: 'The data check found a problem.' },
+      ],
+    })
+    try {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={vi.fn()} initialView="builder" />))
+      await flushPromises()
+      await chooseLibraryScriptForGroup()
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Scenario findings'))
+      await selectManualShapeByName('Closed VUser')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await clickWizardStep('Review')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      vi.useRealTimers()
+      await flushPromises()
+      const items = Array.from(container.querySelectorAll('#scenario-review-blockers li'))
+      const fixFor = (text: string) => items.find(item => item.textContent?.includes(text))?.querySelector('button')?.textContent
+      expect(fixFor('alter the approved content')).toBe('Fix parameters')
+      expect(fixFor('The data check found a problem.')).toBe('Review data')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('clears group parameter overrides with a notice when changing a group script', async () => {
     const existing = {
       ...scenarioFixture('scenario-with-overrides', 'Param Edit'),

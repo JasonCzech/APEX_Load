@@ -190,6 +190,7 @@ func inferRouteContracts(serverGoPath string, routes []discoveredRoute) (map[str
 		applySharedAssetUsageContract(route, &contract)
 		applyScenarioDraftDeleteContract(route, &contract)
 		applyRunAndEffectiveInputsDataPoolsContract(route, &contract)
+		applyRetiredScenarioDataPoolsContract(route, &contract)
 		applyRunStopRetryContract(route, &contract)
 		applyAPIReferenceExamples(route, &contract, typeDefinitions)
 		contracts[route.Method+" "+route.Path] = contract
@@ -225,6 +226,42 @@ func applyRunAndEffectiveInputsDataPoolsContract(route discoveredRoute, contract
 			prop.Description = "Optional run-level layer. run.data_pools replaces, by data name, what the scripts and the plan entry supply."
 			mediaType.Schema.Properties["run"] = prop
 		}
+		contract.RequestBody.Content["application/json"] = mediaType
+	}
+}
+
+// applyRetiredScenarioDataPoolsContract documents the retired scenario
+// binding layer: the binding route only answers 410, and scenario writes
+// refuse a non-empty data_pools.
+func applyRetiredScenarioDataPoolsContract(route discoveredRoute, contract *inferredRouteContract) {
+	if contract == nil {
+		return
+	}
+	if route.Method == http.MethodPut && route.Path == "/api/v1/scenarios/{id}/data-pools" {
+		if contract.Responses == nil {
+			contract.Responses = make(map[string]oasResponse)
+		}
+		delete(contract.Responses, "2XX")
+		contract.Responses[strconv.Itoa(http.StatusGone)] = jsonErrorResponse("Scenario data bindings are retired (code scenario_data_bindings_retired); link the data in the script, or bind it on an execution plan entry or a run.")
+		return
+	}
+	switch {
+	case route.Method == http.MethodPost && route.Path == "/api/v1/scenarios",
+		route.Method == http.MethodPut && route.Path == "/api/v1/scenarios/{id}",
+		route.Method == http.MethodPost && route.Path == "/api/v1/scenarios/validate-load-model":
+	default:
+		return
+	}
+	if contract.RequestBody == nil {
+		return
+	}
+	mediaType, ok := contract.RequestBody.Content["application/json"]
+	if !ok || mediaType.Schema.Properties == nil {
+		return
+	}
+	if prop, exists := mediaType.Schema.Properties["data_pools"]; exists {
+		prop.Description = "Retired: a non-empty list is refused with 400 and code scenario_data_bindings_retired; an empty or omitted list is accepted and nothing is stored. Link the data in the script, or bind it on an execution plan entry or a run."
+		mediaType.Schema.Properties["data_pools"] = prop
 		contract.RequestBody.Content["application/json"] = mediaType
 	}
 }

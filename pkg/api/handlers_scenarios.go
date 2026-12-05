@@ -183,7 +183,7 @@ func (s *Server) scenarioInputWarnings(scenario *StoredScenario) []EffectiveInpu
 				Code:     effectiveInputsIssueInvalid,
 				Group:    groupName,
 				Layer:    parameterPatchLayerScenario,
-				Message:  err.Error(),
+				Message:  scenarioOverrideDataSourceHint(err).Error(),
 			})
 			continue
 		}
