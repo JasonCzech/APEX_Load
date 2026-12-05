@@ -653,7 +653,7 @@ func (collector *importedCredentialCollector) resolveDeclaredDataSourceReference
 		}
 		candLower := strings.ToLower(candSrc)
 		for _, ds := range collector.script.DataSources {
-			if ds.IsDataPoolLink() || strings.EqualFold(strings.TrimSpace(ds.Type), "file") {
+			if ds.IsControllerSupplied() || strings.EqualFold(strings.TrimSpace(ds.Type), "file") {
 				continue
 			}
 			dsName := strings.TrimSpace(ds.Name)
@@ -705,7 +705,7 @@ func (collector *importedCredentialCollector) collectDataSourceColumnByName(sour
 	sourceName = strings.TrimSpace(sourceName)
 	sourceLower := strings.ToLower(sourceName)
 	for _, ds := range collector.script.DataSources {
-		if ds.IsDataPoolLink() || strings.EqualFold(strings.TrimSpace(ds.Type), "file") {
+		if ds.IsControllerSupplied() || strings.EqualFold(strings.TrimSpace(ds.Type), "file") {
 			continue
 		}
 		if sourceName != "" && strings.ToLower(strings.TrimSpace(ds.Name)) != sourceLower {

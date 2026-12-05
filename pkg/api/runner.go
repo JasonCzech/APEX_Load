@@ -1181,6 +1181,11 @@ type TestGroup struct {
 	// LinkedDataPools lists the script datasets whose rows were copied from the
 	// data pools they link when the test was created.
 	LinkedDataPools []LinkedDataPoolUse `json:"linked_data_pools,omitempty" openapi:"readonly"`
+	// DeclaredLiveTables lists the live tables the group's script declared when
+	// the test was created. The declaration became a run binding (or an
+	// execution plan entry or run binding of the same name overrode it) and was
+	// stripped from the compiled script.
+	DeclaredLiveTables []DeclaredLiveTableUse `json:"declared_live_tables,omitempty" openapi:"readonly"`
 	// ContinueOnError records how the scenario's enabled-by-default
 	// continue-on-error policy resolved for this group, including whether a more
 	// specific layer diverged from it. The test run manifest reads it to surface
@@ -3099,6 +3104,10 @@ type CreateGroupEntry struct {
 	// set it; structural compiles (scenario save, runtime edits) leave it nil
 	// and keep the links, which the engine refuses if one ever reaches a run.
 	dataPoolLinks *dataPoolLinkResolver
+	// declaredLiveTables are the live tables the group's script declares, as
+	// test creation merged them into the run's bindings, each marked when an
+	// execution plan entry or run binding of the same name overrode it.
+	declaredLiveTables []DeclaredLiveTableUse
 	// linkedRowsSource is a stored group whose compiled script holds the rows
 	// it copied for its links: a restart that rebuilds the group reuses them.
 	linkedRowsSource *TestGroup

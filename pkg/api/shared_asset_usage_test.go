@@ -74,7 +74,8 @@ func TestSharedAssetUsageReportsEachAssetsUsers(t *testing.T) {
 		AppliedTo:   []SharedAssetScriptUse{{ID: "usage-target", Name: "Target"}},
 	}}
 	linked := map[string][]SharedAssetDataPoolScriptUse{"usage-pool": {{ID: "usage-linker", Name: "Linker", Dataset: "customers"}}}
-	want := SharedAssetUsageResponse{ProjectID: "usage-p", DataPools: &pools, DataPoolScripts: &linked, LiveTables: &tables, ObjectRepositories: &repositories, CorrelationRulesets: &rulesets}
+	liveLinked := map[string][]SharedAssetDataPoolScriptUse{}
+	want := SharedAssetUsageResponse{ProjectID: "usage-p", DataPools: &pools, DataPoolScripts: &linked, LiveTables: &tables, LiveTableScripts: &liveLinked, ObjectRepositories: &repositories, CorrelationRulesets: &rulesets}
 	if !reflect.DeepEqual(usage, want) {
 		t.Fatalf("usage = %#v, want %#v", usage, want)
 	}

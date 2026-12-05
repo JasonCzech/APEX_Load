@@ -94,7 +94,7 @@ func BuildDraftScriptValidationResponseWithVariables(
 		scriptID,
 		script,
 		variables,
-		dsl.ValidateScriptIssues(script),
+		WithLiveTableDeclarationIssues(script, dsl.ValidateScriptIssues(script)),
 		resolvers...,
 	)
 }

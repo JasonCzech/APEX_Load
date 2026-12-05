@@ -79,15 +79,15 @@ it('renders a single alias detail card with an optional children slot', async ()
       <div data-testid="native-slot">Native declaration block</div>
     </ScriptDataAliasDetail>,
   ))
-  const region = container.querySelector('section[aria-label="Data a scenario supplies"]') as HTMLElement
+  const region = container.querySelector('section[aria-label="Data supplied at run time"]') as HTMLElement
   expect(region.querySelector('h3')?.textContent).toBe('jobs')
   expect(container.querySelectorAll('.script-data-alias')).toHaveLength(1)
   expect(container.querySelector('[data-testid="native-slot"]')?.textContent).toBe('Native declaration block')
 })
 
-it('says a same-named dataset is replaced by a binding', async () => {
+it('says a same-named dataset is replaced by a run-time binding', async () => {
   await act(async () => root.render(
     <ScriptDataAliasDetail item={usage[0]} saved bindings={bindings()} onSelectStep={() => undefined} alsoDataset />,
   ))
-  expect(container.textContent).toContain('This script also has a dataset named jobs. A scenario binding with this alias replaces that dataset for the scenario\'s runs.')
+  expect(container.textContent).toContain('This script also has a dataset named jobs. A plan entry or run that supplies this name replaces that dataset for its runs.')
 })

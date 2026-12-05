@@ -252,8 +252,11 @@ func writeLatencyEndpointSignature(signature *strings.Builder, group TestGroup, 
 	}
 	for _, source := range script.DataSources {
 		fmt.Fprintf(signature, "source=%s/%s/%t/%s/%d;", source.Name, source.Type, source.FirstRowHeader, source.Delimiter, len(source.InlineData))
-		if source.IsDataPoolLink() {
+		if source.ReferencesDataPool() {
 			fmt.Fprintf(signature, "pool=%s;", source.PoolID)
+		}
+		if source.IsLiveTableLink() && source.LiveTable != nil {
+			fmt.Fprintf(signature, "live=%s/%s/%s;", source.LiveTable.Scope, source.LiveTable.ProjectTableID, source.LiveTable.Selection)
 		}
 	}
 	signature.WriteByte('|')

@@ -2,6 +2,7 @@
 // ScriptEditorParameterFeatures so the editor loads it (with the dataset
 // workspace, the parameter form and the allocation preview) when the document
 // is first shown; the editor preloads it on mount.
+import { isLiveTableDataset } from './liveTableDatasetLabels'
 import { ParameterValuePreview } from './ParameterValuePreview'
 import DebugReadOnlyBanner from './DebugReadOnlyBanner'
 import ParameterAllocationPreview from './ParameterAllocationPreview'
@@ -439,7 +440,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                   aria-pressed={selection.section === 'shared'}
                   onClick={() => setActiveSection('shared')}
                 >
-                  Shared data ({nav.counts.shared})
+                  Supplied at run time ({nav.counts.shared})
                 </button>
               )}
             </div>
@@ -461,6 +462,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                 <AddDatasetMenu
                   onNew={props.onAddDataset ? () => { props.onAddDataset!(); setActiveSection('datasets') } : undefined}
                   onLink={props.dataPoolLinking?.onLinkNew ? () => props.dataPoolLinking?.onLinkNew?.() : undefined}
+                  onLinkLiveTable={props.dataPoolLinking?.onLinkLiveTableNew}
                 />
                 {selection.section === 'datasets' && props.onMergeSources && (
                   <button
@@ -525,12 +527,12 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             </nav>
             )}
             {(parameterSearch.trim() !== '' || selection.section === 'shared') && (
-            <nav aria-label="Scenario data selection">
+            <nav aria-label="Run-time data selection">
               <div className="parameter-nav-heading-row">
                 <div className="field-label-with-help">
-                  <h4>Data a scenario supplies</h4>
-                  <FieldHelpTip label="About scenario data" title="Shared data">
-                    Named datasets and live tables referenced in steps without inline data. Bind them in a scenario before running.
+                  <h4>Data supplied at run time</h4>
+                  <FieldHelpTip label="About data supplied at run time" title="Data supplied at run time">
+                    Names this script uses but does not hold. Link a data pool or a live table here, or let a plan entry or run supply them.
                   </FieldHelpTip>
                 </div>
                 <span className="data-workspace-count">{nav.counts.shared}</span>
@@ -546,7 +548,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                   }}
                 />
               ))}
-              {nav.shared.length === 0 ? <p>This script reads no shared data.</p> : shown.shared.length === 0 && <p>No matching shared data.</p>}
+              {nav.shared.length === 0 ? <p>No data supplied at run time yet.</p> : shown.shared.length === 0 && <p>No matching data.</p>}
             </nav>
             )}
           </div>
@@ -615,13 +617,14 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                 ? (
                   <EmptyState
                     title="No datasets yet."
-                    hint="A dataset is a table of rows this script reads: stored in the script, or linked from a project data pool."
+                    hint="A dataset is a table of rows this script reads: stored in the script, linked from a project data pool, or a live table."
                     action={(props.onAddDataset || props.dataPoolLinking?.onLinkNew) && (
                       <AddDatasetMenu
                         primary
                         disabled={readOnly}
                         onNew={props.onAddDataset}
                         onLink={props.dataPoolLinking?.onLinkNew ? () => props.dataPoolLinking?.onLinkNew?.() : undefined}
+                        onLinkLiveTable={props.dataPoolLinking?.onLinkLiveTableNew}
                       />
                     )}
                   />
@@ -647,7 +650,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
               !selection.sharedAlias || !sharedDetail
                 ? (
                   <EmptyState
-                    title="No data a scenario supplies yet."
+                    title="No data supplied at run time yet."
                     hint="Steps that read {{data.alias.column}} from a name this script does not hold, and table steps, appear here."
                   />
                 )
@@ -1169,6 +1172,12 @@ function ParameterDataDetail({
     }
     if (!selectedParameter.data_source?.trim()) {
       return emptyState(`${parameterName} is not mapped to a data source yet. Set Data source and Column above to display file data.`)
+    }
+    if (selectedSource && isLiveTableDataset(selectedSource)) {
+      return emptyState(<>
+        Rows come from the live table {selectedSource.name} when a run starts.{' '}
+        {onOpenDataset && <button type="button" className="link-button" onClick={onOpenDataset}>Open the dataset</button>}
+      </>)
     }
     if (selectedSource && isLinkedDataset(selectedSource)) {
       return emptyState(<>

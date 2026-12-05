@@ -158,13 +158,13 @@ describe('ParameterDataDialog non-delimited sources', () => {
 
     expect(container.querySelectorAll('nav[aria-label="Parameter selection"] button')).toHaveLength(1)
     expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(0)
-    expect(container.querySelectorAll('nav[aria-label="Scenario data selection"] button')).toHaveLength(0)
+    expect(container.querySelectorAll('nav[aria-label="Run-time data selection"] button')).toHaveLength(0)
 
     const segment = (prefix: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
       .find(btn => btn.textContent?.startsWith(prefix))!
     expect(segment('Parameters').textContent).toContain('(1)')
     expect(segment('Datasets').textContent).toContain('(2)')
-    expect(segment('Shared').textContent).toContain('(1)')
+    expect(segment('Supplied at run time').textContent).toContain('(1)')
 
     act(() => segment('Datasets').click())
     expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(2)
@@ -177,7 +177,7 @@ describe('ParameterDataDialog non-delimited sources', () => {
     })
     expect(container.querySelectorAll('nav[aria-label="Parameter selection"]')).toHaveLength(1)
     expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(1)
-    expect(container.querySelectorAll('nav[aria-label="Scenario data selection"]')).toHaveLength(1)
+    expect(container.querySelectorAll('nav[aria-label="Run-time data selection"]')).toHaveLength(1)
   })
 
   it('selecting a dataset reports the section and index', () => {
