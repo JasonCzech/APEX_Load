@@ -126,6 +126,13 @@ describe('route static imports', () => {
     }
   })
 
+  it('keeps the run monitor timeline off the Test execution route', () => {
+    // The timeline loads with the Diagnostics tab (React.lazy in TestExecution). A static import
+    // of it, direct or through a module that re-exports it, would put it and its evidence panels
+    // back on the live run route, whatever name the bundler gives the resulting chunk.
+    expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', '/src/components/RunMonitorTimeline.tsx')).toBeNull()
+  })
+
   it('keeps the virtual list off the Test execution route', () => {
     expect(forbiddenImportChain('/src/components/TestExecution.tsx', /^@tanstack\/(?:react-virtual|virtual-core)(?:\/|$)/)).toBeNull()
   })
