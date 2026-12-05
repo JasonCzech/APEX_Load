@@ -151,7 +151,7 @@ export function AuthorInsertDialog({ protocol, seed, phase, position, anchorLabe
           return members.length ? <optgroup key={group} label={group}>{members.map(spec => <option key={spec.type} value={spec.type}>{humanActionType(spec.type)}</option>)}</optgroup> : null
         })}
       </select></label>
-      {shared && <p className="author-insert-hint">Most scripts need no table steps: a scenario binding can read, remove or lease a row every iteration, and steps read it as <code>{'{{data.alias.column}}'}</code>. Add table steps to add rows, change a row you read, or lease work.</p>}
+      {shared && <p className="author-insert-hint">Most scripts need no table steps: a live table link can read, remove or lease a row every iteration, and steps read it as <code>{'{{data.alias.column}}'}</code>. Add table steps to add rows, change a row you read, or lease work.</p>}
       {(variant?.summary || template?.summary || (!shared && selectedSpec?.summary)) && <p className="author-insert-hint">{variant?.summary || template?.summary || selectedSpec?.summary}</p>}
       {kind && <p className="author-insert-hint">Needs a {LIVE_TABLE_KIND_LABELS[kind]} table.{boundOtherwise.map(binding => ` ${table} is a ${LIVE_TABLE_KIND_LABELS[binding.kind!]} table in ${binding.scenarioName}.`).join('')}{usedOtherwise.length ? ` Other steps here use ${table} as a ${LIVE_TABLE_KIND_LABELS[usedOtherwise[0]]} table.` : ''}</p>}
       <p className="author-insert-hint">Think time and pacing are not actions; they are set in Runtime settings › Think time and Run logic &amp; pacing.{onOpenThinkTime && <> <button type="button" className="link-button" onClick={onOpenThinkTime}>Open think time settings</button></>}</p>

@@ -4,9 +4,9 @@ import { useAnchoredPopover } from './ux/useAnchoredPopover'
 import './ux/ux.css'
 
 /**
- * "Add dataset": a menu of the two ways a script gets a dataset, rows stored
- * in the script or a link to a project data pool. With only one way offered
- * (no project to link from), the button does that one directly. The menu
+ * "Add dataset": a menu of the ways a script gets a dataset: rows stored in
+ * the script, a link to a project data pool, or a live table. With only one
+ * way offered (no project to link from), the button does that one directly. The menu
  * opens in place (not on document.body), so it works inside a modal dialog's
  * focus trap; fixed positioning from useAnchoredPopover keeps it unclipped by
  * overflow-hidden dialogs and clamped inside the viewport under zoom.
@@ -14,11 +14,13 @@ import './ux/ux.css'
 export default function AddDatasetMenu({
   onNew,
   onLink,
+  onLinkLiveTable,
   disabled = false,
   primary = false,
 }: {
   onNew?: () => void
   onLink?: () => void
+  onLinkLiveTable?: () => void
   disabled?: boolean
   primary?: boolean
 }) {
@@ -29,12 +31,17 @@ export default function AddDatasetMenu({
     if (open) panelRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()
   }, [open, panelRef])
 
-  if (!onNew && !onLink) return null
+  const actions = [
+    onNew && { label: 'New dataset in this script', single: 'Add dataset', run: onNew },
+    onLink && { label: 'Link a data pool…', single: 'Link a data pool…', run: onLink },
+    onLinkLiveTable && { label: 'Link a live table…', single: 'Link a live table…', run: onLinkLiveTable },
+  ].filter((action): action is { label: string; single: string; run: () => void } => Boolean(action))
+  if (actions.length === 0) return null
   const className = `btn btn-sm ${primary ? 'btn-primary' : 'btn-secondary'}`
-  if (!onNew || !onLink) {
+  if (actions.length === 1) {
     return (
-      <button type="button" className={className} disabled={disabled} onClick={() => (onNew || onLink)!()}>
-        {onNew ? 'Add dataset' : 'Link a data pool…'}
+      <button type="button" className={className} disabled={disabled} onClick={() => actions[0].run()}>
+        {actions[0].single}
       </button>
     )
   }
@@ -99,12 +106,11 @@ export default function AddDatasetMenu({
           style={position || undefined}
           onKeyDown={onMenuKey}
         >
-          <button type="button" role="menuitem" tabIndex={-1} className="ux-context-menu-item" onClick={() => choose(onNew)}>
-            <span className="ux-context-menu-label">New dataset in this script</span>
-          </button>
-          <button type="button" role="menuitem" tabIndex={-1} className="ux-context-menu-item" onClick={() => choose(onLink)}>
-            <span className="ux-context-menu-label">Link a data pool…</span>
-          </button>
+          {actions.map(action => (
+            <button key={action.label} type="button" role="menuitem" tabIndex={-1} className="ux-context-menu-item" onClick={() => choose(action.run)}>
+              <span className="ux-context-menu-label">{action.label}</span>
+            </button>
+          ))}
         </div>
       )}
     </span>

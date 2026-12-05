@@ -322,6 +322,7 @@ func TestCommandCenterRecompileAccountsForEveryCreateGroupEntryField(t *testing.
 		"dataPoolLinks":               "the recompile passes the prior group as its revision source, so links reuse the rows the test copied instead of reading the data pool again",
 		"deferDataPoolLinks":          "set only while validating a load model, never for run compilation",
 		"linkedRowsSource":            "the recompile passes the prior group as its revision source, which the link resolver prefers, so the rows that group copied are reused without it",
+		"declaredLiveTables":          "the recompile passes the prior group as its revision source, whose DeclaredLiveTables the compile copies, so the live tables the run admitted are kept",
 	}
 	entryType := reflect.TypeOf(CreateGroupEntry{})
 	for i := 0; i < entryType.NumField(); i++ {

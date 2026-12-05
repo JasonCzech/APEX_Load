@@ -174,8 +174,8 @@ func TestHandleParameterCatalogReturnsCatalog(t *testing.T) {
 	if len(result.Fields) != 30 {
 		t.Errorf("len(Fields) = %d, want 30", len(result.Fields))
 	}
-	if len(result.DataSourceFields) != 17 {
-		t.Errorf("len(DataSourceFields) = %d, want 17", len(result.DataSourceFields))
+	if len(result.DataSourceFields) != 18 {
+		t.Errorf("len(DataSourceFields) = %d, want 18", len(result.DataSourceFields))
 	}
 	if !strings.Contains(resp.Body.String(), `"data_backed":true`) {
 		t.Errorf("expected raw catalog body to contain \"data_backed\":true, body=%s", resp.Body.String())

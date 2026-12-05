@@ -90,7 +90,7 @@ func TestLiveTableSandboxPreflightRejectsInvalidSeedsWithoutStarting(t *testing.
 			script, seeds := sandboxReplayFixture(t)
 			tc.edit(script, &seeds)
 			response := httptest.NewRecorder()
-			if server.prepareReplayLiveTables(context.Background(), response, script, seeds) || response.Code != http.StatusBadRequest {
+			if _, ok := server.prepareReplayLiveTables(context.Background(), response, script, seeds); ok || response.Code != http.StatusBadRequest {
 				t.Fatalf("unexpected admission: %d %s", response.Code, response.Body.String())
 			}
 		})
@@ -115,7 +115,7 @@ func TestLiveTableSandboxRequiresProjectDataReadAccess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := withAuthenticatedContext(httptest.NewRequest(http.MethodPost, "/", nil), tc.resolution)
 			response := httptest.NewRecorder()
-			if got := server.prepareReplayLiveTables(r.Context(), response, script, seeds); got != tc.want {
+			if _, got := server.prepareReplayLiveTables(r.Context(), response, script, seeds); got != tc.want {
 				t.Fatalf("allowed=%v want=%v: %d %s", got, tc.want, response.Code, response.Body.String())
 			}
 		})

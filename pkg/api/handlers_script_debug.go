@@ -330,6 +330,7 @@ func (s *Server) handleStartScriptDebugRequest(w http.ResponseWriter, r *http.Re
 		return
 	}
 	script = preparedExec.Script
+	req.LiveTableSeeds = preparedExec.LiveTableSeeds
 	req.ActionGraphDigest = preparedExec.ActionGraphDigest
 	req.Preflight = preparedExec.Preflight
 	req.SecretResolver = preparedExec.SecretResolver

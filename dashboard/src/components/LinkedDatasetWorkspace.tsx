@@ -78,6 +78,12 @@ export interface DataPoolLinking {
   onLinkAlias?: (alias: string) => void
   /** Opens the data pool in Test data. */
   onOpenDataPool: (poolId: string) => void
+  /** Starts linking a live table as a new dataset. */
+  onLinkLiveTableNew?: () => void
+  /** Starts linking a live table for a name the script reads but does not hold (table steps, say). */
+  onLinkLiveTableAlias?: (alias: string) => void
+  /** Starts changing the live table dataset at index. */
+  onChangeLiveTable?: (index: number) => void
   /**
    * Saves new values into the link at index (strategy, columns, pool_name), with undo history.
    * With `expected`, refuses (answers false) when the dataset at index is no longer that one; with

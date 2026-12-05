@@ -33,7 +33,7 @@ test('scenario Data step previews script parameters and restores them after remo
   await expect(panel).toContainText('Script data')
   await expect(panel).toContainText('customers → email')
   await expect(panel).toContainText('customers → segment')
-  await expect(panel).toContainText('counter')
+  await expect(panel).toContainText('Counter')
   await expect(page.getByText(/Missing — nothing supplies this alias/)).toHaveCount(0)
   await page.setViewportSize({ width: 1440, height: 1600 })
   await page.getByRole('heading', { name: 'Test data and parameters', exact: true }).scrollIntoViewIfNeeded()
