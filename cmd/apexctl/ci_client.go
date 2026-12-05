@@ -51,14 +51,15 @@ type CIExecution struct {
 }
 
 type CIGoals struct {
-	MonitorRules             []analysis.MonitorRule `json:"monitor_rules,omitempty"`
-	P95LatencyMs             *float64               `json:"p95_latency_ms,omitempty"`
-	MaxErrorPct              *float64               `json:"max_error_pct,omitempty"`
-	MaxAvgServerProcessingMs *float64               `json:"max_avg_server_processing_ms,omitempty"`
-	MaxAvgTransferMs         *float64               `json:"max_avg_transfer_ms,omitempty"`
-	MaxErrorCount            *int                   `json:"max_error_count,omitempty"`
-	RequireSLA               bool                   `json:"require_sla"`
-	RequireResults           bool                   `json:"require_results"`
+	MonitorRules             []analysis.MonitorRule    `json:"monitor_rules,omitempty"`
+	MetricSLAs               *analysis.MetricSLAConfig `json:"metric_slas,omitempty"`
+	P95LatencyMs             *float64                  `json:"p95_latency_ms,omitempty"`
+	MaxErrorPct              *float64                  `json:"max_error_pct,omitempty"`
+	MaxAvgServerProcessingMs *float64                  `json:"max_avg_server_processing_ms,omitempty"`
+	MaxAvgTransferMs         *float64                  `json:"max_avg_transfer_ms,omitempty"`
+	MaxErrorCount            *int                      `json:"max_error_count,omitempty"`
+	RequireSLA               bool                      `json:"require_sla"`
+	RequireResults           bool                      `json:"require_results"`
 }
 
 type CISource struct {

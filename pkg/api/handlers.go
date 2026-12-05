@@ -2314,6 +2314,14 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		"notification_credential_count_before":         result.PreviousCredentialCount,
 		"notification_credential_count_after":          result.CandidateCredentialCount,
 	}
+	if result.MetricSLADefaultsChanged {
+		auditDetails["metric_sla_defaults_changed"] = true
+		auditDetails["metric_sla_default_count_before"] = len(result.Previous.MetricSLAs.Defaults)
+		auditDetails["metric_sla_default_count_after"] = len(result.Updated.MetricSLAs.Defaults)
+		auditDetails["metric_sla_default_ids_added"] = result.MetricSLADefaultIDsAdded
+		auditDetails["metric_sla_default_ids_changed"] = result.MetricSLADefaultIDsChanged
+		auditDetails["metric_sla_default_ids_removed"] = result.MetricSLADefaultIDsRemoved
+	}
 	if requiredAuditOperationID != "" {
 		if auditErr := s.completeRequiredAuditOperation(r, requiredAuditOperationID, "system.settings.update", "success", "updated", "system_settings", "global", "", auditDetails); auditErr != nil {
 			writeError(w, http.StatusServiceUnavailable, "system settings were updated but the governed-change audit outcome could not be persisted; reload settings before retrying")

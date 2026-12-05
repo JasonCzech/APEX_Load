@@ -950,7 +950,7 @@ func ciGitHubCheckSLARows(test *ManagedTest, response ciRunResponse) []ciGitHubC
 	if len(slaResults) == 0 && test != nil && test.LiveMetrics != nil {
 		slaResults = test.LiveMetrics.TransactionResponseTimeSLA
 	}
-	hasGoals := test != nil && test.GoalConfig != nil
+	hasGoals := test != nil && goalConfigHasExecutionControls(test.GoalConfig)
 	if !hasGoals && len(slaResults) == 0 {
 		return nil
 	}

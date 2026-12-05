@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 	"strconv"
 	"strings"
+
+	"github.com/jasonczech/apexload/pkg/analysis"
 )
 
 // systemSettingsService is the narrow settings domain boundary used by the HTTP
@@ -35,6 +38,12 @@ type systemSettingsUpdatePlan struct {
 	NotificationCredentialsChanged     bool
 	PreviousCredentialCount            int
 	CandidateCredentialCount           int
+	// MetricSLADefaultsChanged is true when the metric SLA default list
+	// changed; the ids say which defaults were added, changed or removed.
+	MetricSLADefaultsChanged   bool
+	MetricSLADefaultIDsAdded   []string
+	MetricSLADefaultIDsChanged []string
+	MetricSLADefaultIDsRemoved []string
 }
 
 type systemSettingsUpdateResult struct {
@@ -231,6 +240,14 @@ func (s *testRunnerSystemSettingsService) Update(requested SystemSettings, rawBo
 			return systemSettingsUpdateResult{}, err
 		}
 	}
+	if rawJSONHasKey(string(rawBody), "metric_slas") {
+		prepared, err := prepareMetricSLADefaultsUpdate(candidate.MetricSLAs.Defaults, current.MetricSLAs)
+		if err != nil {
+			return systemSettingsUpdateResult{}, err
+		}
+		candidate.MetricSLAs = prepared
+	}
+	added, changed, removed := diffMetricSLADefaults(current.MetricSLAs.Defaults, candidate.MetricSLAs.Defaults)
 	previousCredentialCount := systemSettingsNotificationCredentialCount(current.Notifications)
 	candidateCredentialCount := systemSettingsNotificationCredentialCount(candidate.Notifications)
 
@@ -243,6 +260,10 @@ func (s *testRunnerSystemSettingsService) Update(requested SystemSettings, rawBo
 		NotificationCredentialsChanged:     systemSettingsNotificationCredentialsChanged(current.Notifications, candidate.Notifications),
 		PreviousCredentialCount:            previousCredentialCount,
 		CandidateCredentialCount:           candidateCredentialCount,
+		MetricSLADefaultsChanged:           len(added)+len(changed)+len(removed) > 0,
+		MetricSLADefaultIDsAdded:           added,
+		MetricSLADefaultIDsChanged:         changed,
+		MetricSLADefaultIDsRemoved:         removed,
 	}}
 	if beforeCommit != nil {
 		if err := beforeCommit(result.systemSettingsUpdatePlan); err != nil {
@@ -366,7 +387,119 @@ func mergeOmittedSystemSettingsSections(requested SystemSettings, current System
 	if !rawJSONHasKey(raw, "controller_scaling") {
 		merged.ControllerScaling = current.ControllerScaling
 	}
+	if !rawJSONHasKey(raw, "metric_slas") {
+		merged.MetricSLAs = cloneMetricSLASettings(current.MetricSLAs)
+	}
 	return merged
+}
+
+// prepareMetricSLADefaultsUpdate mints ids for new defaults sent without one
+// and enforces the identity lock: a stored default keeps its family, metric
+// and unit, and the id of a removed default is never reused, because scenario
+// overrides refer to defaults by id and must never start applying to a
+// different metric. To judge another metric, add a new default. Removed ids
+// are recorded as tombstones; a client's retired_ids value is ignored.
+func prepareMetricSLADefaultsUpdate(requested []analysis.MetricSLA, current MetricSLASettings) (MetricSLASettings, error) {
+	stored := make(map[string]analysis.MetricSLA, len(current.Defaults))
+	for _, sla := range current.Defaults {
+		stored[sla.ID] = sla
+	}
+	retired := make(map[string]bool, len(current.RetiredIDs))
+	for _, id := range current.RetiredIDs {
+		retired[id] = true
+	}
+	taken := make(map[string]bool, len(requested)+len(current.Defaults)+len(current.RetiredIDs))
+	for id := range retired {
+		taken[id] = true
+	}
+	for _, sla := range current.Defaults {
+		taken[sla.ID] = true
+	}
+	for _, sla := range requested {
+		taken[sla.ID] = true
+	}
+	out := MetricSLASettings{Defaults: analysis.CloneMetricSLAs(requested), RetiredIDs: append([]string(nil), current.RetiredIDs...)}
+	if out.Defaults == nil {
+		out.Defaults = []analysis.MetricSLA{}
+	}
+	kept := make(map[string]bool, len(out.Defaults))
+	for i := range out.Defaults {
+		if strings.TrimSpace(out.Defaults[i].ID) == "" {
+			id, err := newMetricSLADefaultID(taken)
+			if err != nil {
+				return MetricSLASettings{}, err
+			}
+			out.Defaults[i].ID = id
+			taken[id] = true
+			kept[id] = true
+			continue
+		}
+		id := out.Defaults[i].ID
+		kept[id] = true
+		if previous, ok := stored[id]; ok && (previous.Family != out.Defaults[i].Family || previous.Metric != out.Defaults[i].Metric || previous.Unit != out.Defaults[i].Unit) {
+			return MetricSLASettings{}, fmt.Errorf("metric_slas.defaults[%d]: the metric of an existing default cannot change; add a new default and remove %q instead", i, id)
+		}
+		if _, live := stored[id]; !live && retired[id] {
+			return MetricSLASettings{}, fmt.Errorf("metric_slas.defaults[%d]: id %q belonged to a removed default and cannot be reused", i, id)
+		}
+	}
+	for _, sla := range current.Defaults {
+		if !kept[sla.ID] {
+			out.RetiredIDs = append(out.RetiredIDs, sla.ID)
+		}
+	}
+	out.RetiredIDs = boundRetiredMetricSLAIDs(out.RetiredIDs)
+	return out, nil
+}
+
+func newMetricSLADefaultID(taken map[string]bool) (string, error) {
+	for attempt := 0; attempt < 8; attempt++ {
+		var buf [6]byte
+		if _, err := rand.Read(buf[:]); err != nil {
+			return "", fmt.Errorf("mint metric SLA id: %w", err)
+		}
+		id := "sla-" + hex.EncodeToString(buf[:])
+		if !taken[id] {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("mint metric SLA id: no free id")
+}
+
+// canonicalMetricSLAForDiff treats an empty dimension map like an absent one,
+// as they encode the same SLA.
+func canonicalMetricSLAForDiff(sla analysis.MetricSLA) analysis.MetricSLA {
+	out := analysis.CloneMetricSLA(sla)
+	if len(out.Dimensions) == 0 {
+		out.Dimensions = nil
+	}
+	return out
+}
+
+// diffMetricSLADefaults reports which default ids were added, changed or
+// removed, for the settings audit record.
+func diffMetricSLADefaults(previous, candidate []analysis.MetricSLA) (added, changed, removed []string) {
+	before := make(map[string]analysis.MetricSLA, len(previous))
+	for _, sla := range previous {
+		before[sla.ID] = canonicalMetricSLAForDiff(sla)
+	}
+	seen := make(map[string]bool, len(candidate))
+	for _, sla := range candidate {
+		seen[sla.ID] = true
+		old, ok := before[sla.ID]
+		switch {
+		case !ok:
+			added = append(added, sla.ID)
+		case !reflect.DeepEqual(old, canonicalMetricSLAForDiff(sla)):
+			changed = append(changed, sla.ID)
+		}
+	}
+	for _, sla := range previous {
+		if !seen[sla.ID] {
+			removed = append(removed, sla.ID)
+		}
+	}
+	return added, changed, removed
 }
 
 func (s *Server) systemSettingsDomainService() systemSettingsService {

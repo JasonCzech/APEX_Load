@@ -177,6 +177,9 @@ func hasReportAcceptanceCriteria(config *GoalConfig) bool {
 	goals := *config
 	goals.MinVUsers, goals.MaxVUsers = nil, nil
 	goals.StopOnSLABreach, goals.StopOnMaxErrors = false, false
+	// Guard: metric SLAs count through their frozen set and results, never
+	// through the raw goal field (hasGoalConfig ignores it today).
+	goals.MetricSLAs = nil
 	return hasGoalConfig(&goals)
 }
 

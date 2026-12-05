@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -52,7 +53,25 @@ type SystemSettings struct {
 	ClientDownloads   ClientDownloadsSettings   `json:"client_downloads"`
 	ScriptImports     ScriptImportSettings      `json:"script_imports"`
 	ControllerScaling ControllerScalingSettings `json:"controller_scaling,omitzero"`
+	MetricSLAs        MetricSLASettings         `json:"metric_slas"`
 }
+
+// MetricSLASettings holds the deployment-wide metric SLA defaults. A default
+// selects a metric by name and unit and applies to every run that reports it;
+// scenarios inherit, override or turn off each default. A run freezes the set
+// in force when it starts, so editing defaults never changes a started run.
+type MetricSLASettings struct {
+	Defaults []analysis.MetricSLA `json:"defaults"`
+	// RetiredIDs are ids of the most recent maxRetiredMetricSLAIDs removed
+	// defaults. They are server-managed (a client's value is ignored) and
+	// cannot be reused while listed, so a scenario override of a removed
+	// default does not re-attach to a new metric. Ids older than the bound
+	// can be reused.
+	RetiredIDs []string `json:"retired_ids,omitempty"`
+}
+
+// maxRetiredMetricSLAIDs bounds the tombstone list; the oldest drop first.
+const maxRetiredMetricSLAIDs = 512
 
 // ControllerScalingSettings configures per-controller load thresholds and
 // hysteresis used for multi-controller placement, scale-out, and scale-in.
@@ -817,6 +836,7 @@ func defaultSystemSettings(maxConcurrent int) SystemSettings {
 		ClientDownloads:   defaultClientDownloadsSettings(),
 		ScriptImports:     ScriptImportSettings{},
 		ControllerScaling: defaultControllerScalingSettings(),
+		MetricSLAs:        MetricSLASettings{Defaults: []analysis.MetricSLA{}},
 	}
 }
 
@@ -912,6 +932,7 @@ func cloneSystemSettings(in SystemSettings) SystemSettings {
 	out.ClientDownloads = in.ClientDownloads
 	out.ScriptImports = in.ScriptImports
 	out.ControllerScaling = in.ControllerScaling
+	out.MetricSLAs = cloneMetricSLASettings(in.MetricSLAs)
 	return out
 }
 
@@ -972,7 +993,70 @@ func normalizeLoadedSystemSettings(in SystemSettings, raw string, defaultMaxConc
 	out.ClientApp = normalizeClientAppSettings(out.ClientApp)
 	out.ClientDownloads = normalizeClientDownloadsSettings(out.ClientDownloads)
 	out.ControllerScaling = normalizeControllerScalingSettings(out.ControllerScaling, raw)
+	out.MetricSLAs = normalizeLoadedMetricSLASettings(out.MetricSLAs)
 
+	return out
+}
+
+func cloneMetricSLASettings(in MetricSLASettings) MetricSLASettings {
+	out := MetricSLASettings{Defaults: analysis.CloneMetricSLAs(in.Defaults)}
+	if in.RetiredIDs != nil {
+		out.RetiredIDs = append([]string(nil), in.RetiredIDs...)
+	}
+	return out
+}
+
+// normalizeLoadedMetricSLASettings bounds a stored defaults list without ever
+// failing: a structurally invalid, duplicate or over-limit entry (for example
+// from a hand-edited blob) is dropped so the rest of the settings still load.
+// Write-time validation rejects such entries instead of dropping them.
+// Duplicate and over-limit ids are retired. Invalid entries are not: during
+// a rolling upgrade an older replica may not understand an entry a newer one
+// wrote, and retiring its id would make the drop permanent. Settings must not
+// be saved from an older replica while versions are mixed.
+func normalizeLoadedMetricSLASettings(in MetricSLASettings) MetricSLASettings {
+	out := MetricSLASettings{Defaults: make([]analysis.MetricSLA, 0, len(in.Defaults)), RetiredIDs: boundRetiredMetricSLAIDs(in.RetiredIDs)}
+	seen := make(map[string]bool, len(in.Defaults))
+	var dropped []string
+	for _, sla := range in.Defaults {
+		if seen[sla.ID] || len(out.Defaults) >= analysis.MaxMetricSLADefaults {
+			dropped = append(dropped, sla.ID)
+			continue
+		}
+		if sla.Validate(analysis.MetricSLAScopeSystemDefault) != nil {
+			continue
+		}
+		seen[sla.ID] = true
+		out.Defaults = append(out.Defaults, analysis.CloneMetricSLA(sla))
+	}
+	retired := append(out.RetiredIDs, dropped...)
+	live := retired[:0:0]
+	for _, id := range retired {
+		if !seen[id] {
+			live = append(live, id)
+		}
+	}
+	out.RetiredIDs = boundRetiredMetricSLAIDs(live)
+	return out
+}
+
+// boundRetiredMetricSLAIDs de-duplicates tombstones and keeps the newest
+// maxRetiredMetricSLAIDs (the list is appended to, so newest are last).
+func boundRetiredMetricSLAIDs(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for i := len(ids) - 1; i >= 0 && len(out) < maxRetiredMetricSLAIDs; i-- {
+		if id := ids[i]; id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
 	return out
 }
 
@@ -1239,6 +1323,9 @@ func validateSystemSettingsUpdateRules(settings SystemSettings) error {
 	}
 	if err := validateAdminSupportSettingsUpdateRules(settings.AdminSupport); err != nil {
 		return err
+	}
+	if err := analysis.ValidateMetricSLADefaults(settings.MetricSLAs.Defaults); err != nil {
+		return fmt.Errorf("metric_slas.%w", err)
 	}
 	return nil
 }
@@ -2220,6 +2307,9 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	normalized.ClientDownloads = normalizeClientDownloadsSettings(normalized.ClientDownloads)
 	if normalized.ControllerScaling == (ControllerScalingSettings{}) {
 		normalized.ControllerScaling = defaultControllerScalingSettings()
+	}
+	if normalized.MetricSLAs.Defaults == nil {
+		normalized.MetricSLAs.Defaults = []analysis.MetricSLA{}
 	}
 	if err := validateSystemSettings(normalized); err != nil {
 		return SystemSettings{}, err

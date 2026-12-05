@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/compute"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -985,6 +986,7 @@ func (tr *TestRunner) validatePreparedMonitorReadiness(id string) error {
 	}
 	record := &storage.TestRecord{ID: id, ProjectID: test.ProjectID, ScenarioID: test.ScenarioID, MonitorBindings: cloneMonitorBindings(test.MonitorBindings)}
 	goals := cloneGoalConfig(test.GoalConfig)
+	metricSLADefaults := analysis.CloneMetricSLAs(tr.settings.MetricSLAs.Defaults)
 	readinessContext := test.executionCtx
 	tr.mu.RUnlock()
 	if readinessContext == nil {
@@ -1003,6 +1005,9 @@ func (tr *TestRunner) validatePreparedMonitorReadiness(id string) error {
 		if goals != nil && len(goals.MonitorRules) > 0 {
 			return errors.New("monitoring rules require run monitoring to be enabled for this project")
 		}
+		if hasEnabledMonitorMetricSLA(goals, metricSLADefaults) {
+			return errors.New("metric SLAs on monitor data require run monitoring to be enabled for this project")
+		}
 		return nil
 	}
 	if err := tr.validateMonitorStorageAndSigning(record); err != nil {
@@ -1017,6 +1022,9 @@ func (tr *TestRunner) validatePreparedMonitorReadiness(id string) error {
 		return admissionStoreUnavailable("load monitor sources", err)
 	}
 	if err := tr.validateSelectedMonitorRules(bindings, sources, goals); err != nil {
+		return err
+	}
+	if err := validateMetricSLAPinnedSources(bindings, goals, metricSLADefaults); err != nil {
 		return err
 	}
 	if err := tr.validatePrometheusCollectionBudgets(bindings, sources, goals); err != nil {

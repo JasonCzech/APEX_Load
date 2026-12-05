@@ -31,7 +31,7 @@ func validateIterationRequest(req CreateTestRequest) error {
 	if dsl.CanonicalTerminationMode(req.TerminationMode) != dsl.TerminationIterations {
 		return nil
 	}
-	if req.ScheduledStartAt != nil || req.TimeslotID != nil || req.TrafficProfile != nil || req.GoalConfig != nil || (req.ScenarioMode != "" && req.ScenarioMode != "vuser_driven") {
+	if req.ScheduledStartAt != nil || req.TimeslotID != nil || req.TrafficProfile != nil || goalConfigHasExecutionControls(req.GoalConfig) || (req.ScenarioMode != "" && req.ScenarioMode != "vuser_driven") {
 		return fmt.Errorf("iteration termination requires a fixed workload without scheduling, timeslot, traffic-profile, or goal-driven controls")
 	}
 	for _, g := range req.Groups {

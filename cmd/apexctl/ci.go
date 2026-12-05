@@ -123,6 +123,7 @@ type ciArgs struct {
 	baseURL                  string
 	monitorBindingsFile      string
 	monitorRulesFile         string
+	metricSLAsFile           string
 	variablesFile            string
 	p95LatencyMs             *float64
 	maxErrorPct              *float64
@@ -236,6 +237,7 @@ func parseCIArgs(arguments []string) (ciArgs, error) {
 	fs.StringVar(&args.baseURL, "base-url", "", "policy-controlled base URL override")
 	fs.StringVar(&args.monitorBindingsFile, "monitor-bindings-file", "", "controller monitoring bindings JSON array (empty disables capture)")
 	fs.StringVar(&args.monitorRulesFile, "monitor-rules-file", "", "terminal monitoring rules JSON array")
+	fs.StringVar(&args.metricSLAsFile, "metric-slas-file", "", "metric SLA layer JSON object ({\"overrides\":{...},\"additional\":[...]}) judged when the run ends; controller mode only")
 	fs.StringVar(&args.variablesFile, "variables-file", "", "non-secret JSON variables")
 	fs.Var(optionalFloat{value: &args.p95LatencyMs}, "p95-latency-ms", "maximum P95 latency")
 	fs.Var(optionalFloat{value: &args.maxErrorPct}, "max-error-pct", "maximum error percentage")
@@ -360,6 +362,9 @@ func validateCIArgs(args ciArgs) error {
 		}
 		if args.monitorBindingsFile != "" || args.monitorRulesFile != "" {
 			return fmt.Errorf("monitoring configuration requires controller mode")
+		}
+		if args.metricSLAsFile != "" {
+			return fmt.Errorf("--metric-slas-file requires controller mode")
 		}
 		if args.scriptID != "" {
 			return fmt.Errorf("--script-id is only valid in controller mode")
@@ -768,12 +773,16 @@ func executeControllerCI(ctx context.Context, args ciArgs, variables map[string]
 	if err != nil {
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, err
 	}
+	metricSLAs, err := loadCIMetricSLAs(ctx, args.metricSLAsFile)
+	if err != nil {
+		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, err
+	}
 	request := CIRunRequest{
 		MonitorBindings: bindings, ProjectID: args.projectID, Name: args.testName, ReleaseID: args.releaseID,
 		ScriptPath: args.scriptPath, ScriptID: args.scriptID,
 		Execution: CIExecution{VUsers: args.vusers, Duration: args.duration.String(), RampUp: args.rampUp.String(), BaseURL: args.baseURL, Variables: variables},
 		Goals: CIGoals{
-			MonitorRules: monitorRules,
+			MonitorRules: monitorRules, MetricSLAs: metricSLAs,
 			P95LatencyMs: args.p95LatencyMs, MaxErrorPct: args.maxErrorPct,
 			MaxAvgServerProcessingMs: args.maxAvgServerProcessingMs,
 			MaxAvgTransferMs:         args.maxAvgTransferMs, MaxErrorCount: args.maxErrorCount,
