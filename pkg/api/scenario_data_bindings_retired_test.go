@@ -147,3 +147,27 @@ func TestScenarioOverrideDataSourceHint(t *testing.T) {
 		t.Fatalf("hint = %v", got)
 	}
 }
+
+func TestRunOverrideDataSourceHint(t *testing.T) {
+	missing := errors.New(`group[0]: parameter "email": data_source "customers" does not exist`)
+	got := runOverrideDataSourceHint(missing)
+	if !errors.Is(got, missing) || !strings.Contains(got.Error(), "scenario data bindings are retired") || !strings.Contains(got.Error(), "this run binds") {
+		t.Fatalf("hint = %v", got)
+	}
+	plain := errors.New("group[0]: think_time must be positive")
+	if runOverrideDataSourceHint(plain) != plain {
+		t.Fatal("an unrelated error changed")
+	}
+}
+
+// A stray binding row (one an older controller wrote after the migration) is
+// never surfaced on the stored scenario.
+func TestStoredScenarioIgnoresStrayBindingRows(t *testing.T) {
+	server, _, _, scenario := newScenarioPolicyAvailabilityFixture(t)
+	server.runner.mu.Lock()
+	stored := server.runner.buildStoredScenarioFromPartsLocked(&storage.Scenario{ID: scenario.ID, Name: "Stray"}, nil, []storage.ScenarioDataPoolBinding{{PoolID: "stray", Alias: "customers"}}, nil)
+	server.runner.mu.Unlock()
+	if stored == nil || len(stored.DataPools) != 0 {
+		t.Fatalf("stored scenario carries bindings: %+v", stored)
+	}
+}

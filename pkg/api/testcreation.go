@@ -3711,13 +3711,13 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 	if executionRuntimeSettings != nil && !runtimeAlreadyApplied {
 		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
-			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
+			return TestGroup{}, engine.GroupConfig{}, runOverrideDataSourceHint(fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; ")))
 		}
 	}
 	if mergedByInputs && executionRuntimeSettings == nil {
 		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
 			if introduced := introducedValidationIssues(validateStoredExecutionScript(script.Script), issues); len(introduced) > 0 {
-				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(introduced, "; "))
+				return TestGroup{}, engine.GroupConfig{}, runOverrideDataSourceHint(fmt.Errorf("group[%d]: %s", index, strings.Join(introduced, "; ")))
 			}
 		}
 	}

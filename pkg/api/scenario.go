@@ -2106,3 +2106,12 @@ func scenarioOverrideDataSourceHint(err error) error {
 	}
 	return fmt.Errorf("%w; a scenario override reads only data its script holds (scenario data bindings are retired)", err)
 }
+
+// runOverrideDataSourceHint explains the same error when a run is created: a
+// scenario that named data its bindings supplied can no longer start.
+func runOverrideDataSourceHint(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "data_source") || !strings.Contains(err.Error(), "does not exist") {
+		return err
+	}
+	return fmt.Errorf("%w; scenario data bindings are retired, so a parameter override reads only data its script holds or this run binds", err)
+}
