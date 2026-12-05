@@ -2226,6 +2226,8 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 }
 
 /* Per-group runtime overrides editor */
+.runtime-override-summary-wrap { max-width: 100%; min-width: 0; overflow-x: auto; }
+.runtime-override-group-view { min-width: 0; }
 .runtime-override-summary {
   width: 100%;
   border-collapse: collapse;
