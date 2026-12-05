@@ -208,7 +208,7 @@ func (s *Server) handleUpdateFleetPoolAllocation(w http.ResponseWriter, r *http.
 	pool.ClusterID = clusterID
 	pool.Allocation = allocation
 	updated, err := s.updateFleetPoolAllocation(r.Context(), hasTerm, term, pool, req.UpdatedAt)
-	if errors.Is(err, errNotExecutionLeader) {
+	if errors.Is(err, errNotExecutionLeader) || errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
 		slog.Error("fleet pool allocation applied to the cluster but controller lost primary execution leadership before persisting",
 			"pool_id", pool.ID, "cluster_id", clusterID, "workload", set.Name, "error", err)
 		response.Applied = true
@@ -395,6 +395,9 @@ func (s *Server) updateFleetPoolAllocation(ctx context.Context, hasTerm bool, te
 			held, updated, err := fencedUpdater.UpdateFleetPoolIfUnchangedIfLeaseHeld(ctx, term.ownerID, term.generation, pool, nil, false, expectedUpdatedAt)
 			if err == nil && !held {
 				return false, errNotExecutionLeader
+			}
+			if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+				return false, err
 			}
 			return updated, err
 		}

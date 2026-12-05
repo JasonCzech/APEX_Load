@@ -4004,7 +4004,17 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 		if hasPrev {
 			merged = mergeRuntimeQuotaAdjustments(prevAdj, quotaAdj, inherited)
 		}
-		if merged.applied && needShrink && !opts.deferQuotaRelease {
+		if needShrink && !opts.deferQuotaRelease {
+			if !merged.applied {
+				merged = runtimeQuotaAdjustment{
+					applied:          true,
+					testID:           id,
+					usedPrimaryRPC:   tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1,
+					previousReserved: floor,
+				}
+			} else if merged.previousReserved > floor {
+				merged.previousReserved = floor
+			}
 			_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), merged, floor, false)
 		}
 		return nil, nil
@@ -4013,6 +4023,14 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 	effectiveAdj := mergeRuntimeQuotaAdjustments(quotaAdj, inherited)
 	if hasPrev {
 		effectiveAdj = mergeRuntimeQuotaAdjustments(prevAdj, quotaAdj, inherited)
+	}
+	if (targetVUsers < currentVUsers || opts.deferQuotaRelease) && !effectiveAdj.applied {
+		effectiveAdj = runtimeQuotaAdjustment{
+			applied:          true,
+			testID:           id,
+			usedPrimaryRPC:   tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1,
+			previousReserved: 0,
+		}
 	}
 
 	startedAt := time.Now()
@@ -4872,6 +4890,27 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 		// lost while the backend acknowledged it.
 		return errNotExecutionLeader
 	}
+	if !opts.deferQuotaRelease {
+		unlockShrinkQuota := tr.lockTestScaleQuota(id)
+		tr.mu.RLock()
+		curShrinkTest := tr.tests[id]
+		needShrink := curShrinkTest != nil && !isTerminalTestStatus(curShrinkTest.Status)
+		shrinkFloor := 0
+		if needShrink {
+			shrinkFloor = activeAndRampFloorVUsersLocked(curShrinkTest)
+			needShrink = shrinkFloor < curShrinkTest.reservedVUsers
+		}
+		tr.mu.RUnlock()
+		if needShrink {
+			_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), runtimeQuotaAdjustment{
+				applied:          true,
+				testID:           id,
+				previousReserved: shrinkFloor,
+				usedPrimaryRPC:   tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1,
+			}, shrinkFloor, false)
+		}
+		unlockShrinkQuota()
+	}
 	if multiEngine == nil {
 		// A distributed goal group's cap is split by each generator's share
 		// of its VUsers; a scale moves those shares. The RPCs run after this
@@ -5252,6 +5291,9 @@ func (tr *TestRunner) finishVUserScaleRamp(id string, groupName string, ramp *vu
 	if hasAdj && ok && test != nil && !isTerminalTestStatus(test.Status) {
 		floor = activeAndRampFloorVUsersLocked(test)
 		needShrink = floor < test.reservedVUsers
+		if needShrink && adj.previousReserved > floor {
+			adj.previousReserved = floor
+		}
 	}
 	tr.mu.Unlock()
 	if needShrink {

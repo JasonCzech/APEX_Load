@@ -2169,3 +2169,179 @@ func TestScaleOutPhase3Round6Regressions(t *testing.T) {
 		}
 	})
 }
+
+func TestScaleOutPhase3Round7Regressions(t *testing.T) {
+	t.Run("High2_High3_Medium7_AdjustmentOrderWindowAndDownscaleQuota", func(t *testing.T) {
+		// High 2: increasing within an active upward ramp (10 < 50 <= 100) still runs pass 1 before expanding g2 (10 -> 60).
+		runOrder := "wp32-r7-ramp-order"
+		storeOrder, _, workerOrder, _ := setupWP32WorkerManagedRun(t, runOrder, 110, []TestGroup{
+			{Name: "g1", VUsers: 10, currentVUsers: 10},
+			{Name: "g2", VUsers: 10, currentVUsers: 10},
+		})
+		workerOrder.srv.runner.setExecutionBackend(&wp32RuntimeControlBackend{})
+		rampOrder, err := workerOrder.srv.runner.startVUserScaleRamp(context.Background(), runOrder, "g1", 100, 10*time.Second)
+		if err != nil {
+			t.Fatalf("startVUserScaleRamp(100): %v", err)
+		}
+		orderPrev, err := workerOrder.srv.runner.PreviewRuntimeAdjustment(runOrder, RuntimeAdjustmentRequest{
+			Groups: []RuntimeAdjustmentGroupRequest{
+				{Name: "g2", TargetVUsers: ptrInt(60)},
+				{Name: "g1", TargetVUsers: ptrInt(50)},
+			},
+		})
+		if err != nil || orderPrev.Decision != "allowed" {
+			t.Fatalf("PreviewRuntimeAdjustment = (%+v, %v), want allowed", orderPrev, err)
+		}
+		if _, err := workerOrder.srv.runner.ApplyRuntimeAdjustment(runOrder, RuntimeAdjustmentRequest{
+			ExpectedRevision: orderPrev.Revision,
+			Groups: []RuntimeAdjustmentGroupRequest{
+				{Name: "g2", TargetVUsers: ptrInt(60)},
+				{Name: "g1", TargetVUsers: ptrInt(50)},
+			},
+		}); err != nil {
+			t.Fatalf("High 2: ApplyRuntimeAdjustment = %v, want nil", err)
+		}
+		select {
+		case <-rampOrder.done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("rampOrder was not cancelled")
+		}
+		if qRes, _ := storeOrder.GetTestQuotaReservation(context.Background(), runOrder); qRes == nil || qRes.ReservedVUsers != 110 {
+			t.Fatalf("expected ReservedVUsers=110 (50+60), got %+v", qRes)
+		}
+
+		// High 3a & 3b: ApplyRuntimeAdjustment restores DB CapacityWindowEndAt when AdjustDuration fails,
+		// and updateWindowEnd=false preserves trimmed in-memory CapacityWindowEndAt.
+		runDur := "wp32-r7-dur-fail"
+		storeDur, _, workerDur, managedDur := setupWP32WorkerManagedRun(t, runDur, 200, []TestGroup{{Name: "g1", VUsers: 10, currentVUsers: 10}})
+		workerDur.srv.runner.setExecutionBackend(&failOnSecondScaleBackend{})
+		if managedDur.CapacityWindowEndAt == nil {
+			t.Fatal("expected initial CapacityWindowEndAt")
+		}
+		oldWin := *managedDur.CapacityWindowEndAt
+		durPrev, err := workerDur.srv.runner.PreviewRuntimeAdjustment(runDur, RuntimeAdjustmentRequest{
+			Groups: []RuntimeAdjustmentGroupRequest{{Name: "g1", TargetDuration: "20m"}},
+		})
+		if err != nil {
+			t.Fatalf("PreviewRuntimeAdjustment(20m): %v", err)
+		}
+		if _, err := workerDur.srv.runner.ApplyRuntimeAdjustment(runDur, RuntimeAdjustmentRequest{
+			ExpectedRevision: durPrev.Revision,
+			Groups:           []RuntimeAdjustmentGroupRequest{{Name: "g1", TargetDuration: "20m"}},
+		}); err == nil {
+			t.Fatal("expected ApplyRuntimeAdjustment(20m) to fail on AdjustDuration")
+		}
+		savedDurTest, _ := storeDur.GetTest(runDur)
+		savedDurQuota, _ := storeDur.GetTestQuotaReservation(context.Background(), runDur)
+		if savedDurTest == nil || savedDurTest.CapacityWindowEndAt == nil || !savedDurTest.CapacityWindowEndAt.Equal(oldWin) {
+			t.Fatalf("High 3a: tests.capacity_window_end_at = %v, want %v", savedDurTest.CapacityWindowEndAt, oldWin)
+		}
+		if savedDurQuota == nil || savedDurQuota.WindowEndAt == nil || !savedDurQuota.WindowEndAt.Equal(oldWin) {
+			t.Fatalf("High 3a: quota window_end_at = %v, want %v", savedDurQuota.WindowEndAt, oldWin)
+		}
+		// High 3b: releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(updateWindowEnd=false) leaves in-memory window untouched.
+		trimmedWin := oldWin.Add(-30 * time.Second).UTC()
+		workerDur.srv.runner.mu.Lock()
+		managedDur.CapacityWindowEndAt = &trimmedWin
+		workerDur.srv.runner.mu.Unlock()
+		if err := workerDur.srv.runner.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), runtimeQuotaAdjustment{
+			applied: true, testID: runDur, previousReserved: 5, usedPrimaryRPC: true,
+		}, 10, false); err != nil {
+			t.Fatalf("releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock: %v", err)
+		}
+		workerDur.srv.runner.mu.RLock()
+		gotInMemWin := cloneTimePtr(managedDur.CapacityWindowEndAt)
+		workerDur.srv.runner.mu.RUnlock()
+		if gotInMemWin == nil || !gotInMemWin.Equal(trimmedWin) {
+			t.Fatalf("High 3b: in-memory CapacityWindowEndAt = %v, want trimmed %v", gotInMemWin, trimmedWin)
+		}
+
+		// Medium 7: direct instant and gradual downscale release reserved quota down to active floor.
+		runDown := "wp32-r7-downscale"
+		storeDown, _, workerDown, managedDown := setupWP32WorkerManagedRun(t, runDown, 200, []TestGroup{{Name: "g1", VUsers: 80, currentVUsers: 80}})
+		workerDown.srv.runner.setExecutionBackend(&wp32RuntimeControlBackend{})
+		if err := workerDown.srv.runner.ScaleVUsers(runDown, "g1", 50); err != nil {
+			t.Fatalf("instant downscale 80->50: %v", err)
+		}
+		if qRes, _ := storeDown.GetTestQuotaReservation(context.Background(), runDown); qRes == nil || qRes.ReservedVUsers != 50 {
+			t.Fatalf("Medium 7 instant: expected ReservedVUsers=50, got %+v (inmem=%d)", qRes, managedDown.reservedVUsers)
+		}
+		gradRamp, err := workerDown.srv.runner.startVUserScaleRamp(context.Background(), runDown, "g1", 20, 40*time.Millisecond)
+		if err != nil {
+			t.Fatalf("startVUserScaleRamp(50->20): %v", err)
+		}
+		select {
+		case rampErr := <-gradRamp.done:
+			if rampErr != nil {
+				t.Fatalf("gradual downscale ramp failed: %v", rampErr)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("gradual downscale ramp timed out")
+		}
+		if qRes, _ := storeDown.GetTestQuotaReservation(context.Background(), runDown); qRes == nil || qRes.ReservedVUsers != 20 {
+			t.Fatalf("Medium 7 gradual: expected ReservedVUsers=20, got %+v (inmem=%d)", qRes, managedDown.reservedVUsers)
+		}
+	})
+
+	t.Run("Low9a_And_Low10b_RebindStaticTargetConflictAndDeadline503", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		// Configure slot-0 APEXLOAD_GENERATORS matching a static execution target on slot 0 about to rebind 0 -> 1.
+		primary.srv.rawGeneratorTargets = []string{"10.47.0.10:9090"}
+		pTerm, _ := primary.srv.runner.captureExecutionLeaseTerm()
+		etMove := &storage.ExecutionTarget{
+			ID: "r7-et-static-rebind", Name: "R7 ET Rebind", Kind: storage.ExecutionTargetStatic, Region: "local",
+			ConnectivityMode: storage.ConnectivityDirect, StandingOwner: storage.CapacityOwnerApex, BurstOwner: storage.CapacityOwnerDisabled, ArchiveMode: storage.ArchiveModeControllerPull,
+			ExecutionSlot: 0, Status: "active", Static: &storage.StaticExecutionTargetSpec{Targets: []string{"10.47.0.10:9090"}},
+		}
+		if held, err := store.CreateExecutionTargetIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, etMove); err != nil || !held {
+			t.Fatalf("CreateExecutionTargetIfLeaseHeld: (%v, %v)", held, err)
+		}
+		poolMove := &storage.FleetPool{
+			ID: "r7-pool-rebind-static", Name: "R7 Static Pool", CloudProvider: "static",
+			ExecutionTargetID: etMove.ID, ExecutionSlot: 0, Status: "active",
+		}
+		if held, err := store.CreateFleetPoolWithMembersIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, poolMove, nil); err != nil || !held {
+			t.Fatalf("CreateFleetPoolWithMembersIfLeaseHeld: (%v, %v)", held, err)
+		}
+		rebindBody, _ := json.Marshal(map[string]any{"execution_slot": 1, "updated_at": poolMove.UpdatedAt})
+		rebindReq := httptest.NewRequest(http.MethodPut, "/api/v1/fleet/pools/"+poolMove.ID, bytes.NewReader(rebindBody))
+		rebindReq.SetPathValue("id", poolMove.ID)
+		rebindRec := httptest.NewRecorder()
+		primary.srv.handleUpdateFleetPool(rebindRec, rebindReq)
+		if rebindRec.Code != http.StatusConflict || !strings.Contains(rebindRec.Body.String(), "10.47.0.10:9090") {
+			t.Fatalf("Low 9a: expected 409 naming 10.47.0.10:9090 when rebinding static target into slot-1 vs slot-0 APEXLOAD_GENERATORS, got %d %s", rebindRec.Code, rebindRec.Body.String())
+		}
+
+		// Low 10b: ErrSchedulerLeaseLocalDeadline maps to HTTP 503 on both domain target PUT and DELETE.
+		_ = store.SaveDomain(&storage.Domain{ID: "r7-domain", Name: "R7 Domain"})
+		primary.srv.domainTargets = &r7DeadlineDomainTargetStore{DomainDeploymentTargetStore: store}
+		domReq := httptest.NewRequest(http.MethodPut, "/api/v1/system/deployment-targets/r7-domain", bytes.NewReader([]byte(`{"provider":"kubernetes"}`)))
+		domReq.SetPathValue("id", "r7-domain")
+		domRec := httptest.NewRecorder()
+		primary.srv.handleUpdateDomainDeploymentTarget(domRec, domReq)
+		if domRec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Low 10b: expected 503 on PUT ErrSchedulerLeaseLocalDeadline, got %d %s", domRec.Code, domRec.Body.String())
+		}
+		delReq := httptest.NewRequest(http.MethodDelete, "/api/v1/system/deployment-targets/r7-domain", nil)
+		delReq.SetPathValue("id", "r7-domain")
+		delRec := httptest.NewRecorder()
+		primary.srv.handleDeleteDomainDeploymentTarget(delRec, delReq)
+		if delRec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Low 10b: expected 503 on DELETE ErrSchedulerLeaseLocalDeadline, got %d %s", delRec.Code, delRec.Body.String())
+		}
+	})
+}
+
+type r7DeadlineDomainTargetStore struct {
+	storage.DomainDeploymentTargetStore
+}
+
+func (d *r7DeadlineDomainTargetStore) UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.DomainDeploymentTarget, time.Time) (bool, bool, error) {
+	return false, false, storage.ErrSchedulerLeaseLocalDeadline
+}
+
+func (d *r7DeadlineDomainTargetStore) DeleteDomainDeploymentTargetIfLeaseHeld(context.Context, string, uint64, string) (bool, error) {
+	return false, storage.ErrSchedulerLeaseLocalDeadline
+}

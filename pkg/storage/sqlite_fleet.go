@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net"
+	"sort"
 	"strings"
 	"time"
 
@@ -81,6 +83,9 @@ func (s *SQLiteStore) saveFleetPoolInternal(ctx context.Context, pool *FleetPool
 	if preFound {
 		prepSlots = []int{preSlot, pool.ExecutionSlot}
 	}
+	if err := ensureWorkerSlotLeasesExistBeforeTx(ctx, s.db, prepSlots); err != nil {
+		return false, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -117,10 +122,6 @@ func (s *SQLiteStore) saveFleetPoolInternal(ctx context.Context, pool *FleetPool
 				}
 			}
 		}
-	} else if strings.TrimSpace(pool.ExecutionTargetID) != "" {
-		if err := lockAndVerifyExecutionTargetSlotTx(tx, pool.ExecutionTargetID, pool.ExecutionSlot); err != nil {
-			return true, err
-		}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO fleet_pools (
 			id, name, description, cloud_provider, region, min_size, max_size, desired_size, status, tags_json,
@@ -145,6 +146,11 @@ func (s *SQLiteStore) saveFleetPoolInternal(ctx context.Context, pool *FleetPool
 		pool.CreatedAt, pool.UpdatedAt)
 	if err != nil {
 		return true, err
+	}
+	if existing == 0 && strings.TrimSpace(pool.ExecutionTargetID) != "" {
+		if err := lockAndVerifyExecutionTargetSlotTx(tx, pool.ExecutionTargetID, pool.ExecutionSlot); err != nil {
+			return true, err
+		}
 	}
 	if existing == 0 && pool.ExecutionSlot >= 1 {
 		if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, pool.ExecutionSlot, false); err != nil {
@@ -186,6 +192,9 @@ func (s *SQLiteStore) createFleetPoolWithMembersInternal(ctx context.Context, po
 		pool.CreatedAt = now
 	}
 	pool.UpdatedAt = now
+	if err := ensureWorkerSlotLeasesExistBeforeTx(ctx, s.db, []int{pool.ExecutionSlot}); err != nil {
+		return false, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -214,7 +223,11 @@ func (s *SQLiteStore) createFleetPoolWithMembersInternal(ctx context.Context, po
 	if err := replaceFleetPoolMembersTx(tx, pool.ID, members); err != nil {
 		return true, err
 	}
-	if memberAddrs := extractFleetPoolStaticMemberTargets(members); len(memberAddrs) > 0 {
+	memberAddrs, err := queryFleetPoolStaticTargetsTx(ctx, tx, pool.ID)
+	if err != nil {
+		return true, err
+	}
+	if len(memberAddrs) > 0 {
 		if err := validateCrossSlotStaticTargetsTx(ctx, tx, s.db.dialect, pool.ExecutionSlot, pool.ID, "", memberAddrs); err != nil {
 			return true, err
 		}
@@ -338,7 +351,11 @@ func (s *SQLiteStore) updateFleetPoolIfUnchangedInternal(ctx context.Context, po
 		if err := replaceFleetPoolMembersTx(tx, pool.ID, members); err != nil {
 			return true, false, err
 		}
-		if memberAddrs := extractFleetPoolStaticMemberTargets(members); len(memberAddrs) > 0 {
+		memberAddrs, err := queryFleetPoolStaticTargetsTx(ctx, tx, pool.ID)
+		if err != nil {
+			return true, false, err
+		}
+		if len(memberAddrs) > 0 {
 			if err := validateCrossSlotStaticTargetsTx(ctx, tx, s.db.dialect, currentExecutionSlot, pool.ID, "", memberAddrs); err != nil {
 				return true, false, err
 			}
@@ -837,10 +854,12 @@ func (s *SQLiteStore) patchGeneratorMetadata(generatorID string, patch Generator
 	}
 	var effectiveTarget, effectivePoolID string
 	var effectiveSlot int
-	if scanErr := tx.QueryRow(`SELECT COALESCE(g.target, ''), COALESCE(g.fleet_pool_id, ''), COALESCE(p.execution_slot, 0)
+	if scanErr := tx.QueryRow(`SELECT COALESCE(NULLIF(TRIM(g.target), ''), COALESCE(m.target, '')), p.id, COALESCE(p.execution_slot, 0)
 		FROM generator_metadata g
-		JOIN fleet_pools p ON p.id = g.fleet_pool_id
-		WHERE g.generator_id = ?`, generatorID).Scan(&effectiveTarget, &effectivePoolID, &effectiveSlot); scanErr == nil {
+		LEFT JOIN fleet_pool_members m ON m.generator_id = g.generator_id
+		JOIN fleet_pools p ON p.id = COALESCE(NULLIF(TRIM(g.fleet_pool_id), ''), m.pool_id)
+		WHERE g.generator_id = ?
+		LIMIT 1`, generatorID).Scan(&effectiveTarget, &effectivePoolID, &effectiveSlot); scanErr == nil {
 		if key := canonicalStorageGeneratorTargetKey(effectiveTarget); key != "" {
 			if err := validateCrossSlotStaticTargetsTx(context.Background(), tx, s.db.dialect, effectiveSlot, effectivePoolID, "", []string{effectiveTarget}); err != nil {
 				return nil, err
@@ -1381,36 +1400,93 @@ var (
 	ErrCrossSlotGeneratorTargetOverlap         = errors.New("generator target is already bound to another execution slot")
 )
 
+func staticTargetsFromExecutionTargetSpecJSON(specJSON string) []string {
+	var env executionTargetSpecEnvelope
+	if err := json.Unmarshal([]byte(specJSON), &env); err == nil && env.Static != nil && len(env.Static.Targets) > 0 {
+		return env.Static.Targets
+	}
+	var direct StaticExecutionTargetSpec
+	if err := json.Unmarshal([]byte(specJSON), &direct); err == nil && len(direct.Targets) > 0 {
+		return direct.Targets
+	}
+	return nil
+}
+
 func canonicalStorageGeneratorTargetKey(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
 	}
 	addr := strings.TrimSpace(strings.SplitN(trimmed, "|", 2)[0])
-	if addr == "" || strings.HasPrefix(strings.ToLower(addr), "reverse://") {
+	if addr == "" {
 		return ""
+	}
+	lower := strings.ToLower(addr)
+	if strings.HasPrefix(lower, "reverse://") {
+		return ""
+	}
+	const dnsPrefix = "dns://"
+	if strings.HasPrefix(lower, dnsPrefix) {
+		rest := addr[len(dnsPrefix):]
+		host, port, err := net.SplitHostPort(rest)
+		if err == nil && host != "" && port != "" {
+			return dnsPrefix + net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), port)
+		}
+		return lower
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err == nil && host != "" && port != "" {
 		return net.JoinHostPort(strings.ToLower(host), port)
 	}
-	return strings.ToLower(addr)
+	return lower
 }
 
-func extractFleetPoolStaticMemberTargets(members []*FleetPoolMember) []string {
-	if len(members) == 0 {
+func queryFleetPoolStaticTargetsTx(ctx context.Context, tx *storeTx, poolID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(NULLIF(TRIM(m.target), ''), COALESCE(g.target, ''))
+		FROM fleet_pool_members m
+		LEFT JOIN generator_metadata g ON g.generator_id = m.generator_id
+		WHERE m.pool_id = ?`, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for rows.Next() {
+		var addr string
+		if scanErr := rows.Scan(&addr); scanErr != nil {
+			_ = rows.Close()
+			return nil, scanErr
+		}
+		if key := canonicalStorageGeneratorTargetKey(addr); key != "" {
+			out = append(out, addr)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func advisoryLockStaticTargetsTx(ctx context.Context, tx *storeTx, dialect storeDialect, wanted map[string]string) error {
+	if dialect != storeDialectPostgres || len(wanted) == 0 {
 		return nil
 	}
-	out := make([]string, 0, len(members))
-	for _, member := range members {
-		if member == nil {
-			continue
-		}
-		if key := canonicalStorageGeneratorTargetKey(member.Target); key != "" {
-			out = append(out, member.Target)
+	keys := make([]string, 0, len(wanted))
+	for key := range wanted {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		h := fnv.New64a()
+		_, _ = h.Write([]byte("apexload_static_target:" + key))
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(?)`, int64(h.Sum64())); err != nil {
+			return err
 		}
 	}
-	return out
+	return nil
 }
 
 func validateCrossSlotStaticTargetsTx(ctx context.Context, tx *storeTx, dialect storeDialect, targetSlot int, excludePoolID, excludeTargetID string, candidateAddrs []string) error {
@@ -1425,6 +1501,9 @@ func validateCrossSlotStaticTargetsTx(ctx context.Context, tx *storeTx, dialect 
 	}
 	if len(wanted) == 0 {
 		return nil
+	}
+	if err := advisoryLockStaticTargetsTx(ctx, tx, dialect, wanted); err != nil {
+		return err
 	}
 
 	// Check pool members on other execution slots.
@@ -1508,11 +1587,7 @@ func validateCrossSlotStaticTargetsTx(ctx context.Context, tx *storeTx, dialect 
 		if strings.EqualFold(strings.TrimSpace(status), "disabled") {
 			continue
 		}
-		var spec StaticExecutionTargetSpec
-		if err := json.Unmarshal([]byte(specJSON), &spec); err != nil {
-			continue
-		}
-		for _, addr := range spec.Targets {
+		for _, addr := range staticTargetsFromExecutionTargetSpecJSON(specJSON) {
 			if key := canonicalStorageGeneratorTargetKey(addr); key != "" {
 				if raw, overlap := wanted[key]; overlap {
 					_ = rows.Close()
@@ -1569,6 +1644,9 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 	if scanErr := s.db.QueryRowContext(ctx, `SELECT COALESCE(execution_slot, 0) FROM fleet_pools WHERE id = ?`, poolID).Scan(&preOldSlot); scanErr != nil && !errors.Is(scanErr, sql.ErrNoRows) {
 		return false, false, scanErr
 	}
+	if err := ensureWorkerSlotLeasesExistBeforeTx(ctx, s.db, []int{preOldSlot, targetSlot}); err != nil {
+		return false, false, err
+	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1613,6 +1691,9 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 		return false, false, err
 	}
 	if oldSlot != preOldSlot {
+		if poolUpdate == nil {
+			return true, false, fmt.Errorf("%w: pool %q slot changed concurrently", ErrFleetPoolPlacementChanged, poolID)
+		}
 		return true, false, nil
 	}
 	if poolUpdate != nil && !currentUpdatedAt.Equal(expectedUpdatedAt) {
@@ -1663,48 +1744,6 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 				return true, false, fmt.Errorf("%w: execution target %q has active capacity intents and cannot move to slot %d", ErrFleetPoolRebindPoolBusy, nextTargetID, targetSlot)
 			}
 			moveTargetID = nextTargetID
-		}
-	}
-
-	var candidateStaticAddrs []string
-	if targetSlot != oldSlot {
-		if replaceMembers {
-			candidateStaticAddrs = append(candidateStaticAddrs, extractFleetPoolStaticMemberTargets(members)...)
-		} else {
-			mRows, mErr := tx.QueryContext(ctx, `SELECT COALESCE(NULLIF(TRIM(m.target), ''), COALESCE(g.target, ''))
-				FROM fleet_pool_members m
-				LEFT JOIN generator_metadata g ON g.generator_id = m.generator_id
-				WHERE m.pool_id = ?`, poolID)
-			if mErr != nil {
-				return false, false, mErr
-			}
-			for mRows.Next() {
-				var addr string
-				if scanErr := mRows.Scan(&addr); scanErr != nil {
-					_ = mRows.Close()
-					return false, false, scanErr
-				}
-				if key := canonicalStorageGeneratorTargetKey(addr); key != "" {
-					candidateStaticAddrs = append(candidateStaticAddrs, addr)
-				}
-			}
-			if closeErr := mRows.Close(); closeErr != nil {
-				return false, false, closeErr
-			}
-		}
-		if moveTargetID != "" {
-			var kind, status, specJSON string
-			if scanErr := tx.QueryRowContext(ctx, `SELECT COALESCE(kind, ''), COALESCE(status, ''), COALESCE(spec_json, '{}') FROM execution_targets WHERE id = ?`, moveTargetID).Scan(&kind, &status, &specJSON); scanErr == nil {
-				if strings.EqualFold(strings.TrimSpace(kind), ExecutionTargetStatic) && !strings.EqualFold(strings.TrimSpace(status), "disabled") {
-					var spec StaticExecutionTargetSpec
-					if json.Unmarshal([]byte(specJSON), &spec) == nil {
-						candidateStaticAddrs = append(candidateStaticAddrs, spec.Targets...)
-					}
-				}
-			}
-		}
-		if err := validateCrossSlotStaticTargetsTx(ctx, tx, s.db.dialect, targetSlot, poolID, moveTargetID, candidateStaticAddrs); err != nil {
-			return true, false, err
 		}
 	}
 	_ = targetLeaseName
@@ -1869,6 +1908,23 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 	} else {
 		if _, err := tx.ExecContext(ctx, `UPDATE fleet_pools SET execution_slot = ?, updated_at = ? WHERE id = ?`, targetSlot, now, poolID); err != nil {
 			return false, false, err
+		}
+	}
+	if targetSlot != oldSlot {
+		candidateStaticAddrs, addrErr := queryFleetPoolStaticTargetsTx(ctx, tx, poolID)
+		if addrErr != nil {
+			return false, false, addrErr
+		}
+		if moveTargetID != "" {
+			var kind, status, specJSON string
+			if scanErr := tx.QueryRowContext(ctx, `SELECT COALESCE(kind, ''), COALESCE(status, ''), COALESCE(spec_json, '{}') FROM execution_targets WHERE id = ?`, moveTargetID).Scan(&kind, &status, &specJSON); scanErr == nil {
+				if strings.EqualFold(strings.TrimSpace(kind), ExecutionTargetStatic) && !strings.EqualFold(strings.TrimSpace(status), "disabled") {
+					candidateStaticAddrs = append(candidateStaticAddrs, staticTargetsFromExecutionTargetSpecJSON(specJSON)...)
+				}
+			}
+		}
+		if err := validateCrossSlotStaticTargetsTx(ctx, tx, s.db.dialect, targetSlot, poolID, moveTargetID, candidateStaticAddrs); err != nil {
+			return true, false, err
 		}
 	}
 	if moveTargetID != "" {

@@ -338,6 +338,34 @@ func (s *SQLiteStore) deleteClusterConnectionIfUnreferencedInternal(ctx context.
 	if referencing > 0 {
 		return true, false, nil
 	}
+	// Lock child execution_targets rows in deterministic order before checking
+	// reverse_generator_owners so ClaimReverseGeneratorIdentityIfTargetExists
+	// cannot commit an ownership row after this check and become orphaned.
+	if s.db.dialect == storeDialectPostgres {
+		lockRows, lockErr := tx.QueryContext(ctx, `SELECT id FROM execution_targets WHERE cluster_connection_id = ? ORDER BY id FOR UPDATE`, id)
+		if lockErr != nil {
+			return true, false, lockErr
+		}
+		for lockRows.Next() {
+			var childID string
+			if scanErr := lockRows.Scan(&childID); scanErr != nil {
+				_ = lockRows.Close()
+				return true, false, scanErr
+			}
+		}
+		if err := lockRows.Err(); err != nil {
+			_ = lockRows.Close()
+			return true, false, err
+		}
+		if err := lockRows.Close(); err != nil {
+			return true, false, err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE execution_targets SET updated_at = updated_at WHERE cluster_connection_id = ?`, id); err != nil {
+			return true, false, err
+		}
+	}
+
 	// Every legacy cluster has a normalized execution-target projection. It is
 	// safe to remove that projection with the cluster only when it is not
 	// assigned to a worker execution slot and no pool, domain policy, enrolled

@@ -346,8 +346,17 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 	if req.Members == nil {
 		memberTargets = s.fleetPoolMemberTargetAddresses(existing.ID, existing.Members)
 	}
+	excludeTargetID := ""
+	if oldSlot != existing.ExecutionSlot && existing.ExecutionTargetID != "" {
+		excludeTargetID = existing.ExecutionTargetID
+		if targetStore, tOk := s.store.(storage.ExecutionTargetStore); tOk {
+			if et, tErr := targetStore.GetExecutionTarget(existing.ExecutionTargetID); tErr == nil && et != nil && !strings.EqualFold(strings.TrimSpace(et.Status), "disabled") {
+				memberTargets = append(memberTargets, parseStaticExecutionTargetAddresses(et)...)
+			}
+		}
+	}
 	s.slotTopologyMu.Lock()
-	if err := s.validateCandidateSlotTargetDisjointness(existing.ExecutionSlot, memberTargets, existing.ID, ""); err != nil {
+	if err := s.validateCandidateSlotTargetDisjointness(existing.ExecutionSlot, memberTargets, existing.ID, excludeTargetID); err != nil {
 		s.slotTopologyMu.Unlock()
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -698,6 +707,30 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 		effectivePoolID = ""
 		if metadataPatch.FleetPoolID != nil {
 			effectivePoolID = strings.TrimSpace(*metadataPatch.FleetPoolID)
+		}
+	} else if effectivePoolID == "" {
+		if pools, listErr := s.store.ListFleetPools(0, 0); listErr == nil {
+			for _, pool := range pools {
+				if pool == nil {
+					continue
+				}
+				members, memErr := s.store.ListFleetPoolMembers(pool.ID)
+				if memErr != nil {
+					continue
+				}
+				for _, m := range members {
+					if m != nil && strings.TrimSpace(m.GeneratorID) == generatorID {
+						effectivePoolID = strings.TrimSpace(pool.ID)
+						if effectiveTarget == "" {
+							effectiveTarget = strings.TrimSpace(m.Target)
+						}
+						break
+					}
+				}
+				if effectivePoolID != "" {
+					break
+				}
+			}
 		}
 	}
 	if effectivePoolID != "" && effectiveTarget != "" {

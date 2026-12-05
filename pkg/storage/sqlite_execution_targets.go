@@ -162,10 +162,10 @@ type workerSlotLeasePrep struct {
 // prepareWorkerSlotAndPrimaryLeasesTx locks Rank 1 (worker slot leases in
 // ascending slot order) BEFORE Rank 2 (Primary controller-execution-leader
 // lease) and BEFORE any Rank 4 fleet_pools / execution_targets row locks or
-// mutations, preventing Rank 4 -> Rank 2 inversions when
-// apexload_guard_scheduler_leases_slot_aware runs on worker slot lease updates.
-func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, dialect storeDialect, workerSlots []int, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, workerSlotLeasePrep, error) {
-	prep := workerSlotLeasePrep{}
+func sortedPositiveExecutionSlots(workerSlots []int) []int {
+	if len(workerSlots) == 0 {
+		return nil
+	}
 	seen := make(map[int]struct{}, len(workerSlots))
 	slots := make([]int, 0, len(workerSlots))
 	for _, slot := range workerSlots {
@@ -179,6 +179,44 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 		slots = append(slots, slot)
 	}
 	sort.Ints(slots)
+	return slots
+}
+
+// ensureWorkerSlotLeasesExistBeforeTx seeds missing PostgreSQL worker-slot
+// lease rows in auto-commit statements before BeginTx so in-transaction calls
+// only lock existing slot rows in ascending order (Rank 1) prior to Rank 2.
+func ensureWorkerSlotLeasesExistBeforeTx(ctx context.Context, db *storeDB, workerSlots []int) error {
+	if db == nil || db.dialect != storeDialectPostgres {
+		return nil
+	}
+	slots := sortedPositiveExecutionSlots(workerSlots)
+	if len(slots) == 0 {
+		return nil
+	}
+	for _, slot := range slots {
+		leaseName, err := ExecutionLeaseNameForSlot(slot)
+		if err != nil || leaseName == "" {
+			return fmt.Errorf("invalid target execution slot %d", slot)
+		}
+		if _, err := db.leasePoolFor(leaseName).ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
+			SELECT ?, '', 1, clock_timestamp(), clock_timestamp() - INTERVAL '1 second', clock_timestamp(), TRUE
+			WHERE set_config('apexload.slot_aware', '1', true) = '1'
+			ON CONFLICT(name) DO NOTHING`,
+			leaseName); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// prepareWorkerSlotAndPrimaryLeasesTx locks worker slot lease rows in
+// ascending slot order (Rank 1) and checks/locks the Primary slot-0 execution
+// lease (Rank 2) before returning to any Rank 4+ execution_targets or fleet_pools
+// mutations, preventing Rank 4 -> Rank 2 inversions when
+// apexload_guard_scheduler_leases_slot_aware runs on worker slot lease updates.
+func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, dialect storeDialect, workerSlots []int, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, workerSlotLeasePrep, error) {
+	prep := workerSlotLeasePrep{}
+	slots := sortedPositiveExecutionSlots(workerSlots)
 
 	if len(slots) > 0 {
 		now, err := preciseDatabaseTime(tx, dialect)
@@ -194,17 +232,11 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 		if dialect == storeDialectPostgres {
 			leaseQuery += ` FOR UPDATE`
 		}
+		var missingSlots []int
 		for _, slot := range slots {
 			leaseName, lErr := ExecutionLeaseNameForSlot(slot)
 			if lErr != nil || leaseName == "" {
 				return false, prep, fmt.Errorf("invalid target execution slot %d", slot)
-			}
-			if dialect == storeDialectPostgres {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
-					VALUES (?, '', 1, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING`,
-					leaseName, now, pastExpiry, now, true); err != nil {
-					return false, prep, err
-				}
 			}
 			var (
 				owner   string
@@ -212,8 +244,12 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 				expires time.Time
 			)
 			if err := tx.QueryRowContext(ctx, leaseQuery, leaseName).Scan(&owner, &gen, &expires); err != nil {
-				if errors.Is(err, sql.ErrNoRows) && dialect != storeDialectPostgres {
-					prep.slots[slot] = workerSlotLeaseState{leaseName: leaseName}
+				if errors.Is(err, sql.ErrNoRows) {
+					if dialect == storeDialectPostgres {
+						missingSlots = append(missingSlots, slot)
+					} else {
+						prep.slots[slot] = workerSlotLeaseState{leaseName: leaseName}
+					}
 					continue
 				}
 				return false, prep, err
@@ -223,6 +259,30 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 				owner:     owner,
 				gen:       gen,
 				expires:   expires,
+			}
+		}
+		if dialect == storeDialectPostgres && len(missingSlots) > 0 {
+			for _, slot := range missingSlots {
+				leaseName, _ := ExecutionLeaseNameForSlot(slot)
+				if _, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
+					VALUES (?, '', 1, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING`,
+					leaseName, now, pastExpiry, now, true); err != nil {
+					return false, prep, err
+				}
+				var (
+					owner   string
+					gen     int64
+					expires time.Time
+				)
+				if err := tx.QueryRowContext(ctx, leaseQuery, leaseName).Scan(&owner, &gen, &expires); err != nil {
+					return false, prep, err
+				}
+				prep.slots[slot] = workerSlotLeaseState{
+					leaseName: leaseName,
+					owner:     owner,
+					gen:       gen,
+					expires:   expires,
+				}
 			}
 		}
 		if fencePrimary {
@@ -307,6 +367,9 @@ func (s *SQLiteStore) createExecutionTargetInternal(ctx context.Context, target 
 	if err != nil {
 		return false, err
 	}
+	if err := ensureWorkerSlotLeasesExistBeforeTx(ctx, s.db, []int{target.ExecutionSlot}); err != nil {
+		return false, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -383,6 +446,9 @@ func (s *SQLiteStore) updateExecutionTargetIfUnchangedInternal(ctx context.Conte
 	var preSlot int
 	if scanErr := s.db.QueryRowContext(ctx, `SELECT COALESCE(execution_slot, 0) FROM execution_targets WHERE id = ?`, target.ID).Scan(&preSlot); scanErr != nil && !errors.Is(scanErr, sql.ErrNoRows) {
 		return false, false, scanErr
+	}
+	if err := ensureWorkerSlotLeasesExistBeforeTx(ctx, s.db, []int{preSlot, target.ExecutionSlot}); err != nil {
+		return false, false, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

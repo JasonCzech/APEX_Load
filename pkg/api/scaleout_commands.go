@@ -711,7 +711,9 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 		tr.mu.Lock()
 		if cur := tr.tests[adj.testID]; cur != nil {
 			cur.reservedVUsers = resp.ReservedVUsers
-			cur.CapacityWindowEndAt = cloneTimePtr(resp.WindowEndAt)
+			if updateWindowEnd {
+				cur.CapacityWindowEndAt = cloneTimePtr(resp.WindowEndAt)
+			}
 		}
 		tr.mu.Unlock()
 		return nil
@@ -739,6 +741,20 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 			return writeErr
 		})
 		if err != nil {
+			if errors.Is(err, storage.ErrTestQuotaReservationNotFound) {
+				tr.mu.Lock()
+				if cur := tr.tests[adj.testID]; cur != nil {
+					target := max(0, max(adj.previousReserved, floorVUsers))
+					if target < cur.reservedVUsers {
+						cur.reservedVUsers = target
+					}
+					if updateWindowEnd {
+						cur.CapacityWindowEndAt = cloneTimePtr(restoredWindowEnd)
+					}
+				}
+				tr.mu.Unlock()
+				return nil
+			}
 			slog.Warn("durable quota reservation release failed", "test_id", adj.testID, "floor_vusers", floorVUsers, "error", err)
 			return err
 		}
@@ -750,7 +766,9 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 			tr.mu.Lock()
 			if cur := tr.tests[adj.testID]; cur != nil {
 				cur.reservedVUsers = res.ReservedVUsers
-				cur.CapacityWindowEndAt = cloneTimePtr(res.WindowEndAt)
+				if updateWindowEnd {
+					cur.CapacityWindowEndAt = cloneTimePtr(res.WindowEndAt)
+				}
 			}
 			tr.mu.Unlock()
 		}

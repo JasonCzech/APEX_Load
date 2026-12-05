@@ -296,6 +296,10 @@ func (s *Server) handleUpdateDomainDeploymentTarget(w http.ResponseWriter, r *ht
 		saved, err = targets.UpsertDomainDeploymentTargetIfUnchanged(target, req.UpdatedAt)
 	}
 	if err != nil {
+		if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -343,6 +347,10 @@ func (s *Server) handleDeleteDomainDeploymentTarget(w http.ResponseWriter, r *ht
 		err = targets.DeleteDomainDeploymentTarget(domainID)
 	}
 	if err != nil {
+		if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not clear the domain deployment target")
 		return
 	}

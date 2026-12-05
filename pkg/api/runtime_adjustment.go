@@ -439,9 +439,13 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	oldGoalTargets := cloneGoalTargetStatusMap(test.GoalTargets)
 	oldTargets := make(map[string]int, len(test.Groups))
 	hasActiveRamp := make(map[string]bool, len(test.Groups))
+	rampTargets := make(map[string]int, len(test.Groups))
 	for _, group := range test.Groups {
 		oldTargets[group.Name] = groupCurrentVUsers(group)
-		hasActiveRamp[group.Name] = test.vuserScaleRamps[group.Name] != nil
+		if ramp := test.vuserScaleRamps[group.Name]; ramp != nil {
+			hasActiveRamp[group.Name] = true
+			rampTargets[group.Name] = ramp.status.TargetVUsers
+		}
 	}
 	targetWindowEnd := runtimeProposalWindowEnd(projection, now)
 	proposedCeiling := admissionVUserCeiling(projection)
@@ -473,11 +477,18 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 			if quotaAdj.applied {
 				unlockRelQuota := tr.lockTestScaleQuota(preview.TestID)
 				tr.mu.Lock()
+				var restoreSnap *managedTestRecordSaveSnapshot
 				if cur := tr.tests[preview.TestID]; cur != nil {
 					cur.CapacityWindowEndAt = cloneTimePtr(previousWindowEnd)
+					restoreSnap = tr.prepareManagedTestRecordSaveLocked(cur)
 				}
 				floor := activeAndRampFloorVUsersLocked(tr.tests[preview.TestID])
 				tr.mu.Unlock()
+				if restoreSnap != nil {
+					_ = retryDurableTransition(func() error {
+						return tr.persistPreparedManagedTestRecordSave(restoreSnap)
+					})
+				}
 				_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), quotaAdj, floor, windowExtended)
 				unlockRelQuota()
 			}
@@ -485,12 +496,26 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 		}
 	}
 	applied := make([]string, 0)
-	// Order VUser reductions and equal-target active-ramp cancellations before
-	// VUser increases so swaps within a ceiling never spike transiently above
-	// MaxVUsers or shrink reserved quota mid-operation.
+	// Order VUser reductions and non-expanding active-ramp cancellations before
+	// VUser increases so swaps within a ceiling or lower-than-ramp adjustments
+	// never spike transiently or shrink reserved quota mid-operation.
 	orderedChanges := make([]RuntimeAdjustmentGroupRequest, 0, len(req.Groups))
+	isFirstPassVUserChange := func(change RuntimeAdjustmentGroupRequest) bool {
+		if change.TargetVUsers == nil {
+			return false
+		}
+		target := *change.TargetVUsers
+		current := oldTargets[change.Name]
+		if target < current {
+			return true
+		}
+		if hasActiveRamp[change.Name] && target <= max(current, rampTargets[change.Name]) {
+			return true
+		}
+		return false
+	}
 	for _, change := range req.Groups {
-		if change.TargetVUsers != nil && (*change.TargetVUsers < oldTargets[change.Name] || (*change.TargetVUsers == oldTargets[change.Name] && hasActiveRamp[change.Name])) {
+		if isFirstPassVUserChange(change) {
 			orderedChanges = append(orderedChanges, change)
 		}
 	}
@@ -500,7 +525,7 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 		}
 	}
 	for _, change := range req.Groups {
-		if change.TargetVUsers != nil && *change.TargetVUsers > oldTargets[change.Name] {
+		if change.TargetVUsers != nil && !isFirstPassVUserChange(change) && *change.TargetVUsers > oldTargets[change.Name] {
 			orderedChanges = append(orderedChanges, change)
 		}
 	}
