@@ -107,8 +107,9 @@ type BaselineComparisonSnapshot struct {
 }
 
 // BaselineMetricSLAComparison is one metric SLA across the compared runs.
-// Key identifies it: the SLA id, or for a provider-pinned rule its legacy key
-// (series, comparator and order). Description names the statistic and metric
+// Key identifies the row and is opaque: it is derived from the SLA id and
+// the metric it judges, or for a provider-pinned rule from the series it
+// judges, its statistic, comparator and order. Description names the statistic and metric
 // without a limit; each side carries its own. Baselines is keyed by baseline
 // run id; a run that did not judge the SLA has no entry.
 type BaselineMetricSLAComparison struct {

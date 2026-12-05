@@ -160,15 +160,18 @@ describe('metric SLA order and counts', () => {
 
   it('counts by status and words the rail summary and the findings sentence', () => {
     const counts = countMetricSlaResults([result('fail'), result('warning'), ...Array.from({ length: 4 }, () => result('pass')), result('not_applicable')])
-    expect(counts).toEqual({ total: 7, failed: 1, warned: 1, notEvaluated: 0, notEvaluatedBlocking: 0, passed: 4, notApplicable: 1 })
+    expect(counts).toEqual({ total: 7, failed: 1, warned: 1, notEvaluated: 0, passed: 4, notApplicable: 1 })
     expect(metricSlaCountsText(counts)).toBe('1 failed · 1 warning · 4 passed')
     expect(metricSlaFindingSentence(counts)).toBe('Metric SLAs: 1 failed and 1 breached a warning limit.')
     expect(metricSlaFindingSentence(countMetricSlaResults([result('not_evaluated'), result('pass')]))).toBe('Metric SLAs: 1 could not be evaluated.')
     expect(metricSlaFindingSentence(countMetricSlaResults([result('pass'), result('not_applicable')]))).toBe('')
-    // A warning-severity SLA that was not evaluated has no effect, so it is not a finding.
+    // A warning-severity SLA that was not evaluated is still named; it just never blocks the verdict.
     const thinWarning = result('not_evaluated')
     thinWarning.sla = { ...thinWarning.sla, severity: 'warning' }
-    expect(metricSlaFindingSentence(countMetricSlaResults([thinWarning, result('pass')]))).toBe('')
+    const thin = countMetricSlaResults([thinWarning, result('not_evaluated'), result('pass')])
+    expect(thin.notEvaluated).toBe(2)
+    expect(metricSlaFindingSentence(thin)).toBe('Metric SLAs: 2 could not be evaluated.')
+    expect(metricSlaFindingSentence(countMetricSlaResults([thinWarning, result('pass')]))).toBe('Metric SLAs: 1 could not be evaluated.')
   })
 
   it('words the not-applicable footer for one, many and mixed origins', () => {
@@ -232,6 +235,10 @@ describe('metric SLA parity with the controller', () => {
     expect(formatMetricSlaValue(-0.0005, '')).toBe('-0.001')
     expect(formatMetricSlaValue(-0.0004, '')).toBe('0')
     expect(formatMetricSlaValue(1e21, '')).toBe('1000000000000000000000')
+    // Go prints the shortest round-trip digits padded with zeros, not the exact binary expansion.
+    expect(formatMetricSlaValue(1e23, '')).toBe('100000000000000000000000')
+    expect(formatMetricSlaValue(-2.5e22, 'ms')).toBe('-25000000000000000000000 ms')
+    expect(formatMetricSlaValue(1.2345678901234567e30, '')).toBe('1234567890123456700000000000000')
   })
 
   it('truncates long names the way the export does', () => {

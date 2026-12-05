@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,9 +19,14 @@ import (
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 )
 
-// metricSLAMaxProviderPoints bounds the provider points retained for metric
-// SLA fan-out, the same bound monitor rules use.
+// metricSLAMaxProviderPoints bounds the distinct provider points one run
+// retains for metric SLA fan-out, the same bound monitor rules use.
 const metricSLAMaxProviderPoints = 200000
+
+// metricSLAMaxProviderPointReferences bounds how many times the run's SLAs
+// may reference retained points in total (several SLAs on one metric share
+// its points): four full passes over the point budget.
+const metricSLAMaxProviderPointReferences = 4 * metricSLAMaxProviderPoints
 
 // metricSLASampleSeries is one collector series (source, host, dimensions)
 // matched by one SLA.
@@ -48,12 +54,21 @@ type metricSLAMonitorEvidence struct {
 	// file is read, not only when results are folded).
 	sampleSeries    int
 	sampleRunBudget []bool
-	providerPoints  [][]analysis.MetricPoint
-	// retainedPoints counts every retained copy (a point matching several
-	// SLAs is held once per SLA); pointsDropped marks an SLA that lost points
-	// to the bound, so it is never judged on part of its evidence.
-	retainedPoints int
+	// points holds each retained provider point once, however many SLAs
+	// matched it; providerPoints indexes into it per SLA. pointsDropped marks
+	// an SLA that lost points to the bound, so it is never judged on part of
+	// its evidence.
+	points         []analysis.MetricPoint
+	providerPoints [][]int32
 	pointsDropped  []bool
+	// matched[i] marks an SLA that some point satisfied on unit, source pin,
+	// pack and dimension filter at any time in the run, inside its window
+	// or not.
+	matched []bool
+	// indexEntries counts the per-SLA references to retained points. Many
+	// SLAs on one busy metric share its points, but each still judges them
+	// one by one, so the references are bounded as well.
+	indexEntries int
 	// fault is set when the evidence file could not be parsed.
 	fault     string
 	unitsSeen map[string]map[string]bool
@@ -77,8 +92,9 @@ func newMetricSLAMonitorEvidence(slas []analysis.ResolvedMetricSLA, manifest *Ru
 	e.sampleOrder = make([][]string, len(slas))
 	e.sampleOverflow = make([]bool, len(slas))
 	e.sampleRunBudget = make([]bool, len(slas))
-	e.providerPoints = make([][]analysis.MetricPoint, len(slas))
+	e.providerPoints = make([][]int32, len(slas))
 	e.pointsDropped = make([]bool, len(slas))
+	e.matched = make([]bool, len(slas))
 	for i := range e.samples {
 		e.samples[i] = map[string]*metricSLASampleSeries{}
 	}
@@ -96,31 +112,15 @@ func (e *metricSLAMonitorEvidence) addPoint(p analysis.MetricPoint) {
 		return
 	}
 	e.unitsSeen[p.MetricName][p.Unit] = true
+	retained := int32(-1) // this point's index in e.points, once an SLA keeps it
 	for _, i := range indexes {
 		sla := e.slas[i]
 		if p.Unit != sla.Unit || sla.SourceID != "" && p.Source != sla.SourceID || sla.Pack != "" && e.packOf(p.Source) != sla.Pack {
 			continue
 		}
-		// Only evidence inside the SLA's window can be judged: a point
-		// outside it must neither open a series (which would then be judged
-		// "no samples") nor spend the point budget.
-		if !e.windowOK[i] || !metricSLAPointInWindow(p, e.windows[i][0], e.windows[i][1]) {
-			continue
-		}
-		if p.Provider != nil {
-			if !analysis.MetricSLADimensionsMatch(sla.Dimensions, p.Dimensions) {
-				continue
-			}
-			if e.retainedPoints >= metricSLAMaxProviderPoints {
-				e.pointsDropped[i] = true
-				continue
-			}
-			e.providerPoints[i] = append(e.providerPoints[i], p)
-			e.retainedPoints++
-			continue
-		}
+		// A collector sample's host is one of its dimensions.
 		dimensions := p.Dimensions
-		if p.Host != "" && dimensions["host"] == "" {
+		if p.Provider == nil && p.Host != "" && dimensions["host"] == "" {
 			dimensions = maps.Clone(p.Dimensions)
 			if dimensions == nil {
 				dimensions = map[string]string{}
@@ -128,6 +128,36 @@ func (e *metricSLAMonitorEvidence) addPoint(p analysis.MetricPoint) {
 			dimensions["host"] = p.Host
 		}
 		if !analysis.MetricSLADimensionsMatch(sla.Dimensions, dimensions) {
+			continue
+		}
+		e.matched[i] = true
+		// Only evidence inside the SLA's window can be judged: a point
+		// outside it must neither open a series (which would then be judged
+		// "no samples") nor spend the point budget.
+		if !e.windowOK[i] || !metricSLAPointInWindow(p, e.windows[i][0], e.windows[i][1]) {
+			continue
+		}
+		if p.Provider != nil {
+			// A point of a kind that can never be judged (a Prometheus
+			// terminal window value, a percentile bucket) is not evidence
+			// for an SLA and must not spend the budget.
+			if !analysis.MetricSLAProviderPointJudgeable(p) {
+				continue
+			}
+			if retained < 0 {
+				if len(e.points) >= metricSLAMaxProviderPoints {
+					e.pointsDropped[i] = true
+					continue
+				}
+				retained = int32(len(e.points))
+				e.points = append(e.points, p)
+			}
+			if e.indexEntries >= metricSLAMaxProviderPointReferences {
+				e.pointsDropped[i] = true
+				continue
+			}
+			e.providerPoints[i] = append(e.providerPoints[i], retained)
+			e.indexEntries++
 			continue
 		}
 		key := p.Source + "\x00" + metricSLADimensionKey(dimensions)
@@ -195,16 +225,27 @@ func (e *metricSLAMonitorEvidence) result(i int, sla analysis.ResolvedMetricSLA,
 		return notEvaluated(e.fault)
 	}
 	if !e.windowOK[i] {
-		// A default whose window misses this run does not apply to it.
-		status, message := metricSLAEmptyStatus(sla, metricSLAWindowMissMessage)
-		return analysis.MetricSLAResult{SLA: sla, Unit: sla.Unit, Status: status, Message: message}
+		// Applicability comes first (spec table 3.4): with no monitor
+		// attached a default does not apply, whatever its window; otherwise
+		// a window that never opened inside the run judged nothing.
+		// The same holds when nothing the SLA selects (unit, source pin,
+		// pack, dimension filter) reported the metric at any time in the
+		// run and nothing attached declares it.
+		if !e.matched[i] {
+			if status, message := e.emptyOutcome(sla); status == analysis.MetricSLAStatusNotApplicable {
+				return analysis.MetricSLAResult{SLA: sla, Unit: sla.Unit, Status: status, Message: message}
+			}
+		}
+		return notEvaluated(metricSLAWindowMissMessage)
 	}
 	if sla.SourceID != "" {
 		coverage, attached := e.coverage[sla.SourceID]
 		if !attached {
 			return notEvaluated("the pinned monitor source was not attached to the run")
 		}
-		if coverage.State == "incomplete" && coverage.Reason != "archive_evidence_budget" && len(e.providerPoints[i]) == 0 && len(e.samples[i]) == 0 {
+		// A pinned source whose collection was incomplete is never judged on
+		// the part that arrived (spec table 3.4).
+		if coverage.State == "incomplete" {
 			return notEvaluated("the pinned monitor source's collection was incomplete: " + metricSLACoverageReason(coverage))
 		}
 	}
@@ -217,17 +258,24 @@ func (e *metricSLAMonitorEvidence) result(i int, sla analysis.ResolvedMetricSLA,
 	if e.pointsDropped[i] {
 		return notEvaluated(fmt.Sprintf("monitor evidence for metric SLAs exceeds the bounded budget of %d points", metricSLAMaxProviderPoints))
 	}
-	groups, overflow := analysis.GroupMetricSLAProviderSeries(sla.MetricSLA, e.providerPoints[i], e.packOf)
-	e.providerPoints[i] = nil // the groups now hold the points
+	matched := make([]analysis.MetricPoint, len(e.providerPoints[i]))
+	for j, index := range e.providerPoints[i] {
+		matched[j] = e.points[index]
+	}
+	e.providerPoints[i] = nil
+	groups, overflow := analysis.GroupMetricSLAProviderSeries(sla.MetricSLA, matched, e.packOf)
 	if overflow || len(groups)+len(e.samples[i]) > analysis.MaxMetricSLASeriesPerSLA {
 		return analysis.MetricSLATooManySeriesResult(sla)
 	}
 	series := make([]analysis.MetricSLASeriesResult, 0, len(groups)+len(e.samples[i]))
+	reported := map[string]bool{}
+	truncatedUnlisted := false
 	for _, group := range groups {
 		result := analysis.JudgeMetricSLAProviderSeries(sla.MetricSLA, group, e.start, e.end)
 		result = e.guardSource(result, group.SourceID)
 		result = e.guardPrometheusQuery(result, sla.MetricSLA, group)
 		series = append(series, e.labelSeries(result, group.SourceID))
+		reported[group.SourceID] = true
 	}
 	for _, key := range e.sampleOrder[i] {
 		s := e.samples[i][key]
@@ -235,12 +283,39 @@ func (e *metricSLAMonitorEvidence) result(i int, sla analysis.ResolvedMetricSLA,
 		result.Dimensions = maps.Clone(s.dimensions)
 		result = e.guardSource(result, s.sourceID)
 		series = append(series, e.labelSeries(result, s.sourceID))
+		reported[s.sourceID] = true
 	}
 	if len(series) > 0 && !budget.Take(len(series)) {
 		return analysis.MetricSLAOverBudgetResult(sla)
 	}
+	if len(series) > 0 {
+		// A source whose export was cut before any series of this metric
+		// was archived leaves no series to hold back, yet its evidence is
+		// missing: it stands as one unjudged series, so the sources that
+		// did report cannot pass the SLA on its behalf.
+		for _, id := range e.truncatedCandidateSources(sla.MetricSLA) {
+			if reported[id] {
+				continue
+			}
+			if len(series) >= analysis.MaxMetricSLASeriesPerSLA || !budget.Take(1) {
+				// No room for another series, in this SLA or in the run's
+				// budget: adding one would report the SLA as over a limit
+				// and hide a breach among the judged series, so only a
+				// pass is held back (below).
+				truncatedUnlisted = true
+				break
+			}
+			missing := analysis.MetricSLASeriesResult{Status: analysis.MetricSLAStatusNotEvaluated, Message: "monitoring export reached the archive evidence budget before this metric was archived"}
+			series = append(series, e.labelSeries(missing, id))
+		}
+	}
 	status, message := e.emptyOutcome(sla)
-	return analysis.FoldMetricSLAResult(sla, series, status, message)
+	result := analysis.FoldMetricSLAResult(sla, series, status, message)
+	if truncatedUnlisted && result.Status == analysis.MetricSLAStatusPass {
+		result.Status = analysis.MetricSLAStatusNotEvaluated
+		result.Message = "an attached monitor reached the archive evidence budget before this metric was archived"
+	}
+	return result
 }
 
 // guardSource keeps a series unjudged when its source's export hit the
@@ -282,35 +357,73 @@ func (e *metricSLAMonitorEvidence) labelSeries(result analysis.MetricSLASeriesRe
 
 // emptyOutcome decides an SLA that matched no series (spec table 3.4): an
 // attached source that declares the metric in this unit was expected to
-// report it, so the SLA is not evaluated; otherwise a default does not apply
-// to this run, while a scenario's own SLA is still not evaluated.
+// report it, so the SLA is not evaluated, with or without a dimension
+// filter; so is one whose candidate source lost evidence to the archive
+// budget. Otherwise a default does not apply to this run, while a
+// scenario's own SLA is still not evaluated.
 func (e *metricSLAMonitorEvidence) emptyOutcome(sla analysis.ResolvedMetricSLA) (string, string) {
 	if len(e.coverage) == 0 {
 		return metricSLAEmptyStatus(sla, "no monitor was attached to the run")
 	}
+	subject := metricSLAMetricWithUnit(sla.Metric, sla.Unit)
 	if len(sla.Dimensions) > 0 {
-		// A declaration names a metric, never the label values a series will
-		// carry, so it cannot show that a dimension-filtered series was
-		// expected in this run: such a default simply did not apply here.
-		message := "no attached monitor reported a series of " + metricSLAMetricWithUnit(sla.Metric, sla.Unit) + " matching the SLA's dimension filter"
-		return metricSLAEmptyStatus(sla, message)
+		subject = "a series of " + subject + " matching the SLA's dimension filter"
 	}
-	for _, coverage := range e.coverage {
-		if sla.SourceID != "" && coverage.SourceID != sla.SourceID || sla.Pack != "" && coverage.Pack != sla.Pack {
-			continue
+	truncated := e.truncatedCandidateSources(sla.MetricSLA)
+	for _, id := range e.candidateSources(sla.MetricSLA) {
+		coverage := e.coverage[id]
+		name := coverage.SourceName
+		if name == "" {
+			name = coverage.SourceID
+		}
+		if slices.Contains(truncated, id) {
+			return analysis.MetricSLAStatusNotEvaluated, fmt.Sprintf("attached monitor %s reached the archive evidence budget before reporting %s", name, subject)
 		}
 		if metricSLACoverageDeclares(coverage, sla.Metric, sla.Unit) {
-			name := coverage.SourceName
-			if name == "" {
-				name = coverage.SourceID
+			missing := "no eligible evidence"
+			if len(sla.Dimensions) > 0 {
+				missing = "no eligible series matching the SLA's dimension filter"
 			}
-			return analysis.MetricSLAStatusNotEvaluated, fmt.Sprintf("attached monitor %s declares %s but reported no eligible evidence in the SLA window", name, metricSLAMetricWithUnit(sla.Metric, sla.Unit))
+			return analysis.MetricSLAStatusNotEvaluated, fmt.Sprintf("attached monitor %s declares %s but reported %s in the SLA window", name, metricSLAMetricWithUnit(sla.Metric, sla.Unit), missing)
 		}
 	}
 	if units := e.otherUnits(sla); len(units) > 0 {
 		return metricSLAEmptyStatus(sla, fmt.Sprintf("attached monitors reported %s in %s, not %s", sla.Metric, strings.Join(units, ", "), metricSLAUnitLabel(sla.Unit)))
 	}
-	return metricSLAEmptyStatus(sla, "no attached monitor reported "+metricSLAMetricWithUnit(sla.Metric, sla.Unit))
+	return metricSLAEmptyStatus(sla, "no attached monitor reported "+subject)
+}
+
+// candidateSources are the attached sources an SLA's source pin and pack
+// filter admit, in a stable order.
+func (e *metricSLAMonitorEvidence) candidateSources(sla analysis.MetricSLA) []string {
+	ids := make([]string, 0, len(e.coverage))
+	for id, coverage := range e.coverage {
+		if sla.SourceID != "" && coverage.SourceID != sla.SourceID || sla.Pack != "" && coverage.Pack != sla.Pack {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// truncatedCandidateSources are the candidate sources whose export hit the
+// archive evidence budget and which may have carried the SLA's metric: a
+// source that declares the metric, or one that does not name all its metrics
+// ahead of time (a dynamic pack, an Elastic preset), cannot show the metric
+// was absent.
+func (e *metricSLAMonitorEvidence) truncatedCandidateSources(sla analysis.MetricSLA) []string {
+	var ids []string
+	for _, id := range e.candidateSources(sla) {
+		coverage := e.coverage[id]
+		// An Elastic preset adds metrics its archived selection does not
+		// list, so such a source may carry any metric too.
+		open := !metricSLACoverageDeclaresAny(coverage) || coverage.Elastic != nil && coverage.Elastic.Preset != ""
+		if coverage.Reason == "archive_evidence_budget" && (open || metricSLACoverageDeclares(coverage, sla.Metric, sla.Unit)) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func (e *metricSLAMonitorEvidence) otherUnits(sla analysis.ResolvedMetricSLA) []string {
@@ -395,6 +508,19 @@ func metricSLACoverageDeclares(coverage RunMonitorCoverage, metric, unit string)
 		}
 	}
 	return false
+}
+
+// metricSLACoverageDeclaresAny reports whether an attached source names its
+// metrics ahead of time at all; a dynamic pack (JMX, JDBC, a text scrape)
+// does not.
+func metricSLACoverageDeclaresAny(coverage RunMonitorCoverage) bool {
+	if coverage.PrometheusSelection != nil && len(coverage.PrometheusSelection.Queries) > 0 || coverage.Selection != nil && len(coverage.Selection.Metrics) > 0 {
+		return true
+	}
+	if coverage.Dynatrace != nil && len(coverage.Dynatrace.Metrics)+len(coverage.Dynatrace.Grail) > 0 || coverage.Elastic != nil && len(coverage.Elastic.Metrics)+len(coverage.Elastic.Queries) > 0 {
+		return true
+	}
+	return len(collectoragent.FixedPackMetrics()[coverage.Pack]) > 0
 }
 
 // metricSLAElasticUnit is the unit archived Elastic points carry, following

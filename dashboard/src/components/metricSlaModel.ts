@@ -133,11 +133,19 @@ function roundMetricSlaValue(value: number) {
   return roundHalfAway(value * 1000) / 1000
 }
 
-/** A number in plain notation, as Go's 'f' format prints it (never "1e+21"). */
+/**
+ * A number in plain notation, as Go's 'f' format with shortest digits prints it
+ * (never "1e+21"): from 1e21 up JavaScript switches to exponent form, so its
+ * shortest digits are padded with zeros ("1e+23" becomes 1 followed by 23 zeros).
+ */
 function plainNumber(value: number) {
   if (Object.is(value, -0) || value === 0) return '0'
-  if (Math.abs(value) >= 1e21) return BigInt(value).toString()
-  return String(value)
+  const text = String(value)
+  const match = /^(-?)(\d)(?:\.(\d+))?e\+(\d+)$/.exec(text)
+  if (!match) return text
+  const [, sign, lead, fraction = '', exponent] = match
+  // At 1e21 and above the exponent always exceeds the fraction's length.
+  return `${sign}${lead}${fraction}${'0'.repeat(Math.max(0, Number(exponent) - fraction.length))}`
 }
 
 /** Cuts text to limit code points with an ellipsis, as the controller does (truncateMetricSLAText). */
@@ -305,23 +313,19 @@ export interface MetricSlaCounts {
   failed: number
   warned: number
   notEvaluated: number
-  /** Not-evaluated SLAs of fail severity: the ones that make a verdict inconclusive. */
-  notEvaluatedBlocking: number
   passed: number
   notApplicable: number
 }
 
 export function countMetricSlaResults(results: readonly MetricSLAResult[]): MetricSlaCounts {
-  const counts: MetricSlaCounts = { total: results.length, failed: 0, warned: 0, notEvaluated: 0, notEvaluatedBlocking: 0, passed: 0, notApplicable: 0 }
+  const counts: MetricSlaCounts = { total: results.length, failed: 0, warned: 0, notEvaluated: 0, passed: 0, notApplicable: 0 }
   for (const result of results) {
     switch (normalizeMetricSlaStatus(result.status)) {
       case 'fail': counts.failed++; break
       case 'warning': counts.warned++; break
       case 'pass': counts.passed++; break
       case 'not_applicable': counts.notApplicable++; break
-      default:
-        counts.notEvaluated++
-        if (result.sla.severity !== 'warning') counts.notEvaluatedBlocking++
+      default: counts.notEvaluated++
     }
   }
   return counts
@@ -343,8 +347,9 @@ export function metricSlaFindingSentence(counts: MetricSlaCounts): string {
   const parts: string[] = []
   if (counts.failed) parts.push(`${counts.failed} failed`)
   if (counts.warned) parts.push(`${counts.warned} breached a warning limit`)
-  // A warning-severity SLA that was not evaluated has no effect (as on the server), so it is not a finding.
-  if (counts.notEvaluatedBlocking) parts.push(`${counts.notEvaluatedBlocking} could not be evaluated`)
+  // Every SLA that was not evaluated is named, whatever its severity; only fail-severity
+  // ones affect the verdict, which the server computes.
+  if (counts.notEvaluated) parts.push(`${counts.notEvaluated} could not be evaluated`)
   if (parts.length === 0) return ''
   const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
   return `Metric SLAs: ${list}.`

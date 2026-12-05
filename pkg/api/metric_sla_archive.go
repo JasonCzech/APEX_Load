@@ -135,11 +135,12 @@ func applyMetricSLAResults(manifest *RunArchiveManifest, results []analysis.Metr
 		}
 		switch result.Status {
 		case analysis.MetricSLAStatusPass, analysis.MetricSLAStatusFail, analysis.MetricSLAStatusWarning:
-			// Only an SLA the scenario (or CI request) added counts, matching
-			// CI admission, where overrides never satisfy require_sla. When
-			// other criteria exist, their steps own SLAEvaluated (true only
-			// if all of them were judged), so a metric SLA leaves it alone.
-			if result.SLA.Provenance == analysis.MetricSLAProvenanceScenario && !manifestHasOtherAcceptanceCriteria(manifest) {
+			// An SLA the scenario (or CI request) added or overrode counts;
+			// a deployment-wide default never does. When other criteria
+			// exist, their steps own SLAEvaluated (true only if all of them
+			// were judged), so a metric SLA leaves it alone.
+			authored := result.SLA.Provenance == analysis.MetricSLAProvenanceScenario || result.SLA.Provenance == analysis.MetricSLAProvenanceScenarioOverride
+			if authored && !manifestHasOtherAcceptanceCriteria(manifest) {
 				manifest.SLAEvaluated = true
 			}
 		}

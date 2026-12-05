@@ -46,7 +46,7 @@ func metricSLAValueText(value float64, unit string) string {
 	case "percent", "%":
 		return number + "%"
 	default:
-		return number + " " + cliSafeText(unit, 32)
+		return number + " " + cliSafeText(strings.TrimSpace(unit), 32)
 	}
 }
 
@@ -65,23 +65,21 @@ func roundMetricSLAValue(value float64) float64 {
 	return value + 0 // never "-0"
 }
 
-// cliSafeText drops control characters from server-provided text and bounds
-// its length, so it cannot rewrite the terminal or a CI log.
+// cliSafeText replaces control characters in server-provided text and bounds
+// its length, so it cannot rewrite the terminal or a CI log. Text longer than
+// limit keeps limit-1 characters and an ellipsis, as the controller's reports
+// do, so the CLI and a report print the same sentence.
 func cliSafeText(value string, limit int) string {
-	var b strings.Builder
-	count := 0
-	for _, r := range value {
+	runes := []rune(value)
+	for i, r := range runes {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
-			r = ' '
+			runes[i] = ' '
 		}
-		if count == limit {
-			b.WriteString("…")
-			break
-		}
-		b.WriteRune(r)
-		count++
 	}
-	return b.String()
+	if limit > 0 && len(runes) > limit {
+		return string(runes[:limit-1]) + "…"
+	}
+	return string(runes)
 }
 
 func metricSLAStatusText(status string) string {

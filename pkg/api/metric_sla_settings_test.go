@@ -79,19 +79,6 @@ func TestMetricSLASettingsUpdateRules(t *testing.T) {
 		t.Fatalf("edit = %d %s", resp.Code, resp.Body.String())
 	}
 
-	// The removed default's id is retired and can never be reused, even for
-	// the same metric.
-	if got := server.runner.GetSystemSettings().MetricSLAs.RetiredIDs; len(got) != 1 || got[0] != minted {
-		t.Fatalf("retired ids %v, want [%s]", got, minted)
-	}
-	resp = putMetricSLADefaults(t, server, `{"metric_slas":{"retired_ids":[],"defaults":[{"id":"route-latency","family":"network_latency","metric":"latency_ms","unit":"ms","statistic":"max","comparator":"lte","threshold":250,"severity":"warning","enabled":false},{"id":"`+minted+`","family":"monitor","metric":"cpu_usage","unit":"percent","statistic":"max","comparator":"lt","threshold":80,"severity":"warning","enabled":true}]}}`)
-	if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "cannot be reused") {
-		t.Fatalf("reusing a retired id: %d %s", resp.Code, resp.Body.String())
-	}
-	if got := server.runner.GetSystemSettings().MetricSLAs.RetiredIDs; len(got) != 1 {
-		t.Fatalf("a client's retired_ids must be ignored: %v", got)
-	}
-
 	// The audit record names what changed.
 	auditResp := httptest.NewRecorder()
 	server.mux.ServeHTTP(auditResp, httptest.NewRequest(http.MethodGet, "/api/v1/auth/audit-events?action=system.settings.update&limit=1&offset=0", nil))
@@ -102,8 +89,31 @@ func TestMetricSLASettingsUpdateRules(t *testing.T) {
 	details := audit.Events[0].Details
 	changed, _ := json.Marshal(details["metric_sla_default_ids_changed"])
 	removed, _ := json.Marshal(details["metric_sla_default_ids_removed"])
-	if details["metric_sla_defaults_changed"] != true || string(changed) != `["route-latency"]` || string(removed) != `["`+minted+`"]` {
+	if details["metric_sla_defaults_changed"] != true || string(changed) != `["route-latency"]` || string(removed) != `["`+minted+`"]` ||
+		details["metric_sla_default_count_before"] != float64(2) || details["metric_sla_default_count_after"] != float64(1) || details["metric_sla_defaults_reordered"] != false {
 		t.Fatalf("audit details = %#v", details)
+	}
+
+	// The id of a removed default may be used again (spec WP1.5): scenario
+	// overrides written for the removed default then apply to the new one.
+	resp = putMetricSLADefaults(t, server, `{"metric_slas":{"defaults":[{"id":"route-latency","family":"network_latency","metric":"latency_ms","unit":"ms","statistic":"max","comparator":"lte","threshold":250,"severity":"warning","enabled":false},{"id":"`+minted+`","family":"monitor","metric":"cpu_usage","unit":"percent","statistic":"max","comparator":"lt","threshold":80,"severity":"warning","enabled":true}]}}`)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("reusing a removed default's id: %d %s", resp.Code, resp.Body.String())
+	}
+	// Reordering the defaults is a change the audit record carries.
+	resp = putMetricSLADefaults(t, server, `{"metric_slas":{"defaults":[{"id":"`+minted+`","family":"monitor","metric":"cpu_usage","unit":"percent","statistic":"max","comparator":"lt","threshold":80,"severity":"warning","enabled":true},{"id":"route-latency","family":"network_latency","metric":"latency_ms","unit":"ms","statistic":"max","comparator":"lte","threshold":250,"severity":"warning","enabled":false}]}}`)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("reorder = %d %s", resp.Code, resp.Body.String())
+	}
+
+	auditResp = httptest.NewRecorder()
+	server.mux.ServeHTTP(auditResp, httptest.NewRequest(http.MethodGet, "/api/v1/auth/audit-events?action=system.settings.update&limit=1&offset=0", nil))
+	audit = AuthAuditEventListResponse{}
+	if err := json.Unmarshal(auditResp.Body.Bytes(), &audit); err != nil || len(audit.Events) != 1 {
+		t.Fatalf("audit list %d %s: %v", auditResp.Code, auditResp.Body.String(), err)
+	}
+	if details := audit.Events[0].Details; details["metric_sla_defaults_changed"] != true || details["metric_sla_defaults_reordered"] != true || details["metric_sla_default_count_before"] != float64(2) {
+		t.Fatalf("reorder audit details = %#v", details)
 	}
 
 	// An explicit empty section clears the defaults.
@@ -149,12 +159,6 @@ func TestMetricSLASettingsInvalidStoredBlobDoesNotResetSettings(t *testing.T) {
 	if len(loaded.MetricSLAs.Defaults) != 1 || loaded.MetricSLAs.Defaults[0].ID != "good" {
 		t.Fatalf("loaded defaults = %+v, want only the valid, de-duplicated entry", loaded.MetricSLAs.Defaults)
 	}
-	// An invalid entry is dropped but not retired (it may come from a newer
-	// replica during a rolling upgrade); a live duplicate id is not retired.
-	if len(loaded.MetricSLAs.RetiredIDs) != 0 {
-		t.Fatalf("retired ids = %v, want none", loaded.MetricSLAs.RetiredIDs)
-	}
-
 	// A blob written before the section existed loads with an empty list.
 	var legacy map[string]any
 	_ = json.Unmarshal(encoded, &legacy)
@@ -200,39 +204,75 @@ func TestDiffMetricSLADefaults(t *testing.T) {
 	}
 }
 
-func TestBoundRetiredMetricSLAIDs(t *testing.T) {
-	if got := boundRetiredMetricSLAIDs([]string{"a", "b", "a", "", "c"}); strings.Join(got, ",") != "b,a,c" {
-		t.Fatalf("dedupe keeps the newest position: %v", got)
-	}
-	many := make([]string, maxRetiredMetricSLAIDs+5)
-	for i := range many {
-		many[i] = fmt.Sprintf("id-%d", i)
-	}
-	got := boundRetiredMetricSLAIDs(many)
-	if len(got) != maxRetiredMetricSLAIDs || got[len(got)-1] != many[len(many)-1] || got[0] != many[5] {
-		t.Fatalf("bound keeps the newest: first %s last %s len %d", got[0], got[len(got)-1], len(got))
-	}
-	if boundRetiredMetricSLAIDs(nil) != nil {
-		t.Fatal("nil stays nil")
-	}
-}
-
-func TestNormalizeLoadedMetricSLASettingsRetiresOverflow(t *testing.T) {
+func TestNormalizeLoadedMetricSLASettingsDropsOverflowAndDuplicates(t *testing.T) {
 	var in MetricSLASettings
 	for i := 0; i < analysis.MaxMetricSLADefaults+2; i++ {
 		in.Defaults = append(in.Defaults, analysis.MetricSLA{ID: fmt.Sprintf("d-%d", i), Family: "network_latency", Metric: "latency_ms", Unit: "ms", Statistic: "avg", Comparator: "lte", Threshold: 1, Severity: "fail", Enabled: true})
 	}
-	out := normalizeLoadedMetricSLASettings(in)
-	want := fmt.Sprintf("d-%d,d-%d", analysis.MaxMetricSLADefaults, analysis.MaxMetricSLADefaults+1)
-	if len(out.Defaults) != analysis.MaxMetricSLADefaults || strings.Join(out.RetiredIDs, ",") != want {
-		t.Fatalf("kept %d, retired %v; want %s", len(out.Defaults), out.RetiredIDs, want)
+	if out := normalizeLoadedMetricSLASettings(in); len(out.Defaults) != analysis.MaxMetricSLADefaults || out.Defaults[0].ID != "d-0" {
+		t.Fatalf("kept %d defaults, want the first %d", len(out.Defaults), analysis.MaxMetricSLADefaults)
 	}
-	// An invalid copy of an id whose valid copy survives is not retired.
+	// An invalid copy of an id does not hide its valid copy.
 	bad := in.Defaults[0]
 	bad.Statistic = "p99"
-	out = normalizeLoadedMetricSLASettings(MetricSLASettings{Defaults: []analysis.MetricSLA{bad, in.Defaults[0]}})
-	if len(out.Defaults) != 1 || len(out.RetiredIDs) != 0 {
-		t.Fatalf("live id retired: %+v", out)
+	if out := normalizeLoadedMetricSLASettings(MetricSLASettings{Defaults: []analysis.MetricSLA{bad, in.Defaults[0], in.Defaults[0]}}); len(out.Defaults) != 1 || out.Defaults[0].Statistic != "avg" {
+		t.Fatalf("valid copy lost: %+v", out)
+	}
+}
+
+// The identity lock is a write-time rule, so it also holds for a write that
+// does not go through the settings service.
+func TestMetricSLAIdentityLockIsAWriteTimeRule(t *testing.T) {
+	stored := []analysis.MetricSLA{{ID: "a", Family: "network_latency", Metric: "latency_ms", Unit: "ms", Statistic: "avg", Comparator: "lte", Threshold: 1, Severity: "fail", Enabled: true}}
+	changed := analysis.CloneMetricSLAs(stored)
+	changed[0].Metric = "jitter_ms"
+	if err := validateSystemSettingsUpdateRules(SystemSettings{MetricSLAs: MetricSLASettings{Defaults: changed}}, stored); err == nil || !strings.Contains(err.Error(), "metric_slas.defaults[0]") || !strings.Contains(err.Error(), "cannot change") {
+		t.Fatalf("identity change accepted: %v", err)
+	}
+	edited := analysis.CloneMetricSLAs(stored)
+	edited[0].Threshold, edited[0].Severity = 9, "warning"
+	if err := validateSystemSettingsUpdateRules(SystemSettings{MetricSLAs: MetricSLASettings{Defaults: edited}}, stored); err != nil {
+		t.Fatalf("limit edit rejected: %v", err)
+	}
+	// A removed id is free again, for any metric.
+	if err := validateSystemSettingsUpdateRules(SystemSettings{MetricSLAs: MetricSLASettings{Defaults: changed}}, nil); err != nil {
+		t.Fatalf("reuse of a removed id rejected: %v", err)
+	}
+	server := NewServer(ServerConfig{MaxConcurrent: 10, Addr: ":8080"})
+	settings := server.runner.GetSystemSettings()
+	settings.MetricSLAs.Defaults = stored
+	if _, err := server.runner.UpdateSystemSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	settings = server.runner.GetSystemSettings()
+	settings.MetricSLAs.Defaults = changed
+	if _, err := server.runner.UpdateSystemSettings(settings); err == nil || !strings.Contains(err.Error(), "cannot change") {
+		t.Fatalf("a direct settings write bypassed the identity lock: %v", err)
+	}
+}
+
+func TestMetricSLADefaultsReordered(t *testing.T) {
+	ids := func(list ...string) []analysis.MetricSLA {
+		out := make([]analysis.MetricSLA, len(list))
+		for i, id := range list {
+			out[i] = analysis.MetricSLA{ID: id}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after []analysis.MetricSLA
+		want          bool
+	}{
+		{"same", ids("a", "b", "c"), ids("a", "b", "c"), false},
+		{"swap", ids("a", "b", "c"), ids("b", "a", "c"), true},
+		{"removal keeps order", ids("a", "b", "c"), ids("a", "c"), false},
+		{"insert keeps order", ids("a", "c"), ids("a", "b", "c"), false},
+		{"replace and swap", ids("a", "b", "c"), ids("c", "x", "a"), true},
+	} {
+		if got := metricSLADefaultsReordered(tc.before, tc.after); got != tc.want {
+			t.Errorf("%s: reordered = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

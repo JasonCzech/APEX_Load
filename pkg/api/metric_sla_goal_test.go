@@ -40,8 +40,11 @@ func TestHasGoalConfigMetricSLASemantics(t *testing.T) {
 		t.Fatal("a disabled scenario SLA counted as a goal")
 	}
 	withAdditional := &GoalConfig{MetricSLAs: &analysis.MetricSLAConfig{Additional: []analysis.MetricSLA{scenarioMetricSLA("a")}}}
-	if hasGoalConfig(withAdditional) {
-		t.Fatal("metric SLAs never count through hasGoalConfig; they count through their frozen set and results")
+	if !hasGoalConfig(withAdditional) {
+		t.Fatal("an enabled scenario metric SLA is a goal")
+	}
+	if goalConfigHasExecutionControls(withAdditional) {
+		t.Fatal("a metric SLA alone is not an execution control")
 	}
 	if hasLiveGoalConfig(withAdditional) {
 		t.Fatal("metric SLAs are never live goals")
@@ -155,10 +158,16 @@ func TestMetricSLAsAreNotExecutionControls(t *testing.T) {
 	if err := validateIterationRequest(req); err == nil {
 		t.Fatal("iteration run with a load goal accepted")
 	}
-	// A goal-oriented scenario needs a load goal; a metric SLA is not one.
+	// An enabled scenario metric SLA is a goal (spec WP1.6), so a
+	// goal-oriented scenario may carry nothing else; overrides alone are not.
 	goalOriented := CreateTestRequest{ScenarioMode: "goal_oriented", GoalConfig: &GoalConfig{MetricSLAs: &analysis.MetricSLAConfig{Additional: []analysis.MetricSLA{scenarioMetricSLA("a")}}}}
+	if mode, err := validateScenarioRequest(goalOriented); err != nil || mode != "goal_oriented" {
+		t.Fatalf("goal-oriented scenario with a metric SLA: %q %v", mode, err)
+	}
+	disabled := true
+	goalOriented.GoalConfig = &GoalConfig{MetricSLAs: &analysis.MetricSLAConfig{Overrides: map[string]analysis.MetricSLAOverride{"d": {Disabled: &disabled}}}}
 	if _, err := validateScenarioRequest(goalOriented); err == nil || !strings.Contains(err.Error(), "at least one goal") {
-		t.Fatalf("goal-oriented scenario with only a metric SLA: %v", err)
+		t.Fatalf("goal-oriented scenario with only an override: %v", err)
 	}
 }
 

@@ -176,7 +176,7 @@ func JudgeMetricSLASamples(sla MetricSLA, acc *MetricSLASampleAccumulator) Metri
 		return result
 	}
 	if result.CoveragePct < required {
-		result.Message = fmt.Sprintf("coverage %.1f%% is below the required %.0f%%", result.CoveragePct, required)
+		result.Message = fmt.Sprintf("coverage %.1f%% is below the required %g%%", result.CoveragePct, required)
 		return result
 	}
 	observed, ok := acc.Statistic(sla.Statistic)
@@ -264,9 +264,30 @@ func MetricSLATooManySeriesResult(sla ResolvedMetricSLA) MetricSLAResult {
 		Message: fmt.Sprintf("more than %d series matched; at most %d can be judged for one SLA — narrow it with a source, pack or dimension filter", MaxMetricSLASeriesPerSLA, MaxMetricSLASeriesPerSLA)}
 }
 
+// MetricSLAProviderPointJudgeable reports whether a provider point is of a
+// kind an average, minimum or maximum can ever be judged from. A Prometheus
+// terminal query-window value, a synthetic point and a percentile bucket are
+// not: the monitor rule evaluator skips them whatever the window, so a series
+// made only of them would stay "not evaluated" and hold back an SLA whose
+// real series were judged. They are evidence for provider-pinned rules only.
+func MetricSLAProviderPointJudgeable(p MetricPoint) bool {
+	meta := p.Provider
+	if meta == nil {
+		return false
+	}
+	if meta.Name == "prometheus" {
+		return meta.Mode == "evaluation_point"
+	}
+	if meta.Synthetic || meta.Statistic == "p95" || meta.Statistic == "p99" {
+		return false
+	}
+	return !isElasticProvider(meta) || meta.Statistic != "p50" && meta.Statistic != "p90" && !meta.Approximate
+}
+
 // GroupMetricSLAProviderSeries splits provider points that match an SLA into
 // series so that each can be judged by EvaluateMonitorRule, which requires
-// one consistent series. Points without provider metadata are ignored.
+// one consistent series. Points without provider metadata, and points of a
+// kind that can never be judged (MetricSLAProviderPointJudgeable), are ignored.
 // packOf maps a point's source id to its monitor pack, so an SLA's pack filter
 // applies; with a pack filter and no packOf nothing matches. Grouping stops
 // early and reports overflow once more than MaxMetricSLASeriesPerSLA series
@@ -275,7 +296,7 @@ func GroupMetricSLAProviderSeries(sla MetricSLA, points []MetricPoint, packOf fu
 	index := map[string]int{}
 	var groups []MetricSLAProviderSeries
 	for _, p := range points {
-		if p.Provider == nil || p.MetricName != sla.Metric || p.Unit != sla.Unit || sla.SourceID != "" && p.Source != sla.SourceID || !MetricSLADimensionsMatch(sla.Dimensions, p.Dimensions) {
+		if !MetricSLAProviderPointJudgeable(p) || p.MetricName != sla.Metric || p.Unit != sla.Unit || sla.SourceID != "" && p.Source != sla.SourceID || !MetricSLADimensionsMatch(sla.Dimensions, p.Dimensions) {
 			continue
 		}
 		if sla.Pack != "" && (packOf == nil || packOf(p.Source) != sla.Pack) {
@@ -368,10 +389,17 @@ func FoldMetricSLAResult(sla ResolvedMetricSLA, series []MetricSLASeriesResult, 
 		return result
 	}
 	rank := map[string]int{MetricSLAStatusFail: 0, MetricSLAStatusWarning: 1, MetricSLAStatusNotEvaluated: 2, MetricSLAStatusPass: 3}
+	// An unknown status sorts with "not evaluated", never ahead of a breach.
+	seriesRank := func(status string) int {
+		if r, ok := rank[status]; ok {
+			return r
+		}
+		return rank[MetricSLAStatusNotEvaluated]
+	}
 	best := 4
 	coverage := math.Inf(1)
 	for _, s := range series {
-		if r, ok := rank[s.Status]; ok && r < best {
+		if r := seriesRank(s.Status); r < best {
 			best = r
 		}
 		switch s.Status {
@@ -384,7 +412,8 @@ func FoldMetricSLAResult(sla ResolvedMetricSLA, series []MetricSLASeriesResult, 
 			result.SeriesNotEvaluated++
 		}
 		coverage = math.Min(coverage, s.CoveragePct)
-		if s.Observed != nil && s.Status != MetricSLAStatusNotEvaluated && (result.Observed == nil || metricSLAWorse(sla.Comparator, sla.Threshold, *s.Observed, *result.Observed)) {
+		judged := s.Status == MetricSLAStatusPass || s.Status == MetricSLAStatusFail || s.Status == MetricSLAStatusWarning
+		if s.Observed != nil && judged && (result.Observed == nil || metricSLAWorse(sla.Comparator, sla.Threshold, *s.Observed, *result.Observed)) {
 			v := *s.Observed
 			result.Observed = &v
 		}
@@ -398,7 +427,7 @@ func FoldMetricSLAResult(sla ResolvedMetricSLA, series []MetricSLASeriesResult, 
 	}
 	sorted := append([]MetricSLASeriesResult(nil), series...)
 	sort.SliceStable(sorted, func(i, j int) bool {
-		ri, rj := rank[sorted[i].Status], rank[sorted[j].Status]
+		ri, rj := seriesRank(sorted[i].Status), seriesRank(sorted[j].Status)
 		if ri != rj {
 			return ri < rj
 		}

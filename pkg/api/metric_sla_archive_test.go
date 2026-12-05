@@ -177,16 +177,17 @@ func TestLatencyAdapterWindowOffsets(t *testing.T) {
 	if results[0].Status != "pass" || *results[0].Observed != 50 || results[0].Series[0].Samples != 7 {
 		t.Fatalf("offsets must bound the samples judged: %+v", results[0])
 	}
-	// A window past the run end: a default does not apply (and must not make
-	// short runs inconclusive); a scenario's own SLA is not evaluated.
+	// A window that never opens inside the run is not evaluated, for a
+	// default as for a scenario's own SLA (spec WP1.3).
 	beyond := latencyDefault("beyond", 100)
 	beyond.StartOffsetSeconds = 600
 	archive = newMetricSLAArchive(t, time.Minute, resolved(beyond, analysis.MetricSLAProvenanceSystemDefault))
-	if got := archive.evaluate()[0]; got.Status != "not_applicable" || !strings.Contains(got.Message, "does not overlap") {
+	archive.probes(rows...)
+	if got := archive.evaluate()[0]; got.Status != "not_evaluated" || !strings.Contains(got.Message, "does not overlap") {
 		t.Fatalf("default window past the run end: %+v", got)
 	}
-	if monitoringAcceptanceIncomplete(archive.manifest) {
-		t.Fatal("a default that did not apply made the run incomplete")
+	if !monitoringAcceptanceIncomplete(archive.manifest) {
+		t.Fatal("a fail-severity default that was not evaluated leaves acceptance incomplete")
 	}
 	archive = newMetricSLAArchive(t, time.Minute, resolved(beyond, analysis.MetricSLAProvenanceScenario))
 	if got := archive.evaluate()[0]; got.Status != "not_evaluated" {
@@ -195,8 +196,15 @@ func TestLatencyAdapterWindowOffsets(t *testing.T) {
 	monitor := scenarioMetricSLA("m")
 	monitor.StartOffsetSeconds = 600
 	archive = newMetricSLAArchive(t, time.Minute, resolved(monitor, analysis.MetricSLAProvenanceSystemDefault))
-	if got := archive.evaluate()[0]; got.Status != "not_applicable" {
+	archive.manifest.MonitorCoverage = []RunMonitorCoverage{{SourceID: "src"}}
+	archive.points(collectorPoint("src", "h", "cpu_usage", "percent", metricSLATestStart, 10))
+	if got := archive.evaluate()[0]; got.Status != "not_evaluated" {
 		t.Fatalf("monitor default window past the run end: %+v", got)
+	}
+	// With no monitor attached the default does not apply, whatever its window.
+	archive = newMetricSLAArchive(t, time.Minute, resolved(monitor, analysis.MetricSLAProvenanceSystemDefault))
+	if got := archive.evaluate()[0]; got.Status != "not_applicable" {
+		t.Fatalf("monitor default with an offset and no monitor attached: %+v", got)
 	}
 }
 
@@ -265,7 +273,6 @@ func TestNotApplicableVersusNotEvaluated(t *testing.T) {
 		{name: "scenario monitor, nothing reports it", provenance: analysis.MetricSLAProvenanceScenario, sla: scenarioMetricSLA("m"), coverage: func(*RunMonitorCoverage) {}, want: "not_evaluated"},
 		{name: "default declared but silent", provenance: analysis.MetricSLAProvenanceSystemDefault, sla: analysis.MetricSLA{ID: "load", Family: analysis.MetricSLAFamilyMonitor, Metric: "load_avg_1m", Unit: "cores", Statistic: "max", Comparator: "lt", Threshold: 4, Severity: "fail", Enabled: true}, coverage: declared, want: "not_evaluated", message: "declares load_avg_1m"},
 		{name: "default in another unit", provenance: analysis.MetricSLAProvenanceSystemDefault, sla: scenarioMetricSLA("m"), coverage: func(*RunMonitorCoverage) {}, points: []analysis.MetricPoint{collectorPoint("src", "h", "cpu_usage", "ratio", metricSLATestStart, 0.5)}, want: "not_applicable", message: "in ratio, not percent"},
-		{name: "default dimension filter matches no reported host", provenance: analysis.MetricSLAProvenanceSystemDefault, sla: analysis.MetricSLA{ID: "load", Family: analysis.MetricSLAFamilyMonitor, Metric: "load_avg_1m", Unit: "cores", Dimensions: map[string]string{"host": "db-01"}, Statistic: "max", Comparator: "lt", Threshold: 4, Severity: "fail", Enabled: true}, coverage: declared, points: []analysis.MetricPoint{collectorPoint("src", "web-1", "load_avg_1m", "cores", metricSLATestStart, 1)}, want: "not_applicable", message: "dimension filter"},
 		{name: "scenario pinned to a detached source", provenance: analysis.MetricSLAProvenanceScenario, sla: func() analysis.MetricSLA { s := scenarioMetricSLA("m"); s.SourceID = "gone"; return s }(), coverage: func(*RunMonitorCoverage) {}, want: "not_evaluated", message: "not attached"},
 	}
 	for _, tc := range cases {
@@ -719,9 +726,14 @@ func TestMetricSLAEvaluatedRespectsUnjudgedCriteriaAndOverrides(t *testing.T) {
 		return analysis.MetricSLAResult{SLA: resolved(latencyDefault("r", 1), provenance), Status: "pass"}
 	}
 	manifest := &RunArchiveManifest{}
+	applyMetricSLAResults(manifest, []analysis.MetricSLAResult{pass(analysis.MetricSLAProvenanceSystemDefault)})
+	if manifest.SLAEvaluated {
+		t.Fatal("a system default alone does not satisfy require_sla")
+	}
+	manifest = &RunArchiveManifest{TransactionResponseTimeSLAResults: []TransactionResponseTimeSLAResult{{Status: "not_evaluated", ThresholdMs: 500}}}
 	applyMetricSLAResults(manifest, []analysis.MetricSLAResult{pass(analysis.MetricSLAProvenanceScenarioOverride)})
 	if manifest.SLAEvaluated {
-		t.Fatal("an override does not satisfy require_sla at run end, as at admission")
+		t.Fatal("an override must not re-mark a run evaluated over an unjudged response-time SLA")
 	}
 	manifest = &RunArchiveManifest{TransactionResponseTimeSLAResults: []TransactionResponseTimeSLAResult{{Status: "not_evaluated", ThresholdMs: 500}}}
 	applyMetricSLAResults(manifest, []analysis.MetricSLAResult{pass(analysis.MetricSLAProvenanceScenario)})

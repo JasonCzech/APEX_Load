@@ -62,8 +62,9 @@ import SynchronizedTimeline, { type TimelineAnnotation } from './runReport/Synch
 import ReleaseReadinessSummary from './runReport/ReleaseReadinessSummary'
 import ImportedDashboardPanels from './runReport/ImportedDashboardPanels'
 import TransactionSlaScoreboard from './runReport/TransactionSlaScoreboard'
+import MetricSlaFinding from './runReport/MetricSlaFinding'
 import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
-import { countMetricSlaResults, metricSlaFindingSentence, metricSlaResultsForReport } from './metricSlaModel'
+import { metricSlaResultsForReport } from './metricSlaModel'
 import JourneyRiskPanel from './runReport/JourneyRiskPanel'
 import BrowserIntelligenceView from './runReport/BrowserIntelligenceView'
 import { deriveSlaMissPercentages } from './transactionChartSeries'
@@ -885,7 +886,6 @@ export default function RunReportPage({
   const missedThroughputIntervals = report?.overview?.throughput_missed_intervals ?? 0
   const telemetryFailed = report?.telemetry_acceptance?.outcome === 'fail' || report?.overview?.telemetry?.status === 'breached'
   const metricSlaResults = metricSlaResultsForReport(report)
-  const metricSlaFinding = metricSlaFindingSentence(countMetricSlaResults(metricSlaResults))
   const openMetricSlas = () => {
     if (perfSubView !== 'all' && perfSubView !== 'slas') setPerfSubView('slas')
     setArea('Performance')
@@ -1208,14 +1208,7 @@ export default function RunReportPage({
                       </button>
                     </p>
                   )}
-                  {metricSlaFinding && (
-                    <p>
-                      {metricSlaFinding}{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={openMetricSlas}>
-                        Review metric SLAs
-                      </button>
-                    </p>
-                  )}
+                  <MetricSlaFinding results={metricSlaResults} onReview={openMetricSlas} />
                   {telemetryFailed && (
                     <p>
                       Telemetry stage health reported budget breaches during capture.{' '}

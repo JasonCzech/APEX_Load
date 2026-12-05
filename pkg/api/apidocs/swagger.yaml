@@ -471989,10 +471989,6 @@ paths:
                             - statistic
                             - threshold
                             - unit
-                      retired_ids:
-                        type: array
-                        items:
-                          type: string
                     required:
                       - defaults
                   notifications:
@@ -472687,10 +472683,6 @@ paths:
                           unit:
                             type: string
                         additionalProperties: false
-                    retired_ids:
-                      type: array
-                      items:
-                        type: string
                   additionalProperties: false
                 notifications:
                   type: object
@@ -473365,10 +473357,6 @@ paths:
                             - statistic
                             - threshold
                             - unit
-                      retired_ids:
-                        type: array
-                        items:
-                          type: string
                     required:
                       - defaults
                   notifications:

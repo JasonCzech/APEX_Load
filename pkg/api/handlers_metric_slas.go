@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -198,6 +199,10 @@ func (s *Server) handleProjectMetricSLAs(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "cannot load monitor sources")
 		return
 	}
+	// Authoring lists only sources a run can use: a disabled source reports
+	// nothing. (The scenario preview still names a pinned source that was
+	// disabled.)
+	sources = slices.DeleteFunc(sources, func(source MetricSLASourceSummary) bool { return !source.Enabled })
 	defaults := analysis.CloneMetricSLAs(settings.MetricSLAs.Defaults)
 	if defaults == nil {
 		defaults = []analysis.MetricSLA{}

@@ -302,8 +302,10 @@ func telemetryAcceptanceTestcase(classname string, verdict *CITelemetryVerdict) 
 func truncateMessage(msg string) string {
 	msg = strings.TrimSpace(msg)
 	const max = 240
-	if len(msg) <= max {
+	runes := []rune(msg)
+	if len(runes) <= max {
 		return msg
 	}
-	return msg[:max-1] + "…"
+	// Cut on a character boundary: messages carry user-authored metric names.
+	return string(runes[:max-1]) + "…"
 }

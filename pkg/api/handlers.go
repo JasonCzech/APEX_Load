@@ -2321,6 +2321,7 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		auditDetails["metric_sla_default_ids_added"] = result.MetricSLADefaultIDsAdded
 		auditDetails["metric_sla_default_ids_changed"] = result.MetricSLADefaultIDsChanged
 		auditDetails["metric_sla_default_ids_removed"] = result.MetricSLADefaultIDsRemoved
+		auditDetails["metric_sla_defaults_reordered"] = result.MetricSLADefaultsReordered
 	}
 	if requiredAuditOperationID != "" {
 		if auditErr := s.completeRequiredAuditOperation(r, requiredAuditOperationID, "system.settings.update", "success", "updated", "system_settings", "global", "", auditDetails); auditErr != nil {
@@ -2703,64 +2704,8 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 				s.writeArchivedSLAReport(w, id, manifest)
 				return
 			}
-			if criteria := terminalSLACriteriaForTest(test); criteria.any() {
-				now := time.Now()
-				// The run has criteria its archive judges: a live report would
-				// show them unjudged as passing, so answer from the archive's
-				// state instead.
-				recovering := runArchiveRecoveryLive(test.ArchiveRecovery, now)
-				jobPending, jobErr := s.runner.archiveFinalizationJobPending(test.ID)
-				if jobErr == nil {
-					jobErr = s.runner.archiveStateLookupError(test.ID)
-				}
-				if jobErr != nil {
-					writeError(w, http.StatusInternalServerError, "the run's archive state could not be read")
-					return
-				}
-				// A finalization job (prepared or not) will still publish the
-				// archive, but jobs retry without limit: past the longest
-				// legitimate finalization (collection recovery plus one
-				// attempt) a job that never succeeds is stuck, not pending.
-				recovering = recovering || jobPending && slaFinalizationStillExpected(test, now)
-				if definitiveRunArchiveFailure(test.ArchiveFailure) && !recovering {
-					// Finalization gave up: the outcome will never arrive.
-					// (The routine "unconfirmed" marker, written with every
-					// terminal status until the archive job exists, is not.)
-					writeError(w, http.StatusInternalServerError, "the run's archive could not be finalized, so its SLA outcome is unavailable")
-					return
-				}
-				absent, lookupErr := s.runArchiveAbsent(test.ID)
-				if lookupErr == nil && !absent {
-					// The record exists: the in-memory attach may simply lag
-					// the catalog commit, so read once more.
-					if manifest, err := s.runner.GetRunArchiveManifest(test.ID); err == nil {
-						s.writeArchivedSLAReport(w, id, manifest)
-						return
-					}
-				}
-				pending := recovering || slaStatusPending(test, now)
-				if lookupErr != nil || !absent && !pending {
-					// The archive's existence could not be checked, or it
-					// exists and stayed unreadable: an error, never "pending"
-					// or "incomplete".
-					writeError(w, http.StatusInternalServerError, "the run's archive could not be read")
-					return
-				}
-				if pending {
-					writeSLAStatusPending(w, criteria.label())
-					return
-				}
-				if criteria.canFail() {
-					// Long finished with no archive (pruned by retention, or
-					// never published): the archived outcome is unknown.
-					report := SLABreachReport{TestID: id, Status: test.Status, SLAIncomplete: true,
-						Details: []string{"the run's archive is not available, so its SLA outcome is unknown"}}
-					if criteria.metricSLAsFrozen {
-						report.MetricSLAs, report.MetricSLAsFrozen = criteria.metricSLAs, true
-					}
-					writeJSON(w, http.StatusOK, report)
-					return
-				}
+			if criteria := terminalSLACriteriaForTest(test); criteria.any() && s.answerTerminalSLAStatusWithoutManifest(w, id, test, criteria) {
+				return
 			}
 		}
 		metricSLAs, frozen := metricSLAStatusForTest(test, s.runner.GetSystemSettings())
@@ -2785,14 +2730,133 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 	s.writeArchivedSLAReport(w, id, manifest)
 }
 
+// answerTerminalSLAStatusWithoutManifest answers for a finished run whose
+// archive manifest could not be read yet, from the archive's state: the
+// manifest after all, "pending" (503), an error, or "incomplete". It reports
+// false when the live view should answer instead, which is only ever the case
+// for criteria that cannot fail the run (warning-only rules, or metric SLAs
+// of a run that did not complete).
+func (s *Server) answerTerminalSLAStatusWithoutManifest(w http.ResponseWriter, id string, test *ManagedTest, criteria terminalSLACriteria) bool {
+	now := time.Now()
+	// Metric SLAs that cannot fail the run, with no transaction criteria
+	// beside them, take the bounded advisory path. (Warning-only transaction
+	// rules keep the path below, as before metric SLAs existed.)
+	if !criteria.canFail() && !criteria.transaction {
+		return s.answerAdvisorySLAStatusWithoutManifest(w, id, test, criteria, now)
+	}
+	// The run has criteria its archive judges: a live report would show
+	// them unjudged as passing, so answer from the archive's state instead.
+	recovering := runArchiveRecoveryLive(test.ArchiveRecovery, now)
+	jobPending, jobErr := s.runner.archiveFinalizationJobPending(test.ID)
+	if jobErr == nil {
+		jobErr = s.runner.archiveStateLookupError(test.ID)
+	}
+	if jobErr != nil {
+		writeError(w, http.StatusInternalServerError, "the run's archive state could not be read")
+		return true
+	}
+	// A finalization job (prepared or not) will still publish the archive,
+	// but jobs retry without limit: past the longest legitimate finalization
+	// (collection recovery plus one attempt) a job that never succeeds is
+	// stuck, not pending.
+	recovering = recovering || jobPending && slaFinalizationStillExpected(test, now)
+	if definitiveRunArchiveFailure(test.ArchiveFailure) && !recovering {
+		// Finalization gave up: the outcome will never arrive. (The routine
+		// "unconfirmed" marker, written with every terminal status until the
+		// archive job exists, is not.)
+		writeError(w, http.StatusInternalServerError, "the run's archive could not be finalized, so its SLA outcome is unavailable")
+		return true
+	}
+	absent, lookupErr := s.runArchiveAbsent(test.ID)
+	if lookupErr == nil && !absent {
+		// The record exists: the in-memory attach may simply lag the catalog
+		// commit, so read once more.
+		if manifest, err := s.runner.GetRunArchiveManifest(test.ID); err == nil {
+			s.writeArchivedSLAReport(w, id, manifest)
+			return true
+		}
+	}
+	pending := recovering || slaStatusPending(test, now)
+	if lookupErr != nil || !absent && !pending {
+		// The archive's existence could not be checked, or it exists and
+		// stayed unreadable: an error, never "pending" or "incomplete".
+		writeError(w, http.StatusInternalServerError, "the run's archive could not be read")
+		return true
+	}
+	if pending {
+		writeSLAStatusPending(w, criteria.label())
+		return true
+	}
+	if !criteria.canFail() {
+		return false
+	}
+	// Long finished with no archive (pruned by retention, or never
+	// published): the archived outcome is unknown.
+	report := SLABreachReport{TestID: id, Status: test.Status, SLAIncomplete: true,
+		Details: []string{"the run's archive is not available, so its SLA outcome is unknown"}}
+	if criteria.metricSLAsFrozen {
+		report.MetricSLAs, report.MetricSLAsFrozen = criteria.metricSLAs, true
+	}
+	writeJSON(w, http.StatusOK, report)
+	return true
+}
+
+// Advisory criteria cannot change a run's outcome, so their wait is always
+// bounded: slaStatusAdvisoryWait while an archive is on its way (kept below
+// the time apexctl waits on a pending status by default; a caller with a
+// shorter --timeout of its own can still time out while results are pending),
+// and slaStatusAdvisoryGrace right after a run that reached its load phase
+// ends, before its finalization job exists.
+const (
+	slaStatusAdvisoryWait  = 30 * time.Minute
+	slaStatusAdvisoryGrace = 2 * time.Minute
+)
+
+// answerAdvisorySLAStatusWithoutManifest answers for criteria that cannot
+// fail the run. Their results are worth a bounded wait while an archive is
+// actually coming; anything else (no archive expected, a lost or unreadable
+// archive, a storage error, a wait that ran out) leaves the answer to the
+// live view. It never answers with an error or an incomplete SLA.
+func (s *Server) answerAdvisorySLAStatusWithoutManifest(w http.ResponseWriter, id string, test *ManagedTest, criteria terminalSLACriteria, now time.Time) bool {
+	jobPending, jobErr := s.runner.archiveFinalizationJobPending(test.ID)
+	if jobErr != nil || s.runner.archiveStateLookupError(test.ID) != nil {
+		return false
+	}
+	absent, lookupErr := s.runArchiveAbsent(test.ID)
+	if lookupErr != nil {
+		return false
+	}
+	if !absent {
+		if manifest, err := s.runner.GetRunArchiveManifest(test.ID); err == nil {
+			s.writeArchivedSLAReport(w, id, manifest)
+			return true
+		}
+	}
+	if test.EndedAt == nil {
+		return false
+	}
+	sinceEnd := now.Sub(*test.EndedAt)
+	working := jobPending || runArchiveRecoveryLive(test.ArchiveRecovery, now)
+	gaveUp := definitiveRunArchiveFailure(test.ArchiveFailure) && !working
+	coming := !gaveUp && (working || !absent)
+	if coming && sinceEnd < slaStatusAdvisoryWait || !gaveUp && test.StartedAt != nil && sinceEnd < slaStatusAdvisoryGrace {
+		writeSLAStatusPending(w, criteria.label())
+		return true
+	}
+	return false
+}
+
 // terminalSLACriteria are a finished run's criteria that only its archive
 // judges.
 type terminalSLACriteria struct {
 	transaction, transactionFail bool
-	metric                       bool
-	monitor                      bool
-	metricSLAs                   []analysis.ResolvedMetricSLA
-	metricSLAsFrozen             bool
+	// metric: the run froze metric SLAs, so its results exist only in the
+	// archive; metricFail: some of them can fail the run or leave it
+	// incomplete.
+	metric, metricFail bool
+	monitor            bool
+	metricSLAs         []analysis.ResolvedMetricSLA
+	metricSLAsFrozen   bool
 }
 
 func (c terminalSLACriteria) any() bool {
@@ -2802,7 +2866,7 @@ func (c terminalSLACriteria) any() bool {
 // canFail reports criteria that can fail or make the run incomplete; a
 // warning-only set never fails a run.
 func (c terminalSLACriteria) canFail() bool {
-	return c.transactionFail || c.metric || c.monitor
+	return c.transactionFail || c.metricFail || c.monitor
 }
 
 func (c terminalSLACriteria) label() string {
@@ -2827,11 +2891,13 @@ func terminalSLACriteriaForTest(test *ManagedTest) terminalSLACriteria {
 		c.transaction, c.transactionFail = true, true
 	}
 	complete := strings.EqualFold(test.Status, "COMPLETE")
-	// Metric SLAs and monitoring criteria are judged only for a completed
-	// run, and only fail-severity ones (or required monitors) can change its
-	// outcome.
+	// Frozen metric SLAs are judged from the archive whatever the run's
+	// final status and severity, so until the manifest exists their results
+	// are pending. Only fail-severity ones on a completed run (like
+	// monitoring criteria and required monitors) can change its outcome.
 	c.metricSLAs, c.metricSLAsFrozen = metricSLAStatusForTest(test, SystemSettings{})
-	c.metric = complete && c.metricSLAsFrozen && hasFailSeverityMetricSLA(c.metricSLAs)
+	c.metric = c.metricSLAsFrozen && len(c.metricSLAs) > 0
+	c.metricFail = complete && c.metric && hasFailSeverityMetricSLA(c.metricSLAs)
 	if complete && test.GoalConfig != nil {
 		for _, rule := range test.GoalConfig.MonitorRules {
 			c.monitor = c.monitor || rule.Severity != "warning"

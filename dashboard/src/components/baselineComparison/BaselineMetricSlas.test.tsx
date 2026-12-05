@@ -36,3 +36,20 @@ it('pairs each side with its own limit and marks one-sided SLAs', async () => {
     await act(async () => root.unmount())
   }
 })
+
+it('names baseline columns with their release and takes the workspace heading level when it stands alone', async () => {
+  const node = document.createElement('div'); const root = createRoot(node)
+  const twins = [{ id: 'base-1', name: 'Checkout', release_name: 'R1' }, { id: 'base-2', name: 'Checkout', release_name: 'R2' }, { id: 'base-3', name: '', release_name: '' }] as RunIdentity[]
+  const rows = [{ key: 'sla:latency:abc', description: 'Average route latency', current: side('pass', 60, 100), baselines: {} }]
+  try {
+    await act(async () => root.render(<BaselineMetricSlas rows={rows} baselines={twins} placement="workspace" />))
+    expect(Array.from(node.querySelectorAll('thead th')).map(th => th.textContent)).toEqual(['Metric SLA', 'Current', 'R1 · Checkout', 'R2 · Checkout', 'base-3'])
+    expect(node.querySelector('h2')?.textContent).toBe('Metric SLAs')
+    expect(node.querySelector('section')?.className).toBe('run-report-panel')
+    await act(async () => root.render(<BaselineMetricSlas rows={rows} baselines={twins} />))
+    expect(node.querySelector('h3')?.textContent).toBe('Metric SLAs')
+    expect(node.querySelector('h2')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+  }
+})

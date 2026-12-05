@@ -61,6 +61,10 @@ type metricSLALatencyEvidence struct {
 	// overflow[i] marks an SLA that matched more targets than one SLA may
 	// judge (targets rotate over a long run).
 	overflow []bool
+	// matched[i] marks an SLA whose dimension filter matched a probed target
+	// that reported its metric at any time in the run, inside its window or
+	// not.
+	matched []bool
 	// targetBucket is each target's bucket sized from its probe spacing.
 	targetBucket map[string]time.Duration
 	// fault is set when the archived evidence could not be parsed; every SLA
@@ -78,6 +82,7 @@ func newMetricSLALatencyEvidence(slas []analysis.ResolvedMetricSLA, start, end t
 		e.series = append(e.series, map[string]*metricSLALatencySeries{})
 		e.order = append(e.order, nil)
 		e.overflow = append(e.overflow, false)
+		e.matched = append(e.matched, false)
 	}
 	return e
 }
@@ -113,7 +118,15 @@ func (e *metricSLALatencyEvidence) addRow(row metricSLALatencyRow) {
 		e.targets[key] = true
 		dimensions := map[string]string{"target": strings.TrimSpace(target.Name), "endpoint": strings.TrimSpace(target.Endpoint)}
 		for i, sla := range e.slas {
-			if !e.ok[i] || !analysis.MetricSLADimensionsMatch(sla.Dimensions, dimensions) {
+			if !analysis.MetricSLADimensionsMatch(sla.Dimensions, dimensions) {
+				continue
+			}
+			// The metric must exist for the target: a TLS timing on plain
+			// HTTP, or any timing of a target that never answered, does not.
+			if _, exists := metricSLALatencySample(sla.Metric, target); exists {
+				e.matched[i] = true
+			}
+			if !e.ok[i] {
 				continue
 			}
 			series := e.series[i][key]
@@ -186,8 +199,14 @@ func (e *metricSLALatencyEvidence) results(budget *analysis.MetricSLASeriesBudge
 			continue
 		}
 		if !e.ok[i] {
-			// A default whose window misses this run does not apply to it.
-			status, message := metricSLAEmptyStatus(sla, metricSLAWindowMissMessage)
+			// Applicability comes first (spec table 3.4): on a run that
+			// recorded no probes, or probed no target this SLA selects, a
+			// default does not apply, whatever its window. Otherwise a
+			// window that never opened inside the run judged nothing.
+			status, message := analysis.MetricSLAStatusNotEvaluated, metricSLAWindowMissMessage
+			if e.probes == 0 || !e.matched[i] {
+				status, message = metricSLAEmptyStatus(sla, e.emptyMessage())
+			}
 			out = append(out, analysis.MetricSLAResult{SLA: sla, Unit: sla.Unit, Status: status, Message: message})
 			continue
 		}

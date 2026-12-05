@@ -156,12 +156,18 @@ func TestSLAStatusMetricSLATerminal(t *testing.T) {
 	server.runner.tests["running"] = &ManagedTest{ID: "running", Status: "RUNNING", LiveMetrics: &LiveMetrics{}, initialArchiveProvenance: &RunArchiveProvenance{MetricSLAs: frozen}}
 	// Terminal without a manifest: the outcome is not known yet.
 	server.runner.tests["finishing"] = &ManagedTest{ID: "finishing", Status: "COMPLETE", initialArchiveProvenance: &RunArchiveProvenance{MetricSLAs: frozen}}
-	// Terminal with only warning-severity SLAs, or failed before running:
-	// the archive cannot change the breach result, so no wait.
+	// Terminal with a set that cannot fail the run (warning-only, or a run
+	// that did not complete). Right after a run that reached its load phase
+	// ends, its archive is on its way, so the results are pending for a short
+	// grace; a run that failed before it started never publishes one.
 	warnOnly := latencyDefault("warn", 1)
 	warnOnly.Severity = "warning"
-	server.runner.tests["warn-only"] = &ManagedTest{ID: "warn-only", Status: "COMPLETE", initialArchiveProvenance: &RunArchiveProvenance{MetricSLAs: &analysis.RunMetricSLAFreeze{SLAs: []analysis.ResolvedMetricSLA{resolved(warnOnly, "system_default")}}}}
-	server.runner.tests["failed-early"] = &ManagedTest{ID: "failed-early", Status: "FAILED", initialArchiveProvenance: &RunArchiveProvenance{MetricSLAs: frozen}}
+	warnFreeze := &RunArchiveProvenance{MetricSLAs: &analysis.RunMetricSLAFreeze{SLAs: []analysis.ResolvedMetricSLA{resolved(warnOnly, "system_default")}}}
+	ranAt := time.Now().Add(-time.Minute)
+	justEnded := time.Now().Add(-5 * time.Second)
+	server.runner.tests["warn-only"] = &ManagedTest{ID: "warn-only", Status: "COMPLETE", StartedAt: &ranAt, EndedAt: &justEnded, initialArchiveProvenance: warnFreeze}
+	server.runner.tests["failed-midway"] = &ManagedTest{ID: "failed-midway", Status: "FAILED", StartedAt: &ranAt, EndedAt: &justEnded, initialArchiveProvenance: &RunArchiveProvenance{MetricSLAs: frozen}}
+	server.runner.tests["failed-early"] = &ManagedTest{ID: "failed-early", Status: "FAILED", EndedAt: &justEnded, initialArchiveProvenance: &RunArchiveProvenance{MetricSLAs: frozen}}
 	// Cancelled while queued: never admitted, so no preview either.
 	server.runner.tests["cancelled"] = &ManagedTest{ID: "cancelled", Status: "ABORTED", GoalConfig: &GoalConfig{MetricSLAs: &analysis.MetricSLAConfig{Additional: []analysis.MetricSLA{scenarioMetricSLA("cpu")}}}}
 	// Terminal, admitted by an older binary: no metric SLAs, no wait.
@@ -179,9 +185,29 @@ func TestSLAStatusMetricSLATerminal(t *testing.T) {
 	if code, _ = getSLAStatus(t, server, "finishing"); code != http.StatusServiceUnavailable {
 		t.Fatalf("terminal run with frozen metric SLAs and no manifest must wait: %d", code)
 	}
-	for _, id := range []string{"warn-only", "failed-early"} {
-		if code, _ := getSLAStatus(t, server, id); code != http.StatusOK {
-			t.Fatalf("%s must not wait for an archive: %d", id, code)
+	// Frozen metric SLAs are judged from the archive whatever their severity
+	// and the run's final status, so while an archive is expected their
+	// results are pending too.
+	for _, id := range []string{"warn-only", "failed-midway"} {
+		if code, _ := getSLAStatus(t, server, id); code != http.StatusServiceUnavailable {
+			t.Fatalf("%s ran and has frozen metric SLAs but no manifest yet, so it must wait: %d", id, code)
+		}
+	}
+	// A run that failed before it started never publishes an archive.
+	if code, report := getSLAStatus(t, server, "failed-early"); code != http.StatusOK || report.SLAIncomplete || !report.MetricSLAsFrozen {
+		t.Fatalf("a run that failed before it started must answer at once: %d %+v", code, report)
+	}
+	// The grace is short: with no archive, finalization job or recovery in
+	// sight (a start that failed at its commit, a run cut off by a restart),
+	// the live view answers minutes later, never an "incomplete" SLA.
+	server.runner.mu.Lock()
+	minutesAgo := time.Now().Add(-slaStatusAdvisoryGrace - time.Second)
+	server.runner.tests["warn-only"].EndedAt = &minutesAgo
+	server.runner.tests["failed-midway"].EndedAt = &minutesAgo
+	server.runner.mu.Unlock()
+	for _, id := range []string{"warn-only", "failed-midway"} {
+		if code, report := getSLAStatus(t, server, id); code != http.StatusOK || report.SLAIncomplete || !report.MetricSLAsFrozen {
+			t.Fatalf("%s after the grace with no archive in sight: %d %+v", id, code, report)
 		}
 	}
 	if code, report := getSLAStatus(t, server, "cancelled"); code != http.StatusOK || report.MetricSLAs != nil || report.MetricSLAsFrozen {
@@ -261,6 +287,55 @@ func TestSLAStatusMetricSLAIncompleteAndArchiveFailure(t *testing.T) {
 	server.runner.mu.Unlock()
 	if code, _ := getSLAStatus(t, server, "failed-archive"); code != http.StatusInternalServerError {
 		t.Fatalf("a permanently failed finalization must not stay pending: %d", code)
+	}
+	// The same lost archive is not an error for a set that cannot fail the
+	// run (warning-only, or a run that did not complete): the live view
+	// answers, with the frozen set and no "incomplete" flag.
+	warnOnly := latencyDefault("warn", 1)
+	warnOnly.Severity = "warning"
+	for id, fixture := range map[string]struct {
+		status string
+		freeze *analysis.RunMetricSLAFreeze
+	}{
+		"failed-archive-warn":   {"COMPLETE", &analysis.RunMetricSLAFreeze{SLAs: []analysis.ResolvedMetricSLA{resolved(warnOnly, analysis.MetricSLAProvenanceSystemDefault)}}},
+		"failed-archive-failed": {"FAILED", frozen},
+	} {
+		lost := &storage.RunArchiveFailure{TestID: id, ProjectID: storage.DefaultProjectID, StartTime: start, EndTime: end, Status: fixture.status, Reason: storage.RunArchiveFailureRemoteCollection}
+		if err := store.SaveTest(&storage.TestRecord{ID: id, Name: id, ProjectID: lost.ProjectID, StartTime: start, EndTime: &end, Status: fixture.status}); err != nil {
+			t.Fatal(err)
+		}
+		if saved, err := store.SaveRunArchiveFailure(lost, "", ""); err != nil || !saved {
+			t.Fatalf("%s: save failure: %t %v", id, saved, err)
+		}
+		server.runner.mu.Lock()
+		server.runner.tests[id] = &ManagedTest{ID: id, ProjectID: storage.DefaultProjectID, Status: fixture.status, CreatedAt: start, StartedAt: &start, EndedAt: &end, initialArchiveProvenance: &RunArchiveProvenance{MetricSLAs: fixture.freeze}}
+		server.runner.mu.Unlock()
+		if code, report := getSLAStatus(t, server, id); code != http.StatusOK || report.SLAIncomplete || !report.MetricSLAsFrozen || len(report.MetricSLAs) != 1 {
+			t.Fatalf("%s: a lost archive turned a set that cannot fail the run into an error: %d %+v", id, code, report)
+		}
+	}
+
+	// An archive record that exists but cannot be read yet: an advisory set
+	// waits for it, but only for slaStatusAdvisoryWait, and then the live
+	// view answers (a set that can fail the run gets an error instead).
+	warnFreeze := &RunArchiveProvenance{MetricSLAs: &analysis.RunMetricSLAFreeze{SLAs: []analysis.ResolvedMetricSLA{resolved(warnOnly, analysis.MetricSLAProvenanceSystemDefault)}}}
+	for id, ended := range map[string]time.Time{"unreadable-warn-recent": time.Now().Add(-5 * time.Minute), "unreadable-warn-old": time.Now().Add(-slaStatusAdvisoryWait - time.Minute)} {
+		endedAt := ended
+		if err := store.SaveTest(&storage.TestRecord{ID: id, Name: id, ProjectID: storage.DefaultProjectID, StartTime: start, EndTime: &endedAt, Status: "COMPLETE"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveRunArchive(&storage.RunArchiveRecord{TestID: id, ArchivePath: "/nonexistent", ManifestPath: "/nonexistent/manifest.json", CreatedAt: endedAt}); err != nil {
+			t.Fatal(err)
+		}
+		server.runner.mu.Lock()
+		server.runner.tests[id] = &ManagedTest{ID: id, ProjectID: storage.DefaultProjectID, Status: "COMPLETE", CreatedAt: start, StartedAt: &start, EndedAt: &endedAt, initialArchiveProvenance: warnFreeze}
+		server.runner.mu.Unlock()
+	}
+	if code, _ := getSLAStatus(t, server, "unreadable-warn-recent"); code != http.StatusServiceUnavailable {
+		t.Fatalf("an advisory set waits for an archive that is recorded but not readable yet: %d", code)
+	}
+	if code, report := getSLAStatus(t, server, "unreadable-warn-old"); code != http.StatusOK || report.SLAIncomplete {
+		t.Fatalf("the advisory wait is bounded: %d %+v", code, report)
 	}
 
 	root := t.TempDir()
@@ -418,6 +493,39 @@ func TestPendingFinalizationJobKeepsTheSLAOutcomePendingPastTheWindow(t *testing
 	server.runner.mu.Unlock()
 	if code, _ := getSLAStatus(t, server, "job-run"); code != http.StatusServiceUnavailable {
 		t.Fatalf("a finalization job still publishing keeps the outcome pending: %d", code)
+	}
+
+	// An advisory set (warning-only) waits for the same job, but only for
+	// slaStatusAdvisoryWait: jobs retry without limit, and results that
+	// cannot change the run's outcome are not worth an unbounded wait.
+	warnOnly := latencyDefault("warn", 1)
+	warnOnly.Severity = "warning"
+	warnFreeze := &RunArchiveProvenance{MetricSLAs: &analysis.RunMetricSLAFreeze{SLAs: []analysis.ResolvedMetricSLA{resolved(warnOnly, "system_default")}}}
+	for id, ended := range map[string]time.Time{"job-warn-recent": time.Now().UTC().Add(-5 * time.Minute), "job-warn-old": time.Now().UTC().Add(-slaStatusAdvisoryWait - time.Minute)} {
+		endedAt := ended
+		if err := store.SaveTest(&storage.TestRecord{ID: id, Name: id, Status: "COMPLETE", StartTime: endedAt, EndTime: &endedAt}); err != nil {
+			t.Fatal(err)
+		}
+		job := &storage.ArchiveFinalizationJob{TestID: id, ProjectID: storage.DefaultProjectID, ArchiveRecord: storage.RunArchiveRecord{TestID: id, CreatedAt: endedAt, CompletedAt: endedAt, ArchiveBackend: "filesystem"}, PersistArtifacts: true}
+		if err := store.SaveArchiveFinalizationJob(job); err != nil {
+			t.Fatal(err)
+		}
+		server.runner.mu.Lock()
+		server.runner.tests[id] = &ManagedTest{ID: id, Status: "COMPLETE", EndedAt: &endedAt, initialArchiveProvenance: warnFreeze}
+		server.runner.mu.Unlock()
+	}
+	if code, _ := getSLAStatus(t, server, "job-warn-recent"); code != http.StatusServiceUnavailable {
+		t.Fatalf("an advisory set waits for a finalization job that is still publishing: %d", code)
+	}
+	if code, report := getSLAStatus(t, server, "job-warn-old"); code != http.StatusOK || report.SLAIncomplete || !report.MetricSLAsFrozen {
+		t.Fatalf("the advisory wait on a finalization job is bounded: %d %+v", code, report)
+	}
+	// With no end time there is nothing to bound the wait by: the live view answers.
+	server.runner.mu.Lock()
+	server.runner.tests["job-warn-recent"].EndedAt = nil
+	server.runner.mu.Unlock()
+	if code, _ := getSLAStatus(t, server, "job-warn-recent"); code != http.StatusOK {
+		t.Fatalf("an advisory set without an end time must not wait: %d", code)
 	}
 }
 

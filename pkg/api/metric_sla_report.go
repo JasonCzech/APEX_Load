@@ -1,6 +1,9 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -568,14 +571,57 @@ func ciGitHubCheckMetricSLALines(results []analysis.MetricSLAResult) []string {
 	return lines
 }
 
-// baselineMetricSLAKey pairs a metric SLA across runs: by its authored id, or
-// for a projected provider-pinned rule (whose id is positional) by its legacy
-// key: the series it judges, its comparator and its order among such rules.
-func baselineMetricSLAKey(result analysis.MetricSLAResult) string {
-	if !result.Legacy {
-		return "sla:" + result.SLA.ID
+// baselineMetricSLAKey pairs a metric SLA across runs. An authored SLA pairs
+// by its id together with the metric it judges, so an id that was reused for
+// another metric between the runs gives two one-sided rows instead of one
+// mislabelled row. A projected provider-pinned rule (whose id is positional)
+// pairs by source, metric, unit, dimensions and entity ids, then by what it judges
+// (statistic and comparator); compareBaselineMetricSLAs numbers rules that
+// share all of those within one run.
+func baselineMetricSLAKey(manifest *RunArchiveManifest, result analysis.MetricSLAResult) string {
+	sla := result.SLA
+	// Marshalled as separate fields (maps encode with sorted keys), so the
+	// identity is unambiguous whatever the text contains.
+	identity := struct {
+		Fields     []string          `json:"f"`
+		Dimensions map[string]string `json:"d,omitempty"`
+		Entities   map[string]string `json:"e,omitempty"`
+	}{Fields: []string{sla.Family, sla.Metric, sla.Unit}}
+	prefix := "sla:" + sla.ID + ":"
+	if result.Legacy {
+		prefix = "provider-pinned:"
+		identity.Fields = []string{sla.SourceID, sla.Metric, sla.Unit}
+		identity.Dimensions = sla.Dimensions
+		// Entity ids select the series too (two hosts of one Dynatrace
+		// metric carry no dimensions); the projection does not keep them,
+		// so they are read from the rule it came from.
+		identity.Entities = legacyMetricSLARule(manifest, result).EntityIDs
 	}
-	return "provider-pinned:" + firstNonEmptyReportText(result.LegacyKey, result.SLA.ID)
+	encoded, _ := json.Marshal(identity)
+	sum := sha256.Sum256(encoded)
+	key := prefix + hex.EncodeToString(sum[:8])
+	if result.Legacy {
+		// Rules on one series that judge different things (an average and a
+		// maximum, or opposite directions) never pair with each other.
+		key += "|" + sla.Statistic + "|" + sla.Comparator
+	}
+	return key
+}
+
+// legacyMetricSLARule is the provider-pinned rule a projected result came
+// from: projected ids are "provider-pinned:N", N counting the manifest's
+// rule results from 1. A result that is not such a projection gives an
+// empty rule.
+func legacyMetricSLARule(manifest *RunArchiveManifest, result analysis.MetricSLAResult) analysis.MonitorRule {
+	position, ok := strings.CutPrefix(result.SLA.ID, "provider-pinned:")
+	if !ok || manifest == nil {
+		return analysis.MonitorRule{}
+	}
+	index, err := strconv.Atoi(position)
+	if err != nil || index < 1 || index > len(manifest.MonitorRuleResults) {
+		return analysis.MonitorRule{}
+	}
+	return manifest.MonitorRuleResults[index-1].Rule
 }
 
 func baselineMetricSLASide(result analysis.MetricSLAResult) BaselineMetricSLASide {
@@ -597,8 +643,7 @@ func baselineMetricSLASide(result analysis.MetricSLAResult) BaselineMetricSLASid
 func compareBaselineMetricSLAs(current *baselineComparisonRun, baselines []*baselineComparisonRun) []BaselineMetricSLAComparison {
 	byKey := map[string]*BaselineMetricSLAComparison{}
 	var order []string
-	row := func(result analysis.MetricSLAResult) *BaselineMetricSLAComparison {
-		key := baselineMetricSLAKey(result)
+	row := func(key string, result analysis.MetricSLAResult) *BaselineMetricSLAComparison {
 		existing, ok := byKey[key]
 		if !ok {
 			// The limit is left out: each side shows the limit it was judged with.
@@ -612,31 +657,37 @@ func compareBaselineMetricSLAs(current *baselineComparisonRun, baselines []*base
 		}
 		return existing
 	}
-	eachJudged := func(results []analysis.MetricSLAResult, visit func(analysis.MetricSLAResult)) {
-		keys := map[string]bool{}
-		for _, result := range results {
+	eachJudged := func(manifest *RunArchiveManifest, visit func(string, analysis.MetricSLAResult)) {
+		seen := map[string]int{}
+		for _, result := range reportMetricSLAResults(manifest) {
 			if result.Status == analysis.MetricSLAStatusNotApplicable {
 				continue
 			}
-			// Keys are unique within a run; a duplicate is ignored.
-			if key := baselineMetricSLAKey(result); !keys[key] {
-				keys[key] = true
-				visit(result)
+			key := baselineMetricSLAKey(manifest, result)
+			seen[key]++
+			switch {
+			case result.Legacy:
+				// Several like rules may judge one series (two limits on its
+				// maximum, say): they pair across runs in stored order.
+				visit(key+"#"+strconv.Itoa(seen[key]), result)
+			case seen[key] == 1:
+				// Authored ids are unique within a run; a duplicate is ignored.
+				visit(key, result)
 			}
 		}
 	}
 	if current != nil {
-		eachJudged(reportMetricSLAResults(current.manifest), func(result analysis.MetricSLAResult) {
+		eachJudged(current.manifest, func(key string, result analysis.MetricSLAResult) {
 			side := baselineMetricSLASide(result)
-			row(result).Current = &side
+			row(key, result).Current = &side
 		})
 	}
 	for _, baseline := range baselines {
 		if baseline == nil {
 			continue
 		}
-		eachJudged(reportMetricSLAResults(baseline.manifest), func(result analysis.MetricSLAResult) {
-			row(result).Baselines[baseline.identity.ID] = baselineMetricSLASide(result)
+		eachJudged(baseline.manifest, func(key string, result analysis.MetricSLAResult) {
+			row(key, result).Baselines[baseline.identity.ID] = baselineMetricSLASide(result)
 		})
 	}
 	if len(order) == 0 {

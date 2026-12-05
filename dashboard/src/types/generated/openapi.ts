@@ -117323,7 +117323,6 @@ export interface operations {
                 "threshold": number;
                 "unit": string;
               }>;
-              "retired_ids"?: Array<string>;
             };
             "notifications": {
               "webhooks"?: Array<{
@@ -254947,7 +254946,6 @@ export interface operations {
               "threshold"?: number;
               "unit"?: string;
             }>;
-            "retired_ids"?: Array<string>;
           };
           "notifications"?: {
             "webhooks"?: Array<{
@@ -255215,7 +255213,6 @@ export interface operations {
                 "threshold": number;
                 "unit": string;
               }>;
-              "retired_ids"?: Array<string>;
             };
             "notifications": {
               "webhooks"?: Array<{

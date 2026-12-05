@@ -2,7 +2,12 @@ package api
 
 import (
 	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 )
@@ -37,21 +42,60 @@ func agentMetricSLAUnit(unit string) string {
 	}
 }
 
+// agentMetricSLANumber rounds a metric SLA value the way every report does
+// (roundMetricSLAValue), whatever its unit: the brief's own per-unit rounding
+// would print a limit of 0.5 and an observed 0.6 both as "1". A value that is
+// not a finite number becomes 0, which JSON can carry.
+func agentMetricSLANumber(value float64) float64 {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0
+	}
+	return roundMetricSLAValue(value)
+}
+
 func agentMetricSLAValue(value float64, unit string) string {
-	text := agentFormatNumber(value, agentMetricSLAUnit(unit))
-	switch agentMetricSLAUnit(unit) {
-	case "ms", "pct", "":
+	number := agentMetricSLANumber(value)
+	text := strconv.FormatFloat(number, 'f', -1, 64)
+	if math.Abs(number) >= 1e15 {
+		// A title has no room for hundreds of digits.
+		text = strconv.FormatFloat(number, 'g', 6, 64)
+	}
+	switch safe := agentSafeText(agentMetricSLAUnit(unit), 16); safe {
+	case "":
 		return text
+	case "ms":
+		return text + " ms"
+	case "pct":
+		return text + "%"
 	default:
-		return text + " " + agentMetricSLAUnit(unit)
+		return text + " " + safe
 	}
 }
 
 // agentMetricSLASentence is the SLA sentence built from safe parts only:
-// the metric and unit are user-authored.
-func agentMetricSLASentence(sla analysis.MetricSLA) string {
-	return fmt.Sprintf("%s %s %s %s", metricSLAStatisticLabel(sla.Statistic), agentSafeName(metricSLAMetricDisplayName(sla)),
+// the metric and unit are user-authored. metricRunes bounds the metric name.
+func agentMetricSLASentence(sla analysis.MetricSLA, metricRunes int) string {
+	return fmt.Sprintf("%s %s %s %s", metricSLAStatisticLabel(sla.Statistic), agentSafeText(agentSafeName(metricSLAMetricDisplayName(sla)), metricRunes),
 		metricSLAComparatorText(sla.Comparator), agentMetricSLAValue(sla.Threshold, sla.Unit))
+}
+
+// agentMetricSLASeriesLabel names a series from safe parts, keeping the
+// "key=value" form of its dimensions readable (agentSafeName alone would
+// replace the "=" and "," that join them).
+func agentMetricSLASeriesLabel(series analysis.MetricSLASeriesResult) string {
+	var parts []string
+	if name := firstNonEmptyReportText(series.SourceName, series.SourceID); name != "" {
+		parts = append(parts, agentSafeText(agentSafeName(name), 32))
+	}
+	keys := slices.Sorted(maps.Keys(series.Dimensions))
+	pairs := make([]string, 0, len(keys))
+	for _, key := range keys {
+		pairs = append(pairs, agentSafeText(agentSafeName(key), 24)+"="+agentSafeText(agentSafeName(series.Dimensions[key]), 40))
+	}
+	if len(pairs) > 0 {
+		parts = append(parts, strings.Join(pairs, ", "))
+	}
+	return strings.Join(parts, " / ")
 }
 
 // agentMetricSLAWorstSeries names the worst judged series, which the
@@ -59,10 +103,47 @@ func agentMetricSLASentence(sla analysis.MetricSLA) string {
 func agentMetricSLAWorstSeries(result analysis.MetricSLAResult) string {
 	for _, series := range result.Series {
 		if series.Status == analysis.MetricSLAStatusFail || series.Status == analysis.MetricSLAStatusWarning {
-			return agentSafeName(metricSLASeriesLabel(series))
+			return agentMetricSLASeriesLabel(series)
 		}
 	}
 	return ""
+}
+
+// Floors for the two user-authored parts of a breach title when it has to
+// be shortened to fit agentTitleMaxRunes.
+const (
+	agentMetricSLATitleMetricFloor = 24
+	agentMetricSLATitleSeriesFloor = 16
+)
+
+// agentMetricSLABreachTitle is a breach finding's title. When it would pass
+// the title bound, the metric name gives way first (down to a floor) and
+// then the worst-series label, each with its own ellipsis, so the limit,
+// the observed value and the series counts are never the part cut off.
+func agentMetricSLABreachTitle(result analysis.MetricSLAResult, unit string) string {
+	observed := "unmeasured"
+	if result.Observed != nil {
+		observed = agentMetricSLAValue(*result.Observed, unit)
+	}
+	worst := agentMetricSLAWorstSeries(result)
+	build := func(metricRunes, worstRunes int) string {
+		title := fmt.Sprintf("Metric SLA breached: %s; observed %s (%d of %d series)", agentMetricSLASentence(result.SLA.MetricSLA, metricRunes), observed, result.SeriesBreached, result.SeriesEvaluated)
+		if worst != "" {
+			title += "; worst series " + agentSafeText(worst, worstRunes)
+		}
+		return title
+	}
+	metricRunes := utf8.RuneCountInString(agentSafeName(metricSLAMetricDisplayName(result.SLA.MetricSLA)))
+	worstRunes := max(utf8.RuneCountInString(worst), 1)
+	title := build(metricRunes, worstRunes)
+	if over := utf8.RuneCountInString(title) - agentTitleMaxRunes; over > 0 && metricRunes > agentMetricSLATitleMetricFloor {
+		metricRunes = max(metricRunes-over, agentMetricSLATitleMetricFloor)
+		title = build(metricRunes, worstRunes)
+	}
+	if over := utf8.RuneCountInString(title) - agentTitleMaxRunes; over > 0 && worstRunes > agentMetricSLATitleSeriesFloor {
+		title = build(metricRunes, max(worstRunes-over, agentMetricSLATitleSeriesFloor))
+	}
+	return agentSafeText(title, agentTitleMaxRunes)
 }
 
 // agentMetricSLAFindings reports each breached metric SLA (blocker for a
@@ -78,7 +159,7 @@ func agentMetricSLAFindings(runID string, report *RunArchiveReport) []AgentFindi
 		if result.Observed != nil {
 			metric.Observed = agentFloat(*result.Observed)
 		}
-		sentence := agentMetricSLASentence(sla.MetricSLA)
+		sentence := agentMetricSLASentence(sla.MetricSLA, agentSafeNameMaxRunes)
 		status := normalizedMetricSLAReportStatus(result.Status)
 		switch status {
 		case analysis.MetricSLAStatusFail, analysis.MetricSLAStatusWarning:
@@ -86,18 +167,10 @@ func agentMetricSLAFindings(runID string, report *RunArchiveReport) []AgentFindi
 			if status == analysis.MetricSLAStatusWarning {
 				severity = agentSeverityMinor
 			}
-			observed := "unmeasured"
-			if result.Observed != nil {
-				observed = agentMetricSLAValue(*result.Observed, unit)
-			}
-			title := fmt.Sprintf("Metric SLA breached: %s; observed %s (%d of %d series)", sentence, observed, result.SeriesBreached, result.SeriesEvaluated)
-			if worst := agentMetricSLAWorstSeries(result); worst != "" {
-				title += "; worst series " + worst
-			}
 			id := agentFindingID(agentKindSLABreach, agentMetricSLAKey(result)...)
 			findings = append(findings, AgentFinding{
 				ID: id, Kind: agentKindSLABreach, Severity: severity, Confidence: agentConfidenceHigh,
-				Title:    agentSafeText(title, agentTitleMaxRunes),
+				Title:    agentMetricSLABreachTitle(result, unit),
 				Metric:   metric,
 				Sources:  []string{"metric_sla"},
 				Evidence: evidence,
@@ -134,16 +207,16 @@ func agentCTRFMetricSLATests(results []analysis.MetricSLAResult) []AgentCTRFTest
 		sla := result.SLA
 		unit := firstNonEmptyReportText(result.Unit, sla.Unit)
 		extra := map[string]any{
-			"sla_id": sla.ID, "metric": agentSafeName(sla.Metric), "unit": agentMetricSLAUnit(unit), "threshold": agentRound(sla.Threshold, agentMetricSLAUnit(unit)),
+			"sla_id": sla.ID, "metric": agentSafeName(sla.Metric), "unit": agentMetricSLAUnit(unit), "threshold": agentMetricSLANumber(sla.Threshold),
 			"series_evaluated": result.SeriesEvaluated, "series_breached": result.SeriesBreached, "series_not_evaluated": result.SeriesNotEvaluated,
 			"sla_status": normalizedMetricSLAReportStatus(result.Status), "origin": metricSLAOriginLabel(result),
 		}
 		if result.Observed != nil {
-			extra["observed"] = agentRound(*result.Observed, agentMetricSLAUnit(unit))
+			extra["observed"] = agentMetricSLANumber(*result.Observed)
 		}
 		// The id keeps names unique when two SLAs read alike (per-target SLAs).
 		// The sentence is cut first so the id suffix always survives.
-		test := AgentCTRFTest{Name: agentSafeText("Metric SLA "+agentMetricSLASentence(sla.MetricSLA), agentTitleMaxRunes-80) + " (" + agentSafeName(sla.ID) + ")", Suite: "metric_sla"}
+		test := AgentCTRFTest{Name: agentSafeText("Metric SLA "+agentMetricSLASentence(sla.MetricSLA, agentSafeNameMaxRunes), agentTitleMaxRunes-80) + " (" + agentSafeName(sla.ID) + ")", Suite: "metric_sla"}
 		switch result.Status {
 		case analysis.MetricSLAStatusPass:
 			test.Status = "passed"
@@ -167,7 +240,7 @@ func agentCTRFMetricSLATests(results []analysis.MetricSLAResult) []AgentCTRFTest
 			test.Message = "not evaluated: the run did not record enough evidence"
 		}
 		if agentMetricSLAUnit(unit) == "ms" && result.Observed != nil && *result.Observed >= 0 {
-			test.Duration = int64(agentRound(*result.Observed, "ms") + 0.5)
+			test.Duration = int64(math.Round(agentMetricSLANumber(*result.Observed)))
 		}
 		test.Extra = map[string]any{"apexload": extra}
 		tests = append(tests, test)

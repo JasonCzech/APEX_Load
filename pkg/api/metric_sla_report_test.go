@@ -386,9 +386,12 @@ func TestBaselineComparisonPairsMetricSLAs(t *testing.T) {
 		&baselineComparisonRun{manifest: currentManifest, identity: BaselineRunIdentity{ID: "current"}},
 		[]*baselineComparisonRun{{manifest: baselineManifest, identity: BaselineRunIdentity{ID: "base-1"}}},
 	)
+	// Keys are opaque ("sla:<id>:<hash of the metric>"); index rows by id.
 	byKey := map[string]BaselineMetricSLAComparison{}
 	for _, row := range rows {
-		byKey[row.Key] = row
+		if id, _, ok := strings.Cut(strings.TrimPrefix(row.Key, "sla:"), ":"); ok && strings.HasPrefix(row.Key, "sla:") {
+			byKey["sla:"+id] = row
+		}
 	}
 	latency := byKey["sla:latency"]
 	if latency.Current == nil || latency.Current.Status != "fail" || latency.Baselines["base-1"].Status != "pass" {

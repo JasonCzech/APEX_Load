@@ -237,7 +237,7 @@ func parseCIArgs(arguments []string) (ciArgs, error) {
 	fs.StringVar(&args.baseURL, "base-url", "", "policy-controlled base URL override")
 	fs.StringVar(&args.monitorBindingsFile, "monitor-bindings-file", "", "controller monitoring bindings JSON array (empty disables capture)")
 	fs.StringVar(&args.monitorRulesFile, "monitor-rules-file", "", "terminal monitoring rules JSON array")
-	fs.StringVar(&args.metricSLAsFile, "metric-slas-file", "", "metric SLA layer JSON object ({\"overrides\":{...},\"additional\":[...]}) judged when the run ends; controller mode only")
+	fs.StringVar(&args.metricSLAsFile, "metric-slas-file", "", "metric SLA layer JSON object ({\"overrides\":{...},\"additional\":[...]}) judged when the run ends; controller mode only (a direct apexctl run has neither route probes nor monitors to judge)")
 	fs.StringVar(&args.variablesFile, "variables-file", "", "non-secret JSON variables")
 	fs.Var(optionalFloat{value: &args.p95LatencyMs}, "p95-latency-ms", "maximum P95 latency")
 	fs.Var(optionalFloat{value: &args.maxErrorPct}, "max-error-pct", "maximum error percentage")

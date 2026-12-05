@@ -277,9 +277,11 @@ func hasGoalConfig(config *GoalConfig) bool {
 		config.MinLLMGoodputPct != nil ||
 		config.MaxLLMThrottleRatePct != nil ||
 		len(config.TransactionRules) > 0 ||
-		// MetricSLAs are deliberately absent: they never drive load, never
-		// act live, and count toward a verdict through their frozen set and
-		// results, not through this predicate.
+		// A metric SLA the scenario adds is a goal; overrides of system
+		// defaults alone are not (a scenario that only turns a default off
+		// has configured nothing). Metric SLAs never drive load or act live:
+		// hasLiveGoalConfig and hasReportAcceptanceCriteria clear the field.
+		config.MetricSLAs.HasEnabledAdditional() ||
 		config.StopOnSLABreach ||
 		config.StopOnMaxErrors
 }
@@ -307,7 +309,7 @@ func hasLiveGoalConfig(config *GoalConfig) bool {
 	}
 	live := *config
 	live.MonitorRules = nil
-	live.MetricSLAs = nil // guard: hasGoalConfig ignores it today
+	live.MetricSLAs = nil // judged at run end only, never live
 	return hasGoalConfig(&live)
 }
 

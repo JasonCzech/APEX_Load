@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 )
@@ -208,5 +211,88 @@ func TestMetricSLAOnlyRunReadsAsPassing(t *testing.T) {
 		if testcase.Name == "sla" && (testcase.Failure == nil || testcase.Failure.Type != "SLAIncomplete") {
 			t.Fatalf("incomplete sla testcase = %+v", testcase)
 		}
+	}
+}
+
+// --metric-slas-file is refused outside controller mode (a direct run has
+// neither probes nor monitors) and its file is bounded in size. A file the
+// loader rejects makes the CI command return a configuration error, which
+// exits 2 (ciExitCode).
+func TestCIMetricSLAsFileFlagParsingAndLimits(t *testing.T) {
+	t.Setenv("GITHUB_ACTIONS", "")
+	_, err := parseCIArgs([]string{"--execution-mode", "local", "--publish-check=false", "--script-path", "s.json", "--metric-slas-file", "slas.json"})
+	if err == nil || !strings.Contains(err.Error(), "--metric-slas-file requires controller mode") {
+		t.Fatalf("local --metric-slas-file error = %v", err)
+	}
+	file := filepath.Join(t.TempDir(), "metric-slas.json")
+	// Valid JSON just under the limit loads; the same shape over it does not.
+	padded := func(size int) []byte {
+		return []byte(`{"additional":[` + strings.Repeat(" ", size-len(`{"additional":[]}`)) + `]}`)
+	}
+	if err := os.WriteFile(file, padded(256<<10), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadCIMetricSLAs(context.Background(), file); err != nil {
+		t.Fatalf("a file at the size limit was rejected: %v", err)
+	}
+	if err := os.WriteFile(file, padded(256<<10+1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadCIMetricSLAs(context.Background(), file); err == nil || !strings.Contains(err.Error(), "byte CI limit") {
+		t.Fatalf("a file over the size limit: %v", err)
+	}
+	if err := os.WriteFile(file, []byte(`{"additional":[`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadCIMetricSLAs(context.Background(), file); err == nil || !strings.Contains(err.Error(), "JSON object with known fields") {
+		t.Fatalf("malformed file error = %v", err)
+	}
+	if got := ciExitCode(ciOutcomeConfigurationError); got != 2 {
+		t.Fatalf("configuration error exit code = %d, want 2", got)
+	}
+}
+
+func TestCIResultJSONCarriesMetricSLAResults(t *testing.T) {
+	dir := t.TempDir()
+	args := ciArgs{jsonPath: filepath.Join(dir, "result.json"), junitPath: filepath.Join(dir, "result.xml")}
+	result := CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeSLABreached, Status: "COMPLETE", MetricSLAResults: []analysis.MetricSLAResult{
+		apexctlMetricSLAResult("a", analysis.MetricSLAStatusFail, "fail", 180),
+	}}
+	_ = finalizeCIResult(args, result)
+	body, err := os.ReadFile(args.jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		MetricSLAResults []analysis.MetricSLAResult `json:"metric_sla_results"`
+	}
+	if err := json.Unmarshal(body, &decoded); err != nil || len(decoded.MetricSLAResults) != 1 || decoded.MetricSLAResults[0].SLA.ID != "a" || decoded.MetricSLAResults[0].Status != analysis.MetricSLAStatusFail {
+		t.Fatalf("result.json metric SLA results = %+v (%v)\n%s", decoded.MetricSLAResults, err, body)
+	}
+	junit, err := os.ReadFile(args.junitPath)
+	if err != nil || !strings.Contains(string(junit), "metric_sla: Average route latency at most 100 ms [a]") {
+		t.Fatalf("junit = %s (%v)", junit, err)
+	}
+}
+
+// User-authored metric names reach failure messages and sentences: both are
+// cut on a character boundary, and the CLI cuts where the reports do.
+func TestMetricSLATextIsCutOnCharacterBoundaries(t *testing.T) {
+	message := truncateMessage(strings.Repeat("é", 300))
+	if !utf8.ValidString(message) || utf8.RuneCountInString(message) != 240 || !strings.HasSuffix(message, "…") {
+		t.Fatalf("message cut mid-character: %d runes, valid=%v", utf8.RuneCountInString(message), utf8.ValidString(message))
+	}
+	if got := truncateMessage("short ünïcode"); got != "short ünïcode" {
+		t.Fatalf("short message changed: %q", got)
+	}
+	name := strings.Repeat("ü", 200)
+	if got := cliSafeText(name, 128); utf8.RuneCountInString(got) != 128 || got != strings.Repeat("ü", 127)+"…" {
+		t.Fatalf("cliSafeText kept %d runes", utf8.RuneCountInString(got))
+	}
+	if got := cliSafeText("a\x1b[31mb\nc", 16); got != "a [31mb c" {
+		t.Fatalf("control characters = %q", got)
+	}
+	if got := metricSLAValueText(5, " ms "); got != "5 ms" {
+		t.Fatalf("unit not trimmed: %q", got)
 	}
 }

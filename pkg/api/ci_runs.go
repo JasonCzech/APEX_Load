@@ -68,8 +68,11 @@ func (g ciRunGoalsRequest) loadGoalsEvaluated() bool {
 }
 
 // evaluated reports whether the request carries goals of its own that the
-// run will judge. Metric SLAs count only when the request adds one: overrides
-// tune system defaults, and a default alone never satisfies require_sla.
+// run will judge. At admission metric SLAs count only when the request adds
+// one (spec WP1.7): an override may name a default that does not exist or
+// does not apply, so it cannot promise a judged SLA. At run end an override
+// that was judged does count (applyMetricSLAResults); a default alone never
+// satisfies require_sla.
 func (g ciRunGoalsRequest) evaluated() bool {
 	return g.loadGoalsEvaluated() || len(g.MonitorRules) > 0 || g.MetricSLAs.HasEnabledAdditional()
 }
