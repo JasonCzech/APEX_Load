@@ -1128,6 +1128,10 @@ interface Props {
   initialFocusedActionName?: string | null
   initialFocusedSection?: string | null
   initialFocusedDataSourceName?: string | null
+  /** Opens the data tab on this parameter (it wins over a dataset focus). */
+  initialFocusedParameterName?: string | null
+  /** Numbers a link's focus request: a new number applies the focus again to the open script. */
+  initialFocusRequest?: number
   initialFocusedRuntimeArea?: string | null
   projectId?: string
   folderId?: string | null
@@ -1218,7 +1222,12 @@ function matchesSavedEditorEcho(
   )
 }
 
-export default function ScriptEditor({ scriptId, initialScript, initialAuthoring, initialRetainedDraft, initialRetainedNeedsReview = false, initialRetainedJsonText, initialRetainedCreatedSecretNames, initiallyDirty = false, initialFocusedActionName, initialFocusedSection, initialFocusedDataSourceName, initialFocusedRuntimeArea, projectId, folderId, takenScriptNames, onSave, onApprovalQueued, onClose, onReturnToScenario, returnTarget, activity, initialWorkspace, initialCenterTab, onWorkspaceChange, onCenterTabChange, secretStatusRevision = 0, canEditSavedDebugRuns = true }: Props) {
+/** Identifies a link's data focus request, so each request is applied once. */
+function dataFocusKey(dataSourceName?: string | null, parameterName?: string | null, request?: number): string {
+  return dataSourceName || parameterName ? JSON.stringify([dataSourceName || '', parameterName || '', request ?? 0]) : ''
+}
+
+export default function ScriptEditor({ scriptId, initialScript, initialAuthoring, initialRetainedDraft, initialRetainedNeedsReview = false, initialRetainedJsonText, initialRetainedCreatedSecretNames, initiallyDirty = false, initialFocusedActionName, initialFocusedSection, initialFocusedDataSourceName, initialFocusedParameterName, initialFocusRequest, initialFocusedRuntimeArea, projectId, folderId, takenScriptNames, onSave, onApprovalQueued, onClose, onReturnToScenario, returnTarget, activity, initialWorkspace, initialCenterTab, onWorkspaceChange, onCenterTabChange, secretStatusRevision = 0, canEditSavedDebugRuns = true }: Props) {
   const [authorOverview, setAuthorOverview] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [insertSeed, setInsertSeed] = useState<Action | null>(null)
@@ -3856,6 +3865,61 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       .sort((a, b) => b.occurrences.length - a.occurrences.length)
   }
 
+  // A link's focus on a dataset or parameter: applied when the script is hydrated, and
+  // again only for a new request while the same script stays open (a link to it).
+  // Returns whether it found something to show.
+  const appliedDataFocusRef = useRef('')
+  const linkFocusErrorRef = useRef('')
+  const clearLinkFocusError = useCallback(() => {
+    const message = linkFocusErrorRef.current
+    if (!message) return
+    linkFocusErrorRef.current = ''
+    setError(current => (current === message ? '' : current))
+  }, [setError])
+  const applyOpeningDataFocus = useCallback((target: ScriptDefinition, dataSourceName?: string | null, parameterName?: string | null): boolean => {
+    clearLinkFocusError()
+    let applied = false
+    const datasetIndex = findDataSourceIndexByName(target.data_sources, dataSourceName)
+    if (datasetIndex !== null) {
+      openCenterTab('parameter-data')
+      setDataWorkspaceSection('datasets')
+      setOpenDataEditor(datasetIndex)
+      applied = true
+    } else if (dataSourceName) {
+      // A name the script reads but does not hold is supplied at run time; any other name is ignored.
+      const key = dataSourceName.trim().toLowerCase()
+      const runTime = scriptDataUsage(target).find(usage => !usage.suppliedByScript && usage.alias.trim().toLowerCase() === key)
+      if (runTime) {
+        openCenterTab('parameter-data')
+        setDataWorkspaceSection('shared')
+        setSelectedSharedAlias(runTime.alias)
+        applied = true
+      }
+    }
+    if (!parameterName) return applied
+    const parameters = target.parameters || []
+    const wanted = parameterName.trim()
+    let parameterIndex = parameters.findIndex(parameter => parameter.name === wanted)
+    if (parameterIndex < 0) parameterIndex = parameters.findIndex(parameter => parameter.name?.toLowerCase() === wanted.toLowerCase())
+    openCenterTab('parameter-data')
+    if (parameterIndex < 0) {
+      // Keep the dataset the link also named, if one was found.
+      if (!applied) setDataWorkspaceSection('parameters')
+      const message = `The link names the parameter ${wanted}, which this script does not have. The data tab is shown instead.`
+      linkFocusErrorRef.current = message
+      setSuccess('')
+      setError(message)
+      return true
+    }
+    setDataWorkspaceSection('parameters')
+    const parameter = parameters[parameterIndex]
+    setSelectedParameterIdx(parameterIndex)
+    setOpenDataEditor(parameterReadsDataset(parameter) ? findDataSourceIndexByName(target.data_sources, parameter.data_source) : null)
+    return true
+  }, [clearLinkFocusError, openCenterTab, setDataWorkspaceSection, setError, setOpenDataEditor, setSuccess])
+  const applyOpeningDataFocusRef = useRef(applyOpeningDataFocus)
+  applyOpeningDataFocusRef.current = applyOpeningDataFocus
+
   useEffect(() => {
     if (!initialScript) return
     setHydratedScriptScope(prev => (prev.scriptId === scriptId && prev.initialScript === initialScript ? prev : { scriptId, initialScript }))
@@ -3917,19 +3981,26 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       openCenterTab('parameter-data')
     }
 
-    const focusedDataSourceIndex = findDataSourceIndexByName(initialScript.data_sources, initialFocusedDataSourceName)
-    if (focusedDataSourceIndex !== null) {
-      openCenterTab('parameter-data')
-      setDataWorkspaceSection('datasets')
-      setOpenDataEditor(focusedDataSourceIndex)
-    }
+    const dataFocusApplied = applyOpeningDataFocus(initialScript, initialFocusedDataSourceName, initialFocusedParameterName)
+    appliedDataFocusRef.current = dataFocusKey(initialFocusedDataSourceName, initialFocusedParameterName, initialFocusRequest)
 
     // Nothing asked for: open on the first problem once this script's
     // problems are known (see the effect after Author Problems).
-    pendingOpeningFocusRef.current = focusedActionIndex === null && !initialFocusedSection && !initialFocusedRuntimeArea && focusedDataSourceIndex === null
+    pendingOpeningFocusRef.current = focusedActionIndex === null && !initialFocusedSection && !initialFocusedRuntimeArea && !dataFocusApplied
       ? initialScript
       : null
-  }, [initialScriptDocumentKey, editorOwnsSavedEcho, initialRetainedDraft, initialRetainedJsonText, setJsonDirty, setJsonText, markBaseline, baselineJsonRef, hydrateEditorState, initialFocusedActionName, initialFocusedDataSourceName, initialFocusedRuntimeArea, initialFocusedSection, initialScript, openCenterTab, openImportedRuntimeSettings, scriptId, setActiveAction, setAuthorCodeFocus, setAuthorCompanionMode, setDataWorkspaceSection, setOpenDataEditor, setOpenSections, setScriptJsonSidebarTab, setShowFullScriptJson])
+  }, [initialScriptDocumentKey, editorOwnsSavedEcho, initialRetainedDraft, initialRetainedJsonText, setJsonDirty, setJsonText, markBaseline, baselineJsonRef, hydrateEditorState, initialFocusedActionName, initialFocusedDataSourceName, initialFocusedParameterName, initialFocusRequest, initialFocusedRuntimeArea, initialFocusedSection, initialScript, applyOpeningDataFocus, openCenterTab, openImportedRuntimeSettings, scriptId, setActiveAction, setAuthorCodeFocus, setAuthorCompanionMode, setDataWorkspaceSection, setOpenDataEditor, setOpenSections, setScriptJsonSidebarTab, setShowFullScriptJson])
+
+  const dataFocusRequestKey = dataFocusKey(initialFocusedDataSourceName, initialFocusedParameterName, initialFocusRequest)
+  useEffect(() => {
+    // Runs after hydration, when the request or the script copy changes (never because
+    // the callback did): a request that hydration did not apply is applied here once.
+    if (!dataFocusRequestKey || dataFocusRequestKey === appliedDataFocusRef.current || !initialScript) return
+    if (!hydratedInitialScriptRef.current || hydratedInitialScriptRef.current.script !== initialScript) return
+    appliedDataFocusRef.current = dataFocusRequestKey
+    // The link chose what to show: the open-on-first-problem fallback stands down.
+    if (applyOpeningDataFocusRef.current(latestCommittedScriptRef.current || initialScript, initialFocusedDataSourceName, initialFocusedParameterName)) pendingOpeningFocusRef.current = null
+  }, [dataFocusRequestKey, initialScript]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectAuthorPhaseIndex = (phase: ScriptActionPhase, index: number | null) => {
     cancelPendingBodyFocus()
@@ -3949,6 +4020,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const selectParameterData = useCallback((index: number | null) => {
+    clearLinkFocusError()
     if (index !== null) setDataWorkspaceSection('parameters')
     setSelectedParameterIdx(index)
     const parameter = index !== null ? script.parameters?.[index] || null : null
@@ -3960,7 +4032,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       ? findDataSourceIndexByName(script.data_sources, parameter.data_source)
       : null
     setOpenDataEditor(sourceIndex)
-  }, [script.data_sources, script.parameters, setDataWorkspaceSection, setOpenDataEditor])
+  }, [clearLinkFocusError, script.data_sources, script.parameters, setDataWorkspaceSection, setOpenDataEditor])
 
   const selectSidebarAction = (index: number) => {
     if (sourceReview && effectiveActiveCenterTabId === 'imported-metadata') {
@@ -16077,6 +16149,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   pendingParameterDraft={pendingParameterDraft}
                   selectedParameterIdx={selectedParameterIdx}
                   onSelectParameter={setSelectedParameterIdx}
+                  onAuthorPick={clearLinkFocusError}
                   script={script}
                   variant="document"
                       />

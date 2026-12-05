@@ -111,10 +111,10 @@ vi.mock('../hooks/api/analysisPoliciesApi', () => ({ analysisPoliciesApi: {
 // is covered by workflow-scenario-composition through the HTTP controller.
 let scriptsPageDetourThrow: Error | null = null
 vi.mock('./ScriptsPage', () => ({
-  default: ({ onScriptSaved, onReturnToScenario, initialEditId }: { onScriptSaved: (script: StoredScript, handoff?: { keepAuthoringOpen: true }) => void; onReturnToScenario?: () => void; initialEditId?: string }) => {
+  default: ({ onScriptSaved, onReturnToScenario, initialEditId, initialEditTab, initialFocusedDataSourceName, initialFocusedParameterName }: { onScriptSaved: (script: StoredScript, handoff?: { keepAuthoringOpen: true }) => void; onReturnToScenario?: () => void; initialEditId?: string; initialEditTab?: string; initialFocusedDataSourceName?: string; initialFocusedParameterName?: string }) => {
     if (scriptsPageDetourThrow) throw scriptsPageDetourThrow
     const saved: StoredScript = { id: initialEditId || 'prerequisite-saved', name: 'Saved prerequisite', protocol: 'http', version: '1', created_at: '' }
-    return <section aria-label="Embedded script authoring">
+    return <section aria-label="Embedded script authoring" data-edit-id={initialEditId || ''} data-focus={`${initialEditTab || ''}|${initialFocusedDataSourceName || ''}|${initialFocusedParameterName || ''}`}>
       <button onClick={() => onScriptSaved(saved, { keepAuthoringOpen: true })}>Save with retained work</button>
       <button onClick={() => onScriptSaved(saved)}>Save finished work</button>
       {onReturnToScenario && <button type="button" onClick={onReturnToScenario}>Return to scenario builder (prop)</button>}
@@ -2593,6 +2593,19 @@ describe('TestHub', () => {
     await clickButton('Save finished work')
     expect(container.querySelector('[aria-label="Embedded script authoring"]')).toBeNull()
     expect(container.querySelector('.scenario-script-group-card strong')?.textContent).toBe('Saved prerequisite')
+  })
+
+  it('Review script opens the detour without a focus target', async () => {
+    apiMock.getAuthEffectiveAccess.mockResolvedValueOnce({ resources: [{ id: 'authoring', operations: [{ id: 'manage_tests', allowed: true }, { id: 'manage_scripts', allowed: true }] }] })
+    await act(async () => root.render(<TestHub initialView="builder" testStatuses={{}} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    await clickWizardStep('Start')
+    await chooseLibraryScriptForGroup()
+    await clickButton('Review script')
+    await flushPromises()
+    const detour = container.querySelector('[aria-label="Embedded script authoring"]')
+    expect(detour?.getAttribute('data-edit-id')).not.toBe('')
+    expect(detour?.getAttribute('data-focus')).toBe('||')
   })
 
   it('renumbers a generated group name before assigning its script after an earlier group is removed', async () => {

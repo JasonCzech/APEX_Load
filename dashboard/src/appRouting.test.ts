@@ -911,3 +911,25 @@ describe('scripts recording routes', () => {
     expect(invalid).toEqual([])
   })
 })
+
+describe('script data focus params', () => {
+  const scope = { projectId: 'p1' }
+  it('round-trips dataSource and parameter on an edit route', () => {
+    const view: AppView = { page: 'scripts', mode: 'edit', scriptId: 's1', scriptTab: 'parameter-data', scriptDataSource: 'orders & more', scriptParameter: 'order id', ...scope }
+    expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+  })
+  it('ignores focus params outside edit mode', () => {
+    const view = parseAppViewFromHash('#/scripts?mode=list&dataSource=orders&parameter=id&projectId=p1')
+    expect(view).not.toHaveProperty('scriptDataSource')
+    expect(view).not.toHaveProperty('scriptParameter')
+  })
+  it('forces the data tab when a focus param is present', () => {
+    expect(parseAppViewFromHash('#/scripts?mode=edit&scriptId=s1&tab=source&dataSource=orders&projectId=p1')).toMatchObject({ scriptTab: 'parameter-data', scriptDataSource: 'orders' })
+    expect(parseAppViewFromHash(`#/scripts?mode=edit&scriptId=s1&dataSource=${'x'.repeat(257)}&projectId=p1`)).not.toHaveProperty('scriptDataSource')
+  })
+  it('scriptsRouteForAuthoringState drops focus params', () => {
+    const route = scriptsRouteForAuthoringState({ subView: 'edit', editingId: 's1', editingWorkspace: 'author', editingTab: 'parameter-data' }, scope)
+    expect(route).not.toHaveProperty('scriptDataSource')
+    expect(route).not.toHaveProperty('scriptParameter')
+  })
+})

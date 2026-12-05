@@ -34,6 +34,9 @@ interface Props {
   initialCreateWorkflow?: CreateWorkflow
   authoringState: AuthoringState
   initialEditTab?: string
+  initialFocusedDataSourceName?: string
+  initialFocusedParameterName?: string
+  initialFocusRequest?: number
   onEditWorkspaceChange?: (workspace: 'author' | 'debug') => void
   onEditTabChange?: (tab: string | null) => void
   projectId?: string
@@ -71,6 +74,9 @@ export default function ScriptsAuthoringShell({
   initialCreateWorkflow,
   authoringState,
   initialEditTab,
+  initialFocusedDataSourceName,
+  initialFocusedParameterName,
+  initialFocusRequest,
   onEditWorkspaceChange,
   onEditTabChange,
   projectId,
@@ -212,6 +218,9 @@ export default function ScriptsAuthoringShell({
             editingActivity={authoringState.editingActivity}
             editingWorkspace={authoringState.editingWorkspace}
             initialEditTab={initialEditTab}
+            initialFocusedDataSourceName={initialFocusedDataSourceName}
+            initialFocusedParameterName={initialFocusedParameterName}
+            initialFocusRequest={initialFocusRequest}
             onEditWorkspaceChange={onEditWorkspaceChange}
             onEditTabChange={onEditTabChange}
             secretStatusRevision={secretStatusRevision}
