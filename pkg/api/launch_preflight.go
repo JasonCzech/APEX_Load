@@ -251,7 +251,7 @@ func managedGroupPeakVUsers(groups []TestGroup, scenarioDuration time.Duration) 
 func separateObserverPeakVUsers(groups []TestGroup, scenarioDuration time.Duration) int {
 	observers := make([]TestGroup, 0, len(groups))
 	for _, group := range groups {
-		if group.Role == GroupRoleObserver || strings.EqualFold(strings.TrimSpace(string(group.Role)), "observer") {
+		if group.Role == GroupRoleObserver || strings.EqualFold(strings.TrimSpace(group.Role), "observer") {
 			observers = append(observers, group)
 		}
 	}

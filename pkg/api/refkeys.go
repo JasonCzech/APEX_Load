@@ -431,7 +431,6 @@ func (tr *TestRunner) backfillScriptRefKeys() {
 		return storedScriptBackfillBefore(scripts[i], scripts[j])
 	})
 	for _, stored := range scripts {
-		version := 1
 		tr.mu.RLock()
 		cur := tr.scripts[stored.ID]
 		if cur == nil || strings.TrimSpace(cur.RefKey) != "" || cur.Script == nil {
@@ -442,7 +441,7 @@ func (tr *TestRunner) backfillScriptRefKeys() {
 		if strings.TrimSpace(copied.Version) == "" {
 			copied.Version = "1"
 		}
-		version = scriptRefVersion(copied.Version)
+		version := scriptRefVersion(copied.Version)
 		scriptCopy := &copied
 		tr.mu.RUnlock()
 		sequence, err := tr.nextScriptSeqOutsideRunnerLock()

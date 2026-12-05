@@ -85,7 +85,10 @@ func newWP32MemorySlotStore(base *multiSlotMemoryLeaseStore) *wp32MemorySlotStor
 func (s *wp32MemorySlotStore) SaveTestIfLeaseHeld(test *storage.TestRecord, leaseName, leaseOwnerID string) (bool, error) {
 	if test != nil && strings.HasPrefix(test.ID, "wp32-") {
 		state, found, err := s.SchedulerLeaseStateContext(context.Background(), leaseName)
-		if err != nil || !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(leaseOwnerID) {
+		if err != nil {
+			return false, err
+		}
+		if !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(leaseOwnerID) {
 			return false, nil
 		}
 		clone := *test
@@ -101,7 +104,10 @@ func (s *wp32MemorySlotStore) SaveTestIfLeaseHeld(test *storage.TestRecord, leas
 func (s *wp32MemorySlotStore) UpdateTestVUserScaleIfLeaseHeld(update storage.TestVUserScaleUpdate, leaseName, leaseOwnerID string) (bool, error) {
 	if strings.HasPrefix(update.ID, "wp32-") {
 		state, found, err := s.SchedulerLeaseStateContext(context.Background(), leaseName)
-		if err != nil || !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(leaseOwnerID) {
+		if err != nil {
+			return false, err
+		}
+		if !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(leaseOwnerID) {
 			return false, nil
 		}
 		return s.SQLiteStore.UpdateTestVUserScale(update)

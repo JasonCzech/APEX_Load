@@ -227,13 +227,16 @@ func (s *Server) clusterSystemInventoryWithOptions(ctx context.Context, preferLi
 }
 
 func (s *Server) systemInventory(ctx context.Context) SystemInventoryResponse {
+	if s == nil {
+		return SystemInventoryResponse{}
+	}
 	controllerID := s.controllerID
 	if controllerID == "" {
 		controllerID = controllerInstanceID()
 	}
 
 	ownSlot := 0
-	if s != nil && s.runner != nil {
+	if s.runner != nil {
 		ownSlot = s.runner.runnerExecutionSlot()
 	}
 	executionMode, entries := s.baseGeneratorInventory(ctx)

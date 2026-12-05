@@ -655,7 +655,7 @@ func applyPhase3StartPlacementTx(tx *storeTx, dialect storeDialect, test *TestRe
 	} else if durableSlot != fencedSlot {
 		return fmt.Errorf("%w: test %q belongs to execution slot %d, not %d", errExecutionLeaseNotHeld, test.ID, durableSlot, fencedSlot)
 	}
-	targetSlot := durableSlot
+	var targetSlot int
 	if !hasFencedSlot || fencedSlot == 0 {
 		targetSlot = 0
 	} else {

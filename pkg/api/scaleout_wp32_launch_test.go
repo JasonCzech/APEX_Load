@@ -104,7 +104,10 @@ func (s *wp32LaunchSlotStore) checkNotePlacementLease(testID, leaseName, leaseOw
 		return true, false, sErr
 	}
 	wantLease, lErr := storage.ExecutionLeaseNameForSlot(p.ExecutionSlot)
-	if lErr != nil || wantLease != strings.TrimSpace(leaseName) || p.PlacementState != "in_window" {
+	if lErr != nil {
+		return true, false, lErr
+	}
+	if wantLease != strings.TrimSpace(leaseName) || p.PlacementState != "in_window" {
 		return true, false, nil
 	}
 	return true, true, nil
@@ -416,11 +419,17 @@ func (s *wp32LaunchSlotStore) SaveTestStartWithGrantAcceptance(test *storage.Tes
 		return false, errors.New("test is required")
 	}
 	wState, found, err := s.SchedulerLeaseStateContext(context.Background(), executionLeaseName)
-	if err != nil || !found || wState.Expired || strings.TrimSpace(wState.OwnerID) != strings.TrimSpace(executionLeaseOwnerID) || wState.Generation != grant.ExpectedGeneration {
+	if err != nil {
+		return false, err
+	}
+	if !found || wState.Expired || strings.TrimSpace(wState.OwnerID) != strings.TrimSpace(executionLeaseOwnerID) || wState.Generation != grant.ExpectedGeneration {
 		return false, nil
 	}
 	slot := 0
-	if _, scanErr := fmt.Sscanf(executionLeaseName, "controller-execution-slot-%d", &slot); scanErr != nil || slot < 1 {
+	if _, scanErr := fmt.Sscanf(executionLeaseName, "controller-execution-slot-%d", &slot); scanErr != nil {
+		return false, scanErr
+	}
+	if slot < 1 {
 		return false, nil
 	}
 	s.qmu.Lock()
@@ -471,11 +480,17 @@ func (s *wp32LaunchSlotStore) SaveTestStartInlineShakeoutLaunch(test *storage.Te
 		return false, errors.New("test is required")
 	}
 	wState, found, err := s.SchedulerLeaseStateContext(context.Background(), executionLeaseName)
-	if err != nil || !found || wState.Expired || strings.TrimSpace(wState.OwnerID) != strings.TrimSpace(executionLeaseOwnerID) || wState.Generation != launch.ExpectedGeneration {
+	if err != nil {
+		return false, err
+	}
+	if !found || wState.Expired || strings.TrimSpace(wState.OwnerID) != strings.TrimSpace(executionLeaseOwnerID) || wState.Generation != launch.ExpectedGeneration {
 		return false, nil
 	}
 	slot := 0
-	if _, scanErr := fmt.Sscanf(executionLeaseName, "controller-execution-slot-%d", &slot); scanErr != nil || slot < 1 {
+	if _, scanErr := fmt.Sscanf(executionLeaseName, "controller-execution-slot-%d", &slot); scanErr != nil {
+		return false, scanErr
+	}
+	if slot < 1 {
 		return false, nil
 	}
 	s.qmu.Lock()
@@ -520,7 +535,10 @@ func (s *wp32LaunchSlotStore) SaveTestIfLeaseHeld(test *storage.TestRecord, leas
 		return false, nil
 	}
 	state, found, err := s.SchedulerLeaseStateContext(context.Background(), leaseName)
-	if err != nil || !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(leaseOwnerID) {
+	if err != nil {
+		return false, err
+	}
+	if !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(leaseOwnerID) {
 		return false, nil
 	}
 	clone := *test
@@ -546,7 +564,10 @@ func (s *wp32LaunchSlotStore) UpdateTestStatusIfActiveAndLeaseHeld(id, status st
 
 func (s *wp32LaunchSlotStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id, status string, endedAt *time.Time, errMsg, summary, leaseName, leaseOwnerID string) (storage.TestStatusTransitionResult, error) {
 	state, found, err := s.SchedulerLeaseStateContext(context.Background(), leaseName)
-	if err != nil || !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(leaseOwnerID) {
+	if err != nil {
+		return storage.TestStatusTransitionFenced, err
+	}
+	if !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(leaseOwnerID) {
 		return storage.TestStatusTransitionFenced, nil
 	}
 	slot := 0
@@ -596,7 +617,10 @@ func (s *wp32LaunchSlotStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id
 func (s *wp32LaunchSlotStore) TransitionTestFromShakeout(transition storage.TestShakeoutTransition) (storage.TestStatusTransitionResult, error) {
 	if transition.ExecutionLeaseName != "" && transition.ExecutionLeaseName != storage.ExecutionLeaseName {
 		state, found, err := s.SchedulerLeaseStateContext(context.Background(), transition.ExecutionLeaseName)
-		if err != nil || !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(transition.ExecutionLeaseOwnerID) ||
+		if err != nil {
+			return storage.TestStatusTransitionFenced, err
+		}
+		if !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(transition.ExecutionLeaseOwnerID) ||
 			(transition.ExecutionLeaseGeneration != 0 && state.Generation != transition.ExecutionLeaseGeneration) {
 			return storage.TestStatusTransitionFenced, nil
 		}
