@@ -1136,9 +1136,18 @@ type GoalTargetUpdate struct {
 }
 
 type vuserScaleRamp struct {
-	cancel context.CancelFunc
-	status VUserRampStatus
-	done   chan error
+	cancel        context.CancelFunc
+	status        VUserRampStatus
+	done          chan error
+	quotaAdj      runtimeQuotaAdjustment
+	quotaReleased atomic.Bool
+}
+
+func (r *vuserScaleRamp) takeQuotaAdj() (runtimeQuotaAdjustment, bool) {
+	if r == nil || !r.quotaAdj.applied || r.quotaReleased.Swap(true) {
+		return runtimeQuotaAdjustment{}, false
+	}
+	return r.quotaAdj, true
 }
 
 type VUserRampStatus struct {

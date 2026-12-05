@@ -1078,3 +1078,96 @@ func TestPostgresPhase3Round3ConcurrencyAndLifecycleFixes(t *testing.T) {
 		t.Fatalf("Finding 4(PG): expected CompleteArchiveFinalization to preserve refresh job (%s), got (%+v, %v)", rJob.IntentToken, rJobAfterFin, rAfterErr)
 	}
 }
+
+func TestPostgresPhase3Round4ExecutionTargetDeleteFencingAndCapacityRefs(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "phase3_r4_et_delete")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	acq0, term0, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "pg-r4-primary", now, 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+	et := &ExecutionTarget{
+		ID: "pg-r4-et-del", Name: "PG R4 Delete Target", Kind: "static", Region: "local",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 1, Status: "active", Static: &StaticExecutionTargetSpec{Targets: []string{"10.44.0.1:9090"}},
+	}
+	if held, err := s.CreateExecutionTargetIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, et); err != nil || !held {
+		t.Fatalf("CreateExecutionTargetIfLeaseHeld: held=%v err=%v", held, err)
+	}
+	pool := &FleetPool{
+		ID: "pg-r4-pool", Name: "PG R4 Pool", CloudProvider: "static", ExecutionTargetID: et.ID, ExecutionSlot: 1,
+		DesiredSize: 1, MaxSize: 2, Status: "active", CreatedAt: now, UpdatedAt: now,
+	}
+	if held, err := s.CreateFleetPoolWithMembersIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, pool, nil); err != nil || !held {
+		t.Fatalf("CreateFleetPoolWithMembersIfLeaseHeld: held=%v err=%v", held, err)
+	}
+	// Stale Primary owner must be fenced BEFORE checking/deleting execution target.
+	held, deleted, dErr := s.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(ctx, "stale-owner", term0.Generation, et.ID)
+	if dErr != nil || held || deleted {
+		t.Fatalf("stale delete = (%v, %v, %v), want (false, false, nil)", held, deleted, dErr)
+	}
+	if err := s.DeleteFleetPool(pool.ID); err != nil {
+		t.Fatalf("DeleteFleetPool: %v", err)
+	}
+
+	// Insert active provisioning_requests + capacity_instance_intents referencing the deleted pool and active execution target.
+	if err := s.SaveProvisioningRequest(&ProvisioningRequest{
+		ID: "pg-r4-prov", FleetPoolID: pool.ID, ExecutionTargetID: et.ID, ExecutionSlot: 1,
+		Status: "provisioning", DesiredCount: 1, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveProvisioningRequest: %v", err)
+	}
+	if err := s.CreateCapacityInstanceIntent(&CapacityInstanceIntent{
+		ID: "pg-r4-intent", ExecutionTargetID: et.ID, FleetPoolID: pool.ID, ExecutionSlot: 1,
+		ProvisioningRequestID: "pg-r4-prov", ClientToken: "pg-r4-tok", LaunchNonce: "pg-r4-nonce",
+		GeneratorID: "pg-r4-gen", State: CapacityIntentLaunching, ArchiveState: CapacityArchivePending,
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("CreateCapacityInstanceIntent: %v", err)
+	}
+
+	// Active provisioning_requests + creating intent must block both DeleteExecutionTarget and slot-changing UpdateExecutionTarget.
+	etUpd, err := s.GetExecutionTarget(et.ID)
+	if err != nil {
+		t.Fatalf("GetExecutionTarget: %v", err)
+	}
+	etMove := *etUpd
+	etMove.ExecutionSlot = 2
+	held, updated, uErr := s.UpdateExecutionTargetIfUnchangedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, &etMove, etUpd.UpdatedAt)
+	if !held || updated || !errors.Is(uErr, ErrExecutionTargetReferenced) {
+		t.Fatalf("update with active provisioning/intent = (%v, %v, %v), want (true, false, ErrExecutionTargetReferenced)", held, updated, uErr)
+	}
+	held, deleted, dErr = s.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, et.ID)
+	if dErr != nil || !held || deleted {
+		t.Fatalf("delete with active capacity refs = (%v, %v, %v), want (true, false, nil)", held, deleted, dErr)
+	}
+
+	// Mark provisioning_requests terminal ('failed'), leaving only active capacity_instance_intent -> still blocked.
+	if err := s.SaveProvisioningRequest(&ProvisioningRequest{
+		ID: "pg-r4-prov", FleetPoolID: pool.ID, ExecutionTargetID: et.ID, ExecutionSlot: 1,
+		Status: "failed", DesiredCount: 1, CreatedAt: now, UpdatedAt: now.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("SaveProvisioningRequest(failed): %v", err)
+	}
+	held, deleted, dErr = s.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, et.ID)
+	if dErr != nil || !held || deleted {
+		t.Fatalf("delete with active intent only = (%v, %v, %v), want (true, false, nil)", held, deleted, dErr)
+	}
+
+	// Terminate intent -> delete must now succeed under valid Primary lease.
+	intent, err := s.GetCapacityInstanceIntent("pg-r4-intent")
+	if err != nil {
+		t.Fatalf("GetCapacityInstanceIntent: %v", err)
+	}
+	intent.State = CapacityIntentTerminated
+	if ok, err := s.UpdateCapacityInstanceIntentIfUnchanged(intent, intent.UpdatedAt); err != nil || !ok {
+		t.Fatalf("UpdateCapacityInstanceIntentIfUnchanged: ok=%v err=%v", ok, err)
+	}
+	held, deleted, dErr = s.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, et.ID)
+	if dErr != nil || !held || !deleted {
+		t.Fatalf("delete after terminal capacity refs = (%v, %v, %v), want (true, true, nil)", held, deleted, dErr)
+	}
+}

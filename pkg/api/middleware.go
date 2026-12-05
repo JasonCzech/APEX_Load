@@ -397,10 +397,10 @@ func authMiddleware(settings func() AuthSettings, store storage.Store, coordinat
 				if !ok {
 					return
 				}
-				if options.recorder != nil && current.Mode == authModeTrustedHeaders {
+				serveReservedMutation(w, withAuthenticatedContext(r, resolution), coordination, reservation, next)
+				if options.recorder != nil && current.Mode == authModeTrustedHeaders && !ownerMismatchIntercepted(w, r) {
 					options.recorder.recordAuthLogin(r, resolution)
 				}
-				serveReservedMutation(w, withAuthenticatedContext(r, resolution), coordination, reservation, next)
 				return
 			}
 			// authorizeAccessRequirement already wrote the response; mirror its
@@ -501,9 +501,27 @@ func projectScopedAuthMiddleware(settings func() AuthSettings, store storage.Sto
 	}
 }
 
+func ownerMismatchIntercepted(w http.ResponseWriter, r *http.Request) bool {
+	if r != nil {
+		if state := ownerRouteAttemptStateFromContext(r.Context()); state != nil && state.mismatchCaught {
+			return true
+		}
+	}
+	return w != nil && w.Header().Get(ownerMismatchHeader) == "1"
+}
+
 func enforceServiceAccountRateLimit(w http.ResponseWriter, r *http.Request, store RateLimitStore, account *AuthenticatedServiceAccount, fallback localRateLimitFunc) bool {
 	if store == nil || account == nil {
 		return true
+	}
+	if r != nil {
+		if _, isPeer := verifiedPeerFromContext(r.Context()); isPeer {
+			return true
+		}
+		if state := ownerRouteAttemptStateFromContext(r.Context()); state != nil && state.rateLimitChecked {
+			applyOwnerRouteRateLimitHeaders(w.Header(), state)
+			return true
+		}
 	}
 	limit := configuredAPIKeyRateLimitPerMinute()
 	if limit <= 0 {
@@ -526,6 +544,13 @@ func enforceServiceAccountRateLimit(w http.ResponseWriter, r *http.Request, stor
 	if !allowed {
 		writeError(w, http.StatusTooManyRequests, "service account rate limit exceeded")
 		return false
+	}
+	if r != nil {
+		if state := ownerRouteAttemptStateFromContext(r.Context()); state != nil {
+			state.rateLimitChecked = true
+			state.rateLimitHeader = strconv.Itoa(limit)
+			state.rateRemainHeader = strconv.Itoa(remaining)
+		}
 	}
 	return true
 }

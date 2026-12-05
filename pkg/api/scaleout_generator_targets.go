@@ -718,6 +718,11 @@ func (s *Server) lookupGeneratorSlot(ctx context.Context, idOrTarget string) (in
 	if id == "" || s == nil {
 		return 0, false
 	}
+	for slot := 0; slot < s.effectiveMaxSlots(); slot++ {
+		if sts := s.generatorStatefulSetForSlot(slot); sts != "" && sts == id {
+			return slot, true
+		}
+	}
 	key := canonicalGeneratorTargetKey(id)
 	matchKey := func(candidate string) bool {
 		c := strings.TrimSpace(candidate)

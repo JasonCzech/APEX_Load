@@ -2457,6 +2457,15 @@ func (o *sqliteStoreOverlay) DeleteExecutionTargetIfUnreferenced(a0 string) (boo
 	return o.base().DeleteExecutionTargetIfUnreferenced(a0)
 }
 
+func (o *sqliteStoreOverlay) DeleteExecutionTargetIfUnreferencedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteExecutionTargetIfUnreferencedIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
+	}); ok {
+		return fake.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().DeleteExecutionTargetIfUnreferencedIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) DeleteExpiredGrafanaImportSessions(a0 time.Time) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		DeleteExpiredGrafanaImportSessions(time.Time) (int64, error)

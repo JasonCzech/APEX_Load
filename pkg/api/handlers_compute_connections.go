@@ -604,7 +604,28 @@ func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	deleted, err := store.DeleteExecutionTargetIfUnreferenced(r.PathValue("id"))
+	id := r.PathValue("id")
+	var (
+		deleted bool
+		err     error
+	)
+	if fencedStore, ok := store.(interface {
+		DeleteExecutionTargetIfUnreferencedIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
+	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		var held bool
+		held, deleted, err = fencedStore.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
+		if err == nil && !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else {
+		deleted, err = store.DeleteExecutionTargetIfUnreferenced(id)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "execution target not found")
 		return
@@ -614,12 +635,16 @@ func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if !deleted {
-		pools, _ := store.ListFleetPoolsForExecutionTarget(r.PathValue("id"))
+		pools, _ := store.ListFleetPoolsForExecutionTarget(id)
 		names := make([]string, 0, len(pools))
 		for _, pool := range pools {
 			names = append(names, pool.Name)
 		}
-		writeError(w, http.StatusConflict, fmt.Sprintf("execution target is still referenced; bound fleet pools: %s", strings.Join(names, ", ")))
+		if len(names) > 0 {
+			writeError(w, http.StatusConflict, fmt.Sprintf("execution target is still referenced; bound fleet pools: %s", strings.Join(names, ", ")))
+			return
+		}
+		writeError(w, http.StatusConflict, "execution target is still referenced by active capacity or domain policy")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

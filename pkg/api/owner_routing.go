@@ -59,7 +59,40 @@ type (
 	peekedReplaySessionIDKey   struct{}
 	peekedPoolIDKey            struct{}
 	peekedGeneratorTargetKey   struct{}
+	ownerRouteAttemptStateKey  struct{}
 )
+
+type ownerRouteAttemptState struct {
+	rateLimitChecked bool
+	rateLimitHeader  string
+	rateRemainHeader string
+	mismatchCaught   bool
+}
+
+func withOwnerRouteAttemptState(r *http.Request, state *ownerRouteAttemptState) *http.Request {
+	if r == nil || state == nil {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), ownerRouteAttemptStateKey{}, state))
+}
+
+func ownerRouteAttemptStateFromContext(ctx context.Context) *ownerRouteAttemptState {
+	if ctx == nil {
+		return nil
+	}
+	state, _ := ctx.Value(ownerRouteAttemptStateKey{}).(*ownerRouteAttemptState)
+	return state
+}
+
+func applyOwnerRouteRateLimitHeaders(dst http.Header, state *ownerRouteAttemptState) {
+	if dst == nil || state == nil || !state.rateLimitChecked || state.rateLimitHeader == "" {
+		return
+	}
+	dst.Set("X-RateLimit-Limit", state.rateLimitHeader)
+	if state.rateRemainHeader != "" {
+		dst.Set("X-RateLimit-Remaining", state.rateRemainHeader)
+	}
+}
 
 func withPeekedContextValue(r *http.Request, key any, val string) *http.Request {
 	if r == nil {
@@ -806,9 +839,13 @@ func (s *Server) preflightAuthenticateForForward(w http.ResponseWriter, r *http.
 	if isAuthBypassMode(current.Mode) {
 		return true
 	}
-	if _, err := resolveRequestAuthPreflight(r, current, s.store, opts.localAuthGeneration()); err != nil {
+	resolution, err := resolveRequestAuthPreflight(r, current, s.store, opts.localAuthGeneration())
+	if err != nil {
 		s.recordAuthDenial(r, authResolution{}, http.StatusUnauthorized, err.Error())
 		writeError(w, http.StatusUnauthorized, err.Error())
+		return false
+	}
+	if !enforceServiceAccountRateLimit(w, r, s.cache, resolution.ServiceAccount, s.allowLocalRateLimit) {
 		return false
 	}
 	return true
@@ -1073,6 +1110,7 @@ type ownerRoutingResponseWriter struct {
 	intercepted     bool
 	hijacked        bool
 	stripHeaderOnly bool
+	state           *ownerRouteAttemptState
 }
 
 func (rw *ownerRoutingResponseWriter) Header() http.Header {
@@ -1086,6 +1124,9 @@ func (rw *ownerRoutingResponseWriter) WriteHeader(code int) {
 	if !rw.stripHeaderOnly && code == http.StatusConflict && rw.w.Header().Get(ownerMismatchHeader) == "1" {
 		rw.suppressing = true
 		rw.intercepted = true
+		if rw.state != nil {
+			rw.state.mismatchCaught = true
+		}
 		return
 	}
 	rw.w.Header().Del(ownerMismatchHeader)
@@ -1333,6 +1374,8 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 			writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds size limit")
 			return
 		}
+		attemptState := &ownerRouteAttemptState{}
+		r = withOwnerRouteAttemptState(r, attemptState)
 		if spec.PeeksReplaySessionID {
 			if !s.preflightAuthenticateForForward(w, r, spec) {
 				return
@@ -1375,7 +1418,7 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				return false, true
 			}
 			if target.Local || forceLocalDirect {
-				wrapped := &ownerRoutingResponseWriter{w: w}
+				wrapped := &ownerRoutingResponseWriter{w: w, state: attemptState}
 				var capture *localOwnerMismatchCaptureBody
 				if !forceLocalDirect && r.GetBody == nil && isRewindableBoundedOwnerRouteBody(r) {
 					capture = newLocalOwnerMismatchCaptureBody(r.Body, requestMaxBodyBytes(r))
@@ -1426,6 +1469,8 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 		// Discarded 409 X-APEXLoad-Owner-Mismatch: restore pre-attempt headers,
 		// invalidate caches, re-resolve fresh, and retry at most once if changed.
 		restoreHeaderMap(w.Header(), preAttemptHeaders)
+		applyOwnerRouteRateLimitHeaders(w.Header(), attemptState)
+		attemptState.mismatchCaught = false
 		s.invalidateSlotPeerCache(target1.Slot)
 		if target1.Slot > 0 {
 			s.invalidateSlotPeerCache(0)
@@ -1448,6 +1493,7 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 		mismatch2, done2 := resolveAndExecute(target2, false)
 		if !done2 && mismatch2 {
 			restoreHeaderMap(w.Header(), preAttemptHeaders)
+			applyOwnerRouteRateLimitHeaders(w.Header(), attemptState)
 			writeScaleOutUnavailable(w, target2.PrimaryScope, "", 0, "")
 		}
 	})

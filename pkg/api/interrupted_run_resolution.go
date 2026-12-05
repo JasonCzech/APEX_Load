@@ -539,6 +539,12 @@ func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, back
 		proven[target] = true
 	}
 	if len(unproven) > 0 {
+		tr.mu.RLock()
+		alreadyTerminal := tr.tests[test.ID] != test || isTerminalTestStatus(test.Status)
+		tr.mu.RUnlock()
+		if alreadyTerminal {
+			return true, nil
+		}
 		return false, fmt.Errorf("%d of %d generators have not confirmed the run stopped: %s", len(unproven), len(targets), strings.Join(unproven, ", "))
 	}
 	message := "controller execution ownership was interrupted before the run completed; every generator it reached has confirmed the run's work stopped"

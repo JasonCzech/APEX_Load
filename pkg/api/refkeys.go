@@ -472,17 +472,19 @@ func (tr *TestRunner) backfillScriptRefKeys() {
 			}
 		}
 		tr.mu.Lock()
-		if stored.Script != nil {
-			if strings.TrimSpace(stored.Script.Version) == "" {
-				stored.Script.Version = "1"
+		if cur := tr.scripts[stored.ID]; cur != nil && strings.TrimSpace(cur.RefKey) == "" {
+			if cur.Script != nil {
+				if strings.TrimSpace(cur.Script.Version) == "" {
+					cur.Script.Version = "1"
+				}
+				if cur == stored && !updatedAt.IsZero() {
+					cur.Script.UpdatedAt = updatedAt
+				}
+				cur.Script.RefKey = durableRefKey
 			}
-			if !updatedAt.IsZero() {
-				stored.Script.UpdatedAt = updatedAt
-			}
-			stored.Script.RefKey = durableRefKey
+			cur.RefKey = durableRefKey
+			tr.indexRefKeyLocked(cur.RefKey, cur.ID)
 		}
-		stored.RefKey = durableRefKey
-		tr.indexRefKeyLocked(stored.RefKey, stored.ID)
 		tr.mu.Unlock()
 	}
 }
@@ -551,11 +553,13 @@ func (tr *TestRunner) backfillScenarioRefKeys() {
 			}
 		}
 		tr.mu.Lock()
-		if !updatedAt.IsZero() {
-			stored.UpdatedAt = updatedAt
+		if cur := tr.scenarios[stored.ID]; cur != nil && strings.TrimSpace(cur.RefKey) == "" {
+			if cur == stored && !updatedAt.IsZero() {
+				cur.UpdatedAt = updatedAt
+			}
+			cur.RefKey = durableRefKey
+			tr.indexRefKeyLocked(cur.RefKey, cur.ID)
 		}
-		stored.RefKey = durableRefKey
-		tr.indexRefKeyLocked(stored.RefKey, stored.ID)
 		tr.mu.Unlock()
 	}
 }
@@ -626,8 +630,10 @@ func (tr *TestRunner) backfillTestRefKeys() {
 			continue
 		}
 		tr.mu.Lock()
-		test.RefKey = durableRefKey
-		tr.observeAndIndexRefKeyLocked(test.RefKey, test.ID)
+		if cur := tr.tests[test.ID]; cur != nil && strings.TrimSpace(cur.RefKey) == "" && cur.Status != "DRAFT" {
+			cur.RefKey = durableRefKey
+			tr.observeAndIndexRefKeyLocked(cur.RefKey, cur.ID)
+		}
 		tr.mu.Unlock()
 	}
 }

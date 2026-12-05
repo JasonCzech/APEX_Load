@@ -3,9 +3,11 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1068,4 +1070,430 @@ func TestScaleOutPhase3Round3Regressions(t *testing.T) {
 	if err != nil || !strings.Contains(string(notesRaw), "note during archive upload") {
 		t.Fatalf("Finding 4: expected refreshed archive at %q to include note uploaded during in_window, err=%v raw=%s", committedArchive.ArchivePath, err, string(notesRaw))
 	}
+}
+
+func TestScaleOutPhase3Round4Regressions(t *testing.T) {
+	// Finding 1: Lock ordering under concurrent ScaleVUsers, AdjustDuration, ResumeTest, and ApplyRuntimeAdjustment (no AB-BA deadlock).
+	t.Run("Finding1_NoLockOrderInversion", func(t *testing.T) {
+		runner := NewTestRunner(2, NewHub(), nil)
+		backend := &scalableExecutionBackendSpy{calls: make(chan scaleBackendCall, 256)}
+		runner.setExecutionBackend(backend)
+		go func() {
+			for range backend.calls {
+			}
+		}()
+		t.Cleanup(func() { close(backend.calls) })
+
+		now := time.Now().UTC()
+		testID := "r4-lock-order"
+		runner.mu.Lock()
+		runner.tests[testID] = &ManagedTest{
+			ID:           testID,
+			Name:         "R4 Lock Order",
+			Status:       "RUNNING",
+			ScenarioMode: "vuser_driven",
+			ProjectID:    storage.DefaultProjectID,
+			Duration:     5 * time.Minute,
+			DurationStr:  "5m",
+			TotalVUsers:  10,
+			StartedAt:    &now,
+			CreatedAt:    now,
+			Groups: []TestGroup{
+				{Name: "buyers", VUsers: 5, currentVUsers: 5},
+				{Name: "browsers", VUsers: 5, currentVUsers: 5},
+			},
+		}
+		runner.mu.Unlock()
+
+		var wg sync.WaitGroup
+		stopAt := time.Now().Add(250 * time.Millisecond)
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for i := 0; time.Now().Before(stopAt); i++ {
+				_ = runner.ScaleVUsers(testID, "buyers", 4+(i%5))
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; time.Now().Before(stopAt); i++ {
+				_ = runner.AdjustDuration(testID, time.Duration(4+(i%3))*time.Minute)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; time.Now().Before(stopAt); i++ {
+				preview, err := runner.PreviewRuntimeAdjustment(testID, RuntimeAdjustmentRequest{
+					Groups: []RuntimeAdjustmentGroupRequest{{Name: "buyers", TargetDuration: "6m", TargetVUsers: ptrInt(6 + (i % 3))}},
+				})
+				if err == nil && preview != nil && preview.Decision == "allowed" {
+					_, _ = runner.ApplyRuntimeAdjustment(testID, RuntimeAdjustmentRequest{
+						ExpectedRevision: preview.Revision,
+						Groups:           []RuntimeAdjustmentGroupRequest{{Name: "buyers", TargetDuration: "6m", TargetVUsers: ptrInt(6 + (i % 3))}},
+					})
+				}
+			}
+		}()
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("Finding 1: concurrent ScaleVUsers/AdjustDuration/ApplyRuntimeAdjustment deadlocked")
+		}
+	})
+
+	// Findings 2 & 3: Open-ended TerminationMode=="iterations" preserves CapacityWindowEndAt==nil and window_end_at==NULL on ResumeTest & ApplyRuntimeAdjustment;
+	// gradual VUser ramp checks current==target before reserving and shrinks unreached ceiling on cancel/replace/finish.
+	t.Run("Finding2And3_IterationsWindowAndGradualRampQuota", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		proj, err := store.GetProject(storage.DefaultProjectID)
+		if err != nil || proj == nil {
+			t.Fatalf("GetProject: %v", err)
+		}
+		proj.Settings.MaxVUsers = 100
+		proj.Settings.MaxConcurrentTests = 5
+		if err := store.SaveProject(proj); err != nil {
+			t.Fatalf("SaveProject: %v", err)
+		}
+		pTerm, _ := primary.srv.runner.captureExecutionLeaseTerm()
+		wTerm, _ := worker.srv.runner.captureExecutionLeaseTerm()
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		startedAt := now.Add(-time.Minute)
+		pausedAt := now.Add(-15 * time.Second)
+		runID := "wp32-r4-iter-resume"
+
+		rec := &storage.TestRecord{
+			ID:              runID,
+			RefKey:          "WPR4-IT",
+			ProjectID:       storage.DefaultProjectID,
+			Name:            "R4 Iterations & Ramp",
+			Status:          "QUEUED",
+			TerminationMode: "iterations",
+			ScenarioMode:    "vuser_driven",
+			Duration:        int64(10 * time.Minute),
+			TotalVUsers:     10,
+			StartTime:       startedAt,
+			Groups:          encodeStoredGroups([]TestGroup{{Name: "g1", VUsers: 10}}),
+		}
+		if err := store.SaveTest(rec); err != nil {
+			t.Fatalf("SaveTest: %v", err)
+		}
+		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: runID, RefKey: "WPR4-IT", ProjectID: storage.DefaultProjectID, StartTime: startedAt,
+			TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, GrantID: "g-r4-iter",
+			ReservedVUsers: 10, WindowStartAt: startedAt,
+		}); gErr != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+		}
+		acceptRec := *rec
+		acceptRec.Status = "INITIALIZING"
+		acceptRec.ExecutionSlot = 1
+		acceptRec.ExecutionGeneration = wTerm.generation
+		acceptRec.PlacementState = "in_window"
+		acceptRec.ReservedVUsers = 10
+		acceptRec.StartedAt = &startedAt
+		if saved, sErr := store.SaveTestStartWithGrantAcceptance(&acceptRec, "controller-execution-slot-1", wTerm.ownerID, storage.TestStartGrantAcceptance{
+			GrantID: "g-r4-iter", ExpectedGeneration: wTerm.generation,
+		}, storage.DefaultDeploymentLeaseName, "", ""); sErr != nil || !saved {
+			t.Fatalf("SaveTestStartWithGrantAcceptance: saved=%v err=%v", saved, sErr)
+		}
+		if _, uErr := store.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(runID, "PAUSED", nil, "", "", "controller-execution-slot-1", wTerm.ownerID); uErr != nil {
+			t.Fatalf("UpdateTestStatus(PAUSED): %v", uErr)
+		}
+		store.qmu.Lock()
+		store.placements[runID] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: wTerm.generation, PlacementState: "in_window", ReservedVUsers: 10,
+		}
+		store.qmu.Unlock()
+
+		execCtx, cancelExec := context.WithCancel(context.Background())
+		t.Cleanup(cancelExec)
+		managed := managedTestFromRecord(&acceptRec)
+		managed.Status = "PAUSED"
+		managed.TerminationMode = "iterations"
+		managed.StartedAt = &startedAt
+		managed.PausedAt = &pausedAt
+		managed.executionSlot = 1
+		managed.placementState = "in_window"
+		managed.reservedVUsers = 10
+		managed.executionCtx = execCtx
+		managed.cancel = cancelExec
+		managed.executionFence = wTerm.ownerID
+		managed.executionGeneration = wTerm.generation
+		managed.durableExecutionGeneration = wTerm.generation
+		managed.distributedTestRuntime.remoteTargetStates = map[string]string{"127.0.0.1:9091": "PAUSED"}
+
+		backend := &wp32RuntimeControlBackend{paused: true}
+		worker.srv.runner.setExecutionBackend(backend)
+		worker.srv.runner.mu.Lock()
+		worker.srv.runner.tests[runID] = managed
+		worker.srv.runner.observeAndIndexRefKeyLocked(managed.RefKey, managed.ID)
+		worker.srv.runner.mu.Unlock()
+
+		// Finding 2a: ResumeTest on TerminationMode=="iterations" must preserve nil window_end_at.
+		if err := worker.srv.runner.ResumeTest(runID); err != nil {
+			t.Fatalf("ResumeTest(iterations): %v", err)
+		}
+		qAfterResume, qErr := store.GetTestQuotaReservation(context.Background(), runID)
+		if qErr != nil || qAfterResume == nil || qAfterResume.WindowEndAt != nil {
+			t.Fatalf("Finding 2: ResumeTest(iterations) leaked WindowEndAt=%+v (err=%v)", qAfterResume, qErr)
+		}
+
+		// Finding 2b: ApplyRuntimeAdjustment on TerminationMode=="iterations" must preserve nil window_end_at and CapacityWindowEndAt==nil.
+		preview, err := worker.srv.runner.PreviewRuntimeAdjustment(runID, RuntimeAdjustmentRequest{
+			Groups: []RuntimeAdjustmentGroupRequest{{Name: "g1", TargetVUsers: ptrInt(12)}},
+		})
+		if err != nil || preview == nil || preview.Decision != "allowed" {
+			t.Fatalf("PreviewRuntimeAdjustment: (%+v, %v)", preview, err)
+		}
+		if _, err := worker.srv.runner.ApplyRuntimeAdjustment(runID, RuntimeAdjustmentRequest{
+			ExpectedRevision: preview.Revision,
+			Groups:           []RuntimeAdjustmentGroupRequest{{Name: "g1", TargetVUsers: ptrInt(12)}},
+		}); err != nil {
+			t.Fatalf("ApplyRuntimeAdjustment(iterations): %v", err)
+		}
+		qAfterAdj, _ := store.GetTestQuotaReservation(context.Background(), runID)
+		worker.srv.runner.mu.RLock()
+		winEndLocal := managed.CapacityWindowEndAt
+		worker.srv.runner.mu.RUnlock()
+		if qAfterAdj == nil || qAfterAdj.WindowEndAt != nil || winEndLocal != nil {
+			t.Fatalf("Finding 2: ApplyRuntimeAdjustment(iterations) leaked window end: quota=%+v local=%v", qAfterAdj, winEndLocal)
+		}
+
+		// Finding 3a: startVUserScaleRamp when currentVUsers == targetVUsers returns cleanly without changing reserved_vusers.
+		if ramp, err := worker.srv.runner.startVUserScaleRamp(context.Background(), runID, "g1", 12, time.Second); err != nil || ramp != nil {
+			t.Fatalf("Finding 3a: startVUserScaleRamp(current==target) = (%v, %v), want (nil, nil)", ramp, err)
+		}
+
+		// Finding 3b: start gradual ramp 12 -> 40, then cancel before steps complete -> reserved_vusers shrinks back to 12.
+		// Switch mode to duration so gradual ramp is allowed without iteration-control rejection.
+		worker.srv.runner.mu.Lock()
+		managed.TerminationMode = "duration"
+		worker.srv.runner.mu.Unlock()
+		ramp, err := worker.srv.runner.startVUserScaleRamp(context.Background(), runID, "g1", 40, 10*time.Second)
+		if err != nil || ramp == nil {
+			t.Fatalf("startVUserScaleRamp(40): ramp=%v err=%v", ramp, err)
+		}
+		qDuringRamp, _ := store.GetTestQuotaReservation(context.Background(), runID)
+		if qDuringRamp == nil || qDuringRamp.ReservedVUsers != 40 {
+			t.Fatalf("expected ReservedVUsers=40 while ramp active, got %+v", qDuringRamp)
+		}
+		ramp.cancel()
+		select {
+		case <-ramp.done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("cancelled ramp did not finish")
+		}
+		qAfterCancel, _ := store.GetTestQuotaReservation(context.Background(), runID)
+		if qAfterCancel == nil || qAfterCancel.ReservedVUsers != 12 {
+			t.Fatalf("Finding 3b: expected ReservedVUsers to shrink back to 12 after cancelled ramp, got %+v", qAfterCancel)
+		}
+	})
+
+	// Finding 5: Local 409 owner mismatch retry consumes rate limit once and does NOT double-record auth.login.
+	t.Run("Finding5_RateLimitAndLoginAuditSingleOnRetry", func(t *testing.T) {
+		t.Setenv("APEXLOAD_API_KEY_RATE_LIMIT_PER_MINUTE", "1")
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		enableTrustedHeaderAuth(t, primary.srv)
+		worker.srv.runner.loadSystemSettings(2)
+		if err := primary.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register primary: %v", err)
+		}
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+
+		svcKey := "r4-single-meter-svc-key"
+		sum := sha256.Sum256([]byte(svcKey))
+		now := time.Now().UTC()
+		if err := store.SaveServiceAccount(&storage.ServiceAccount{
+			ID: "r4-svc-1", Name: "R4 Svc", KeyHash: fmt.Sprintf("%x", sum[:]),
+			Active: true, GlobalRoles: []string{RoleSystemAdmin}, Scopes: []string{"automation:*"},
+			CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatalf("SaveServiceAccount: %v", err)
+		}
+		if err := store.SaveUser(&storage.User{
+			ID: "r4-audit-user", Subject: "r4-audit-user", Active: true,
+			CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatalf("SaveUser: %v", err)
+		}
+		if err := store.SaveUserRoleBinding(&storage.UserRoleBinding{
+			ID: "r4-audit-admin", UserID: "r4-audit-user", ScopeType: "global",
+			Role: RoleSystemAdmin, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatalf("SaveUserRoleBinding: %v", err)
+		}
+
+		// Create a run placed in slot 1 (worker), while primary has stale placement overlay slot=0 so hop0 executes locally first!
+		runID := "r4-mismatch-ratelimit-run"
+		if err := store.SaveTest(&storage.TestRecord{
+			ID: runID, ProjectID: storage.DefaultProjectID, Name: "R4 Mismatch RateLimit",
+			Status: "RUNNING", ExecutionSlot: 1, PlacementState: "in_window", StartTime: now.Add(-time.Minute), Groups: []any{},
+		}); err != nil {
+			t.Fatalf("SaveTest: %v", err)
+		}
+		// Seed slot 1 as owner of runID on worker so hop1 succeeds when creating note.
+		worker.srv.runner.mu.Lock()
+		worker.srv.runner.tests[runID] = &ManagedTest{
+			ID: runID, ProjectID: storage.DefaultProjectID, Name: "R4 Mismatch RateLimit",
+			Status: "RUNNING", CreatedAt: now.Add(-time.Minute), executionSlot: 1, placementState: "in_window",
+			Groups: []TestGroup{{Name: "g1", VUsers: 1}},
+		}
+		worker.srv.runner.mu.Unlock()
+		// Seed primary locally as thinking slot=0 until handler returns 409 mismatch and updates store placement to slot=1!
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[runID] = &ManagedTest{
+			ID: runID, ProjectID: storage.DefaultProjectID, Name: "R4 Mismatch RateLimit",
+			Status: "RUNNING", CreatedAt: now.Add(-time.Minute), executionSlot: 1, placementState: "in_window",
+			Groups: []TestGroup{{Name: "g1", VUsers: 1}},
+		}
+		primary.srv.runner.mu.Unlock()
+		// Intercept worker LookupTestPlacement on primary to return slot=0 on call 1 and slot=1 on call 2 (fresh retry),
+		// by setting store placement to slot 0 first and having a thin wrapper via primary local mismatch:
+		store.qmu.Lock()
+		store.placements[runID] = wp32PlacementOverlay{ExecutionSlot: 0, PlacementState: "in_window"}
+		store.qmu.Unlock()
+		// Wait: on primary, handleCreateTestNote checks requireTestExecutionSlot -> ManagedTest has executionSlot: 1 so primary returns 409 X-APEXLoad-Owner-Mismatch!
+		// Before retry, update store placement to slot=1 on a one-shot hook? Even simpler: let target1 route to a fake remote peer with X-APEXLoad-Owner-Mismatch:1
+		// AND also test local target1 returning mismatch by switching store placement right when primary's handler runs — actually primary's worker.srv IS slot 1, so let's flip store placement inside primary's note handler? No: fake peer handles target1 -> flips store to slot 0 -> target2 runs locally! Wait: if target1 is LOCAL (slot 0 in store while ManagedTest has executionSlot=1), when primary's handler returns 409 mismatch, primary invalidates cache & calls resolveRouteOwnerTarget(..., forceFresh=true) which reads store.placements; we want a test of LOCAL target1 -> peer target2 AND auth login count!
+		// We can run target1 locally on primary (store says slot=0 while ManagedTest has executionSlot=1? If store says slot=0, target2 would also see slot=0 unless updated). Use a quick spy wrapper on store or flip store in a goroutine/pre-hook? Better: keep fakeStaleLocal on primary? No, primary IS target1 when store says slot=0, and to make target2 see slot=1 we wrap primary.srv.cache.SetSlotOwner or override nothing: swap store placement right inside a middleware around next? No, test directly via primary.srv.withOwnerRouting!
+		var flipped atomic.Bool
+		testHandler := primary.srv.withOwnerRouting("POST /api/v1/tests/{id}/notes", authMiddleware(
+			primary.srv.authSettingsForRequest, primary.srv.store, primary.srv.cache,
+			withAuthAuditRecorder(primary.srv),
+		)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !flipped.Swap(true) {
+				store.qmu.Lock()
+				store.placements[runID] = wp32PlacementOverlay{ExecutionSlot: 1, PlacementState: "in_window"}
+				store.qmu.Unlock()
+				writeOwnerSlotMismatchConflict(w, "slot moved to 1")
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+		})))
+		primary.srv.invalidateSlotPeerCache(0)
+		primary.srv.invalidateSlotPeerCache(1)
+		worker.srv.invalidateSlotPeerCache(0)
+		req := httptest.NewRequest(http.MethodPost, primary.http.URL+"/api/v1/tests/"+runID+"/notes", strings.NewReader(`{"body":"retry rate-limit note"}`))
+		req.SetPathValue("id", runID)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-APEXLoad-API-Key", svcKey)
+		// Force trusted-header auth also via user headers on a second request for auth.login check; first check rate limit!
+		rec := httptest.NewRecorder()
+		testHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("Finding 5(rate-limit): expected retry after local mismatch to succeed 201 on worker (consuming only 1 token), got %d: %s", rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("X-RateLimit-Remaining") != "0" {
+			t.Fatalf("Finding 5(rate-limit): expected X-RateLimit-Remaining=0, got %q", rec.Header().Get("X-RateLimit-Remaining"))
+		}
+
+		// Trusted-header user login audit must fire once on success and 0 times for the intercepted mismatch attempt.
+		flipped.Store(false)
+		store.qmu.Lock()
+		store.placements[runID] = wp32PlacementOverlay{ExecutionSlot: 0, PlacementState: "in_window"}
+		store.qmu.Unlock()
+		beforeAudits, _ := store.ListAuditEvents(storage.AuditEventFilter{Action: "auth.session.login", Limit: 100})
+		reqLogin := httptest.NewRequest(http.MethodPost, primary.http.URL+"/api/v1/tests/"+runID+"/notes", strings.NewReader(`{"body":"retry audit note"}`))
+		reqLogin.SetPathValue("id", runID)
+		reqLogin.Header.Set("Content-Type", "application/json")
+		reqLogin.Header.Set("X-Auth-Request-User", "r4-audit-user")
+		reqLogin.Header.Set("X-APEXLoad-Roles", RoleSystemAdmin)
+		recLogin := httptest.NewRecorder()
+		testHandler.ServeHTTP(recLogin, reqLogin)
+		if recLogin.Code != http.StatusCreated {
+			t.Fatalf("Finding 5(audit): expected 201 after retry, got %d: %s", recLogin.Code, recLogin.Body.String())
+		}
+		afterAudits, _ := store.ListAuditEvents(storage.AuditEventFilter{Action: "auth.session.login", Limit: 100})
+		if delta := len(afterAudits) - len(beforeAudits); delta != 1 {
+			t.Fatalf("Finding 5(audit): expected exactly 1 auth.session.login audit across local mismatch + peer retry, got delta=%d", delta)
+		}
+	})
+
+	// Finding 6 (API level): DELETE /api/v1/compute/execution-targets/{id} enforces Primary lease and blocks active capacity refs.
+	t.Run("Finding6_APIExecutionTargetDeleteFencing", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		et := &storage.ExecutionTarget{
+			ID: "r4-api-et-del", Name: "R4 API ET Del", Kind: "static", Region: "local",
+			ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+			ExecutionSlot: 0, Status: "active", Static: &storage.StaticExecutionTargetSpec{Targets: []string{"10.55.0.1:9090"}},
+		}
+		pTerm, _ := primary.srv.runner.captureExecutionLeaseTerm()
+		if held, err := store.CreateExecutionTargetIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, et); err != nil || !held {
+			t.Fatalf("CreateExecutionTargetIfLeaseHeld: held=%v err=%v", held, err)
+		}
+		now := time.Now().UTC()
+		if err := store.SaveProvisioningRequest(&storage.ProvisioningRequest{
+			ID: "r4-api-prov", FleetPoolID: "missing-pool", ExecutionTargetID: et.ID, ExecutionSlot: 0,
+			Status: "provisioning", DesiredCount: 1, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatalf("SaveProvisioningRequest: %v", err)
+		}
+		delStatus, _, delBody := wp34DoJSONRequest(t, http.MethodDelete, primary.http.URL+"/api/v1/system/execution-targets/"+et.ID, nil)
+		if delStatus != http.StatusConflict {
+			t.Fatalf("Finding 6: expected 409 when provisioning_requests active, got %d: %s", delStatus, string(delBody))
+		}
+		if err := store.SaveProvisioningRequest(&storage.ProvisioningRequest{
+			ID: "r4-api-prov", FleetPoolID: "missing-pool", ExecutionTargetID: et.ID, ExecutionSlot: 0,
+			Status: "failed", DesiredCount: 1, CreatedAt: now, UpdatedAt: now.Add(time.Second),
+		}); err != nil {
+			t.Fatalf("SaveProvisioningRequest(failed): %v", err)
+		}
+		delStatus, _, delBody = wp34DoJSONRequest(t, http.MethodDelete, primary.http.URL+"/api/v1/system/execution-targets/"+et.ID, nil)
+		if delStatus != http.StatusNoContent {
+			t.Fatalf("Finding 6: expected 204 once provisioning request terminal, got %d: %s", delStatus, string(delBody))
+		}
+	})
+
+	// Finding 7: restartGeneratorWorkload matches slot-N StatefulSets, gates only on targetSlot's runs/VUsers, and returns 404 for unknown slot targets.
+	t.Run("Finding7_WorkloadRestartSlotMatchingAndScoping", func(t *testing.T) {
+		entries := []GeneratorInventoryEntry{
+			{Target: "10.0.0.1:9090", GeneratorID: "apexload-generator-0", Status: "connected", ActiveVUsers: 9, ExecutionSlot: 0},
+			{Target: "10.0.1.1:9090", GeneratorID: "apexload-generator-slot-1-0", Status: "connected", ActiveVUsers: 0, ExecutionSlot: 1},
+		}
+		server, _, restarter, _ := newRestartServer(t, entries)
+		server.scaleOutEnabled = true
+		server.scaleOutMaxSlots = 4
+		server.runner.scaleOutEnabled = true
+		server.runner.scaleOutMaxSlots = 4
+		server.runner.mu.Lock()
+		server.runner.tests["r4-slot0-busy"] = &ManagedTest{
+			ID: "r4-slot0-busy", Status: "RUNNING", executionSlot: 0, intendedSlot: 0, placementState: "in_window",
+		}
+		server.runner.mu.Unlock()
+
+		// Unknown slot target must return 404 instead of silently falling back to slot 0.
+		badResp, _ := postRestart(t, server, SystemRestartRequest{
+			TargetType: restartTargetGenerator, Scope: restartScopeWorkload,
+			Target: "apexload-generator-slot-99", Reason: "check unknown", Confirmation: "apexload-generator-slot-99",
+		})
+		if badResp.Code != http.StatusNotFound {
+			t.Fatalf("Finding 7: expected 404 for unknown slot workload target, got %d: %s", badResp.Code, badResp.Body.String())
+		}
+
+		// Slot 1 is idle while slot 0 has an active run and 9 VUsers -> restarting slot 1 StatefulSet must succeed!
+		okResp, okResult := postRestart(t, server, SystemRestartRequest{
+			TargetType: restartTargetGenerator, Scope: restartScopeWorkload,
+			Target: "apexload-generator-slot-1", Reason: "roll slot 1", Confirmation: "apexload-generator-slot-1",
+		})
+		if okResp.Code != http.StatusOK || okResult.Workload != "apexload-generator-slot-1" || okResult.ActiveVUsers != 0 || okResult.ActiveRunCount != 0 {
+			t.Fatalf("Finding 7: slot 1 restart = (%d, %+v) body=%s", okResp.Code, okResult, okResp.Body.String())
+		}
+		calls := restarter.rolloutCalls()
+		if len(calls) != 1 || calls[0].name != "apexload-generator-slot-1" {
+			t.Fatalf("Finding 7: rollout calls = %#v, want apexload-generator-slot-1", calls)
+		}
+	})
 }

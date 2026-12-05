@@ -417,18 +417,19 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	}
 
 	unlockScaleQuota := tr.lockTestScaleQuota(preview.TestID)
-	defer unlockScaleQuota()
 
 	now := time.Now().UTC()
 	tr.mu.RLock()
 	test := tr.tests[preview.TestID]
 	if test == nil || test.Status != "RUNNING" || runtimeAdjustmentRevision(test) != preview.Revision {
 		tr.mu.RUnlock()
+		unlockScaleQuota()
 		return preview, fmt.Errorf("runtime adjustment preview is stale")
 	}
 	projection, _, projErr := applyRuntimeAdjustmentRequest(test, req)
 	if projErr != nil {
 		tr.mu.RUnlock()
+		unlockScaleQuota()
 		return nil, projErr
 	}
 	oldDuration := test.Duration
@@ -439,35 +440,38 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	for _, group := range test.Groups {
 		oldTargets[group.Name] = groupCurrentVUsers(group)
 	}
-	projStart := calendarTestStart(projection)
-	if projStart.IsZero() {
-		projStart = now
-	}
-	proposedWindowEnd := launchWindowForTestAt(projection, projStart, now).EndAt.UTC()
+	targetWindowEnd := runtimeProposalWindowEnd(projection, now)
 	proposedCeiling := admissionVUserCeiling(projection)
 	previousReserved := test.reservedVUsers
 	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
+	windowExtended := targetWindowEnd != nil && (previousWindowEnd == nil || targetWindowEnd.After(*previousWindowEnd))
 	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, projection, now)) ||
-		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || previousWindowEnd == nil || proposedWindowEnd.After(*previousWindowEnd)))
+		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended))
 	tr.mu.RUnlock()
 
 	var quotaAdj runtimeQuotaAdjustment
 	if needQuotaReserve {
 		var quotaErr error
-		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), preview.TestID, previousReserved, previousWindowEnd, proposedCeiling, &proposedWindowEnd)
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), preview.TestID, previousReserved, previousWindowEnd, proposedCeiling, targetWindowEnd)
 		if quotaErr != nil {
+			unlockScaleQuota()
 			return nil, quotaErr
 		}
 	}
+	// Release scaleQuotaMu before calling AdjustDuration / scaleVUsersForRuntimeAdjustment
+	// so lock ordering remains strictly runtimeAdjustmentMu -> lifecycleControl -> remoteControlGates -> scaleQuotaMu -> tr.mu.
+	unlockScaleQuota()
 
 	newDuration, _ := time.ParseDuration(preview.Impact.ScenarioDuration)
 	if newDuration != oldDuration {
-		if err := tr.adjustDurationLockedScaleQuota(preview.TestID, newDuration); err != nil {
+		if err := tr.AdjustDuration(preview.TestID, newDuration); err != nil {
 			if quotaAdj.applied {
+				unlockRelQuota := tr.lockTestScaleQuota(preview.TestID)
 				tr.mu.RLock()
 				floor := activeAndRampFloorVUsersLocked(tr.tests[preview.TestID])
 				tr.mu.RUnlock()
 				tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+				unlockRelQuota()
 			}
 			return nil, err
 		}
@@ -476,7 +480,7 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	for _, change := range req.Groups {
 		if change.TargetTPS != nil {
 			if _, err := tr.UpdateGoalTargetTPS(preview.TestID, change.Name, *change.TargetTPS); err != nil {
-				return nil, tr.rollbackRuntimeAdjustmentLockedScaleQuota(preview.TestID, oldDuration, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, quotaAdj, err)
+				return nil, tr.rollbackRuntimeAdjustment(preview.TestID, oldDuration, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, quotaAdj, err)
 			}
 			continue
 		}
@@ -490,8 +494,8 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 				return nil, fmt.Errorf("ramp_duration must be positive for a gradual transition")
 			}
 		}
-		if err := tr.scaleVUsersWithOptionsLockedScaleQuota(preview.TestID, change.Name, *change.TargetVUsers, options); err != nil {
-			return nil, tr.rollbackRuntimeAdjustmentLockedScaleQuota(preview.TestID, oldDuration, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, quotaAdj, err)
+		if err := tr.scaleVUsersForRuntimeAdjustment(preview.TestID, change.Name, *change.TargetVUsers, options); err != nil {
+			return nil, tr.rollbackRuntimeAdjustment(preview.TestID, oldDuration, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, quotaAdj, err)
 		}
 		applied = append(applied, change.Name)
 	}
@@ -500,7 +504,7 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	test = tr.tests[preview.TestID]
 	if test == nil || test.Status != "RUNNING" {
 		tr.mu.Unlock()
-		return nil, tr.rollbackRuntimeAdjustmentLockedScaleQuota(preview.TestID, oldDuration, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, quotaAdj, fmt.Errorf("test lifecycle changed during runtime adjustment"))
+		return nil, tr.rollbackRuntimeAdjustment(preview.TestID, oldDuration, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, quotaAdj, fmt.Errorf("test lifecycle changed during runtime adjustment"))
 	}
 	start := calendarTestStart(test)
 	for _, result := range preview.Groups {
@@ -519,13 +523,11 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 			}
 		}
 	}
-	window := launchWindowForTestAt(test, start, time.Now().UTC())
-	windowEnd := window.EndAt.UTC()
-	test.CapacityWindowEndAt = &windowEnd
+	test.CapacityWindowEndAt = runtimeProposalWindowEnd(test, time.Now().UTC())
 	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
 	tr.mu.Unlock()
 	if saveErr := tr.persistPreparedManagedTestRecordSave(recordSnap); saveErr != nil {
-		return nil, tr.rollbackRuntimeAdjustmentLockedScaleQuota(preview.TestID, oldDuration, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, quotaAdj, saveErr)
+		return nil, tr.rollbackRuntimeAdjustment(preview.TestID, oldDuration, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, quotaAdj, saveErr)
 	}
 	for _, result := range preview.Groups {
 		duration, _ := time.ParseDuration(result.TargetDuration)
@@ -534,10 +536,10 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	return tr.PreviewRuntimeAdjustment(preview.TestID, req)
 }
 
-func (tr *TestRunner) rollbackRuntimeAdjustmentLockedScaleQuota(id string, duration time.Duration, groups []TestGroup, goalConfig *GoalConfig, goalTargets map[string]GoalTargetStatus, targets map[string]int, applied []string, quotaAdj runtimeQuotaAdjustment, cause error) error {
+func (tr *TestRunner) rollbackRuntimeAdjustment(id string, duration time.Duration, groups []TestGroup, goalConfig *GoalConfig, goalTargets map[string]GoalTargetStatus, targets map[string]int, applied []string, quotaAdj runtimeQuotaAdjustment, cause error) error {
 	var compensationErr error
 	for index := len(applied) - 1; index >= 0; index-- {
-		if err := tr.scaleVUsersNowLockedScaleQuota(id, applied[index], targets[applied[index]], true); err != nil {
+		if err := tr.scaleVUsersNow(id, applied[index], targets[applied[index]], true); err != nil {
 			compensationErr = errors.Join(compensationErr, fmt.Errorf("restore group %q VUsers: %w", applied[index], err))
 		}
 	}
@@ -549,10 +551,12 @@ func (tr *TestRunner) rollbackRuntimeAdjustmentLockedScaleQuota(id string, durat
 	}
 	tr.mu.RUnlock()
 	if currentDuration != duration {
-		if err := tr.adjustDurationLockedScaleQuota(id, duration); err != nil {
+		if err := tr.AdjustDuration(id, duration); err != nil {
 			compensationErr = errors.Join(compensationErr, fmt.Errorf("restore duration: %w", err))
 		}
 	}
+	unlockRelQuota := tr.lockTestScaleQuota(id)
+	defer unlockRelQuota()
 	var recordSnap *managedTestRecordSaveSnapshot
 	var floor int
 	tr.mu.Lock()

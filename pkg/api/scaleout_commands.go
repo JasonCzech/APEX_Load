@@ -515,6 +515,9 @@ func workerWithinReservedQuotaWindowLocked(test, proposal *ManagedTest, now time
 	if test.CapacityWindowEndAt != nil && !test.CapacityWindowEndAt.IsZero() {
 		return !proposedWindow.OpenEnded && !proposedWindow.EndAt.After(*test.CapacityWindowEndAt)
 	}
+	if proposedWindow.OpenEnded && launchWindowForTestAt(test, start, now.UTC()).OpenEnded {
+		return true
+	}
 	return proposal.Duration <= test.Duration && proposal.CumulativePause <= test.CumulativePause
 }
 
@@ -645,11 +648,19 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 }
 
 func (tr *TestRunner) releaseRuntimeQuotaAdjustmentOffLock(ctx context.Context, adj runtimeQuotaAdjustment, floorVUsers int) {
+	tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx, adj, floorVUsers, true)
+}
+
+func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx context.Context, adj runtimeQuotaAdjustment, floorVUsers int, updateWindowEnd bool) {
 	if tr == nil || !adj.applied || strings.TrimSpace(adj.testID) == "" {
 		return
 	}
 	if floorVUsers < 0 {
 		floorVUsers = 0
+	}
+	var restoredWindowEnd *time.Time
+	if updateWindowEnd {
+		restoredWindowEnd = adj.previousWindowEnd
 	}
 	if adj.usedPrimaryRPC && tr.peerCommandCaller != nil {
 		var resp runQuotaResponse
@@ -657,8 +668,8 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentOffLock(ctx context.Context, 
 			TestID:               adj.testID,
 			TargetReservedVUsers: max(0, adj.previousReserved),
 			FloorVUsers:          floorVUsers,
-			RestoredWindowEndAt:  adj.previousWindowEnd,
-			UpdateWindowEnd:      true,
+			RestoredWindowEndAt:  restoredWindowEnd,
+			UpdateWindowEnd:      updateWindowEnd,
 		}, &resp, internalCommandMaxBodyBytes)
 		if err == nil && status == http.StatusOK && resp.Accepted {
 			tr.mu.Lock()
@@ -687,7 +698,7 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentOffLock(ctx context.Context, 
 			var writeErr error
 			held, res, writeErr = quotaStore.ReleaseTestQuotaReservationFloorIfLeaseHeld(
 				ctx, term.ownerID, term.generation, adj.testID,
-				max(0, adj.previousReserved), floorVUsers, adj.previousWindowEnd, true,
+				max(0, adj.previousReserved), floorVUsers, restoredWindowEnd, updateWindowEnd,
 			)
 			return writeErr
 		})

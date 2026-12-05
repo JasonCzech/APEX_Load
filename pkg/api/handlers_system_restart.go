@@ -312,23 +312,53 @@ func (s *Server) restartGeneratorWorkload(r *http.Request, req SystemRestartRequ
 	inventory := s.clusterSystemInventory(r.Context())
 	result := baseRestartResult(req, s.k8sRestart.Namespace)
 	result.Workload = s.k8sRestart.GeneratorStatefulSet
-	activeRuns := activeRestartRuns(s.runner.listOperationalTestSnapshots())
-	result.ActiveRunCount = len(activeRuns)
-	targetSlot := 0
-	for _, generator := range inventory.Generators {
-		result.ActiveVUsers += generator.ActiveVUsers
-		if strings.TrimSpace(req.Target) != "" && (generator.Target == req.Target || generator.GeneratorID == req.Target || generator.PodName == req.Target) {
-			targetSlot = generator.ExecutionSlot
-		}
-	}
-	statefulSetName := s.generatorStatefulSetForSlot(targetSlot)
-	result.Workload = statefulSetName
 	if inventory.ExecutionMode != "distributed" {
+		result.ActiveRunCount = len(activeRestartRuns(s.runner.listOperationalTestSnapshots()))
+		for _, generator := range inventory.Generators {
+			result.ActiveVUsers += generator.ActiveVUsers
+		}
 		result.Status = "blocked"
 		result.Message = "generator workload restart requires distributed execution"
 		s.auditSystemRestart(r, req, "blocked", result, nil)
 		return result, writeConflictResult(result)
 	}
+	targetSlot := 0
+	matched := false
+	for slot := 0; slot < s.effectiveMaxSlots(); slot++ {
+		if sts := s.generatorStatefulSetForSlot(slot); sts != "" && sts == req.Target {
+			targetSlot = slot
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		for _, generator := range inventory.Generators {
+			if strings.TrimSpace(req.Target) != "" && (generator.Target == req.Target || generator.GeneratorID == req.Target || generator.PodName == req.Target) {
+				targetSlot = generator.ExecutionSlot
+				matched = true
+				break
+			}
+		}
+	}
+	if !matched {
+		result.Status = "not_found"
+		result.Message = fmt.Sprintf("generator workload %q was not found", req.Target)
+		s.auditSystemRestart(r, req, "failed", result, nil)
+		return result, restartNotFoundError{message: result.Message}
+	}
+	activeRuns := activeRestartRuns(s.runner.listOperationalTestSnapshots())
+	for _, run := range activeRuns {
+		if !s.scaleOutEnabled || managedTestEffectiveOwnerSlot(run) == targetSlot {
+			result.ActiveRunCount++
+		}
+	}
+	for _, generator := range inventory.Generators {
+		if !s.scaleOutEnabled || generator.ExecutionSlot == targetSlot {
+			result.ActiveVUsers += generator.ActiveVUsers
+		}
+	}
+	statefulSetName := s.generatorStatefulSetForSlot(targetSlot)
+	result.Workload = statefulSetName
 	if !req.Force && (result.ActiveVUsers > 0 || result.ActiveRunCount > 0) {
 		result.Status = "blocked"
 		result.Message = "generator workload has active VUsers or active runs; force is required"

@@ -386,13 +386,8 @@ func (s *SQLiteStore) updateExecutionTargetIfUnchangedInternal(ctx context.Conte
 		currentSpecJSON != specJSON ||
 		currentRuntimeProfilesJSON != runtimeProfilesJSON
 	if placementChanged {
-		var references int
-		if err := tx.QueryRowContext(ctx, `SELECT
-			(SELECT COUNT(*) FROM fleet_pools WHERE execution_target_id = ?) +
-			(SELECT COUNT(*) FROM domain_deployment_targets WHERE default_execution_target_id = ?) +
-			(SELECT COUNT(*) FROM domain_execution_target_allowlist WHERE execution_target_id = ?) +
-			(SELECT COUNT(*) FROM capacity_instance_intents WHERE execution_target_id = ? AND state <> ?)`,
-			target.ID, target.ID, target.ID, target.ID, CapacityIntentTerminated).Scan(&references); err != nil {
+		references, err := countExecutionTargetReferencesTx(ctx, tx, target.ID)
+		if err != nil {
 			return true, false, err
 		}
 		if references > 0 {
@@ -484,40 +479,73 @@ func (s *SQLiteStore) ListExecutionTargets() ([]*ExecutionTarget, error) {
 }
 
 func (s *SQLiteStore) DeleteExecutionTargetIfUnreferenced(id string) (bool, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	locked, err := lockExecutionTargetTx(tx, id)
-	if err != nil {
-		return false, err
-	}
-	if !locked {
-		return false, sql.ErrNoRows
-	}
-	var references int
-	if err := tx.QueryRow(`SELECT
-		(SELECT COUNT(*) FROM fleet_pools WHERE execution_target_id = ?) +
-		(SELECT COUNT(*) FROM domain_deployment_targets WHERE default_execution_target_id = ?) +
-		(SELECT COUNT(*) FROM domain_execution_target_allowlist WHERE execution_target_id = ?)`, id, id, id).Scan(&references); err != nil {
-		return false, err
-	}
-	if references > 0 {
+	held, deleted, err := s.deleteExecutionTargetIfUnreferencedInternal(context.Background(), id, "", 0, false)
+	if !held && err == nil {
 		return false, nil
 	}
-	result, err := tx.Exec(`DELETE FROM execution_targets WHERE id = ?`, strings.TrimSpace(id))
+	return deleted, err
+}
+
+// DeleteExecutionTargetIfUnreferencedIfLeaseHeld deletes an unreferenced execution
+// target while fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) DeleteExecutionTargetIfUnreferencedIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, id string) (bool, bool, error) {
+	return s.deleteExecutionTargetIfUnreferencedInternal(ctx, id, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) deleteExecutionTargetIfUnreferencedInternal(ctx context.Context, id, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, bool, error) {
+	trimmedID := strings.TrimSpace(id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
+	}
+	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, false, err
+		}
+	}
+	locked, err := lockExecutionTargetTx(tx, trimmedID)
+	if err != nil {
+		return true, false, err
+	}
+	if !locked {
+		return true, false, sql.ErrNoRows
+	}
+	references, err := countExecutionTargetReferencesTx(ctx, tx, trimmedID)
+	if err != nil {
+		return true, false, err
+	}
+	if references > 0 {
+		return true, false, nil
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM execution_targets WHERE id = ?`, trimmedID)
+	if err != nil {
+		return true, false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	if affected != 1 {
-		return false, sql.ErrNoRows
+		return true, false, sql.ErrNoRows
 	}
-	return true, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, false, err
+	}
+	return true, true, nil
+}
+
+func countExecutionTargetReferencesTx(ctx context.Context, tx *storeTx, targetID string) (int, error) {
+	var references int
+	err := tx.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM fleet_pools WHERE execution_target_id = ?) +
+		(SELECT COUNT(*) FROM domain_deployment_targets WHERE default_execution_target_id = ?) +
+		(SELECT COUNT(*) FROM domain_execution_target_allowlist WHERE execution_target_id = ?) +
+		(SELECT COUNT(*) FROM capacity_instance_intents WHERE execution_target_id = ? AND state <> ?) +
+		(SELECT COUNT(*) FROM provisioning_requests WHERE execution_target_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+provisioningRequestFinishedIn+`)`,
+		joinArgs([]any{targetID, targetID, targetID, targetID, CapacityIntentTerminated, targetID}, provisioningRequestFinishedArgs)...).Scan(&references)
+	return references, err
 }
 
 func (s *SQLiteStore) ListFleetPoolsForExecutionTarget(id string) ([]*FleetPool, error) {

@@ -3631,16 +3631,17 @@ func (tr *TestRunner) ScaleVUsersWithOptions(id string, groupName string, target
 	if opts.RampDuration <= 0 {
 		return tr.scaleVUsersNow(id, groupName, targetVUsers, true)
 	}
-	unlockScaleQuota := tr.lockTestScaleQuota(id)
-	defer unlockScaleQuota()
-	return tr.scaleVUsersWithOptionsLockedScaleQuota(id, groupName, targetVUsers, opts)
+	return tr.scheduleVUserScaleRamp(id, groupName, targetVUsers, opts.RampDuration)
 }
 
-func (tr *TestRunner) scaleVUsersWithOptionsLockedScaleQuota(id string, groupName string, targetVUsers int, opts ScaleVUsersOptions) error {
-	if opts.RampDuration <= 0 {
-		return tr.scaleVUsersNowLockedScaleQuota(id, groupName, targetVUsers, true)
+func (tr *TestRunner) scaleVUsersForRuntimeAdjustment(id string, groupName string, targetVUsers int, opts ScaleVUsersOptions) error {
+	if !tr.isExecutionLeader() {
+		return errNotExecutionLeader
 	}
-	return tr.scheduleVUserScaleRampLockedScaleQuota(id, groupName, targetVUsers, opts.RampDuration)
+	if opts.RampDuration <= 0 {
+		return tr.scaleVUsersNow(id, groupName, targetVUsers, true)
+	}
+	return tr.scheduleVUserScaleRamp(id, groupName, targetVUsers, opts.RampDuration)
 }
 
 func (tr *TestRunner) UpdateGoalTargetTPS(id string, groupName string, targetTPS float64) (*GoalTargetUpdate, error) {
@@ -3875,11 +3876,17 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context
 		tr.mu.Unlock()
 		return nil, fmt.Errorf("group not found: %s", groupName)
 	}
-	// A gradual ramp does not reserve an unchecked target up-front: every step
-	// goes through reserveVUserScaleLocked below. Validate the final requested
-	// target here as well so an impossible ramp is rejected synchronously rather
-	// than being accepted and failing minutes later. Concurrent capacity changes
-	// are still caught by the per-step recheck.
+	if currentVUsers == targetVUsers {
+		prevAdj, hasPrev := tr.cancelVUserScaleRampTakeQuotaLocked(test, groupName)
+		floor := activeAndRampFloorVUsersLocked(test)
+		tr.mu.Unlock()
+		if hasPrev {
+			tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), prevAdj, floor, false)
+		}
+		return nil, nil
+	}
+	// Validate and reserve the ramp's target ceiling under scaleQuotaMu, releasing
+	// any unreached headroom when finishVUserScaleRamp or a replacement cancels it.
 	proposal, err := tr.buildVUserScaleProposalLocked(test, groupName, targetVUsers, now, evidence)
 	if err != nil {
 		tr.mu.Unlock()
@@ -3891,6 +3898,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context
 	targetWindowEnd := runtimeProposalWindowEnd(proposal, now)
 	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
 		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && proposedCeiling > previousReserved)
+	var quotaAdj runtimeQuotaAdjustment
 	if !needQuotaReserve {
 		if _, err := tr.validateVUserScaleProposalLocked(test, proposal, now, evidence); err != nil {
 			tr.mu.Unlock()
@@ -3902,7 +3910,8 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context
 		if quotaCtx == nil {
 			quotaCtx = context.Background()
 		}
-		quotaAdj, quotaErr := tr.reserveRuntimeQuotaOffLock(quotaCtx, id, previousReserved, previousWindowEnd, proposedCeiling, targetWindowEnd)
+		var quotaErr error
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(quotaCtx, id, previousReserved, previousWindowEnd, proposedCeiling, targetWindowEnd)
 		if quotaErr != nil {
 			return nil, quotaErr
 		}
@@ -3948,10 +3957,31 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context
 			return nil, err
 		}
 	}
-	tr.cancelVUserScaleRampLocked(test, groupName)
+	prevAdj, hasPrev := tr.cancelVUserScaleRampTakeQuotaLocked(test, groupName)
 	if currentVUsers == targetVUsers {
+		floor := activeAndRampFloorVUsersLocked(test)
 		tr.mu.Unlock()
+		tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+		if hasPrev {
+			tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), prevAdj, floor, false)
+		}
 		return nil, nil
+	}
+
+	var effectiveAdj runtimeQuotaAdjustment
+	switch {
+	case hasPrev && quotaAdj.applied:
+		effectiveAdj = runtimeQuotaAdjustment{
+			applied:           true,
+			testID:            id,
+			previousReserved:  min(prevAdj.previousReserved, quotaAdj.previousReserved),
+			previousWindowEnd: prevAdj.previousWindowEnd,
+			usedPrimaryRPC:    prevAdj.usedPrimaryRPC || quotaAdj.usedPrimaryRPC,
+		}
+	case quotaAdj.applied:
+		effectiveAdj = quotaAdj
+	case hasPrev:
+		effectiveAdj = prevAdj
 	}
 
 	startedAt := time.Now()
@@ -3965,9 +3995,10 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context
 	}
 	ctx, cancel := context.WithCancel(parent)
 	ramp := &vuserScaleRamp{
-		cancel: cancel,
-		status: rampStatus,
-		done:   make(chan error, 1),
+		cancel:   cancel,
+		status:   rampStatus,
+		done:     make(chan error, 1),
+		quotaAdj: effectiveAdj,
 	}
 	if test.vuserScaleRamps == nil {
 		test.vuserScaleRamps = make(map[string]*vuserScaleRamp)
@@ -3977,8 +4008,18 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context
 	}
 	test.vuserScaleRamps[groupName] = ramp
 	test.VUserRamps[groupName] = rampStatus
+	newFloor := activeAndRampFloorVUsersLocked(test)
+	curReserved := test.reservedVUsers
 	projectID := normalizeProjectID(test.ProjectID)
 	tr.mu.Unlock()
+	if hasPrev && newFloor < curReserved {
+		tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), runtimeQuotaAdjustment{
+			applied:          true,
+			testID:           id,
+			previousReserved: newFloor,
+			usedPrimaryRPC:   effectiveAdj.usedPrimaryRPC,
+		}, newFloor, false)
+	}
 
 	tr.hub.BroadcastJSON(map[string]any{
 		"type":                  "vusers_ramp_started",
@@ -4614,15 +4655,11 @@ func runtimeGroupAcceptsStagesLocked(test *ManagedTest, groupName string) bool {
 type vuserScaleAdmissionGuard func(current *ManagedTest) error
 
 func (tr *TestRunner) scaleVUsersNow(id string, groupName string, targetVUsers int, cancelExistingRamp bool) error {
-	return tr.scaleVUsersNowWithAdmissionGuardInternal(id, groupName, targetVUsers, cancelExistingRamp, nil, false)
-}
-
-func (tr *TestRunner) scaleVUsersNowLockedScaleQuota(id string, groupName string, targetVUsers int, cancelExistingRamp bool) error {
-	return tr.scaleVUsersNowWithAdmissionGuardInternal(id, groupName, targetVUsers, cancelExistingRamp, nil, true)
+	return tr.scaleVUsersNowWithAdmissionGuardInternal(id, groupName, targetVUsers, cancelExistingRamp, nil)
 }
 
 func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName string, targetVUsers int, cancelExistingRamp bool, guard vuserScaleAdmissionGuard) error {
-	return tr.scaleVUsersNowWithAdmissionGuardInternal(id, groupName, targetVUsers, cancelExistingRamp, guard, false)
+	return tr.scaleVUsersNowWithAdmissionGuardInternal(id, groupName, targetVUsers, cancelExistingRamp, guard)
 }
 
 // scaleVUsersNowWithAdmissionGuardInternal lets an autonomous controller
@@ -4630,11 +4667,11 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName stri
 // executes under tr.mu after the per-group/topology control gate is acquired and
 // immediately before the durable VUser reservation, so a replacement run or a
 // newer topology/metrics publication cannot inherit a stale decision.
-// When quotaAlreadyLocked is false, quota locking is scoped around the
-// reservation/ceiling mutation so distinct groups of the same run can dispatch
-// generator scale RPCs concurrently while same-group scaling serializes in
-// lockDistributedGroupControl.
-func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupName string, targetVUsers int, cancelExistingRamp bool, guard vuserScaleAdmissionGuard, quotaAlreadyLocked bool) error {
+// Quota locking (scaleQuotaMu) is acquired inside lockDistributedGroupControl
+// and scoped around reservation/ceiling mutation so lock order remains strictly
+// remoteControlGates -> scaleQuotaMu -> tr.mu and distinct groups of the same run
+// can dispatch generator scale RPCs concurrently.
+func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupName string, targetVUsers int, cancelExistingRamp bool, guard vuserScaleAdmissionGuard) error {
 	tr.mu.RLock()
 	resolvedID := tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
@@ -4653,12 +4690,8 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 	}
 
 	var quotaAdj runtimeQuotaAdjustment
-	quotaLocked := false
-	var unlockScaleQuota func()
-	if !quotaAlreadyLocked {
-		unlockScaleQuota = tr.lockTestScaleQuota(resolvedID)
-		quotaLocked = true
-	}
+	unlockScaleQuota := tr.lockTestScaleQuota(resolvedID)
+	quotaLocked := true
 	releaseQuotaLock := func() {
 		if quotaLocked && unlockScaleQuota != nil {
 			quotaLocked = false
@@ -4722,14 +4755,23 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 		return err
 	}
 	test := reservation.test
+	var (
+		prevRampAdj    runtimeQuotaAdjustment
+		hasPrevRampAdj bool
+	)
 	if cancelExistingRamp {
-		tr.cancelVUserScaleRampLocked(test, groupName)
+		prevRampAdj, hasPrevRampAdj = tr.cancelVUserScaleRampTakeQuotaLocked(test, groupName)
 	}
+	floorAfter := activeAndRampFloorVUsersLocked(test)
+	curReserved := test.reservedVUsers
 	multiEngine := test.multiEngine
 	backend := tr.resolveBackend(test)
 	totalVUsers := test.TotalVUsers
 	projectID := normalizeProjectID(test.ProjectID)
 	tr.mu.Unlock()
+	if hasPrevRampAdj && floorAfter < curReserved {
+		tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), prevRampAdj, floorAfter, false)
+	}
 	releaseQuotaLock()
 
 	var scaleErr error
@@ -4763,17 +4805,12 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 			return tr.failClosedUncertainVUserScale(reservation, backend, controlErr)
 		}
 		if quotaAdj.applied {
-			var unlockRelQuota func()
-			if !quotaAlreadyLocked {
-				unlockRelQuota = tr.lockTestScaleQuota(id)
-			}
+			unlockRelQuota := tr.lockTestScaleQuota(id)
 			tr.mu.RLock()
 			floor := activeAndRampFloorVUsersLocked(tr.tests[id])
 			tr.mu.RUnlock()
 			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
-			if unlockRelQuota != nil {
-				unlockRelQuota()
-			}
+			unlockRelQuota()
 		}
 		return scaleErr
 	}
@@ -5102,6 +5139,15 @@ func (tr *TestRunner) runtimeAdjustmentWindowErrorWithEvidenceLocked(test *Manag
 	return fmt.Errorf("runtime adjustment conflicts with launch window: %s", conflicts[0].Message)
 }
 
+func (tr *TestRunner) cancelVUserScaleRampTakeQuotaLocked(test *ManagedTest, groupName string) (runtimeQuotaAdjustment, bool) {
+	if test == nil || test.vuserScaleRamps == nil {
+		return runtimeQuotaAdjustment{}, false
+	}
+	adj, hasAdj := test.vuserScaleRamps[groupName].takeQuotaAdj()
+	tr.cancelVUserScaleRampLocked(test, groupName)
+	return adj, hasAdj
+}
+
 func (tr *TestRunner) cancelVUserScaleRampLocked(test *ManagedTest, groupName string) {
 	if test == nil || test.vuserScaleRamps == nil {
 		return
@@ -5135,24 +5181,40 @@ func (tr *TestRunner) cancelAllVUserScaleRampsLocked(test *ManagedTest) {
 
 func (tr *TestRunner) finishVUserScaleRamp(id string, groupName string, ramp *vuserScaleRamp) {
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
-
 	test, ok := tr.tests[id]
-	if !ok || test.vuserScaleRamps == nil {
-		return
-	}
-	if test.vuserScaleRamps[groupName] == ramp {
-		delete(test.vuserScaleRamps, groupName)
-		if test.VUserRamps != nil {
-			delete(test.VUserRamps, groupName)
-			if len(test.VUserRamps) == 0 {
-				test.VUserRamps = nil
+	if ok && test.vuserScaleRamps != nil {
+		if test.vuserScaleRamps[groupName] == ramp {
+			delete(test.vuserScaleRamps, groupName)
+			if test.VUserRamps != nil {
+				delete(test.VUserRamps, groupName)
+				if len(test.VUserRamps) == 0 {
+					test.VUserRamps = nil
+				}
 			}
 		}
+		if len(test.vuserScaleRamps) == 0 {
+			test.vuserScaleRamps = nil
+		}
 	}
-	if len(test.vuserScaleRamps) == 0 {
-		test.vuserScaleRamps = nil
+	adj, hasAdj := ramp.takeQuotaAdj()
+	tr.mu.Unlock()
+	if !hasAdj {
+		return
 	}
+	unlockQuota := tr.lockTestScaleQuota(id)
+	tr.mu.RLock()
+	cur := tr.tests[id]
+	needShrink := false
+	floor := 0
+	if cur != nil && !isTerminalTestStatus(cur.Status) {
+		floor = activeAndRampFloorVUsersLocked(cur)
+		needShrink = floor < cur.reservedVUsers
+	}
+	tr.mu.RUnlock()
+	if needShrink {
+		tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), adj, floor, false)
+	}
+	unlockQuota()
 }
 
 func cloneVUserRampStatusMap(in map[string]VUserRampStatus) map[string]VUserRampStatus {
@@ -5288,18 +5350,6 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
-	unlockScaleQuota := tr.lockTestScaleQuota(id)
-	defer unlockScaleQuota()
-	return tr.adjustDurationLockedScaleQuota(id, newDuration)
-}
-
-func (tr *TestRunner) adjustDurationLockedScaleQuota(id string, newDuration time.Duration) error {
-	if err := tr.rejectIterationControl(id); err != nil {
-		return err
-	}
-	if !tr.isExecutionLeader() {
-		return errNotExecutionLeader
-	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
@@ -5310,6 +5360,8 @@ func (tr *TestRunner) adjustDurationLockedScaleQuota(id string, newDuration time
 	defer unlockControl()
 	unlockTopology := tr.lockDistributedTopologyReadControl(id)
 	defer unlockTopology()
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
@@ -5381,20 +5433,17 @@ func (tr *TestRunner) adjustDurationLockedScaleQuota(id string, newDuration time
 		tr.mu.Unlock()
 		return err
 	}
-	start := calendarTestStart(proposal)
-	if start.IsZero() {
-		start = now
-	}
-	proposedWindowEnd := launchWindowForTestAt(proposal, start, now).EndAt.UTC()
+	targetWindowEnd := runtimeProposalWindowEnd(proposal, now)
 	proposedCeiling := admissionVUserCeiling(proposal)
 	previousReserved := test.reservedVUsers
 	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
+	windowExtended := targetWindowEnd != nil && ((previousWindowEnd == nil && newDuration > oldDuration) || (previousWindowEnd != nil && targetWindowEnd.After(*previousWindowEnd)))
 	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
-		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || (previousWindowEnd == nil && newDuration > oldDuration) || (previousWindowEnd != nil && proposedWindowEnd.After(*previousWindowEnd))))
+		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended))
 	if needQuotaReserve {
 		tr.mu.Unlock()
 		var quotaErr error
-		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, &proposedWindowEnd)
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, targetWindowEnd)
 		if quotaErr != nil {
 			return quotaErr
 		}
@@ -5722,8 +5771,6 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
-	unlockScaleQuota := tr.lockTestScaleQuota(id)
-	defer unlockScaleQuota()
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
@@ -5734,6 +5781,8 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	defer unlockControl()
 	unlockTopology := tr.lockDistributedTopologyReadControl(id)
 	defer unlockTopology()
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
@@ -5814,20 +5863,17 @@ func (tr *TestRunner) ResumeTest(id string) error {
 		tr.mu.Unlock()
 		return err
 	}
-	start := calendarTestStart(proposal)
-	if start.IsZero() {
-		start = now
-	}
-	proposedWindowEnd := launchWindowForTestAt(proposal, start, now).EndAt.UTC()
+	targetWindowEnd := runtimeProposalWindowEnd(proposal, now)
 	proposedCeiling := admissionVUserCeiling(proposal)
 	previousReserved := test.reservedVUsers
 	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
+	windowExtended := targetWindowEnd != nil && (previousWindowEnd == nil || targetWindowEnd.After(*previousWindowEnd))
 	needQuotaReserve := pauseDelta > 0 && ((tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
-		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (previousWindowEnd == nil || proposedWindowEnd.After(*previousWindowEnd))))
+		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended)))
 	if needQuotaReserve {
 		tr.mu.Unlock()
 		var quotaErr error
-		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, &proposedWindowEnd)
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, targetWindowEnd)
 		if quotaErr != nil {
 			return quotaErr
 		}

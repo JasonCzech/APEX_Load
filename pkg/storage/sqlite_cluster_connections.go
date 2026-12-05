@@ -242,12 +242,14 @@ func (s *SQLiteStore) DeleteClusterConnectionIfUnreferenced(id string) (bool, er
 	}
 	// Every legacy cluster has a normalized execution-target projection. It is
 	// safe to remove that projection with the cluster only when no normalized
-	// pool or domain policy references it.
+	// pool, domain policy, or active capacity work references it.
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM execution_targets et WHERE et.cluster_connection_id = ? AND (
 		EXISTS (SELECT 1 FROM fleet_pools fp WHERE fp.execution_target_id = et.id) OR
 		EXISTS (SELECT 1 FROM domain_deployment_targets dt WHERE dt.default_execution_target_id = et.id) OR
-		EXISTS (SELECT 1 FROM domain_execution_target_allowlist da WHERE da.execution_target_id = et.id)
-	)`, id).Scan(&referencing); err != nil {
+		EXISTS (SELECT 1 FROM domain_execution_target_allowlist da WHERE da.execution_target_id = et.id) OR
+		EXISTS (SELECT 1 FROM capacity_instance_intents ci WHERE ci.execution_target_id = et.id AND ci.state <> ?) OR
+		EXISTS (SELECT 1 FROM provisioning_requests pr WHERE pr.execution_target_id = et.id AND LOWER(TRIM(COALESCE(pr.status, ''))) NOT IN `+provisioningRequestFinishedIn+`)
+	)`, joinArgs([]any{id, CapacityIntentTerminated}, provisioningRequestFinishedArgs)...).Scan(&referencing); err != nil {
 		return false, err
 	}
 	if referencing > 0 {
@@ -303,8 +305,10 @@ func (s *SQLiteStore) DeleteClusterConnectionIfLeaseHeld(id, leaseName, leaseOwn
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM execution_targets et WHERE et.cluster_connection_id = ? AND (
 		EXISTS (SELECT 1 FROM fleet_pools fp WHERE fp.execution_target_id = et.id) OR
 		EXISTS (SELECT 1 FROM domain_deployment_targets dt WHERE dt.default_execution_target_id = et.id) OR
-		EXISTS (SELECT 1 FROM domain_execution_target_allowlist da WHERE da.execution_target_id = et.id)
-	)`, id).Scan(&referencing); err != nil {
+		EXISTS (SELECT 1 FROM domain_execution_target_allowlist da WHERE da.execution_target_id = et.id) OR
+		EXISTS (SELECT 1 FROM capacity_instance_intents ci WHERE ci.execution_target_id = et.id AND ci.state <> ?) OR
+		EXISTS (SELECT 1 FROM provisioning_requests pr WHERE pr.execution_target_id = et.id AND LOWER(TRIM(COALESCE(pr.status, ''))) NOT IN `+provisioningRequestFinishedIn+`)
+	)`, joinArgs([]any{id, CapacityIntentTerminated}, provisioningRequestFinishedArgs)...).Scan(&referencing); err != nil {
 		return true, false, err
 	}
 	if referencing > 0 {
