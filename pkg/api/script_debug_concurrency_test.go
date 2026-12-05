@@ -201,7 +201,14 @@ func TestScriptDebugConcurrencyPreflightAndRefusals(t *testing.T) {
 					"params": map[string]any{"alias": "users_tbl", "operation": "next"},
 				}}
 			},
-			wantIssue: "Shared live tables",
+			wantIssue: "Live tables are not supported in multi-VUser debug runs; use a script shakeout run",
+		},
+		{
+			name: "declared_live_table",
+			scriptMod: func(s map[string]any) {
+				s["data_sources"] = []map[string]any{{"name": "work", "type": "live_table", "columns": []string{"id"}, "first_row_header": false, "strategy": "", "live_table": map[string]any{"seed_policy": "empty"}}}
+			},
+			wantIssue: "Live tables are not supported in multi-VUser debug runs",
 		},
 		{
 			name: "global_iterations_in_iterations_mode",

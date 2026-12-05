@@ -3,6 +3,7 @@ package storage
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -142,4 +143,56 @@ func objectRepositoryIDOfRef(ref string) string {
 		return ""
 	}
 	return prefix
+}
+
+// ProjectLiveTableScriptLink is one script dataset that links a project live
+// table.
+type ProjectLiveTableScriptLink struct {
+	TableID    string
+	ScriptID   string
+	ScriptName string
+	Dataset    string
+	Archived   bool
+}
+
+// ListProjectLiveTableScriptLinks lists, for the project's scripts (archived
+// ones included), each live_table declaration that links a project live
+// table, decoding the stored data sources. A link whose table is not chosen
+// is skipped.
+func (s *SQLiteStore) ListProjectLiveTableScriptLinks(projectID string) ([]ProjectLiveTableScriptLink, error) {
+	project := normalizeProjectID(strings.TrimSpace(projectID))
+	rows, err := s.db.Query(`SELECT id, COALESCE(name, ''), COALESCE(data_sources, ''),
+		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=scripts.id AND `+archiveIncarnationMatch(s.db.dialect, "a.incarnation", "scripts.created_at")+`)
+		FROM scripts WHERE project_id = ? AND data_sources LIKE ? ORDER BY name, id`, project, "%"+dsl.DataSourceTypeLiveTable+"%")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	links := []ProjectLiveTableScriptLink{}
+	for rows.Next() {
+		var id, name, raw string
+		var archivedAt *time.Time
+		if err := rows.Scan(&id, &name, &raw, &archivedAt); err != nil {
+			return nil, err
+		}
+		raw = strings.TrimSpace(raw)
+		if raw == "" || raw == "null" || !strings.Contains(raw, dsl.DataSourceTypeLiveTable) {
+			continue
+		}
+		var sources []dsl.DataSource
+		if err := json.Unmarshal([]byte(raw), &sources); err != nil {
+			// One unreadable script does not hide every other script's links.
+			slog.Warn("script data sources could not be decoded while listing live table links", "script_id", id, "error", err)
+			continue
+		}
+		for _, source := range sources {
+			if !source.ReferencesProjectLiveTable() || source.LiveTable == nil {
+				continue
+			}
+			if tableID := strings.TrimSpace(source.LiveTable.ProjectTableID); tableID != "" {
+				links = append(links, ProjectLiveTableScriptLink{TableID: tableID, ScriptID: id, ScriptName: name, Dataset: strings.TrimSpace(source.Name), Archived: archivedAt != nil})
+			}
+		}
+	}
+	return links, rows.Err()
 }

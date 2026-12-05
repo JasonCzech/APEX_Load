@@ -35,7 +35,7 @@ export function scenarioDataNeeds(scripts: StoredScript[]): ScenarioDataNeed[] {
   for (const script of scripts) {
     if (!script.script) continue
     for (const usage of scriptDataUsage(script.script)) {
-      if (usage.suppliedByScript && !usesTableSteps(usage)) continue
+      if (usage.suppliedByScript && (!usesTableSteps(usage) || usage.suppliedByLiveTable)) continue
       const need = needs.get(usage.alias)
       if (!need) {
         needs.set(usage.alias, { alias: usage.alias, columns: [...usage.columns], operations: [...usage.operations], nativeOperations: [...usage.nativeOperations], mutates: usage.mutates, kinds: [...usage.kinds], readsEachIteration: usage.readsEachIteration, scripts: [script.name] })
@@ -157,7 +157,7 @@ export type DataBindingIssueField =
   | 'wait_ms'
 
 /** Each problem with the bindings, tagged with the binding and control it belongs to. */
-function dataBindingIssues(bindings: ScenarioDataPoolBinding[]): { index: number; field: DataBindingIssueField; message: string }[] {
+export function dataBindingIssues(bindings: ScenarioDataPoolBinding[]): { index: number; field: DataBindingIssueField; message: string }[] {
   const issues: { index: number; field: DataBindingIssueField; message: string }[] = []
   const aliases = new Set<string>()
   bindings.forEach((binding, index) => {

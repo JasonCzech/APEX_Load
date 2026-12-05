@@ -2826,6 +2826,40 @@ function AppShell({
     [],
   );
 
+  // A link into a script's data names a dataset or parameter once: when ScriptsPage
+  // reports it has taken the target, the address drops it (as a replace), so the same
+  // link can be followed again and a refresh does not jump back to it.
+  // The strip waits until this commit's route sync has run, touches only the view that
+  // still carries this target, and has the route sync replace the current history
+  // entry (by hash), so it never adds an entry: Back leaves the script.
+  const focusStripTimers = useRef(new Set<number>());
+  useEffect(() => {
+    const timers = focusStripTimers.current;
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+  const handleScriptFocusTargetTaken = useCallback((target: { scriptId: string; dataSource?: string; parameter?: string }) => {
+    const timer = window.setTimeout(() => {
+      focusStripTimers.current.delete(timer);
+      setView((current) => {
+        if (
+          current.page !== "scripts" ||
+          current.scriptId !== target.scriptId ||
+          (current.scriptDataSource || "") !== (target.dataSource || "") ||
+          (current.scriptParameter || "") !== (target.parameter || "")
+        ) return current;
+        const withoutFocus = { ...current };
+        delete withoutFocus.scriptDataSource;
+        delete withoutFocus.scriptParameter;
+        replaceRouteTargetHash.current = viewToLocationHash(withoutFocus);
+        return withoutFocus;
+      });
+    }, 0);
+    focusStripTimers.current.add(timer);
+  }, []);
+
   const activeProjectIdRef = useRef(activeProject?.id);
   activeProjectIdRef.current = activeProject?.id;
 
@@ -4391,6 +4425,9 @@ function AppShell({
                   initialEditId={view.scriptId}
                   initialWorkspace={view.scriptWorkspace}
                   initialEditTab={view.scriptTab}
+                  initialFocusedDataSourceName={view.scriptDataSource}
+                  initialFocusedParameterName={view.scriptParameter}
+                  onFocusTargetTaken={handleScriptFocusTargetTaken}
                   returnTo={view.returnTo}
                   nativeImportRequest={nativeImportRequest}
                   onNativeImportRequestHandled={() =>

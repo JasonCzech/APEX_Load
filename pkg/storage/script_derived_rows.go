@@ -64,7 +64,7 @@ func scriptDataPoolLinkRows(dataSourcesJSON string) ([]scriptDataPoolLinkRow, er
 	}
 	var rows []scriptDataPoolLinkRow
 	for i, source := range sources {
-		if poolID := strings.TrimSpace(source.PoolID); source.IsDataPoolLink() && poolID != "" {
+		if poolID := strings.TrimSpace(source.PoolID); source.ReferencesDataPool() && poolID != "" {
 			rows = append(rows, scriptDataPoolLinkRow{ordinal: i, poolID: poolID, alias: strings.TrimSpace(source.Name)})
 		}
 	}

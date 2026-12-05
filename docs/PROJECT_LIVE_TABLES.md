@@ -5,8 +5,8 @@ Project live tables share runtime data between concurrent runs in one project an
 | Choice | Data lifetime |
 | --- | --- |
 | Existing read-only data pool binding | Each run receives its own immutable snapshot. |
-| Run-scoped live binding | Groups in one run share a table; its explicit run-end policy controls finalization. |
-| Project-scoped live binding | Admitted runs share the project's current table instance; finishing a run detaches it. |
+| Run-scoped live table (script declaration or binding) | Groups in one run share a table; its explicit run-end policy controls finalization. |
+| Project-scoped live table (script declaration or binding) | Admitted runs share the project's current table instance; finishing a run detaches it. |
 
 The [runtime guide](LIVE_DATA_TABLES_RUNTIME.md) describes table operations and leases. The [generated API reference](swagger.yaml) supplies the request and response contracts. [Native script services](NATIVE_SCRIPT_DATA_SERVICES.md) describes Java and host JavaScript access through an admitted alias.
 
@@ -16,7 +16,7 @@ The [runtime guide](LIVE_DATA_TABLES_RUNTIME.md) describes table operations and 
 2. Choose **Work queue** for records with stable IDs, versions and optional leases, or **Shared columns** for positional cells. A missing cell differs from a present empty string. Project schemas are fixed after creation.
 3. Choose **Start empty**, or select a seed data pool in the same project. The seed is read once. Subsequent edits to that data pool do not change the live table, recovery does not reread the data pool, and scenarios bound to the pool keep using the pool. To go the other way, see [Save the rows as a data pool](#save-the-rows-as-a-data-pool). A seed is limited to 512 KiB, counted with per-row overhead and including rows that runs skip, so it suits pools of up to a few thousand short rows. Every column of the pool is copied, and a pool with more than 128 columns cannot seed a table. Archived pools cannot seed a table, and the page withholds **Create live table** from pools that are too wide or too long.
 4. Set the row and byte limits, then choose **Create table**. Project tables require durable storage and a configured wrapping key for encrypted recovery. The controller refuses creation or admission when these prerequisites or its bounded capacity are unavailable.
-5. In the scenario's **Data** step, choose live access and **Project** table scope, then select the table and an alias. Choose explicit script actions, read-next, pop, or a work-queue iteration lease. Configure the empty-row policy and operation timeout as needed.
+5. In the script editor's **Data and parameters** tab, choose **Add dataset → Link a live table…**, pick **Project live table**, then select the table and name the dataset. Choose explicit script actions, read-next, pop, or a work-queue iteration lease. Configure the empty-row policy and operation timeout as needed. An execution plan entry or run can still bind the table explicitly under the same name.
 
 A project binding stores the project table reference. Its profile, schema, durability and lifecycle come from the definition. Run seed and run-end policies do not apply. Launch checks the current project permissions, live-table capability and active instance again. A saved binding is not permission to attach later to an archived or quiescing table.
 

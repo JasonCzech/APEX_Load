@@ -34,6 +34,8 @@ const editorSuspenseMock = vi.hoisted(() => ({
 
 vi.mock('./ScriptEditor', () => ({
   default: (props: {
+    initialFocusedDataSourceName?: string | null
+    initialFocusedParameterName?: string | null
     returnTarget?: { label?: string; onReturn?: () => void }
     onReturnToScenario?: () => void
     onClose?: () => void
@@ -48,7 +50,7 @@ vi.mock('./ScriptEditor', () => ({
   }) => {
     if (editorSuspenseMock.promise) throw editorSuspenseMock.promise
     return (
-      <div data-testid="mock-script-editor" data-return-label={props.returnTarget?.label || ''}>
+      <div data-testid="mock-script-editor" data-return-label={props.returnTarget?.label || ''} data-focus={`${props.initialFocusedDataSourceName || ''}|${props.initialFocusedParameterName || ''}`}>
         <div data-testid="script-editor" data-return-label={props.returnTarget?.label || ''}>mock-script-editor</div>
         <button type="button" onClick={() => props.returnTarget?.onReturn?.()}>mock-return-to-source</button>
         {props.onReturnToScenario && <button type="button" onClick={() => props.onReturnToScenario?.()}>mock-return-to-scenario</button>}
@@ -1330,5 +1332,37 @@ describe('ScriptsAuthoringSurface Bruno destination integration', () => {
     await act(async () => { returnFromCreateBtn?.click() })
     expect(onReturnToDraftSource).toHaveBeenCalledTimes(1)
     expect(onReturnToScenario).toHaveBeenCalledTimes(2)
+  })
+
+  it('passes focus names only to the saved-script editor', async () => {
+    const common = {
+      importLauncher: null, draftInitiallyDirty: false, draftEditorFocus: null, draftReturnTarget: null, authoringNotice: null,
+      projectId: 'project-1', activeProject: null, onSaved: vi.fn(), onOpenLibrary: vi.fn(), onOpenCreateOptions: vi.fn(),
+      onImported: vi.fn(), onEditDraft: vi.fn(), onReturnToDraftSource: vi.fn(),
+      initialFocusedDataSourceName: 'orders', initialFocusedParameterName: 'order_id',
+    } as const
+    const focus = () => container.querySelector('[data-testid="mock-script-editor"]')?.getAttribute('data-focus')
+    await act(async () => {
+      root.render(
+        <Suspense fallback={<div>Loading editor</div>}>
+          <ScriptsAuthoringSurface {...common} subView="edit" draftScript={null} editingId="script-1"
+            editingScript={{ id: 'script-1', name: 'Checkout', version: '1.0.0', protocol: 'http', config: {}, actions: [] } as unknown as Parameters<typeof ScriptsAuthoringSurface>[0]['editingScript']} />
+        </Suspense>,
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(focus()).toBe('orders|order_id')
+    await act(async () => {
+      root.render(
+        <Suspense fallback={<div>Loading editor</div>}>
+          <ScriptsAuthoringSurface {...common} subView="create" editingId={null} editingScript={null}
+            draftScript={{ name: 'Draft API', version: '1.0.0', protocol: 'http', config: { base_url: 'https://api.example.test' }, actions: [] }} />
+        </Suspense>,
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(focus()).toBe('|')
   })
 })

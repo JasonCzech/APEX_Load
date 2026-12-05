@@ -375,7 +375,7 @@ export default function InputsPanel({
       const scriptSources = matchingScript?.script?.data_sources || []
       // The script's datasets that link a data pool, so an override names what it replaces.
       const scriptLinkSet = new Set<string>([
-        ...scriptSources.filter(source => isLinkedDataset(source)).map(source => normalizeKey(source.name)),
+        ...scriptSources.filter(source => isLinkedDataset(source) || (source.type || '').trim().toLowerCase() === 'live_table').map(source => normalizeKey(source.name)),
         ...group.data
           .filter(need => need.source === 'data_pool' && need.layer === 'script')
           .map(need => normalizeKey(need.alias)),

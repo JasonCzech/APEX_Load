@@ -364,6 +364,10 @@ export interface LiveTableSandboxSeed {
   profile?: 'native_queue' | 'vts_columns'
   columns: string[]
   rows: Array<{ values: Record<string, string> }>
+  /** Acquires a row before each iteration: manual, next, pop or lease. */
+  strategy?: 'manual' | 'next' | 'pop' | 'lease'
+  empty_policy?: 'error' | 'skip' | 'wait'
+  wait_ms?: number
 }
 
 export interface BrowserReplayStartRequest {
