@@ -73,6 +73,13 @@ func buildPowerBIRunRow(report *RunArchiveReport, publishID string, publishedAt 
 		row["sla_warned"] = int64(0)
 		row["sla_failed"] = int64(0)
 	}
+	// Metric SLAs (route latency and monitored metrics): judged means pass,
+	// fail or warning; not-evaluated and not-applicable ones are not counted.
+	row["metric_sla_evaluated"], row["metric_sla_failed"] = int64(0), int64(0)
+	if rollup := report.MetricSLARollup; rollup != nil {
+		row["metric_sla_evaluated"] = int64(rollup.Passed + rollup.Failed + rollup.Warned)
+		row["metric_sla_failed"] = int64(rollup.Failed)
+	}
 	return row
 }
 
