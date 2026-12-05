@@ -3911,11 +3911,12 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 		if hasPrev && opts.rampQuotaSink != nil {
 			*opts.rampQuotaSink = mergeRuntimeQuotaAdjustments(*opts.rampQuotaSink, prevAdj)
 		}
-		merged := inherited
-		if hasPrev {
-			merged = mergeRuntimeQuotaAdjustments(prevAdj, inherited)
-		}
-		if merged.applied && needShrink && !opts.deferQuotaRelease {
+		if needShrink && !opts.deferQuotaRelease {
+			adjs := []runtimeQuotaAdjustment{inherited}
+			if hasPrev {
+				adjs = append(adjs, prevAdj)
+			}
+			merged := tr.ensureQuotaShrinkAdjustment(id, floor, true, adjs...)
 			_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), merged, floor, false)
 		}
 		return nil, nil
@@ -4000,21 +4001,12 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 		floor := activeAndRampFloorVUsersLocked(test)
 		needShrink := floor < test.reservedVUsers
 		tr.mu.Unlock()
-		merged := mergeRuntimeQuotaAdjustments(quotaAdj, inherited)
-		if hasPrev {
-			merged = mergeRuntimeQuotaAdjustments(prevAdj, quotaAdj, inherited)
-		}
 		if needShrink && !opts.deferQuotaRelease {
-			if !merged.applied {
-				merged = runtimeQuotaAdjustment{
-					applied:          true,
-					testID:           id,
-					usedPrimaryRPC:   tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1,
-					previousReserved: floor,
-				}
-			} else if merged.previousReserved > floor {
-				merged.previousReserved = floor
+			adjs := []runtimeQuotaAdjustment{quotaAdj, inherited}
+			if hasPrev {
+				adjs = append(adjs, prevAdj)
 			}
+			merged := tr.ensureQuotaShrinkAdjustment(id, floor, true, adjs...)
 			_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), merged, floor, false)
 		}
 		return nil, nil
@@ -4873,7 +4865,11 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 				tr.mu.RLock()
 				floor := activeAndRampFloorVUsersLocked(tr.tests[id])
 				tr.mu.RUnlock()
-				_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), rollbackAdj, floor, false)
+				releaseAdj := rollbackAdj
+				if hasPrevRampAdj && releaseAdj.previousReserved > floor {
+					releaseAdj.previousReserved = floor
+				}
+				_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), releaseAdj, floor, false)
 				unlockRelQuota()
 			}
 		}

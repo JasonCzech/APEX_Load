@@ -369,7 +369,7 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 		rebindStatus, rebindErr := s.updateAndRebindIdleFleetPoolSlot(r, existing, expectedUpdatedAt, oldSlot, oldTargetID, req.Members != nil, req.Members)
 		s.slotTopologyMu.Unlock()
 		if rebindErr != nil {
-			if errors.Is(rebindErr, errNotExecutionLeader) {
+			if errors.Is(rebindErr, errNotExecutionLeader) || errors.Is(rebindErr, storage.ErrSchedulerLeaseLocalDeadline) {
 				writeNotExecutionLeader(w, "", rebindErr)
 				return
 			}
@@ -456,6 +456,10 @@ func (s *Server) handleDeleteFleetPool(w http.ResponseWriter, r *http.Request) {
 		err = s.store.DeleteFleetPool(id)
 	}
 	if err != nil {
+		if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "fleet pool not found")
 			return

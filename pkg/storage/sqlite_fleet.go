@@ -810,12 +810,13 @@ func (s *SQLiteStore) patchGeneratorMetadata(generatorID string, patch Generator
 			return nil, err
 		}
 	}
+	var lockedPoolID string
 	if patch.FleetPoolIDSet && patch.FleetPoolID != nil {
 		// Take the pool row's write lock in the same transaction as the metadata
-		// upsert. A concurrent pool deletion will therefore either detach this row
-		// after commit or win first and make this patch fail, never leave a dangling
-		// membership reference.
-		result, err := tx.Exec(`UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, *patch.FleetPoolID)
+		// upsert. A concurrent pool deletion or slot rebind will therefore serialize
+		// with this patch and preserve cross-slot static target checks under READ COMMITTED.
+		lockedPoolID = strings.TrimSpace(*patch.FleetPoolID)
+		result, err := tx.Exec(`UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, lockedPoolID)
 		if err != nil {
 			return nil, err
 		}
@@ -825,6 +826,17 @@ func (s *SQLiteStore) patchGeneratorMetadata(generatorID string, patch Generator
 		}
 		if affected != 1 {
 			return nil, sql.ErrNoRows
+		}
+	} else if !patch.FleetPoolIDSet {
+		var existingPoolID string
+		if scanErr := tx.QueryRow(`SELECT COALESCE(
+			NULLIF(TRIM((SELECT fleet_pool_id FROM generator_metadata WHERE generator_id = ?)), ''),
+			COALESCE((SELECT pool_id FROM fleet_pool_members WHERE generator_id = ? LIMIT 1), '')
+		)`, generatorID, generatorID).Scan(&existingPoolID); scanErr == nil && strings.TrimSpace(existingPoolID) != "" {
+			lockedPoolID = strings.TrimSpace(existingPoolID)
+			if _, lockErr := tx.Exec(`UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, lockedPoolID); lockErr != nil {
+				return nil, lockErr
+			}
 		}
 	}
 	if _, err := tx.Exec(`INSERT INTO generator_metadata (
@@ -852,16 +864,30 @@ func (s *SQLiteStore) patchGeneratorMetadata(generatorID string, patch Generator
 			return nil, err
 		}
 	}
-	var effectiveTarget, effectivePoolID string
+	var metaTarget, memberTarget, effectivePoolID string
 	var effectiveSlot int
-	if scanErr := tx.QueryRow(`SELECT COALESCE(NULLIF(TRIM(g.target), ''), COALESCE(m.target, '')), p.id, COALESCE(p.execution_slot, 0)
+	if scanErr := tx.QueryRow(`SELECT COALESCE(g.target, ''), COALESCE(m.target, ''), p.id, COALESCE(p.execution_slot, 0)
 		FROM generator_metadata g
 		LEFT JOIN fleet_pool_members m ON m.generator_id = g.generator_id
 		JOIN fleet_pools p ON p.id = COALESCE(NULLIF(TRIM(g.fleet_pool_id), ''), m.pool_id)
 		WHERE g.generator_id = ?
-		LIMIT 1`, generatorID).Scan(&effectiveTarget, &effectivePoolID, &effectiveSlot); scanErr == nil {
-		if key := canonicalStorageGeneratorTargetKey(effectiveTarget); key != "" {
-			if err := validateCrossSlotStaticTargetsTx(context.Background(), tx, s.db.dialect, effectiveSlot, effectivePoolID, "", []string{effectiveTarget}); err != nil {
+		LIMIT 1`, generatorID).Scan(&metaTarget, &memberTarget, &effectivePoolID, &effectiveSlot); scanErr == nil {
+		if effectivePoolID != "" && effectivePoolID != lockedPoolID {
+			if _, lockErr := tx.Exec(`UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, effectivePoolID); lockErr != nil {
+				return nil, lockErr
+			}
+			if slotErr := tx.QueryRow(`SELECT COALESCE(execution_slot, 0) FROM fleet_pools WHERE id = ?`, effectivePoolID).Scan(&effectiveSlot); slotErr != nil {
+				return nil, slotErr
+			}
+		}
+		var candidates []string
+		for _, candidate := range []string{metaTarget, memberTarget} {
+			if key := canonicalStorageGeneratorTargetKey(candidate); key != "" {
+				candidates = append(candidates, candidate)
+			}
+		}
+		if len(candidates) > 0 {
+			if err := validateCrossSlotStaticTargetsTx(context.Background(), tx, s.db.dialect, effectiveSlot, effectivePoolID, "", candidates); err != nil {
 				return nil, err
 			}
 		}
@@ -1442,7 +1468,7 @@ func canonicalStorageGeneratorTargetKey(raw string) string {
 }
 
 func queryFleetPoolStaticTargetsTx(ctx context.Context, tx *storeTx, poolID string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(NULLIF(TRIM(m.target), ''), COALESCE(g.target, ''))
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(m.target, ''), COALESCE(g.target, '')
 		FROM fleet_pool_members m
 		LEFT JOIN generator_metadata g ON g.generator_id = m.generator_id
 		WHERE m.pool_id = ?`, strings.TrimSpace(poolID))
@@ -1451,13 +1477,15 @@ func queryFleetPoolStaticTargetsTx(ctx context.Context, tx *storeTx, poolID stri
 	}
 	var out []string
 	for rows.Next() {
-		var addr string
-		if scanErr := rows.Scan(&addr); scanErr != nil {
+		var memberAddr, metaAddr string
+		if scanErr := rows.Scan(&memberAddr, &metaAddr); scanErr != nil {
 			_ = rows.Close()
 			return nil, scanErr
 		}
-		if key := canonicalStorageGeneratorTargetKey(addr); key != "" {
-			out = append(out, addr)
+		for _, addr := range []string{memberAddr, metaAddr} {
+			if key := canonicalStorageGeneratorTargetKey(addr); key != "" {
+				out = append(out, addr)
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -1506,8 +1534,8 @@ func validateCrossSlotStaticTargetsTx(ctx context.Context, tx *storeTx, dialect 
 		return err
 	}
 
-	// Check pool members on other execution slots.
-	memberQuery := `SELECT p.id, COALESCE(p.execution_slot, 0), COALESCE(NULLIF(TRIM(m.target), ''), COALESCE(g.target, ''))
+	// Check pool members on other execution slots (both member.target and metadata.target).
+	memberQuery := `SELECT p.id, COALESCE(p.execution_slot, 0), COALESCE(m.target, ''), COALESCE(g.target, '')
 		FROM fleet_pools p
 		JOIN fleet_pool_members m ON m.pool_id = p.id
 		LEFT JOIN generator_metadata g ON g.generator_id = m.generator_id
@@ -1517,16 +1545,18 @@ func validateCrossSlotStaticTargetsTx(ctx context.Context, tx *storeTx, dialect 
 		return err
 	}
 	for rows.Next() {
-		var pid, addr string
+		var pid, mAddr, gAddr string
 		var slot int
-		if scanErr := rows.Scan(&pid, &slot, &addr); scanErr != nil {
+		if scanErr := rows.Scan(&pid, &slot, &mAddr, &gAddr); scanErr != nil {
 			_ = rows.Close()
 			return scanErr
 		}
-		if key := canonicalStorageGeneratorTargetKey(addr); key != "" {
-			if raw, overlap := wanted[key]; overlap {
-				_ = rows.Close()
-				return fmt.Errorf("%w: %q is already bound to fleet pool %q on slot %d", ErrCrossSlotGeneratorTargetOverlap, raw, pid, slot)
+		for _, addr := range []string{mAddr, gAddr} {
+			if key := canonicalStorageGeneratorTargetKey(addr); key != "" {
+				if raw, overlap := wanted[key]; overlap {
+					_ = rows.Close()
+					return fmt.Errorf("%w: %q is already bound to fleet pool %q on slot %d", ErrCrossSlotGeneratorTargetOverlap, raw, pid, slot)
+				}
 			}
 		}
 	}

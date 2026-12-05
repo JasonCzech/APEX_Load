@@ -283,6 +283,10 @@ func (s *Server) handleDeleteCloudConnection(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if err != nil {
+		if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to delete cloud connection")
 		return
 	}
@@ -711,6 +715,10 @@ func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if err != nil {
+		if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to delete execution target")
 		return
 	}
@@ -981,6 +989,10 @@ func sidecarProbe(target *storage.ExecutionTarget) ClusterProbe {
 }
 
 func writeComputeConnectionError(w http.ResponseWriter, err error) {
+	if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+		writeNotExecutionLeader(w, "", err)
+		return
+	}
 	if errors.Is(err, storage.ErrExecutionTargetReferenced) || errors.Is(err, storage.ErrCloudConnectionReferenced) || errors.Is(err, storage.ErrCloudConnectionProviderImmutable) || errors.Is(err, storage.ErrCloudConnectionScopeImmutable) || errors.Is(err, storage.ErrFleetPoolRebindTargetSlotActive) || errors.Is(err, storage.ErrCrossSlotGeneratorTargetOverlap) {
 		writeError(w, http.StatusConflict, err.Error())
 		return

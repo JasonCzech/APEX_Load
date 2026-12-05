@@ -527,6 +527,24 @@ func mergeRuntimeQuotaAdjustments(adjs ...runtimeQuotaAdjustment) runtimeQuotaAd
 	return merged
 }
 
+func (tr *TestRunner) ensureQuotaShrinkAdjustment(testID string, floor int, shrinkToFloor bool, adjs ...runtimeQuotaAdjustment) runtimeQuotaAdjustment {
+	merged := mergeRuntimeQuotaAdjustments(adjs...)
+	if shrinkToFloor {
+		if !merged.applied {
+			return runtimeQuotaAdjustment{
+				applied:          true,
+				testID:           testID,
+				usedPrimaryRPC:   tr != nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1,
+				previousReserved: floor,
+			}
+		}
+		if merged.previousReserved > floor {
+			merged.previousReserved = floor
+		}
+	}
+	return merged
+}
+
 func workerWithinReservedQuotaWindowLocked(test, proposal *ManagedTest, now time.Time) bool {
 	if test == nil || proposal == nil {
 		return false

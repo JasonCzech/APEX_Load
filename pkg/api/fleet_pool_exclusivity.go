@@ -75,6 +75,10 @@ func (s *Server) checkGeneratorPoolExclusivity(poolID string, generatorIDs []str
 // unique index remains the real guarantee — and its violation is a conflict,
 // not a malformed request.
 func writeFleetMembershipError(w http.ResponseWriter, err error, fallbackStatus int) {
+	if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+		writeNotExecutionLeader(w, "", err)
+		return
+	}
 	if errors.Is(err, storage.ErrGeneratorAlreadyInPool) {
 		writeError(w, http.StatusConflict,
 			"a generator in this request already belongs to another fleet pool; remove it from that pool first")

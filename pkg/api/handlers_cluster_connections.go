@@ -488,6 +488,10 @@ func (s *Server) handleDeleteClusterConnection(w http.ResponseWriter, r *http.Re
 		deleted, err = store.DeleteClusterConnectionIfUnreferenced(id)
 	}
 	if err != nil {
+		if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "cluster connection not found")
 			return
@@ -556,6 +560,10 @@ func (s *Server) handleTestClusterConnection(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if healthErr != nil {
+			if errors.Is(healthErr, storage.ErrSchedulerLeaseLocalDeadline) {
+				writeNotExecutionLeader(w, "", healthErr)
+				return
+			}
 			writeError(w, http.StatusInternalServerError, "failed to update cluster connection health")
 			return
 		}

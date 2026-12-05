@@ -2281,6 +2281,33 @@ func TestScaleOutPhase3Round7Regressions(t *testing.T) {
 		if qRes, _ := storeDown.GetTestQuotaReservation(context.Background(), runDown); qRes == nil || qRes.ReservedVUsers != 20 {
 			t.Fatalf("Medium 7 gradual: expected ReservedVUsers=20, got %+v (inmem=%d)", qRes, managedDown.reservedVUsers)
 		}
+
+		// Round 8 Medium 1: replacing an upward ramp after another group scaled down shrinks to active floor.
+		runClamp := "wp32-r8-ramp-clamp"
+		storeClamp, _, workerClamp, managedClamp := setupWP32WorkerManagedRun(t, runClamp, 200, []TestGroup{
+			{Name: "g1", VUsers: 50, currentVUsers: 50},
+			{Name: "g2", VUsers: 50, currentVUsers: 50},
+		})
+		workerClamp.srv.runner.setExecutionBackend(&wp32RuntimeControlBackend{})
+		upRamp, err := workerClamp.srv.runner.startVUserScaleRamp(context.Background(), runClamp, "g1", 100, 10*time.Second)
+		if err != nil {
+			t.Fatalf("startVUserScaleRamp(g1->100): %v", err)
+		}
+		if err := workerClamp.srv.runner.ScaleVUsers(runClamp, "g2", 10); err != nil {
+			t.Fatalf("ScaleVUsers(g2->10): %v", err)
+		}
+		// Replace g1 ramp with equal-target 50 (early currentVUsers == targetVUsers path in startVUserScaleRamp).
+		if _, err := workerClamp.srv.runner.startVUserScaleRamp(context.Background(), runClamp, "g1", 50, 10*time.Second); err != nil {
+			t.Fatalf("startVUserScaleRamp(g1->50 replace): %v", err)
+		}
+		select {
+		case <-upRamp.done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("upRamp was not cancelled")
+		}
+		if qRes, _ := storeClamp.GetTestQuotaReservation(context.Background(), runClamp); qRes == nil || qRes.ReservedVUsers != 60 {
+			t.Fatalf("Round 8 Medium 1: expected ReservedVUsers=60 after replacing ramp at 50 + g2=10, got %+v (inmem=%d)", qRes, managedClamp.reservedVUsers)
+		}
 	})
 
 	t.Run("Low9a_And_Low10b_RebindStaticTargetConflictAndDeadline503", func(t *testing.T) {
@@ -2330,6 +2357,14 @@ func TestScaleOutPhase3Round7Regressions(t *testing.T) {
 		primary.srv.handleDeleteDomainDeploymentTarget(delRec, delReq)
 		if delRec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("Low 10b: expected 503 on DELETE ErrSchedulerLeaseLocalDeadline, got %d %s", delRec.Code, delRec.Body.String())
+		}
+		if rebindStatus, _ := classifyFleetPoolRebindError(storage.ErrSchedulerLeaseLocalDeadline); rebindStatus != http.StatusServiceUnavailable {
+			t.Fatalf("Round 8 Low 3: classifyFleetPoolRebindError(ErrSchedulerLeaseLocalDeadline) = %d, want 503", rebindStatus)
+		}
+		memRec := httptest.NewRecorder()
+		writeFleetMembershipError(memRec, storage.ErrSchedulerLeaseLocalDeadline, http.StatusBadRequest)
+		if memRec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Round 8 Low 3: writeFleetMembershipError(ErrSchedulerLeaseLocalDeadline) = %d, want 503", memRec.Code)
 		}
 	})
 }
