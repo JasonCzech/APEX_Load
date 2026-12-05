@@ -1974,15 +1974,19 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // outlives the draft or the scripts it was taken for.
   const scenarioCheckKey = `${activeProjectId || ''}|${editingId || 'new'}|${builderSessionRef.current}|${formGroups.map(group => group.script_id).join(',')}`
   const [lastScenarioCheck, setLastScenarioCheck] = useState<{ key: string; data: EffectiveInputsResponse } | null>(null)
+  // The hook keeps an earlier request's result while a new one loads; only a
+  // result for the current request is shown or remembered, so a scenario
+  // switch never labels the new draft with the old one's data.
+  const scenarioCheckOwnData = scenarioCheck.dataIsCurrent ? scenarioCheck.data : undefined
+  const scenarioCheckSettled = scenarioCheck.loading || scenarioCheck.error ? undefined : scenarioCheckOwnData
   useEffect(() => {
-    if (scenarioCheck.data) setLastScenarioCheck({ key: scenarioCheckKey, data: scenarioCheck.data })
-  }, [scenarioCheck.data, scenarioCheckKey])
-  const scenarioCheckData = scenarioCheck.data ?? (lastScenarioCheck?.key === scenarioCheckKey ? lastScenarioCheck.data : undefined)
-  // The labels may show the last result; blockers and completion read only
-  // the current check, so a stale result never blocks launching.
-  // While a check reloads or after it failed, the hook still holds the
-  // previous result: blockers must not read it (the check fails open).
-  const currentScenarioCheck = scenarioCheck.loading || scenarioCheck.error ? undefined : scenarioCheck.data
+    if (scenarioCheckSettled) setLastScenarioCheck({ key: scenarioCheckKey, data: scenarioCheckSettled })
+  }, [scenarioCheckSettled, scenarioCheckKey])
+  const scenarioCheckData = scenarioCheckOwnData ?? (lastScenarioCheck?.key === scenarioCheckKey ? lastScenarioCheck.data : undefined)
+  // The labels may show the last result; blockers read only the current
+  // check, so a stale result never blocks launching. While a check reloads
+  // or after it failed, blockers do not read the kept result (fail open).
+  const currentScenarioCheck = scenarioCheckSettled
   const scenarioDataView = useMemo(() => buildScenarioDataView({
     response: currentScenarioCheck,
     scriptsById: scenarioScriptDetails.scriptsById,
@@ -1997,7 +2001,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     : buildScenarioDataView({ response: scenarioCheckData, scriptsById: scenarioScriptDetails.scriptsById, pools: dataPoolsState.pools, poolsLoaded: dataPoolsState.loaded, projectTables: scenarioProjectTables.tables }), [currentScenarioCheck, dataPoolsState.loaded, dataPoolsState.pools, scenarioCheckData, scenarioDataView, scenarioProjectTables.tables, scenarioScriptDetails.scriptsById])
   const scenarioDataLabel = scenarioCheckData
     ? datasetKindsSummary(scenarioLabelView.summary) || 'No test data'
-    : scenarioCheck.loading ? 'Checking…' : 'Not checked yet'
+    : scenarioCheck.loading ? 'Checking…' : scenarioCheck.error ? 'Check failed' : 'Not checked yet'
   const scenarioCheckRetry = scenarioCheck.retry
   const scenarioInputsRetry = scenarioInputs.retry
   const refreshScenarioData = useCallback(() => {
@@ -2081,8 +2085,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }, [scenarioGroupDisplayKeys])
 
   const scenarioIssues = useMemo<EffectiveInputsIssue[]>(
-    () => [...(scenarioCheck.data?.issues || []), ...savedInputWarnings],
-    [savedInputWarnings, scenarioCheck.data?.issues],
+    () => [...(scenarioCheckOwnData?.issues || []), ...savedInputWarnings],
+    [savedInputWarnings, scenarioCheckOwnData?.issues],
   )
   const buildScenarioDraftPayload = useCallback((draftForm: ScenarioFormState = form, shapeId: string = selectedShapeId) => (
     scenarioUpsertPayload(scenarioDraftFromForm(draftForm), { projectId: activeProjectId, workloadShapeId: shapeId, fallbackName: 'Draft scenario' })
@@ -5329,7 +5333,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     scripts: Boolean(form.name.trim() && formGroups.length > 0 && formGroups.every(group => group.script_id) && !scenarioGroupNameError),
     run: Boolean(sourceStepComplete && (!isGoalDriven || formGroups.every((_, index) => goalDrivenConfig.groups[goalDrivenGroupKey(index)]?.art)) && (form.termination_mode === 'iterations' || isValidDurationInput(form.duration)) && !blockingStageTimelineMessage && !steppedRampBlockingMessage && !closedVUserBlockingMessage && !goalDrivenBlockingMessage && !slaEditorError && !jointEvidenceBlockingMessage),
     // Broken data never blocks Next; it blocks only "Save and configure run".
-    data: !scenarioDataView.rows.some(row => row.state === 'error') && !scenarioDataView.unattachedIssues.some(issue => issue.severity === 'error'),
+    // The tick follows the same result as the rail's Test data row.
+    data: !scenarioLabelView.rows.some(row => row.state === 'error') && !scenarioLabelView.unattachedIssues.some(issue => issue.severity === 'error'),
     review: Boolean(
       requiredDraftReady
       && !sourcePending
@@ -7756,7 +7761,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     <LazyLoadBoundary title="Test data could not be loaded.">
       <Suspense fallback={<LoadingState what="test data" inline />}>
         <ScenarioDataReview
-          check={{ data: scenarioCheck.data, loading: scenarioCheck.loading, error: scenarioCheck.error, retry: scenarioCheck.retry }}
+          check={{ data: scenarioCheckOwnData, loading: scenarioCheck.loading, error: scenarioCheck.error, retry: scenarioCheck.retry }}
           scriptGroupCount={formGroups.filter(group => group.script_id.trim()).length}
           scriptsById={scenarioScriptDetails.scriptsById}
           unavailableScripts={scenarioScriptDetails.unavailable}
