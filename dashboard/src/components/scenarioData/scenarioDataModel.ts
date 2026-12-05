@@ -296,9 +296,11 @@ export function buildScenarioDataView(input: ScenarioDataInput): ScenarioDataVie
   const rows = [...rowsByKey.values()]
   for (const row of rows) {
     if (row.kind === 'data_pool' && row.pool && row.aliases.length > 1) row.name = row.pool.name
-    const missingTarget = row.key.startsWith('pool-missing:') || row.key.startsWith('ptable-missing:') || Boolean(row.poolUnavailable)
+    // A pool missing from this browser's (cached) pool list is a warning:
+    // only the server's own finding about the link is an error that blocks.
+    const missingTarget = row.key.startsWith('pool-missing:') || row.key.startsWith('ptable-missing:')
     if (missingTarget || row.issues.some(issue => issue.severity === 'error')) row.state = 'error'
-    else if (row.kind === 'not_supplied' || Boolean(row.pool?.archived_at) || row.issues.length > 0) row.state = 'warning'
+    else if (row.kind === 'not_supplied' || Boolean(row.poolUnavailable) || Boolean(row.pool?.archived_at) || row.issues.length > 0) row.state = 'warning'
   }
   rows.sort((a, b) => STATE_RANK[a.state] - STATE_RANK[b.state]
     || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })

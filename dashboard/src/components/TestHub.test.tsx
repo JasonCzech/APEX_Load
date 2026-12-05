@@ -6539,7 +6539,8 @@ describe('TestHub', () => {
         ],
         parameters: [],
       }],
-      issues: [],
+      // The server's own finding about the link is what blocks.
+      issues: [{ severity: 'error', code: 'data_pool_link_unavailable', group: 'Checkout Flow', alias: 'customers', message: 'Checkout Flow links "customers" to a data pool that is not available in this project.' }],
     })
     try {
       await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={vi.fn()} initialView="builder" />))

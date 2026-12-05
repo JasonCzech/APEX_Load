@@ -95,7 +95,7 @@ describe('buildScenarioDataView', () => {
   it('orders error rows, then warnings, then the rest by name', () => {
     expect(view().rows.map(row => [row.state, row.key])).toEqual([
       ['error', 'pool:p1'],
-      ['error', 'pool:p-missing'],
+      ['warning', 'pool:p-missing'],
       ['warning', 'missing:sessions'],
       ['ok', 'file:s1:orders'],
       ['ok', 'rlive:queue'],

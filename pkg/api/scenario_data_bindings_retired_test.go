@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -132,5 +133,17 @@ func TestLibraryScenarioBindingsAreStrippedOnImportAndOmittedOnExport(t *testing
 	exported := createScenarioRequestFromStored(&StoredScenario{Name: "Stored", DataPools: []storage.ScenarioDataPoolBinding{{PoolID: "pool-1", Alias: "customers"}}})
 	if len(exported.DataPools) != 0 {
 		t.Fatalf("export carried scenario bindings: %+v", exported.DataPools)
+	}
+}
+
+func TestScenarioOverrideDataSourceHint(t *testing.T) {
+	plain := errors.New("group \"Load\": unique_value requires a positive length")
+	if got := scenarioOverrideDataSourceHint(plain); got != plain {
+		t.Fatalf("an unrelated error changed: %v", got)
+	}
+	missing := errors.New(`group "Load": parameter "email": data_source "customers" does not exist`)
+	got := scenarioOverrideDataSourceHint(missing)
+	if !errors.Is(got, missing) || !strings.Contains(got.Error(), "scenario data bindings are retired") || strings.Contains(got.Error(), "Run settings") {
+		t.Fatalf("hint = %v", got)
 	}
 }

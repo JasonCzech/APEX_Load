@@ -1970,21 +1970,28 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const scenarioProjectTables = useProjectLiveTables(activeProjectId, scenarioDataCheckActive && scenarioCheckUsesProjectTables)
   // The check runs on the steps that show it; elsewhere the rail and preview
   // keep the last result for the same scenario rather than "not checked".
-  const scenarioCheckKey = `${activeProjectId || ''}|${editingId || 'new'}`
+  // Keyed by the builder session and the groups' scripts, so a result never
+  // outlives the draft or the scripts it was taken for.
+  const scenarioCheckKey = `${activeProjectId || ''}|${editingId || 'new'}|${builderSessionRef.current}|${formGroups.map(group => group.script_id).join(',')}`
   const [lastScenarioCheck, setLastScenarioCheck] = useState<{ key: string; data: EffectiveInputsResponse } | null>(null)
   useEffect(() => {
     if (scenarioCheck.data) setLastScenarioCheck({ key: scenarioCheckKey, data: scenarioCheck.data })
   }, [scenarioCheck.data, scenarioCheckKey])
   const scenarioCheckData = scenarioCheck.data ?? (lastScenarioCheck?.key === scenarioCheckKey ? lastScenarioCheck.data : undefined)
+  // The labels may show the last result; blockers and completion read only
+  // the current check, so a stale result never blocks launching.
   const scenarioDataView = useMemo(() => buildScenarioDataView({
-    response: scenarioCheckData,
+    response: scenarioCheck.data,
     scriptsById: scenarioScriptDetails.scriptsById,
     pools: dataPoolsState.pools,
     poolsLoaded: dataPoolsState.loaded,
     projectTables: scenarioProjectTables.tables,
-  }), [dataPoolsState.loaded, dataPoolsState.pools, scenarioCheckData, scenarioProjectTables.tables, scenarioScriptDetails.scriptsById])
+  }), [dataPoolsState.loaded, dataPoolsState.pools, scenarioCheck.data, scenarioProjectTables.tables, scenarioScriptDetails.scriptsById])
+  const scenarioLabelView = useMemo(() => scenarioCheck.data || !scenarioCheckData
+    ? scenarioDataView
+    : buildScenarioDataView({ response: scenarioCheckData, pools: dataPoolsState.pools, poolsLoaded: dataPoolsState.loaded, projectTables: scenarioProjectTables.tables }), [dataPoolsState.loaded, dataPoolsState.pools, scenarioCheck.data, scenarioCheckData, scenarioDataView, scenarioProjectTables.tables])
   const scenarioDataLabel = scenarioCheckData
-    ? datasetKindsSummary(scenarioDataView.summary) || 'No test data'
+    ? datasetKindsSummary(scenarioLabelView.summary) || 'No test data'
     : scenarioCheck.loading ? 'Checking…' : 'Not checked yet'
   const scenarioCheckRetry = scenarioCheck.retry
   const scenarioInputsRetry = scenarioInputs.retry
@@ -5583,9 +5590,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         id: 'data',
         label: 'Test data',
         value: scenarioDataLabel,
-        status: scenarioDataView.rows.some(row => row.state === 'error')
+        status: scenarioLabelView.rows.some(row => row.state === 'error')
           ? 'attention'
-          : scenarioDataView.rows.length > 0
+          : scenarioLabelView.rows.length > 0
             ? 'configured'
             : 'default',
         step: 'data',
@@ -5623,7 +5630,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     rootAssignment.tolerate_generator_loss,
     savedInputWarnings.length,
     scenarioDataLabel,
-    scenarioDataView.rows,
+    scenarioLabelView.rows,
     scenarioGroupNameError,
     scenarioIssues,
     scenarioParameterOverrides,
