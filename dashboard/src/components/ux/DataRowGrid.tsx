@@ -109,6 +109,13 @@ interface DataRowGridProps {
   initialDrafts?: Record<string, string>
   /** Called when the scroll container nears the bottom or fits within its viewport. */
   onScrollNearBottom?: () => void
+  /**
+   * Server-driven sort: with `onSortChange` the header shows the sort control
+   * and aria-sort from `sort`, a click reports the next sort (none → ascending
+   * → descending → none), and the grid does not reorder rows itself.
+   */
+  sort?: GridSort | null
+  onSortChange?: (next: GridSort | null) => void
 }
 
 const draftKey = (rowId: string, column: string) => `${rowId}\u0000${column}`
@@ -131,6 +138,7 @@ export default function DataRowGrid({
   virtualizeAbove, hideUnfilteredRowCount = false, scrollRequest, searchable = false, sortable = false, labels,
   onPasteCells, parsePaste, onRenameColumn, maskedColumns,
   columnLabels, highlightedColumns, columnActions, onCellDraftChange, noRowsMessage, fillPane = false, resetToken, shouldCommitOnUnmount, initialDrafts, onScrollNearBottom,
+  sort: controlledSort, onSortChange,
 }: DataRowGridProps) {
   const tableId = useId()
   const [drafts, setDrafts] = useState<Record<string, string>>(() => (initialDrafts ? { ...initialDrafts } : {}))
@@ -277,7 +285,13 @@ export default function DataRowGrid({
   }
 
   const effectiveColumn = columns.includes(filterColumn) ? filterColumn : ''
-  const effectiveSort = sortable && sort && columns.includes(sort.column) ? sort : null
+  const sortControlled = Boolean(onSortChange)
+  // A controlled sort is the server's: rows arrive already in order.
+  const effectiveSort = !sortControlled && sortable && sort && columns.includes(sort.column) ? sort : null
+  const headerSort = sortControlled
+    ? (controlledSort && columns.includes(controlledSort.column) ? controlledSort : null)
+    : effectiveSort
+  const showSortControls = sortable || sortControlled
   const view = useMemo(
     () => gridView(rows, columns, searchable ? query : '', effectiveColumn, effectiveSort),
     [rows, columns, searchable, query, effectiveColumn, effectiveSort],
@@ -540,6 +554,13 @@ export default function DataRowGrid({
   }, [])
 
   const cycleSort = (column: string) => {
+    if (sortControlled) {
+      const current = headerSort
+      onSortChange?.(!current || current.column !== column
+        ? { column, direction: 'asc' }
+        : current.direction === 'asc' ? { column, direction: 'desc' } : null)
+      return
+    }
     setSort(current => {
       if (!current || current.column !== column) return { column, direction: 'asc' }
       if (current.direction === 'asc') return { column, direction: 'desc' }
@@ -782,7 +803,7 @@ export default function DataRowGrid({
   }
 
   const columnCount = 1 + columns.length + (visibleDetails ? 1 : 0) + (showActions ? 1 : 0)
-  const hasHeadControls = Boolean(onRenameColumn || sortable || columnActions)
+  const hasHeadControls = Boolean(onRenameColumn || showSortControls || columnActions)
 
   return <div ref={rootRef} className="data-grid">
     {(hasDetails || onAddColumn || (onRemoveColumn && unusedColumns.length > 0)) && <div className="data-grid-toolbar">
@@ -875,7 +896,7 @@ export default function DataRowGrid({
             {columns.map((column, colIndex) => {
               const labelText = columnLabel(column, colIndex)
               const rawName = rawColumnName(column)
-              const sortDir = effectiveSort?.column === column ? effectiveSort.direction : null
+              const sortDir = headerSort?.column === column ? headerSort.direction : null
               const sortLabel = sortDir === 'asc'
                 ? `Sort ${labelText} descending`
                 : sortDir === 'desc'
@@ -886,7 +907,7 @@ export default function DataRowGrid({
                 scope="col"
                 key={column}
                 title={hasHeadControls ? undefined : labelText}
-                aria-sort={sortable ? (sortDir === 'asc' ? 'ascending' : sortDir === 'desc' ? 'descending' : 'none') : undefined}
+                aria-sort={showSortControls ? (sortDir === 'asc' ? 'ascending' : sortDir === 'desc' ? 'descending' : 'none') : undefined}
                 className={thClass}
               >
                 {!hasHeadControls ? labelText : <div className="data-grid-head">
@@ -924,8 +945,8 @@ export default function DataRowGrid({
                       }
                     }}
                   /> : <span className="data-grid-head-label" title={labelText}>{labelText}</span>}
-                  {(sortable || columnActions) && <div className="data-grid-head-actions">
-                    {sortable && <button
+                  {(showSortControls || columnActions) && <div className="data-grid-head-actions">
+                    {showSortControls && <button
                       type="button"
                       className={`btn-icon data-grid-sort${sortDir ? ' active' : ''}`}
                       aria-label={sortLabel}
