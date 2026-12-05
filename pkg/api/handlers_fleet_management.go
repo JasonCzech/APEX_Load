@@ -321,6 +321,10 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 	if oldSlot != existing.ExecutionSlot {
 		rebindStatus, rebindErr := s.rebindIdleFleetPoolSlot(r, existing.ID, oldSlot, oldTargetID, existing.ExecutionSlot)
 		if rebindErr != nil {
+			if errors.Is(rebindErr, errNotExecutionLeader) {
+				writeNotExecutionLeader(w, "", rebindErr)
+				return
+			}
 			writeError(w, rebindStatus, rebindErr.Error())
 			return
 		}

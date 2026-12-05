@@ -3787,7 +3787,15 @@ func (tr *TestRunner) captureUsageSnapshotForCadence(projectID string) (*storage
 	if projectID != "" {
 		projectID = normalizeProjectID(projectID)
 	}
-	tests := tr.listOperationalTestSnapshots()
+	if tr.scaleOutEnabled {
+		tr.refreshTestsForHARead()
+	}
+	tr.mu.RLock()
+	tests := make([]*ManagedTest, 0, len(tr.tests))
+	for _, test := range tr.tests {
+		tests = append(tests, cloneManagedTestForReadLocked(test))
+	}
+	tr.mu.RUnlock()
 	return tr.saveUsageAccountingSnapshotFromTests(projectID, tests)
 }
 

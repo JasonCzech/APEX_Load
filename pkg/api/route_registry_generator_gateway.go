@@ -9,7 +9,7 @@ var generatorGatewayAPIRouteCatalog = apiRouteCatalog{
 			return http.HandlerFunc(s.handleGeneratorGatewayConnect)
 		}),
 		newPublicAPIRoute(http.MethodGet, "/api/v1/generator-gateway/slots/{slot}/connect", "handleGeneratorGatewaySlotConnect", func(s *Server) http.Handler {
-			return http.HandlerFunc(s.handleGeneratorGatewayConnect)
+			return http.HandlerFunc(s.handleGeneratorGatewaySlotConnect)
 		}),
 	},
 }

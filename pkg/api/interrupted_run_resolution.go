@@ -621,13 +621,21 @@ func (tr *TestRunner) finalizeAttestedInterruptedEvacuation(ctx context.Context,
 		return err
 	}
 	tr.mu.RLock()
-	proven := tr.tests[test.ID] == test && interruptedEvacuationHasDurableFenceProof(test)
+	current := tr.tests[test.ID]
+	target := test
+	proven := false
+	if current == test && interruptedEvacuationHasDurableFenceProof(test) {
+		proven = true
+	} else if current != nil && interruptedEvacuationHasDurableFenceProof(test) && interruptedEvacuationHasDurableFenceProof(current) {
+		proven = true
+		target = current
+	}
 	tr.mu.RUnlock()
 	if !proven {
 		return errors.New("interrupted run terminal state is not durable yet")
 	}
-	tr.enqueueTerminalRetry("evacuation-guard:"+test.ID, "interrupted evacuation process fences", func() error {
-		return tr.recoverInterruptedRunEvacuation(test)
+	tr.enqueueTerminalRetry("evacuation-guard:"+target.ID, "interrupted evacuation process fences", func() error {
+		return tr.recoverInterruptedRunEvacuation(target)
 	})
 	return nil
 }

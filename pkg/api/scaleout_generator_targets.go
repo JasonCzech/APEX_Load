@@ -519,7 +519,7 @@ func (s *Server) rebindIdleFleetPoolSlot(r *http.Request, poolID string, oldSlot
 	}
 	term, termErr := s.runner.captureExecutionLeaseTerm()
 	if termErr != nil {
-		return http.StatusServiceUnavailable, termErr
+		return 0, termErr
 	}
 	hasLiveTables := func(projectID string) (bool, error) {
 		liveStore, ok := s.store.(interface {
@@ -551,7 +551,7 @@ func (s *Server) rebindIdleFleetPoolSlot(r *http.Request, poolID string, oldSlot
 		}
 	}
 	if !held {
-		return http.StatusServiceUnavailable, errNotExecutionLeader
+		return 0, errNotExecutionLeader
 	}
 	dropReq := dropPoolTargetsRequest{PoolID: poolID, ExecutionTargetID: oldTargetID}
 	if oldSlot == 0 {
@@ -731,10 +731,17 @@ func (s *Server) requireGeneratorExecutionSlot(w http.ResponseWriter, r *http.Re
 	if !s.requireExecutionLeader(w) {
 		return false
 	}
-	if s == nil || !s.scaleOutEnabled || s.runner == nil {
+	if s == nil || s.runner == nil {
 		return true
 	}
 	ownSlot := s.runner.runnerExecutionSlot()
+	if !s.scaleOutEnabled {
+		if ownSlot != 0 {
+			writeError(w, http.StatusConflict, errPrimarySlotRequired.Error())
+			return false
+		}
+		return true
+	}
 	slot, found := s.lookupGeneratorSlot(r.Context(), idOrTarget)
 	if (!found && ownSlot != 0) || (found && slot != ownSlot) {
 		writeOwnerSlotMismatchConflict(w, fmt.Sprintf("generator %q belongs to execution slot %d (this controller holds slot %d)", strings.TrimSpace(idOrTarget), slot, ownSlot))

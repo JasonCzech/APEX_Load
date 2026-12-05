@@ -110,6 +110,11 @@ func (s *Server) allowReverseGatewayAttempt(w http.ResponseWriter, r *http.Reque
 }
 
 // OpenAPI-Responses: 429
+func (s *Server) handleGeneratorGatewaySlotConnect(w http.ResponseWriter, r *http.Request) {
+	s.handleGeneratorGatewayConnect(w, r)
+}
+
+// OpenAPI-Responses: 429
 func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Request) {
 	if s.executionTargetStore == nil || s.reverseGenerators == nil {
 		writeError(w, http.StatusServiceUnavailable, "reverse generator gateway is not configured")

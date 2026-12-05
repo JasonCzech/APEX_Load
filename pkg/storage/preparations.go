@@ -164,13 +164,13 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 	}
 	var owner, status, placementState string
 	var executionSlot int
-	if err = tx.QueryRow(`SELECT project_id,status,COALESCE(execution_slot,0),placement_state FROM tests WHERE id=?`, p.TestID).Scan(&owner, &status, &executionSlot, &placementState); err != nil {
+	if err = tx.QueryRow(`SELECT project_id,status,COALESCE(execution_slot,0),COALESCE(placement_state,'unbound') FROM tests WHERE id=?`, p.TestID).Scan(&owner, &status, &executionSlot, &placementState); err != nil {
 		return nil, err
 	}
 	if owner != p.ProjectID {
 		return nil, &preparationRefusedError{message: "preparation project mismatch"}
 	}
-	if executionSlot != 0 || placementState != "unbound" {
+	if executionSlot != 0 {
 		return nil, &preparationRefusedError{message: "prepared runs require unbound primary execution slot 0"}
 	}
 	var existingID string
@@ -187,6 +187,9 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
+	}
+	if placementState != "unbound" && placementState != "bound_idle" {
+		return nil, &preparationRefusedError{message: "prepared runs require unbound primary execution slot 0"}
 	}
 	if status != "QUEUED" && status != "PENDING" {
 		return nil, &preparationRefusedError{message: "only queued runs may be prepared"}

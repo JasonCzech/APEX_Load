@@ -78723,37 +78723,45 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                description: Upgrades an authenticated generator-originated WebSocket for a specific controller slot to the reverse gRPC transport.
-                properties:
-                  execution_target_id:
-                    type: string
-                  generator_id:
-                    type: string
-                  transport:
-                    type: string
-                required:
-                  - execution_target_id
-                  - generator_id
-                  - transport
+                type: string
         "101":
           description: Switching Protocols
           content:
             application/json:
               schema:
-                type: object
-                description: Upgrades an authenticated generator-originated WebSocket for a specific controller slot to the reverse gRPC transport.
-                properties:
-                  execution_target_id:
-                    type: string
-                  generator_id:
-                    type: string
-                  transport:
-                    type: string
-                required:
-                  - execution_target_id
-                  - generator_id
-                  - transport
+                type: string
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: Public (no authentication required)

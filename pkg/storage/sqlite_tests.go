@@ -174,10 +174,10 @@ func (s *SQLiteStore) writePreparedTestForExecutionSlotWithExecutor(executor tes
 	allowMaterializedPrelaunchAbort := false
 	terminal := isTerminalRunStatus(test.Status)
 	previousStatus := ""
+	existingSlot := 0
 	existingPlacement := ""
 	insertedNew := false
 	{
-		var existingSlot int
 		err := executor.QueryRow(`SELECT execution_slot, COALESCE(placement_state, 'unbound'), COALESCE(status, '') FROM tests WHERE id = ?`, test.ID).
 			Scan(&existingSlot, &existingPlacement, &previousStatus)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -217,6 +217,12 @@ func (s *SQLiteStore) writePreparedTestForExecutionSlotWithExecutor(executor tes
 		updateSet += `, placement_state = 'in_window'`
 	} else if terminal && !strings.EqualFold(canonicalTestStatus(previousStatus), canonicalTestStatus(test.Status)) {
 		updateSet += terminalPlacementStatusAssignment(test.Status)
+	} else if !activeStatus && !terminal && existingSlot == 0 && (existingPlacement == "in_window" || existingPlacement == "completed") {
+		if test.ExecutionGeneration > 0 {
+			updateSet += `, placement_state = 'bound_idle'`
+		} else {
+			updateSet += `, placement_state = 'unbound'`
+		}
 	}
 	query := `INSERT INTO tests (` + insertCols + `)
 			  VALUES (` + insertPlaceholders + `)

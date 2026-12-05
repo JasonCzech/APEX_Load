@@ -78919,20 +78919,37 @@ export interface operations {
     responses: {
       "101": {
         content: {
-          "application/json": {
-            "execution_target_id": string;
-            "generator_id": string;
-            "transport": string;
-          };
+          "application/json": string;
         };
       };
       "2XX": {
         content: {
-          "application/json": {
-            "execution_target_id": string;
-            "generator_id": string;
-            "transport": string;
-          };
+          "application/json": string;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "default": {

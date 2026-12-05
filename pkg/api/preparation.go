@@ -228,7 +228,8 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "test not found")
 		return
 	}
-	if test.executionSlot != 0 || managedTestEffectivePlacementState(test) != "unbound" {
+	ps := managedTestEffectivePlacementState(test)
+	if test.executionSlot != 0 || ps == "granted" {
 		s.runner.mu.RUnlock()
 		writeError(w, http.StatusConflict, "test preparations require primary execution slot 0 in unbound placement")
 		return
