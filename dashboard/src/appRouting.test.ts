@@ -748,6 +748,20 @@ describe('scripts recording routes', () => {
     expect(switched).toEqual({ page: 'scripts', mode: 'record', projectId: 'p2' })
   })
 
+  it('keeps a Run settings tab only with the Run settings step', () => {
+    const view = { page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'run', scenarioRunTab: 'monitoring', projectId: 'p1' } as const
+    expect(viewToLocationHash(view)).toBe('#/tests?view=builder&scenarioId=s1&step=run&runTab=monitoring&projectId=p1')
+    expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+    expect(parseAppViewFromHash('#/tests?view=builder&draftId=d1&step=run&runTab=infrastructure&projectId=p1')).toMatchObject({ scenarioDraftId: 'd1', scenarioRunTab: 'infrastructure' })
+    expect(parseAppViewFromHash('#/tests?view=builder&step=run&runTab=runtime')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioStep: 'run', scenarioRunTab: 'runtime' })
+    // Another step, or an unknown tab, drops it.
+    expect(parseAppViewFromHash('#/tests?view=builder&scenarioId=s1&step=data&runTab=monitoring')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'data' })
+    expect(parseAppViewFromHash('#/tests?view=builder&scenarioId=s1&step=run&runTab=scenario')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'run' })
+    expect(viewToLocationHash({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'review', scenarioRunTab: 'monitoring' })).toBe('#/tests?view=builder&scenarioId=s1&step=review')
+    expect(scenarioRouteForAuthoringState({ view: 'builder', scenarioId: 's1', scenarioStep: 'run', scenarioRunTab: 'monitoring' }, {})).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'run', scenarioRunTab: 'monitoring' })
+    expect(scenarioRouteForAuthoringState({ view: 'builder', scenarioId: 's1', scenarioStep: 'data', scenarioRunTab: 'monitoring' }, {})).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'data' })
+  })
+
   it('round-trips builder steps for drafts, bare builder, scenarioDraftId alias, and scenarioRouteForAuthoringState', () => {
     expect(parseAppViewFromHash('#/tests?view=builder&draftId=d1&step=run&projectId=p1')).toEqual({
       page: 'tests',

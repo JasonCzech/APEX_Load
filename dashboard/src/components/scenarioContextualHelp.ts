@@ -14,7 +14,7 @@ export {
 } from './scenarioFieldHelpCatalog'
 
 export type ScenarioRightRailTab = 'preview' | 'help' | 'configured'
-export type ScenarioRunHelpSection = 'composition' | 'stages' | 'phases' | 'advanced' | 'runtime' | 'infrastructure'
+export type ScenarioRunHelpSection = 'composition' | 'stages' | 'phases' | 'advanced' | 'runtime' | 'monitoring' | 'infrastructure'
 export type RuntimeViewHelpId = 'summary' | CanonicalRuntimeGroupId
 export type ScenarioRuntimeHelpScope = 'defaults' | 'group'
 
@@ -47,7 +47,7 @@ export function defaultScenarioRightRailTab(
   if (
     step === 'scripts'
     || step === 'data'
-    || (step === 'run' && (runSection === 'runtime' || runSection === 'infrastructure'))
+    || (step === 'run' && (runSection === 'runtime' || runSection === 'monitoring' || runSection === 'infrastructure'))
   ) {
     return 'help'
   }
@@ -287,6 +287,19 @@ export function getScenarioStepHelp(
       if (runSection === 'runtime') {
         return getRuntimeSubtabHelp(options?.runtimeView, options?.runtimeScope)
       }
+      if (runSection === 'monitoring') {
+        return {
+          eyebrow: 'Step 3 · Monitoring',
+          title: 'Monitor sources and pass/fail criteria',
+          summary: 'Bind monitor sources to a saved scenario so its runs collect infrastructure metrics, and add optional pass/fail criteria evaluated after collection.',
+          points: [
+            'Monitor bindings save separately from the scenario: save them here before leaving the builder.',
+            'Criteria never stop load early; missing evidence is not evaluated, and required incomplete monitoring makes the result inconclusive.',
+          ],
+          docsHash: EXECUTION_GUIDE_HASH,
+          docsLabel: 'Read Launching a Test',
+        }
+      }
       if (runSection === 'infrastructure') {
         return {
           eyebrow: 'Step 3 · Placement',
@@ -316,11 +329,11 @@ export function getScenarioStepHelp(
     case 'data':
       return {
         eyebrow: 'Step 4 · Data',
-        title: 'Bind pools, live tables, and monitor rules',
+        title: 'Bind pools and live tables',
         summary: 'Attach parameterized datasets and project live tables required by your script aliases.',
         points: [
           'Snapshot copies a read-only slice per run; Run creates an ephemeral producer/consumer queue; Project connects a persistent shared live table.',
-          'Saved scenarios can also bind monitoring readiness rules so degraded telemetry gates launch or flags results.',
+          'Monitor bindings and criteria are under Run settings › Monitoring.',
         ],
         docsHash: LIVE_TABLES_GUIDE_HASH,
         docsLabel: 'Read Project Live Tables',

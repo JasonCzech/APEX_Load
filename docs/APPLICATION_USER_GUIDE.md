@@ -1202,7 +1202,8 @@ groups, one row per group (an empty draft can instead copy a saved scenario).
 its recommended variant, another variant can be picked instead, and **Next** moves on.
 Goal-Driven asks for its targets in a sizing dialog, and Traffic Profile for its
 demand source. **Run settings** has one row of tabs for target load, ramp pattern, run
-phases, advanced settings, the browser and script runtime, and generator assignment;
+phases, advanced settings, the browser and script runtime, monitoring (the
+scenario's monitor bindings and pass/fail criteria), and generator assignment;
 then come **Data** (**Test data and parameters**) and **Review**. Every step it has
 been through is marked done, and **Save scenario** is on every step. The builder
 warns, without stopping you, when another scenario already has the name you type.
