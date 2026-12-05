@@ -9382,7 +9382,7 @@ describe('ScriptEditor', () => {
         root.render(<ScriptEditor initialScript={focusScript()} initialFocusedDataSourceName="orders" />)
       })
       expect(pressedSection()).toMatch(/^Shared|^Supplied/)
-      expect(container.querySelector('nav[aria-label="Scenario data selection"] button[aria-current="true"]')?.textContent).toContain('orders')
+      expect(container.querySelector('nav[aria-label="Run-time data selection"] button[aria-current="true"]')?.textContent).toContain('orders')
       await act(async () => root.unmount())
       root = createRoot(container)
       await act(async () => {
