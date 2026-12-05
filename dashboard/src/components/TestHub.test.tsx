@@ -2413,6 +2413,7 @@ describe('TestHub', () => {
     expect(tabs.map(tab => tab.textContent)).toEqual([
       'Target load', 'Ramp pattern', 'Run phases', 'Advanced settings',
       'Runtime settings',
+      'Parameters',
       'Monitoring',
       'Controller/generator',
     ])
@@ -6503,7 +6504,7 @@ describe('TestHub', () => {
     }
   })
 
-  it('saves parameter overrides from the Data step and reports their count on Review', async () => {
+  it('saves parameter overrides from Run settings › Parameters and reports their count on Review', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(FALLBACK_DSL_PARAMETER_CATALOG), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -6533,12 +6534,13 @@ describe('TestHub', () => {
       await selectManualShapeByName('Closed VUser')
 
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      await clickWizardStep('Data')
+      await clickWizardStep('Run settings')
+      await clickRunSettingsTab('Parameters')
       await act(async () => { vi.advanceTimersByTime(650) })
       vi.useRealTimers()
       await flushPromises()
 
-      expect(container.querySelector('.scenario-data-editor h4')?.textContent).toBe('Test data and parameters')
+      expect(container.querySelector('#scenario-run-settings-parameters-tab')?.getAttribute('aria-selected')).toBe('true')
       const editParam = container.querySelector<HTMLButtonElement>('button[aria-label="Edit env"]')
       expect(editParam).toBeTruthy()
       await act(async () => { editParam?.click() })
@@ -6566,6 +6568,105 @@ describe('TestHub', () => {
     } finally {
       vi.useRealTimers()
       vi.unstubAllGlobals()
+    }
+  })
+
+  it('requests effective inputs and the data check on the Parameters tab, and not on Start or Review', async () => {
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      groups: [{
+        name: 'Checkout Flow',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Flow',
+        data: [],
+        parameters: [{
+          name: 'env',
+          source: 'script',
+          overridden_fields: {},
+          script: { name: 'env', type: 'list', values: ['dev', 'prod'], selection: 'sequential' },
+          effective: { name: 'env', type: 'list', values: ['dev', 'prod'], selection: 'sequential' },
+        }],
+      }],
+      issues: [],
+    })
+    try {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+      await flushPromises()
+      await chooseLibraryScriptForGroup()
+      await selectManualShapeByName('Closed VUser')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await clickWizardStep('Start')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      expect(apiMock.getScenarioEffectiveInputs).not.toHaveBeenCalled()
+
+      await clickWizardStep('Run settings')
+      await clickRunSettingsTab('Parameters')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      vi.useRealTimers()
+      await flushPromises()
+      const requests = apiMock.getScenarioEffectiveInputs.mock.calls.map(call => call[0] as Record<string, unknown>)
+      // The inputs request (no bindings) and the data check (with this layer's bindings).
+      expect(requests.some(request => !('data_pools' in request))).toBe(true)
+      expect(requests.some(request => 'data_pools' in request)).toBe(true)
+      const panel = container.querySelector('#scenario-run-settings-panel .inputs-panel')
+      expect(panel).toBeTruthy()
+      expect(panel?.querySelector('.inputs-bindings')).toBeNull()
+      expect(panel?.querySelector('button[aria-label="Edit env"]')).toBeTruthy()
+
+      apiMock.getScenarioEffectiveInputs.mockClear()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await clickWizardStep('Review')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      vi.useRealTimers()
+      await flushPromises()
+      expect(apiMock.getScenarioEffectiveInputs).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the Data step shows parameters read-only with a jump to Run settings', async () => {
+    apiMock.getScenarioEffectiveInputs.mockResolvedValue({
+      groups: [{
+        name: 'Checkout Flow',
+        group_index: 0,
+        script_id: 'script-1',
+        script_name: 'Checkout Flow',
+        data: [],
+        parameters: [{
+          name: 'env',
+          source: 'script',
+          overridden_fields: {},
+          script: { name: 'env', type: 'list', values: ['dev', 'prod'], selection: 'sequential' },
+          effective: { name: 'env', type: 'list', values: ['dev', 'prod'], selection: 'sequential' },
+        }],
+      }],
+      issues: [],
+    })
+    try {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
+      await flushPromises()
+      await chooseLibraryScriptForGroup()
+      await selectManualShapeByName('Closed VUser')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await clickWizardStep('Data')
+      await act(async () => { vi.advanceTimersByTime(650) })
+      vi.useRealTimers()
+      await flushPromises()
+
+      const dataPanel = container.querySelector('.scenario-data-editor .inputs-panel')
+      expect(dataPanel?.textContent).toContain('env')
+      expect(dataPanel?.querySelector('button[aria-label="Edit env"]')).toBeNull()
+      expect(container.querySelector('.scenario-data-parameters-note')?.textContent).toContain('Parameters are edited in Run settings.')
+      const jump = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-data-parameters-note button')).find(button => button.textContent === 'Edit in Run settings')
+      await act(async () => { jump?.click() })
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushPromises()
+      expect(container.querySelector('#scenario-run-settings-parameters-tab')?.getAttribute('aria-selected')).toBe('true')
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+      expect(document.activeElement?.id).toBe('scenario-run-settings-parameters-tab')
+    } finally {
+      vi.useRealTimers()
     }
   })
 
@@ -6724,7 +6825,8 @@ describe('TestHub', () => {
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      await clickWizardStep('Data')
+      await clickWizardStep('Run settings')
+      await clickRunSettingsTab('Parameters')
       await act(async () => { vi.advanceTimersByTime(650) })
       vi.useRealTimers()
       await flushPromises()
@@ -6737,13 +6839,13 @@ describe('TestHub', () => {
       await clickWizardStep('Review')
       await clickButton('Save scenario')
       await flushPromises()
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('Open Test data and parameters to fix it.')
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('Open Run settings › Parameters to fix it.')
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('keeps parameter overrides isolated per index when groups share a name on the Data step', async () => {
+  it('keeps parameter overrides isolated per index when groups share a name on the Parameters tab', async () => {
     const duplicated: StoredScenario = {
       ...scenarioFixture('scenario-dup-names', 'Duplicate Group Names'),
       script_count: 2,
@@ -6798,7 +6900,8 @@ describe('TestHub', () => {
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      await clickWizardStep('Data')
+      await clickWizardStep('Run settings')
+      await clickRunSettingsTab('Parameters')
       await act(async () => { vi.advanceTimersByTime(650) })
       vi.useRealTimers()
       await flushPromises()
@@ -8471,7 +8574,7 @@ describe('TestHub', () => {
     const monitoringItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Monitoring'))!
     expect(monitoringItem.textContent).toContain('Set')
     expect(monitoringItem.textContent).toContain('1 criterion')
-    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Data & parameters'))!
+    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Test data'))!
     expect(dataItem.textContent).toContain('Default')
     await act(async () => Array.from(monitoringItem.querySelectorAll('button')).find(b => b.textContent === 'Edit monitoring')!.click())
     expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
@@ -8705,7 +8808,7 @@ describe('TestHub', () => {
     expect(container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')?.value).toBe('33')
   })
 
-  it('routes Stepped Ramp divisibility errors to Run phases, shows parameter overrides on Data rail, and surfaces Joint evidence blockers on Review', async () => {
+  it('routes Stepped Ramp divisibility errors to Run phases, shows parameter overrides on their rail item, and surfaces Joint evidence blockers on Review', async () => {
     apiMock.listScenarios.mockResolvedValue({
       scenarios: [{
         ...scenarioFixture('scenario-rail-rt', 'Rail Parity Source'),
@@ -8736,14 +8839,17 @@ describe('TestHub', () => {
     await act(async () => { stepFix.click() })
     expect(getDurationFieldByLabel(container, 'Duration')?.input.value).toBe('10')
 
-    // Configured rail Tune run also lands on Run phases for divisibility, and Data & parameters reflects parameter overrides without "No data pool".
+    // Configured rail Tune run also lands on Run phases for divisibility, and Parameter overrides reflects the override.
     const rail = container.querySelector('.scenario-right-rail')!
     const configuredTab = Array.from(rail.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.startsWith('Configured'))!
     await act(async () => configuredTab.click())
-    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Data & parameters'))!
-    expect(dataItem.textContent).toContain('Set')
-    expect(dataItem.textContent).toContain('1 parameter override(s)')
-    expect(dataItem.textContent).not.toContain('No data pool')
+    const parametersItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Parameter overrides'))!
+    expect(parametersItem.textContent).toContain('Set')
+    expect(parametersItem.textContent).toContain('1 override')
+    const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Test data'))!
+    expect(dataItem.textContent).toContain('No data pool')
+    await act(async () => { Array.from(parametersItem.querySelectorAll('button')).find(b => b.textContent === 'Edit overrides')!.click() })
+    expect(container.querySelector('#scenario-run-settings-parameters-tab')?.getAttribute('aria-selected')).toBe('true')
 
     const runItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Run timing & protection'))!
     expect(runItem.textContent).toContain('Needs attention')

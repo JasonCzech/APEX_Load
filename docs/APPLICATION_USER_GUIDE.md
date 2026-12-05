@@ -653,9 +653,10 @@ A dash marks a cell the row doesn't set. **Show row details** adds each row's st
 version and last update, and rows that runs skip (consumed, disabled and the like)
 say so beside their number. CSV export writes the columns in the same order.
 
-In a scenario's Data step (**Test data and parameters**), each group lists its **Data**
+In a scenario's Data step (**Test data**), each group lists its **Data**
 (every alias the script reads or changes, its columns, its table steps, and whether a step
-reads a row each iteration (`{{data.alias.column}}`)) and **Parameters** above **Data bindings**. An alias no binding supplies has **Bind**,
+reads a row each iteration (`{{data.alias.column}}`)) and, read-only, its **Parameters**, above **Data bindings**.
+Parameters are edited in **Run settings › Parameters** (**Edit in Run settings**). An alias no binding supplies has **Bind**,
 which adds a binding with that alias: a read-only snapshot, or a live table for this
 run when the scripts run table steps on it. **Add data binding** adds an empty one;
 picking its data pool names the alias after the data pool (`Customer accounts` becomes
@@ -703,7 +704,11 @@ for a named script parameter (`parameter_overrides`): unnamed fields keep the sc
 definition. Overrides merge in order — script, then scenario group, then execution plan
 entry, then run request (**New run**) — with later layers winning per field. Identity and
 algorithm fields (`name`, `type`, `scope`, `scope_id`, `random_algorithm`) cannot be
-overridden. Overriding a parameter missing from the script warns when saving the scenario
+overridden. The scenario builder (**Run settings › Parameters**) does not repoint a
+parameter to another dataset or column; execution plan entries and runs can. A scenario
+override that already repoints one (saved through the API or before this rule) still
+applies and shows locked in the dialog; **Reset** clears it.
+Overriding a parameter missing from the script warns when saving the scenario
 and fails when starting a run; credential-shaped names and literal credential values are
 refused as in the script editor. For an already queued run, **Edit inputs** opens the
 queued-run inputs dialog (**Save to run**), which edits full parameter lists separately.
@@ -1202,14 +1207,18 @@ groups, one row per group (an empty draft can instead copy a saved scenario).
 its recommended variant, another variant can be picked instead, and **Next** moves on.
 Goal-Driven asks for its targets in a sizing dialog, and Traffic Profile for its
 demand source. **Run settings** has one row of tabs for target load, ramp pattern, run
-phases, advanced settings, the browser and script runtime, monitoring (the
-scenario's monitor bindings and pass/fail criteria), and generator assignment;
-then come **Data** (**Test data and parameters**) and **Review**. Every step it has
+phases, advanced settings, the browser and script runtime, parameters (per-group
+parameter overrides), monitoring (the scenario's monitor bindings and pass/fail
+criteria), and generator assignment;
+then come **Data** (**Test data**) and **Review**. Every step it has
 been through is marked done, and **Save scenario** is on every step. The builder
 warns, without stopping you, when another scenario already has the name you type.
 
-On the **Data** step, the **Inputs** panel pairs scenario data bindings with
-per-group parameter overrides (**Edit** and **Reset**). Creating a new data pool
+On the **Data** step, the **Inputs** panel lists scenario data bindings beside each
+group's parameters. Per-group parameter overrides (**Edit** and **Reset**) are made in
+**Run settings › Parameters**, which can change a parameter's values and selection
+policy but not the dataset or column it reads (change that in the script editor).
+Creating a new data pool
 or importing rows via **Create a data pool without leaving this draft** requires data-pool
 management permission.
 

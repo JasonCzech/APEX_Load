@@ -14,7 +14,7 @@ export {
 } from './scenarioFieldHelpCatalog'
 
 export type ScenarioRightRailTab = 'preview' | 'help' | 'configured'
-export type ScenarioRunHelpSection = 'composition' | 'stages' | 'phases' | 'advanced' | 'runtime' | 'monitoring' | 'infrastructure'
+export type ScenarioRunHelpSection = 'composition' | 'stages' | 'phases' | 'advanced' | 'runtime' | 'parameters' | 'monitoring' | 'infrastructure'
 export type RuntimeViewHelpId = 'summary' | CanonicalRuntimeGroupId
 export type ScenarioRuntimeHelpScope = 'defaults' | 'group'
 
@@ -47,7 +47,7 @@ export function defaultScenarioRightRailTab(
   if (
     step === 'scripts'
     || step === 'data'
-    || (step === 'run' && (runSection === 'runtime' || runSection === 'monitoring' || runSection === 'infrastructure'))
+    || (step === 'run' && (runSection === 'runtime' || runSection === 'parameters' || runSection === 'monitoring' || runSection === 'infrastructure'))
   ) {
     return 'help'
   }
@@ -286,6 +286,19 @@ export function getScenarioStepHelp(
       }
       if (runSection === 'runtime') {
         return getRuntimeSubtabHelp(options?.runtimeView, options?.runtimeScope)
+      }
+      if (runSection === 'parameters') {
+        return {
+          eyebrow: 'Step 3 · Parameters',
+          title: 'Per-group parameter overrides',
+          summary: "Adjust a script group's parameter values and selection policy for this scenario's runs.",
+          points: [
+            'The builder changes how a parameter reads its data, not which dataset or column it reads; change that in the script editor. An older override that repoints one shows locked; Reset clears it.',
+            'Execution plan entries and individual runs can still override these values.',
+          ],
+          docsHash: SCENARIO_GUIDE_HASH,
+          docsLabel: 'Read Building a Scenario',
+        }
       }
       if (runSection === 'monitoring') {
         return {

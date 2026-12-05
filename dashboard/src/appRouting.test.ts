@@ -754,6 +754,7 @@ describe('scripts recording routes', () => {
     expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
     expect(parseAppViewFromHash('#/tests?view=builder&draftId=d1&step=run&runTab=infrastructure&projectId=p1')).toMatchObject({ scenarioDraftId: 'd1', scenarioRunTab: 'infrastructure' })
     expect(parseAppViewFromHash('#/tests?view=builder&step=run&runTab=runtime')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioStep: 'run', scenarioRunTab: 'runtime' })
+    expect(parseAppViewFromHash('#/tests?view=builder&step=run&runTab=parameters')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioStep: 'run', scenarioRunTab: 'parameters' })
     // Another step, or an unknown tab, drops it.
     expect(parseAppViewFromHash('#/tests?view=builder&scenarioId=s1&step=data&runTab=monitoring')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'data' })
     expect(parseAppViewFromHash('#/tests?view=builder&scenarioId=s1&step=run&runTab=scenario')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'run' })

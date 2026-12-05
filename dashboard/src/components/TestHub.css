@@ -2430,6 +2430,7 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
   background: var(--bg-primary); color: var(--text-primary); font: inherit;
 }
 .csv-driven-panel .settings-grid, .scenario-data-editor .settings-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; }
+.scenario-data-parameters-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--text-secondary, inherit); }
 .scenario-data-editor fieldset { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin: 12px 0; }
 .scenario-data-editor fieldset.scenario-data-editor-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 .scenario-data-needs { margin: 12px 0; }
