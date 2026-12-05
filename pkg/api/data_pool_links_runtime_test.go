@@ -318,7 +318,7 @@ func TestCreatedTestRecordsTheTypeOfTheDatasetItsBindingReplaced(t *testing.T) {
 		t.Fatalf("restored types = %v", restored[0].ReplacedScriptSourceTypes)
 	}
 	restored[0].baseScript = nil
-	groups, _, err := (*TestRunner)(nil).evaluateManagedTestGroupsInputs(storage.DefaultProjectID, restored, []storage.ScenarioDataPoolBinding{override}, nil, store, false)
+	groups, _, err := (*TestRunner)(nil).evaluateManagedTestGroupsInputs(storage.DefaultProjectID, restored, []storage.ScenarioDataPoolBinding{override}, store, false)
 	if err != nil {
 		t.Fatal(err)
 	}
