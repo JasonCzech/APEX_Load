@@ -203,7 +203,7 @@ Every row proves each property with a named test (`TestLifecycleParityProperties
 - Capability and policy gates: `components/TestHub.test.tsx`: converts a newly disabled selected shape to Custom Workload; `TestLibraryScenarioPreservesAndEnforcesWorkloadShapeIdentity`
 - Pending edits: `components/TestHub.test.tsx`: retains a scenario script review with later edits and returns after a finished save; `workflow-scenario-composition.spec.ts`: scenario prerequisite saves retain archive siblings and later editor changes
 - Dirty navigation: `components/TestHub.test.tsx`: keeps a saved project draft when later unsaved edits are discarded
-- Delayed replies: `components/TestHub.test.tsx`: does not attach a late data-pool result to a replacement draft
+- Delayed replies: `components/TestHub.test.tsx`: drops an in-flight validation result after the draft changes
 - Exact resolved payload: `components/TestHub.test.tsx`: creates a scenario from the typed form payload
 - Durable reopen: `workflow-scenario-composition.spec.ts`: scenario rename and reopen retain Results, WebSocket, named shape and group timing intent; `components/TestHub.test.tsx`: autosaves builder progress so a reload offers to resume it; `components/TestHub.test.tsx`: continues from the scenario as it is now when a save replays an earlier create (AUTH-1)
 
