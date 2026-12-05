@@ -68956,6 +68956,9 @@ paths:
                   total:
                     type: integer
                     format: int64
+                  unfiltered_total:
+                    type: integer
+                    format: int64
                 required:
                   - count
                   - data_pool
@@ -68966,6 +68969,7 @@ paths:
                   - revision
                   - rows
                   - total
+                  - unfiltered_total
         "400":
           description: Bad Request
           content:
@@ -68988,6 +68992,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "409":
           description: Conflict
           content:
@@ -69041,7 +69051,31 @@ paths:
           schema:
             type: integer
             format: int64
+        - name: order
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: revision
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
         - name: run_columns
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: search
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: sort
           in: query
           description: Handler-defined query parameter.
           required: false
@@ -69244,6 +69278,9 @@ paths:
                   total:
                     type: integer
                     format: int64
+                  unfiltered_total:
+                    type: integer
+                    format: int64
                 required:
                   - count
                   - has_more
@@ -69253,6 +69290,7 @@ paths:
                   - revision
                   - rows
                   - total
+                  - unfiltered_total
         "400":
           description: Bad Request
           content:
@@ -69275,6 +69313,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "409":
           description: Conflict
           content:
@@ -69289,6 +69333,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "501":
           description: Not Implemented
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -69322,6 +69372,30 @@ paths:
           schema:
             type: integer
             format: int64
+        - name: order
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: revision
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: search
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: sort
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
       tags:
         - Data Pools
       x-handler: handleListDataPoolRows

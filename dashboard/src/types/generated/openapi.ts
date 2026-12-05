@@ -84099,7 +84099,11 @@ export interface operations {
         "cursor"?: string;
         "limit"?: number;
         "offset"?: number;
+        "order"?: string;
+        "revision"?: string;
         "run_columns"?: string;
+        "search"?: string;
+        "sort"?: string;
       };
     };
     requestBody?: never;
@@ -84142,6 +84146,7 @@ export interface operations {
               "scanned_rows": number;
             }) | null;
             "total": number;
+            "unfiltered_total": number;
           };
         };
       };
@@ -84156,6 +84161,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -138180,6 +138190,10 @@ export interface operations {
         "cursor"?: string;
         "limit"?: number;
         "offset"?: number;
+        "order"?: string;
+        "revision"?: string;
+        "search"?: string;
+        "sort"?: string;
       };
     };
     requestBody?: never;
@@ -138203,6 +138217,7 @@ export interface operations {
               "version": number;
             }) | null>;
             "total": number;
+            "unfiltered_total": number;
           };
         };
       };
@@ -138221,6 +138236,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -138232,6 +138252,11 @@ export interface operations {
         };
       };
       "501": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };

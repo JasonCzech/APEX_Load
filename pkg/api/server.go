@@ -439,6 +439,14 @@ type Server struct {
 	peerTransportOnce     sync.Once
 	peerTransport         *http.Transport
 	peerTransportErr      error
+
+	// dataPoolRowQuerySlots admits data pool row searches and sorts, which
+	// read the whole pool (data_pool_row_query.go).
+	dataPoolRowQuerySlotsOnce sync.Once
+	dataPoolRowQuerySlots     chan struct{}
+	// dataPoolRowQueryWait overrides how long a row query waits for a slot
+	// (tests only; zero means dataPoolRowQueryGateWait).
+	dataPoolRowQueryWait time.Duration
 }
 
 type serverSemaphores struct {
