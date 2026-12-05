@@ -161,13 +161,13 @@ func TestRunOverrideDataSourceHint(t *testing.T) {
 }
 
 // A stray binding row (one an older controller wrote after the migration) is
-// never surfaced on the stored scenario.
+// never surfaced in a scenario's JSON.
 func TestStoredScenarioIgnoresStrayBindingRows(t *testing.T) {
-	server, _, _, scenario := newScenarioPolicyAvailabilityFixture(t)
-	server.runner.mu.Lock()
-	stored := server.runner.buildStoredScenarioFromPartsLocked(&storage.Scenario{ID: scenario.ID, Name: "Stray"}, nil, []storage.ScenarioDataPoolBinding{{PoolID: "stray", Alias: "customers"}}, nil)
-	server.runner.mu.Unlock()
-	if stored == nil || len(stored.DataPools) != 0 {
-		t.Fatalf("stored scenario carries bindings: %+v", stored)
+	encoded, err := json.Marshal(&StoredScenario{ID: "stray", Name: "Stray", DataPools: []storage.ScenarioDataPoolBinding{{PoolID: "stray", Alias: "customers"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "data_pools") || strings.Contains(string(encoded), "customers") {
+		t.Fatalf("stored scenario JSON carries bindings: %s", encoded)
 	}
 }

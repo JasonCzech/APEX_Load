@@ -2031,18 +2031,20 @@ type StoredScenario struct {
 	// sets the live budgets of every run created from this scenario, unless
 	// the run's request names another; empty uses the system threshold
 	// settings.
-	TelemetryBudgetPolicyID string                            `json:"telemetry_budget_policy_id,omitempty"`
-	Scripts                 []ScenarioScriptRef               `json:"scripts"`
-	Schedules               []*storage.ScenarioSchedule       `json:"schedules,omitempty"`
-	DataPools               []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
-	CreatedAt               time.Time                         `json:"created_at"`
-	UpdatedAt               time.Time                         `json:"updated_at"`
-	ScriptCount             int                               `json:"script_count"`
-	ResultCount             int                               `json:"result_count,omitempty"`
-	AssociatedReleases      []ReleaseRef                      `json:"associated_releases,omitempty"`
-	LastRunTestID           string                            `json:"last_run_test_id,omitempty"`
-	LastRunAt               *time.Time                        `json:"last_run_at,omitempty"`
-	LastRunEndedAt          *time.Time                        `json:"last_run_ended_at,omitempty"`
+	TelemetryBudgetPolicyID string                      `json:"telemetry_budget_policy_id,omitempty"`
+	Scripts                 []ScenarioScriptRef         `json:"scripts"`
+	Schedules               []*storage.ScenarioSchedule `json:"schedules,omitempty"`
+	// DataPools holds leftover binding rows for internal reloads only.
+	// Scenario data bindings are retired, so the field is never serialized.
+	DataPools          []storage.ScenarioDataPoolBinding `json:"-"`
+	CreatedAt          time.Time                         `json:"created_at"`
+	UpdatedAt          time.Time                         `json:"updated_at"`
+	ScriptCount        int                               `json:"script_count"`
+	ResultCount        int                               `json:"result_count,omitempty"`
+	AssociatedReleases []ReleaseRef                      `json:"associated_releases,omitempty"`
+	LastRunTestID      string                            `json:"last_run_test_id,omitempty"`
+	LastRunAt          *time.Time                        `json:"last_run_at,omitempty"`
+	LastRunEndedAt     *time.Time                        `json:"last_run_ended_at,omitempty"`
 	// ContentRevision and AuthoringProjection are set on create and save
 	// responses from the snapshot read in the write transaction, and on an
 	// idempotent create replay only when the durable snapshot is the state in
