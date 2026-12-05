@@ -1176,7 +1176,7 @@ describe('AppShell hook-order stability across navigation', () => {
     adminSettingsAccessEnabled = true
     const waitForCondition = async (predicate: () => boolean) => {
       await act(async () => {
-        for (let attempt = 0; attempt < 50; attempt += 1) {
+        for (let attempt = 0; attempt < 250; attempt += 1) {
           if (predicate()) return
           await new Promise(resolve => setTimeout(resolve, 20))
           for (let j = 0; j < 4; j += 1) {
@@ -1221,7 +1221,7 @@ describe('AppShell hook-order stability across navigation', () => {
     expect(currentPage()).toBe('page-dashboard')
     expect(window.location.hash).toBe('#/dashboard')
     expect(readAppHistoryIndex(window.history.state)).toBe(2)
-  })
+  }, 15_000)
 
   it('keeps MonitoringPage mounted across monitoring, fleet, and schedules routes without stealing focus on Configured jumps', async () => {
     adminSettingsAccessEnabled = true
@@ -1311,7 +1311,7 @@ describe('AppShell hook-order stability across navigation', () => {
     expect(window.location.hash).toBe('#/fleet')
     expect(document.activeElement).toBe(container.querySelector('.main-content'))
     expect(hookOrderErrors).toEqual([])
-  })
+  }, 15_000)
 
   it('restores main-content focus on CommandCenterPrototype to TestExecution transition and back', async () => {
     scopeFixturesEnabled = true

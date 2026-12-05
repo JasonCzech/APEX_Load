@@ -238,7 +238,7 @@ test('current paused values and parameter receipts survive inspection without co
   await stableInspections(request, afterRequest)
   await page.screenshot({ path: testInfo.outputPath('paused-runtime-receipts.png'), fullPage: true })
   // The sidebar starts as a collapsed icon rail; collapse it only if it was expanded.
-  const collapseSidebar = page.getByRole('button', { name: 'Collapse sidebar', exact: true })
+  const collapseSidebar = page.getByRole('button', { name: 'Hide', exact: true })
   if (await collapseSidebar.isVisible()) await collapseSidebar.click()
   await expect(page.locator('.sidebar')).toHaveClass(/collapsed/)
   try {
