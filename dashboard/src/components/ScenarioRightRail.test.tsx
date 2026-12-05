@@ -182,7 +182,7 @@ describe('ScenarioRightRail', () => {
     const help = getScenarioStepHelp('run', { runSection: 'monitoring' })
     expect(help.eyebrow).toBe('Step 3 · Monitoring')
     expect(help.title).toBe('Monitor sources and pass/fail criteria')
-    expect(getScenarioStepHelp('data').title).toBe('Bind pools and live tables')
+    expect(getScenarioStepHelp('data').title).toBe('Review the data your scripts read')
     expect(SCENARIO_FIELD_HELP['run.monitor_bindings']?.scopeLabel).toBe('Saved scenario · Run settings')
     expect(SCENARIO_FIELD_HELP['run.monitor_rules']?.scopeLabel).toBe('Scenario · Run settings')
     expect(SCENARIO_FIELD_HELP['data.monitor_bindings']).toBeUndefined()
