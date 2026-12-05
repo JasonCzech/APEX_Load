@@ -6620,6 +6620,7 @@ export interface operations {
                 "inputs"?: (Record<string, unknown>) | null;
                 "joint_evidence"?: (Record<string, unknown>) | null;
                 "live_tables"?: Array<Record<string, unknown>>;
+                "metric_slas"?: (Record<string, unknown>) | null;
                 "policy_pins"?: (Array<{
                   "applied"?: boolean;
                   "id"?: string;
@@ -6715,6 +6716,27 @@ export interface operations {
                 "retained_items"?: number;
                 "truncated_items"?: number;
               }) | null;
+              "metric_sla_evaluation"?: ({
+                "evaluated_at"?: string;
+                "results"?: number;
+                "slas"?: number;
+                "window_end"?: string;
+                "window_start"?: string;
+              }) | null;
+              "metric_sla_results"?: Array<{
+                "coverage_pct"?: number;
+                "legacy"?: boolean;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "series"?: Array<Record<string, unknown>>;
+                "series_breached"?: number;
+                "series_evaluated"?: number;
+                "series_not_evaluated"?: number;
+                "series_truncated"?: boolean;
+                "sla"?: Record<string, unknown>;
+                "status"?: string;
+                "unit"?: string;
+              }>;
               "monitor_coverage"?: Array<{
                 "appdynamics"?: (Record<string, unknown>) | null;
                 "batches"?: number;
@@ -6725,15 +6747,18 @@ export interface operations {
                 "elastic"?: (Record<string, unknown>) | null;
                 "elastic_ingestion_watermark"?: string;
                 "executor_mode"?: string;
+                "interval_seconds"?: number;
                 "job_id"?: string;
                 "management_incomplete_snapshots"?: number;
                 "management_snapshots"?: number;
+                "pack"?: string;
                 "prometheus"?: (Record<string, unknown>) | null;
                 "provider_coverage"?: Record<string, Record<string, unknown>>;
                 "query_watermark"?: string;
                 "reason"?: string;
                 "required"?: boolean;
                 "source_id"?: string;
+                "source_name"?: string;
                 "source_revision"?: number;
                 "state"?: string;
                 "topology"?: Array<Record<string, unknown>>;
@@ -6812,6 +6837,7 @@ export interface operations {
                 "inputs"?: (Record<string, unknown>) | null;
                 "joint_evidence"?: (Record<string, unknown>) | null;
                 "live_tables"?: Array<Record<string, unknown>>;
+                "metric_slas"?: (Record<string, unknown>) | null;
                 "policy_pins"?: (Array<{
                   "applied"?: boolean;
                   "id"?: string;
@@ -12167,6 +12193,49 @@ export interface operations {
             "duration_ms": number;
             "error"?: string;
             "errors": number;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
             "monitor_rule_results"?: Array<{
               "approximate"?: boolean;
               "coverage_pct": number;
@@ -42702,6 +42771,49 @@ export interface operations {
             "duration_ms": number;
             "error"?: string;
             "errors": number;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
             "monitor_rule_results"?: Array<{
               "approximate"?: boolean;
               "coverage_pct": number;
@@ -83359,6 +83471,49 @@ export interface operations {
             "duration_ms": number;
             "error"?: string;
             "errors": number;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
             "monitor_rule_results"?: Array<{
               "approximate"?: boolean;
               "coverage_pct": number;
@@ -98809,6 +98964,16 @@ export interface operations {
                 "state": string;
                 "table_id": string;
               }>;
+              "metric_slas"?: ({
+                "frozen_at": string;
+                "orphaned_overrides"?: Array<string>;
+                "settings_revision"?: string;
+                "shadowed_additional"?: Array<string>;
+                "slas": Array<{
+                  "overridden_fields"?: Array<string>;
+                  "provenance": string;
+                }>;
+              }) | null;
               "policy_pins": (Array<{
                 "applied": boolean;
                 "id": string;
@@ -99358,6 +99523,56 @@ export interface operations {
               "retained_items": number;
               "truncated_items": number;
             }) | null;
+            "metric_sla_evaluation"?: ({
+              "evaluated_at": string;
+              "results": number;
+              "slas": number;
+              "window_end"?: string;
+              "window_start"?: string;
+            }) | null;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
             "monitor_coverage"?: Array<{
               "appdynamics"?: ({
                 "analytics"?: Array<Record<string, unknown>>;
@@ -99407,9 +99622,11 @@ export interface operations {
               }) | null;
               "elastic_ingestion_watermark"?: string;
               "executor_mode"?: string;
+              "interval_seconds"?: number;
               "job_id": string;
               "management_incomplete_snapshots"?: number;
               "management_snapshots"?: number;
+              "pack"?: string;
               "prometheus"?: ({
                 "alerts"?: boolean;
                 "collection_id"?: string;
@@ -99448,6 +99665,7 @@ export interface operations {
               "reason"?: string;
               "required": boolean;
               "source_id": string;
+              "source_name"?: string;
               "source_revision": number;
               "state": string;
               "topology"?: Array<{
@@ -100063,6 +100281,16 @@ export interface operations {
                 "state": string;
                 "table_id": string;
               }>;
+              "metric_slas"?: ({
+                "frozen_at": string;
+                "orphaned_overrides"?: Array<string>;
+                "settings_revision"?: string;
+                "shadowed_additional"?: Array<string>;
+                "slas": Array<{
+                  "overridden_fields"?: Array<string>;
+                  "provenance": string;
+                }>;
+              }) | null;
               "policy_pins": (Array<{
                 "applied": boolean;
                 "id": string;
@@ -106846,6 +107074,13 @@ export interface operations {
                   "state": string;
                   "table_id": string;
                 }>;
+                "metric_slas"?: ({
+                  "frozen_at": string;
+                  "orphaned_overrides"?: Array<string>;
+                  "settings_revision"?: string;
+                  "shadowed_additional"?: Array<string>;
+                  "slas": Array<Record<string, unknown>>;
+                }) | null;
                 "policy_pins": (Array<{
                   "applied": boolean;
                   "id": string;
@@ -107012,6 +107247,30 @@ export interface operations {
                 "retained_items": number;
                 "truncated_items": number;
               }) | null;
+              "metric_sla_evaluation"?: ({
+                "evaluated_at": string;
+                "results": number;
+                "slas": number;
+                "window_end"?: string;
+                "window_start"?: string;
+              }) | null;
+              "metric_sla_results"?: Array<{
+                "coverage_pct": number;
+                "legacy"?: boolean;
+                "message": string;
+                "observed"?: (number) | null;
+                "series"?: Array<Record<string, unknown>>;
+                "series_breached": number;
+                "series_evaluated": number;
+                "series_not_evaluated": number;
+                "series_truncated"?: boolean;
+                "sla": {
+                  "overridden_fields"?: Array<string>;
+                  "provenance": string;
+                };
+                "status": string;
+                "unit": string;
+              }>;
               "monitor_coverage"?: Array<{
                 "appdynamics"?: ({
                   "analytics"?: Array<Record<string, unknown>>;
@@ -107061,9 +107320,11 @@ export interface operations {
                 }) | null;
                 "elastic_ingestion_watermark"?: string;
                 "executor_mode"?: string;
+                "interval_seconds"?: number;
                 "job_id": string;
                 "management_incomplete_snapshots"?: number;
                 "management_snapshots"?: number;
+                "pack"?: string;
                 "prometheus"?: ({
                   "alerts"?: boolean;
                   "collection_id"?: string;
@@ -107082,6 +107343,7 @@ export interface operations {
                 "reason"?: string;
                 "required": boolean;
                 "source_id": string;
+                "source_name"?: string;
                 "source_revision": number;
                 "state": string;
                 "topology"?: Array<Record<string, unknown>>;
@@ -107419,6 +107681,13 @@ export interface operations {
                   "state": string;
                   "table_id": string;
                 }>;
+                "metric_slas"?: ({
+                  "frozen_at": string;
+                  "orphaned_overrides"?: Array<string>;
+                  "settings_revision"?: string;
+                  "shadowed_additional"?: Array<string>;
+                  "slas": Array<Record<string, unknown>>;
+                }) | null;
                 "policy_pins": (Array<{
                   "applied": boolean;
                   "id": string;
@@ -129157,9 +129426,117 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      "2XX": {
+      "200": {
         content: {
-          "application/json": unknown;
+          "application/json": {
+            "details"?: Array<string>;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
+            "metric_slas"?: Array<{
+              "comparator": string;
+              "dimensions"?: Record<string, string>;
+              "enabled": boolean;
+              "end_offset_seconds"?: (number) | null;
+              "family": string;
+              "id": string;
+              "metric": string;
+              "min_coverage_pct"?: number;
+              "name"?: string;
+              "overridden_fields"?: Array<string>;
+              "pack"?: string;
+              "provenance": string;
+              "severity": string;
+              "source_id"?: string;
+              "start_offset_seconds"?: number;
+              "statistic": string;
+              "threshold": number;
+              "unit": string;
+            }>;
+            "metric_slas_frozen"?: boolean;
+            "sla_breached": boolean;
+            "sla_evaluated": boolean;
+            "sla_incomplete"?: boolean;
+            "status": string;
+            "test_id": string;
+            "transaction_response_time_sla_results"?: Array<{
+              "eligible_success_count": number;
+              "excluded_error_count": number;
+              "group": string;
+              "met_pct": number;
+              "missed_count": number;
+              "missed_pct": number;
+              "required_met_pct": number;
+              "required_met_pct_source"?: string;
+              "status": string;
+              "threshold_ms": number;
+              "threshold_source"?: string;
+              "total_count": number;
+              "transaction": string;
+            }>;
+            "transaction_rule_results"?: Array<{
+              "matched_count": number;
+              "message": string;
+              "observed"?: (number) | null;
+              "percentile_quality"?: string;
+              "rule": {
+                "comparator": string;
+                "group"?: string;
+                "iterations"?: string;
+                "metric": string;
+                "phase"?: string;
+                "population"?: string;
+                "protocol"?: string;
+                "severity"?: string;
+                "slo_e2e_ms"?: (number) | null;
+                "slo_tpot_ms"?: (number) | null;
+                "slo_ttft_ms"?: (number) | null;
+                "threshold": number;
+                "transaction": string;
+              };
+              "status": string;
+            }>;
+          };
         };
       };
       "401": {
@@ -129178,11 +129555,6 @@ export interface operations {
         };
       };
       "500": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };

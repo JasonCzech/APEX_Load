@@ -30,6 +30,7 @@ type ApiClient struct {
 	APIKey      string
 	BearerToken string
 	PollTimeout time.Duration
+	nowFunc     func() time.Time
 	// TelemetryPolicy chooses the created run's telemetry acceptance policy;
 	// the controller must echo it before the run starts.
 	TelemetryPolicy string
@@ -756,7 +757,7 @@ func (c *ApiClient) pollTestContext(ctx context.Context, testID string, format s
 				}
 			}
 			if expectSLA {
-				sla, err := c.GetSLAStatusContext(ctx, testID)
+				sla, err := c.terminalSLAStatus(ctx, testID, test.Status)
 				if err != nil {
 					if ctx.Err() != nil && c.PollTimeout > 0 {
 						return res, timeoutError()
@@ -767,12 +768,18 @@ func (c *ApiClient) pollTestContext(ctx context.Context, testID string, format s
 					res.SLASummary = &SLASummary{
 						Evaluated:                         sla.SLAEvaluated,
 						Breached:                          sla.SLABreached,
+						Incomplete:                        sla.SLAIncomplete,
 						Details:                           append([]string(nil), sla.Details...),
 						TransactionRuleResults:            append([]runcontract.TransactionSLARuleResult(nil), sla.TransactionRuleResults...),
 						TransactionResponseTimeSLAResults: append([]runcontract.TransactionResponseTimeSLAResult(nil), sla.TransactionResponseTimeSLAResults...),
 					}
 					if sla.SLABreached {
 						return res, fmt.Errorf("SLA breached: %s", strings.Join(sla.Details, "; "))
+					}
+					// A failed run is reported by its status (as apexctl
+					// wait does), not as an incomplete SLA outcome.
+					if sla.SLAIncomplete && !isFailedTestStatus(test.Status) {
+						return res, &slaIncompleteError{}
 					}
 				}
 			}
@@ -834,9 +841,11 @@ func (c *ApiClient) WaitForTest(testID, format string, timeout time.Duration) (*
 	if err != nil {
 		return nil, err
 	}
-	timeout = test.Duration + 30*time.Minute
+	// The default also covers a finished run's SLA outcome that is still
+	// pending while its archive finalizes.
+	timeout = test.Duration + 30*time.Minute + slaStatusPendingWait
 	if timeout <= 0 {
-		timeout = 30 * time.Minute
+		timeout = 30*time.Minute + slaStatusPendingWait
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), start.Add(timeout))
 	defer cancel()
@@ -928,7 +937,7 @@ func (c *ApiClient) resolveTestResultContext(ctx context.Context, testID string,
 			HTTPVersions: httpVersionsFromLive(test.LiveMetrics),
 		}
 	}
-	sla, err := c.GetSLAStatusContext(ctx, testID)
+	sla, err := c.terminalSLAStatus(ctx, testID, test.Status)
 	if err != nil {
 		return res, fmt.Errorf("fetch SLA status: %w", err)
 	}
@@ -936,6 +945,7 @@ func (c *ApiClient) resolveTestResultContext(ctx context.Context, testID string,
 		res.SLASummary = &SLASummary{
 			Evaluated:                         sla.SLAEvaluated,
 			Breached:                          sla.SLABreached,
+			Incomplete:                        sla.SLAIncomplete,
 			Details:                           append([]string(nil), sla.Details...),
 			TransactionRuleResults:            append([]runcontract.TransactionSLARuleResult(nil), sla.TransactionRuleResults...),
 			TransactionResponseTimeSLAResults: append([]runcontract.TransactionResponseTimeSLAResult(nil), sla.TransactionResponseTimeSLAResults...),
@@ -943,6 +953,9 @@ func (c *ApiClient) resolveTestResultContext(ctx context.Context, testID string,
 	}
 	if isFailedTestStatus(test.Status) {
 		return res, fmt.Errorf("test completed with status %s", strings.ToLower(test.Status))
+	}
+	if sla != nil && sla.SLAIncomplete && !sla.SLABreached {
+		return res, &slaIncompleteError{}
 	}
 	return res, nil
 }
@@ -993,26 +1006,122 @@ func (c *ApiClient) VerifyArchive(testID string) (*archivecontract.RunArchiveInt
 	return &report, nil
 }
 
+// GetSLAStatus is a point-in-time read: a finished run whose archive is still
+// being finalized returns errSLAStatusPending instead of waiting for it.
 func (c *ApiClient) GetSLAStatus(testID string) (*runcontract.SLABreachReport, error) {
-	return c.GetSLAStatusContext(context.Background(), testID)
+	return c.getSLAStatus(context.Background(), testID, false)
 }
 
-func (c *ApiClient) GetSLAStatusContext(ctx context.Context, testID string) (*runcontract.SLABreachReport, error) {
-	resp, err := c.doStatusReadContext(ctx, "/api/v1/tests/"+url.PathEscape(testID)+"/sla-status")
-	if err != nil {
-		return nil, err
+// slaStatusPendingBody reports the controller's machine-readable pending
+// answer (5xx error text is scrubbed, so the code field is what identifies it).
+func slaStatusPendingBody(body []byte) bool {
+	var payload struct {
+		Code string `json:"code"`
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	return json.Unmarshal(body, &payload) == nil && payload.Code == "sla_status_pending"
+}
+
+// errSLAStatusPending is a finished run whose SLA outcome is still being
+// judged (its archive is finalizing).
+var errSLAStatusPending = errors.New("the SLA outcome is still pending: the run's archive is being finalized")
+
+// slaStatusPendingWait bounds how long a finished run's SLA status may stay
+// pending (archive finalization still judging it) when the caller set no
+// deadline of its own.
+const slaStatusPendingWait = 35 * time.Minute // above the controller's 30-minute finalization attempt
+
+// terminalSLAStatus reads a finished run's SLA status. A run whose terminal
+// status already fails it does not wait for a pending outcome (the verdict is
+// failed either way); its SLA details are shown when already available.
+func (c *ApiClient) terminalSLAStatus(ctx context.Context, testID, status string) (*runcontract.SLABreachReport, error) {
+	if !isFailedTestStatus(status) {
+		return c.GetSLAStatusContext(ctx, testID)
+	}
+	report, err := c.getSLAStatus(ctx, testID, false)
+	if err != nil && ctx.Err() == nil {
+		// The failed status is the verdict; SLA details are a best effort
+		// (pending, or the archive failed or is unreadable).
+		return nil, nil
+	}
+	return report, err
+}
+
+// GetSLAStatusContext waits while a finished run's SLA outcome is pending.
+func (c *ApiClient) GetSLAStatusContext(ctx context.Context, testID string) (*runcontract.SLABreachReport, error) {
+	return c.getSLAStatus(ctx, testID, true)
+}
+
+func (c *ApiClient) getSLAStatus(ctx context.Context, testID string, waitPending bool) (*runcontract.SLABreachReport, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, slaStatusPendingWait)
+		defer cancel()
+	}
+	path := "/api/v1/tests/" + url.PathEscape(testID) + "/sla-status"
+	const maxTransientRetries = 3
+	transient := 0
+	// The pending wait is bounded on its own, from the first pending
+	// answer, whatever longer deadline the caller set.
+	var pendingDeadline time.Time
+	for {
+		resp, err := c.doContext(ctx, http.MethodGet, path, nil, "")
+		if err == nil && resp.StatusCode == http.StatusOK {
+			defer resp.Body.Close()
+			var report runcontract.SLABreachReport
+			if err := json.NewDecoder(resp.Body).Decode(&report); err != nil {
+				return nil, err
+			}
+			return &report, nil
+		}
+		if ctx.Err() != nil {
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			return nil, fmt.Errorf("SLA status was not available when the wait ended: %w", ctx.Err())
+		}
+		var detail []byte
+		if err == nil {
+			detail, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			// A finished run whose archive is still being finalized answers
+			// 503 "... evidence is not yet available": its SLA outcome is
+			// pending, not failed. Wait for it at the poll cadence (a
+			// distributed run's finalization can take minutes).
+			if resp.StatusCode == http.StatusServiceUnavailable && slaStatusPendingBody(detail) {
+				if !waitPending {
+					return nil, errSLAStatusPending
+				}
+				if pendingDeadline.IsZero() {
+					pendingDeadline = c.now().Add(slaStatusPendingWait)
+				} else if !c.now().Before(pendingDeadline) {
+					return nil, fmt.Errorf("SLA status was still pending after %s: %w", slaStatusPendingWait, errSLAStatusPending)
+				}
+				delay := 5 * time.Second
+				if seconds, parseErr := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); parseErr == nil && seconds > 0 && seconds <= 60 {
+					delay = time.Duration(seconds) * time.Second
+				}
+				if err := c.waitForTestPoll(ctx, delay); err != nil {
+					return nil, fmt.Errorf("SLA status was still pending when the wait ended: %w", err)
+				}
+				transient = 0 // a healthy pending answer: earlier blips are over
+				continue
+			}
+		}
+		// Transport failures and other retryable statuses keep the usual
+		// bounded retries.
+		if (err != nil || retryableHTTPStatus(resp.StatusCode)) && transient < maxTransientRetries {
+			delay := retryDelay(transient, resp)
+			transient++
+			if err := waitForContext(ctx, delay); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
 		return nil, &controllerHTTPStatusError{operation: "SLA status request", status: resp.Status, statusCode: resp.StatusCode, detail: string(detail)}
 	}
-
-	var report runcontract.SLABreachReport
-	if err := json.NewDecoder(resp.Body).Decode(&report); err != nil {
-		return nil, err
-	}
-	return &report, nil
 }
 
 // RunDatasetImportProvenance describes the origin recorded when importing a
@@ -1282,4 +1391,12 @@ func sanitizeDatasetCLIFileSegment(raw string) string {
 		return "run"
 	}
 	return out
+}
+
+// now is the client's clock; tests replace it through nowFunc.
+func (c *ApiClient) now() time.Time {
+	if c.nowFunc != nil {
+		return c.nowFunc()
+	}
+	return time.Now()
 }

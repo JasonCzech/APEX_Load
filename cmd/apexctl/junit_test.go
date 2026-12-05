@@ -258,3 +258,22 @@ func TestBuildJUnitReportTelemetryAcceptanceCase(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildJUnitReportSLAIncompleteIsAnSLAFailureNotAnExecutionError(t *testing.T) {
+	report := buildJUnitReport(junitInput{suiteName: "apexload:x", runErr: &slaIncompleteError{}, sla: &SLASummary{Incomplete: true}})
+	suite := report.Suites[0]
+	for _, c := range suite.Cases {
+		switch c.Name {
+		case "execution":
+			if c.Error != nil {
+				t.Fatalf("an incomplete SLA is not an execution error: %+v", c.Error)
+			}
+		case "sla":
+			if c.Failure == nil || c.Failure.Type != "SLAIncomplete" {
+				t.Fatalf("want an SLAIncomplete failure, got %+v", c)
+			}
+			return
+		}
+	}
+	t.Fatal("no sla testcase for an incomplete outcome")
+}

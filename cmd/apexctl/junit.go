@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -125,7 +126,8 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 	// Execution testcase: a transport/runtime error is an "error" (the test
 	// could not be evaluated), distinct from an SLA "failure".
 	exec := junitTestcase{Name: "execution", Classname: classname, Time: seconds}
-	if in.runErr != nil {
+	var incomplete *slaIncompleteError
+	if in.runErr != nil && !errors.As(in.runErr, &incomplete) {
 		exec.Error = &junitFailure{
 			Message: truncateMessage(in.runErr.Error()),
 			Type:    "ExecutionError",
@@ -136,8 +138,13 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 
 	// SLA testcase: present only when thresholds were evaluated. A breach is a
 	// failure with all breached details in the body so CI surfaces them inline.
-	if in.sla != nil && (in.sla.Evaluated || in.sla.Breached) {
+	if in.sla != nil && (in.sla.Evaluated || in.sla.Breached || in.sla.Incomplete) {
 		sla := junitTestcase{Name: "sla", Classname: classname, Time: "0"}
+		if in.sla.Incomplete && !in.sla.Breached {
+			// An acceptance outcome, not an execution error: the evidence
+			// to judge the SLAs was incomplete.
+			sla.Failure = &junitFailure{Message: "SLA incomplete: the run's acceptance evidence was incomplete", Type: "SLAIncomplete", Body: strings.Join(in.sla.Details, "\n")}
+		}
 		if in.sla.Breached {
 			sla.Failure = &junitFailure{
 				Message: truncateMessage(strings.Join(in.sla.Details, "; ")),

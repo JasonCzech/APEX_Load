@@ -120,8 +120,8 @@ func TestCIGoalsCarryMetricSLAs(t *testing.T) {
 		t.Fatalf("overrides must still reach the test's goal config: %+v", config)
 	}
 	withAdditional := ciRunGoalsRequest{MetricSLAs: &analysis.MetricSLAConfig{Additional: []analysis.MetricSLA{scenarioMetricSLA("a")}}}
-	if withAdditional.evaluated() || withAdditional.goalConfig().MetricSLAs == nil {
-		t.Fatal("metric SLAs reach the goal config but are not explicit CI goals until run-end evaluation exists")
+	if !withAdditional.evaluated() || withAdditional.goalConfig().MetricSLAs == nil {
+		t.Fatal("an added metric SLA is an explicit CI goal and reaches the goal config")
 	}
 	if (ciRunGoalsRequest{}).goalConfig() != nil {
 		t.Fatal("empty goals must stay nil")
@@ -162,11 +162,16 @@ func TestMetricSLAsAreNotExecutionControls(t *testing.T) {
 	}
 }
 
-func TestCIRequireSLAIsNotSatisfiedByMetricSLAsYet(t *testing.T) {
+func TestCIRequireSLAAcceptsAddedMetricSLAsOnly(t *testing.T) {
 	req := ciTestRunRequest()
 	req.Goals.RequireSLA = true
 	req.Goals.MetricSLAs = &analysis.MetricSLAConfig{Additional: []analysis.MetricSLA{scenarioMetricSLA("a")}}
+	if err := validateCIRunRequest(req, ciRunSourceTestPolicy(), ciTestScript("https://api.example.test")); err != nil {
+		t.Fatalf("require_sla with an added metric SLA: %v", err)
+	}
+	off := true
+	req.Goals.MetricSLAs = &analysis.MetricSLAConfig{Overrides: map[string]analysis.MetricSLAOverride{"d": {Disabled: &off}}}
 	if err := validateCIRunRequest(req, ciRunSourceTestPolicy(), ciTestScript("https://api.example.test")); err == nil || !strings.Contains(err.Error(), "no SLA threshold") {
-		t.Fatalf("require_sla with only metric SLAs must still be rejected until they are judged: %v", err)
+		t.Fatalf("require_sla with only overrides must be rejected: %v", err)
 	}
 }

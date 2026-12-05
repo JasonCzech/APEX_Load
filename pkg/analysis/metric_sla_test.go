@@ -460,3 +460,39 @@ func TestMetricSLAStatusPrecedenceAndBudgets(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricSLACoverageTrailingRemainder(t *testing.T) {
+	start := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	// 62 s: the 2 s tail folds into the last bucket.
+	acc := NewMetricSLASampleAccumulator(start, start.Add(62*time.Second), 30*time.Second)
+	acc.Add(start.Add(time.Second), 1)
+	acc.Add(start.Add(31*time.Second), 1)
+	if got := acc.CoveragePct(); got != 100 {
+		t.Fatalf("short tail: %v", got)
+	}
+	// 59 s: a 29 s remainder is a bucket of its own and needs a sample.
+	acc = NewMetricSLASampleAccumulator(start, start.Add(59*time.Second), 30*time.Second)
+	acc.Add(start.Add(time.Second), 1)
+	if got := acc.CoveragePct(); got != 50 {
+		t.Fatalf("long remainder: %v", got)
+	}
+}
+
+func TestSortedDimensionKeyIsUnambiguous(t *testing.T) {
+	if sortedDimensionKey(map[string]string{"a": "1;b=2"}) == sortedDimensionKey(map[string]string{"a": "1", "b": "2"}) {
+		t.Fatal("distinct label sets share a series key")
+	}
+}
+
+func TestProviderSeriesKeyIsUnambiguous(t *testing.T) {
+	sla := validMonitorSLA()
+	a := providerPoint("s", "h", time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC), 1)
+	b := a
+	pa, pb := *a.Provider, *a.Provider
+	pa.EntityIDs = map[string]string{"a": "1 b:2"}
+	pb.EntityIDs = map[string]string{"a": "1", "b": "2"}
+	a.Provider, b.Provider = &pa, &pb
+	if groups, _ := GroupMetricSLAProviderSeries(sla, []MetricPoint{a, b}, nil); len(groups) != 2 {
+		t.Fatalf("distinct provider identities merged into %d series", len(groups))
+	}
+}

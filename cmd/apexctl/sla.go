@@ -13,6 +13,7 @@ import (
 type SLASummary struct {
 	Evaluated                         bool                                           `json:"evaluated"`
 	Breached                          bool                                           `json:"breached"`
+	Incomplete                        bool                                           `json:"incomplete,omitempty"`
 	Details                           []string                                       `json:"details,omitempty"`
 	TransactionRuleResults            []runcontract.TransactionSLARuleResult         `json:"transaction_rule_results,omitempty"`
 	TransactionResponseTimeSLAResults []runcontract.TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`

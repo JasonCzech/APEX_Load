@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -95,19 +97,33 @@ func statusCmd() {
 	client := NewApiClientWithAuth(c.api, c.apiKey, c.bearerToken)
 	report, err := client.GetSLAStatus(c.test)
 	if err != nil {
+		// A run that already failed has its verdict whatever its SLA status
+		// read returned (pending, or an archive that failed or is unreadable).
+		if test, statusErr := client.getTestStatusWithTolerance(context.Background(), c.test, c.format); statusErr == nil && isFailedTestStatus(test.Status) {
+			fmt.Fprintf(os.Stderr, "test %s completed with status %s (its SLA details are unavailable: %v)\n", c.test, strings.ToLower(test.Status), err)
+			os.Exit(exitCodeTestFailure)
+		}
+	}
+	if errors.Is(err, errSLAStatusPending) {
+		fmt.Fprintf(os.Stderr, "status pending: %v; check again shortly or use apexctl wait\n", err)
+		os.Exit(exitCodeControllerOrTransport)
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "error fetching status: %v\n", err)
 		os.Exit(exitCodeControllerOrTransport)
 	}
 
-	failed := report.SLABreached || isFailedTestStatus(report.Status)
+	// An incomplete SLA outcome fails, as apexctl run and wait fail it.
+	failed := report.SLABreached || report.SLAIncomplete || isFailedTestStatus(report.Status)
 
 	if c.format == "json" {
 		out := map[string]any{
-			"test_id":       report.TestID,
-			"status":        report.Status,
-			"sla_evaluated": report.SLAEvaluated,
-			"sla_breached":  report.SLABreached,
-			"failed":        failed,
+			"test_id":        report.TestID,
+			"status":         report.Status,
+			"sla_evaluated":  report.SLAEvaluated,
+			"sla_breached":   report.SLABreached,
+			"sla_incomplete": report.SLAIncomplete,
+			"failed":         failed,
 		}
 		if len(report.Details) > 0 {
 			out["sla_details"] = report.Details
@@ -126,6 +142,9 @@ func statusCmd() {
 		sla := "not evaluated"
 		if report.SLAEvaluated {
 			sla = "passing"
+		}
+		if report.SLAIncomplete {
+			sla = "incomplete (acceptance evidence was incomplete)"
 		}
 		if report.SLABreached {
 			sla = "breached"
@@ -196,7 +215,8 @@ func waitCmd() {
 	if result != nil {
 		terminalStatus = result.Status
 	}
-	failedVerdict := breached || isFailedTestStatus(terminalStatus)
+	var incomplete *slaIncompleteError
+	failedVerdict := breached || isFailedTestStatus(terminalStatus) || errors.As(runErr, &incomplete)
 
 	if c.format == "json" {
 		out := map[string]any{"test_id": c.test, "status": "success"}
@@ -212,6 +232,7 @@ func waitCmd() {
 		if sla != nil {
 			out["sla_evaluated"] = sla.Evaluated
 			out["sla_breached"] = sla.Breached
+			out["sla_incomplete"] = sla.Incomplete
 			if len(sla.Details) > 0 {
 				out["sla_details"] = sla.Details
 			}
@@ -243,10 +264,13 @@ func waitCmd() {
 		for _, line := range httpVersionSummaryLines(result.FinalSnapshot.HTTPVersions) {
 			fmt.Println(line)
 		}
-		if sla != nil && (sla.Evaluated || sla.Breached || len(sla.TransactionResponseTimeSLAResults) > 0) {
+		if sla != nil && (sla.Evaluated || sla.Breached || sla.Incomplete || len(sla.TransactionResponseTimeSLAResults) > 0) {
 			status := "not evaluated"
 			if sla.Evaluated {
 				status = "passing"
+			}
+			if sla.Incomplete {
+				status = "incomplete"
 			}
 			if sla.Breached {
 				status = "breached"
@@ -297,7 +321,7 @@ Wait Flags (apexctl wait):
   --api-key API key for secured controllers (or APEXLOAD_API_KEY)
   --bearer-token Bearer token for secured controllers (or APEXLOAD_BEARER_TOKEN)
   --test    Test ID to wait on                                  [required]
-  --timeout Max time to wait for terminal state                 [default: test duration + 30m]
+  --timeout Max time to wait for terminal state                 [default: test duration + 65m]
   --format  Output format (text, json)                          [default: text]
   --junit   Write a JUnit XML report to this path
 

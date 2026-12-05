@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -42,7 +43,10 @@ type MetricSLASampleAccumulator struct {
 	count       int
 	sum         float64
 	min, max    float64
-	covered     map[int64]struct{}
+	// covered is a bitset over the window's buckets (one bit each, sized
+	// once), so a long run costs bits, not map entries.
+	covered  []uint64
+	coveredN int
 	// rejectedKind is set when the series carries a measurement kind that is
 	// not a level (a counter, histogram or summary), which an average,
 	// minimum or maximum would misrepresent.
@@ -55,7 +59,7 @@ func NewMetricSLASampleAccumulator(from, until time.Time, bucketWidth time.Durat
 	if bucketWidth <= 0 {
 		bucketWidth = 30 * time.Second
 	}
-	return &MetricSLASampleAccumulator{from: from, until: until, bucket: bucketWidth, min: math.Inf(1), max: math.Inf(-1), covered: map[int64]struct{}{}}
+	return &MetricSLASampleAccumulator{from: from, until: until, bucket: bucketWidth, min: math.Inf(1), max: math.Inf(-1)}
 }
 
 // Add records one sample; samples outside the window or non-finite are ignored.
@@ -67,11 +71,24 @@ func (a *MetricSLASampleAccumulator) Add(at time.Time, value float64) {
 	a.sum += value
 	a.min = math.Min(a.min, value)
 	a.max = math.Max(a.max, value)
+	a.mark(at)
+}
+
+// mark sets the coverage bit of the bucket containing at.
+func (a *MetricSLASampleAccumulator) mark(at time.Time) {
+	expected := a.expectedBuckets()
+	if a.covered == nil {
+		a.covered = make([]uint64, (expected+63)/64)
+	}
 	index := int64(at.Sub(a.from) / a.bucket)
-	if expected := a.expectedBuckets(); index >= expected {
+	if index >= expected {
 		index = expected - 1
 	}
-	a.covered[index] = struct{}{}
+	word, bit := index/64, uint64(1)<<(index%64)
+	if a.covered[word]&bit == 0 {
+		a.covered[word] |= bit
+		a.coveredN++
+	}
 }
 
 // AddPoint records a collector sample point. Only valid gauge or observation
@@ -98,11 +115,7 @@ func (a *MetricSLASampleAccumulator) MarkCovered(at time.Time) {
 	if at.Before(a.from) || at.After(a.until) {
 		return
 	}
-	index := int64(at.Sub(a.from) / a.bucket)
-	if expected := a.expectedBuckets(); index >= expected {
-		index = expected - 1
-	}
-	a.covered[index] = struct{}{}
+	a.mark(at)
 }
 
 // Samples is the number of samples accepted.
@@ -113,8 +126,11 @@ func (a *MetricSLASampleAccumulator) expectedBuckets() int64 {
 	if span <= 0 {
 		return 1
 	}
+	// A trailing remainder shorter than half a bucket is folded into the
+	// last full bucket: a window that ends a few seconds after a sample must
+	// not demand another one there. A longer remainder is a bucket of its own.
 	n := int64(span / a.bucket)
-	if span%a.bucket != 0 {
+	if span%a.bucket >= a.bucket/2 {
 		n++
 	}
 	if n < 1 {
@@ -125,7 +141,7 @@ func (a *MetricSLASampleAccumulator) expectedBuckets() int64 {
 
 // CoveragePct is the share of the window's buckets that contain a sample.
 func (a *MetricSLASampleAccumulator) CoveragePct() float64 {
-	return math.Min(100, 100*float64(len(a.covered))/float64(a.expectedBuckets()))
+	return math.Min(100, 100*float64(a.coveredN)/float64(a.expectedBuckets()))
 }
 
 // Statistic returns avg, min or max of the accepted samples.
@@ -166,6 +182,12 @@ func JudgeMetricSLASamples(sla MetricSLA, acc *MetricSLASampleAccumulator) Metri
 	observed, ok := acc.Statistic(sla.Statistic)
 	if !ok {
 		result.Message = "unsupported statistic"
+		return result
+	}
+	if math.IsNaN(observed) || math.IsInf(observed, 0) {
+		// Finite samples can still overflow a sum; a non-finite statistic is
+		// not a judgement (and could not be archived as JSON).
+		result.Message = "the statistic is not a finite number"
 		return result
 	}
 	result.Observed = &observed
@@ -259,7 +281,8 @@ func GroupMetricSLAProviderSeries(sla MetricSLA, points []MetricPoint, packOf fu
 		if sla.Pack != "" && (packOf == nil || packOf(p.Source) != sla.Pack) {
 			continue
 		}
-		key := fmt.Sprintf("%s\x00%v\x00%v", p.Source, sortedDimensionKey(p.Dimensions), providerIdentityOf(p.Provider))
+		identity, _ := json.Marshal(providerIdentityOf(p.Provider)) // unambiguous, unlike %v
+		key := fmt.Sprintf("%d:%s%s%s", len(p.Source), p.Source, sortedDimensionKey(p.Dimensions), identity)
 		if p.Provider.Name == "prometheus" {
 			key += "\x00" + p.Provider.QueryID + "\x00" + p.Provider.EntityIDs["series"]
 		}
@@ -283,12 +306,10 @@ func sortedDimensionKey(dimensions map[string]string) string {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	// Length-prefixed parts: label text may contain any separator.
 	var b strings.Builder
 	for _, k := range keys {
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(dimensions[k])
-		b.WriteByte(';')
+		fmt.Fprintf(&b, "%d:%s%d:%s", len(k), k, len(dimensions[k]), dimensions[k])
 	}
 	return b.String()
 }
@@ -317,6 +338,9 @@ func JudgeMetricSLAProviderSeries(sla MetricSLA, series MetricSLAProviderSeries,
 		rule.QueryID = series.Points[0].Provider.QueryID
 	}
 	evaluated := EvaluateMonitorRule(rule, series.Points, start, end)
+	if evaluated.Observed != nil && (math.IsNaN(*evaluated.Observed) || math.IsInf(*evaluated.Observed, 0)) {
+		evaluated.Status, evaluated.Observed, evaluated.Message = "not_evaluated", nil, "the statistic is not a finite number"
+	}
 	result := MetricSLASeriesResult{SourceID: series.SourceID, Dimensions: maps.Clone(series.Dimensions), Status: evaluated.Status, Observed: evaluated.Observed, CoveragePct: evaluated.CoveragePct, Samples: evaluated.EligibleBuckets}
 	switch evaluated.Status {
 	case "pass", "fail", "warning":
