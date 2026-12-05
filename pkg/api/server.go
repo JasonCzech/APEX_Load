@@ -142,6 +142,7 @@ type Server struct {
 	controllerHeartbeatCancel context.CancelFunc
 	controllerHeartbeatDone   chan struct{}
 	haExecution               bool
+	slotTopologyMu            sync.Mutex
 	authoringMu               sync.Mutex
 	// authoringMutationMu serializes session edits, deletion, correlation
 	// write-back, and approval within one controller. The storage CAS used by

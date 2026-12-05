@@ -208,6 +208,16 @@ func (s *Server) handleUpdateFleetPoolAllocation(w http.ResponseWriter, r *http.
 	pool.ClusterID = clusterID
 	pool.Allocation = allocation
 	updated, err := s.updateFleetPoolAllocation(r.Context(), hasTerm, term, pool, req.UpdatedAt)
+	if errors.Is(err, errNotExecutionLeader) {
+		slog.Error("fleet pool allocation applied to the cluster but controller lost primary execution leadership before persisting",
+			"pool_id", pool.ID, "cluster_id", clusterID, "workload", set.Name, "error", err)
+		response.Applied = true
+		writeJSONError(w, http.StatusServiceUnavailable,
+			"the allocation was applied to the cluster, but this controller lost execution leadership before saving it. "+
+				"The live workload now differs from the stored allocation — reload the pool on the active leader and reconcile them.",
+			response)
+		return
+	}
 	if err != nil || !updated {
 		// The cluster already accepted the patch, so the administrator MUST be
 		// told that stored state and live state now disagree. writeError

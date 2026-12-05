@@ -217,12 +217,21 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	owners, ok := s.store.(storage.ReverseGeneratorIdentityStore)
-	if !ok {
+	var owned bool
+	if atomicOwners, ok := s.store.(interface {
+		ClaimReverseGeneratorIdentityIfTargetExists(executionTargetID, generatorID string) (bool, error)
+	}); ok {
+		owned, err = atomicOwners.ClaimReverseGeneratorIdentityIfTargetExists(targetID, generatorID)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusUnauthorized, "generator enrollment was rejected")
+			return
+		}
+	} else if owners, ok := s.store.(storage.ReverseGeneratorIdentityStore); ok {
+		owned, err = owners.ClaimReverseGeneratorIdentity(targetID, generatorID)
+	} else {
 		writeError(w, http.StatusServiceUnavailable, "generator enrollment authority is unavailable")
 		return
 	}
-	owned, err := owners.ClaimReverseGeneratorIdentity(targetID, generatorID)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "generator enrollment authority is unavailable")
 		return

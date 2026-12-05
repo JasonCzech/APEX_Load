@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -674,13 +675,13 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 	return adj, nil
 }
 
-func (tr *TestRunner) releaseRuntimeQuotaAdjustmentOffLock(ctx context.Context, adj runtimeQuotaAdjustment, floorVUsers int) {
-	tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx, adj, floorVUsers, true)
+func (tr *TestRunner) releaseRuntimeQuotaAdjustmentOffLock(ctx context.Context, adj runtimeQuotaAdjustment, floorVUsers int) error {
+	return tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx, adj, floorVUsers, true)
 }
 
-func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx context.Context, adj runtimeQuotaAdjustment, floorVUsers int, updateWindowEnd bool) {
+func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx context.Context, adj runtimeQuotaAdjustment, floorVUsers int, updateWindowEnd bool) error {
 	if tr == nil || !adj.applied || strings.TrimSpace(adj.testID) == "" {
-		return
+		return nil
 	}
 	if floorVUsers < 0 {
 		floorVUsers = 0
@@ -698,24 +699,32 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 			RestoredWindowEndAt:  restoredWindowEnd,
 			UpdateWindowEnd:      updateWindowEnd,
 		}, &resp, internalCommandMaxBodyBytes)
-		if err == nil && status == http.StatusOK && resp.Accepted {
-			tr.mu.Lock()
-			if cur := tr.tests[adj.testID]; cur != nil {
-				cur.reservedVUsers = resp.ReservedVUsers
-				cur.CapacityWindowEndAt = cloneTimePtr(resp.WindowEndAt)
-			}
-			tr.mu.Unlock()
+		if err != nil {
+			slog.Warn("release-run-quota RPC to primary failed", "test_id", adj.testID, "floor_vusers", floorVUsers, "error", err)
+			return err
 		}
-		return
+		if status != http.StatusOK || !resp.Accepted {
+			msg := firstNonEmpty(resp.ErrorMessage, fmt.Sprintf("primary release-run-quota returned HTTP %d", status))
+			slog.Warn("release-run-quota rejected by primary", "test_id", adj.testID, "floor_vusers", floorVUsers, "status", status, "error", msg)
+			return fmt.Errorf("%s", msg)
+		}
+		tr.mu.Lock()
+		if cur := tr.tests[adj.testID]; cur != nil {
+			cur.reservedVUsers = resp.ReservedVUsers
+			cur.CapacityWindowEndAt = cloneTimePtr(resp.WindowEndAt)
+		}
+		tr.mu.Unlock()
+		return nil
 	}
 	if tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence {
 		quotaStore, ok := tr.testStore.(testQuotaReservationPersistence)
 		if !ok {
-			return
+			return nil
 		}
 		term, err := tr.captureExecutionLeaseTerm()
 		if err != nil {
-			return
+			slog.Warn("capture primary lease term failed during quota release", "test_id", adj.testID, "error", err)
+			return err
 		}
 		var (
 			held bool
@@ -729,7 +738,15 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 			)
 			return writeErr
 		})
-		if err == nil && held && res != nil {
+		if err != nil {
+			slog.Warn("durable quota reservation release failed", "test_id", adj.testID, "floor_vusers", floorVUsers, "error", err)
+			return err
+		}
+		if !held {
+			slog.Warn("durable quota reservation release lost primary leadership", "test_id", adj.testID, "floor_vusers", floorVUsers)
+			return errNotExecutionLeader
+		}
+		if res != nil {
 			tr.mu.Lock()
 			if cur := tr.tests[adj.testID]; cur != nil {
 				cur.reservedVUsers = res.ReservedVUsers
@@ -738,4 +755,5 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 			tr.mu.Unlock()
 		}
 	}
+	return nil
 }

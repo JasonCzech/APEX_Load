@@ -1498,94 +1498,103 @@ func TestScaleOutPhase3Round4Regressions(t *testing.T) {
 	})
 }
 
+func setupWP32WorkerManagedRun(t *testing.T, id string, maxProjectVUsers int, groups []TestGroup) (*wp32LaunchSlotStore, *wp24TestNode, *wp24TestNode, *ManagedTest) {
+	t.Helper()
+	store, primary, worker := setupWP32LaunchCluster(t)
+	t.Cleanup(func() {
+		cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+	})
+	proj, err := store.GetProject(storage.DefaultProjectID)
+	if err != nil || proj == nil {
+		t.Fatalf("GetProject: %v", err)
+	}
+	proj.Settings.MaxVUsers = maxProjectVUsers
+	proj.Settings.MaxConcurrentTests = 5
+	if err := store.SaveProject(proj); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	pTerm, _ := primary.srv.runner.captureExecutionLeaseTerm()
+	wTerm, _ := worker.srv.runner.captureExecutionLeaseTerm()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	startedAt := now.Add(-time.Minute)
+	winEnd := startedAt.Add(10 * time.Minute)
+	total := 0
+	for _, g := range groups {
+		total += g.VUsers
+	}
+	rec := &storage.TestRecord{
+		ID:                  id,
+		RefKey:              "WPR5-" + id[len(id)-3:],
+		ProjectID:           storage.DefaultProjectID,
+		Name:                "R5 " + id,
+		Status:              "QUEUED",
+		TerminationMode:     "duration",
+		ScenarioMode:        "vuser_driven",
+		Duration:            int64(10 * time.Minute),
+		TotalVUsers:         total,
+		StartTime:           startedAt,
+		CapacityWindowEndAt: &winEnd,
+		Groups:              encodeStoredGroups(groups),
+	}
+	if err := store.SaveTest(rec); err != nil {
+		t.Fatalf("SaveTest: %v", err)
+	}
+	if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+		TestID: id, RefKey: rec.RefKey, ProjectID: storage.DefaultProjectID, StartTime: startedAt,
+		TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, GrantID: "g-" + id,
+		ReservedVUsers: total, WindowStartAt: startedAt, WindowEndAt: &winEnd,
+	}); gErr != nil || !held {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+	}
+	acceptRec := *rec
+	acceptRec.Status = "INITIALIZING"
+	acceptRec.ExecutionSlot = 1
+	acceptRec.ExecutionGeneration = wTerm.generation
+	acceptRec.PlacementState = "in_window"
+	acceptRec.ReservedVUsers = total
+	acceptRec.StartedAt = &startedAt
+	acceptRec.CapacityWindowEndAt = &winEnd
+	if saved, sErr := store.SaveTestStartWithGrantAcceptance(&acceptRec, "controller-execution-slot-1", wTerm.ownerID, storage.TestStartGrantAcceptance{
+		GrantID: "g-" + id, ExpectedGeneration: wTerm.generation,
+	}, storage.DefaultDeploymentLeaseName, "", ""); sErr != nil || !saved {
+		t.Fatalf("SaveTestStartWithGrantAcceptance: saved=%v err=%v", saved, sErr)
+	}
+	if _, uErr := store.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id, "RUNNING", nil, "", "", "controller-execution-slot-1", wTerm.ownerID); uErr != nil {
+		t.Fatalf("UpdateTestStatus(RUNNING): %v", uErr)
+	}
+	store.qmu.Lock()
+	store.placements[id] = wp32PlacementOverlay{
+		ExecutionSlot: 1, ExecutionGeneration: wTerm.generation, PlacementState: "in_window", ReservedVUsers: total,
+		CapacityWindowEndAt: cloneTimePtr(&winEnd),
+	}
+	store.qmu.Unlock()
+
+	execCtx, cancelExec := context.WithCancel(context.Background())
+	t.Cleanup(cancelExec)
+	managed := managedTestFromRecord(&acceptRec)
+	managed.Status = "RUNNING"
+	managed.StartedAt = &startedAt
+	managed.CapacityWindowEndAt = &winEnd
+	managed.executionSlot = 1
+	managed.placementState = "in_window"
+	managed.reservedVUsers = total
+	managed.executionCtx = execCtx
+	managed.cancel = cancelExec
+	managed.executionFence = wTerm.ownerID
+	managed.executionGeneration = wTerm.generation
+	managed.durableExecutionGeneration = wTerm.generation
+	managed.distributedTestRuntime.remoteTargetStates = map[string]string{"127.0.0.1:9091": "RUNNING"}
+
+	worker.srv.runner.mu.Lock()
+	worker.srv.runner.tests[id] = managed
+	worker.srv.runner.observeAndIndexRefKeyLocked(managed.RefKey, managed.ID)
+	worker.srv.runner.mu.Unlock()
+	return store, primary, worker, managed
+}
+
 func TestScaleOutPhase3Round5Regressions(t *testing.T) {
 	setupWorkerManagedRun := func(t *testing.T, id string, groups []TestGroup) (*wp32LaunchSlotStore, *wp24TestNode, *wp24TestNode, *ManagedTest) {
-		t.Helper()
-		store, primary, worker := setupWP32LaunchCluster(t)
-		t.Cleanup(func() {
-			cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
-		})
-		proj, err := store.GetProject(storage.DefaultProjectID)
-		if err != nil || proj == nil {
-			t.Fatalf("GetProject: %v", err)
-		}
-		proj.Settings.MaxVUsers = 200
-		proj.Settings.MaxConcurrentTests = 5
-		if err := store.SaveProject(proj); err != nil {
-			t.Fatalf("SaveProject: %v", err)
-		}
-		pTerm, _ := primary.srv.runner.captureExecutionLeaseTerm()
-		wTerm, _ := worker.srv.runner.captureExecutionLeaseTerm()
-		now := time.Now().UTC().Truncate(time.Microsecond)
-		startedAt := now.Add(-time.Minute)
-		total := 0
-		for _, g := range groups {
-			total += g.VUsers
-		}
-		rec := &storage.TestRecord{
-			ID:              id,
-			RefKey:          "WPR5-" + id[len(id)-3:],
-			ProjectID:       storage.DefaultProjectID,
-			Name:            "R5 " + id,
-			Status:          "QUEUED",
-			TerminationMode: "duration",
-			ScenarioMode:    "vuser_driven",
-			Duration:        int64(10 * time.Minute),
-			TotalVUsers:     total,
-			StartTime:       startedAt,
-			Groups:          encodeStoredGroups(groups),
-		}
-		if err := store.SaveTest(rec); err != nil {
-			t.Fatalf("SaveTest: %v", err)
-		}
-		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
-			TestID: id, RefKey: rec.RefKey, ProjectID: storage.DefaultProjectID, StartTime: startedAt,
-			TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, GrantID: "g-" + id,
-			ReservedVUsers: total, WindowStartAt: startedAt,
-		}); gErr != nil || !held {
-			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
-		}
-		acceptRec := *rec
-		acceptRec.Status = "INITIALIZING"
-		acceptRec.ExecutionSlot = 1
-		acceptRec.ExecutionGeneration = wTerm.generation
-		acceptRec.PlacementState = "in_window"
-		acceptRec.ReservedVUsers = total
-		acceptRec.StartedAt = &startedAt
-		if saved, sErr := store.SaveTestStartWithGrantAcceptance(&acceptRec, "controller-execution-slot-1", wTerm.ownerID, storage.TestStartGrantAcceptance{
-			GrantID: "g-" + id, ExpectedGeneration: wTerm.generation,
-		}, storage.DefaultDeploymentLeaseName, "", ""); sErr != nil || !saved {
-			t.Fatalf("SaveTestStartWithGrantAcceptance: saved=%v err=%v", saved, sErr)
-		}
-		if _, uErr := store.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id, "RUNNING", nil, "", "", "controller-execution-slot-1", wTerm.ownerID); uErr != nil {
-			t.Fatalf("UpdateTestStatus(RUNNING): %v", uErr)
-		}
-		store.qmu.Lock()
-		store.placements[id] = wp32PlacementOverlay{
-			ExecutionSlot: 1, ExecutionGeneration: wTerm.generation, PlacementState: "in_window", ReservedVUsers: total,
-		}
-		store.qmu.Unlock()
-
-		execCtx, cancelExec := context.WithCancel(context.Background())
-		t.Cleanup(cancelExec)
-		managed := managedTestFromRecord(&acceptRec)
-		managed.Status = "RUNNING"
-		managed.StartedAt = &startedAt
-		managed.executionSlot = 1
-		managed.placementState = "in_window"
-		managed.reservedVUsers = total
-		managed.executionCtx = execCtx
-		managed.cancel = cancelExec
-		managed.executionFence = wTerm.ownerID
-		managed.executionGeneration = wTerm.generation
-		managed.durableExecutionGeneration = wTerm.generation
-		managed.distributedTestRuntime.remoteTargetStates = map[string]string{"127.0.0.1:9091": "RUNNING"}
-
-		worker.srv.runner.mu.Lock()
-		worker.srv.runner.tests[id] = managed
-		worker.srv.runner.observeAndIndexRefKeyLocked(managed.RefKey, managed.ID)
-		worker.srv.runner.mu.Unlock()
-		return store, primary, worker, managed
+		return setupWP32WorkerManagedRun(t, id, 200, groups)
 	}
 
 	// Finding 1: ApplyRuntimeAdjustment gradual transition transfers quota shrink ownership onto each gradual ramp
@@ -1937,6 +1946,226 @@ func TestScaleOutPhase3Round5Regressions(t *testing.T) {
 		if blockedResp.Code != http.StatusConflict || blockedResult.ActiveRunCount != 1 || len(restarter.deleteCalls()) != 0 {
 			t.Fatalf("Low 9: expected 409 blocked with active_run_count=1 and 0 deletes, got (%d, %+v, deletes=%d) body=%s",
 				blockedResp.Code, blockedResult, len(restarter.deleteCalls()), blockedResp.Body.String())
+		}
+	})
+}
+
+type failOnSecondScaleBackend struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (b *failOnSecondScaleBackend) Run(*TestRunner, *ManagedTest)              {}
+func (b *failOnSecondScaleBackend) StartTest(*TestRunner, *ManagedTest, StartTestOptions) error {
+	return nil
+}
+func (b *failOnSecondScaleBackend) StopTest(*TestRunner, *ManagedTest) error   { return nil }
+func (b *failOnSecondScaleBackend) PauseTest(*TestRunner, *ManagedTest) error  { return nil }
+func (b *failOnSecondScaleBackend) ResumeTest(*TestRunner, *ManagedTest) error { return nil }
+func (b *failOnSecondScaleBackend) AdjustDuration(*TestRunner, *ManagedTest, time.Duration) error {
+	return errors.New("simulated backend duration failure")
+}
+func (b *failOnSecondScaleBackend) ScaleVUsers(_ *TestRunner, _ *ManagedTest, _ string, _ int) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls++
+	if b.calls == 2 {
+		return errors.New("simulated second group scale failure")
+	}
+	return nil
+}
+func (b *failOnSecondScaleBackend) ResetTest(*TestRunner, *ManagedTest) error { return nil }
+
+func TestScaleOutPhase3Round6Regressions(t *testing.T) {
+	t.Run("High2_RuntimeAdjustmentRampCancelSwapAndPartialRollback", func(t *testing.T) {
+		// 1. Equal-target ApplyRuntimeAdjustment cancels an active gradual ramp.
+		runCancel := "wp32-r6-eq-cancel"
+		store, _, worker, _ := setupWP32WorkerManagedRun(t, runCancel, 200, []TestGroup{{Name: "g1", VUsers: 10, currentVUsers: 10}})
+		worker.srv.runner.setExecutionBackend(&wp32RuntimeControlBackend{})
+		ramp, err := worker.srv.runner.startVUserScaleRamp(context.Background(), runCancel, "g1", 50, 10*time.Second)
+		if err != nil || ramp == nil {
+			t.Fatalf("startVUserScaleRamp: (%v, %v)", ramp, err)
+		}
+		preview, err := worker.srv.runner.PreviewRuntimeAdjustment(runCancel, RuntimeAdjustmentRequest{
+			Groups: []RuntimeAdjustmentGroupRequest{{Name: "g1", TargetVUsers: ptrInt(10)}},
+		})
+		if err != nil {
+			t.Fatalf("PreviewRuntimeAdjustment: %v", err)
+		}
+		if _, err := worker.srv.runner.ApplyRuntimeAdjustment(runCancel, RuntimeAdjustmentRequest{
+			ExpectedRevision: preview.Revision,
+			Groups:           []RuntimeAdjustmentGroupRequest{{Name: "g1", TargetVUsers: ptrInt(10)}},
+		}); err != nil {
+			t.Fatalf("ApplyRuntimeAdjustment equal-target ramp cancel: %v", err)
+		}
+		select {
+		case <-ramp.done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("active ramp was not cancelled by equal-target ApplyRuntimeAdjustment")
+		}
+		qRes, _ := store.GetTestQuotaReservation(context.Background(), runCancel)
+		if qRes == nil || qRes.ReservedVUsers != 10 {
+			t.Fatalf("expected ReservedVUsers=10 after equal-target ramp cancel, got %+v", qRes)
+		}
+
+		// 2. Reduction-before-increase swap succeeds at MaxVUsers ceiling even when increase is listed first.
+		runSwap := "wp32-r6-swap"
+		_, _, worker2, _ := setupWP32WorkerManagedRun(t, runSwap, 110, []TestGroup{
+			{Name: "g1", VUsers: 100, currentVUsers: 100},
+			{Name: "g2", VUsers: 10, currentVUsers: 10},
+		})
+		worker2.srv.runner.setExecutionBackend(&wp32RuntimeControlBackend{})
+		swapPrev, err := worker2.srv.runner.PreviewRuntimeAdjustment(runSwap, RuntimeAdjustmentRequest{
+			Groups: []RuntimeAdjustmentGroupRequest{
+				{Name: "g2", TargetVUsers: ptrInt(90)},
+				{Name: "g1", TargetVUsers: ptrInt(20)},
+			},
+		})
+		if err != nil || swapPrev.Decision != "allowed" {
+			t.Fatalf("swap Preview = (%+v, %v), want allowed", swapPrev, err)
+		}
+		if _, err := worker2.srv.runner.ApplyRuntimeAdjustment(runSwap, RuntimeAdjustmentRequest{
+			ExpectedRevision: swapPrev.Revision,
+			Groups: []RuntimeAdjustmentGroupRequest{
+				{Name: "g2", TargetVUsers: ptrInt(90)},
+				{Name: "g1", TargetVUsers: ptrInt(20)},
+			},
+		}); err != nil {
+			t.Fatalf("ApplyRuntimeAdjustment down+up swap failed: %v", err)
+		}
+
+		// 3. Partial rollback after cancelling active ramp releases headroom down to post-rollback floor (no leak).
+		runFail := "wp32-r6-ramp-fail"
+		store3, _, worker3, managed3 := setupWP32WorkerManagedRun(t, runFail, 200, []TestGroup{
+			{Name: "g1", VUsers: 20, currentVUsers: 20},
+			{Name: "g2", VUsers: 30, currentVUsers: 30},
+		})
+		worker3.srv.runner.setExecutionBackend(&failOnSecondScaleBackend{})
+		ramp3, err := worker3.srv.runner.startVUserScaleRamp(context.Background(), runFail, "g1", 80, 10*time.Second)
+		if err != nil {
+			t.Fatalf("startVUserScaleRamp(80): %v", err)
+		}
+		qBefore, _ := store3.GetTestQuotaReservation(context.Background(), runFail)
+		if qBefore == nil || qBefore.ReservedVUsers != 110 {
+			t.Fatalf("expected ReservedVUsers=110 with 20->80 + 30, got %+v (inmem=%d)", qBefore, managed3.reservedVUsers)
+		}
+		failPrev, err := worker3.srv.runner.PreviewRuntimeAdjustment(runFail, RuntimeAdjustmentRequest{
+			Groups: []RuntimeAdjustmentGroupRequest{
+				{Name: "g1", TargetVUsers: ptrInt(40)},
+				{Name: "g2", TargetVUsers: ptrInt(50)},
+			},
+		})
+		if err != nil {
+			t.Fatalf("PreviewRuntimeAdjustment: %v", err)
+		}
+		if _, aErr := worker3.srv.runner.ApplyRuntimeAdjustment(runFail, RuntimeAdjustmentRequest{
+			ExpectedRevision: failPrev.Revision,
+			Groups: []RuntimeAdjustmentGroupRequest{
+				{Name: "g1", TargetVUsers: ptrInt(40)},
+				{Name: "g2", TargetVUsers: ptrInt(50)},
+			},
+		}); aErr == nil {
+			t.Fatal("expected partial-failure ApplyRuntimeAdjustment to fail on second group")
+		}
+		select {
+		case <-ramp3.done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("ramp3 did not exit")
+		}
+		qAfter, _ := store3.GetTestQuotaReservation(context.Background(), runFail)
+		if qAfter == nil || qAfter.ReservedVUsers != 50 {
+			t.Fatalf("High 2.3: expected ReservedVUsers=50 after rollback (no leak), got %+v", qAfter)
+		}
+	})
+
+	t.Run("High3_DomainDeploymentTargetFencingAndMedium5And6And7And8", func(t *testing.T) {
+		runDur := "wp32-r6-dur-sync"
+		store, primary, worker, managedDur := setupWP32WorkerManagedRun(t, runDur, 200, []TestGroup{{Name: "g1", VUsers: 5, currentVUsers: 5}})
+		worker.srv.runner.setExecutionBackend(&failOnSecondScaleBackend{})
+		if managedDur.CapacityWindowEndAt == nil {
+			t.Fatal("expected initial CapacityWindowEndAt on worker managed run")
+		}
+		oldWin := *managedDur.CapacityWindowEndAt
+		if dErr := worker.srv.runner.AdjustDuration(runDur, 20*time.Minute); dErr == nil {
+			t.Fatal("expected AdjustDuration to fail")
+		}
+		savedDurTest, _ := store.GetTest(runDur)
+		savedQuota, _ := store.GetTestQuotaReservation(context.Background(), runDur)
+		if savedDurTest == nil || savedDurTest.CapacityWindowEndAt == nil || !savedDurTest.CapacityWindowEndAt.Equal(oldWin) {
+			t.Fatalf("Medium 5: tests.capacity_window_end_at = %v, want %v", savedDurTest.CapacityWindowEndAt, oldWin)
+		}
+		if savedQuota == nil || savedQuota.WindowEndAt == nil || !savedQuota.WindowEndAt.Equal(oldWin) {
+			t.Fatalf("Medium 5: quota window_end_at = %v, want %v", savedQuota.WindowEndAt, oldWin)
+		}
+
+		// High 3: DomainDeploymentTarget rejects standby worker (409) and deposed primary (503).
+		_ = store.SaveDomain(&storage.Domain{ID: "r6-domain", Name: "R6 Domain"})
+		updBody := []byte(`{"provider":"static"}`)
+		wUpdReq := httptest.NewRequest(http.MethodPut, "/api/v1/system/deployment-targets/r6-domain", bytes.NewReader(updBody))
+		wUpdReq.SetPathValue("id", "r6-domain")
+		wUpdRec := httptest.NewRecorder()
+		worker.srv.handleUpdateDomainDeploymentTarget(wUpdRec, wUpdReq)
+		if wUpdRec.Code != http.StatusConflict {
+			t.Fatalf("worker handleUpdateDomainDeploymentTarget = %d %s, want 409", wUpdRec.Code, wUpdRec.Body.String())
+		}
+
+		// Medium 7: handlePatchGeneratorMetadata rejects slot-0 pool from slot-1 controller.
+		poolS0 := &storage.FleetPool{ID: "r6-pool-s0", Name: "R6 Pool S0", CloudProvider: "static", ExecutionSlot: 0, Status: "active"}
+		pTerm, _ := primary.srv.runner.captureExecutionLeaseTerm()
+		if held, cErr := store.CreateFleetPoolWithMembersIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, poolS0, nil); cErr != nil || !held {
+			t.Fatalf("CreateFleetPoolWithMembersIfLeaseHeld: held=%v err=%v", held, cErr)
+		}
+		patchReq := httptest.NewRequest(http.MethodPatch, "/api/v1/fleet/generators/gen-r6", bytes.NewReader([]byte(`{"target":"10.46.0.20:9090","fleet_pool_id":"r6-pool-s0"}`)))
+		patchReq.SetPathValue("id", "gen-r6")
+		patchRec := httptest.NewRecorder()
+		worker.srv.handlePatchGeneratorMetadata(patchRec, patchReq)
+		if patchRec.Code != http.StatusConflict {
+			t.Fatalf("Medium 7: cross-slot handlePatchGeneratorMetadata = %d %s, want 409", patchRec.Code, patchRec.Body.String())
+		}
+
+		// Medium 6: Deposed primary on probe health handlers returns 503.
+		if err := store.CreateClusterConnection(&storage.ClusterConnection{
+			ID: "r6-cluster", Name: "R6 Cluster", Kind: storage.ClusterKindInCluster,
+			Namespace: "apexload", TLSMode: storage.ClusterTLSSystemRoots, AuthMode: storage.ClusterAuthInCluster, Status: "active",
+		}); err != nil {
+			t.Fatalf("CreateClusterConnection: %v", err)
+		}
+		_ = store.ReleaseSchedulerLease(storage.ExecutionLeaseName, pTerm.ownerID)
+		_, _, _ = store.TryAcquireSchedulerLeaseTerm(storage.ExecutionLeaseName, "r6-other-primary", time.Now().UTC(), 2*time.Minute)
+
+		testClusterReq := httptest.NewRequest(http.MethodPost, "/api/v1/system/clusters/r6-cluster/test", nil)
+		testClusterReq.SetPathValue("id", "r6-cluster")
+		testClusterRec := httptest.NewRecorder()
+		primary.srv.handleTestClusterConnection(testClusterRec, testClusterReq)
+		if testClusterRec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Medium 6: deposed handleTestClusterConnection = %d %s, want 503", testClusterRec.Code, testClusterRec.Body.String())
+		}
+		pDelDomainReq := httptest.NewRequest(http.MethodDelete, "/api/v1/system/deployment-targets/r6-domain", nil)
+		pDelDomainReq.SetPathValue("id", "r6-domain")
+		pDelDomainRec := httptest.NewRecorder()
+		primary.srv.handleDeleteDomainDeploymentTarget(pDelDomainRec, pDelDomainReq)
+		if pDelDomainRec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("High 3: deposed handleDeleteDomainDeploymentTarget = %d %s, want 503", pDelDomainRec.Code, pDelDomainRec.Body.String())
+		}
+
+		// Medium 8a: restartGeneratorWorkload blocks non-force slot-1 restart when live slot-1 inventory is unavailable.
+		srvRestart, _, restarter, _ := newRestartServer(t, []GeneratorInventoryEntry{
+			{Target: "10.0.0.1:9090", GeneratorID: "apexload-generator-0", Status: "connected", ActiveVUsers: 0, ExecutionSlot: 0},
+		})
+		srvRestart.scaleOutEnabled = true
+		srvRestart.scaleOutMaxSlots = 2
+		srvRestart.runner.scaleOutEnabled = true
+		srvRestart.runner.scaleOutMaxSlots = 2
+		srvRestart.runner.peerCommandCaller = func(context.Context, int, string, any, any, int64) (int, error) {
+			return http.StatusServiceUnavailable, errors.New("slot 1 peer unavailable")
+		}
+		wlResp, _ := postRestart(t, srvRestart, SystemRestartRequest{
+			TargetType: restartTargetGenerator, Scope: restartScopeWorkload,
+			Target: "apexload-generator-slot-1", Reason: "test unconfirmed slot 1", Confirmation: "apexload-generator-slot-1",
+		})
+		if wlResp.Code != http.StatusConflict || len(restarter.rolloutCalls()) != 0 {
+			t.Fatalf("Medium 8: expected 409 blocked with 0 rollouts when slot-1 live inventory missing, got (%d, rollouts=%d) body=%s",
+				wlResp.Code, len(restarter.rolloutCalls()), wlResp.Body.String())
 		}
 	})
 }

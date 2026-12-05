@@ -328,7 +328,7 @@ func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) 
 }
 
 func (s *Server) restartGeneratorWorkload(r *http.Request, req SystemRestartRequest) (SystemRestartResult, error) {
-	inventory, _ := s.clusterSystemInventoryWithOptions(r.Context(), true)
+	inventory, liveConfirmed := s.clusterSystemInventoryWithOptions(r.Context(), true)
 	result := baseRestartResult(req, s.k8sRestart.Namespace)
 	result.Workload = s.k8sRestart.GeneratorStatefulSet
 	if inventory.ExecutionMode != "distributed" {
@@ -378,6 +378,12 @@ func (s *Server) restartGeneratorWorkload(r *http.Request, req SystemRestartRequ
 	}
 	statefulSetName := s.generatorStatefulSetForSlot(targetSlot)
 	result.Workload = statefulSetName
+	if !req.Force && s.scaleOutEnabled && targetSlot >= 1 && !liveConfirmed[targetSlot] {
+		result.Status = "blocked"
+		result.Message = fmt.Sprintf("live generator inventory for slot %d is unavailable; force is required", targetSlot)
+		s.auditSystemRestart(r, req, "blocked", result, nil)
+		return result, writeConflictResult(result)
+	}
 	if !req.Force && (result.ActiveVUsers > 0 || result.ActiveRunCount > 0) {
 		result.Status = "blocked"
 		result.Message = "generator workload has active VUsers or active runs; force is required"

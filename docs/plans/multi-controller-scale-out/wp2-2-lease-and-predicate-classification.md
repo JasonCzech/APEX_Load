@@ -47,13 +47,14 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/execution_plan_recovery.go` | `holdsExecutionLeadership`, `isExecutionLeader` | `primary` | Execution plan recovery on slot 0. |
 | `pkg/api/execution_plan_scheduler.go` | `executionLeaseName` | `primary` | Scheduled execution plan dispatches fenced by slot 0. |
 | `pkg/api/execution_recovery.go` | `isExecutionLeader` | `infra` / `slot` | Slot-scoped takeover test and capacity sweep recovery (`WP3.1`/`WP3.3`). |
-| `pkg/api/generator_gateway.go` | `holdsExecutionLeadership` | `slot` | Reverse generator gateway rejects `slot >= 1` in Phase 2 (`runnerExecutionSlot() == 0`). |
+| `pkg/api/generator_gateway.go` | `holdsExecutionLeadership` | `slot` | Reverse generator gateway validates `target.ExecutionSlot == ownSlot`, `pool.ExecutionSlot == ownSlot`, and `ClaimReverseGeneratorIdentityIfTargetExists` (`WP3.4`). |
 | `pkg/api/generator_pod_watcher.go` | `isPrimaryExecutionLeader` | `primary` | Pod termination watcher on slot 0 (slot-scoped in Phase 3). |
 | `pkg/api/handlers.go` | `isExecutionLeader`, `requireExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` / `slot` | `handleCreateTest` -> `primary`; per-run controls -> `slot` (`run` route class). |
 | `pkg/api/handlers_browser_replay.go` | `requireExecutionLeader` | `session` | Browser replay session start/control allowed on accepting slot (`0` or `>= 1`). |
 | `pkg/api/handlers_cluster_connections.go` | `requirePrimaryExecutionLeader` | `primary` | Cluster connection CRUD/test/delete gated on slot 0 (`CreateClusterConnectionIfLeaseHeld`, `UpdateClusterConnectionIfUnchangedIfLeaseHeld`, `UpdateClusterConnectionHealthIfLeaseHeld`, `DeleteClusterConnectionIfLeaseHeld`, `WP3.3`). |
 | `pkg/api/handlers_compute_connections.go` | `requirePrimaryExecutionLeader` | `primary` | Cloud connection and execution target CRUD/test/delete gated on slot 0 (`WP3.3`). |
 | `pkg/api/handlers_compute_discovery.go` | `requirePrimaryExecutionLeader` | `primary` | Cloud connection test/health update gated on slot 0 (`UpdateCloudConnectionHealthIfLeaseHeld`). |
+| `pkg/api/handlers_domain_deployment_target.go` | `requirePrimaryExecutionLeader` | `primary` | Domain deployment target update/delete gated on slot 0 (`UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld`, `DeleteDomainDeploymentTargetIfLeaseHeld`). |
 | `pkg/api/handlers_database_orphans.go` | `isPrimaryExecutionLeader` | `primary` | Database orphan inspection/cleanup on slot 0. |
 | `pkg/api/handlers_execution_plan_approvals.go` | `requirePrimaryExecutionLeader` | `primary` | Execution plan approvals on slot 0. |
 | `pkg/api/handlers_execution_plan_schedules.go` | `requirePrimaryExecutionLeader` | `primary` | Execution plan schedule CRUD on slot 0. |
@@ -111,7 +112,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/schedule_occurrence_resolution.go` | `executionLeaseName` | `primary` | Global schedule occurrence resolution on slot 0. |
 | `pkg/api/scheduler.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Scenario scheduler & due schedule triggers on slot 0. |
 | `pkg/api/scheduling_service.go` | `isExecutionLeader` | `infra` | Scheduling health leader flag report. |
-| `pkg/api/server.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `infra` | Admit/loss hooks, periodic primary tasks, inventory refresh (`isPrimaryExecutionLeader` in Phase 2). |
+| `pkg/api/server.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `infra` | Admit/loss hooks, per-slot target refresh, and Primary slot-0 periodic tasks & inventory refresh (`isPrimaryExecutionLeader`). |
 | `pkg/api/start_generator_availability.go` | `requireExecutionLeader` | `infra` | Shared start-refusal helper doc reference. |
 | `pkg/api/telemetry_checkpoint.go` | `executionLeaseName`, `holdsExecutionLeadership` | `slot` | Per-run telemetry checkpoint fenced by owning slot. |
 | `pkg/api/telemetry_client_render.go` | `requireExecutionLeader` | `slot` | Browser client render telemetry ingestion on owning run's slot. |
@@ -131,9 +132,10 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/storage/sqlite.go` | `ExecutionLeaseName` | `infra` | Canonical constant definition and reserved `leaseDB` routing. |
 | `pkg/storage/sqlite_cloud_connections.go` | `ExecutionLeaseName` | `primary` | Primary slot-0 fenced cloud connection create/update/health/delete (`CreateCloudConnectionIfLeaseHeld`, `UpdateCloudConnectionIfUnchangedIfLeaseHeld`, `UpdateCloudConnectionHealthIfLeaseHeld`, `DeleteCloudConnectionIfUnreferencedIfLeaseHeld`). |
 | `pkg/storage/sqlite_cluster_connections.go` | `ExecutionLeaseName` | `primary` | Primary slot-0 fenced cluster connection create/update/health/delete (`DeleteClusterConnectionIfLeaseHeld` checks worker-slot child targets, `reverse_generator_owners`, pools, domains, and capacity refs). |
+| `pkg/storage/sqlite_domain_deployment_targets.go` | `ExecutionLeaseName` | `primary` | Primary slot-0 fenced domain deployment target upsert/delete (`UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld`, `DeleteDomainDeploymentTargetIfLeaseHeld`). |
 | `pkg/storage/sqlite_execution_lease_rotation.go` | `ExecutionLeaseName` | `infra` | Locks target slot lease (`Rank 1`) -> slot 0 (`Rank 2`) and refuses unaccepted grants before rotation. |
 | `pkg/storage/sqlite_execution_targets.go` | `ExecutionLeaseName` | `primary` / `slot` | Execution target create/update locks source and target worker slot leases (ascending on Rank 1) -> Rank 2 Primary lease -> Rank 4b target row, rejects active slots on move, and advances inactive slot generation past cluster max; health/delete fence on Primary lease before Rank 4b mutation and check `reverse_generator_owners` plus capacity references. |
-| `pkg/storage/sqlite_fleet.go` | `ExecutionLeaseName` | `slot` | Primary slot-0 fenced pool save/update/delete (`SaveFleetPoolIfLeaseHeld`, `UpdateFleetPoolIfUnchangedIfLeaseHeld`, `DeleteFleetPoolIfLeaseHeld`) and capacity commit / idle pool rebind (`Rank 1 -> 2 -> 4 -> 7`). |
+| `pkg/storage/sqlite_fleet.go` | `ExecutionLeaseName` | `slot` | Primary slot-0 fenced pool save/update/delete (`SaveFleetPoolIfLeaseHeld`, `UpdateFleetPoolIfUnchangedIfLeaseHeld`, `DeleteFleetPoolIfLeaseHeld`), capacity commit, cross-slot static disjointness, and idle pool rebind (`Rank 1 -> 2 -> 4 -> 7`). |
 | `pkg/storage/sqlite_idle_execution_lease.go` | `ExecutionLeaseName` | `infra` | Slot-idle check (`Rank 1 -> 2 -> 7`) refusing release while slot work or grants remain. |
 | `pkg/storage/sqlite_schedules.go` | `ExecutionLeaseName` | `infra` | `ExecutionLeaseNameForSlot` / `ExecutionSlotForLeaseName` canonical mapping. |
 | `pkg/storage/sqlite_test_quota_reservations.go` | `ExecutionLeaseName` | `primary` | Primary slot-0 fenced run quota ledger (`test_quota_reservations`) transactions. |

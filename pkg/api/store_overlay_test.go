@@ -914,6 +914,15 @@ func (o *sqliteStoreOverlay) ClaimReverseGeneratorIdentity(a0 string, a1 string)
 	return o.base().ClaimReverseGeneratorIdentity(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ClaimReverseGeneratorIdentityIfTargetExists(a0 string, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		ClaimReverseGeneratorIdentityIfTargetExists(string, string) (bool, error)
+	}); ok {
+		return fake.ClaimReverseGeneratorIdentityIfTargetExists(a0, a1)
+	}
+	return o.base().ClaimReverseGeneratorIdentityIfTargetExists(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ClaimRunArchiveCollectionAttempt(a0 string, a1 string, a2 int, a3 string, a4 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		ClaimRunArchiveCollectionAttempt(string, string, int, string, string) (bool, error)
@@ -2380,6 +2389,15 @@ func (o *sqliteStoreOverlay) DeleteDomainDeploymentTarget(a0 string) error {
 		return fake.DeleteDomainDeploymentTarget(a0)
 	}
 	return o.base().DeleteDomainDeploymentTarget(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteDomainDeploymentTargetIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteDomainDeploymentTargetIfLeaseHeld(context.Context, string, uint64, string) (bool, error)
+	}); ok {
+		return fake.DeleteDomainDeploymentTargetIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().DeleteDomainDeploymentTargetIfLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) DeleteDynatraceConnection(a0 string, a1 string) (bool, error) {
@@ -9948,6 +9966,15 @@ func (o *sqliteStoreOverlay) UpsertDomainDeploymentTargetIfUnchanged(a0 *storage
 		return fake.UpsertDomainDeploymentTargetIfUnchanged(a0, a1)
 	}
 	return o.base().UpsertDomainDeploymentTargetIfUnchanged(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.DomainDeploymentTarget, a4 time.Time) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.DomainDeploymentTarget, time.Time) (bool, bool, error)
+	}); ok {
+		return fake.UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) ValidateRunMonitorReadiness(a0 string, a1 string, a2 string, a3 time.Time) error {

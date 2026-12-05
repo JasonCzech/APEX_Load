@@ -598,7 +598,8 @@ func classifyFleetPoolRebindError(err error) (int, error) {
 	case errors.Is(err, storage.ErrGeneratorAlreadyInPool),
 		errors.Is(err, storage.ErrFleetPoolHasActiveProvisioning),
 		errors.Is(err, storage.ErrFleetPoolPlacementChanged),
-		errors.Is(err, storage.ErrFleetPoolHasLiveCapacity):
+		errors.Is(err, storage.ErrFleetPoolHasLiveCapacity),
+		errors.Is(err, storage.ErrCrossSlotGeneratorTargetOverlap):
 		return http.StatusConflict, err
 	default:
 		return http.StatusInternalServerError, err

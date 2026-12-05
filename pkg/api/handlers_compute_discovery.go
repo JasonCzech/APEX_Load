@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -108,11 +109,33 @@ func (s *Server) handleTestCloudConnection(w http.ResponseWriter, r *http.Reques
 		if fencedStore, ok := s.cloudStore.(interface {
 			UpdateCloudConnectionHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time) (bool, error)
 		}); ok && s.runner != nil && s.runner.durableExecutionFence {
-			if term, termErr := s.runner.captureExecutionLeaseTerm(); termErr == nil {
-				_, _ = fencedStore.UpdateCloudConnectionHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, connection.ID, result.Status, result.Summary, result.CheckedAt)
+			term, termErr := s.runner.captureExecutionLeaseTerm()
+			if termErr != nil {
+				writeNotExecutionLeader(w, "", termErr)
+				return
+			}
+			held, healthErr := fencedStore.UpdateCloudConnectionHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, connection.ID, result.Status, result.Summary, result.CheckedAt)
+			if errors.Is(healthErr, sql.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "cloud connection not found")
+				return
+			}
+			if healthErr != nil {
+				writeError(w, http.StatusInternalServerError, "failed to update cloud connection health")
+				return
+			}
+			if !held {
+				writeNotExecutionLeader(w, "", errNotExecutionLeader)
+				return
 			}
 		} else {
-			_ = s.cloudStore.UpdateCloudConnectionHealth(connection.ID, result.Status, result.Summary, result.CheckedAt)
+			if healthErr := s.cloudStore.UpdateCloudConnectionHealth(connection.ID, result.Status, result.Summary, result.CheckedAt); healthErr != nil {
+				if errors.Is(healthErr, sql.ErrNoRows) {
+					writeError(w, http.StatusNotFound, "cloud connection not found")
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "failed to update cloud connection health")
+				return
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, result)

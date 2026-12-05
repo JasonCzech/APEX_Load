@@ -155,6 +155,9 @@ func (s *Server) clusterSystemInventoryWithOptions(ctx context.Context, preferLi
 		if entry.Target != "" {
 			seen[entry.Target] = struct{}{}
 		}
+		if entry.ExecutionSlot >= 1 && strings.TrimSpace(entry.Status) != "" && !strings.EqualFold(strings.TrimSpace(entry.Status), "unreachable") && !strings.EqualFold(strings.TrimSpace(entry.Status), "disconnected") {
+			liveConfirmed[entry.ExecutionSlot] = true
+		}
 	}
 	appendRemote := func(slot int, entries []GeneratorInventoryEntry) {
 		for _, entry := range entries {

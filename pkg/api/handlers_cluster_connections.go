@@ -545,11 +545,33 @@ func (s *Server) handleTestClusterConnection(w http.ResponseWriter, r *http.Requ
 	if fencedStore, ok := store.(interface {
 		UpdateClusterConnectionHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time) (bool, error)
 	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		if term, termErr := s.runner.captureExecutionLeaseTerm(); termErr == nil {
-			_, _ = fencedStore.UpdateClusterConnectionHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, conn.ID, result.Status, result.Summary, result.CheckedAt)
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		held, healthErr := fencedStore.UpdateClusterConnectionHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, conn.ID, result.Status, result.Summary, result.CheckedAt)
+		if errors.Is(healthErr, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "cluster connection not found")
+			return
+		}
+		if healthErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update cluster connection health")
+			return
+		}
+		if !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
 		}
 	} else {
-		_ = store.UpdateClusterConnectionHealth(conn.ID, result.Status, result.Summary, result.CheckedAt)
+		if healthErr := store.UpdateClusterConnectionHealth(conn.ID, result.Status, result.Summary, result.CheckedAt); healthErr != nil {
+			if errors.Is(healthErr, sql.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "cluster connection not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to update cluster connection health")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }

@@ -319,6 +319,11 @@ func (s *SQLiteStore) createExecutionTargetInternal(ctx context.Context, target 
 	if err := validateExecutionTargetReferences(tx, target); err != nil {
 		return true, err
 	}
+	if strings.EqualFold(strings.TrimSpace(target.Kind), ExecutionTargetStatic) && !strings.EqualFold(strings.TrimSpace(target.Status), "disabled") && target.Static != nil {
+		if err := validateCrossSlotStaticTargetsTx(ctx, tx, s.db.dialect, target.ExecutionSlot, "", target.ID, target.Static.Targets); err != nil {
+			return true, err
+		}
+	}
 	now := localVersionTimestamp()
 	if target.CreatedAt.IsZero() {
 		target.CreatedAt = now
@@ -439,6 +444,11 @@ func (s *SQLiteStore) updateExecutionTargetIfUnchangedInternal(ctx context.Conte
 	}
 	if err := validateExecutionTargetReferences(tx, target); err != nil {
 		return true, false, err
+	}
+	if strings.EqualFold(strings.TrimSpace(target.Kind), ExecutionTargetStatic) && !strings.EqualFold(strings.TrimSpace(target.Status), "disabled") && target.Static != nil {
+		if err := validateCrossSlotStaticTargetsTx(ctx, tx, s.db.dialect, target.ExecutionSlot, "", target.ID, target.Static.Targets); err != nil {
+			return true, false, err
+		}
 	}
 	target.UpdatedAt = localVersionTimestamp()
 	result, err := tx.ExecContext(ctx, `UPDATE execution_targets SET name = ?, description = ?, kind = ?,

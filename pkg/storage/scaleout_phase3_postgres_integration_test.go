@@ -1311,3 +1311,122 @@ func TestPostgresPhase3Round5SourceSlotMoveAndFencing(t *testing.T) {
 		t.Fatalf("DeleteFleetPoolIfLeaseHeld = (%v, %v), want (true, nil)", held, dErr)
 	}
 }
+
+func TestPostgresPhase3Round6FencingAndDisjointness(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "phase3_r6_fencing")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	acq0, term0, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "pg-r6-primary", now, 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+	if err := s.ReleaseSchedulerLease(ExecutionLeaseName, term0.OwnerID); err != nil {
+		t.Fatalf("release slot 0: %v", err)
+	}
+	acq0, term0, err = s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "pg-r6-primary", now, 2*time.Minute)
+	if err != nil || !acq0 || term0.Generation < 2 {
+		t.Fatalf("reacquire slot 0: acq=%v term=%+v err=%v", acq0, term0, err)
+	}
+	slot1Lease, _ := ExecutionLeaseNameForSlot(1)
+	acq1, term1, err := s.TryAcquireSchedulerLeaseTerm(slot1Lease, "pg-r6-worker-1", now, 2*time.Minute)
+	if err != nil || !acq1 {
+		t.Fatalf("acquire slot 1: %v %v", acq1, err)
+	}
+
+	// Finding 1: rebinding pool + exclusive target off active slot 1 -> 0 must reject with ErrFleetPoolRebindTargetSlotActive.
+	etMove := &ExecutionTarget{
+		ID: "pg-r6-et-pool", Name: "PG R6 Pool Target", Kind: ExecutionTargetStatic, Region: "local",
+		ConnectivityMode: ConnectivityDirect, StandingOwner: CapacityOwnerApex, BurstOwner: CapacityOwnerDisabled, ArchiveMode: ArchiveControllerPull,
+		ExecutionSlot: 1, Status: "active", Static: &StaticExecutionTargetSpec{Targets: []string{"10.46.0.10:9090"}},
+	}
+	if held, cErr := s.CreateExecutionTargetIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, etMove); cErr != nil || !held {
+		t.Fatalf("CreateExecutionTargetIfLeaseHeld: held=%v err=%v", held, cErr)
+	}
+	poolMove := &FleetPool{
+		ID: "pg-r6-pool-move", Name: "PG R6 Move Pool", CloudProvider: "static",
+		ExecutionTargetID: etMove.ID, ExecutionSlot: 1, Status: "active", CreatedAt: now, UpdatedAt: now,
+	}
+	if held, cErr := s.CreateFleetPoolWithMembersIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, poolMove, nil); cErr != nil || !held {
+		t.Fatalf("CreateFleetPoolWithMembersIfLeaseHeld: held=%v err=%v", held, cErr)
+	}
+	if _, rErr := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, poolMove.ID, 0, nil, term0.OwnerID, term0.Generation); !errors.Is(rErr, ErrFleetPoolRebindTargetSlotActive) {
+		t.Fatalf("rebind off active slot 1 -> 0 = %v, want ErrFleetPoolRebindTargetSlotActive", rErr)
+	}
+	if err := s.ReleaseSchedulerLease(slot1Lease, term1.OwnerID); err != nil {
+		t.Fatalf("ReleaseSchedulerLease(slot 1): %v", err)
+	}
+	if held, rErr := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, poolMove.ID, 0, nil, term0.OwnerID, term0.Generation); rErr != nil || !held {
+		t.Fatalf("rebind idle slot 1 -> 0 = (%v, %v), want (true, nil)", held, rErr)
+	}
+	rotated1, err := s.GetSchedulerLease(slot1Lease)
+	if err != nil || rotated1 == nil || rotated1.Generation <= term1.Generation {
+		t.Fatalf("expected slot 1 lease generation > %d after move off slot 1, got %+v (err=%v)", term1.Generation, rotated1, err)
+	}
+
+	// Finding 4: SaveFleetPoolIfLeaseHeld rejects slot changes on existing pools and rotates slot 2 on fresh insert.
+	loadedMove, err := s.GetFleetPool(poolMove.ID)
+	if err != nil {
+		t.Fatalf("GetFleetPool: %v", err)
+	}
+	loadedMove.ExecutionSlot = 2
+	if held, sErr := s.SaveFleetPoolIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, loadedMove); !held || !errors.Is(sErr, ErrFleetPoolPlacementChanged) {
+		t.Fatalf("SaveFleetPoolIfLeaseHeld changing slot = (%v, %v), want (true, ErrFleetPoolPlacementChanged)", held, sErr)
+	}
+	poolSlot2 := &FleetPool{
+		ID: "pg-r6-pool-slot2", Name: "PG R6 Pool Slot 2", CloudProvider: "static",
+		ExecutionSlot: 2, Status: "active", CreatedAt: now, UpdatedAt: now,
+	}
+	if held, sErr := s.SaveFleetPoolIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, poolSlot2); sErr != nil || !held {
+		t.Fatalf("SaveFleetPoolIfLeaseHeld fresh slot 2 = (%v, %v), want (true, nil)", held, sErr)
+	}
+	slot2Lease, _ := ExecutionLeaseNameForSlot(2)
+	if l2, lErr := s.GetSchedulerLease(slot2Lease); lErr != nil || l2 == nil || l2.Generation < 2 {
+		t.Fatalf("expected slot 2 lease initialized & rotated on fresh SaveFleetPoolIfLeaseHeld, got %+v (err=%v)", l2, lErr)
+	}
+
+	// Finding 8b: cross-slot static generator address collisions fail inside Rank 4 TX.
+	etCollide := &ExecutionTarget{
+		ID: "pg-r6-et-collide", Name: "PG R6 Collide", Kind: ExecutionTargetStatic, Region: "local",
+		ConnectivityMode: ConnectivityDirect, StandingOwner: CapacityOwnerApex, BurstOwner: CapacityOwnerDisabled, ArchiveMode: ArchiveControllerPull,
+		ExecutionSlot: 1, Status: "active", Static: &StaticExecutionTargetSpec{Targets: []string{"10.46.0.10:9090"}},
+	}
+	if held, cErr := s.CreateExecutionTargetIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, etCollide); !held || !errors.Is(cErr, ErrCrossSlotGeneratorTargetOverlap) {
+		t.Fatalf("cross-slot static collision = (%v, %v), want (true, ErrCrossSlotGeneratorTargetOverlap)", held, cErr)
+	}
+
+	// Finding 3: DomainDeploymentTarget *IfLeaseHeld fencing.
+	if err := s.SaveDomain(&Domain{ID: "pg-r6-domain", Name: "PG R6 Domain"}); err != nil {
+		t.Fatalf("SaveDomain: %v", err)
+	}
+	dt := &DomainDeploymentTarget{DomainID: "pg-r6-domain", Provider: "static"}
+	if held, saved, uErr := s.UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation-1, dt, time.Time{}); uErr != nil || held || saved {
+		t.Fatalf("stale UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld = (%v, %v, %v), want (false, false, nil)", held, saved, uErr)
+	}
+	if held, saved, uErr := s.UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, dt, time.Time{}); uErr != nil || !held || !saved {
+		t.Fatalf("UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld = (%v, %v, %v), want (true, true, nil)", held, saved, uErr)
+	}
+	if held, dErr := s.DeleteDomainDeploymentTargetIfLeaseHeld(ctx, "stale-owner", term0.Generation, dt.DomainID); dErr != nil || held {
+		t.Fatalf("stale DeleteDomainDeploymentTargetIfLeaseHeld = (%v, %v), want (false, nil)", held, dErr)
+	}
+	if held, dErr := s.DeleteDomainDeploymentTargetIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, dt.DomainID); dErr != nil || !held {
+		t.Fatalf("DeleteDomainDeploymentTargetIfLeaseHeld = (%v, %v), want (true, nil)", held, dErr)
+	}
+
+	// Finding 10b: ClaimReverseGeneratorIdentityIfTargetExists refuses deleted targets with sql.ErrNoRows.
+	revTarget := &ExecutionTarget{
+		ID: "pg-r6-rev-target", Name: "PG R6 Reverse", Kind: ExecutionTargetStatic, Region: "local",
+		ConnectivityMode: ConnectivityReverse, StandingOwner: CapacityOwnerApex, BurstOwner: CapacityOwnerDisabled, ArchiveMode: ArchiveControllerPull,
+		ExecutionSlot: 0, Status: "active", EnrollmentTokenHash: "hash",
+	}
+	if held, cErr := s.CreateExecutionTargetIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, revTarget); cErr != nil || !held {
+		t.Fatalf("CreateExecutionTargetIfLeaseHeld(reverse): held=%v err=%v", held, cErr)
+	}
+	if held, del, dErr := s.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, revTarget.ID); dErr != nil || !held || !del {
+		t.Fatalf("DeleteExecutionTargetIfUnreferencedIfLeaseHeld: (%v, %v, %v)", held, del, dErr)
+	}
+	if claimed, cErr := s.ClaimReverseGeneratorIdentityIfTargetExists(revTarget.ID, "r6-orphan-gen"); !errors.Is(cErr, sql.ErrNoRows) || claimed {
+		t.Fatalf("ClaimReverseGeneratorIdentityIfTargetExists after delete = (%v, %v), want (false, sql.ErrNoRows)", claimed, cErr)
+	}
+}

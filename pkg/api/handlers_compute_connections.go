@@ -503,7 +503,9 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.slotTopologyMu.Lock()
 	if err := s.validateCandidateSlotTargetDisjointness(target.ExecutionSlot, parseStaticExecutionTargetAddresses(target), "", target.ID); err != nil {
+		s.slotTopologyMu.Unlock()
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -512,10 +514,12 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	}); ok && s.runner != nil && s.runner.durableExecutionFence {
 		term, termErr := s.runner.captureExecutionLeaseTerm()
 		if termErr != nil {
+			s.slotTopologyMu.Unlock()
 			writeNotExecutionLeader(w, "", termErr)
 			return
 		}
 		held, createErr := fencedStore.CreateExecutionTargetIfLeaseHeld(r.Context(), term.ownerID, term.generation, target)
+		s.slotTopologyMu.Unlock()
 		if createErr != nil {
 			writeComputeConnectionError(w, createErr)
 			return
@@ -524,9 +528,13 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 			writeNotExecutionLeader(w, "", errNotExecutionLeader)
 			return
 		}
-	} else if err := store.CreateExecutionTarget(target); err != nil {
-		writeComputeConnectionError(w, err)
-		return
+	} else {
+		createErr := store.CreateExecutionTarget(target)
+		s.slotTopologyMu.Unlock()
+		if createErr != nil {
+			writeComputeConnectionError(w, createErr)
+			return
+		}
 	}
 	writeJSON(w, http.StatusCreated, target)
 }
@@ -624,7 +632,9 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.slotTopologyMu.Lock()
 	if err := s.validateCandidateSlotTargetDisjointness(target.ExecutionSlot, parseStaticExecutionTargetAddresses(target), "", target.ID); err != nil {
+		s.slotTopologyMu.Unlock()
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -637,17 +647,20 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	}); ok && s.runner != nil && s.runner.durableExecutionFence {
 		term, termErr := s.runner.captureExecutionLeaseTerm()
 		if termErr != nil {
+			s.slotTopologyMu.Unlock()
 			writeNotExecutionLeader(w, "", termErr)
 			return
 		}
 		var held bool
 		held, updated, updErr = fencedStore.UpdateExecutionTargetIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, target, req.UpdatedAt)
+		s.slotTopologyMu.Unlock()
 		if updErr == nil && !held {
 			writeNotExecutionLeader(w, "", errNotExecutionLeader)
 			return
 		}
 	} else {
 		updated, updErr = store.UpdateExecutionTargetIfUnchanged(target, req.UpdatedAt)
+		s.slotTopologyMu.Unlock()
 	}
 	if updErr != nil {
 		writeComputeConnectionError(w, updErr)
@@ -828,11 +841,33 @@ func (s *Server) handleTestExecutionTarget(w http.ResponseWriter, r *http.Reques
 		if fencedStore, ok := s.executionTargetStore.(interface {
 			UpdateExecutionTargetHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time, storage.TargetCapabilities) (bool, error)
 		}); ok && s.runner != nil && s.runner.durableExecutionFence {
-			if term, termErr := s.runner.captureExecutionLeaseTerm(); termErr == nil {
-				_, _ = fencedStore.UpdateExecutionTargetHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, target.ID, result.Status, result.Summary, result.CheckedAt, result.Capabilities)
+			term, termErr := s.runner.captureExecutionLeaseTerm()
+			if termErr != nil {
+				writeNotExecutionLeader(w, "", termErr)
+				return
+			}
+			held, healthErr := fencedStore.UpdateExecutionTargetHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, target.ID, result.Status, result.Summary, result.CheckedAt, result.Capabilities)
+			if errors.Is(healthErr, sql.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "execution target not found")
+				return
+			}
+			if healthErr != nil {
+				writeError(w, http.StatusInternalServerError, "failed to update execution target health")
+				return
+			}
+			if !held {
+				writeNotExecutionLeader(w, "", errNotExecutionLeader)
+				return
 			}
 		} else {
-			_ = s.executionTargetStore.UpdateExecutionTargetHealth(target.ID, result.Status, result.Summary, result.CheckedAt, result.Capabilities)
+			if healthErr := s.executionTargetStore.UpdateExecutionTargetHealth(target.ID, result.Status, result.Summary, result.CheckedAt, result.Capabilities); healthErr != nil {
+				if errors.Is(healthErr, sql.ErrNoRows) {
+					writeError(w, http.StatusNotFound, "execution target not found")
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "failed to update execution target health")
+				return
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -946,7 +981,7 @@ func sidecarProbe(target *storage.ExecutionTarget) ClusterProbe {
 }
 
 func writeComputeConnectionError(w http.ResponseWriter, err error) {
-	if errors.Is(err, storage.ErrExecutionTargetReferenced) || errors.Is(err, storage.ErrCloudConnectionReferenced) || errors.Is(err, storage.ErrCloudConnectionProviderImmutable) || errors.Is(err, storage.ErrCloudConnectionScopeImmutable) || errors.Is(err, storage.ErrFleetPoolRebindTargetSlotActive) {
+	if errors.Is(err, storage.ErrExecutionTargetReferenced) || errors.Is(err, storage.ErrCloudConnectionReferenced) || errors.Is(err, storage.ErrCloudConnectionProviderImmutable) || errors.Is(err, storage.ErrCloudConnectionScopeImmutable) || errors.Is(err, storage.ErrFleetPoolRebindTargetSlotActive) || errors.Is(err, storage.ErrCrossSlotGeneratorTargetOverlap) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}

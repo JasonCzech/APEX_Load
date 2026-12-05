@@ -1124,8 +1124,10 @@ type TestSparklinePoint struct {
 }
 
 type ScaleVUsersOptions struct {
-	RampDuration   time.Duration
-	inheritedQuota *runtimeQuotaAdjustment
+	RampDuration      time.Duration
+	inheritedQuota    *runtimeQuotaAdjustment
+	deferQuotaRelease bool
+	rampQuotaSink     *runtimeQuotaAdjustment
 }
 
 type GoalTargetUpdate struct {

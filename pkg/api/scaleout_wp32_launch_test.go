@@ -528,7 +528,16 @@ func (s *wp32LaunchSlotStore) SaveTestIfLeaseHeld(test *storage.TestRecord, leas
 	clone.IntendedSlot = 0
 	clone.GrantSlot = 0
 	clone.PlacementState = "unbound"
-	return true, s.SQLiteStore.SaveTest(&clone)
+	if err := s.SQLiteStore.SaveTest(&clone); err != nil {
+		return false, err
+	}
+	s.qmu.Lock()
+	p := s.placements[test.ID]
+	p.CapacityWindowStartAt = cloneTimePtr(test.CapacityWindowStartAt)
+	p.CapacityWindowEndAt = cloneTimePtr(test.CapacityWindowEndAt)
+	s.placements[test.ID] = p
+	s.qmu.Unlock()
+	return true, nil
 }
 
 func (s *wp32LaunchSlotStore) UpdateTestStatusIfActiveAndLeaseHeld(id, status string, endedAt *time.Time, errMsg, leaseName, leaseOwnerID string) (storage.TestStatusTransitionResult, error) {
