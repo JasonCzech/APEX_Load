@@ -1846,6 +1846,9 @@ export default function RuntimeSettingsGroupEditor({
         data-runtime-view={view}
       >
         {view === 'summary' && (
+          // The table scrolls inside its own keyboard stop at narrow widths,
+          // so the view stays a focus target only (tabIndex -1).
+          <div className="runtime-override-summary-wrap" tabIndex={0} role="region" aria-label="Runtime settings summary table">
           <table className="runtime-override-summary" data-table-pagination="off">
             <thead>
               <tr>
@@ -1914,6 +1917,7 @@ export default function RuntimeSettingsGroupEditor({
               )}
             </tbody>
           </table>
+          </div>
         )}
 
         {viewGroup && viewPanels.length === 0 && (

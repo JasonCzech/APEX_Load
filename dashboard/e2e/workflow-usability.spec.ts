@@ -46,7 +46,8 @@ test('an operator-stopped run without SLAs never produces a passing executive re
   await expect(page.getByRole('region',{name:'Run outcome'})).toContainText('Not assessed')
   await expect(page.getByRole('textbox',{name:'Test execution workspace profile name'})).toBeHidden()
   await expect(page.getByRole('button',{name:'Customize view',exact:true})).toBeHidden()
-  await page.getByRole('tab',{name:'Execution',exact:true}).click()
+  await page.getByRole('tab',{name:'Setup & evidence',exact:true}).click()
+  await page.getByRole('button',{name:'Configuration & runtime',exact:true}).click()
   await expect(page.getByRole('region',{name:'Execution groups'})).toBeVisible()
 })
 
