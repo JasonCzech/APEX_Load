@@ -220,12 +220,6 @@ func TestScenarioAuthoringViewRotatesForEveryAuthoredPart(t *testing.T) {
 		tag = nextTag
 		_ = next
 	}
-	rotate("data pool binding", func() {
-		body := map[string]any{"data_pools": []map[string]any{{"pool_id": "authoring-pool", "alias": "customers", "access_mode": "read_only", "selection_strategy": "sequential"}}}
-		if response := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+scenario.ID+"/data-pools", body, ""); response.Code != http.StatusOK {
-			t.Fatalf("data pools: %d %s", response.Code, response.Body.String())
-		}
-	})
 	rotate("library placement", func() {
 		body := map[string]any{"application_id": "authoring-app", "release_ids": []string{"authoring-release"}, "expected_revision": 0}
 		if response := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+scenario.ID+"/library-assignment", body, ""); response.Code != http.StatusOK {
@@ -245,7 +239,8 @@ func TestScenarioAuthoringViewRotatesForEveryAuthoredPart(t *testing.T) {
 		}
 	})
 	view, _, _ := requireScenarioAuthoringView(t, server, scenario.ID)
-	if len(view.Scenario.DataPools) != 1 || len(view.LibraryPlacement.ReleaseIDs) != 1 || len(view.MonitorSelection.Sources) != 1 {
+	// Scenario data bindings are retired: the document carries an empty list.
+	if view.Scenario.DataPools == nil || len(view.Scenario.DataPools) != 0 || len(view.LibraryPlacement.ReleaseIDs) != 1 || len(view.MonitorSelection.Sources) != 1 {
 		t.Fatalf("projection missing authored parts: %#v", view)
 	}
 }

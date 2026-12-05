@@ -478,7 +478,6 @@ export function buildRepositoryCatalogRows(input: RepositoryCatalogBuildInput): 
           scenario.library_assignment?.application?.name,
           releaseNames,
           (scenario.scripts || []).map(script => `${script.name || ''} ${script.script_name || ''} ${script.script_id || ''}`),
-          (scenario.data_pools || []).map(pool => `${pool.alias || ''} ${pool.pool_name || ''} ${pool.pool_id || ''}`),
           ...actorSearchTerms(createdBy),
           ...actorSearchTerms(lastEditedBy),
           'scenario',

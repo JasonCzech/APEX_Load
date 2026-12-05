@@ -115,7 +115,7 @@ export default function NewTestReadiness({ scenario, projectId, scripts: storedS
       <SubHeading>Response-time acceptance</SubHeading>
       <ul>{scenario.scripts.map(group => <li key={`${group.order}:${group.script_id}`}>{groupLabel(group)}: {group.transaction_response_time_sla_ms && group.transaction_response_time_sla_ms > 0 ? `transaction response-time SLA ${group.transaction_response_time_sla_ms} ms` : 'No group response-time SLA configured'}</li>)}</ul>
       <SubHeading>Data requirements</SubHeading>
-      <p>{scenario.data_pools?.length ? `${scenario.data_pools.map(pool => pool.alias || pool.pool_name || pool.pool_id).join(', ')} — bound. Open ${inputsStepLabel} to see what each group reads and whether a binding overrides script data.` : `No data bindings. Scripts read their own data sources; open ${inputsStepLabel} to see them.`}</p>
+      <p>{scenario.data_pools?.length ? `${scenario.data_pools.map(pool => pool.alias || pool.pool_name || pool.pool_id).join(', ')} — replaced for this run. Open ${inputsStepLabel} to see what each group reads.` : `Scripts supply their own data. Open ${inputsStepLabel} to see it.`}</p>
       {parameterOverridesCount > 0 && <p>{`${parameterOverridesCount} parameter override${parameterOverridesCount === 1 ? '' : 's'} applied on top of the scripts.`}</p>}
       {pageTimings.browserGroups.length > 0 && <>
         <SubHeading>Browser evidence</SubHeading>
@@ -138,7 +138,7 @@ export default function NewTestReadiness({ scenario, projectId, scripts: storedS
       withoutAssertions ? `${withoutAssertions} without assertions` : '',
       unverified ? `${unverified} not verified` : '',
       slaGroups ? `${slaGroups} of ${groups} group${groups === 1 ? '' : 's'} with a response-time SLA` : 'no response-time SLA',
-      pools ? `${pools} data binding${pools === 1 ? '' : 's'}` : 'no data bindings',
+      pools ? `${pools} data binding${pools === 1 ? '' : 's'}` : '',
       withoutPageTimings.length ? `${withoutPageTimings.length} browser group${withoutPageTimings.length === 1 ? '' : 's'} without page timings` : '',
     ].filter(Boolean).join(' · ')
     return <details className="new-test-step new-test-readiness new-test-readiness-summary" aria-label="Run readiness review">

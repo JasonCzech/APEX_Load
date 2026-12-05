@@ -1226,6 +1226,7 @@ func validateDataSourceIssues(script *Script) []string {
 	}
 	issues := make([]string, 0)
 	seen := make(map[string]struct{}, len(script.DataSources))
+	liveTables := 0
 	for i, source := range script.DataSources {
 		label := fmt.Sprintf("data_sources[%d]", i)
 		name := strings.TrimSpace(source.Name)
@@ -1264,7 +1265,7 @@ func validateDataSourceIssues(script *Script) []string {
 				}
 			}
 		}
-		if sourceType != "file" {
+		if sourceType != "file" && sourceType != DataSourceTypeLiveTable {
 			strategy := source.Strategy
 			if sourceType == "jsonl" {
 				// The JSONL loader trims the strategy; the CSV/DAT loader does not.
@@ -1274,8 +1275,14 @@ func validateDataSourceIssues(script *Script) []string {
 				issues = append(issues, fmt.Sprintf("%s %q: strategy must be sequential, random, unique, or pop", label, name))
 			}
 		}
-		if sourceType != DataSourceTypeDataPool && (strings.TrimSpace(source.PoolID) != "" || strings.TrimSpace(source.PoolName) != "") {
-			issues = append(issues, fmt.Sprintf("%s %q: pool_id and pool_name are only used by data_pool sources", label, name))
+		if sourceType != DataSourceTypeDataPool && sourceType != DataSourceTypeLiveTable && (strings.TrimSpace(source.PoolID) != "" || strings.TrimSpace(source.PoolName) != "") {
+			issues = append(issues, fmt.Sprintf("%s %q: pool_id and pool_name are only used by data_pool and live_table sources", label, name))
+		}
+		if sourceType != DataSourceTypeLiveTable && source.LiveTable != nil {
+			issues = append(issues, fmt.Sprintf("%s %q: live_table is only used by live_table sources", label, name))
+		}
+		if sourceType == DataSourceTypeLiveTable {
+			liveTables++
 		}
 		if len(source.ColumnRowCounts) > 0 {
 			switch sourceType {
@@ -1300,8 +1307,8 @@ func validateDataSourceIssues(script *Script) []string {
 						issues = append(issues, fmt.Sprintf("%s %q: column_row_counts[%q] must be between 0 and %d", label, name, column, MaxParameterRowIndex))
 					}
 				}
-			case DataSourceTypeDataPool:
-				// Reported by validateDataPoolLinkIssues alongside any other disallowed content/parsing fields.
+			case DataSourceTypeDataPool, DataSourceTypeLiveTable:
+				// Reported by validateDataPoolLinkIssues / validateLiveTableLinkIssues alongside any other disallowed content/parsing fields.
 			default:
 				issues = append(issues, fmt.Sprintf("%s %q: column_row_counts is only used by csv and dat sources", label, name))
 			}
@@ -1311,6 +1318,8 @@ func validateDataSourceIssues(script *Script) []string {
 			continue
 		case DataSourceTypeDataPool:
 			issues = append(issues, validateDataPoolLinkIssues(label, name, source)...)
+		case DataSourceTypeLiveTable:
+			issues = append(issues, validateLiveTableLinkIssues(label, name, source)...)
 		case "file":
 			if !fileDataSourceHasContent(source) {
 				issues = append(issues, fmt.Sprintf("%s %q: file data source requires inline_data, path, or storage_ref", label, name))
@@ -1323,6 +1332,9 @@ func validateDataSourceIssues(script *Script) []string {
 		default:
 			issues = append(issues, fmt.Sprintf("%s %q: unsupported type %q", label, name, source.Type))
 		}
+	}
+	if liveTables > MaxLiveTableBindings {
+		issues = append(issues, fmt.Sprintf("data_sources: at most %d live_table sources", MaxLiveTableBindings))
 	}
 	return issues
 }

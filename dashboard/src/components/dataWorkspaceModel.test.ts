@@ -77,7 +77,7 @@ describe('dataWorkspaceModel', () => {
     expect(nav.parameters[2].subtitle).toBe('0 refs')
     expect(nav.datasets[0].badge).toBe('Unreviewed raw changes')
     expect(nav.datasets[1].badge).toBeUndefined()
-    expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not bound')
+    expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not supplied')
     expect(nav.shared.find(item => item.alias === 'orders')?.subtitle).toBe('Read each iteration · 1 col')
     expect(nav.shared.find(item => item.alias === 'work')?.badge).toBeUndefined()
     expect(nav.shared.find(item => item.alias === 'work')?.subtitle).toBe('Live table · pop')
@@ -125,7 +125,6 @@ describe('dataWorkspaceModel', () => {
       script: withRefs,
       sharedUsage: shared,
       unboundAliases: new Set(['ORDERS']),
-      mismatchAliases: new Set(['USERS', 'work']),
     })
 
     expect(nav.parameters[0].typeChip).toBe('FILE')
@@ -134,10 +133,10 @@ describe('dataWorkspaceModel', () => {
     expect(nav.parameters[2].subtitle).toBe('2 refs · 1 action')
 
     const usersNav = nav.shared.find(item => item.alias === 'users')
-    expect(usersNav?.badges).toEqual(['Binding mismatch', 'Also a dataset in this script'])
-    expect(usersNav?.badgeTone).toBe('warning')
-    expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not bound')
-    expect(nav.shared.find(item => item.alias === 'work')?.badge).toBe('Binding mismatch')
+    expect(usersNav?.badges).toEqual(['Also a dataset in this script'])
+    expect(usersNav?.badgeTone).toBe('info')
+    expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not supplied')
+    expect(nav.shared.find(item => item.alias === 'work')?.badge).toBeUndefined()
   })
 
   it('filters sections case-insensitively across labels, subtitles, and badges', () => {
@@ -148,7 +147,7 @@ describe('dataWorkspaceModel', () => {
       unboundAliases: new Set(['orders']),
     })
 
-    const filtered = filterDataWorkspaceNav(nav, 'not bound')
+    const filtered = filterDataWorkspaceNav(nav, 'not supplied')
     expect(filtered.parameters).toHaveLength(0)
     expect(filtered.datasets).toHaveLength(0)
     expect(filtered.shared.map(item => item.alias)).toEqual(['orders'])
@@ -253,5 +252,20 @@ describe('dataWorkspaceModel', () => {
     expect(nav.parameters.find(item => item.label === 'overridden_file')?.badge).toBeUndefined()
     expect(nav.parameters.find(item => item.label === 'overridden_list')?.subtitle).not.toContain('users')
     expect(nav.datasets[0].subtitle).toContain('1 parameter')
+  })
+})
+
+describe('live table datasets', () => {
+  it('lists a declared live table as a dataset, not as data supplied at run time', () => {
+    const script = {
+      name: 'S', version: '1', protocol: 'http',
+      actions: [{ name: 'take', type: 'live_table', params: { alias: 'work', operation: 'pop' } }],
+      data_sources: [{ name: 'work', type: 'live_table', strategy: '', first_row_header: false, pool_id: 'p1', pool_name: 'Jobs', live_table: {} }],
+    } as unknown as ScriptDefinition
+    const usage = scriptDataUsage(script)
+    expect(sharedDataUsage(usage)).toEqual([])
+    const nav = buildDataWorkspaceNav({ script, sharedUsage: sharedDataUsage(usage) })
+    expect(nav.datasets[0].subtitle).toBe('Live table for each run, seeded from Jobs')
+    expect(nav.shared).toEqual([])
   })
 })

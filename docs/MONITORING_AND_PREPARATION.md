@@ -38,7 +38,8 @@ heartbeats without polling the monitored system until an execution commits.
 
 In **Monitoring → Telemetry → Run monitor sources**, project administrators
 create Linux host, Go runtime, or Prometheus sources. In an existing scenario's
-data step, editors select sources and save revisioned bindings. Required
+**Run settings › Monitoring** tab, editors select sources and save revisioned
+bindings. Required
 sources must have a recent healthy heartbeat and advertise support for the
 signed job and approved destination. Optional failures remain visible as
 incomplete coverage. Source edits affect subsequent runs.

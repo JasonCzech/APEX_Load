@@ -1,62 +1,35 @@
 import type { ReactNode } from 'react'
 
 import { useDslActionCatalog } from './dslActionCatalog'
-import { DATA_TABLE_CHOICES, dataBindingMismatches } from './scenarioDataBindingModel'
-import { LIVE_TABLE_KIND_LABELS, type DataAliasStep, type DataAliasUsage } from './scriptDataUsageModel'
-import type { SharedAssetsSection } from './sharedAssetsNavigation'
-import type { AliasBinding, ScriptScenarioBindings } from './useScriptScenarioBindings'
+import type { DataAliasStep, DataAliasUsage } from './scriptDataUsageModel'
 import './ScriptDataUsagePanel.css'
 
 export interface ScriptDataAliasDetailProps {
   item: DataAliasUsage
   saved: boolean
-  bindings: ScriptScenarioBindings
   onSelectStep: (step: DataAliasStep) => void
-  onOpenTable?: (section: SharedAssetsSection, resourceId: string) => void
   /** The script also holds a dataset with this name. */
   alsoDataset?: boolean
   children?: ReactNode
 }
 
-function ScriptDataUsageStatus({ saved, bindings }: { saved: boolean; bindings: ScriptScenarioBindings }) {
-  if (!saved) return <p role="status">Save the script, then bind these aliases in a scenario that runs it.</p>
-  if (bindings.status === 'loading') return <p role="status">Checking which scenarios bind these aliases…</p>
-  if (bindings.status === 'failed') {
-    return (
-      <p role="status">
-        Could not check the scenarios that run this script.{' '}
-        <button type="button" className="btn btn-sm btn-secondary" onClick={bindings.retry}>Check again</button>
-      </p>
-    )
-  }
+function ScriptDataUsageStatus({ saved }: { saved: boolean }) {
   return (
     <p role="status">
-      {bindings.scenarios === 0
-        ? 'No saved scenario runs this script yet.'
-        : `${bindings.scenarios} saved ${bindings.scenarios === 1 ? 'scenario runs' : 'scenarios run'} this script.`}
+      {saved
+        ? 'Link a data pool or a live table for this name here, or let a plan entry or run supply it.'
+        : 'Save the script, then link this name here or let a plan entry or run supply it.'}
     </p>
   )
 }
 
 function ScriptDataAliasBody({
   item,
-  saved,
-  bindings,
   onSelectStep,
-  onOpenTable,
   operationLabel,
   showAliasHeading = true,
   children,
 }: ScriptDataAliasDetailProps & { operationLabel: (value: string) => string; showAliasHeading?: boolean }) {
-  const known = saved && bindings.status === 'ready'
-  const aliasKey = item.alias.trim().toLowerCase()
-  const bound = Array.from(bindings.byAlias.entries()).flatMap(([key, entries]) =>
-    key.trim().toLowerCase() === aliasKey ? entries : [],
-  )
-  const need = { ...item, scripts: ['This script'] }
-  const mismatches = bound.flatMap(entry =>
-    dataBindingMismatches(entry.binding, need, { columns: [], kind: entry.kind }).map(problem => `In ${entry.scenarioName}: ${problem}`),
-  )
   return (
     <>
       {showAliasHeading && <h4><code>{item.alias}</code></h4>}
@@ -70,16 +43,7 @@ function ScriptDataAliasBody({
         </ul> : 'None'}</dd>
         <dt>Each iteration</dt>
         <dd>{item.readsEachIteration ? <>Expects a row from the binding (<code>{`{{data.${item.alias}.…}}`}</code>)</> : 'Expects no row from the binding'}</dd>
-        <dt>Bound in</dt>
-        <dd>{bound.length ? <ul className="script-data-steps">{bound.map(entry => {
-          const table = sharedTableOf(entry)
-          return <li key={entry.scenarioId}>{entry.scenarioName}: {DATA_TABLE_CHOICES.find(choice => choice.value === entry.choice)!.label.toLowerCase()}{entry.kind ? ` (${LIVE_TABLE_KIND_LABELS[entry.kind]})` : ''}
-            {table && onOpenTable && <> <button type="button" className="link-button" aria-label={`Open the ${table.label} ${entry.scenarioName} binds as ${item.alias}`} onClick={() => onOpenTable(table.section, table.resourceId)}>{`Open ${table.label}`}</button></>}
-          </li>
-        })}</ul>
-          : !saved || known ? <strong>Bind in a scenario before running</strong> : 'Not known yet'}</dd>
       </dl>
-      {mismatches.map(problem => <p key={problem} className="script-data-mismatch" role="status">{problem}</p>)}
       {children}
     </>
   )
@@ -88,31 +52,27 @@ function ScriptDataAliasBody({
 export function ScriptDataAliasDetail({
   item,
   saved,
-  bindings,
   onSelectStep,
-  onOpenTable,
   alsoDataset = false,
   children,
 }: ScriptDataAliasDetailProps) {
   const { catalog } = useDslActionCatalog()
   const variants = catalog?.actions.find(action => action.type === 'live_table')?.variants || []
   const operationLabel = (value: string) => variants.find(variant => variant.value === value)?.label || value
-  return <section className="script-data-usage" aria-label="Data a scenario supplies">
+  return <section className="script-data-usage" aria-label="Data supplied at run time">
     <h3><code>{item.alias}</code></h3>
-    <p>Most scripts need no table steps: a scenario binding can read, remove or lease a row every iteration, and steps read it as <code>{'{{data.alias.column}}'}</code>. The aliases live in this script; each scenario chooses the table behind them.</p>
-    <ScriptDataUsageStatus saved={saved} bindings={bindings} />
+    <p>Most scripts need no table steps: a live table link can read, remove or lease a row every iteration, and steps read it as <code>{'{{data.alias.column}}'}</code>.</p>
+    <ScriptDataUsageStatus saved={saved} />
     {alsoDataset && (
       <p role="status">
-        This script also has a dataset named <code>{item.alias}</code>. A scenario binding with this alias replaces that dataset for the scenario&apos;s runs.
+        This script also has a dataset named <code>{item.alias}</code>. A plan entry or run that supplies this name replaces that dataset for its runs.
       </p>
     )}
     <div className="script-data-alias">
       <ScriptDataAliasBody
         item={item}
         saved={saved}
-        bindings={bindings}
         onSelectStep={onSelectStep}
-        onOpenTable={onOpenTable}
         operationLabel={operationLabel}
         showAliasHeading={false}
       >
@@ -120,16 +80,4 @@ export function ScriptDataAliasDetail({
       </ScriptDataAliasBody>
     </div>
   </section>
-}
-
-/**
- * The shared table behind a binding, by the table it binds: a project live
- * table, or the pool a snapshot reads or a run table starts from. A run table
- * that starts empty has none.
- */
-function sharedTableOf(entry: AliasBinding): { section: SharedAssetsSection; resourceId: string; label: string } | null {
-  if (entry.choice === 'project') return entry.binding.project_table_id ? { section: 'test-data', resourceId: entry.binding.project_table_id, label: 'live table' } : null
-  // As the scenario's Data step decides whether a run table reads its pool.
-  if (entry.choice === 'run' && ['empty', 'original_seed'].includes(entry.binding.live_options?.seed_policy || '')) return null
-  return entry.binding.pool_id ? { section: 'test-data', resourceId: entry.binding.pool_id, label: 'data pool' } : null
 }

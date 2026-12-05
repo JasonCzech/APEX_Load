@@ -86,29 +86,34 @@ type dataPoolRowCursorPage struct {
 	Revision   string
 }
 
+// Row pages: Total is how many rows the request matches (every row without
+// ?search=), so has_more is offset+count < total; UnfilteredTotal is the
+// pool's row count either way.
 type dataPoolDetailResponse struct {
-	DataPool   *storage.SharedDataPool      `json:"data_pool"`
-	Rows       []*storage.SharedDataPoolRow `json:"rows"`
-	Count      int                          `json:"count"`
-	Total      int                          `json:"total"`
-	Limit      int                          `json:"limit"`
-	Offset     int                          `json:"offset"`
-	Revision   string                       `json:"revision"`
-	HasMore    bool                         `json:"has_more"`
-	NextCursor string                       `json:"next_cursor"`
+	DataPool        *storage.SharedDataPool      `json:"data_pool"`
+	Rows            []*storage.SharedDataPoolRow `json:"rows"`
+	Count           int                          `json:"count"`
+	Total           int                          `json:"total"`
+	UnfilteredTotal int                          `json:"unfiltered_total"`
+	Limit           int                          `json:"limit"`
+	Offset          int                          `json:"offset"`
+	Revision        string                       `json:"revision"`
+	HasMore         bool                         `json:"has_more"`
+	NextCursor      string                       `json:"next_cursor"`
 	// RunColumns answers ?run_columns=true: the columns a run reads.
 	RunColumns *dataPoolRunColumns `json:"run_columns,omitempty"`
 }
 
 type dataPoolRowsResponse struct {
-	Rows       []*storage.SharedDataPoolRow `json:"rows"`
-	Count      int                          `json:"count"`
-	Total      int                          `json:"total"`
-	Limit      int                          `json:"limit"`
-	Offset     int                          `json:"offset"`
-	Revision   string                       `json:"revision"`
-	HasMore    bool                         `json:"has_more"`
-	NextCursor string                       `json:"next_cursor"`
+	Rows            []*storage.SharedDataPoolRow `json:"rows"`
+	Count           int                          `json:"count"`
+	Total           int                          `json:"total"`
+	UnfilteredTotal int                          `json:"unfiltered_total"`
+	Limit           int                          `json:"limit"`
+	Offset          int                          `json:"offset"`
+	Revision        string                       `json:"revision"`
+	HasMore         bool                         `json:"has_more"`
+	NextCursor      string                       `json:"next_cursor"`
 }
 
 // dataPoolListEntry is a pool as the list shows it. RowCount is the pool's
@@ -296,6 +301,16 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 	if limit > maxDataPoolRowListLimit {
 		limit = maxDataPoolRowListLimit
 	}
+	queryParams, problem := parseDataPoolRowQueryParams(r.URL.Query().Has("cursor"),
+		r.URL.Query().Get("search"), r.URL.Query().Get("sort"), r.URL.Query().Get("order"), r.URL.Query().Get("revision"))
+	if problem == "" {
+		problem = dataPoolSortWindowProblem(queryParams, offset)
+	}
+	if problem != "" {
+		writeError(w, http.StatusBadRequest, problem)
+		return
+	}
+	limit = clampDataPoolSortLimit(queryParams, limit, offset)
 	// Opt-in: an editor showing a link asks what a run reads of the columns.
 	var runColumns *dataPoolRunColumns
 	if wantsRunColumns, _ := strconv.ParseBool(strings.TrimSpace(r.URL.Query().Get("run_columns"))); wantsRunColumns {
@@ -316,29 +331,33 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, dataPoolDetailResponse{
-			DataPool: pool, Rows: page.Rows, Count: len(page.Rows), Total: page.Total,
+			DataPool: pool, Rows: page.Rows, Count: len(page.Rows), Total: page.Total, UnfilteredTotal: page.Total,
 			Limit: limit, Offset: page.Offset, Revision: page.Revision,
 			HasMore: page.HasMore, NextCursor: page.NextCursor, RunColumns: runColumns,
 		})
 		return
 	}
-	rows, err := s.listDataPoolRowsPage(pool.ID, limit, offset)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if queryParams.queries() {
+		page, err := s.queryDataPoolRows(r.Context(), pool.ID, pool.Columns, queryParams, limit, offset)
+		if err != nil {
+			writeDataPoolRowQueryError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, dataPoolDetailResponse{
+			DataPool: pool, Rows: page.Rows, Count: len(page.Rows), Total: page.Total, UnfilteredTotal: page.UnfilteredTotal,
+			Limit: limit, Offset: offset, Revision: page.Revision,
+			HasMore: offset+len(page.Rows) < page.Total, NextCursor: "", RunColumns: runColumns,
+		})
 		return
 	}
-	if rows == nil {
-		rows = []*storage.SharedDataPoolRow{}
-	}
-	total, err := s.dataPoolRowCount(pool.ID)
+	page, err := s.listPlainDataPoolRowsPage(pool.ID, limit, offset, queryParams.Revision)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to count data pool rows")
+		writeDataPoolRowQueryError(w, r, err)
 		return
 	}
-	revision := s.dataPoolRowsPageRevision(pool.ID)
 	writeJSON(w, http.StatusOK, dataPoolDetailResponse{
-		DataPool: pool, Rows: rows, Count: len(rows), Total: total, Limit: limit, Offset: offset,
-		Revision: revision, HasMore: offset+len(rows) < total, NextCursor: "", RunColumns: runColumns,
+		DataPool: pool, Rows: page.Rows, Count: len(page.Rows), Total: page.Total, UnfilteredTotal: page.Total, Limit: limit, Offset: offset,
+		Revision: page.Revision, HasMore: offset+len(page.Rows) < page.Total, NextCursor: "", RunColumns: runColumns,
 	})
 }
 
@@ -519,6 +538,16 @@ func (s *Server) handleListDataPoolRows(w http.ResponseWriter, r *http.Request) 
 	if limit > maxDataPoolRowListLimit {
 		limit = maxDataPoolRowListLimit
 	}
+	queryParams, problem := parseDataPoolRowQueryParams(r.URL.Query().Has("cursor"),
+		r.URL.Query().Get("search"), r.URL.Query().Get("sort"), r.URL.Query().Get("order"), r.URL.Query().Get("revision"))
+	if problem == "" {
+		problem = dataPoolSortWindowProblem(queryParams, offset)
+	}
+	if problem != "" {
+		writeError(w, http.StatusBadRequest, problem)
+		return
+	}
+	limit = clampDataPoolSortLimit(queryParams, limit, offset)
 	if s.store == nil {
 		writeJSON(w, http.StatusOK, dataPoolRowsResponse{
 			Rows: []*storage.SharedDataPoolRow{}, Limit: limit, Offset: offset,
@@ -536,29 +565,47 @@ func (s *Server) handleListDataPoolRows(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		writeJSON(w, http.StatusOK, dataPoolRowsResponse{
-			Rows: page.Rows, Count: len(page.Rows), Total: page.Total,
+			Rows: page.Rows, Count: len(page.Rows), Total: page.Total, UnfilteredTotal: page.Total,
 			Limit: limit, Offset: page.Offset, Revision: page.Revision,
 			HasMore: page.HasMore, NextCursor: page.NextCursor,
 		})
 		return
 	}
-	rows, err := s.listDataPoolRowsPage(r.PathValue("id"), limit, offset)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if queryParams.queries() {
+		// A sort column the pool lists is known even when no row carries it.
+		var knownColumns []string
+		if queryParams.Sort != "" {
+			pool, err := s.store.GetDataPool(r.PathValue("id"))
+			if err != nil {
+				status := http.StatusInternalServerError
+				if errors.Is(err, sql.ErrNoRows) {
+					status = http.StatusNotFound
+				}
+				writeError(w, status, "data pool not found")
+				return
+			}
+			knownColumns = pool.Columns
+		}
+		page, err := s.queryDataPoolRows(r.Context(), r.PathValue("id"), knownColumns, queryParams, limit, offset)
+		if err != nil {
+			writeDataPoolRowQueryError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, dataPoolRowsResponse{
+			Rows: page.Rows, Count: len(page.Rows), Total: page.Total, UnfilteredTotal: page.UnfilteredTotal,
+			Limit: limit, Offset: offset, Revision: page.Revision,
+			HasMore: offset+len(page.Rows) < page.Total, NextCursor: "",
+		})
 		return
 	}
-	if rows == nil {
-		rows = []*storage.SharedDataPoolRow{}
-	}
-	total, err := s.dataPoolRowCount(r.PathValue("id"))
+	page, err := s.listPlainDataPoolRowsPage(r.PathValue("id"), limit, offset, queryParams.Revision)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to count data pool rows")
+		writeDataPoolRowQueryError(w, r, err)
 		return
 	}
-	revision := s.dataPoolRowsPageRevision(r.PathValue("id"))
 	writeJSON(w, http.StatusOK, dataPoolRowsResponse{
-		Rows: rows, Count: len(rows), Total: total, Limit: limit, Offset: offset,
-		Revision: revision, HasMore: offset+len(rows) < total, NextCursor: "",
+		Rows: page.Rows, Count: len(page.Rows), Total: page.Total, UnfilteredTotal: page.Total, Limit: limit, Offset: offset,
+		Revision: page.Revision, HasMore: offset+len(page.Rows) < page.Total, NextCursor: "",
 	})
 }
 
@@ -893,142 +940,18 @@ func (s *Server) requireDataPoolRow(w http.ResponseWriter, poolID string, rowID 
 	return nil, false
 }
 
+// handleListScenarioDataPools answers an empty list: scenario data bindings
+// are retired (scripts link their own data).
 func (s *Server) handleListScenarioDataPools(w http.ResponseWriter, r *http.Request) {
-	if s.store == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"data_pools": []storage.ScenarioDataPoolBinding{}, "count": 0})
-		return
-	}
-	bindings, err := s.store.ListScenarioDataPoolBindings(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if bindings == nil {
-		bindings = []storage.ScenarioDataPoolBinding{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data_pools": bindings, "count": len(bindings)})
+	writeJSON(w, http.StatusOK, map[string]any{"data_pools": []storage.ScenarioDataPoolBinding{}, "count": 0})
 }
 
+// handleUpdateScenarioDataPools refuses every request: scenario data bindings
+// are retired.
+//
+// OpenAPI-Responses: 410
 func (s *Server) handleUpdateScenarioDataPools(w http.ResponseWriter, r *http.Request) {
-	if s.store == nil {
-		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
-		return
-	}
-	scenarioID := r.PathValue("id")
-	scenario, ok := s.runner.GetScenario(scenarioID)
-	if !ok {
-		writeError(w, http.StatusNotFound, "scenario not found")
-		return
-	}
-	scenarioID = scenario.ID
-	admission, admitted := s.admitScenarioWriter(w, r, scenarioID, scenario.ProjectID)
-	if !admitted {
-		return
-	}
-	var req struct {
-		DataPools []storage.ScenarioDataPoolBinding `json:"data_pools"`
-	}
-	if !decodeJSONBody(w, r, &req) {
-		return
-	}
-	bindings, err := normalizeScenarioDataPoolBindings(scenarioID, req.DataPools)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := s.validateScenarioDataPoolProjects(scenario.ProjectID, bindings); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	for i, ref := range scenario.Scripts {
-		stored, ok := s.runner.GetScript(ref.ScriptID)
-		if !ok || stored == nil || stored.Script == nil {
-			continue
-		}
-		groupName := effectiveGroupName(ref.Name, stored.Name, i, len(scenario.Scripts))
-		patched, _ := dsl.ApplyParameterPatches(stored.Script.Parameters, ref.ParameterOverrides)
-		if _, err := checkScenarioBindingReplacement(s.store, scenario.ProjectID, groupName, stored.Script, patched, bindings); err != nil {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("group %q: %s", groupName, err))
-			return
-		}
-	}
-	var updatedAt time.Time
-	var revision string
-	var updated bool
-	if admission.guarded() {
-		updatedAt, revision, updated, err = admission.store.UpdateScenarioDataPoolBindingsGuarded(scenarioID, bindings, scenario.UpdatedAt, admission.guard)
-	} else {
-		updater, ok := s.store.(interface {
-			UpdateScenarioDataPoolBindingsIfUnchanged(string, []storage.ScenarioDataPoolBinding, time.Time) (time.Time, bool, error)
-		})
-		if !ok {
-			writeError(w, http.StatusNotImplemented, "optimistic scenario data-pool updates are not supported by this storage backend")
-			return
-		}
-		updatedAt, updated, err = updater.UpdateScenarioDataPoolBindingsIfUnchanged(scenarioID, bindings, scenario.UpdatedAt)
-	}
-	if err != nil {
-		if writeScenarioWriterError(w, err) {
-			if errors.Is(err, storage.ErrScenarioAuthoringOutcomeUnknown) {
-				s.runner.refreshScenariosAfterDurableMismatch()
-			}
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if !updated {
-		// The compare-and-swap proves the cached updated_at is not the stored
-		// one, whether or not the content token moved, so the retry the
-		// response asks for must see a rebuilt cache.
-		s.runner.forgetScenarioContentToken()
-		s.runner.refreshScenariosForHARead(true)
-		writeError(w, http.StatusConflict, "scenario changed while data-pool bindings were being updated; reload and retry")
-		return
-	}
-	if !s.runner.replaceScenarioDataPools(scenarioID, bindings, scenario.UpdatedAt, updatedAt) {
-		s.runner.refreshScenariosAfterDurableMismatch()
-	}
-	setScenarioWriterETag(w, revision)
-	s.recordAuditEvent(r, "scenario.data_pools.update", "success", "scenario", scenarioID, scenario.ProjectID, map[string]any{"binding_count": len(bindings)})
-	writeJSON(w, http.StatusOK, map[string]any{"data_pools": bindings, "count": len(bindings)})
-}
-
-func (s *Server) validateScenarioDataPoolProjects(projectID string, bindings []storage.ScenarioDataPoolBinding) error {
-	if hasLiveDataPools(bindings) {
-		if err := s.runner.validateLiveTablePolicy(normalizeProjectID(projectID)); err != nil {
-			return err
-		}
-	}
-	if s.store == nil || len(bindings) == 0 {
-		return nil
-	}
-	expectedProjectID := normalizeProjectID(projectID)
-	for _, binding := range bindings {
-		if binding.Scope == "project" {
-			if err := validateProjectLiveTableReference(s.store, expectedProjectID, binding); err != nil {
-				return err
-			}
-			continue
-		}
-		if liveTableBindingHasNoPool(binding) || liveTableBindingUsesFrozenSeed(binding) {
-			continue
-		}
-		pool, err := s.store.GetDataPool(binding.PoolID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("data pool %q not found", binding.PoolID)
-			}
-			return fmt.Errorf("load data pool %q: %w", binding.PoolID, err)
-		}
-		if normalizeProjectID(pool.ProjectID) != expectedProjectID {
-			return fmt.Errorf("data pool %q does not belong to scenario project", binding.PoolID)
-		}
-		if err := errDataPoolArchived(pool); err != nil {
-			return err
-		}
-	}
-	return nil
+	writeScenarioDataBindingsRetired(w, http.StatusGone, scenarioDataBindingsRetiredMessage)
 }
 
 // handleImportDataPoolRows bulk-loads rows from an uploaded CSV/DAT file.
@@ -1889,20 +1812,9 @@ func spreadsheetSafeDataPoolCSVCell(value string) string {
 // union while preserving values from legacy rows whose raw JSON keys carry
 // surrounding whitespace. Exact canonical keys win; otherwise the
 // lexicographically first matching raw key makes ambiguous legacy data stable.
+// The rule lives in storage so row search and sort read values the same way.
 func canonicalDataPoolRowValue(data map[string]string, column string) string {
-	if value, ok := data[column]; ok {
-		return value
-	}
-	var matchedKey string
-	for key := range data {
-		if strings.TrimSpace(key) != column {
-			continue
-		}
-		if matchedKey == "" || key < matchedKey {
-			matchedKey = key
-		}
-	}
-	return data[matchedKey]
+	return storage.DataPoolRowValue(data, column)
 }
 
 // handleExportDataPoolRows streams the pool as CSV. The header is the sorted

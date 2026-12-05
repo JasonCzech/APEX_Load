@@ -641,6 +641,9 @@ func applyImportRepair(script *dsl.Script, req ImportRepairRequest) ([]engine.Pa
 			if ds.IsDataPoolLink() {
 				return nil, errors.New("Allocation preview cannot read data pool rows; it needs rows stored in the script")
 			}
+			if ds.IsLiveTableLink() {
+				return nil, errors.New("Allocation preview cannot read live table rows; it needs rows stored in the script")
+			}
 			if strings.TrimSpace(ds.Path) != "" && strings.TrimSpace(ds.InlineData) == "" {
 				return nil, errors.New("Allocation preview requires embedded data rows")
 			}

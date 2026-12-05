@@ -29,7 +29,7 @@ const SHARED_ASSETS_SECTION_HELP: Record<SharedAssetsSection, WorkspaceHelpTopic
     summary:
       'Snapshot pools copy rows when a test starts (`{{data.alias.column}}`). Project live tables keep bounded shared rows across concurrent virtual users and runs.',
     points: [
-      'Scenarios bind data pool aliases to override script dataset defaults cleanly.',
+      'Scripts link data pools and live tables; a scenario\'s Data step lists what its scripts read.',
       'Import CSV or JSON files with dry-run validation before committing changes.',
     ],
     relatedLinks: [

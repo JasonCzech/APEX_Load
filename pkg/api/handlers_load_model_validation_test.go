@@ -37,6 +37,8 @@ func TestHandleValidateScenarioLoadModelReturnsCapacityAndDataPoolFindings(t *te
 		Config: dsl.ScriptConfig{
 			Browser: dsl.BrowserConfig{DeviceProfile: "iphone_15_pro"},
 		},
+		// Scenario data bindings are retired: the script links the pool.
+		DataSources: []dsl.DataSource{{Name: "customers", Type: dsl.DataSourceTypeDataPool, PoolID: "pool-customers", PoolName: "Customers"}},
 		Parameters: []dsl.Parameter{{
 			Name:         "email",
 			DataSource:   "customers",
@@ -66,12 +68,6 @@ func TestHandleValidateScenarioLoadModelReturnsCapacityAndDataPoolFindings(t *te
 				{Type: "hold", Duration: "5m", TargetVUsers: 30, TargetTPS: &targetTPS},
 			},
 		}},
-		DataPools: []storage.ScenarioDataPoolBinding{{
-			PoolID:            "pool-customers",
-			Alias:             "customers",
-			AccessMode:        "read_only",
-			SelectionStrategy: "unique",
-		}},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/scenarios/validate-load-model", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -100,7 +96,7 @@ func TestHandleValidateScenarioLoadModelReturnsCapacityAndDataPoolFindings(t *te
 	}
 	assertLoadModelValidationItem(t, report.Items, "browser_canary", "blocked")
 	assertLoadModelValidationItem(t, report.Items, "capacity", "blocked")
-	assertLoadModelValidationItem(t, report.Items, "data_pool_rows", "ready")
+	// The linked pool's single row cannot feed 30 unique VUsers.
 	assertLoadModelValidationItem(t, report.Items, "data_source_fit", "blocked")
 	assertLoadModelValidationItem(t, report.Items, "modeled_demand", "ready")
 }

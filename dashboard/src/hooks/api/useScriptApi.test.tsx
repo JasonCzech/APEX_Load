@@ -136,10 +136,6 @@ describe('useScriptApi import wrappers', () => {
     expect(request).toHaveBeenCalledTimes(1)
     expect((request as Mock).mock.lastCall?.[1]).not.toHaveProperty('headers')
 
-    const baseline = scenarioAuthoringFixture({}, 'scenario-1')
-    await api.updateScenarioDataPools('scenario-1', [], baseline)
-    expect(request).toHaveBeenLastCalledWith('/scenarios/scenario-1/data-pools', expect.objectContaining({ method: 'PUT', headers: { 'If-Match': baseline.etag } }))
-    expect(() => api.updateScenarioDataPools('scenario-2', [], baseline)).toThrow('supported scenario revision')
   })
 
   it('loads a strict paired authoring projection through the bounded envelope', async () => {
@@ -915,6 +911,19 @@ describe('useScriptApi import wrappers', () => {
     expect(request).toHaveBeenLastCalledWith('/data-pools/pool%2F1/rows/row%232', { method: 'DELETE' })
     await api.deleteDataPool('pool/1')
     expect(request).toHaveBeenLastCalledWith('/data-pools/pool%2F1', { method: 'DELETE' })
+  })
+
+  it('sends data pool row search, sort, order and revision, and drops only an empty cursor beside them', async () => {
+    ;(request as Mock).mockReset()
+    ;(request as Mock).mockResolvedValue({})
+    await api.getDataPool('pool-1', { limit: 100, offset: 200, search: ' Berlin & co ', sort: 'amount', order: 'desc', revision: '7', cursor: '' })
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool-1?limit=100&offset=200&search=Berlin+%26+co&sort=amount&order=desc&revision=7')
+    // order only travels with sort; an empty search is no search, so the cursor stays.
+    await api.getDataPool('pool-1', { search: '  ', order: 'asc', cursor: '' })
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool-1?cursor=')
+    // A real cursor is never dropped: the server refuses the mix instead of restarting at page 1.
+    await api.getDataPool('pool-1', { cursor: 'abc', revision: '7' })
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool-1?revision=7&cursor=abc')
   })
 
   it('keeps data-pool exports as blobs instead of materializing a second text copy', async () => {

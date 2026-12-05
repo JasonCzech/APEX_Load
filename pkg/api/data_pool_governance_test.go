@@ -120,47 +120,6 @@ func TestCreateTestRejectsArchivedDataPool(t *testing.T) {
 	}
 }
 
-func TestHandleUpdateScenarioDataPoolsRejectsArchivedPool(t *testing.T) {
-	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
-	if err != nil {
-		t.Fatalf("NewSQLiteStore: %v", err)
-	}
-	defer store.Close()
-
-	now := time.Now().UTC()
-	project := &storage.Project{ID: "project-archived-pool", Name: "Archived pools", CreatedAt: now, UpdatedAt: now}
-	if err := store.SaveProject(project); err != nil {
-		t.Fatal(err)
-	}
-	script := &dsl.Script{
-		ID: "script-archived-pool", Name: "Checkout", Protocol: "http", Version: "1.0.0", ProjectID: project.ID,
-		Config: dsl.ScriptConfig{BaseURL: "https://example.com"}, Actions: []dsl.Action{{Name: "Open", Type: "GET", Target: "/"}},
-	}
-	if err := store.SaveScript(script); err != nil {
-		t.Fatal(err)
-	}
-	scenario := &storage.Scenario{ID: "scenario-archived-pool", Name: "Checkout", Duration: "1m", CreatedAt: now, UpdatedAt: now}
-	if err := store.SaveScenario(scenario, []storage.ScenarioScript{{ScenarioID: scenario.ID, Order: 0, ScriptID: script.ID, VUsers: 1}}); err != nil {
-		t.Fatal(err)
-	}
-	archivedAt := now
-	pool := &storage.SharedDataPool{ID: "pool-archived-binding", Name: "Customers", ProjectID: project.ID, CreatedAt: now, UpdatedAt: now, ArchivedAt: &archivedAt}
-	if err := store.SaveDataPool(pool); err != nil {
-		t.Fatal(err)
-	}
-
-	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
-	body := bytes.NewBufferString(`{"data_pools":[{"pool_id":"pool-archived-binding","alias":"customers","access_mode":"read_only","selection_strategy":"sequential"}]}`)
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/scenarios/"+scenario.ID+"/data-pools", body)
-	req.Header.Set("Content-Type", "application/json")
-	resp := httptest.NewRecorder()
-	server.mux.ServeHTTP(resp, req)
-
-	if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "archived") {
-		t.Fatalf("status = %d body=%s, want 400 archived-pool error", resp.Code, resp.Body.String())
-	}
-}
-
 func TestHandleUpdateDataPoolRowHonorsClientVersion(t *testing.T) {
 	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
 	if err != nil {

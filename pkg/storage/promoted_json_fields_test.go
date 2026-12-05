@@ -822,6 +822,7 @@ var jsonTextScanAllowList = map[string]string{
 	"sqlite_tests.go:ListTestsMentioningRuntimeText":                 `runtime "mentions": runs whose runtime settings or groups mention a value`,
 	"scenario_runtime_mentions.go:ListScenarioRuntimeRowsMentioning": `runtime "mentions": scenarios whose runtime settings mention a value`,
 	"threshold_incidents.go:ListThresholdIncidents":                  "incident search: free text over the incident payload",
+	"shared_asset_usage.go:ListProjectLiveTableScriptLinks":          "project live table usage: a cheap prefilter for scripts whose data sources may declare a live table; matching rows are decoded in Go",
 }
 
 var (

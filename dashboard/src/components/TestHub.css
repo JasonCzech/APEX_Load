@@ -611,6 +611,17 @@
   color: var(--text-primary);
 }
 
+/* Run settings › Monitoring renders just below the step's card (its editors
+   stay mounted across steps), so the two read as one card. */
+.scenario-wizard-panel.scenario-run-settings-joined { border-bottom: 0; border-end-start-radius: 0; border-end-end-radius: 0; }
+.scenario-run-settings-monitoring:not([hidden]) {
+  padding: 0 16px 14px;
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--bg-card);
+}
+
 .scenario-run-settings-tab-panel {
   display: flex;
   flex-direction: column;
@@ -618,8 +629,9 @@
 }
 
 /* Run Settings' one row of tabs (the shared underline tabs), on a baseline.
-   Six tabs share the step's column: tighter spacing keeps them on one row
-   there, and a column too narrow for them scrolls the row rather than wrap it. */
+   Seven tabs share the step's column: tighter spacing keeps them on one row
+   where it fits, and a column too narrow for them scrolls the row rather than
+   wrap it (the selected tab is kept in view). */
 .scenario-builder-run-tabs-scroller { min-width: 0; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--border); }
 body .scenario-builder-run-tabs.ux-underline-tabs { flex-wrap: nowrap; gap: 0; width: max-content; min-width: 100%; }
 body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline: 8px; font-size: 12px; }
@@ -2350,7 +2362,7 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
 .scenario-script-readiness p { margin: 0; flex: 1 1 240px; color: var(--text-secondary); }
 .scenario-shape-catalog-card .scenario-support-card-header small { display: block; margin: 5px 0; }
 .scenario-library-table .workspace-row-primary { max-width: 240px; }
-/* The step column is wide enough for Run Settings' one row of tabs at 1280 px. */
+/* The step column's share of the width; Run Settings' row of tabs scrolls when it is too narrow for them. */
 .scenario-builder-workspace.with-preview, .scenario-builder-workspace.with-preview.stepped-ramp-layout { grid-template-columns: minmax(0, 1.8fr) minmax(300px, 1fr); }
 .stepped-ramp-layout .scenario-builder-preview { position: static; max-height: none; overflow: visible; }
 .scenario-wizard-panel { scroll-margin-top: 110px; }
@@ -2418,6 +2430,7 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
   background: var(--bg-primary); color: var(--text-primary); font: inherit;
 }
 .csv-driven-panel .settings-grid, .scenario-data-editor .settings-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; }
+.scenario-data-parameters-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--text-secondary, inherit); }
 .scenario-data-editor fieldset { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin: 12px 0; }
 .scenario-data-editor fieldset.scenario-data-editor-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 .scenario-data-needs { margin: 12px 0; }

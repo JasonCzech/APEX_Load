@@ -11,7 +11,6 @@ import (
 // own transaction and obeys the project's strict save policy.
 var scenarioGuardedWriterRoutes = map[string]bool{
 	http.MethodDelete + " /api/v1/scenarios/{id}":                       true,
-	http.MethodPut + " /api/v1/scenarios/{id}/data-pools":               true,
 	http.MethodPut + " /api/v1/scenarios/{id}/library-assignment":       true,
 	http.MethodPost + " /api/v1/scenarios/{id}/runtime/apply-to-groups": true,
 	http.MethodPut + " /api/v1/scenarios/{id}/monitor-bindings":         true,
@@ -53,7 +52,7 @@ func applyScenarioSavePolicyAvailabilityContract(route discoveredRoute, contract
 			authoring, hasAuthoring := settings.Properties["authoring"]
 			policy, hasPolicy := authoring.Properties["require_scenario_save_if_match"]
 			if hasSettings && hasAuthoring && hasPolicy {
-				policy.Description = "When true, every scenario-authored write (PUT /api/v1/scenarios/{id}, DELETE, data-pools, library-assignment, monitor-bindings and runtime/apply-to-groups) must present a strong scenario-authoring-v1 If-Match; a missing validator returns 428. The policy is re-read inside each write's transaction. Controllers without durable scenario revisions refuse those writes under this policy with 503 scenario_save_strict_policy_unavailable. The dashboard sends a tag on every scenario write it makes: editor saves present the baseline their draft was loaded from, library deletes re-read the scenario, refuse one whose authored fields changed (its update time) since the list loaded and present its current tag, and library-assignment and monitor-binding saves present a current tag alongside their own revision (which is what guards them). On PUT an omitted authoring object keeps the current policies; send authoring: {} to clear them."
+				policy.Description = "When true, every scenario-authored write (PUT /api/v1/scenarios/{id}, DELETE, library-assignment, monitor-bindings and runtime/apply-to-groups) must present a strong scenario-authoring-v1 If-Match; a missing validator returns 428. The policy is re-read inside each write's transaction. Controllers without durable scenario revisions refuse those writes under this policy with 503 scenario_save_strict_policy_unavailable. The dashboard sends a tag on every scenario write it makes: editor saves present the baseline their draft was loaded from, library deletes re-read the scenario, refuse one whose authored fields changed (its update time) since the list loaded and present its current tag, and library-assignment and monitor-binding saves present a current tag alongside their own revision (which is what guards them). On PUT an omitted authoring object keeps the current policies; send authoring: {} to clear them."
 				authoring.Properties["require_scenario_save_if_match"] = policy
 				settings.Properties["authoring"] = authoring
 				media.Schema.Properties["settings"] = settings

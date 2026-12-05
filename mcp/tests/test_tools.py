@@ -775,7 +775,11 @@ def test_replay_and_debug_tools_describe_linked_data_pool_samples(name):
 def test_data_pool_link_tools_describe_links():
     assert "type data_pool with pool_id" in tool("script_create").description
     assert "type data_pool with pool_id" in tool("script_update").description
-    assert "type data_pool" in tool("scenario_data_pools_update").description
+    names = {item.name for item in ENDPOINT_TOOLS}
+    assert "scenario_data_pools" not in names and "scenario_data_pools_update" not in names
+    assert "scenario_data_bindings_retired" in tool("scenario_create").description
+    assert "scenario_data_bindings_retired" in tool("scenario_update").description
+    assert "a scenario has no bindings to inherit" in tool("run_create").description
     effective = tool("scenario_effective_inputs").description
     for text in ["source data_pool", "layer script", "data_pool_link_empty", "data_pool_link_unreadable", "binding_empty_column"]:
         assert text in effective

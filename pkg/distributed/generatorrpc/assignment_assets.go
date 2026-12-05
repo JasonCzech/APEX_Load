@@ -56,6 +56,9 @@ func PrepareDistributedScript(script *dsl.Script) ([]byte, string, []DataFile, e
 			// with their rows before dispatch.
 			return nil, "", nil, fmt.Errorf("data source %q links a data pool whose rows the controller did not supply", source.Name)
 		}
+		if source.IsLiveTableLink() {
+			return nil, "", nil, fmt.Errorf("data source %q declares a live table the controller did not provision", source.Name)
+		}
 		// Inline content is already self-contained and has the same precedence in
 		// the local engine. Strip any dormant local reference before transport.
 		if strings.TrimSpace(source.InlineData) != "" {
@@ -195,6 +198,9 @@ func assignmentDataFiles(assignment *pb.WorkAssignment, script *dsl.Script, aggr
 	for index, source := range script.DataSources {
 		if source.IsDataPoolLink() {
 			return nil, fmt.Errorf("data source %q links a data pool whose rows the controller did not supply", source.Name)
+		}
+		if source.IsLiveTableLink() {
+			return nil, fmt.Errorf("data source %q declares a live table the controller did not provision", source.Name)
 		}
 		stagedName := strings.TrimSpace(source.StagedAsset)
 		if stagedName != "" {

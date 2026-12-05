@@ -95,16 +95,33 @@ func hashLibraryScriptWithProjection(script *dsl.Script, maskSecrets bool) strin
 // the link was saved. All three are local to the project, like the script id:
 // a copy in another project links its own data pool and is still the same
 // script. The dataset name and row strategy stay in the hash.
+//
+// A live table declaration leaves out the same project-local choices: its
+// seed data pool, its project live table, and whether the run's changes are
+// saved to a data pool (an arriving script may not switch that on; see
+// clearUnresolvedLiveTableLinks). Its columns are authored and stay hashed, as
+// do its scope, selection, profile, seed policy and remaining options.
 func clearLibraryHashDataPoolIDs(copied *dsl.Script) {
-	if !dsl.ScriptHasDataPoolLinks(copied) {
+	if !dsl.ScriptReferencesDataPools(copied) && !dsl.ScriptHasLiveTableLinks(copied) {
 		return
 	}
 	copied.DataSources = append([]dsl.DataSource(nil), copied.DataSources...)
 	for i := range copied.DataSources {
-		if copied.DataSources[i].IsDataPoolLink() {
-			copied.DataSources[i].PoolID = ""
-			copied.DataSources[i].PoolName = ""
-			copied.DataSources[i].Columns = nil
+		source := &copied.DataSources[i]
+		if source.ReferencesDataPool() {
+			source.PoolID = ""
+			source.PoolName = ""
+			if source.IsDataPoolLink() {
+				source.Columns = nil
+			}
+		}
+		if source.IsLiveTableLink() && source.LiveTable != nil {
+			link := *source.LiveTable
+			link.ProjectTableID = ""
+			link.ProjectTableName = ""
+			link.EndMode = ""
+			link.OutputPoolName = ""
+			source.LiveTable = &link
 		}
 	}
 }

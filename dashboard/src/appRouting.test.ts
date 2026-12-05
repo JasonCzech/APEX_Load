@@ -748,6 +748,21 @@ describe('scripts recording routes', () => {
     expect(switched).toEqual({ page: 'scripts', mode: 'record', projectId: 'p2' })
   })
 
+  it('keeps a Run settings tab only with the Run settings step', () => {
+    const view = { page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'run', scenarioRunTab: 'monitoring', projectId: 'p1' } as const
+    expect(viewToLocationHash(view)).toBe('#/tests?view=builder&scenarioId=s1&step=run&runTab=monitoring&projectId=p1')
+    expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+    expect(parseAppViewFromHash('#/tests?view=builder&draftId=d1&step=run&runTab=infrastructure&projectId=p1')).toMatchObject({ scenarioDraftId: 'd1', scenarioRunTab: 'infrastructure' })
+    expect(parseAppViewFromHash('#/tests?view=builder&step=run&runTab=runtime')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioStep: 'run', scenarioRunTab: 'runtime' })
+    expect(parseAppViewFromHash('#/tests?view=builder&step=run&runTab=parameters')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioStep: 'run', scenarioRunTab: 'parameters' })
+    // Another step, or an unknown tab, drops it.
+    expect(parseAppViewFromHash('#/tests?view=builder&scenarioId=s1&step=data&runTab=monitoring')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'data' })
+    expect(parseAppViewFromHash('#/tests?view=builder&scenarioId=s1&step=run&runTab=scenario')).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'run' })
+    expect(viewToLocationHash({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'review', scenarioRunTab: 'monitoring' })).toBe('#/tests?view=builder&scenarioId=s1&step=review')
+    expect(scenarioRouteForAuthoringState({ view: 'builder', scenarioId: 's1', scenarioStep: 'run', scenarioRunTab: 'monitoring' }, {})).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'run', scenarioRunTab: 'monitoring' })
+    expect(scenarioRouteForAuthoringState({ view: 'builder', scenarioId: 's1', scenarioStep: 'data', scenarioRunTab: 'monitoring' }, {})).toEqual({ page: 'tests', scenarioView: 'builder', scenarioId: 's1', scenarioStep: 'data' })
+  })
+
   it('round-trips builder steps for drafts, bare builder, scenarioDraftId alias, and scenarioRouteForAuthoringState', () => {
     expect(parseAppViewFromHash('#/tests?view=builder&draftId=d1&step=run&projectId=p1')).toEqual({
       page: 'tests',
@@ -909,5 +924,27 @@ describe('scripts recording routes', () => {
       }
     }
     expect(invalid).toEqual([])
+  })
+})
+
+describe('script data focus params', () => {
+  const scope = { projectId: 'p1' }
+  it('round-trips dataSource and parameter on an edit route', () => {
+    const view: AppView = { page: 'scripts', mode: 'edit', scriptId: 's1', scriptTab: 'parameter-data', scriptDataSource: 'orders & more', scriptParameter: 'order id', ...scope }
+    expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+  })
+  it('ignores focus params outside edit mode', () => {
+    const view = parseAppViewFromHash('#/scripts?mode=list&dataSource=orders&parameter=id&projectId=p1')
+    expect(view).not.toHaveProperty('scriptDataSource')
+    expect(view).not.toHaveProperty('scriptParameter')
+  })
+  it('forces the data tab when a focus param is present', () => {
+    expect(parseAppViewFromHash('#/scripts?mode=edit&scriptId=s1&tab=source&dataSource=orders&projectId=p1')).toMatchObject({ scriptTab: 'parameter-data', scriptDataSource: 'orders' })
+    expect(parseAppViewFromHash(`#/scripts?mode=edit&scriptId=s1&dataSource=${'x'.repeat(257)}&projectId=p1`)).not.toHaveProperty('scriptDataSource')
+  })
+  it('scriptsRouteForAuthoringState drops focus params', () => {
+    const route = scriptsRouteForAuthoringState({ subView: 'edit', editingId: 's1', editingWorkspace: 'author', editingTab: 'parameter-data' }, scope)
+    expect(route).not.toHaveProperty('scriptDataSource')
+    expect(route).not.toHaveProperty('scriptParameter')
   })
 })

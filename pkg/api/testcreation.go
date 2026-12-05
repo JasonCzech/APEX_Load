@@ -1406,7 +1406,6 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		return nil, err
 	}
 	scenarioProjectID := ""
-	var scenarioDataPools []storage.ScenarioDataPoolBinding
 	if revisionSource != nil {
 		// The queued run is a complete execution snapshot. Do not depend on a fresh
 		// in-memory scenario-cache entry while revising it; supported scenario
@@ -1420,12 +1419,8 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		if req.ScenarioID != "" {
 			scenarioProjectID = normalizeProjectID(revisionSource.ProjectID)
 		}
-		scenarioDataPools = cloneScenarioDataPoolBindings(revisionSource.scenarioDataPools)
-		if len(scenarioDataPools) == 0 && req.ScenarioID != "" {
-			if sc, ok := tr.scenarios[req.ScenarioID]; ok && sc != nil {
-				scenarioDataPools = cloneScenarioDataPoolBindings(sc.DataPools)
-			}
-		}
+		// Scenario data bindings are retired: a run's bindings come from its
+		// scripts, its plan entry and its own request, never the scenario.
 		req = createTestRequestFromScenarioRevision(req, nil, revisionSource)
 		if req.runtimeSecretReconcileErr != nil {
 			return nil, req.runtimeSecretReconcileErr
@@ -1440,7 +1435,6 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 			return nil, err
 		}
 		scenarioProjectID = normalizeProjectID(scenario.ProjectID)
-		scenarioDataPools = cloneScenarioDataPoolBindings(scenario.DataPools)
 		req = createTestRequestFromScenarioRevision(req, scenario, revisionSource)
 		if req.runtimeSecretReconcileErr != nil {
 			return nil, req.runtimeSecretReconcileErr
@@ -1487,7 +1481,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	// validation, pool lookup, or group compilation. This keeps direct and plan
 	// requests on the same binding contract as scenario authoring and ensures the
 	// revision comparison below sees canonical defaults and whitespace.
-	allowLegacyDataPoolModes := req.allowLegacyDataPoolModes || (!dataPoolsExplicit && (req.ScenarioID != "" || revisionSource != nil))
+	allowLegacyDataPoolModes := req.allowLegacyDataPoolModes || (!dataPoolsExplicit && revisionSource != nil)
 	var normalizedDataPools []storage.ScenarioDataPoolBinding
 	if allowLegacyDataPoolModes {
 		normalizedDataPools, err = normalizeLegacyDataPoolBindingIntent(req.DataPools)
@@ -1536,6 +1530,12 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		return nil, err
 	}
 	if err := validateTrafficProfile(req.TrafficProfile, groups, req.Duration, scenarioMode, req.GoalConfig); err != nil {
+		return nil, err
+	}
+	// The live tables the groups' scripts declare join the run's bindings
+	// before any binding check, so they meet the same policy, continuation,
+	// project and capacity rules as an explicit binding.
+	if err := tr.mergeScriptDeclaredLiveTablesLocked(&req, groups, revisionSource); err != nil {
 		return nil, err
 	}
 	for index := range groups {
@@ -1809,7 +1809,6 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		ProjectID:                    projectID,
 		FolderID:                     req.FolderID,
 		DataPools:                    cloneScenarioDataPoolBindings(req.DataPools),
-		scenarioDataPools:            scenarioDataPools,
 		Groups:                       testGroups,
 		Assignment:                   cloneGeneratorAssignmentSettings(req.Assignment),
 		CapacityAdvisory:             tr.estimateCapacityAdvisoryForAssignment(projectID, testGroups, capacityVUsers, dur, req.ResourceBaseline, effectiveRuntimeSettings, req.Assignment),
@@ -2426,11 +2425,8 @@ func createTestRequestFromScenarioRevision(req CreateTestRequest, scenario *Stor
 		if req.Assignment == nil {
 			req.Assignment = cloneGeneratorAssignmentSettings(scenario.Assignment)
 		}
-		if req.DataPools == nil {
-			req.DataPools = cloneScenarioDataPoolBindings(scenario.DataPools)
-		} else if req.dataPoolOverridesByAlias {
-			req.DataPools = overlayDataPoolBindingsByAlias(scenario.DataPools, req.DataPools)
-		}
+		// A scenario supplies no data bindings: an omitted list means none,
+		// and a plan entry's list is used as given.
 		// Every entry point that runs a scenario (a direct run, a schedule, a
 		// plan entry) captures the scenario's joint evidence unless the
 		// request names another projection.
@@ -3516,6 +3512,12 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		}
 	}
 	if !runtimeAlreadyApplied {
+		// The controller supplies a declared live table (test creation turned
+		// the declaration into a run binding), so the compiled script never
+		// carries it; the base snapshot above keeps it for revisions.
+		var declared []dsl.DataSource
+		scriptCopy.DataSources, declared = stripDeclaredLiveTables(scriptCopy.DataSources)
+		testGroup.DeclaredLiveTables = declaredLiveTableUses(group.declaredLiveTables, declared)
 		if len(sharedDataSources) > 0 || len(group.dataBindings) > 0 {
 			kept, replaced, err := replaceBoundScriptDataSources(scriptCopy.DataSources, group.dataBindings, sharedDataSources)
 			if err != nil {
@@ -3524,6 +3526,17 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			testGroup.ReplacedScriptSourceTypes = replacedDataSourceTypes(scriptCopy.DataSources, replaced)
 			scriptCopy.DataSources = append(kept, sharedDataSources...)
 			testGroup.ReplacedScriptSources = replaced
+		}
+		for _, use := range testGroup.DeclaredLiveTables {
+			if !use.Overridden || slices.ContainsFunc(testGroup.ReplacedScriptSources, func(name string) bool { return strings.EqualFold(name, use.Alias) }) {
+				continue
+			}
+			// An execution plan entry or run binding supplied this name instead.
+			testGroup.ReplacedScriptSources = append(testGroup.ReplacedScriptSources, use.Alias)
+			if testGroup.ReplacedScriptSourceTypes == nil {
+				testGroup.ReplacedScriptSourceTypes = map[string]string{}
+			}
+			testGroup.ReplacedScriptSourceTypes[strings.ToLower(use.Alias)] = dsl.DataSourceTypeLiveTable
 		}
 		// Links a binding did not replace take their data pool's rows. This
 		// runs after the replacement, so an overriding binding wins. A
@@ -3552,6 +3565,10 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		testGroup.ReplacedScriptSources = append([]string(nil), revisionGroup.ReplacedScriptSources...)
 		testGroup.ReplacedScriptSourceTypes = maps.Clone(revisionGroup.ReplacedScriptSourceTypes)
 		testGroup.LinkedDataPools = cloneLinkedDataPoolUses(revisionGroup.LinkedDataPools)
+		// The merge's marks for this revision win over the source's, by data
+		// name. A group without a base script is merged only from its carried,
+		// non-overridden uses, so the source's overridden uses are kept.
+		testGroup.DeclaredLiveTables = mergeDeclaredLiveTableMarks(revisionGroup.DeclaredLiveTables, group.declaredLiveTables)
 	}
 	overridesApplied := false
 	if !runtimeAlreadyApplied && !group.deferParameterOverrides {
@@ -3692,13 +3709,13 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 	if executionRuntimeSettings != nil && !runtimeAlreadyApplied {
 		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
-			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
+			return TestGroup{}, engine.GroupConfig{}, runOverrideDataSourceHint(fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; ")))
 		}
 	}
 	if mergedByInputs && executionRuntimeSettings == nil {
 		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
 			if introduced := introducedValidationIssues(validateStoredExecutionScript(script.Script), issues); len(introduced) > 0 {
-				return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(introduced, "; "))
+				return TestGroup{}, engine.GroupConfig{}, runOverrideDataSourceHint(fmt.Errorf("group[%d]: %s", index, strings.Join(introduced, "; ")))
 			}
 		}
 	}
@@ -4204,6 +4221,10 @@ func cloneDataSources(sources []dsl.DataSource) []dsl.DataSource {
 		source.Columns = slices.Clone(source.Columns)
 		source.ColumnRowCounts = maps.Clone(source.ColumnRowCounts)
 		source.Fields = maps.Clone(source.Fields)
+		if source.LiveTable != nil {
+			link := *source.LiveTable
+			source.LiveTable = &link
+		}
 		out[i] = source
 	}
 	return out
@@ -4618,30 +4639,4 @@ func (tr *TestRunner) resolveEffectiveRedactionRules(projectID string, explicit 
 	}
 	merged = append(merged, cloneRedactionRules(project.Settings.RedactionRules)...)
 	return merged, nil
-}
-
-// overlayDataPoolBindingsByAlias applies overrides to a scenario's bindings: an
-// override replaces the binding with the same alias (case-insensitive), the
-// scenario's other bindings stay in their order, and an override for an alias
-// the scenario lacks is added after them.
-func overlayDataPoolBindingsByAlias(base, overrides []storage.ScenarioDataPoolBinding) []storage.ScenarioDataPoolBinding {
-	out := cloneScenarioDataPoolBindings(base)
-	positions := make(map[string]int, len(out)+len(overrides))
-	for index, binding := range out {
-		if key := strings.ToLower(strings.TrimSpace(binding.Alias)); key != "" {
-			positions[key] = index
-		}
-	}
-	for _, override := range overrides {
-		key := strings.ToLower(strings.TrimSpace(override.Alias))
-		if index, ok := positions[key]; ok && key != "" {
-			out[index] = override
-			continue
-		}
-		out = append(out, override)
-		if key != "" {
-			positions[key] = len(out) - 1
-		}
-	}
-	return out
 }

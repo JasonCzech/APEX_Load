@@ -492,13 +492,18 @@ const mib = (value) => value * 1024 * 1024
 // Initial shell (210.65 KiB <= 213.00 KiB), Scripts library (220.91 KiB <= 238.00 KiB),
 // and Test execution (519.54 KiB <= 520.00 KiB) within budget.
 // Recalibrate aggregate CSS totals to 1296 KiB raw / 246 KiB gzip (~1% headroom).
+// 2026-12-05 Script data links PR 9 (read-only scenario Data review, lazy
+// scenarioData module): 12.70 MiB raw (13,318,093 bytes) / 3.72 MiB gzip
+// (3,905,496 bytes) JS, 4.7 KiB gzip over the old limit after removing the
+// scenario binding editor. Raised to 12.71 MiB raw / 3.73 MiB gzip with the
+// owner's approval; route budgets unchanged (Test execution 518.84 KiB).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(12.70),
-    maxTotalGzipBytes: mib(3.72),
+    maxTotalBytes: mib(12.71),
+    maxTotalGzipBytes: mib(3.73),
   }),
   '.css': Object.freeze({
     label: 'CSS',

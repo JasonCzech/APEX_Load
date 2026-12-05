@@ -240,22 +240,21 @@ func TestEvaluateEffectiveInputsDataNeedsAndIssues(t *testing.T) {
 			Name:     "Workers",
 			ScriptID: "script-data",
 		}},
-		DataPools: []storage.ScenarioDataPoolBinding{
-			{
-				Alias:             "accounts",
-				PoolID:            "pool-accounts",
-				AccessMode:        "read_only",
-				SelectionStrategy: "unique",
-			},
-			{
-				Alias:             "certs",
-				PoolID:            "pool-accounts",
-				AccessMode:        "read_only",
-				SelectionStrategy: "sequential",
-			},
-		},
+		// Scenario data bindings are retired: the plan entry layer binds.
 		PlanEntry: &EffectiveInputsLayer{
 			DataPools: []storage.ScenarioDataPoolBinding{
+				{
+					Alias:             "accounts",
+					PoolID:            "pool-accounts",
+					AccessMode:        "read_only",
+					SelectionStrategy: "unique",
+				},
+				{
+					Alias:             "certs",
+					PoolID:            "pool-accounts",
+					AccessMode:        "read_only",
+					SelectionStrategy: "sequential",
+				},
 				{
 					Alias:      "live_events",
 					PoolID:     "pool-accounts",
@@ -299,8 +298,8 @@ func TestEvaluateEffectiveInputsDataNeedsAndIssues(t *testing.T) {
 		byAlias[need.Alias] = need
 	}
 	accNeed, ok := byAlias["accounts"]
-	if !ok || accNeed.Source != "data_pool" || !accNeed.ReplacesScriptSource || accNeed.PoolName != "Accounts Pool" || accNeed.Layer != "scenario" {
-		t.Fatalf("accounts data need = %+v, want replaced scenario data_pool", accNeed)
+	if !ok || accNeed.Source != "data_pool" || !accNeed.ReplacesScriptSource || accNeed.PoolName != "Accounts Pool" || accNeed.Layer != "plan_entry" {
+		t.Fatalf("accounts data need = %+v, want replaced plan entry data_pool", accNeed)
 	}
 	if !reflect.DeepEqual(accNeed.AvailableColumns, []string{"tier", "username"}) {
 		t.Fatalf("accounts AvailableColumns = %v, want [tier username]", accNeed.AvailableColumns)
@@ -462,7 +461,7 @@ func TestEvaluateEffectiveInputsMissingProjectLiveTableError(t *testing.T) {
 			Name:     "PT",
 			ScriptID: "script-pt",
 		}},
-		DataPools: []storage.ScenarioDataPoolBinding{
+		Run: &EffectiveInputsLayer{DataPools: []storage.ScenarioDataPoolBinding{
 			{
 				Alias:          "pt_good",
 				Scope:          "project",
@@ -475,7 +474,7 @@ func TestEvaluateEffectiveInputsMissingProjectLiveTableError(t *testing.T) {
 				AccessMode:     "live",
 				ProjectTableID: "pt-does-not-exist",
 			},
-		},
+		}},
 	}, store)
 	if err != nil {
 		t.Fatalf("EvaluateEffectiveInputs: %v", err)
@@ -660,7 +659,7 @@ func TestDelegateParityValidateOverridesBindingsAndPlanEntry(t *testing.T) {
 	}
 }
 
-func TestEffectiveInputsPlanLayerBindingOverridesScenarioBinding(t *testing.T) {
+func TestEffectiveInputsPlanLayerBindingSuppliesTheName(t *testing.T) {
 	store, err := storage.NewSQLiteStore(t.TempDir() + "/apexload.db")
 	if err != nil {
 		t.Fatalf("NewSQLiteStore: %v", err)
@@ -709,16 +708,18 @@ func TestEffectiveInputsPlanLayerBindingOverridesScenarioBinding(t *testing.T) {
 		}
 	}
 
+	// Scenario data bindings are retired: a scenario carrying one is refused.
+	if _, err := runner.StoreScenario(CreateScenarioRequest{
+		Name: "Refused", Duration: "1m",
+		Groups:    []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
+		DataPools: []storage.ScenarioDataPoolBinding{{Alias: "users", PoolID: "pool-scn", AccessMode: "read_only", SelectionStrategy: "sequential"}},
+	}); !errors.Is(err, errScenarioDataBindingsRetired) {
+		t.Fatalf("StoreScenario with bindings: %v, want errScenarioDataBindingsRetired", err)
+	}
 	scn, err := runner.StoreScenario(CreateScenarioRequest{
 		Name:     "ScenarioWithPool",
 		Duration: "1m",
 		Groups:   []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
-		DataPools: []storage.ScenarioDataPoolBinding{{
-			Alias:             "users",
-			PoolID:            "pool-scn",
-			AccessMode:        "read_only",
-			SelectionStrategy: "sequential",
-		}},
 	})
 	if err != nil {
 		t.Fatalf("StoreScenario: %v", err)
@@ -747,7 +748,7 @@ func TestEffectiveInputsPlanLayerBindingOverridesScenarioBinding(t *testing.T) {
 		t.Fatalf("need = %+v, want plan_entry pool-plan Plan Users random", need)
 	}
 
-	// Explicit empty data_pools array on draft with scenario_id must clear saved scenario bindings (ws2c D9).
+	// Without the plan entry's binding nothing supplies the name.
 	clearedResp, err := runner.EvaluateEffectiveInputs(EffectiveInputsRequest{
 		ProjectID:  storage.DefaultProjectID,
 		ScenarioID: scn.ID,
@@ -757,7 +758,7 @@ func TestEffectiveInputsPlanLayerBindingOverridesScenarioBinding(t *testing.T) {
 		t.Fatalf("EvaluateEffectiveInputs(empty data_pools): %v", err)
 	}
 	if len(clearedResp.Groups) != 1 || len(clearedResp.Groups[0].Data) != 1 || clearedResp.Groups[0].Data[0].Source != "missing" {
-		t.Fatalf("clearedResp.Groups = %+v, want source=missing after empty data_pools override", clearedResp.Groups)
+		t.Fatalf("clearedResp.Groups = %+v, want source=missing", clearedResp.Groups)
 	}
 }
 
@@ -804,9 +805,8 @@ func TestFrozenInputsSnapshotMatchesPreStartProjection(t *testing.T) {
 	groups := cloneTestGroupInputSnapshotsLocked(managed.Groups)
 	projectID, scenarioID := managed.ProjectID, managed.ScenarioID
 	dataPools := cloneScenarioDataPoolBindings(managed.DataPools)
-	scenarioPools := cloneScenarioDataPoolBindings(managed.scenarioDataPools)
 	runner.mu.RUnlock()
-	inputs := runner.boundRunInputsSnapshotFromParts(projectID, scenarioID, groups, dataPools, scenarioPools)
+	inputs := runner.boundRunInputsSnapshotFromParts(projectID, scenarioID, groups, dataPools)
 	if inputs == nil {
 		t.Fatalf("boundRunInputsSnapshotFromParts returned nil")
 	}

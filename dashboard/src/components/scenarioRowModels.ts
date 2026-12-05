@@ -20,10 +20,6 @@ export function hostTargets(scenario: StoredScenario) {
   return targets.length ? targets.join(', ') : 'No hosts selected'
 }
 
-export function dataPoolList(scenario: StoredScenario) {
-  return (scenario.data_pools || []).map(pool => `${pool.alias} (${pool.pool_name || pool.pool_id})`).join(', ')
-}
-
 export function resultCount(scenario: StoredScenario) {
   const count = scenario.result_count || 0
   return `${count} result${count === 1 ? '' : 's'}`

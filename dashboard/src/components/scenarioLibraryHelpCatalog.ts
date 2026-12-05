@@ -136,7 +136,7 @@ const SCENARIO_LIBRARY_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Column',
     title: 'Row actions',
     summary:
-      'Primary New run (or Inspect for viewers; Pull for remote items). Secondary actions—Edit, Edit run settings, Edit data, Duplicate, Add to plan, Archive/Restore, transfer, and Delete—live in the Details panel.',
+      'Primary New run (or Inspect for viewers; Pull for remote items). Secondary actions—Edit, Edit run settings, Review data, Duplicate, Add to plan, Archive/Restore, transfer, and Delete—live in the Details panel.',
   },
   'plan-run-mode': {
     id: 'plan-run-mode',

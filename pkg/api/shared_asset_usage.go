@@ -22,6 +22,9 @@ type SharedAssetUsageResponse struct {
 	DataPoolScripts *map[string][]SharedAssetDataPoolScriptUse `json:"data_pool_scripts,omitempty"`
 	// LiveTables lists the scenarios that bind each project live table.
 	LiveTables *map[string][]SharedAssetScenarioUse `json:"live_tables,omitempty"`
+	// LiveTableScripts lists the script datasets that link each project live
+	// table. Present when live_tables is.
+	LiveTableScripts *map[string][]SharedAssetDataPoolScriptUse `json:"live_table_scripts,omitempty"`
 	// ObjectRepositories lists the scripts whose actions point at each
 	// repository; a referenced repository cannot be deleted.
 	ObjectRepositories *map[string][]SharedAssetScriptUse `json:"object_repositories,omitempty"`
@@ -62,8 +65,13 @@ type SharedAssetRulesetUse struct {
 	AppliedTo []SharedAssetScriptUse `json:"applied_to"`
 }
 
+// projectLiveTableScriptLinkLister lists the script datasets that link
+// project live tables; the SQLite and Postgres stores provide it.
+type projectLiveTableScriptLinkLister interface {
+	ListProjectLiveTableScriptLinks(projectID string) ([]storage.ProjectLiveTableScriptLink, error)
+}
+
 type sharedAssetUsageStore interface {
-	ListProjectSharedAssetBindings(projectID string) ([]storage.SharedAssetScenarioBinding, error)
 	ListProjectSharedAssetScripts(projectID string, references bool) ([]storage.SharedAssetScript, error)
 	// ListProjectDataPoolScriptLinks lists the script datasets that link data
 	// pools; required, so a store that cannot list them never reports none.
@@ -120,21 +128,9 @@ func (s *Server) handleSharedAssetUsage(w http.ResponseWriter, r *http.Request) 
 	response := SharedAssetUsageResponse{ProjectID: projectID}
 
 	if kinds["data_pools"] || kinds["live_tables"] {
-		bindings, err := store.ListProjectSharedAssetBindings(projectID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to list data bindings: "+err.Error())
-			return
-		}
+		// Scenario data bindings are retired: no scenario uses a pool or a
+		// project live table directly. The maps stay in the response, empty.
 		pools, tables := map[string][]SharedAssetScenarioUse{}, map[string][]SharedAssetScenarioUse{}
-		for _, binding := range bindings {
-			use := SharedAssetScenarioUse{ID: binding.ScenarioID, Name: binding.ScenarioName, Alias: binding.Alias, Archived: binding.Archived}
-			if binding.PoolID != "" {
-				pools[binding.PoolID] = append(pools[binding.PoolID], use)
-			}
-			if binding.ProjectTableID != "" {
-				tables[binding.ProjectTableID] = append(tables[binding.ProjectTableID], use)
-			}
-		}
 		if kinds["data_pools"] {
 			response.DataPools = &pools
 			linked := map[string][]SharedAssetDataPoolScriptUse{}
@@ -150,6 +146,18 @@ func (s *Server) handleSharedAssetUsage(w http.ResponseWriter, r *http.Request) 
 		}
 		if kinds["live_tables"] {
 			response.LiveTables = &tables
+			linked := map[string][]SharedAssetDataPoolScriptUse{}
+			if lister, ok := s.store.(projectLiveTableScriptLinkLister); ok {
+				links, err := lister.ListProjectLiveTableScriptLinks(projectID)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to list live table links: "+err.Error())
+					return
+				}
+				for _, link := range links {
+					linked[link.TableID] = append(linked[link.TableID], SharedAssetDataPoolScriptUse{ID: link.ScriptID, Name: link.ScriptName, Dataset: link.Dataset, Archived: link.Archived})
+				}
+			}
+			response.LiveTableScripts = &linked
 		}
 	}
 

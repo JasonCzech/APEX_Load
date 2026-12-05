@@ -542,6 +542,7 @@ func TestEveryScenarioWriterClassifiesIfMatch(t *testing.T) {
 		"PUT /api/v1/scenarios/{id}/schedules/{schedule_id}":    "schedules carry their own revision CAS",
 		"DELETE /api/v1/scenarios/{id}/schedules/{schedule_id}": "schedules carry their own revision CAS",
 		"PUT /api/v1/scenarios/{id}/comparison-policy":          "comparison policy carries its own revision CAS",
+		"PUT /api/v1/scenarios/{id}/data-pools":                 "retired: answers 410 to every request and writes nothing",
 	}
 	routes, err := discoverControllerRoutes("server.go")
 	if err != nil {
