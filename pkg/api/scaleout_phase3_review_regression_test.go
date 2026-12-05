@@ -1955,7 +1955,7 @@ type failOnSecondScaleBackend struct {
 	calls int
 }
 
-func (b *failOnSecondScaleBackend) Run(*TestRunner, *ManagedTest)              {}
+func (b *failOnSecondScaleBackend) Run(*TestRunner, *ManagedTest) {}
 func (b *failOnSecondScaleBackend) StartTest(*TestRunner, *ManagedTest, StartTestOptions) error {
 	return nil
 }

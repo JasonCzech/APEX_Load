@@ -426,8 +426,8 @@ func (tr *TestRunner) isRemoteWorkerInWindowLeaseActive(ctx context.Context, slo
 		ctx = context.Background()
 	}
 	var (
-		state storage.SchedulerLeaseState
-		found bool
+		state   storage.SchedulerLeaseState
+		found   bool
 		readErr error
 	)
 	_ = tr.trackDurableWrite(func() error {
@@ -646,9 +646,9 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			return nil, nil, errors.New("durable start grant storage is unavailable")
 		}
 		var (
-			held      bool
-			quotaRes  *storage.TestQuotaReservation
-			grantErr  error
+			held     bool
+			quotaRes *storage.TestQuotaReservation
+			grantErr error
 		)
 		_ = tr.trackDurableWrite(func() error {
 			held, quotaRes, grantErr = grantStore.IssueTestStartGrantIfLeaseHeld(ctx, primaryTerm.ownerID, primaryTerm.generation, grantInput)

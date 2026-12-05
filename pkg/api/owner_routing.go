@@ -56,10 +56,10 @@ type slotOwnerTarget struct {
 }
 
 type (
-	peekedReplaySessionIDKey   struct{}
-	peekedPoolIDKey            struct{}
-	peekedGeneratorTargetKey   struct{}
-	ownerRouteAttemptStateKey  struct{}
+	peekedReplaySessionIDKey  struct{}
+	peekedPoolIDKey           struct{}
+	peekedGeneratorTargetKey  struct{}
+	ownerRouteAttemptStateKey struct{}
 )
 
 type ownerRouteAttemptState struct {

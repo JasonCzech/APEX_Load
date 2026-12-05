@@ -190,11 +190,11 @@ func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlaceme
 }
 
 type slotSelectionResult struct {
-	Candidate               *slotPlacementCandidate
-	PinnedSlot              *int
-	IntendedSlot            int
-	ControllerCapacityWait  bool
-	AllCandidatesInBackoff  bool
+	Candidate              *slotPlacementCandidate
+	PinnedSlot             *int
+	IntendedSlot           int
+	ControllerCapacityWait bool
+	AllCandidatesInBackoff bool
 }
 
 func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID string, opts StartTestOptions, skipBackoffSlots bool) (slotSelectionResult, error) {

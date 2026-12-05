@@ -169,18 +169,18 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"PUT /api/v1/system/execution-targets/{id}":                                                       {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 
 	// --- routeClassGeneratorOwner ---
-	"DELETE /api/v1/fleet/generators/{id}":         {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
-	"PATCH /api/v1/fleet/generators/{id}":          {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
-	"PATCH /api/v1/system/generators/drain":        {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric, PeeksGeneratorTarget: true},
-	"POST /api/v1/fleet/generators/{id}/cordon":    {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
-	"POST /api/v1/fleet/generators/{id}/drain":     {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
-	"POST /api/v1/fleet/generators/{id}/evacuate":  {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
-	"POST /api/v1/fleet/generators/{id}/uncordon":  {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+	"DELETE /api/v1/fleet/generators/{id}":        {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+	"PATCH /api/v1/fleet/generators/{id}":         {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+	"PATCH /api/v1/system/generators/drain":       {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric, PeeksGeneratorTarget: true},
+	"POST /api/v1/fleet/generators/{id}/cordon":   {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/fleet/generators/{id}/drain":    {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/fleet/generators/{id}/evacuate": {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/fleet/generators/{id}/uncordon": {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
 
 	// --- routeClassPoolOwner ---
-	"POST /api/v1/fleet/provision-requests":              {Class: routeClassPoolOwner, AuthProfile: routeAuthGeneric, PeeksPoolID: true},
-	"POST /api/v1/fleet/provision-requests/{id}/cancel":  {Class: routeClassPoolOwner, AuthProfile: routeAuthGeneric},
-	"POST /api/v1/fleet/provision-requests/{id}/retry":   {Class: routeClassPoolOwner, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/fleet/provision-requests":             {Class: routeClassPoolOwner, AuthProfile: routeAuthGeneric, PeeksPoolID: true},
+	"POST /api/v1/fleet/provision-requests/{id}/cancel": {Class: routeClassPoolOwner, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/fleet/provision-requests/{id}/retry":  {Class: routeClassPoolOwner, AuthProfile: routeAuthGeneric},
 
 	// --- routeClassTestOwner ---
 	"DELETE /api/v1/tests/{id}":                                {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
