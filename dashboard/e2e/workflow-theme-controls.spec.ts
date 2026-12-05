@@ -41,13 +41,13 @@ for (const theme of ['dark', 'light', 'solarized-dark', 'solarized-light', 'mono
     await page.keyboard.press('Escape')
     // The sidebar starts as the icon rail; expanded, labels are visible and the
     // popup is suppressed. Escape leaves the sidebar expanded.
-    await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click()
+    await page.getByRole('button', { name: 'Keep visible', exact: true }).click()
     await nav.focus()
     await expect(tooltip).toHaveCount(0)
     expect(await nav.evaluate(element => getComputedStyle(element, '::after').content)).toBe('none')
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('button', { name: 'Collapse sidebar', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Hide', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Hide', exact: true }).click()
     await page.goto(`/#/settings?setting=platform&${scope}`)
     const checkbox = page.getByRole('checkbox', { name: 'Desktop Client Promotion', exact: true })
     await expect(checkbox).toBeVisible()

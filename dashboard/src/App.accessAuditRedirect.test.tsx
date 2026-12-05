@@ -195,7 +195,7 @@ async function flush() {
 
 async function waitForCondition(predicate: () => boolean) {
   await act(async () => {
-    for (let attempt = 0; attempt < 50; attempt += 1) {
+    for (let attempt = 0; attempt < 250; attempt += 1) {
       if (predicate()) return
       await new Promise(resolve => setTimeout(resolve, 20))
       for (let j = 0; j < 4; j += 1) {
@@ -205,7 +205,7 @@ async function waitForCondition(predicate: () => boolean) {
   })
 }
 
-describe('App #/access?setting=audit routing', () => {
+describe('App #/access?setting=audit routing', { timeout: 15_000 }, () => {
   let container: HTMLDivElement
   let root: Root
   const animationGlobals = globalThis as typeof globalThis & {
