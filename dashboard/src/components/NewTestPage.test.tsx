@@ -5536,7 +5536,7 @@ describe('NewTestPage', () => {
     // New Test shows the review once, folded to a one-line summary.
     expect(review.tagName).toBe('DETAILS')
     expect((review as HTMLDetailsElement).open).toBe(false)
-    expect(review.querySelector('summary')?.textContent).toBe('Run readiness1 script · no response-time SLA · no data bindings')
+    expect(review.querySelector('summary')?.textContent).toBe('Run readiness1 script · no response-time SLA')
     expect(Array.from(review.querySelectorAll('h3')).map(heading => heading.textContent)).toEqual([
       'Response-time acceptance',
       'Data requirements',

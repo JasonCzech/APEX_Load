@@ -1,4 +1,3 @@
-import type { ScenarioDataPoolBinding } from './dataPools'
 import type { ParameterOverrides } from './inputs'
 import type { GoalConfig, ScenarioMode } from './goals'
 import type { LoadStageDraft } from './loadModels'
@@ -36,7 +35,6 @@ export interface ScenarioFormState {
   runtime_settings?: RuntimeSettingsOverride
   assignment?: GeneratorAssignmentSettings
   /** Canonical data-pool bindings shared by editing, validation and submission. */
-  data_pools?: ScenarioDataPoolBinding[]
   /**
    * The saved scenario a copy was made from. Saving the copy sends it, so the
    * server keeps the source's stored credentials behind the copied masks.

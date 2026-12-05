@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { test, expect, json, login, seedScript, idOf, mutation, editScenarioFromRow } from './support/workflow'
+import { test, expect, json, login, idOf, mutation } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 import type { ProjectLiveTableView } from '../src/types/projectLiveTables'
 
@@ -127,36 +127,29 @@ test('project table operator reconciles conflicts and lost responses before gove
   await expect(detail).toContainText('of 0 rows')
 })
 
-test('scenario explicitly references a project table while existing pool bindings stay snapshots', async ({ page }) => {
+test('a script links a project table and the scenario Data step lists it read-only', async ({ page }) => {
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
   const request = page.context().request
   const workspace = await createWorkspace(request)
-  const script = await seedScript(request, workspace, 'Project binding HTTP')
-  const pool = idOf(await json(await request.post('/api/v1/data-pools', { data: { project_id: workspace.projectId, name: 'Existing customers', schema: { id: 'string' } } })))
   const table = idOf(await json(await request.post(`/api/v1/projects/${workspace.projectId}/live-tables`, { data: { name: 'Project customers', profile: 'native_queue', columns: ['id'], limits: { max_rows: 10, max_bytes: 8192 } } })))
-  const scenario = idOf(await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Project binding', duration: '1m', groups: [{ name: 'Load', script_id: script, vusers: 1 }], data_pools: [{ pool_id: pool, alias: 'customers', access_mode: 'read_only', selection_strategy: 'sequential' }] } })))
-  const open = async () => {
-    await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
-    await page.reload()
-    await editScenarioFromRow(page.locator('.scenario-library-table').getByRole('row').filter({ hasText: 'Project binding' }), 'Project binding')
-    await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Data/ }).click()
-  }
-  await open()
-  await expect(page.getByRole('radio', { name: /^Read-only snapshot/ })).toBeChecked()
-  await page.getByRole('radio', { name: /^Project live table/ }).check()
-  const binding = page.getByRole('region', { name: 'Project live-table binding' })
-  await binding.getByRole('combobox', { name: 'Project live table', exact: true }).selectOption(table)
-  await expect(binding.getByLabel('When the run ends', { exact: true })).toHaveCount(0)
-  await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Review/ }).click()
-  const saved = mutation(page, 'PUT', `/api/v1/scenarios/${scenario}`)
-  await page.getByRole('button', { name: 'Save scenario', exact: true }).click()
-  const response = await json(await saved)
-  expect(response).toMatchObject({ authoring_projection: { scenario: { data_pools: [{ scope: 'project', project_table_id: table, access_mode: 'live' }] } } })
-  await open()
-  await expect(page.getByRole('radio', { name: /^Project live table/ })).toBeChecked()
-  await expect(binding.getByRole('combobox', { name: 'Project live table', exact: true })).toHaveValue(table)
-  const unchangedPool = await json(await request.get(`/api/v1/data-pools/${pool}`))
-  expect(unchangedPool).toMatchObject({ data_pool: { id: pool, name: 'Existing customers' } })
+  const script = idOf(await json(await request.post('/api/v1/scripts', { data: {
+    project_id: workspace.projectId,
+    script: { name: 'Project link HTTP', version: '1.0.0', protocol: 'http', config: { base_url: 'http://127.0.0.1:1' },
+      data_sources: [{ name: 'customers', type: 'live_table', live_table: { scope: 'project', project_table_id: table, selection: 'next' } }],
+      actions: [{ name: 'orders', type: 'request', method: 'GET', target: '/orders/{{data.customers.id}}' }] },
+  } })))
+  // A scenario carries no binding of its own.
+  const refused = await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Refused binding', duration: '1m', groups: [{ name: 'Load', script_id: script, vusers: 1 }], data_pools: [{ alias: 'customers', access_mode: 'live', scope: 'project', project_table_id: table, selection_strategy: 'manual' }] } })
+  expect(refused.status()).toBe(400)
+  expect(await refused.json()).toMatchObject({ code: 'scenario_data_bindings_retired' })
+  const scenario = idOf(await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Project link', duration: '1m', groups: [{ name: 'Load', script_id: script, vusers: 1 }] } })))
+  await page.goto(`/#/tests?view=builder&scenarioId=${scenario}&step=data&${scopeQuery(workspace)}`)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
+  const review = page.getByRole('region', { name: 'Test data', exact: true })
+  const row = review.locator('.scenario-data-row').filter({ hasText: 'customers' }).first()
+  await expect(row.locator('summary').first()).toContainText('Project live table')
+  await expect(row.locator('summary').first()).toContainText('Project customers')
+  await expect(page.getByRole('radio', { name: /^Project live table/ })).toHaveCount(0)
 })
 
 test('native service declarations, literal JavaScript and distributed rendezvous survive canonical save and reopen', async ({ page }, testInfo) => {

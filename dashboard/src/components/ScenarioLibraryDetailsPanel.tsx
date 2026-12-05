@@ -218,7 +218,7 @@ export default function ScenarioLibraryDetailsPanel({
                 Edit run settings
               </button>
               <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || busy} onClick={() => onEdit(scenario, 'data')}>
-                Edit data
+                Review data
               </button>
               <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at || busy} onClick={() => onChangeAssignment(scenario)}>
                 Change application/releases…

@@ -1,203 +1,168 @@
-import { test, expect, json, login, seedScript, idOf, editScenarioFromRow } from './support/workflow'
-import { createWorkspace, scopeQuery } from './support/workspace'
+import { test, expect, json, login, idOf } from './support/workflow'
+import { createWorkspace, scopeQuery, type Workspace } from './support/workspace'
 import { readFile } from 'node:fs/promises'
+import type { APIRequestContext, Page } from '@playwright/test'
 
-test('scenario Data step previews script parameters and restores them after removing a shared pool', async ({ page }, testInfo) => {
+// The scenario Data step is a read-only review of the data a scenario's
+// scripts read: data is set up in each script (or in Test data).
+
+async function seedDataScript(request: APIRequestContext, workspace: Workspace, name: string, poolId: string, extraSources: Record<string, unknown>[] = []) {
+  return idOf(await json(await request.post('/api/v1/scripts', { data: {
+    project_id: workspace.projectId,
+    script: { name, version: '1.0.0', protocol: 'http',
+      config: { base_url: 'https://example.invalid' },
+      data_sources: [
+        { name: 'orders', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'order_id,sku\nO-1,file-secret-sku\nO-2,beta' },
+        { name: 'customers', type: 'data_pool', pool_id: poolId },
+        { name: 'queue', type: 'live_table', columns: ['id'], live_table: { scope: 'run', seed_policy: 'empty' } },
+        ...extraSources,
+      ],
+      actions: [{ name: 'checkout', type: 'request', method: 'GET', target: '/c/{{data.orders.order_id}}/{{data.customers.email}}/{{data.queue.id}}/{{data.sessions.token}}' }],
+    },
+  } })))
+}
+
+async function seedPool(request: APIRequestContext, workspace: Workspace, name: string, rows: Array<Record<string, string>>) {
+  const pool = idOf(await json(await request.post('/api/v1/data-pools', { data: { project_id: workspace.projectId, name, columns: ['email', 'segment'] } })))
+  for (const row of rows) await json(await request.post(`/api/v1/data-pools/${pool}/rows`, { data: { data: row } }))
+  return pool
+}
+
+async function openDataStep(page: Page, workspace: Workspace, scriptName: string, scenarioName: string) {
+  await page.goto(`/#/tests?view=builder&${scopeQuery(workspace)}`)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
+  await page.getByPlaceholder('Scenario name').fill(scenarioName)
+  await page.getByRole('button', { name: 'Add script to Group 1', exact: true }).click()
+  await page.getByRole('row').filter({ hasText: scriptName }).getByRole('button', { name: 'Use for Group 1', exact: true }).click()
+  await page.locator('[aria-label="Scenario builder steps"]').getByRole('button', { name: /^Data/ }).click()
+  const review = page.getByRole('region', { name: 'Test data', exact: true })
+  await expect(review.locator('.scenario-data-row')).not.toHaveCount(0)
+  return review
+}
+
+test('the Data step lists each kind of script data', async ({ page }, testInfo) => {
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
   const request = page.context().request
   const workspace = await createWorkspace(request)
-  await json(await request.post('/api/v1/scripts', { data: {
-    project_id: workspace.projectId,
-    script: { name: 'Checkout_data_preview', version: '1.0.0', protocol: 'http',
-      config: { base_url: 'https://example.invalid' },
-      data_sources: [{ name: 'customers', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'email,segment\ndemo@example.test,retail\nsecond@example.test,business' }],
-      parameters: [
-        { name: 'customer_email', type: 'file', data_source: 'customers', column: 'email', update: 'each_iteration', selection: 'unique', on_exhaustion: 'error' },
-        { name: 'customer_segment', type: 'file', data_source: 'customers', column: 'segment', same_line_as: 'customer_email' },
-        { name: 'order_number', type: 'counter', start: 1000, end: 9999, step: 1 },
-      ],
-      actions: [{ name: 'checkout', type: 'request', method: 'GET', target: '/checkout/{{param.customer_email}}/{{data.customers.segment}}' }],
-    },
-  } }))
-  await page.goto(`/#/tests?view=builder&${scopeQuery(workspace)}`)
-  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
-  const steps = page.locator('[aria-label="Scenario builder steps"]')
-  const panel = page.getByRole('region', { name: 'Inputs', exact: true })
-  await page.getByPlaceholder('Scenario name').fill('Script data preview scenario')
-  await page.getByRole('button', { name: 'Add script to Group 1', exact: true }).click()
-  await page.getByRole('row').filter({ hasText: 'Checkout_data_preview' }).getByRole('button', { name: 'Use for Group 1', exact: true }).click()
-  await steps.getByRole('button', { name: /^Data/ }).click()
-  await expect(panel).toContainText('1 data source · 3 parameters')
-  await expect(panel).toContainText('customers')
-  await expect(panel).toContainText(/(email, segment|segment, email)/)
-  await expect(panel).toContainText('Script data')
-  await expect(panel).toContainText('customers → email')
-  await expect(panel).toContainText('customers → segment')
-  await expect(panel).toContainText('Counter')
-  await expect(page.getByText(/Missing — nothing supplies this alias/)).toHaveCount(0)
-  await page.setViewportSize({ width: 1440, height: 1600 })
-  await page.getByRole('heading', { name: 'Test data', exact: true }).scrollIntoViewIfNeeded()
-  await page.screenshot({ path: testInfo.outputPath('scenario-script-data-desktop.png'), fullPage: true })
-  await page.setViewportSize({ width: 600, height: 900 })
+  const pool = await seedPool(request, workspace, 'Customers EU', [{ email: 'a@example.test', segment: 'retail' }])
+  await seedDataScript(request, workspace, 'Data_kinds', pool)
+  const review = await openDataStep(page, workspace, 'Data_kinds', 'Data kinds scenario')
   await expect(page.getByRole('heading', { name: 'Test data', exact: true })).toBeVisible()
-  expect(await panel.evaluate(element => element.getBoundingClientRect().right)).toBeLessThanOrEqual(600)
-  await page.screenshot({ path: testInfo.outputPath('scenario-script-data-narrow.png'), fullPage: true })
+  await expect(page.getByRole('button', { name: 'Add data binding', exact: true })).toHaveCount(0)
+  const strip = review.getByRole('list', { name: 'Test data summary' })
+  await expect(strip).toContainText('Datasets4')
+  await expect(strip).toContainText('Not supplied1')
+  await expect(review.locator('.scenario-data-row').filter({ hasText: 'orders' })).toContainText('Script file')
+  await expect(review.locator('.scenario-data-row').filter({ hasText: 'customers' })).toContainText('Data pool')
+  await expect(review.locator('.scenario-data-row').filter({ hasText: 'queue' })).toContainText('Live table for this run')
+  await expect(review.locator('.scenario-data-row').filter({ hasText: 'sessions' })).toContainText('Not supplied')
+  await page.setViewportSize({ width: 600, height: 900 })
+  expect(await review.evaluate(element => element.getBoundingClientRect().right)).toBeLessThanOrEqual(600)
+  await page.screenshot({ path: testInfo.outputPath('scenario-data-review-narrow.png'), fullPage: true })
   await page.setViewportSize({ width: 1280, height: 900 })
-  await page.getByText('Create a data pool without leaving this draft', { exact: true }).click()
-  await page.getByLabel('New data pool name', { exact: true }).fill('Shared customers')
-  await page.getByLabel('Columns (parameter names, separated by commas)', { exact: true }).fill('email, segment')
-  await page.getByRole('button', { name: 'Create and attach data pool', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Alias', exact: true }).fill('customers')
-  await expect(panel).toContainText('Overrides script data')
-  await expect(panel).toContainText('Data pool · Shared customers')
-  await page.getByRole('button', { name: 'Remove binding 1', exact: true }).click()
-  await expect(panel).not.toContainText('Overrides script data')
-  await expect(panel).toContainText('Script data')
-  await expect(panel).toContainText('1 data source · 3 parameters')
 })
 
-test('scenario save and reopen preserves both bindings and attaching another pool appends it', async ({page}) => {
- if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
- const request=page.context().request
- const workspace=await createWorkspace(request)
- const script=await seedScript(request,workspace,'Pool parity HTTP')
- const pools=[]
- for (const name of ['Customers','Orders']) pools.push(idOf(await json(await request.post('/api/v1/data-pools',{data:{project_id:workspace.projectId,name}}))))
- const bindings=pools.map((pool_id,index)=>({pool_id,alias:index===0?'customers':'orders',access_mode:'read_only',selection_strategy:index===0?'unique':'random'}))
- const scenario=idOf(await json(await request.post('/api/v1/scenarios',{data:{project_id:workspace.projectId,name:'Pool parity',duration:'1m',groups:[{name:'Load',script_id:script,vusers:1,initialization:'at_runtime'}],data_pools:bindings}})))
- await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
- await page.reload()
- await editScenarioFromRow(page.locator('.scenario-library-table').getByRole('row').filter({hasText:'Pool parity'}),'Pool parity')
- const steps=page.getByLabel('Scenario builder steps')
- await steps.getByRole('button',{name:/^Data/}).click()
- await expect(page.getByLabel('Alias', { exact: true })).toHaveCount(2)
- expect(await page.getByLabel('Alias', { exact: true }).evaluateAll(inputs=>inputs.map(input=>(input as HTMLInputElement).value))).toEqual(['customers','orders'])
- await page.getByText('Create a data pool without leaving this draft',{exact:true}).click()
- await page.getByLabel('New data pool name',{exact:true}).fill('Addresses')
- await page.getByRole('button',{name:'Create and attach data pool',exact:true}).click()
- await expect(page.getByLabel('Alias', { exact: true })).toHaveCount(3)
- expect(await page.getByLabel('Alias', { exact: true }).evaluateAll(inputs=>inputs.map(input=>(input as HTMLInputElement).value))).toEqual(['customers','orders','addresses'])
- await steps.getByRole('button',{name:/^Review/}).click()
- const saved=page.waitForResponse(response=>response.request().method()==='PUT'&&new URL(response.url()).pathname===`/api/v1/scenarios/${scenario}`)
- await page.getByRole('button',{name:'Save scenario',exact:true}).click()
- const response=await saved
- expect(response.ok(),await response.text()).toBeTruthy()
- expect(response.request().postDataJSON().data_pools.slice(0,2)).toMatchObject(bindings)
- const stored=await json(await request.get(`/api/v1/scenarios/${scenario}`))
- if (!Array.isArray(stored.data_pools)) throw new Error('Scenario did not retain canonical bindings')
- expect(stored.data_pools).toHaveLength(3)
- expect(stored.data_pools).toEqual(expect.arrayContaining(bindings.map(binding=>expect.objectContaining(binding))))
- await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
- await page.reload()
- await editScenarioFromRow(page.locator('.scenario-library-table').getByRole('row').filter({hasText:'Pool parity'}),'Pool parity')
- await page.getByLabel('Scenario builder steps').getByRole('button',{name:/^Data/}).click()
- await expect(page.getByLabel('Alias', { exact: true })).toHaveCount(3)
- expect(await page.getByLabel('Alias', { exact: true }).evaluateAll(inputs=>inputs.map(input=>(input as HTMLInputElement).value))).toEqual(['addresses','customers','orders'])
+test('links out return to a refreshed review', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const pool = await seedPool(request, workspace, 'Refresh customers', [{ email: 'a@example.test', segment: 'retail' }])
+  await seedDataScript(request, workspace, 'Data_links', pool)
+  const review = await openDataStep(page, workspace, 'Data_links', 'Data links scenario')
+  const orders = review.locator('.scenario-data-row').filter({ hasText: 'orders' }).first()
+  await orders.locator('summary').first().click()
+  await orders.getByRole('button', { name: 'Edit in script editor: orders in Data_links', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Review scenario script', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Data and parameters', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('button', { name: 'Return to scenario builder', exact: true }).first().click()
+  await expect(review).toBeVisible()
+  const customers = review.locator('.scenario-data-row').filter({ hasText: 'customers' }).first()
+  await expect(customers.locator('summary').first()).toContainText('1 row')
+  await customers.locator('summary').first().click()
+  await customers.getByRole('button', { name: 'Edit in Test data: customers', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await json(await request.post(`/api/v1/data-pools/${pool}/rows`, { data: { data: { email: 'b@example.test', segment: 'business' } } }))
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(customers.locator('summary').first()).toContainText('2 rows')
 })
 
-test('legacy browser checkpoint migrates a first-pool replacement through save and reopen', async ({ page }) => {
- if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
- const request = page.context().request
- const workspace = await createWorkspace(request)
- const script = await seedScript(request, workspace, 'Legacy pool migration HTTP')
- const pools = []
- for (const name of ['Original customers', 'Replacement customers', 'Orders']) pools.push(idOf(await json(await request.post('/api/v1/data-pools', { data: { project_id: workspace.projectId, name } }))))
- const bindings = [{ pool_id: pools[0], alias: 'customers', access_mode: 'read_only', selection_strategy: 'sequential' }, { pool_id: pools[2], alias: 'orders', access_mode: 'read_only', selection_strategy: 'random' }]
- const scenario = idOf(await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Legacy pool migration', duration: '1m', groups: [{ name: 'Load', script_id: script, vusers: 1, initialization: 'at_runtime' }], data_pools: bindings } })))
- const stored = await json(await request.get(`/api/v1/scenarios/${scenario}`))
- await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
- await page.reload()
- await expect(page.locator('.scenario-library-table').getByRole('row').filter({ hasText: 'Legacy pool migration' })).toBeVisible()
- // The pre-migration create action changed the scalar first-slot fields while
- // retaining the old canonical array. Preserve this real legacy shape.
- await page.evaluate(({ project, scenarioId, updatedAt, scriptId, originalBindings, replacement }) => {
-  localStorage.setItem(`apexload.scenario.authoring.v1.${encodeURIComponent(project)}`, JSON.stringify({
-   version: 2, projectId: project, savedAt: new Date().toISOString(), editingId: scenarioId, editingUpdatedAt: updatedAt,
-   source: 'existing', startChoice: 'existing', shapeId: '', templateId: '', cloneId: scenarioId, step: 'data', visited: 4,
-   form: { name: 'Legacy pool migration', duration: '1m', start_delay: '', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false,
-    runtime_pacing_type: '', runtime_ignore_think_time: false, runtime_log_level: '', runtime_auto_transactions: '', assignment_mode: 'auto', assignment_targets: [],
-    groups: [{ name: 'Load', script_id: scriptId, vusers: 1, ramp_up: '', ramp_down: '', start_offset: '', initialization: 'at_runtime', stages: [] }],
-    data_pools: originalBindings, data_pool_id: replacement, data_pool_alias: 'replacement', data_pool_selection_strategy: 'unique' },
-  }))
- }, { project: workspace.projectId, scenarioId: scenario, updatedAt: String(stored.updated_at || ''), scriptId: script, originalBindings: bindings, replacement: pools[1] })
- await page.reload()
- await expect(page.locator('.scenario-library-table').getByRole('row').filter({ hasText: 'Legacy pool migration' })).toBeVisible()
- await page.getByRole('region', { name: 'Unsaved work in this browser' }).getByRole('button', { name: 'Resume draft', exact: true }).click()
- await expect(page.getByLabel('Alias', { exact: true })).toHaveCount(2)
- expect(await page.getByLabel('Alias', { exact: true }).evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value))).toEqual(['replacement', 'orders'])
- await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Review/ }).click()
- const saved = page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === `/api/v1/scenarios/${scenario}`)
- await page.getByRole('button', { name: 'Save scenario', exact: true }).click()
- const response = await saved
- expect(response.ok(), await response.text()).toBeTruthy()
- expect(response.request().postDataJSON().data_pools).toMatchObject([{ pool_id: pools[1], alias: 'replacement', selection_strategy: 'unique' }, bindings[1]])
- await expect(page.locator('.scenario-save-notice')).toHaveText(/^Saved Legacy pool migration/)
- await expect(page.getByRole('button', { name: 'Save scenario', exact: true })).toBeEnabled()
- await expect(page.getByRole('region', { name: 'Unsaved work in this browser' })).toHaveCount(0)
- await expect(page.getByText('Editing · Saved', { exact: true })).toBeVisible()
- await page.getByRole('group', { name: 'Scenario page view' }).getByRole('button', { name: 'Scenario library', exact: true }).click()
- const row = page.locator('.scenario-library-table').getByRole('row').filter({ hasText: 'Legacy pool migration' })
- await expect(row).toBeVisible()
- await page.reload()
- await expect(row).toBeVisible()
- await editScenarioFromRow(row, 'Legacy pool migration')
- await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Data/ }).click()
- await expect(page.getByLabel('Alias', { exact: true })).toHaveCount(2)
- expect(await page.getByLabel('Alias', { exact: true }).evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value))).toEqual(['orders', 'replacement'])
+test('pool rows search and sort on the server; file rows on the client', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const pool = await seedPool(request, workspace, 'Sortable customers', [
+    { email: 'carol@example.test', segment: 'retail' },
+    { email: 'alice@example.test', segment: 'business' },
+    { email: 'bob@example.test', segment: 'retail' },
+  ])
+  await seedDataScript(request, workspace, 'Data_rows', pool)
+  const review = await openDataStep(page, workspace, 'Data_rows', 'Data rows scenario')
+  const customers = review.locator('.scenario-data-row').filter({ hasText: 'customers' }).first()
+  await customers.locator('summary').first().click()
+  await customers.locator('.scenario-data-rows > summary').click()
+  const grid = customers.getByRole('table', { name: 'Rows of customers' })
+  await expect(grid).toContainText('carol@example.test')
+  const searched = page.waitForRequest(request => request.url().includes(`/api/v1/data-pools/${pool}`) && new URL(request.url()).searchParams.get('search') === 'retail')
+  await customers.getByLabel('Search rows of customers', { exact: true }).fill('retail')
+  await searched
+  await expect(customers).toContainText('Showing 2 of 2 matching rows (3 in the data pool).')
+  await customers.getByLabel('Search rows of customers', { exact: true }).fill('')
+  const sorted = page.waitForRequest(request => request.url().includes(`/api/v1/data-pools/${pool}`) && new URL(request.url()).searchParams.get('sort') === 'email')
+  await grid.getByRole('button', { name: 'Sort email ascending', exact: true }).click()
+  await sorted
+  await expect(grid.locator('tbody tr').first()).toContainText('alice@example.test')
+
+  const orders = review.locator('.scenario-data-row').filter({ hasText: 'orders' }).first()
+  await orders.locator('summary').first().click()
+  await orders.locator('.scenario-data-rows > summary').click()
+  let poolReads = 0
+  page.on('request', request => { if (request.url().includes('/api/v1/data-pools/')) poolReads += 1 })
+  await orders.getByLabel('Search rows of orders', { exact: true }).fill('beta')
+  await expect(orders.getByRole('table', { name: 'Rows of orders' }).locator('tbody tr')).toHaveCount(1)
+  expect(poolReads).toBe(0)
 })
 
-test('live-table opt-in survives save and reopen while read-only snapshots stay the default', async ({ page }, testInfo) => {
- if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
- const request = page.context().request
- const workspace = await createWorkspace(request)
- const script = await seedScript(request, workspace, 'Live table configuration HTTP')
- const pool = idOf(await json(await request.post('/api/v1/data-pools', { data: { project_id: workspace.projectId, name: 'Live work seed', schema: { id: 'string' } } })))
- const scenario = idOf(await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Live table opt-in', duration: '1m', groups: [{ name: 'Load', script_id: script, vusers: 1 }], data_pools: [{ pool_id: pool, alias: 'work', access_mode: 'read_only', selection_strategy: 'sequential' }] } })))
- const openData = async () => {
-  await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`); await page.reload()
-  await editScenarioFromRow(page.locator('.scenario-library-table').getByRole('row').filter({ hasText: 'Live table opt-in' }), 'Live table opt-in')
-  await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Data/ }).click()
- }
- await openData()
- await expect(page.getByRole('radio', { name: /^Read-only snapshot/ })).toBeChecked()
- await page.getByRole('radio', { name: /^Live table for this run/ }).check()
- const options = page.getByRole('region', { name: 'Live table options for work' })
- await expect(options.getByRole('combobox', { name: 'When the run ends', exact: true })).toHaveValue('discard')
- await options.getByRole('combobox', { name: 'Starting data', exact: true }).selectOption('original_seed')
- await options.getByLabel('Source run ID', { exact: true }).fill('prior-run-id')
- await expect(options).toContainText('retained encrypted seed')
- await options.getByRole('combobox', { name: 'Starting data', exact: true }).selectOption('empty')
- await expect(options.getByLabel('Source run ID', { exact: true })).toHaveCount(0)
- // Columns are chips in table order: the pool's id, then one added by name.
- await expect(options.getByRole('list', { name: 'Columns of work' }).locator('code')).toHaveText(['id'])
- await options.getByLabel('Add a column to Columns of work', { exact: true }).fill('email')
- await options.getByLabel('Add a column to Columns of work', { exact: true }).press('Enter')
- await options.getByRole('combobox', { name: 'At each iteration', exact: true }).selectOption('lease')
- await expect(options).toContainText('Expired leases can be delivered again')
- await options.getByRole('combobox', { name: 'Table behavior', exact: true }).selectOption('vts_columns')
- await expect(options.getByRole('combobox', { name: 'At each iteration', exact: true })).toHaveValue('manual')
- await expect(options.getByRole('combobox', { name: 'At each iteration', exact: true }).locator('option[value=lease]')).toHaveCount(0)
- await options.getByRole('combobox', { name: 'Table behavior', exact: true }).selectOption('native_queue')
- await options.getByRole('combobox', { name: 'When no row is available', exact: true }).selectOption('wait')
- await expect(options.getByLabel('Maximum wait (ms)', { exact: true })).toHaveValue('10000')
- await page.setViewportSize({ width: 1280, height: 1000 })
- await page.screenshot({ path: testInfo.outputPath('live-table-binding-desktop.png'), fullPage: true })
- await page.setViewportSize({ width: 600, height: 900 })
- expect(await options.evaluate(element => element.getBoundingClientRect().right)).toBeLessThanOrEqual(600)
- await options.getByLabel('Add a column to Columns of work', { exact: true }).scrollIntoViewIfNeeded()
- await expect(options.getByLabel('Add a column to Columns of work', { exact: true })).toBeInViewport()
- await page.screenshot({ path: testInfo.outputPath('live-table-binding-narrow.png'), fullPage: true })
- await page.setViewportSize({ width: 1280, height: 900 })
- await page.getByLabel('Scenario builder steps').getByRole('button', { name: /^Review/ }).click()
- const saved = page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === `/api/v1/scenarios/${scenario}`)
- await page.getByRole('button', { name: 'Save scenario', exact: true }).click()
- const response = await saved
- expect(response.ok(), await response.text()).toBeTruthy()
- expect(response.request().postDataJSON().data_pools[0]).toMatchObject({ access_mode: 'live', selection_strategy: 'manual', live_options: { seed_policy: 'empty', profile: 'native_queue', columns: ['id', 'email'], durability: 'memory', end_mode: 'discard', empty_policy: 'wait', wait_ms: 10000 } })
- expect(await response.json()).toMatchObject({ authoring_projection: { scenario: { data_pools: [{ access_mode: 'live', live_options: { seed_policy: 'empty', columns: ['id', 'email'], end_mode: 'discard', empty_policy: 'wait', wait_ms: 10000 } }] } } })
- await openData()
- await expect(page.getByRole('radio', { name: /^Live table for this run/ })).toBeChecked()
- await expect(options.getByRole('list', { name: 'Columns of work' }).locator('code')).toHaveText(['id', 'email'])
+test('rows stay closed until opened and a stored draft loads without bindings', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const pool = await seedPool(request, workspace, 'Private customers', [{ email: 'pool-secret@example.test', segment: 'retail' }])
+  // A link whose data pool is not chosen: the run cannot start until it is.
+  const script = await seedDataScript(request, workspace, 'Data_privacy', pool, [{ name: 'gone', type: 'data_pool', pool_name: 'Gone pool' }])
+  const review = await openDataStep(page, workspace, 'Data_privacy', 'Data privacy scenario')
+  await expect(review).not.toContainText('file-secret-sku')
+  await expect(review).not.toContainText('pool-secret@example.test')
+
+  const steps = page.locator('[aria-label="Scenario builder steps"]')
+  await steps.getByRole('button', { name: /^Review/ }).click()
+  const blockers = page.locator('#scenario-review-blockers')
+  await expect(blockers).toContainText('"gone"')
+  await expect(page.getByRole('button', { name: 'Save and configure run', exact: true })).toBeDisabled()
+  await expect(blockers.getByRole('button', { name: 'Fix in script editor', exact: true }).first()).toBeVisible()
+
+  // A version 3 browser checkpoint that still carries scenario bindings
+  // resumes as version 4 without them, and the save sends none.
+  await page.evaluate(({ project, scriptId, poolId }) => {
+    localStorage.setItem(`apexload.scenario.authoring.v1.${encodeURIComponent(project)}`, JSON.stringify({
+      version: 3, projectId: project, savedAt: new Date().toISOString(), editingId: null, editingUpdatedAt: '',
+      source: 'shape', startChoice: '', shapeId: '', templateId: '', cloneId: '', step: 'review', visited: 4,
+      form: { name: 'Resumed without bindings', duration: '1m', start_delay: '', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false,
+        groups: [{ name: 'Load', script_id: scriptId, vusers: 1, ramp_up: '', ramp_down: '', initialization: 'at_runtime', stages: [] }],
+        data_pools: [{ pool_id: poolId, alias: 'customers', access_mode: 'read_only', selection_strategy: 'sequential' }] },
+    }))
+  }, { project: workspace.projectId, scriptId: script, poolId: pool })
+  await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
+  await page.reload()
+  await page.getByRole('region', { name: 'Unsaved work in this browser' }).getByRole('button', { name: 'Resume draft', exact: true }).click()
+  const saved = page.waitForRequest(candidate => {
+    const path = new URL(candidate.url()).pathname
+    return candidate.method() === 'POST' && (path === '/api/v1/scenarios' || /^\/api\/v1\/projects\/[^/]+\/scenario-drafts$/.test(path))
+  })
+  await page.getByRole('button', { name: 'Save scenario', exact: true }).click()
+  const body = (await saved).postDataJSON() as Record<string, unknown>
+  expect(JSON.stringify(body)).not.toContain('data_pools')
 })
 
 test('live run counts keep values private until preview and clear them after disconnect', async ({ page, trackRun }, testInfo) => {

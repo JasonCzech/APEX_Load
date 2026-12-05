@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Response } from '@playwright/test'
 import { createWorkspace, scopeQuery, type Workspace } from './support/workspace'
+import { idOf, json } from './support/workflow'
 
 function record(value: unknown, what: string): Record<string, unknown> {
   if (!value || typeof value !== 'object') {
@@ -79,9 +80,9 @@ test('[U09] the five-step scenario builder preserves the draft and reviews the s
 
   await steps.getByRole('button', { name: /^Data/ }).click()
   await expect(page.getByRole('heading', { level: 4, name: 'Test data', exact: true })).toBeVisible()
-  // One way to add a binding: nothing to choose until one is added.
-  await expect(page.getByRole('button', { name: 'Add data binding', exact: true })).toBeVisible()
-  await expect(page.getByRole('combobox', { name: 'Data pool' })).toHaveCount(0)
+  // The Data step is a read-only review: a script that reads no data has none.
+  await expect(page.getByText('No test data yet.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add data binding', exact: true })).toHaveCount(0)
 
   // Walk backward and forward through the footer controls instead of jumping
   // directly to Review. These checks catch a wizard that remounts stale state.
@@ -338,33 +339,29 @@ test('[U09] CSV schedule suggestions round-trip through preview and scenario sto
   expect(scenario.traffic_profile.runtime_target).toBe('vusers')
 })
 
-test('[U09] data pools support CSV preview, import and multiple editable bindings', async ({ page, request }) => {
+test('[U09] the Data step lists script data and browses pool rows', async ({ page, request }) => {
   const workspace = await createWorkspace(request)
-  await createScript(request, workspace)
+  const pool = idOf(await json(await request.post('/api/v1/data-pools', { data: { project_id: workspace.projectId, name: 'Customers CSV', columns: ['email', 'name'] } })))
+  for (const row of [{ email: 'a@example.test', name: 'Alice' }, { email: 'b@example.test', name: 'Bob' }]) await json(await request.post(`/api/v1/data-pools/${pool}/rows`, { data: { data: row } }))
+  await json(await request.post('/api/v1/scripts', { data: {
+    project_id: workspace.projectId,
+    script: { name: 'Tier_0_Data_Script', version: '1.0.0', protocol: 'http', config: { base_url: 'https://tier0.invalid' },
+      data_sources: [{ name: 'customers', type: 'data_pool', pool_id: pool }],
+      actions: [{ name: 'checkout', type: 'request', method: 'GET', target: '/checkout/{{data.customers.email}}' }] },
+  } }))
   await page.goto(`/#/tests?view=builder&${scopeQuery(workspace)}`)
-  await page.getByPlaceholder('Scenario name').fill('Data binding verification')
+  await page.getByPlaceholder('Scenario name').fill('Data review verification')
   await page.getByRole('button', { name: 'Add script to Group 1', exact: true }).click()
-  await page.getByRole('row').filter({ hasText: 'Tier_0_Checkout_Script' }).getByRole('button', { name: 'Use for Group 1' }).click()
+  await page.getByRole('row').filter({ hasText: 'Tier_0_Data_Script' }).getByRole('button', { name: 'Use for Group 1' }).click()
   await page.locator('[aria-label="Scenario builder steps"]').getByRole('button', { name: /^Data/ }).click()
-  await page.getByText('Create a data pool without leaving this draft', { exact: true }).click()
-  await page.getByLabel('New data pool name', { exact: true }).fill('Customers CSV')
-  await page.getByLabel('Columns (parameter names, separated by commas)', { exact: true }).fill('email, name')
-  await page.getByRole('button', { name: 'Create and attach data pool', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'Alias', exact: true })).toHaveValue('customers_csv')
-  await page.getByText('Preview rows and import CSV', { exact: true }).click()
-  await page.locator('.scenario-data-editor input[type=file]').setInputFiles({ name: 'customers.csv', mimeType: 'text/csv', buffer: Buffer.from('email,name\na@example.test,Alice\nb@example.test,Bob\n') })
-  await page.getByRole('button', { name: 'Preview CSV import', exact: true }).click()
-  await expect(page.getByRole('table', { name: 'CSV data preview', exact: true })).toContainText('a@example.test')
-  await page.getByRole('button', { name: 'Import rows into data pool', exact: true }).click()
-  await expect(page.getByRole('table', { name: 'Rows for customers_csv', exact: true })).toContainText('Bob')
-  await page.getByRole('button', { name: 'Add data binding', exact: true }).click()
-  const pools = page.getByRole('combobox', { name: 'Data pool', exact: true })
-  const poolId = await pools.first().inputValue()
-  await pools.nth(1).selectOption(poolId)
-  await page.getByRole('textbox', { name: 'Alias', exact: true }).nth(1).fill('secondary')
-  await expect(page.getByRole('textbox', { name: 'Alias', exact: true })).toHaveCount(2)
-  await page.getByRole('button', { name: 'Remove binding 1', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'Alias', exact: true })).toHaveValue('secondary')
+  const review = page.getByRole('region', { name: 'Test data', exact: true })
+  const row = review.locator('.scenario-data-row').filter({ hasText: 'customers' }).first()
+  await expect(row.locator('summary').first()).toContainText('Data pool')
+  await expect(row.locator('summary').first()).toContainText('2 rows')
+  await row.locator('summary').first().click()
+  await expect(row).not.toContainText('Bob')
+  await row.locator('.scenario-data-rows > summary').click()
+  await expect(row.getByRole('table', { name: 'Rows of customers', exact: true })).toContainText('Bob')
 })
 
 test('[U09] narrow picker keeps actions visible and bulk-adds filtered scripts', async ({ page, request }) => {

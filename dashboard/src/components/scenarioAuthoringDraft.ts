@@ -9,7 +9,7 @@ import { draftTypedCredentialPaths, scenarioFormRuntimeRows, withholdDraftTypedC
 
 /** Authoring checkpoints are browser-local and can never be used as run payloads. */
 export interface ScenarioAuthoringDraft {
-  version: 3
+  version: 4
   projectId: string
   savedAt: string
   editingId: string | null
@@ -166,7 +166,7 @@ export function scenarioAuthoringDraftFromScripts(projectId: string, name: strin
   })
   const form = emptyScenarioForm()
   return {
-    version: 3,
+    version: 4,
     projectId,
     savedAt: new Date().toISOString(),
     editingId: null,
@@ -188,6 +188,16 @@ export function scenarioAuthoringDraftFromScripts(projectId: string, name: strin
   }
 }
 
+// The form fields that held scenario data bindings (data_pools, and the
+// scalar fields older checkpoints used for the first binding).
+const SCENARIO_BINDING_FORM_FIELDS = ['data_pools', 'data_pool_id', 'data_pool_alias', 'data_pool_access_mode', 'data_pool_selection_strategy'] as const
+
+function withoutScenarioBindings(form: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...form }
+  for (const name of SCENARIO_BINDING_FORM_FIELDS) delete next[name]
+  return next
+}
+
 /**
  * Upgrade a stored checkpoint to the current version. Version 1 used six steps
  * (Start, Scripts, Shape / Source, …); the model choice now lives on the Model &
@@ -195,13 +205,23 @@ export function scenarioAuthoringDraftFromScripts(projectId: string, name: strin
  * five-step order. Version 2 forms carried flat mirrors beside the canonical
  * runtime override, goal config and assignment; version 3 forms carry only the
  * canonical values, so the mirrors are composed into them
- * (scenarioAuthoringDraftV2). Returns null for
- * anything that is not a recognizable checkpoint.
+ * (scenarioAuthoringDraftV2). Version 3 forms could carry scenario data
+ * bindings, which are retired (scripts link their own data): version 4 drops
+ * them from the form and its baseline. Returns null for anything that is not
+ * a recognizable checkpoint.
  */
 export function migrateScenarioDraftCheckpoint(value: Record<string, unknown>): Record<string, unknown> | null {
-  if (value.version === 3) {
+  if (value.version === 4) {
     if (!WIZARD_STEPS.includes(value.step as ScenarioWizardStep) || !Number.isInteger(value.visited) || Number(value.visited) < 0 || Number(value.visited) >= WIZARD_STEPS.length) return null
     return value
+  }
+  if (value.version === 3) {
+    return migrateScenarioDraftCheckpoint({
+      ...value,
+      version: 4,
+      ...(record(value.form) ? { form: withoutScenarioBindings(value.form) } : {}),
+      ...(record(value.baselineForm) ? { baselineForm: withoutScenarioBindings(value.baselineForm) } : {}),
+    })
   }
   if (value.version === 2) {
     if (!record(value.form) || !legacyFlatFormFieldsValid(value.form)) return null
@@ -376,24 +396,8 @@ export function parseScenarioDraftCheckpoint(parsed: unknown, project: string): 
       && typeof g.ramp_up === 'string' && typeof g.ramp_down === 'string' && ['at_runtime', 'at_once'].includes(String(g.initialization))
       && Number.isFinite(g.vusers) && Array.isArray(g.stages) && g.stages.every(stage => record(stage) && typeof stage.duration === 'string' && typeof stage.type === 'string' && Number.isFinite(stage.target_vusers))
       && (g.runtimeSettings === undefined || record(g.runtimeSettings)) && (g.assignment === undefined || record(g.assignment)))) return null
-    // Legacy checkpoints used the scalar fields as an overlay on the first
-    // retained binding. Field presence distinguishes them from current drafts,
-    // whose canonical-only arrays must remain unchanged.
-    if (Object.prototype.hasOwnProperty.call(f, 'data_pool_id')) {
-      if (typeof f.data_pool_id !== 'string' || (f.data_pools !== undefined && !Array.isArray(f.data_pools))) return null
-      const strategy = f.data_pool_selection_strategy ?? 'sequential'
-      if (!['sequential', 'random', 'unique'].includes(String(strategy)) || (f.data_pool_alias !== undefined && typeof f.data_pool_alias !== 'string')) return null
-      const retained = Array.isArray(f.data_pools) ? f.data_pools : []
-      f.data_pools = f.data_pool_id ? [{
-        ...(record(retained[0]) ? retained[0] : {}),
-        pool_id: f.data_pool_id,
-        alias: f.data_pool_alias || '',
-        access_mode: 'read_only',
-        selection_strategy: strategy,
-      }, ...retained.slice(1)] : retained.slice(1)
-    }
-    for (const name of ['data_pool_id','data_pool_alias','data_pool_access_mode','data_pool_selection_strategy']) delete f[name]
-    if (f.data_pools !== undefined && (!Array.isArray(f.data_pools) || !f.data_pools.every(binding => record(binding) && typeof binding.pool_id === 'string' && typeof binding.alias === 'string' && (binding.access_mode === 'live' ? ['manual', 'next', 'pop', 'lease'] : ['sequential', 'random', 'unique', 'pop']).includes(String(binding.selection_strategy))))) return null
+    // Scenario data bindings are retired: whatever a stored form carries is dropped.
+    for (const name of SCENARIO_BINDING_FORM_FIELDS) delete f[name]
     if (['runtime_settings', 'goal_config', 'traffic_profile', 'joint_evidence', 'assignment'].some(name => f[name] !== undefined && !record(f[name]))) return null
     // A joint evidence projection the builder could not edit is not a usable draft.
     const joint = f.joint_evidence

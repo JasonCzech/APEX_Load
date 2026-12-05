@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useScriptApi } from '../../hooks/api/useScriptApi'
 import { useMaybeApi } from '../../hooks/useMaybeApi'
 import type { SharedDataPoolRow } from '../../types/dataPools'
-import { getErrorMessage } from '../../utils/errors'
+import { getErrorMessage } from '../../utils/errorUtils'
 
 export interface DataPoolRowSort {
   column: string

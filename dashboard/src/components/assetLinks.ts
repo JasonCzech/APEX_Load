@@ -14,7 +14,7 @@ function sameProjectScope(projectId: string): { applicationId?: string; releaseI
   }
 }
 
-/** A scenario's builder at its Data step, where a binding is changed or removed. */
+/** A scenario's builder at its Data step, where the scenario's data is reviewed. */
 export function scenarioDataStepHref(scenarioId: string, projectId: string): string {
   return viewToLocationHash({ page: 'tests', scenarioView: 'builder', scenarioId, scenarioStep: 'data', projectId, ...sameProjectScope(projectId) })
 }

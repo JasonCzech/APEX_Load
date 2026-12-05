@@ -17,12 +17,14 @@ import MonitorTimelinePlot from './MonitorTimelinePlot'
 import { monitorSeriesIdentity, providerBucketRange, monitorEntityLabel } from './monitorTimelineModel'
 import DependencyEvidence from './DependencyEvidence'
 import MonitorRunEvidence from './MonitorRunEvidence'
-import PrometheusRunEvidence from './PrometheusRunEvidence'
 import { emptyPrometheusSelection } from './prometheusConnectionModel'
 import DynatraceSourceFields from './DynatraceSourceFields'
 import { emptyDynatraceSelection } from '../types/dynatrace'
 import { monitorMetricCatalog, monitorSourceSelectionComplete, nativeMonitorProvider } from './monitorProviderModel'
 import type { MonitorSource, RunMonitorJob } from '../types/runMonitoring'
+// Prometheus evidence shows only for a run with monitor jobs: it loads then,
+// off the Test execution route's static graph.
+const PrometheusRunEvidence = lazy(() => import('./PrometheusRunEvidence'))
 import { request } from '../hooks/apiClient'
 import type { JsonSuccessResponseBody } from '../types/generated/openapi'
 import { useMonitoringCapabilitiesQuery, useMonitoringEnabled } from './useMonitoringCapabilities'
@@ -246,7 +248,7 @@ export function RunMonitorTimeline({ projectId, testId, history }: { projectId?:
   return <section className="tx-section" aria-label="Run monitor evidence">
     <RunManagementEvidence projectId={projectId} testId={testId} />
     <DependencyEvidence testId={testId} projectId={projectId} select={(source, metric, from, to) => { clearLoaded(); setSource(source); setMetric(metric); setDimensions('{}'); setWindow({ from, to }) }} />
-    <PrometheusRunEvidence testId={testId} jobs={jobs} sourceId={source || undefined} />
+    <LazyLoadBoundary title="Prometheus evidence could not be loaded."><Suspense fallback={null}><PrometheusRunEvidence testId={testId} jobs={jobs} sourceId={source || undefined} /></Suspense></LazyLoadBoundary>
     <MonitorRunEvidence testId={testId} jobs={jobs} sourceId={source || undefined} />
     <ElasticRunEvidence testId={testId} jobs={jobs} sourceId={source || undefined} />
     <h3>Run monitor evidence</h3>{window && <p>Selected interval: {window.from} – {window.to} <button type="button" className="btn btn-ghost btn-sm" onClick={() => { clearLoaded(); setWindow(undefined) }}>Clear time window</button></p>}<p>Aligned by elapsed wall time, including pauses. Associations do not establish causation. Loaded selections refresh every 60 seconds during collection and reconciliation.</p>

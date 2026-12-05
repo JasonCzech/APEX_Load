@@ -6,7 +6,7 @@ export default function PlanEntryDataNote({ bindings, sequential }: { bindings?:
   const live = scenarioLiveTables(bindings)
   return (
     <p className="setting-desc pp-field-help">
-      An override replaces the scenario&apos;s binding for the same alias; its other bindings stay.
+      An override here replaces the data a script supplies under the same name; the rest stays as the scripts set it.
       {live && <> The scenario&apos;s live tables: {live.list}.</>}
       {live?.runScoped && sequential && <> Each entry runs with its own run-scoped table, so rows do not pass from one entry to the next; use a project live table for that.</>}
     </p>
