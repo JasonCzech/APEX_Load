@@ -1551,6 +1551,12 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if err := validateTrafficProfile(req.TrafficProfile, groups, req.Duration, scenarioMode, req.GoalConfig); err != nil {
 		return nil, err
 	}
+	// The live tables the groups' scripts declare join the run's bindings
+	// before any binding check, so they meet the same policy, continuation,
+	// project and capacity rules as an explicit binding.
+	if err := tr.mergeScriptDeclaredLiveTablesLocked(&req, groups, revisionSource); err != nil {
+		return nil, err
+	}
 	for index := range groups {
 		normalizedOverrides, err := normalizeParameterOverrides(fmt.Sprintf("group[%d]", index), groups[index].ParameterOverrides)
 		if err != nil {
@@ -3530,6 +3536,12 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		}
 	}
 	if !runtimeAlreadyApplied {
+		// The controller supplies a declared live table (test creation turned
+		// the declaration into a run binding), so the compiled script never
+		// carries it; the base snapshot above keeps it for revisions.
+		var declared []dsl.DataSource
+		scriptCopy.DataSources, declared = stripDeclaredLiveTables(scriptCopy.DataSources)
+		testGroup.DeclaredLiveTables = declaredLiveTableUses(group.declaredLiveTables, declared)
 		if len(sharedDataSources) > 0 || len(group.dataBindings) > 0 {
 			kept, replaced, err := replaceBoundScriptDataSources(scriptCopy.DataSources, group.dataBindings, sharedDataSources)
 			if err != nil {
@@ -3538,6 +3550,17 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 			testGroup.ReplacedScriptSourceTypes = replacedDataSourceTypes(scriptCopy.DataSources, replaced)
 			scriptCopy.DataSources = append(kept, sharedDataSources...)
 			testGroup.ReplacedScriptSources = replaced
+		}
+		for _, use := range testGroup.DeclaredLiveTables {
+			if !use.Overridden || slices.ContainsFunc(testGroup.ReplacedScriptSources, func(name string) bool { return strings.EqualFold(name, use.Alias) }) {
+				continue
+			}
+			// An execution plan entry or run binding supplied this name instead.
+			testGroup.ReplacedScriptSources = append(testGroup.ReplacedScriptSources, use.Alias)
+			if testGroup.ReplacedScriptSourceTypes == nil {
+				testGroup.ReplacedScriptSourceTypes = map[string]string{}
+			}
+			testGroup.ReplacedScriptSourceTypes[strings.ToLower(use.Alias)] = dsl.DataSourceTypeLiveTable
 		}
 		// Links a binding did not replace take their data pool's rows. This
 		// runs after the replacement, so an overriding binding wins. A
@@ -3566,6 +3589,10 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		testGroup.ReplacedScriptSources = append([]string(nil), revisionGroup.ReplacedScriptSources...)
 		testGroup.ReplacedScriptSourceTypes = maps.Clone(revisionGroup.ReplacedScriptSourceTypes)
 		testGroup.LinkedDataPools = cloneLinkedDataPoolUses(revisionGroup.LinkedDataPools)
+		// The merge's marks for this revision win over the source's, by data
+		// name. A group without a base script is merged only from its carried,
+		// non-overridden uses, so the source's overridden uses are kept.
+		testGroup.DeclaredLiveTables = mergeDeclaredLiveTableMarks(revisionGroup.DeclaredLiveTables, group.declaredLiveTables)
 	}
 	overridesApplied := false
 	if !runtimeAlreadyApplied && !group.deferParameterOverrides {
@@ -4218,6 +4245,10 @@ func cloneDataSources(sources []dsl.DataSource) []dsl.DataSource {
 		source.Columns = slices.Clone(source.Columns)
 		source.ColumnRowCounts = maps.Clone(source.ColumnRowCounts)
 		source.Fields = maps.Clone(source.Fields)
+		if source.LiveTable != nil {
+			link := *source.LiveTable
+			source.LiveTable = &link
+		}
 		out[i] = source
 	}
 	return out

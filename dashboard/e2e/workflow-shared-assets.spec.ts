@@ -18,7 +18,7 @@ test('a pool lists the scenario that binds it, refuses a delete it would break, 
   // A pool is a snapshot runs copy, with its stored row count.
   await expect(bound.locator('.test-data-badge')).toHaveText('Snapshot')
   await expect(bound).toContainText('0 rows')
-  await expect(page.locator('.settings-release-row').filter({ hasText: 'Idle customers' })).toContainText('Not bound by a scenario')
+  await expect(page.locator('.settings-release-row').filter({ hasText: 'Idle customers' })).toContainText('Not used by a script or scenario')
   const usedBy = page.locator('.settings-manager-summary .shared-asset-used-by')
   await expect(usedBy.getByRole('link', { name: 'Customer journey', exact: true })).toBeVisible()
   await expect(usedBy).toContainText('(as customers)')
@@ -100,7 +100,7 @@ test('the script editor opens the pool a scenario binds in Shared assets and sta
   const { workspace, script, pool } = await boundPoolWorkspace(page)
   await page.goto(`/#/scripts?mode=edit&scriptId=${script}&${scopeQuery(workspace)}`)
   await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
-  const data = page.getByRole('region', { name: 'Data a scenario supplies' })
+  const data = page.getByRole('region', { name: 'Data supplied at run time' })
   await expect(data).toContainText('Round trip journey: read-only snapshot')
   await data.getByRole('button', { name: 'Open the data pool Round trip journey binds as customers', exact: true }).click()
 

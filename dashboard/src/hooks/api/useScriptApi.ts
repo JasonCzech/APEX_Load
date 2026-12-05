@@ -170,12 +170,34 @@ type DataPoolDetailsResponse = {
   /** With runColumns: what a run reads of the data pool's columns. */
   run_columns?: DataPoolRunColumns
   count?: number
+  /** Rows the request matches: every row without a search. */
   total?: number
+  /** The data pool's row count, whatever the search. */
+  unfiltered_total?: number
   limit?: number
   offset?: number
   revision?: string
   has_more?: boolean
   next_cursor?: string
+}
+
+/**
+ * One page of a data pool's rows. Search and sort run on the server and use
+ * offset paging (they cannot be combined with a cursor); a sorted read pages
+ * up to row 10,000. Send back the first page's revision to have the server
+ * refuse a later page (409) when the rows changed in between; an empty
+ * revision fences nothing. An empty `cursor` is left out when search, sort
+ * or revision is set; a non-empty one is refused by the server (400).
+ */
+export type DataPoolRowsPageOptions = {
+  limit?: number
+  offset?: number
+  cursor?: string
+  runColumns?: boolean
+  search?: string
+  sort?: string
+  order?: 'asc' | 'desc'
+  revision?: string
 }
 
 export type DataPoolImportOptions = {
@@ -1864,13 +1886,26 @@ export function useScriptApi() {
     [],
   )
 
-  const getDataPool = useCallback((id: string, page?: { limit?: number; offset?: number; cursor?: string; runColumns?: boolean }) => {
+  const getDataPool = useCallback((id: string, page?: DataPoolRowsPageOptions) => {
     const query = new URLSearchParams()
     if (page?.limit !== undefined) query.set('limit', String(page.limit))
     if (page?.offset !== undefined) query.set('offset', String(page.offset))
+    const search = page?.search?.trim() ?? ''
+    const sort = page?.sort?.trim() ?? ''
+    const queries = search !== '' || sort !== '' || !!page?.revision
+    if (search) query.set('search', search)
+    if (sort) {
+      query.set('sort', sort)
+      if (page?.order) query.set('order', page.order)
+    }
+    if (page?.revision) query.set('revision', page.revision)
     // An explicitly empty cursor selects the first keyset page. Omitting the
     // field preserves the legacy bounded details request for other consumers.
-    if (page?.cursor !== undefined) query.set('cursor', page.cursor)
+    // The server refuses a cursor beside search, sort or revision, so an
+    // empty (first-page) cursor is left out when any of them is set. A real
+    // cursor is sent anyway: the server's 400 beats silently restarting at
+    // the first page.
+    if (page?.cursor !== undefined && (!queries || page.cursor !== '')) query.set('cursor', page.cursor)
     // Opt-in: the columns a run reads, from a bounded scan of every row.
     if (page?.runColumns) query.set('run_columns', 'true')
     const suffix = query.toString()

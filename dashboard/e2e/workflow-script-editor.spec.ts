@@ -879,3 +879,53 @@ test('combining script data files of different row counts keeps longer columns i
   await preview.getByRole('button', { name: 'Reveal value', exact: true }).click()
   await expect(preview.locator('output')).toHaveText('carol')
 })
+
+test('a dataSource link opens Data and parameters on that dataset and leaves the address clean', async ({ page }) => {
+  const localAuth = process.env.APEXLOAD_E2E_PROFILE === 'local-auth'
+  if (localAuth) await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const scriptId = idOf(await json(await request.post('/api/v1/scripts', { data: { project_id: workspace.projectId, script: {
+    name: 'Deep-linked data', version: '1.0', protocol: 'http', config: { base_url: 'http://127.0.0.1:1' },
+    parameters: [
+      { name: 'account_id', type: 'file', data_source: 'accounts', column: 'id', selection: 'sequential', update: 'each_iteration', on_exhaustion: 'wrap' },
+      { name: 'customer_email', type: 'file', data_source: 'customers', column: 'email', selection: 'sequential', update: 'each_iteration', on_exhaustion: 'wrap' },
+    ],
+    data_sources: [
+      { name: 'accounts', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id\nA-1\n' },
+      { name: 'customers', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'email\na@example.test\n' },
+    ],
+    actions: [{ name: 'Open', type: 'request', method: 'GET', target: '/c/{{account_id}}/{{customer_email}}' }],
+  } } })))
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  // Local-auth login loads the project list before this API-seeded workspace exists, so that
+  // profile first reloads a plain address; the editor would strip a link's params before a reload.
+  if (localAuth) {
+    await page.goto(`/#/scripts?mode=list&${scopeQuery(workspace)}`)
+    await page.reload()
+  }
+  const open = async (query: string) => {
+    await page.goto('about:blank')
+    await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${query}&${scopeQuery(workspace)}`)
+  }
+  await open('dataSource=customers')
+  await expect(page.getByRole('tab', { name: 'Data and parameters', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: 'Dataset customers' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.location.hash)).not.toContain('dataSource')
+
+  // A parameter link selects that parameter, not the first one.
+  await open('parameter=customer_email')
+  await expect(page.getByRole('navigation', { name: 'Parameter selection' }).locator('button[aria-current="true"]')).toContainText('customer_email')
+  await expect(page.getByRole('combobox', { name: 'Data source for customer_email' })).toHaveValue('customers')
+  await expect.poll(() => page.evaluate(() => window.location.hash)).not.toContain('parameter=')
+
+  // The author moves on; the same link followed again inside the app applies again, and
+  // dropping its target adds no history entry (Back leaves the link).
+  await page.getByRole('navigation', { name: 'Parameter selection' }).getByRole('button', { name: /account_id/ }).click()
+  await expect(page.getByRole('navigation', { name: 'Parameter selection' }).locator('button[aria-current="true"]')).toContainText('account_id')
+  const before = await page.evaluate(() => window.history.length)
+  await page.evaluate(hash => { window.location.hash = hash }, `#/scripts?mode=edit&scriptId=${scriptId}&parameter=customer_email&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('navigation', { name: 'Parameter selection' }).locator('button[aria-current="true"]')).toContainText('customer_email')
+  await expect.poll(() => page.evaluate(() => window.location.hash)).not.toContain('parameter=')
+  expect(await page.evaluate(() => window.history.length)).toBe(before + 1)
+})

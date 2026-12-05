@@ -164,6 +164,9 @@ func (s *Server) handleCreateAuthoringSession(w http.ResponseWriter, r *http.Req
 		writeScriptPlacementError(w, err)
 		return
 	}
+	if !s.requireDataPoolManageForLiveOutputs(w, r, &req.Draft, nil) {
+		return
+	}
 	var importAttestationClaim *importDraftAttestationClaim
 	if isCredentialPreservingImport(&req.Draft) {
 		if importDraftAttestationToken(&req.Draft) != "" {
@@ -565,6 +568,9 @@ func (s *Server) handleApproveAuthoringSession(w http.ResponseWriter, r *http.Re
 	// nothing downstream of here validates the placement.
 	if err := validateScriptPlacement(s.store, session.Draft); err != nil {
 		writeScriptPlacementError(w, err)
+		return
+	}
+	if !s.requireDataPoolManageForLiveOutputs(w, r, session.Draft, nil) {
 		return
 	}
 

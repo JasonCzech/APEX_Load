@@ -22,6 +22,8 @@ export interface ModalDialogProps {
   ariaLabel?: string
   dataTestId?: string
   onSubmit?: FormEventHandler<HTMLFormElement>
+  /** Skips the browser's own field checks, for a form that lists its own problems. */
+  noValidate?: boolean
   onClose: () => void
   footer?: ReactNode
   headerActions?: ReactNode
@@ -48,6 +50,7 @@ export default function ModalDialog({
   ariaLabel,
   dataTestId,
   onSubmit,
+  noValidate,
   onClose,
   footer,
   headerActions,
@@ -141,7 +144,7 @@ export default function ModalDialog({
           className={`ux-modal-dialog ux-modal-dialog--${size}${className ? ` ${className}` : ''}`}
         >
           {onSubmit ? (
-            <form className="ux-modal-form" onSubmit={onSubmit}>
+            <form className="ux-modal-form" onSubmit={onSubmit} noValidate={noValidate}>
               {content}
             </form>
           ) : (

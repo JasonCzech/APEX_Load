@@ -30,7 +30,54 @@ func validateScriptSharedAssetReferencesTx(tx *storeTx, projectID string, script
 	if err := validateScriptObjectRepositoryProjectsTx(tx, projectID, script); err != nil {
 		return err
 	}
-	return validateScriptDataPoolLinksTx(tx, projectID, script)
+	if err := validateScriptDataPoolLinksTx(tx, projectID, script); err != nil {
+		return err
+	}
+	return validateScriptProjectLiveTablesTx(tx, projectID, script)
+}
+
+// validateScriptProjectLiveTablesTx refuses a live table declaration that
+// links a project live table missing from the script's project. A link with no
+// project_table_id is waiting to be chosen again and is allowed. The refusal
+// carries ErrScriptDataPoolLink, the sentinel every script writer already maps
+// to a refused link.
+func validateScriptProjectLiveTablesTx(tx *storeTx, projectID string, script *dsl.Script) error {
+	if script == nil {
+		return nil
+	}
+	datasetByTable := map[string]string{}
+	for _, source := range script.DataSources {
+		if !source.ReferencesProjectLiveTable() || source.LiveTable == nil {
+			continue
+		}
+		tableID := strings.TrimSpace(source.LiveTable.ProjectTableID)
+		if _, seen := datasetByTable[tableID]; tableID != "" && !seen {
+			datasetByTable[tableID] = strings.TrimSpace(source.Name)
+		}
+	}
+	if len(datasetByTable) == 0 {
+		return nil
+	}
+	project := normalizeProjectID(projectID)
+	if _, err := lockProjectForOwnedMutation(tx, project); err != nil {
+		return err
+	}
+	tableIDs := make([]string, 0, len(datasetByTable))
+	for tableID := range datasetByTable {
+		tableIDs = append(tableIDs, tableID)
+	}
+	sort.Strings(tableIDs)
+	for _, tableID := range tableIDs {
+		var tableProjectID string
+		err := tx.QueryRow(`SELECT project_id FROM project_live_tables WHERE id = ?`, tableID).Scan(&tableProjectID)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && normalizeProjectID(tableProjectID) != project) {
+			return fmt.Errorf("%w: data source %q links %q, which is not a project live table in this project", ErrScriptDataPoolLink, datasetByTable[tableID], tableID)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validateScriptDataPoolLinksTx refuses a link to a data pool that is missing
@@ -45,7 +92,7 @@ func validateScriptDataPoolLinksTx(tx *storeTx, projectID string, script *dsl.Sc
 	datasetByPool := map[string]string{}
 	for _, source := range script.DataSources {
 		poolID := strings.TrimSpace(source.PoolID)
-		if !source.IsDataPoolLink() || poolID == "" {
+		if !source.ReferencesDataPool() || poolID == "" {
 			continue
 		}
 		if _, seen := datasetByPool[poolID]; !seen {

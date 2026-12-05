@@ -82,8 +82,8 @@ vi.mock('../hooks/useProject', () => ({
 }))
 
 vi.mock('./ScriptEditor', () => ({
-  default: ({ initialScript, initialAuthoring, initialRetainedDraft, initialRetainedJsonText, initialRetainedNeedsReview, initialRetainedCreatedSecretNames, secretStatusRevision, initiallyDirty, scriptId, onSave, onClose, returnTarget }: { initialScript?: { name?: string; actions?: unknown[] }, initialAuthoring?: { etag?: string } | null, initialRetainedDraft?: unknown, initialRetainedJsonText?: string, initialRetainedNeedsReview?: boolean, initialRetainedCreatedSecretNames?: string[], secretStatusRevision?: number, initiallyDirty?: boolean, scriptId?: string | null, onSave?: (script: { id: string; name: string; script?: unknown }, options?: { laterEdits?: boolean; configureSecrets?: boolean; keepAuthoringOpen?: boolean; retainedDraft?: unknown; retainedJsonText?: string; retainedCreatedSecretNames?: string[] }) => void, onClose?: () => void, returnTarget?: { label: string; retainedGuardIds?: readonly string[]; onReturn: () => void } | null }) => (
-    <div data-testid="script-editor" data-retained-guards={returnTarget?.retainedGuardIds?.join(',') ?? ''} data-authoring-etag={initialAuthoring?.etag || ''} data-secret-rev={String(secretStatusRevision ?? 0)} data-actions={JSON.stringify(initialScript?.actions || [])} data-retained-draft={initialRetainedDraft ? JSON.stringify(initialRetainedDraft) : ''} data-retained-json={initialRetainedJsonText ?? ''} data-retained-needs-review={String(Boolean(initialRetainedNeedsReview))} data-retained-created-secrets={(initialRetainedCreatedSecretNames || []).join(',')}>
+  default: ({ initialScript, initialAuthoring, initialRetainedDraft, initialRetainedJsonText, initialRetainedNeedsReview, initialRetainedCreatedSecretNames, secretStatusRevision, initiallyDirty, scriptId, onSave, onClose, returnTarget, initialFocusedDataSourceName, initialFocusedParameterName, initialFocusRequest }: { initialFocusedDataSourceName?: string | null, initialFocusedParameterName?: string | null, initialFocusRequest?: number, initialScript?: { name?: string; actions?: unknown[] }, initialAuthoring?: { etag?: string } | null, initialRetainedDraft?: unknown, initialRetainedJsonText?: string, initialRetainedNeedsReview?: boolean, initialRetainedCreatedSecretNames?: string[], secretStatusRevision?: number, initiallyDirty?: boolean, scriptId?: string | null, onSave?: (script: { id: string; name: string; script?: unknown }, options?: { laterEdits?: boolean; configureSecrets?: boolean; keepAuthoringOpen?: boolean; retainedDraft?: unknown; retainedJsonText?: string; retainedCreatedSecretNames?: string[] }) => void, onClose?: () => void, returnTarget?: { label: string; retainedGuardIds?: readonly string[]; onReturn: () => void } | null }) => (
+    <div data-testid="script-editor" data-focus-dataset={initialFocusedDataSourceName || ''} data-focus-parameter={initialFocusedParameterName || ''} data-focus-request={String(initialFocusRequest ?? '')} data-retained-guards={returnTarget?.retainedGuardIds?.join(',') ?? ''} data-authoring-etag={initialAuthoring?.etag || ''} data-secret-rev={String(secretStatusRevision ?? 0)} data-actions={JSON.stringify(initialScript?.actions || [])} data-retained-draft={initialRetainedDraft ? JSON.stringify(initialRetainedDraft) : ''} data-retained-json={initialRetainedJsonText ?? ''} data-retained-needs-review={String(Boolean(initialRetainedNeedsReview))} data-retained-created-secrets={(initialRetainedCreatedSecretNames || []).join(',')}>
       {returnTarget && <button onClick={returnTarget.onReturn}>{returnTarget.label}</button>}
       {/* Save changes in the prompt on the way back: the editor saves, then the return goes ahead. */}
       {returnTarget && <button onClick={() => { onSave?.({ id: 'saved-script-1', name: initialScript?.name || 'Saved Script' }); returnTarget.onReturn() }}>mock-return-after-saving</button>}
@@ -3343,6 +3343,112 @@ describe('ScriptsPage', () => {
     expect(container.querySelector('[data-testid="script-editor"]')).not.toBeNull()
     expect(container.textContent).toContain('editor:Loaded Script')
     expect(container.textContent).toContain('script-id:script-42')
+  })
+
+  it('keeps the focus target after the route drops it', async () => {
+    let resolveScript: (value: unknown) => void = () => {}
+    apiMock.getScript.mockReturnValueOnce(new Promise(resolve => { resolveScript = resolve }))
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialEditTab="parameter-data" initialFocusedDataSourceName="orders" initialFocusedParameterName="order_id" />)
+    })
+    // The route echo drops the focus params before the script has loaded.
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialEditTab="parameter-data" />)
+    })
+    await act(async () => resolveScript({ script: { id: 'script-42', name: 'Loaded Script', version: '2.0.0', protocol: 'http', config: { base_url: 'https://loaded.example.com' }, actions: [] } }))
+    await flushPromises()
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushPromises()
+    const editor = container.querySelector('[data-testid="script-editor"]')
+    expect(editor?.getAttribute('data-focus-dataset')).toBe('orders')
+    expect(editor?.getAttribute('data-focus-parameter')).toBe('order_id')
+  })
+
+  it('drops a focus target whose script was left before it loaded', async () => {
+    const pending: Record<string, (value: unknown) => void> = {}
+    apiMock.getScript.mockImplementation((id: string) => new Promise(resolve => { pending[id] = resolve }))
+    const loaded = (id: string) => ({ script: { id, name: `Script ${id}`, version: '1.0.0', protocol: 'http', config: { base_url: 'https://loaded.example.com' }, actions: [] } })
+    const settle = async () => {
+      await flushPromises()
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushPromises()
+    }
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" />)
+    })
+    // Another script opens before script-42 loads, then script-42 is opened again by a plain link.
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-43" />)
+    })
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" />)
+    })
+    await act(async () => {
+      pending['script-42']?.(loaded('script-42'))
+      pending['script-43']?.(loaded('script-43'))
+    })
+    await settle()
+    expect(container.textContent).toContain('script-id:script-42')
+    expect(container.querySelector('[data-testid="script-editor"]')?.getAttribute('data-focus-dataset')).toBe('')
+  })
+
+  it('numbers each focus request, so the same link followed again applies again', async () => {
+    apiMock.getScript.mockImplementation(async (id: string) => ({ script: { id, name: `Script ${id}`, version: '1.0.0', protocol: 'http', config: { base_url: 'https://loaded.example.com' }, actions: [] } }))
+    const settle = async () => {
+      await flushPromises()
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushPromises()
+    }
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" />)
+    })
+    await settle()
+    const editor = () => container.querySelector('[data-testid="script-editor"]')
+    expect(editor()?.getAttribute('data-focus-request')).toBe('1')
+    // The route echo drops the params; the target stays on the loaded script.
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" />)
+    })
+    expect(editor()?.getAttribute('data-focus-request')).toBe('1')
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" />)
+    })
+    expect(editor()?.getAttribute('data-focus-dataset')).toBe('orders')
+    expect(editor()?.getAttribute('data-focus-request')).toBe('2')
+    // Leaving for another script and coming back with a link still gives a new number.
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-43" />)
+    })
+    await settle()
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" />)
+    })
+    await settle()
+    expect(container.textContent).toContain('script-id:script-42')
+    expect(editor()?.getAttribute('data-focus-request')).toBe('3')
+  })
+
+  it('reports each new focus target once it holds it, so the route can drop the one-shot params', async () => {
+    let resolveScript: (value: unknown) => void = () => {}
+    apiMock.getScript.mockReturnValueOnce(new Promise(resolve => { resolveScript = resolve }))
+    const onFocusTargetTaken = vi.fn()
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" onFocusTargetTaken={onFocusTargetTaken} />)
+    })
+    // Reported as soon as the target is held, before the script has loaded, naming it.
+    expect(onFocusTargetTaken).toHaveBeenCalledTimes(1)
+    expect(onFocusTargetTaken).toHaveBeenCalledWith({ scriptId: 'script-42', dataSource: 'orders', parameter: undefined })
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" onFocusTargetTaken={onFocusTargetTaken} />)
+    })
+    await act(async () => resolveScript({ script: { id: 'script-42', name: 'Loaded Script', version: '2.0.0', protocol: 'http', config: { base_url: 'https://loaded.example.com' }, actions: [] } }))
+    await flushPromises()
+    expect(onFocusTargetTaken).toHaveBeenCalledTimes(1)
+    // The same link followed again is a new request, reported again.
+    await act(async () => {
+      root.render(<ScriptsPage initialMode="edit" initialEditId="script-42" initialFocusedDataSourceName="orders" onFocusTargetTaken={onFocusTargetTaken} />)
+    })
+    expect(onFocusTargetTaken).toHaveBeenCalledTimes(2)
   })
 
   it('keeps a hosting page\'s editor open when the editor goes on with the saved script, as after a guided repair or Save and debug', async () => {

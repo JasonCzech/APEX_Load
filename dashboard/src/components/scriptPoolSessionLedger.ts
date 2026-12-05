@@ -97,7 +97,7 @@ function groupColumns(columns: LedgerColumn[]): Map<string, string[]> {
 
 /** Whether the current script links the data pool. */
 export function scriptLinksPool(sources: ScriptDataSource[] | undefined, poolId: string): boolean {
-  return (sources || []).some(source => isLinkedDataset(source) && (source.pool_id || '').trim() === poolId)
+  return (sources || []).some(source => (isLinkedDataset(source) || (source.type || '').trim().toLowerCase() === 'live_table') && (source.pool_id || '').trim() === poolId)
 }
 
 /**

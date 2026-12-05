@@ -917,6 +917,19 @@ describe('useScriptApi import wrappers', () => {
     expect(request).toHaveBeenLastCalledWith('/data-pools/pool%2F1', { method: 'DELETE' })
   })
 
+  it('sends data pool row search, sort, order and revision, and drops only an empty cursor beside them', async () => {
+    ;(request as Mock).mockReset()
+    ;(request as Mock).mockResolvedValue({})
+    await api.getDataPool('pool-1', { limit: 100, offset: 200, search: ' Berlin & co ', sort: 'amount', order: 'desc', revision: '7', cursor: '' })
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool-1?limit=100&offset=200&search=Berlin+%26+co&sort=amount&order=desc&revision=7')
+    // order only travels with sort; an empty search is no search, so the cursor stays.
+    await api.getDataPool('pool-1', { search: '  ', order: 'asc', cursor: '' })
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool-1?cursor=')
+    // A real cursor is never dropped: the server refuses the mix instead of restarting at page 1.
+    await api.getDataPool('pool-1', { cursor: 'abc', revision: '7' })
+    expect(request).toHaveBeenLastCalledWith('/data-pools/pool-1?revision=7&cursor=abc')
+  })
+
   it('keeps data-pool exports as blobs instead of materializing a second text copy', async () => {
     const blob = new Blob(['customer_id,region\nC-1,east\n'], { type: 'text/csv' })
     const readBlob = vi.fn().mockResolvedValue(blob)

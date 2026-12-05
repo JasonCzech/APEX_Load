@@ -120,6 +120,12 @@ describe('route static imports', () => {
     expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', '/src/components/runtime-settings/ScenarioOverrideFields.tsx')).toBeNull()
   })
 
+  it('keeps the live table link views out of the script editor chunk', () => {
+    for (const lazyOnly of ['LinkLiveTableDialog.tsx', 'LiveTableDatasetWorkspace.tsx', 'scriptLiveTableModel.ts']) {
+      expect(forbiddenLocalImportChain('/src/components/ScriptEditor.tsx', `/src/components/${lazyOnly}`)).toBeNull()
+    }
+  })
+
   it('keeps the virtual list off the Test execution route', () => {
     expect(forbiddenImportChain('/src/components/TestExecution.tsx', /^@tanstack\/(?:react-virtual|virtual-core)(?:\/|$)/)).toBeNull()
   })

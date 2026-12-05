@@ -2,8 +2,9 @@
 
 New APEX scripts can use the same live-table actor from `live_table` actions,
 Java methods, and the `native_javascript` engine action. Existing snapshot data
-pool bindings keep their existing behavior. Bind a live table explicitly and
-use that binding's alias in the script declaration:
+pool bindings keep their existing behavior. Declare the live table in the
+script (a `live_table` data source) or bind it explicitly, and use that name in
+the native services declaration:
 
 ```json
 {
@@ -15,8 +16,8 @@ use that binding's alias in the script declaration:
 }
 ```
 
-A declaration grants only the listed guest operations on the matching scenario
-binding. The binding must independently grant those operations. The runtime
+A declaration grants only the listed guest operations on the matching live
+table, whether the script declares it or a binding supplies it. The binding must independently grant those operations. The runtime
 adds renewal and release authority when needed to maintain and clean up an
 accepted lease; that authority does not grant guest calls to undeclared
 operations. At most 16 aliases are declared, each at most 64 characters. Queue

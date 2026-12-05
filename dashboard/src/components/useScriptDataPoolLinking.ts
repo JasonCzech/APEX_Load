@@ -8,6 +8,9 @@ import { datasetPoolCSV } from './datasetPoolMoveModel'
 import { summarizeInlineData } from './inlineDataCodec'
 import type { LinkDataPoolMode } from './LinkDataPoolDialog'
 import type { LinkDataPoolDialogMountProps } from './LinkDataPoolDialogMount'
+import type { LinkLiveTableMode } from './LinkLiveTableDialog'
+import type { LinkLiveTableDialogMountProps } from './LinkLiveTableDialogMount'
+import { isLiveTableDataset } from './liveTableDatasetLabels'
 import type { DataPoolLinking } from './LinkedDatasetWorkspace'
 import {
   isLinkedDataset,
@@ -80,6 +83,8 @@ export interface ScriptDataPoolLinkingOptions {
 export interface ScriptDataPoolLinkingResult {
   linking: DataPoolLinking | undefined
   dialog: LinkDataPoolDialogMountProps | null
+  /** The Link a live table dialog while it is open. */
+  liveDialog: LinkLiveTableDialogMountProps | null
   /** The Move rows dialog while it is open. */
   moveDialog: MoveDatasetToPoolDialogProps | null
   /** Opens Move rows for the dataset at index. */
@@ -124,6 +129,7 @@ export function useScriptDataPoolLinking({
   const { getDataPool: scriptGetDataPool } = useScriptApi()
   const getDataPool = api?.getDataPool ?? scriptGetDataPool
   const [mode, setMode] = useState<LinkDataPoolMode | null>(null)
+  const [liveMode, setLiveMode] = useState<LinkLiveTableMode | null>(null)
   // The dataset Move rows started from, and the script it started in.
   const [moving, setMoving] = useState<{ index: number; source: ScriptDataSource; scope: string; projectId: string } | null>(null)
   // What steps can read from each link's data pool now, for autocomplete and checks.
@@ -159,6 +165,7 @@ export function useScriptDataPoolLinking({
   // Another script (or project) now: a flow started in the last one does not carry over.
   useEffect(() => {
     setMode(null)
+    setLiveMode(null)
     setMoving(null)
   }, [copyScope])
 
@@ -254,6 +261,13 @@ export function useScriptDataPoolLinking({
       },
       onCopyIntoScript: readOnly ? undefined : index => { void copyIntoScript(index) },
       onOpenDataPool: openDataPool,
+      onLinkLiveTableNew: readOnly ? undefined : () => { if (!blocked()) setLiveMode({ kind: 'add' }) },
+      onLinkLiveTableAlias: readOnly ? undefined : alias => { if (!blocked()) setLiveMode({ kind: 'alias', alias }) },
+      onChangeLiveTable: readOnly ? undefined : index => {
+        const source = sources[index]
+        if (!source || !isLiveTableDataset(source) || blocked()) return
+        setLiveMode({ kind: 'change', index, expected: source })
+      },
       onUpdateLink: readOnly ? undefined : (index, patch, options) => {
         if (blocked()) return false
         const current = scriptRef.current
@@ -387,5 +401,30 @@ export function useScriptDataPoolLinking({
     },
   } : null
 
-  return { linking, dialog, moveDialog, startMove, replaceWithLink, linkedColumns }
+  const liveDialog: LinkLiveTableDialogMountProps | null = liveMode && projectId ? {
+    projectId,
+    script,
+    mode: liveMode,
+    manageAccess,
+    onClose: () => setLiveMode(null),
+    onLink: source => {
+      const current = liveMode
+      setLiveMode(null)
+      if (blocked('Nothing was linked: ')) return
+      if (current.kind === 'change') {
+        replaceWithLink(current.index, current.expected, source, `${source.name} now uses the changed live table. Save the script to keep the change.`)
+        return
+      }
+      const script = scriptRef.current
+      const sources = script.data_sources || []
+      if (sources.some(existing => existing.name.trim().toLowerCase() === source.name.trim().toLowerCase())) {
+        onError?.(`The script already has a dataset named ${source.name}. Choose another name.`)
+        return
+      }
+      replaceScript({ ...script, data_sources: [...sources, source] }, script)
+      onLinked(sources.length, source)
+    },
+  } : null
+
+  return { linking, dialog, liveDialog, moveDialog, startMove, replaceWithLink, linkedColumns }
 }

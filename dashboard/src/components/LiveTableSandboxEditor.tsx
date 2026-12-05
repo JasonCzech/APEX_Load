@@ -91,6 +91,10 @@ export default function LiveTableSandboxEditor({ value, onChange, usage = [], hi
   return <div className="full-width replay-variables-field">
     {!hideHeading && <h3>Isolated live tables</h3>}
     <p className="form-hint">Starting rows for live-table aliases (up to 4 tables, 32 columns/256 rows each, 64 KiB seed total). Every replay starts fresh in isolation; do not paste managed secrets.</p>
+    {(() => {
+      const derived = usage.filter(item => item.suppliedByLiveTable).map(item => item.alias)
+      return derived.length > 0 ? <p className="form-hint" role="note">Derived from the script: {derived.join(', ')}. Each replay builds an isolated table from the declaration (up to 256 rows sampled from its data pool; a project live table&apos;s rows are never read). A table you add here under the same name replaces it.</p> : null
+    })()}
     <div className="settings-inline-actions">
       <button
         type="button"
