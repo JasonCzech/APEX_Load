@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/buildinfo"
 )
 
@@ -200,6 +201,7 @@ func buildAgentCTRF(brief *AgentBrief) AgentCTRFReport {
 		}
 		tests = append(tests, test)
 	}
+	tests = append(tests, agentCTRFMetricSLATests(brief.ctrf.metricSLA)...)
 	for _, test := range tests {
 		// A finding id names a finding only for a check that was breached.
 		if apexload, ok := test.Extra["apexload"].(map[string]any); ok && (test.Status == "passed" || test.Status == "skipped") {
@@ -301,6 +303,7 @@ func agentCTRFInputsOf(report *RunArchiveReport) agentCTRFInputs {
 		inputs.responseTime = report.Manifest.TransactionResponseTimeSLAResults
 	}
 	inputs.responseTime = append([]TransactionResponseTimeSLAResult(nil), inputs.responseTime...)
+	inputs.metricSLA = analysis.CloneMetricSLAResults(agentMetricSLAResults(report))
 	_, _, maxErrPct, hasErrLimit := reportGoalThresholds(report)
 	if hasErrLimit {
 		inputs.maxErrorPct = agentFloat(maxErrPct)

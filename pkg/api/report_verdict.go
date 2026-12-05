@@ -579,6 +579,9 @@ func attachReportVerdictAndSLA(report *RunArchiveReport) {
 	}
 	rollup := buildSLARollup(report.SLARows)
 	report.SLARollup = &rollup
+	report.MetricSLAResults = reportMetricSLAResults(report.Manifest)
+	metricRollup := buildMetricSLARollup(report.MetricSLAResults)
+	report.MetricSLARollup = &metricRollup
 }
 
 // reportGoalThresholds extracts the global p95 latency SLA and max error-rate

@@ -62,6 +62,8 @@ import SynchronizedTimeline, { type TimelineAnnotation } from './runReport/Synch
 import ReleaseReadinessSummary from './runReport/ReleaseReadinessSummary'
 import ImportedDashboardPanels from './runReport/ImportedDashboardPanels'
 import TransactionSlaScoreboard from './runReport/TransactionSlaScoreboard'
+import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
+import { countMetricSlaResults, metricSlaFindingSentence, metricSlaResultsForReport } from './metricSlaModel'
 import JourneyRiskPanel from './runReport/JourneyRiskPanel'
 import BrowserIntelligenceView from './runReport/BrowserIntelligenceView'
 import { deriveSlaMissPercentages } from './transactionChartSeries'
@@ -882,6 +884,13 @@ export default function RunReportPage({
   const continueOnErrorConflictCount = manifestModel.manifest?.continue_on_error?.conflicts?.length ?? 0
   const missedThroughputIntervals = report?.overview?.throughput_missed_intervals ?? 0
   const telemetryFailed = report?.telemetry_acceptance?.outcome === 'fail' || report?.overview?.telemetry?.status === 'breached'
+  const metricSlaResults = metricSlaResultsForReport(report)
+  const metricSlaFinding = metricSlaFindingSentence(countMetricSlaResults(metricSlaResults))
+  const openMetricSlas = () => {
+    if (perfSubView !== 'all' && perfSubView !== 'slas') setPerfSubView('slas')
+    setArea('Performance')
+    setPendingFocus('[data-report-focus="metric-slas"]')
+  }
   const helpAreaKey = helpAreaKeyFor(area)
   const selectDiagSubView = (next: 'all' | 'rca' | 'exemplars' | 'lookup') => {
     setDiagSubView(next)
@@ -1199,6 +1208,14 @@ export default function RunReportPage({
                       </button>
                     </p>
                   )}
+                  {metricSlaFinding && (
+                    <p>
+                      {metricSlaFinding}{' '}
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={openMetricSlas}>
+                        Review metric SLAs
+                      </button>
+                    </p>
+                  )}
                   {telemetryFailed && (
                     <p>
                       Telemetry stage health reported budget breaches during capture.{' '}
@@ -1317,6 +1334,17 @@ export default function RunReportPage({
                     />
                   )
                 })()}
+                {(perfSubView === 'all' || perfSubView === 'slas') && (
+                  <MetricSlaScoreboard
+                    key={testId}
+                    results={metricSlaResults}
+                    selectedId={inspectorSelection?.kind === 'metric-sla' ? inspectorSelection.result.sla.id : undefined}
+                    onSelect={result => {
+                      setInspectorSelection({ kind: 'metric-sla', result })
+                      bumpDetailsFocus()
+                    }}
+                  />
+                )}
                 {(perfSubView === 'all' || perfSubView === 'timeline') && (
                   <div id="load-impact" data-report-focus="load-impact">{renderEvidence('load-impact')}</div>
                 )}
@@ -1736,6 +1764,8 @@ export default function RunReportPage({
             setPendingFocus('[data-report-focus="transaction-drilldown"]')
           }}
           onOpenSetupEvidence={subView => setArea('Setup', subView || 'runtime')}
+          metricSlaResults={metricSlaResults}
+          onOpenMetricSlas={openMetricSlas}
           onOpenComparisonDetail={row => {
             setArea('Comparison')
             setComparisonDetailRequest(prev => ({ row, seq: (prev?.seq ?? 0) + 1 }))

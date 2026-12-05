@@ -84,6 +84,7 @@ export interface ComparisonSnapshot {
  telemetry_comparisons?: TelemetryComparison[]
  browser_documents?: BrowserDocumentComparison[]
  browser_soft_navigation?: 'unsupported'
+ metric_slas?: MetricSlaComparison[]
   verdict?: { status: 'passed' | 'regressed' | 'not_evaluated'; evaluated: number; unavailable: number; metrics: string[]; evidence: { row_id: string; baseline_id: string; metric: string; status: string; reason?: string }[] }
   id: string; project_id: string; current: RunIdentity; baselines: RunIdentity[]; created_at: string; rule_version: string
   request: ComparisonRequest; policy: ComparisonPolicy; transactions: ComparisonRow[]; resources: ComparisonRow[]
@@ -91,6 +92,11 @@ export interface ComparisonSnapshot {
   findings: { baseline_id: string; row_id: string; category: string; metric: string; message: string; status: string }[]
   warnings: string[]
 }
+export interface MetricSlaComparisonSide { status: string; observed?: number; unit: string; statistic: string; comparator: string; threshold: number; severity: string }
+// One metric SLA across the compared runs, paired by SLA id (provider-pinned rules by series, comparator and order).
+// description names the statistic and metric without a limit; each side carries the limit it was judged with.
+export interface MetricSlaComparison { key: string; description: string; legacy?: boolean; current?: MetricSlaComparisonSide; baselines: Record<string, MetricSlaComparisonSide> }
+
 export const defaultPolicy: ComparisonPolicy = { revision: 0, load_tolerance_pct: 5, latency_pct: 10, latency_ms: 10, throughput_pct: 10, error_points: 1, resource_pct: 20 }
 const runPath = (id: string) => `/tests/${encodeURIComponent(id)}`
 /** A saved comparison for a run, listed so the report can reopen it. */

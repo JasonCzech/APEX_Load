@@ -135,6 +135,10 @@ type MetricSLAResult struct {
 	CoveragePct        float64                 `json:"coverage_pct"`
 	Message            string                  `json:"message"`
 	Legacy             bool                    `json:"legacy,omitempty"`
+	// LegacyKey identifies a projected provider-pinned rule across runs (its
+	// id is positional): the series it judges, then "#N" for the Nth rule on
+	// the same series in the run.
+	LegacyKey string `json:"legacy_key,omitempty"`
 }
 
 // MetricSLACatalogEntry describes one metric an SLA can name.

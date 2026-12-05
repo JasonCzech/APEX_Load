@@ -134,13 +134,17 @@ func statusCmd() {
 		if len(report.TransactionResponseTimeSLAResults) > 0 {
 			out["transaction_response_time_sla_results"] = report.TransactionResponseTimeSLAResults
 		}
+		if len(report.MetricSLAResults) > 0 {
+			out["metric_sla_results"] = report.MetricSLAResults
+		}
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
 	} else {
 		fmt.Printf("Test:   %s\n", report.TestID)
 		fmt.Printf("Status: %s\n", report.Status)
 		sla := "not evaluated"
-		if report.SLAEvaluated {
+		// Metric SLAs (for example system defaults) can be the only judge.
+		if report.SLAEvaluated || metricSLAsJudged(report.MetricSLAResults) {
 			sla = "passing"
 		}
 		if report.SLAIncomplete {
@@ -158,6 +162,9 @@ func statusCmd() {
 		}
 		for _, row := range report.TransactionResponseTimeSLAResults {
 			fmt.Printf("  - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
+		}
+		for _, line := range metricSLAResultLines(report.MetricSLAResults) {
+			fmt.Printf("  - %s\n", line)
 		}
 	}
 
@@ -242,6 +249,9 @@ func waitCmd() {
 			if len(sla.TransactionResponseTimeSLAResults) > 0 {
 				out["transaction_response_time_sla_results"] = sla.TransactionResponseTimeSLAResults
 			}
+			if len(sla.MetricSLAResults) > 0 {
+				out["metric_sla_results"] = sla.MetricSLAResults
+			}
 		}
 		if result != nil {
 			out["test_status"] = result.Status
@@ -264,9 +274,9 @@ func waitCmd() {
 		for _, line := range httpVersionSummaryLines(result.FinalSnapshot.HTTPVersions) {
 			fmt.Println(line)
 		}
-		if sla != nil && (sla.Evaluated || sla.Breached || sla.Incomplete || len(sla.TransactionResponseTimeSLAResults) > 0) {
+		if sla != nil && (sla.Evaluated || sla.Breached || sla.Incomplete || len(sla.TransactionResponseTimeSLAResults) > 0 || len(metricSLAResultLines(sla.MetricSLAResults)) > 0) {
 			status := "not evaluated"
-			if sla.Evaluated {
+			if sla.Evaluated || slaSummaryJudgedMetricSLA(sla) {
 				status = "passing"
 			}
 			if sla.Incomplete {
@@ -284,6 +294,9 @@ func waitCmd() {
 			}
 			for _, row := range sla.TransactionResponseTimeSLAResults {
 				fmt.Printf("    - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
+			}
+			for _, line := range metricSLAResultLines(sla.MetricSLAResults) {
+				fmt.Printf("    - %s\n", line)
 			}
 		}
 		if runErr != nil {

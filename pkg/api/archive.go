@@ -715,14 +715,19 @@ type RunArchiveReport struct {
 	MessagingProgress     *protocol.MessagingProgressSnapshot `json:"messaging_progress,omitempty"`
 	MonitorDiagnostics    []RunMonitorDiagnostic              `json:"monitor_diagnostics,omitempty"`
 	MonitorRuleResults    []analysis.MonitorRuleResult        `json:"monitor_rule_results,omitempty"`
-	StatisticalFindings   []StatisticalFinding                `json:"statistical_findings,omitempty"`
-	BaselineComparison    *BaselineComparisonSnapshot         `json:"baseline_comparison,omitempty"`
-	IdentityNames         RunArchiveIdentityNames             `json:"identity_names"`
-	Outcome               *IntegrationOutcome                 `json:"outcome,omitempty"`
-	ByTransaction         map[string]RunArchiveActionStats    `json:"by_transaction,omitempty"`
-	ByUnknown             map[string]RunArchiveActionStats    `json:"by_unknown,omitempty"`
-	ByRequest             map[string]RunArchiveActionStats    `json:"by_request,omitempty"`
-	MetricPopulations     map[string]ArchiveMetricPopulation  `json:"metric_populations,omitempty"`
+	// MetricSLAResults is every metric SLA outcome of the run, provider-pinned
+	// monitor rules first (projected, marked legacy), then metric SLAs.
+	// MetricSLARollup counts them by status.
+	MetricSLAResults    []analysis.MetricSLAResult         `json:"metric_sla_results,omitempty"`
+	MetricSLARollup     *RunArchiveMetricSLARollup         `json:"metric_sla_rollup,omitempty"`
+	StatisticalFindings []StatisticalFinding               `json:"statistical_findings,omitempty"`
+	BaselineComparison  *BaselineComparisonSnapshot        `json:"baseline_comparison,omitempty"`
+	IdentityNames       RunArchiveIdentityNames            `json:"identity_names"`
+	Outcome             *IntegrationOutcome                `json:"outcome,omitempty"`
+	ByTransaction       map[string]RunArchiveActionStats   `json:"by_transaction,omitempty"`
+	ByUnknown           map[string]RunArchiveActionStats   `json:"by_unknown,omitempty"`
+	ByRequest           map[string]RunArchiveActionStats   `json:"by_request,omitempty"`
+	MetricPopulations   map[string]ArchiveMetricPopulation `json:"metric_populations,omitempty"`
 	// GroupBreakdown is, per metric population, each group's totals and the
 	// transactions (or requests) inside it. GroupBreakdownTruncated names the
 	// populations that had more group and name pairs than one report keeps.

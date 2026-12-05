@@ -2604,6 +2604,13 @@ export interface operations {
                 "status"?: string;
               }>;
               "id"?: string;
+              "metric_slas"?: Array<{
+                "baselines"?: Record<string, Record<string, unknown>>;
+                "current"?: (Record<string, unknown>) | null;
+                "description"?: string;
+                "key"?: string;
+                "legacy"?: boolean;
+              }>;
               "policy"?: {
                 "error_points"?: number;
                 "group_mappings"?: Record<string, string>;
@@ -6726,6 +6733,7 @@ export interface operations {
               "metric_sla_results"?: Array<{
                 "coverage_pct"?: number;
                 "legacy"?: boolean;
+                "legacy_key"?: string;
                 "message"?: string;
                 "observed"?: (number) | null;
                 "series"?: Array<Record<string, unknown>>;
@@ -7510,6 +7518,32 @@ export interface operations {
                 };
               }) | null;
             }>;
+            "metric_sla_results"?: Array<{
+              "coverage_pct"?: number;
+              "legacy"?: boolean;
+              "legacy_key"?: string;
+              "message"?: string;
+              "observed"?: (number) | null;
+              "series"?: Array<Record<string, unknown>>;
+              "series_breached"?: number;
+              "series_evaluated"?: number;
+              "series_not_evaluated"?: number;
+              "series_truncated"?: boolean;
+              "sla"?: {
+                "overridden_fields"?: Array<string>;
+                "provenance"?: string;
+              };
+              "status"?: string;
+              "unit"?: string;
+            }>;
+            "metric_sla_rollup"?: ({
+              "failed"?: number;
+              "not_applicable"?: number;
+              "not_evaluated"?: number;
+              "passed"?: number;
+              "total"?: number;
+              "warned"?: number;
+            }) | null;
             "monitor_diagnostics"?: Array<{
               "diagnostic"?: Record<string, unknown>;
               "schema_version"?: string;
@@ -12196,6 +12230,7 @@ export interface operations {
             "metric_sla_results"?: Array<{
               "coverage_pct": number;
               "legacy"?: boolean;
+              "legacy_key"?: string;
               "message": string;
               "observed"?: (number) | null;
               "series"?: Array<{
@@ -41435,6 +41470,29 @@ export interface operations {
               "status": string;
             }>;
             "id": string;
+            "metric_slas"?: Array<{
+              "baselines": Record<string, {
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }>;
+              "current"?: ({
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }) | null;
+              "description": string;
+              "key": string;
+              "legacy"?: boolean;
+            }>;
             "policy": {
               "error_points": number;
               "group_mappings"?: Record<string, string>;
@@ -42774,6 +42832,7 @@ export interface operations {
             "metric_sla_results"?: Array<{
               "coverage_pct": number;
               "legacy"?: boolean;
+              "legacy_key"?: string;
               "message": string;
               "observed"?: (number) | null;
               "series"?: Array<{
@@ -81352,6 +81411,29 @@ export interface operations {
               "status": string;
             }>;
             "id": string;
+            "metric_slas"?: Array<{
+              "baselines": Record<string, {
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }>;
+              "current"?: ({
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }) | null;
+              "description": string;
+              "key": string;
+              "legacy"?: boolean;
+            }>;
             "policy": {
               "error_points": number;
               "group_mappings"?: Record<string, string>;
@@ -83474,6 +83556,7 @@ export interface operations {
             "metric_sla_results"?: Array<{
               "coverage_pct": number;
               "legacy"?: boolean;
+              "legacy_key"?: string;
               "message": string;
               "observed"?: (number) | null;
               "series"?: Array<{
@@ -99533,6 +99616,7 @@ export interface operations {
             "metric_sla_results"?: Array<{
               "coverage_pct": number;
               "legacy"?: boolean;
+              "legacy_key"?: string;
               "message": string;
               "observed"?: (number) | null;
               "series"?: Array<{
@@ -101236,6 +101320,21 @@ export interface operations {
                 "status": string;
               }>;
               "id": string;
+              "metric_slas"?: Array<{
+                "baselines": Record<string, Record<string, unknown>>;
+                "current"?: ({
+                  "comparator": string;
+                  "observed"?: (number) | null;
+                  "severity": string;
+                  "statistic": string;
+                  "status": string;
+                  "threshold": number;
+                  "unit": string;
+                }) | null;
+                "description": string;
+                "key": string;
+                "legacy"?: boolean;
+              }>;
               "policy": {
                 "error_points": number;
                 "group_mappings"?: Record<string, string>;
@@ -107257,6 +107356,7 @@ export interface operations {
               "metric_sla_results"?: Array<{
                 "coverage_pct": number;
                 "legacy"?: boolean;
+                "legacy_key"?: string;
                 "message": string;
                 "observed"?: (number) | null;
                 "series"?: Array<Record<string, unknown>>;
@@ -108513,6 +108613,58 @@ export interface operations {
                 };
               }) | null;
             }>;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "legacy_key"?: string;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
+            "metric_sla_rollup"?: ({
+              "failed": number;
+              "not_applicable": number;
+              "not_evaluated": number;
+              "passed": number;
+              "total": number;
+              "warned": number;
+            }) | null;
             "monitor_diagnostics"?: Array<{
               "diagnostic": {
                 "application_id": string;
@@ -129433,6 +129585,7 @@ export interface operations {
             "metric_sla_results"?: Array<{
               "coverage_pct": number;
               "legacy"?: boolean;
+              "legacy_key"?: string;
               "message": string;
               "observed"?: (number) | null;
               "series"?: Array<{

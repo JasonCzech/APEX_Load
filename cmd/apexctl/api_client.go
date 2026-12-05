@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/archivecontract"
-	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/runcontract"
 )
@@ -328,7 +328,9 @@ func (c *ApiClient) runPreparedTestContext(ctx context.Context, scriptName strin
 	// controller becomes unavailable while polling, so JSON/JUnit evidence can
 	// point operators at the still-running server-side run.
 	pollStarted := time.Now()
-	expectSLA := goalConfig != nil || scriptBodyHasTransactionSLA(scriptBody) || len(c.RuntimeSettings) > 0
+	// The SLA outcome is always read: system default metric SLAs can judge
+	// a run that carries no goals of its own.
+	expectSLA := true
 	result, err := c.pollTestContext(ctx, testID, format, expectSLA, pollStarted)
 	if result == nil {
 		result = partial
@@ -772,6 +774,7 @@ func (c *ApiClient) pollTestContext(ctx context.Context, testID string, format s
 						Details:                           append([]string(nil), sla.Details...),
 						TransactionRuleResults:            append([]runcontract.TransactionSLARuleResult(nil), sla.TransactionRuleResults...),
 						TransactionResponseTimeSLAResults: append([]runcontract.TransactionResponseTimeSLAResult(nil), sla.TransactionResponseTimeSLAResults...),
+						MetricSLAResults:                  analysis.CloneMetricSLAResults(sla.MetricSLAResults),
 					}
 					if sla.SLABreached {
 						return res, fmt.Errorf("SLA breached: %s", strings.Join(sla.Details, "; "))
@@ -949,6 +952,7 @@ func (c *ApiClient) resolveTestResultContext(ctx context.Context, testID string,
 			Details:                           append([]string(nil), sla.Details...),
 			TransactionRuleResults:            append([]runcontract.TransactionSLARuleResult(nil), sla.TransactionRuleResults...),
 			TransactionResponseTimeSLAResults: append([]runcontract.TransactionResponseTimeSLAResult(nil), sla.TransactionResponseTimeSLAResults...),
+			MetricSLAResults:                  analysis.CloneMetricSLAResults(sla.MetricSLAResults),
 		}
 	}
 	if isFailedTestStatus(test.Status) {
@@ -958,21 +962,6 @@ func (c *ApiClient) resolveTestResultContext(ctx context.Context, testID string,
 		return res, &slaIncompleteError{}
 	}
 	return res, nil
-}
-
-func scriptBodyHasTransactionSLA(scriptBody []byte) bool {
-	if len(scriptBody) == 0 {
-		return false
-	}
-	var parsed struct {
-		Config struct {
-			TransactionSLA *dsl.TransactionSLAConfig `json:"transaction_sla"`
-		} `json:"config"`
-	}
-	if err := json.Unmarshal(scriptBody, &parsed); err != nil || parsed.Config.TransactionSLA == nil {
-		return false
-	}
-	return dsl.TransactionSLAConfigHasJudgedTarget(parsed.Config.TransactionSLA)
 }
 
 func isTerminalStatus(status string) bool {

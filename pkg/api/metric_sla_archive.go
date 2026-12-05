@@ -194,14 +194,33 @@ func reportMetricSLAResults(manifest *RunArchiveManifest) []analysis.MetricSLARe
 		return nil
 	}
 	out := make([]analysis.MetricSLAResult, 0, len(manifest.MonitorRuleResults)+len(manifest.MetricSLAResults))
+	occurrences := map[string]int{}
 	for index, legacy := range manifest.MonitorRuleResults {
-		out = append(out, legacyMetricSLAResult(index, legacy))
+		result := legacyMetricSLAResult(index, legacy)
+		// The comparator is part of the identity, so two rules on one series
+		// in opposite directions never pair crosswise.
+		series := analysis.MonitorRuleSeriesKey(legacy.Rule) + "|" + legacy.Rule.Comparator
+		occurrences[series]++
+		result.LegacyKey = series + "#" + strconv.Itoa(occurrences[series])
+		out = append(out, result)
 	}
 	out = append(out, analysis.CloneMetricSLAResults(manifest.MetricSLAResults)...)
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+// legacyMetricSLAStatistic is the operation a provider-pinned rule was judged
+// with, limited to the known operations: the stored statistic is not
+// validated when an evaluation operation is set, and it reaches every report.
+func legacyMetricSLAStatistic(rule analysis.MonitorRule) string {
+	switch operation := rule.Operation(); operation {
+	case "avg", "min", "max", "sum", "value", "time_average", "weighted_average":
+		return operation
+	default:
+		return ""
+	}
 }
 
 // legacyMetricSLAResult projects one provider-pinned monitor rule result.
@@ -213,7 +232,7 @@ func legacyMetricSLAResult(index int, legacy analysis.MonitorRuleResult) analysi
 			// they never collide with a real metric SLA.
 			ID: "provider-pinned:" + strconv.Itoa(index+1), Family: analysis.MetricSLAFamilyMonitor,
 			Metric: rule.Metric, Unit: rule.Unit, SourceID: rule.SourceID, Dimensions: maps.Clone(rule.Dimensions),
-			Statistic: rule.Statistic, Comparator: rule.Comparator, Threshold: rule.Threshold, Severity: rule.Severity,
+			Statistic: legacyMetricSLAStatistic(rule), Comparator: rule.Comparator, Threshold: rule.Threshold, Severity: rule.Severity,
 			MinCoveragePct: rule.MinCoveragePct, StartOffsetSeconds: rule.StartOffsetSeconds, Enabled: true,
 		},
 		Provenance: analysis.MetricSLAProvenanceScenario,

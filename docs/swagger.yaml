@@ -7407,6 +7407,28 @@ paths:
                                 type: string
                         id:
                           type: string
+                        metric_slas:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              baselines:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: BaselineMetricSLASide'
+                                  additionalProperties: true
+                              current:
+                                type: object
+                                description: 'Go type: BaselineMetricSLASide'
+                                additionalProperties: true
+                                nullable: true
+                              description:
+                                type: string
+                              key:
+                                type: string
+                              legacy:
+                                type: boolean
                         policy:
                           type: object
                           properties:
@@ -18559,6 +18581,8 @@ paths:
                                 format: double
                               legacy:
                                 type: boolean
+                              legacy_key:
+                                type: string
                               message:
                                 type: string
                               observed:
@@ -20658,6 +20682,75 @@ paths:
                                     type: number
                                     format: double
                             nullable: true
+                    metric_sla_results:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          coverage_pct:
+                            type: number
+                            format: double
+                          legacy:
+                            type: boolean
+                          legacy_key:
+                            type: string
+                          message:
+                            type: string
+                          observed:
+                            type: number
+                            format: double
+                            nullable: true
+                          series:
+                            type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                          series_breached:
+                            type: integer
+                            format: int64
+                          series_evaluated:
+                            type: integer
+                            format: int64
+                          series_not_evaluated:
+                            type: integer
+                            format: int64
+                          series_truncated:
+                            type: boolean
+                          sla:
+                            type: object
+                            properties:
+                              overridden_fields:
+                                type: array
+                                items:
+                                  type: string
+                              provenance:
+                                type: string
+                          status:
+                            type: string
+                          unit:
+                            type: string
+                    metric_sla_rollup:
+                      type: object
+                      properties:
+                        failed:
+                          type: integer
+                          format: int64
+                        not_applicable:
+                          type: integer
+                          format: int64
+                        not_evaluated:
+                          type: integer
+                          format: int64
+                        passed:
+                          type: integer
+                          format: int64
+                        total:
+                          type: integer
+                          format: int64
+                        warned:
+                          type: integer
+                          format: int64
+                      nullable: true
                     monitor_diagnostics:
                       type: array
                       items:
@@ -64027,6 +64120,8 @@ paths:
                           format: double
                         legacy:
                           type: boolean
+                        legacy_key:
+                          type: string
                         message:
                           type: string
                         observed:
@@ -65075,6 +65170,8 @@ paths:
                           format: double
                         legacy:
                           type: boolean
+                        legacy_key:
+                          type: string
                         message:
                           type: string
                         observed:
@@ -66094,6 +66191,8 @@ paths:
                           format: double
                         legacy:
                           type: boolean
+                        legacy_key:
+                          type: string
                         message:
                           type: string
                         observed:
@@ -536409,6 +536508,8 @@ paths:
                           format: double
                         legacy:
                           type: boolean
+                        legacy_key:
+                          type: string
                         message:
                           type: string
                         observed:
@@ -542360,6 +542461,54 @@ paths:
                             - status
                       id:
                         type: string
+                      metric_slas:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            baselines:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
+                            current:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                observed:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                severity:
+                                  type: string
+                                statistic:
+                                  type: string
+                                status:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - severity
+                                - statistic
+                                - status
+                                - threshold
+                                - unit
+                              nullable: true
+                            description:
+                              type: string
+                            key:
+                              type: string
+                            legacy:
+                              type: boolean
+                          required:
+                            - baselines
+                            - description
+                            - key
                       policy:
                         type: object
                         properties:
@@ -562546,6 +562695,8 @@ paths:
                               format: double
                             legacy:
                               type: boolean
+                            legacy_key:
+                              type: string
                             message:
                               type: string
                             observed:
@@ -566659,6 +566810,169 @@ paths:
                         - max_response_ms
                         - min_response_ms
                         - transactions
+                  metric_sla_results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        coverage_pct:
+                          type: number
+                          format: double
+                        legacy:
+                          type: boolean
+                        legacy_key:
+                          type: string
+                        message:
+                          type: string
+                        observed:
+                          type: number
+                          format: double
+                          nullable: true
+                        series:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              coverage_pct:
+                                type: number
+                                format: double
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              message:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              pack:
+                                type: string
+                              samples:
+                                type: integer
+                                format: int64
+                              source_id:
+                                type: string
+                              source_name:
+                                type: string
+                              status:
+                                type: string
+                            required:
+                              - coverage_pct
+                              - samples
+                              - status
+                        series_breached:
+                          type: integer
+                          format: int64
+                        series_evaluated:
+                          type: integer
+                          format: int64
+                        series_not_evaluated:
+                          type: integer
+                          format: int64
+                        series_truncated:
+                          type: boolean
+                        sla:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            dimensions:
+                              type: object
+                              additionalProperties:
+                                type: string
+                            enabled:
+                              type: boolean
+                            end_offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            family:
+                              type: string
+                            id:
+                              type: string
+                            metric:
+                              type: string
+                            min_coverage_pct:
+                              type: number
+                              format: double
+                            name:
+                              type: string
+                            overridden_fields:
+                              type: array
+                              items:
+                                type: string
+                            pack:
+                              type: string
+                            provenance:
+                              type: string
+                            severity:
+                              type: string
+                            source_id:
+                              type: string
+                            start_offset_seconds:
+                              type: integer
+                              format: int64
+                            statistic:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - enabled
+                            - family
+                            - id
+                            - metric
+                            - provenance
+                            - severity
+                            - statistic
+                            - threshold
+                            - unit
+                        status:
+                          type: string
+                        unit:
+                          type: string
+                      required:
+                        - coverage_pct
+                        - message
+                        - series_breached
+                        - series_evaluated
+                        - series_not_evaluated
+                        - sla
+                        - status
+                        - unit
+                  metric_sla_rollup:
+                    type: object
+                    properties:
+                      failed:
+                        type: integer
+                        format: int64
+                      not_applicable:
+                        type: integer
+                        format: int64
+                      not_evaluated:
+                        type: integer
+                        format: int64
+                      passed:
+                        type: integer
+                        format: int64
+                      total:
+                        type: integer
+                        format: int64
+                      warned:
+                        type: integer
+                        format: int64
+                    required:
+                      - failed
+                      - not_applicable
+                      - not_evaluated
+                      - passed
+                      - total
+                      - warned
+                    nullable: true
                   monitor_diagnostics:
                     type: array
                     items:
@@ -578045,6 +578359,78 @@ paths:
                         - status
                   id:
                     type: string
+                  metric_slas:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        baselines:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              severity:
+                                type: string
+                              statistic:
+                                type: string
+                              status:
+                                type: string
+                              threshold:
+                                type: number
+                                format: double
+                              unit:
+                                type: string
+                            required:
+                              - comparator
+                              - severity
+                              - statistic
+                              - status
+                              - threshold
+                              - unit
+                        current:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            observed:
+                              type: number
+                              format: double
+                              nullable: true
+                            severity:
+                              type: string
+                            statistic:
+                              type: string
+                            status:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - severity
+                            - statistic
+                            - status
+                            - threshold
+                            - unit
+                          nullable: true
+                        description:
+                          type: string
+                        key:
+                          type: string
+                        legacy:
+                          type: boolean
+                      required:
+                        - baselines
+                        - description
+                        - key
                   policy:
                     type: object
                     properties:
@@ -582206,6 +582592,78 @@ paths:
                         - status
                   id:
                     type: string
+                  metric_slas:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        baselines:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              severity:
+                                type: string
+                              statistic:
+                                type: string
+                              status:
+                                type: string
+                              threshold:
+                                type: number
+                                format: double
+                              unit:
+                                type: string
+                            required:
+                              - comparator
+                              - severity
+                              - statistic
+                              - status
+                              - threshold
+                              - unit
+                        current:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            observed:
+                              type: number
+                              format: double
+                              nullable: true
+                            severity:
+                              type: string
+                            statistic:
+                              type: string
+                            status:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - severity
+                            - statistic
+                            - status
+                            - threshold
+                            - unit
+                          nullable: true
+                        description:
+                          type: string
+                        key:
+                          type: string
+                        legacy:
+                          type: boolean
+                      required:
+                        - baselines
+                        - description
+                        - key
                   policy:
                     type: object
                     properties:
@@ -697944,6 +698402,8 @@ paths:
                           format: double
                         legacy:
                           type: boolean
+                        legacy_key:
+                          type: string
                         message:
                           type: string
                         observed:

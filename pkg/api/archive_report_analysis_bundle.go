@@ -75,6 +75,10 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 			_ = archive.Close()
 			return err
 		}
+		if err := writeCSV("metric_sla.csv", metricSLABundleHeader, metricSLABundleRows(runID, reportArchiveMetricSLAResults(report))); err != nil {
+			_ = archive.Close()
+			return err
+		}
 		findingRows := make([][]string, 0, len(data.Findings))
 		for _, finding := range data.Findings {
 			findingRows = append(findingRows, []string{runID, finding.ID, finding.Severity, finding.Title, finding.Observed, finding.Evidence, finding.RootCause, finding.Impact})

@@ -517,6 +517,7 @@ func validateControllerURL(raw string) error {
 type CIResult struct {
 	MonitoringStatus                  string                                         `json:"monitoring_status,omitempty"`
 	MonitorRuleResults                []analysis.MonitorRuleResult                   `json:"monitor_rule_results,omitempty"`
+	MetricSLAResults                  []analysis.MetricSLAResult                     `json:"metric_sla_results,omitempty"`
 	SchemaVersion                     int                                            `json:"schema_version"`
 	Outcome                           string                                         `json:"outcome"`
 	TestID                            string                                         `json:"test_id,omitempty"`
@@ -1703,7 +1704,7 @@ func ciResultFromResponse(response *CIRunResponse) CIResult {
 		transactions, errorsCount, tps, durationMS = response.Metrics.Transactions, response.Metrics.Errors, response.Metrics.TPS, response.Metrics.DurationMS
 	}
 	return CIResult{
-		MonitoringStatus: response.MonitoringStatus, MonitorRuleResults: append([]analysis.MonitorRuleResult(nil), response.MonitorRuleResults...), SchemaVersion: ciSchemaVersion, Outcome: response.Outcome, TestID: response.TestID, Status: response.Status,
+		MonitoringStatus: response.MonitoringStatus, MonitorRuleResults: append([]analysis.MonitorRuleResult(nil), response.MonitorRuleResults...), MetricSLAResults: analysis.CloneMetricSLAResults(response.MetricSLAResults), SchemaVersion: ciSchemaVersion, Outcome: response.Outcome, TestID: response.TestID, Status: response.Status,
 		SLAEvaluated: response.SLAEvaluated, SLABreached: response.SLABreached, SLADetails: append([]string(nil), response.SLADetails...),
 		TransactionResponseTimeSLAResults: append([]runcontract.TransactionResponseTimeSLAResult(nil), response.TransactionResponseTimeSLAResults...),
 		Transactions:                      transactions, Errors: errorsCount, TPS: tps,
@@ -1884,10 +1885,14 @@ func writeCICoreEvidence(args ciArgs, result CIResult) ([]byte, error) {
 		runErr = errors.New(firstNonEmptyCLI(result.Message, result.Outcome))
 	}
 	sla := &SLASummary{
-		Evaluated:                         result.SLAEvaluated,
-		Breached:                          result.SLABreached,
+		Evaluated: result.SLAEvaluated,
+		Breached:  result.SLABreached,
+		// A fail-severity criterion the run could not judge leaves the SLA
+		// gate incomplete, whatever else passed.
+		Incomplete:                        result.Outcome == ciOutcomeMonitoringIncomplete,
 		Details:                           result.SLADetails,
 		TransactionResponseTimeSLAResults: result.TransactionResponseTimeSLAResults,
+		MetricSLAResults:                  result.MetricSLAResults,
 	}
 	if err := writeJUnitReport(args.junitPath, junitInput{
 		suiteName: "apexload:ci", classname: "apexload", duration: time.Duration(result.DurationMS) * time.Millisecond,
@@ -1964,7 +1969,15 @@ func writeCISummary(path string, result CIResult) error {
 	if len(result.SLADetails) > 0 {
 		text += "\n### SLA details\n"
 		for _, detail := range result.SLADetails {
-			text += "\n- " + strings.ReplaceAll(strings.ReplaceAll(detail, "\r", " "), "\n", " ")
+			// Details quote authored SLA names and metrics: literal text.
+			text += "\n- " + markdownLiteral(detail)
+		}
+		text += "\n"
+	}
+	if lines := metricSLAResultLines(result.MetricSLAResults); len(lines) > 0 {
+		text += "\n### Metric SLAs\n"
+		for _, line := range lines {
+			text += "\n- " + markdownLiteral(line)
 		}
 		text += "\n"
 	}

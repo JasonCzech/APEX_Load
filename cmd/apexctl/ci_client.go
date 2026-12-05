@@ -122,6 +122,7 @@ type CIMetrics struct {
 type CIRunResponse struct {
 	MonitoringStatus                  string                                         `json:"monitoring_status,omitempty"`
 	MonitorRuleResults                []analysis.MonitorRuleResult                   `json:"monitor_rule_results,omitempty"`
+	MetricSLAResults                  []analysis.MetricSLAResult                     `json:"metric_sla_results,omitempty"`
 	SchemaVersion                     int                                            `json:"schema_version"`
 	TestID                            string                                         `json:"test_id"`
 	Status                            string                                         `json:"status"`

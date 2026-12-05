@@ -233,6 +233,9 @@ func runTest() {
 		if slaSummary != nil && len(slaSummary.TransactionResponseTimeSLAResults) > 0 {
 			out["transaction_response_time_sla_results"] = slaSummary.TransactionResponseTimeSLAResults
 		}
+		if slaSummary != nil && len(slaSummary.MetricSLAResults) > 0 {
+			out["metric_sla_results"] = slaSummary.MetricSLAResults
+		}
 		if slaSummary != nil && slaSummary.Breached {
 			if runErr != nil {
 				out["error"] = runErr.Error()
@@ -337,9 +340,9 @@ func runTest() {
 			fmt.Println(line)
 		}
 	}
-	if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached || slaSummary.Incomplete || len(slaSummary.TransactionResponseTimeSLAResults) > 0) {
+	if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached || slaSummary.Incomplete || len(slaSummary.TransactionResponseTimeSLAResults) > 0 || len(metricSLAResultLines(slaSummary.MetricSLAResults)) > 0) {
 		status := "not evaluated"
-		if slaSummary.Evaluated {
+		if slaSummary.Evaluated || slaSummaryJudgedMetricSLA(slaSummary) {
 			status = "passing"
 		}
 		if slaSummary.Incomplete {
@@ -354,6 +357,9 @@ func runTest() {
 		}
 		for _, row := range slaSummary.TransactionResponseTimeSLAResults {
 			fmt.Printf("    - %s / %s: <= %.0f ms (>= %.6g%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
+		}
+		for _, line := range metricSLAResultLines(slaSummary.MetricSLAResults) {
+			fmt.Printf("    - %s\n", line)
 		}
 	}
 	if evidenceErr != nil {

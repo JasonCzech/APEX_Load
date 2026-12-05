@@ -10,6 +10,20 @@ import PercentileQualityMark from './PercentileQualityMark'
 import ReportCharts from './ReportCharts'
 import { formatMs, formatNumber } from './runReport/runReportModel'
 import ReportRootCauseView from './rca/ReportRootCauseView'
+import {
+  formatMetricSlaValue,
+  metricSlaLimitText,
+  metricSlaNotApplicableText,
+  metricSlaOriginLabel,
+  metricSlaResultsForReport,
+  metricSlaScopeText,
+  metricSlaSentence,
+  metricSlaSeriesSummary,
+  metricSlaSeverityLabel,
+  metricSlaStatusLabel,
+  normalizeMetricSlaStatus,
+  sortMetricSlaResults,
+} from './metricSlaModel'
 import { useApi } from '../hooks/useApi'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
@@ -306,6 +320,12 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
         executionPlanApproval.decision_reason || 'no reason captured',
       ].join(' · ')
     : 'not captured'
+  const metricSlaResults = useMemo(() => metricSlaResultsForReport(report), [report])
+  const metricSlaRows = useMemo(
+    () => sortMetricSlaResults(metricSlaResults.filter(result => normalizeMetricSlaStatus(result.status) !== 'not_applicable')),
+    [metricSlaResults],
+  )
+  const metricSlaNotApplicable = metricSlaNotApplicableText(metricSlaResults)
   const selectedNote = useMemo(
     () => testNotes.find((note) => note.id === selectedNoteId) || null,
     [selectedNoteId, testNotes],
@@ -531,6 +551,35 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
 				</div>
 			  </section>
 			)}
+
+            {/* Mirrors the export: judged rows in either SLA section, the not-applicable line in compliance only. */}
+            {(((has('sla_rollup', true) || has('sla_detail', true)) && metricSlaRows.length > 0) || (has('sla_detail', true) && Boolean(metricSlaNotApplicable))) && (
+              <section className="report-section">
+                <h2>Metric SLAs</h2>
+                {metricSlaRows.length > 0 && <div className="report-table-viewport">
+                <table className="report-table" data-table-pagination="off">
+                  <thead><tr><th>Metric SLA</th><th>Origin</th><th>Severity</th><th>Observed</th><th>Limit</th><th>Series</th><th>Result</th></tr></thead>
+                  <tbody>
+                    {metricSlaRows.map((result, index) => {
+                      const scope = metricSlaScopeText(result.sla)
+                      return (
+                        <tr key={`${result.sla.id}-${index}`}>
+                          <td>{metricSlaSentence(result.sla)}{scope && <small> · {scope}</small>}</td>
+                          <td>{metricSlaOriginLabel(result)}</td>
+                          <td>{metricSlaSeverityLabel(result.sla.severity)}</td>
+                          <td>{formatMetricSlaValue(result.observed, result.unit || result.sla.unit)}</td>
+                          <td>{metricSlaLimitText(result.sla)}</td>
+                          <td>{metricSlaSeriesSummary(result)}</td>
+                          <td>{metricSlaStatusLabel(result.status)}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+                </div>}
+                {metricSlaNotApplicable && has('sla_detail', true) && <p className="report-hint">{metricSlaNotApplicable}.</p>}
+              </section>
+            )}
 
             {has('actions', isEngineer) && topActions.length > 0 && (
               <section className="report-section">

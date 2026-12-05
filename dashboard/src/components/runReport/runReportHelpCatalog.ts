@@ -185,6 +185,19 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'Click any transaction name to inspect archived samples in Details and synchronize Where the time goes.',
     ],
   },
+  'metric-slas': {
+    id: 'metric-slas',
+    eyebrow: 'SLA evaluation',
+    title: 'Metric SLAs',
+    summary:
+      'Pass/fail limits on route latency and monitored metrics, judged once when the run ended. They never alert or stop a run; a failed metric SLA with severity Fail the run fails the verdict.',
+    points: [
+      'Each row reads as one sentence, for example "Average route latency at most 100 ms". Expand the series count to see every judged target or source, worst first.',
+      'Not evaluated means evidence was missing or too sparse to judge; a fail-severity SLA that was not evaluated makes the verdict inconclusive.',
+      'System defaults that nothing in this run declared or reported are listed under the table as not applicable and do not affect the verdict.',
+      'Provider-pinned rows are monitoring criteria pinned to a provider source in the scenario.',
+    ],
+  },
   'time-anatomy': {
     id: 'time-anatomy',
     eyebrow: 'Latency decomposition',

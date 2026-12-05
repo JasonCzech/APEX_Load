@@ -52,6 +52,7 @@ type junitTestcase struct {
 	Failure   *junitFailure `xml:"failure,omitempty"`
 	Error     *junitFailure `xml:"error,omitempty"`
 	Skipped   *junitSkipped `xml:"skipped,omitempty"`
+	SystemOut string        `xml:"system-out,omitempty"`
 }
 
 type junitFailure struct {
@@ -121,6 +122,15 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 				Name: fmt.Sprintf("transaction_response_time_sla.%d", index), Value: string(encoded),
 			})
 		}
+		for index, result := range in.sla.MetricSLAResults {
+			encoded, err := json.Marshal(result)
+			if err != nil {
+				continue
+			}
+			suite.Properties = append(suite.Properties, junitProperty{
+				Name: fmt.Sprintf("metric_sla.%d", index), Value: string(encoded),
+			})
+		}
 	}
 
 	// Execution testcase: a transport/runtime error is an "error" (the test
@@ -153,9 +163,13 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 			}
 		}
 		suite.Cases = append(suite.Cases, sla)
+	} else if in.sla != nil && slaSummaryJudgedMetricSLA(in.sla) {
+		// Only metric SLAs (for example system defaults) judged the run and
+		// none failed it: the SLA gate passed; each one has its own testcase.
+		suite.Cases = append(suite.Cases, junitTestcase{Name: "sla", Classname: classname, Time: "0"})
 	} else {
 		message := "no SLA thresholds configured"
-		if in.sla != nil {
+		if in.sla != nil && slaSummaryHasCriteria(in.sla) {
 			message = "SLA thresholds could not be fully evaluated"
 		}
 		suite.Cases = append(suite.Cases, junitTestcase{
@@ -164,6 +178,10 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 			Time:      "0",
 			Skipped:   &junitSkipped{Message: message},
 		})
+	}
+
+	if in.sla != nil {
+		suite.Cases = append(suite.Cases, metricSLAJUnitTestcases(classname, in.sla.MetricSLAResults)...)
 	}
 
 	if in.telemetry != nil {

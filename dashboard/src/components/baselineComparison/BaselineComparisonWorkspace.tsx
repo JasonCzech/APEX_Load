@@ -1,4 +1,5 @@
 import BaselineBrowserDocuments from './BaselineBrowserDocuments'
+import BaselineMetricSlas from './BaselineMetricSlas'
 import BaselineTelemetryEvidence from './BaselineTelemetryEvidence'
 import BaselineTelemetryCompatibility from './BaselineTelemetryCompatibility'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -471,6 +472,7 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
       </section>
       <BaselineTelemetryEvidence evidence={snapshot.telemetry} currentHash={currentHash} runNames={new Map([...runNames, [test.id, test.name]])} />
       <BaselineTelemetryCompatibility comparisons={snapshot.telemetry_comparisons} projectId={snapshot.project_id} runNames={new Map([...runNames, [snapshot.current.id, `${snapshot.current.release_name || 'No release'} · ${snapshot.current.name}`]])} />
+      <BaselineMetricSlas rows={snapshot.metric_slas} baselines={snapshot.baselines} />
       <BaselineBrowserDocuments rows={snapshot.browser_documents} baselines={snapshot.baselines} softNavigation={snapshot.browser_soft_navigation} />
       <section className="run-report-panel bc-share-panel" aria-label="Share comparison">
         <div className="bc-share-header">
