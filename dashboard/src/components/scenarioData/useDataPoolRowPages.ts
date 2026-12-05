@@ -130,7 +130,6 @@ export function useDataPoolRowPages(
       setLoadingMore(false)
     }).catch((cause: unknown) => {
       if (sequence !== sequenceRef.current) return
-      busyRef.current = false
       const status = statusOf(cause)
       const message = messageOf(cause)
       if (status === 409 && !restartedRef.current) {
@@ -142,14 +141,19 @@ export function useDataPoolRowPages(
         return
       }
       if (status === 503 && !attempt.busyRetried) {
+        // Still busy until the retry settles, so no load-more doubles a page.
         const timer = window.setTimeout(() => {
           if (sequence === sequenceRef.current) fetchPage(offset, sequence, { busyRetried: true })
         }, BUSY_RETRY_MS)
         timersRef.current.push(timer)
         return
       }
+      busyRef.current = false
       setLoading(false)
       setLoadingMore(false)
+      // A failed page stops paging until Retry, rather than re-requesting on every scroll.
+      hasMoreRef.current = false
+      setHasMore(false)
       if (status === 400 && sort && /unknown sort column/i.test(message)) {
         setSortState(null)
         return
@@ -179,6 +183,8 @@ export function useDataPoolRowPages(
     hasMoreRef.current = false
     busyRef.current = false
     setRows([])
+    setTotal(null)
+    setUnfilteredTotal(null)
     setHasMore(false)
     setNotice('')
     setError('')
@@ -201,7 +207,7 @@ export function useDataPoolRowPages(
 
   return {
     rows,
-    total: rows.length === 0 && total === null ? null : total,
+    total,
     unfilteredTotal,
     loading,
     loadingMore,

@@ -628,7 +628,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 					groupName = testGroups[i].Name
 				}
 				if _, vErr := validateGroupParameterOverridesForSave(i, groupName, stored.Script, groups[i].ParameterOverrides, aliases); vErr != nil {
-					overrideErr = vErr
+					overrideErr = scenarioOverrideDataSourceHint(vErr)
 					break
 				}
 			}
@@ -2095,4 +2095,14 @@ func (tr *TestRunner) removeRefusedScenarioCopy(id string, updatedAt time.Time, 
 		}
 	}
 	return errScenarioCopyCredentialRetired
+}
+
+// scenarioOverrideDataSourceHint explains a scenario parameter override that
+// reads a data name the script does not hold: before scenario data bindings
+// were retired, a scenario binding could supply it.
+func scenarioOverrideDataSourceHint(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "data_source") || !strings.Contains(err.Error(), "does not exist") {
+		return err
+	}
+	return fmt.Errorf("%w (scenario data bindings are retired: link the data in the script, or reset this override in Run settings › Parameters)", err)
 }

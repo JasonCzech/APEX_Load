@@ -67,9 +67,8 @@ const (
 
 // EffectiveInputsRequest evaluates merged data needs, parameter overrides, and
 // actionable input issues across scenario, execution plan entry, and run layers
-// without saving anything. Unlike POST /api/v1/tests (where a non-nil data_pools
-// array replaces scenario bindings wholesale), plan_entry.data_pools and
-// run.data_pools overlay base bindings by alias for preview convenience.
+// without saving anything. plan_entry.data_pools and run.data_pools replace,
+// by data name, what the scripts supply; scenario-level bindings are retired.
 type EffectiveInputsRequest struct {
 	ProjectID  string                        `json:"project_id,omitempty"`
 	ScenarioID string                        `json:"scenario_id,omitempty"`

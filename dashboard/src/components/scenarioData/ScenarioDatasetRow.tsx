@@ -129,9 +129,13 @@ export default function ScenarioDatasetRow({ row, permissions, links, refreshKey
       </summary>
       <div className="scenario-data-row-body">
         {row.issues.map(issue => (
-          <div key={issueKey(issue)} className={`scenario-data-issue scenario-data-issue-${issue.severity}`} role={issue.severity === 'error' ? 'alert' : 'status'}>
+          <div key={issueKey(issue)} className={`scenario-data-issue scenario-data-issue-${issue.severity}`}>
             <span>{issue.message}</span>
-            {scripts[0] && scriptLink(scripts[0], 'Fix in script editor')}
+            {(() => {
+              // The script of the group the finding names, else the first user.
+              const use = (issue.group && row.usedBy.find(item => item.groupName.toLowerCase() === issue.group!.toLowerCase())) || row.usedBy[0]
+              return use ? scriptLink({ scriptId: use.scriptId, scriptName: use.scriptName, alias: use.alias }, 'Fix in script editor') : null
+            })()}
           </div>
         ))}
         {archived && <p className="scenario-data-issue scenario-data-issue-warning">This data pool is archived. Restore it in Test data or link another in the script.</p>}
@@ -191,8 +195,8 @@ export default function ScenarioDatasetRow({ row, permissions, links, refreshKey
                   </tbody>
                 </table>
               </div>
-              {links.onEditParameters && permissions.canManageTests && (
-                <button type="button" className="btn btn-sm btn-secondary" aria-label={`Edit parameters of ${row.name} in Run settings`} onClick={links.onEditParameters}>Edit in Run settings</button>
+              {links.onEditParameters && (
+                <button type="button" className="btn btn-sm btn-secondary" aria-label={`${permissions.canManageTests ? 'Edit' : 'View'} parameters of ${row.name} in Run settings`} onClick={links.onEditParameters}>{permissions.canManageTests ? 'Edit in Run settings' : 'View in Run settings'}</button>
               )}
             </DetailRow>
           )}

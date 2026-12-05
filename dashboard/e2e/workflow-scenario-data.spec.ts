@@ -35,7 +35,7 @@ async function openDataStep(page: Page, workspace: Workspace, scriptName: string
   await page.getByRole('button', { name: 'Add script to Group 1', exact: true }).click()
   await page.getByRole('row').filter({ hasText: scriptName }).getByRole('button', { name: 'Use for Group 1', exact: true }).click()
   await page.locator('[aria-label="Scenario builder steps"]').getByRole('button', { name: /^Data/ }).click()
-  const review = page.getByRole('region', { name: 'Test data', exact: true })
+  const review = page.getByRole('region', { name: 'Test data review', exact: true })
   await expect(review.locator('.scenario-data-row')).not.toHaveCount(0)
   return review
 }
@@ -124,13 +124,13 @@ test('pool rows search and sort on the server; file rows on the client', async (
   expect(poolReads).toBe(0)
 })
 
-test('rows stay closed until opened and a stored draft loads without bindings', async ({ page }) => {
+test('rows stay closed until opened, and broken data blocks only launching', async ({ page }) => {
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
   const request = page.context().request
   const workspace = await createWorkspace(request)
   const pool = await seedPool(request, workspace, 'Private customers', [{ email: 'pool-secret@example.test', segment: 'retail' }])
   // A link whose data pool is not chosen: the run cannot start until it is.
-  const script = await seedDataScript(request, workspace, 'Data_privacy', pool, [{ name: 'gone', type: 'data_pool', pool_name: 'Gone pool' }])
+  await seedDataScript(request, workspace, 'Data_privacy', pool, [{ name: 'gone', type: 'data_pool', pool_name: 'Gone pool' }])
   const review = await openDataStep(page, workspace, 'Data_privacy', 'Data privacy scenario')
   await expect(review).not.toContainText('file-secret-sku')
   await expect(review).not.toContainText('pool-secret@example.test')
@@ -142,6 +142,16 @@ test('rows stay closed until opened and a stored draft loads without bindings', 
   await expect(page.getByRole('button', { name: 'Save and configure run', exact: true })).toBeDisabled()
   await expect(blockers.getByRole('button', { name: 'Fix in script editor', exact: true }).first()).toBeVisible()
 
+})
+
+test('a stored version 3 draft with scenario bindings resumes without them and saves none', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const pool = await seedPool(request, workspace, 'Draft customers', [])
+  const script = await seedDataScript(request, workspace, 'Data_draft', pool)
+  await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
+  await page.reload()
   // A version 3 browser checkpoint that still carries scenario bindings
   // resumes as version 4 without them, and the save sends none.
   await page.evaluate(({ project, scriptId, poolId }) => {
@@ -153,7 +163,6 @@ test('rows stay closed until opened and a stored draft loads without bindings', 
         data_pools: [{ pool_id: poolId, alias: 'customers', access_mode: 'read_only', selection_strategy: 'sequential' }] },
     }))
   }, { project: workspace.projectId, scriptId: script, poolId: pool })
-  await page.goto(`/#/tests?view=library&${scopeQuery(workspace)}`)
   await page.reload()
   await page.getByRole('region', { name: 'Unsaved work in this browser' }).getByRole('button', { name: 'Resume draft', exact: true }).click()
   const saved = page.waitForRequest(candidate => {

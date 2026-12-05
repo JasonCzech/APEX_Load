@@ -53,8 +53,18 @@ func TestScenarioWritesRefuseDataPools(t *testing.T) {
 	// An empty, null or omitted list is accepted, and nothing is stored.
 	for _, dataPools := range []any{[]any{}, nil} {
 		body := map[string]any{"name": "No bindings", "duration": "1m", "groups": group, "data_pools": dataPools}
-		if response := authoringAPIRequest(t, server, http.MethodPost, "/api/v1/scenarios", body, ""); response.Code != http.StatusCreated {
+		response := authoringAPIRequest(t, server, http.MethodPost, "/api/v1/scenarios", body, "")
+		if response.Code != http.StatusCreated {
 			t.Fatalf("create with data_pools %v: %d %s", dataPools, response.Code, response.Body.String())
+		}
+		var created struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil || created.ID == "" {
+			t.Fatalf("decode created scenario: %v %s", err, response.Body.String())
+		}
+		if bindings, err := store.ListScenarioDataPoolBindings(created.ID); err != nil || len(bindings) != 0 {
+			t.Fatalf("created scenario stored bindings: %v %+v", err, bindings)
 		}
 	}
 	if response := authoringAPIRequest(t, server, http.MethodPost, "/api/v1/scenarios", map[string]any{"name": "Omitted", "duration": "1m", "groups": group}, ""); response.Code != http.StatusCreated {

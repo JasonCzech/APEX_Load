@@ -23,7 +23,10 @@ function FileRows({ row }: { row: ScenarioDatasetRow }) {
     }
   }, [source])
   if (!parsed || parsed.rows.length === 0) {
-    return <p className="scenario-data-rows-note">{parsed ? 'This file has no rows.' : 'Rows are not shown for this file type. Open it in the script editor.'}</p>
+    const note = parsed || (source && isDelimitedDataSource(source))
+      ? 'This file has no rows stored in the script.'
+      : 'Rows are not shown for this file type. Open it in the script editor.'
+    return <p className="scenario-data-rows-note">{note}</p>
   }
   const gridRows: DataGridRow[] = parsed.rows.map((cells, index) => ({
     id: String(index),
