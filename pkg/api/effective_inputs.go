@@ -1737,9 +1737,6 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 	return outGroups, issues, nil
 }
 
-// A binding a group's script declared, and no plan entry or run binding
-// overrode, is labelled script; one equal to the scenario's binding of the same
-// name is labelled scenario; any other is the run's.
 // layeredBindingsForTest labels a stored run's bindings: one a script
 // declared (and nothing overrode) is the script's; the rest are the run's.
 // Scenario data bindings are retired, so none is the scenario's.
