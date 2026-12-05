@@ -148,6 +148,18 @@ describe('buildScenarioDataView', () => {
     expect(result.unattachedIssues.map(issue => issue.code)).toEqual(['override_bad'])
   })
 
+  it('treats a finding about a parameter the scenario repoints as an override finding', () => {
+    const base = response()
+    base.groups[0].parameters[0] = { ...base.groups[0].parameters[0], overridden_fields: { column: 'scenario' } }
+    const result = buildScenarioDataView({
+      response: { ...base, issues: [{ severity: 'error', code: 'binding_missing_column', group: 'Checkout A', parameter: 'email', layer: 'script', message: 'The table lacks that column.' }] },
+      scriptsById: scripts,
+      pools: [pool('p1', 'Customers EU')],
+    })
+    expect(result.rows.find(row => row.key === 'pool:p1')!.issues).toEqual([])
+    expect(result.unattachedIssues.map(issue => issue.code)).toEqual(['binding_missing_column'])
+  })
+
   it('treats an empty or missing response as no data', () => {
     expect(buildScenarioDataView({}).rows).toEqual([])
     expect(datasetKindsSummary(buildScenarioDataView({}).summary)).toBe('')

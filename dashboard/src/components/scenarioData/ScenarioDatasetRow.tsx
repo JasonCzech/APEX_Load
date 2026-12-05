@@ -48,7 +48,8 @@ function headerParts(row: DatasetRow): string[] {
       return [`in ${scripts.map(script => script.scriptName).join(', ')}`, ...(row.rowCount !== null ? [plural(row.rowCount, 'row')] : []), groupText]
     case 'data_pool': {
       const parts: string[] = []
-      if (row.poolUnavailable || !row.poolId) parts.push('Unavailable data pool')
+      if (!row.poolId) parts.push('No data pool chosen')
+      else if (row.poolUnavailable) parts.push('Not in the loaded pool list')
       else if (row.pool && row.pool.name !== row.name) parts.push(row.pool.name)
       if (row.rowCount !== null) parts.push(plural(row.rowCount, 'row'))
       const listed = row.pool?.columns?.length ?? row.columnsAvailable.length
@@ -89,7 +90,11 @@ export default function ScenarioDatasetRow({ row, permissions, links, refreshKey
 }) {
   const scripts = uniqueScripts(row)
   const archived = Boolean(row.pool?.archived_at)
-  const unavailable = row.kind === 'data_pool' && (row.poolUnavailable || !row.poolId)
+  // No pool chosen blocks; a pool missing only from this browser's (cached)
+  // pool list is a warning: the server's own finding says whether it is gone.
+  const noPoolChosen = row.kind === 'data_pool' && !row.poolId
+  const notListed = row.kind === 'data_pool' && Boolean(row.poolId) && Boolean(row.poolUnavailable)
+  const unavailable = noPoolChosen || notListed
   const strategies = [...new Set(row.usedBy.map(use => formatDataSelectionStrategy(use.strategy, row.kind === 'data_pool' ? 'data_pool' : undefined)))]
   const alsoAvailable = row.columnsAvailable.filter(column => !row.columnsRead.some(read => read.toLowerCase() === column.toLowerCase()))
 
@@ -123,7 +128,8 @@ export default function ScenarioDatasetRow({ row, permissions, links, refreshKey
         <strong className="scenario-data-row-name">{row.name}</strong>
         <span className={`pp-pill scenario-data-kind scenario-data-kind-${row.kind}`}>{SCENARIO_DATASET_KIND_LABELS[row.kind]}</span>
         {archived && <span className="pp-pill scenario-data-pill-warning">Archived</span>}
-        {unavailable && <span className="pp-pill scenario-data-pill-error">Unavailable</span>}
+        {noPoolChosen && <span className="pp-pill scenario-data-pill-error">No data pool</span>}
+        {notListed && <span className="pp-pill scenario-data-pill-warning">Not listed</span>}
         <span className="scenario-data-row-line">{headerParts(row).join(' · ')}</span>
         {row.issues.length > 0 && <span className={`pp-pill scenario-data-pill-${row.state === 'error' ? 'error' : 'warning'}`}>{plural(row.issues.length, 'issue')}</span>}
       </summary>
@@ -139,7 +145,8 @@ export default function ScenarioDatasetRow({ row, permissions, links, refreshKey
           </div>
         ))}
         {archived && <p className="scenario-data-issue scenario-data-issue-warning">This data pool is archived. Restore it in Test data or link another in the script.</p>}
-        {unavailable && <p className="scenario-data-issue scenario-data-issue-error">The data pool this script links is not available in this project. Link another in the script.</p>}
+        {noPoolChosen && <p className="scenario-data-issue scenario-data-issue-error">This script links no data pool here yet. Choose one in the script.</p>}
+        {notListed && <p className="scenario-data-issue scenario-data-issue-warning">This data pool is not in the loaded pool list. Refresh to check it again.</p>}
         {row.kind === 'not_supplied' && <p className="scenario-data-note">A plan entry or run can supply this name.</p>}
         <dl className="scenario-data-details">
           <DetailRow label="Used by">

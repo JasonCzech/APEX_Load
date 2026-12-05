@@ -1980,13 +1980,16 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const scenarioCheckData = scenarioCheck.data ?? (lastScenarioCheck?.key === scenarioCheckKey ? lastScenarioCheck.data : undefined)
   // The labels may show the last result; blockers and completion read only
   // the current check, so a stale result never blocks launching.
+  // While a check reloads or after it failed, the hook still holds the
+  // previous result: blockers must not read it (the check fails open).
+  const currentScenarioCheck = scenarioCheck.loading || scenarioCheck.error ? undefined : scenarioCheck.data
   const scenarioDataView = useMemo(() => buildScenarioDataView({
-    response: scenarioCheck.data,
+    response: currentScenarioCheck,
     scriptsById: scenarioScriptDetails.scriptsById,
     pools: dataPoolsState.pools,
     poolsLoaded: dataPoolsState.loaded,
     projectTables: scenarioProjectTables.tables,
-  }), [dataPoolsState.loaded, dataPoolsState.pools, scenarioCheck.data, scenarioProjectTables.tables, scenarioScriptDetails.scriptsById])
+  }), [dataPoolsState.loaded, dataPoolsState.pools, currentScenarioCheck, scenarioProjectTables.tables, scenarioScriptDetails.scriptsById])
   const scenarioLabelView = useMemo(() => scenarioCheck.data || !scenarioCheckData
     ? scenarioDataView
     : buildScenarioDataView({ response: scenarioCheckData, pools: dataPoolsState.pools, poolsLoaded: dataPoolsState.loaded, projectTables: scenarioProjectTables.tables }), [dataPoolsState.loaded, dataPoolsState.pools, scenarioCheck.data, scenarioCheckData, scenarioDataView, scenarioProjectTables.tables])
@@ -5324,7 +5327,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     scripts: Boolean(form.name.trim() && formGroups.length > 0 && formGroups.every(group => group.script_id) && !scenarioGroupNameError),
     run: Boolean(sourceStepComplete && (!isGoalDriven || formGroups.every((_, index) => goalDrivenConfig.groups[goalDrivenGroupKey(index)]?.art)) && (form.termination_mode === 'iterations' || isValidDurationInput(form.duration)) && !blockingStageTimelineMessage && !steppedRampBlockingMessage && !closedVUserBlockingMessage && !goalDrivenBlockingMessage && !slaEditorError && !jointEvidenceBlockingMessage),
     // Broken data never blocks Next; it blocks only "Save and configure run".
-    data: !scenarioDataView.rows.some(row => row.state === 'error'),
+    data: !scenarioDataView.rows.some(row => row.state === 'error') && !scenarioDataView.unattachedIssues.some(issue => issue.severity === 'error'),
     review: Boolean(
       requiredDraftReady
       && !sourcePending
@@ -5413,12 +5416,16 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       const message = firstError?.message
         || (row.kind === 'project_live_table'
           ? `${use?.scriptName || 'A script'} links "${row.aliases[0] || row.name}" to a project live table that is not chosen.`
-          : `${use?.scriptName || 'A script'} links "${row.aliases[0] || row.name}" to a data pool that is not available in this project.`)
+          : row.key.startsWith('pool-missing:')
+            ? `${use?.scriptName || 'A script'} links "${row.aliases[0] || row.name}" to a data pool, but none is chosen.`
+            : `${use?.scriptName || 'A script'} links "${row.aliases[0] || row.name}" to a data pool that is not available in this project.`)
       if (canManageScripts && use) push(message, 'Fix in script editor', { kind: 'script', scriptId: use.scriptId, dataSource: use.alias })
       else push(message, 'Review data', { kind: 'step', step: 'data' })
     }
     for (const issue of scenarioDataView.unattachedIssues) {
-      if (issue.severity === 'error' && issue.parameter) push(issue.message, 'Fix parameters', { kind: 'run', tab: 'parameters' })
+      if (issue.severity !== 'error') continue
+      if (issue.parameter) push(issue.message, 'Fix parameters', { kind: 'run', tab: 'parameters' })
+      else push(issue.message, 'Review data', { kind: 'step', step: 'data' })
     }
     if (blockingStageTimelineMessage) push(blockingStageTimelineMessage, 'Fix stages', { kind: 'run', tab: 'scenario', section: 'stages' })
     if (steppedRampBlockingMessage) push(steppedRampBlockingMessage, 'Fix ramp', { kind: 'run', tab: 'scenario', section: steppedRampErrorSection(steppedRampBlockingMessage) })

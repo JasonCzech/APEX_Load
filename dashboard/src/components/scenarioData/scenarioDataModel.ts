@@ -258,6 +258,12 @@ export function buildScenarioDataView(input: ScenarioDataInput): ScenarioDataVie
   // Issues attach to the rows they name; the rest are shown above the list.
   const unattached: EffectiveInputsIssue[] = []
   const unattachedKeys = new Set<string>()
+  // A parameter whose dataset or column the scenario overrides.
+  const scenarioRepointed = (groupName: string | undefined, parameterName: string): boolean => groups.some(group => {
+    if (groupName && normalizeGroupName(group.name) !== normalizeGroupName(groupName)) return false
+    const fields = group.parameters?.find(item => lower(item.name) === lower(parameterName))?.overridden_fields ?? {}
+    return fields.data_source === 'scenario' || fields.column === 'scenario'
+  })
   const parameterAlias = (groupName: string | undefined, parameterName: string): string => {
     for (const group of groups) {
       if (groupName && normalizeGroupName(group.name) !== normalizeGroupName(groupName)) continue
@@ -269,7 +275,7 @@ export function buildScenarioDataView(input: ScenarioDataInput): ScenarioDataVie
   for (const issue of input.response?.issues || []) {
     // A finding about the scenario's own parameter override is fixed in Run
     // settings › Parameters, not in the script: keep it off the dataset row.
-    const scenarioOverride = Boolean(issue.parameter) && issue.layer === 'scenario'
+    const scenarioOverride = Boolean(issue.parameter) && (issue.layer === 'scenario' || scenarioRepointed(issue.group, issue.parameter!))
     const alias = scenarioOverride ? '' : issue.alias ? lower(issue.alias) : issue.parameter ? parameterAlias(issue.group, issue.parameter) : ''
     const targets = new Set<string>()
     if (alias) {
