@@ -397,7 +397,7 @@ describe('DataPoolsManager', () => {
       await flushPromises()
       const section = container.querySelector('#settings-section-data-pools')!
       const rows = Array.from(section.querySelectorAll('.settings-release-row'))
-      expect(rows.map(row => row.querySelector('small')?.textContent)).toEqual([expect.stringContaining('Used by 1 scenario'), expect.stringContaining('Not used by a script or scenario')])
+      expect(rows.map(row => row.querySelector('small')?.textContent)).toEqual([expect.stringContaining('Used by 1 scenario'), expect.stringContaining('Not used by a script')])
       // The open pool links its scenario at the Data step, where the binding is changed.
       const link = section.querySelector<HTMLAnchorElement>('.shared-asset-used-by a')
       expect(link?.textContent).toBe('Checkout run')
