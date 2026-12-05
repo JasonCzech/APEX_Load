@@ -465,12 +465,24 @@ Both are addressed the same way from a script: `{{data.name.column}}`.
 
 A script data source can also **link** a data pool instead of holding rows (type
 `data_pool`, with the data pool's `pool_id`). In the Author page's **Data and parameters**
-tab, **Add dataset** offers **New dataset in this script** and **Link a data pool…**; for a
-name the script reads but does not hold, open it under **Data a scenario supplies** and
-choose **Link a data pool**. The linked dataset shows the data pool, its row count, the
-columns the script reads with their status, its other columns and its first rows, and Test
-data lists the script under **Linked by** (a data pool that a script links cannot be
-deleted).
+tab, **Add dataset** offers **New dataset in this script**, **Link a data pool…** and
+**Link a live table…**; for a name the script reads but does not hold, open it under **Data
+supplied at run time** and choose **Link a data pool** or **Link a live table**. The linked
+dataset shows the data pool, its row count, the columns the script reads with their status,
+its other columns and its first rows, and Test data lists the script under **Linked by** (a
+data pool that a script links cannot be deleted).
+
+A **live table link** (type `live_table`) gives the script a live table under the dataset
+name: either a **Live table for this run**, seeded from a data pool or starting empty with
+the columns you list, or a **Project live table**. Choose what each iteration takes (explicit
+table steps, read next, remove next, or lease a work item), what happens when no row is
+available and, for a run table, what happens to its rows when the run ends. Names that table
+steps use can only be linked to a live table. Runs provision the table; Debug replays an
+isolated copy with up to 256 rows sampled from the seed data pool (a project live table's rows
+are never read). Saving a link that writes the run's rows back to a data pool, or saves them
+as a new one, needs permission to manage data pools, and a script that arrives by import or
+GitHub sync never switches that on. An execution plan entry or run can still bind its own
+table or data pool under the same name.
 
 A dataset that holds its own rows offers:
 

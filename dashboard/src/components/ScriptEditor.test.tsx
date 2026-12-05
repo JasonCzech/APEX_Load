@@ -9301,6 +9301,118 @@ describe('ScriptEditor', () => {
     expect(container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')?.value).toContain('Users.dat')
   })
 
+  describe('opening focus from a link', () => {
+    const focusScript = (): ScriptDefinition => ({
+      ...initialScript,
+      actions: [
+        ...initialScript.actions,
+        { name: 'Read', type: 'request', method: 'GET', target: '/a/{{data.accounts.id}}/o/{{data.orders.id}}' } as unknown as ScriptDefinition['actions'][number],
+      ],
+      parameters: [
+        { name: 'username', type: 'file', update: 'each_iteration', selection: 'sequential', on_exhaustion: 'wrap', data_source: 'users', column: 'username' },
+        { name: 'Order_Id', type: 'counter', start: 1, end: 9, step: 1 } as unknown as NonNullable<ScriptDefinition['parameters']>[number],
+        { name: 'region', type: 'file', update: 'each_iteration', selection: 'sequential', on_exhaustion: 'wrap', data_source: 'regions', column: 'code' },
+      ],
+      data_sources: [
+        { name: 'users', type: 'csv', path: 'Users.dat', strategy: 'sequential', first_row_header: true, inline_data: 'username\nalice' },
+        { name: 'regions', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'code\neu' },
+      ],
+    })
+    const pressedSection = () => container.querySelector('[aria-label="Data workspace section"] button[aria-pressed="true"]')?.textContent || ''
+    const currentParameter = () => container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent || ''
+
+    it('selects the named parameter and wins over a dataset name', async () => {
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedParameterName="region" initialFocusedDataSourceName="users" />)
+      })
+      expect(pressedSection()).toMatch(/^Parameters/)
+      expect(currentParameter()).toContain('region')
+      expect((container.querySelector('select[aria-label="Data source for region"]') as HTMLSelectElement | null)?.value).toBe('regions')
+      await act(async () => root.unmount())
+      root = createRoot(container)
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedParameterName="order_id" />)
+      })
+      expect(currentParameter()).toContain('Order_Id')
+    })
+
+    it('says so when the named parameter is not in the script', async () => {
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedParameterName="missing" />)
+      })
+      expect(container.textContent).toContain('The link names the parameter missing, which this script does not have. The data tab is shown instead.')
+      // Picking a parameter settles the link's error.
+      const regionButton = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Parameter selection"] button')).find(button => button.textContent?.includes('region'))!
+      await act(async () => regionButton.click())
+      expect(container.textContent).not.toContain('The link names the parameter missing')
+    })
+
+    it('clears the link error when the author picks a section', async () => {
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedParameterName="missing" />)
+      })
+      expect(container.textContent).toContain('The link names the parameter missing')
+      const datasetsSection = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button')).find(button => button.textContent?.startsWith('Datasets'))!
+      await act(async () => datasetsSection.click())
+      expect(container.textContent).not.toContain('The link names the parameter missing')
+    })
+
+    it('applies a link to a retained unsaved draft, which then does not jump to its first problem', async () => {
+      const saved = focusScript()
+      const draft = { ...focusScript(), description: 'unsaved edits' }
+      await act(async () => {
+        root.render(<ScriptEditor scriptId="script-draft" initialScript={saved} initialRetainedDraft={draft} initialFocusedParameterName="region" initialFocusRequest={1} />)
+      })
+      await flushReact()
+      expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
+      expect(currentParameter()).toContain('region')
+    })
+
+    it('keeps the dataset the link names when its parameter is missing', async () => {
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedDataSourceName="regions" initialFocusedParameterName="missing" />)
+      })
+      expect(pressedSection()).toMatch(/^Datasets/)
+      expect(container.querySelector('section[aria-label="Dataset regions"]')).not.toBeNull()
+      expect(container.textContent).toContain('The link names the parameter missing')
+    })
+
+    it('selects the named run-time name, and ignores a name the script neither holds nor reads', async () => {
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedDataSourceName="orders" />)
+      })
+      expect(pressedSection()).toMatch(/^Shared|^Supplied/)
+      expect(container.querySelector('nav[aria-label="Scenario data selection"] button[aria-current="true"]')?.textContent).toContain('orders')
+      await act(async () => root.unmount())
+      root = createRoot(container)
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={focusScript()} initialFocusedDataSourceName="nowhere" />)
+      })
+      expect(pressedSection()).toMatch(/^Parameters/)
+    })
+
+    it('applies a new request for the open script once, and not the same request again', async () => {
+      const script = focusScript()
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={script} initialFocusedParameterName="region" initialFocusRequest={1} />)
+      })
+      expect(currentParameter()).toContain('region')
+      // The author moves on; the same request re-rendered does not pull them back.
+      const usernameButton = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Parameter selection"] button')).find(button => button.textContent?.includes('username'))!
+      await act(async () => usernameButton.click())
+      expect(currentParameter()).toContain('username')
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={script} initialFocusedParameterName="region" initialFocusRequest={1} />)
+      })
+      expect(currentParameter()).toContain('username')
+      // The same link followed again is a new request, and applies again.
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={script} initialFocusedParameterName="region" initialFocusRequest={2} />)
+      })
+      expect(currentParameter()).toContain('region')
+    })
+  })
+
   it('saves a focused parameter-grid edit in the exact keyboard-save snapshot and keeps it undoable', async () => {
     const focusedScript: ScriptDefinition = {
       ...initialScript,

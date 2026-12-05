@@ -491,16 +491,24 @@ type storedScriptJSON struct {
 	teardown    string
 }
 
-// canonicalStoredDataSources spells every data_pool link's type exactly, so
-// the stored text carries one spelling of "type":"data_pool".
+// canonicalStoredDataSources spells every data_pool link's and live_table
+// declaration's type exactly, so the stored text carries one spelling of
+// "type":"data_pool" and "type":"live_table".
 func canonicalStoredDataSources(sources []dsl.DataSource) []dsl.DataSource {
+	canonicalType := func(source dsl.DataSource) string {
+		switch {
+		case source.IsDataPoolLink():
+			return dsl.DataSourceTypeDataPool
+		case source.IsLiveTableLink():
+			return dsl.DataSourceTypeLiveTable
+		}
+		return source.Type
+	}
 	for i := range sources {
-		if sources[i].IsDataPoolLink() && sources[i].Type != dsl.DataSourceTypeDataPool {
+		if canonicalType(sources[i]) != sources[i].Type {
 			canonical := append([]dsl.DataSource(nil), sources...)
 			for j := i; j < len(canonical); j++ {
-				if canonical[j].IsDataPoolLink() {
-					canonical[j].Type = dsl.DataSourceTypeDataPool
-				}
+				canonical[j].Type = canonicalType(canonical[j])
 			}
 			return canonical
 		}

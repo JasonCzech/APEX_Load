@@ -1382,6 +1382,7 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 		cloned[i].ReplacedScriptSources = append([]string(nil), groups[i].ReplacedScriptSources...)
 		cloned[i].ReplacedScriptSourceTypes = maps.Clone(groups[i].ReplacedScriptSourceTypes)
 		cloned[i].LinkedDataPools = cloneLinkedDataPoolUses(groups[i].LinkedDataPools)
+		cloned[i].DeclaredLiveTables = append([]DeclaredLiveTableUse(nil), groups[i].DeclaredLiveTables...)
 		cloned[i].runtimeSecretValues = nil
 	}
 	return cloned

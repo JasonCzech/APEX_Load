@@ -35,10 +35,28 @@ func IsCredentialPreservingImport(script *dsl.Script) bool {
 }
 
 func ValidateStoredExecutionScript(script *dsl.Script) []string {
+	var issues []string
 	if IsCredentialPreservingImport(script) {
-		return dsl.ValidateScriptIssuesWithPreservedImportCredentials(script)
+		issues = dsl.ValidateScriptIssuesWithPreservedImportCredentials(script)
+	} else {
+		issues = dsl.ValidateScriptIssues(script)
 	}
-	return dsl.ValidateScriptIssues(script)
+	return WithLiveTableDeclarationIssues(script, issues)
+}
+
+// LiveTableDeclarationIssues, set by the controller, reports live_table
+// declarations the controller could not turn into a run binding (option
+// ranges and cross-field rules the DSL does not own). It is nil in packages
+// that do not link the controller.
+var LiveTableDeclarationIssues func(script *dsl.Script) []string
+
+// WithLiveTableDeclarationIssues appends LiveTableDeclarationIssues to the
+// DSL's issues for the script.
+func WithLiveTableDeclarationIssues(script *dsl.Script, issues []string) []string {
+	if LiveTableDeclarationIssues == nil || script == nil {
+		return issues
+	}
+	return append(issues, LiveTableDeclarationIssues(script)...)
 }
 
 func MarkCredentialPreservingImportScript(script *dsl.Script) {

@@ -1187,11 +1187,20 @@ type PacingConfig struct {
 // dispatch refuse a link that was not replaced.
 const DataSourceTypeDataPool = "data_pool"
 
+// DataSourceTypeLiveTable is a dataset backed by a live table: a run-scoped
+// table seeded from a project data pool (or empty), or a project live table.
+// The controller turns the declaration into a run binding when it creates a
+// test and strips it from the compiled script; replay derives an isolated
+// sandbox table from it. The engine and distributed dispatch refuse a
+// declaration that was not stripped.
+const DataSourceTypeLiveTable = "live_table"
+
 type DataSource struct {
 	Name            string            `json:"name"`
-	Type            string            `json:"type"`                // "csv", "dat", "file", "jsonl", "data_pool"
-	PoolID          string            `json:"pool_id,omitempty"`   // data_pool: the linked project data pool
-	PoolName        string            `json:"pool_name,omitempty"` // data_pool: the pool's name when the link was last saved
+	Type            string            `json:"type"`                 // "csv", "dat", "file", "jsonl", "data_pool", "live_table"
+	PoolID          string            `json:"pool_id,omitempty"`    // data_pool: the linked project data pool; live_table: the seed data pool
+	PoolName        string            `json:"pool_name,omitempty"`  // data_pool/live_table: the pool's name when the link was last saved
+	LiveTable       *LiveTableLink    `json:"live_table,omitempty"` // live_table: how the table is provided and run
 	Path            string            `json:"path,omitempty"`
 	InlineData      string            `json:"inline_data,omitempty"` // optional inline CSV/DAT/JSONL content
 	Encoding        string            `json:"encoding,omitempty"`    // for file inline_data: "text" (default) or "base64"
@@ -1207,9 +1216,86 @@ type DataSource struct {
 	Fields          map[string]string `json:"fields,omitempty"`            // for jsonl: column name -> JSON path or top-level key
 }
 
-// IsDataPoolLink reports whether the source links a project data pool.
+// LiveTableLink is the declaration carried by a live_table data source. It
+// mirrors the authored live table options of a run binding (see
+// storage.LiveTableOptions) except the run-specific seed_run_id; the source's
+// pool_id/pool_name name the seed data pool and its columns the table columns.
+// Unset fields take the controller's defaults; defaults are never written
+// into the script.
+type LiveTableLink struct {
+	Scope               string `json:"scope,omitempty"`              // "run" (default) or "project"
+	ProjectTableID      string `json:"project_table_id,omitempty"`   // project: the linked project live table
+	ProjectTableName    string `json:"project_table_name,omitempty"` // project: the table's name when the link was last saved
+	Selection           string `json:"selection,omitempty"`          // "manual" (default), "next", "pop", "lease"
+	Profile             string `json:"profile,omitempty"`            // run: "native_queue" (default) or "vts_columns"
+	SeedPolicy          string `json:"seed_policy,omitempty"`        // run: "current_at_start" (default) or "empty"
+	Durability          string `json:"durability,omitempty"`         // run: "memory" (default) or "durable"
+	EndMode             string `json:"end_mode,omitempty"`           // run: "discard" (default), "save_as_new", "write_back"
+	OutputPoolName      string `json:"output_pool_name,omitempty"`   // run: the new data pool's name for save_as_new
+	EmptyPolicy         string `json:"empty_policy,omitempty"`       // "error" (default), "skip", "wait"
+	WaitMS              int64  `json:"wait_ms,omitempty"`
+	OperationTimeoutMS  int64  `json:"operation_timeout_ms,omitempty"`
+	LeaseTTLMS          int64  `json:"lease_ttl_ms,omitempty"`
+	MaxLeaseLifetimeMS  int64  `json:"max_lease_lifetime_ms,omitempty"`
+	MaxDeliveryAttempts int    `json:"max_delivery_attempts,omitempty"`
+	MaxRows             int    `json:"max_rows,omitempty"`
+	MaxBytes            int64  `json:"max_bytes,omitempty"`
+	MaxResultBytes      int    `json:"max_result_bytes,omitempty"`
+	RetryWindowMS       int64  `json:"retry_window_ms,omitempty"`
+	MaxReceipts         int    `json:"max_receipts,omitempty"`
+}
+
+// LiveTableScopeProject is the live_table scope that links a project live
+// table instead of creating a table for each run.
+const LiveTableScopeProject = "project"
+
+// IsDataPoolLink reports whether the source links a project data pool, whose
+// rows the controller copies into the compiled script.
 func (source DataSource) IsDataPoolLink() bool {
 	return strings.EqualFold(strings.TrimSpace(source.Type), DataSourceTypeDataPool)
+}
+
+// IsLiveTableLink reports whether the source declares a live table.
+func (source DataSource) IsLiveTableLink() bool {
+	return strings.EqualFold(strings.TrimSpace(source.Type), DataSourceTypeLiveTable)
+}
+
+// liveTableScope is the declared scope; a missing link object or scope is run.
+func (source DataSource) liveTableScope() string {
+	if source.LiveTable == nil {
+		return "run"
+	}
+	scope := strings.ToLower(strings.TrimSpace(source.LiveTable.Scope))
+	if scope == "" {
+		return "run"
+	}
+	return scope
+}
+
+// ReferencesProjectLiveTable reports whether the source links a project live
+// table.
+func (source DataSource) ReferencesProjectLiveTable() bool {
+	return source.IsLiveTableLink() && source.liveTableScope() == LiveTableScopeProject
+}
+
+// ReferencesDataPool reports whether the source names a project data pool:
+// a data pool link, or a run live table seeded from a data pool. It stays true
+// while the pool is not chosen yet (empty pool_id), so callers can ask the
+// author to choose it again.
+func (source DataSource) ReferencesDataPool() bool {
+	if source.IsDataPoolLink() {
+		return true
+	}
+	if !source.IsLiveTableLink() || source.liveTableScope() == LiveTableScopeProject {
+		return false
+	}
+	return source.LiveTable == nil || !strings.EqualFold(strings.TrimSpace(source.LiveTable.SeedPolicy), "empty")
+}
+
+// IsControllerSupplied reports whether the source holds no rows of its own and
+// the controller supplies them: a data pool link or a live table declaration.
+func (source DataSource) IsControllerSupplied() bool {
+	return source.IsDataPoolLink() || source.IsLiveTableLink()
 }
 
 type Parameter struct {

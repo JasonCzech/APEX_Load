@@ -2,6 +2,8 @@ import { useId, useRef } from 'react'
 import { DatasetReadPopover } from './DatasetReadExplainer'
 import DatasetSettings from './DatasetSettings'
 import LinkedDatasetWorkspace from './LinkedDatasetWorkspace'
+import LiveTableDatasetWorkspaceMount from './LiveTableDatasetWorkspaceMount'
+import { isLiveTableDataset } from './liveTableDatasetLabels'
 import { isLinkedDataset } from './linkedDatasetModel'
 import { DATASET_POOL_MOVE_ACCESS_FAILED } from './datasetPoolMoveModel'
 import type { DataAliasUsage } from './scriptDataUsageModel'
@@ -42,6 +44,19 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
     latestProps.current.onRemoveDataSource?.(name)
   }
   if (!source) return null
+  if (isLiveTableDataset(source)) {
+    return <LiveTableDatasetWorkspaceMount
+      key={`${index}:live:${source.name}`}
+      script={props.script}
+      index={index}
+      source={source}
+      linking={props.dataPoolLinking}
+      readOnly={Boolean(props.readOnly)}
+      dataUsage={props.dataUsage}
+      onRequestRemove={props.onRemoveDataSource ? name => void requestRemoveDataSource(name) : undefined}
+      onShowParameter={props.onShowParameter}
+    />
+  }
   if (isLinkedDataset(source)) {
     return <LinkedDatasetWorkspace
       key={`${index}:${source.pool_id || ''}`}

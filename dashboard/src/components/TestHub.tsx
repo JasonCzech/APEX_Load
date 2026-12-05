@@ -1272,7 +1272,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // the author confirms (Keep current defaults leaves the form as it is).
   const [pendingTemplateReplace, setPendingTemplateReplace] = useState<{ templateId: string; name: string; sections: string[] } | null>(null)
   const [runtimeScope, setRuntimeScope] = useState('defaults')
-  const [reviewScriptId, setReviewScriptId] = useState<string | null>(null)
+  // The in-builder script detour; a target opens the script's data tab on a dataset or parameter.
+  const [scriptDetour, setScriptDetour] = useState<{ scriptId: string; dataSource?: string; parameter?: string } | null>(null)
+  const reviewScriptId = scriptDetour?.scriptId ?? null
+  const openScriptDetour = useCallback((target: { scriptId: string; dataSource?: string; parameter?: string }) => setScriptDetour(target), [])
   useEffect(() => {
     onScriptWorkflowChange?.(Boolean(prerequisiteScript || reviewScriptId))
     return () => onScriptWorkflowChange?.(false)
@@ -1475,7 +1478,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setLoadModelValidationError('')
     setInputsNotice('')
     setSavedInputWarnings([])
-    setReviewScriptId(null)
+    setScriptDetour(null)
     setPrerequisiteScript(null)
     setSlaDraftState(emptyTransactionSLADraftState())
   }, [applyLoadedForm, chooseRunSettingsTab])
@@ -2969,6 +2972,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setScriptSelectionTargetIndex(null)
     openRunSettingsTarget('monitoring')
     return true
+  }
+
+  const startScriptDetour = (target: { scriptId: string; dataSource?: string; parameter?: string }) => {
+    if (!monitorBindingsBlockDetour()) openScriptDetour(target)
   }
 
   const selectModelFamily = (familyId: ScenarioModelFamilyId) => {
@@ -5097,7 +5104,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }), [discardAutosavedCheckpoint, externalGuardDescription, hasExternalOrUnappliedDirty])
   useNavigationGuard(showForm ? scenarioBuilderGuard : null, scenarioBuilderDirty)
   const returnFromReviewScript = useCallback(
-    () => void runGuarded(() => { setReviewScriptId(null); void refresh() }, [scenarioBuilderGuard.id]),
+    () => void runGuarded(() => { setScriptDetour(null); void refresh() }, [scenarioBuilderGuard.id]),
     [refresh, runGuarded, scenarioBuilderGuard.id],
   )
   const returnFromPrerequisiteScript = useCallback(
@@ -6764,7 +6771,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       {selectedScript && <small id={`scenario-script-meta-${index}`}>v{selectedScript.version || '—'} · {selectedScript.archived_at ? 'Archived' : readiness?.label}</small>}
                       {selectedScript && <span className="protocol-badge">{selectedScript.protocol || 'http'}</span>}
                     </div>
-                    {selectedScript && <div className="scenario-script-readiness"><p>{readiness?.summary}</p><button type="button" className="btn btn-sm btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Script editing requires script-management permission. Ask a project administrator to review or update this script.' : undefined} onClick={() => { if (!monitorBindingsBlockDetour()) setReviewScriptId(selectedScript.id) }}>Review script</button></div>}
+                    {selectedScript && <div className="scenario-script-readiness"><p>{readiness?.summary}</p><button type="button" className="btn btn-sm btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Script editing requires script-management permission. Ask a project administrator to review or update this script.' : undefined} onClick={() => startScriptDetour({ scriptId: selectedScript.id })}>Review script</button></div>}
                   </div>
                   <div className="scenario-group-cell" role="cell">
                     <div className="scenario-field" data-scenario-field="group.initialization">
@@ -7624,7 +7631,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             )}
           </div>
         )}
-        {blockedScriptGroups.length > 0 && <div className="scenario-source-pending" role="status"><strong>Script review required</strong>{blockedScriptGroups.map((group, index) => <p key={index}>{group.name}: {scriptReadiness.get(group.script_id)?.summary} <button className="btn btn-sm btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Script editing requires script-management permission. Ask a project administrator to review or update this script.' : undefined} onClick={() => { if (!monitorBindingsBlockDetour()) setReviewScriptId(group.script_id) }}>Review script</button></p>)}</div>}
+        {blockedScriptGroups.length > 0 && <div className="scenario-source-pending" role="status"><strong>Script review required</strong>{blockedScriptGroups.map((group, index) => <p key={index}>{group.name}: {scriptReadiness.get(group.script_id)?.summary} <button className="btn btn-sm btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Script editing requires script-management permission. Ask a project administrator to review or update this script.' : undefined} onClick={() => startScriptDetour({ scriptId: group.script_id })}>Review script</button></p>)}</div>}
         {renderReviewSummaryGrid()}
         {renderRuntimePlacementSummary(true, 'h4')}
         <LazyLoadBoundary title="Readiness checks could not be loaded.">
@@ -7874,7 +7881,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }
 
   if (reviewScriptId) {
-    return <section aria-label="Review scenario script">{!hasTopbarContributionProvider && <button type="button" className="btn btn-secondary" onClick={returnFromReviewScript}>Return to scenario builder</button>}<p>Your scenario draft is retained while you review this script.</p><NavigationGuardRunnerContext.Provider value={prerequisiteNavigationRunner}><LazyLoadBoundary title="The script editor could not be loaded."><Suspense fallback={<LoadingState what="script editor" />}><ScriptsPage applicationRepository={applicationRepository} initialMode="edit" initialEditId={reviewScriptId} onReturnToScenario={returnFromReviewScript} onScriptSaved={(script, handoff) => { setScripts(previous => previous.map(item => item.id === script.id ? script : item)); if (!handoff?.keepAuthoringOpen) setReviewScriptId(null) }} /></Suspense></LazyLoadBoundary></NavigationGuardRunnerContext.Provider></section>
+    return <section aria-label="Review scenario script">{!hasTopbarContributionProvider && <button type="button" className="btn btn-secondary" onClick={returnFromReviewScript}>Return to scenario builder</button>}<p>Your scenario draft is retained while you review this script.</p><NavigationGuardRunnerContext.Provider value={prerequisiteNavigationRunner}><LazyLoadBoundary title="The script editor could not be loaded."><Suspense fallback={<LoadingState what="script editor" />}><ScriptsPage applicationRepository={applicationRepository} initialMode="edit" initialEditId={reviewScriptId} {...(scriptDetour?.dataSource || scriptDetour?.parameter ? { initialEditTab: 'parameter-data', initialFocusedDataSourceName: scriptDetour.dataSource, initialFocusedParameterName: scriptDetour.parameter } : {})} onReturnToScenario={returnFromReviewScript} onScriptSaved={(script, handoff) => { setScripts(previous => previous.map(item => item.id === script.id ? script : item)); if (!handoff?.keepAuthoringOpen) setScriptDetour(null) }} /></Suspense></LazyLoadBoundary></NavigationGuardRunnerContext.Provider></section>
   }
 
   if (prerequisiteScript) {

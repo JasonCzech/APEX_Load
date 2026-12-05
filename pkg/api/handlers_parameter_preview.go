@@ -105,6 +105,10 @@ func (s *Server) handlePreviewParameter(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, http.StatusOK, parameterPreviewResponse{Note: "Data pool rows are not loaded in this preview. Replay the script to see the values a run reads."})
 			return
 		}
+		if source.IsLiveTableLink() {
+			writeJSON(w, http.StatusOK, parameterPreviewResponse{Note: "Live table rows are not loaded in this preview. Replay the script to see the values a run reads."})
+			return
+		}
 		if source.InlineData == "" && (source.Path != "" || source.StorageRef != "" || source.StagedAsset != "") {
 			writeJSON(w, http.StatusOK, parameterPreviewResponse{Note: "External dataset is not loaded. Attach an inline copy to preview; generator availability remains an execution preflight check."})
 			return
@@ -187,6 +191,10 @@ func (s *Server) handlePreviewParameterAllocation(w http.ResponseWriter, r *http
 		}
 		if source.IsDataPoolLink() {
 			writeError(w, http.StatusBadRequest, "Allocation preview cannot read data pool rows; it needs rows stored in the script.")
+			return
+		}
+		if source.IsLiveTableLink() {
+			writeError(w, http.StatusBadRequest, "Allocation preview cannot read live table rows; it needs rows stored in the script.")
 			return
 		}
 		if strings.TrimSpace(source.InlineData) == "" {
