@@ -503,6 +503,20 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 			return err
 		}
 	}
+	// The last run is key-shared on PostgreSQL (the lock the write's
+	// last_run_test_id key takes) before the scenario and schedule rows: run
+	// writers lock their test row and then its parent schedule (occurrence
+	// reconciliation on status changes, saves and deletes), so key-sharing
+	// the run while holding the schedule row would deadlock with them. A
+	// missing run is left to the foreign key on the write.
+	if lastRunTestID := strings.TrimSpace(schedule.LastRunTestID); lastRunTestID != "" {
+		if tx, ok := executor.(*storeTx); ok && tx.dialect == storeDialectPostgres {
+			var one int
+			if err := executor.QueryRow(`SELECT 1 FROM tests WHERE id = ? FOR KEY SHARE`, lastRunTestID).Scan(&one); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+	}
 	lockedScenario, err := executor.Exec(`UPDATE scenarios SET updated_at = updated_at WHERE id = ?`, schedule.ScenarioID)
 	if err != nil {
 		return err
