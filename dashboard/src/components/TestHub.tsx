@@ -357,6 +357,8 @@ const runSettingsSections: Array<{ label: string; tab: RunSettingsTab; section?:
   // The scenario's runtime settings editor (scenario defaults and per-group
   // overrides of the scripts' runtime settings, by canonical group).
   { label: 'Runtime settings', tab: 'runtime' },
+  // Per-group parameter overrides for this scenario.
+  { label: 'Parameters', tab: 'parameters' },
   // Monitor bindings and criteria. Their editors stay mounted outside the step
   // (see the monitoring panel below the wizard step), so this tab has no
   // panel of its own here.
@@ -1876,6 +1878,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // Run settings › Monitoring. Its editors live outside the step's own panel so
   // they keep their unsaved state while the author visits other steps.
   const monitoringTabActive = wizardStep === 'run' && runSettingsTab === 'monitoring'
+  const parametersTabActive = wizardStep === 'run' && runSettingsTab === 'parameters'
   // A jump to a tab (a blocker's Fix, the rail, a guard) keeps it in view when
   // the tab row scrolls; only the row scrolls, never the page.
   useEffect(() => {
@@ -1929,7 +1932,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   )
 
   const scenarioInputsRequest = useMemo<EffectiveInputsRequest | null>(() => {
-    if (!showForm || wizardStep !== 'data') return null
+    if (!showForm || (wizardStep !== 'data' && !parametersTabActive)) return null
     const groups = formGroups.flatMap((group, index) => (
       group.script_id.trim()
         ? [{ name: requestGroupNames[index], script_id: group.script_id }]
@@ -1940,11 +1943,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       ...(activeProjectId ? { project_id: activeProjectId } : {}),
       groups,
     }
-  }, [activeProjectId, formGroups, requestGroupNames, showForm, wizardStep])
+  }, [activeProjectId, formGroups, parametersTabActive, requestGroupNames, showForm, wizardStep])
   const scenarioInputs = useEffectiveInputs(scenarioInputsRequest, { debounceMs: 300 })
 
   const scenarioCheckRequest = useMemo<EffectiveInputsRequest | null>(() => {
-    if (!showForm || wizardStep !== 'data') return null
+    if (!showForm || (wizardStep !== 'data' && !parametersTabActive)) return null
     const groups = formGroups.flatMap((group, index) => (
       group.script_id.trim()
         ? [{
@@ -1962,7 +1965,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       groups,
       data_pools: scenarioBindings.filter(binding => !isUntouchedDataBinding(binding)),
     }
-  }, [activeProjectId, formGroups, requestGroupNames, scenarioBindings, showForm, wizardStep])
+  }, [activeProjectId, formGroups, parametersTabActive, requestGroupNames, scenarioBindings, showForm, wizardStep])
   const scenarioCheck = useEffectiveInputs(scenarioCheckRequest, { debounceMs: 600 })
 
   const inheritedByFormIndex = useMemo(() => {
@@ -2956,6 +2959,19 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setWizardStepAndRoute('scripts')
   }
 
+  // A jump from another step unmounts the button pressed: move focus to where
+  // the user landed so keyboard and screen-reader users are not left on <body>.
+  const focusAfterJump = (elementId: string) => {
+    window.setTimeout(() => document.getElementById(elementId)?.focus(), 0)
+  }
+  const openParametersTab = () => {
+    openRunSettingsTarget('parameters')
+    focusAfterJump('scenario-run-settings-parameters-tab')
+  }
+  const openDataStep = () => {
+    setWizardStepAndRoute('data')
+    focusAfterJump('scenario-data-step-heading')
+  }
   const openRunSettingsTarget = (tab: RunSettingsTab, section: ScenarioSettingsSection = 'composition') => {
     chooseRunSettingsTab(tab)
     if (tab === 'scenario') setScenarioSettingsSection(section)
@@ -4279,11 +4295,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     } catch (err: unknown) {
       if (!stillCurrent() || builderSessionRef.current !== submittedSession) return null
       const rawMessage = getErrorMessage(err, 'Unable to save scenario')
-      const message = (rawMessage.startsWith('group[') || rawMessage.startsWith('group "'))
-        && wizardStep !== 'data'
-        && /parameter override|data binding/i.test(rawMessage)
-        ? `${rawMessage} Open Test data and parameters to fix it.`
-        : rawMessage
+      const groupMessage = rawMessage.startsWith('group[') || rawMessage.startsWith('group "')
+      const message = groupMessage && /data binding/i.test(rawMessage)
+        ? (wizardStep !== 'data' ? `${rawMessage} Open Data to fix it.` : rawMessage)
+        : groupMessage && !parametersTabActive && /parameter override/i.test(rawMessage)
+          ? `${rawMessage} Open Run settings › Parameters to fix it.`
+          : rawMessage
       if (err instanceof AuthoringCreateNeedsNewIntent && !editingId) setCreateNeedsNewIntent(message)
       if (editingId && scenarioSaveNeedsReconciliation(err)) setScenarioConflict({ reason: scenarioConflictReason(err), loading: false, current: null })
       else setError(message)
@@ -5418,7 +5435,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const parameterOverrideTotal = overrideCount(scenarioParameterOverrides)
     const dataParts: string[] = []
     if (scenarioBindings.length > 0) dataParts.push(dataPoolLabel)
-    if (parameterOverrideTotal > 0) dataParts.push(`${parameterOverrideTotal} parameter override(s)`)
     const groupPlacementOverrides = formGroups.filter(group => !isGroupPlacementInherited(group.assignment)).length
     const slaGroupOverrides = formGroups.filter(group => group.transactionResponseTimeSlaMs !== undefined).length
     const placementModeLabel = rootAssignment.mode && rootAssignment.mode !== 'auto'
@@ -5487,6 +5503,18 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         jumpLabel: 'Edit runtime',
       },
       {
+        id: 'parameters',
+        label: 'Parameter overrides',
+        value: parameterOverrideTotal > 0 ? `${parameterOverrideTotal} override${parameterOverrideTotal === 1 ? '' : 's'}` : 'None',
+        // Saved override warnings and parameter errors from the data check need attention.
+        status: savedInputWarnings.length > 0 || scenarioIssues.some(issue => Boolean(issue.parameter) && issue.severity === 'error')
+          ? 'attention'
+          : parameterOverrideTotal > 0 ? 'configured' : 'default',
+        step: 'run',
+        runSection: 'parameters',
+        jumpLabel: 'Edit overrides',
+      },
+      {
         id: 'placement',
         label: 'Generator placement',
         value: placementParts.join(' · '),
@@ -5519,11 +5547,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       },
       {
         id: 'data',
-        label: 'Data & parameters',
+        label: 'Test data',
         value: dataParts.length > 0 ? dataParts.join(' · ') : 'No data pool',
         status: bindingErrors.length > 0
           ? 'attention'
-          : (scenarioBindings.length > 0 || parameterOverrideTotal > 0)
+          : scenarioBindings.length > 0
             ? 'configured'
             : 'default',
         step: 'data',
@@ -5562,7 +5590,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     rootAssignment.recovery_spare_vusers,
     rootAssignment.tolerate_generator_loss,
     scenarioBindings.length,
+    savedInputWarnings.length,
     scenarioGroupNameError,
+    scenarioIssues,
     scenarioParameterOverrides,
     shapeLabel,
     slaDefaultMs,
@@ -6907,7 +6937,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         <section className={`scenario-wizard-panel${monitoringTabActive ? ' scenario-run-settings-joined' : ''}`}>
           <div className="scenario-wizard-panel-header">
             <h4>Run settings</h4>
-            <p>Configure duration, group load, stage modeling, protection, SLAs, browser defaults, monitoring, and generator assignment.</p>
+            <p>Configure duration, group load, stage modeling, protection, SLAs, browser defaults, parameters, monitoring, and generator assignment.</p>
           </div>
           {renderShapeGuidance()}
           <div className="scenario-builder-run-tabs-scroller" ref={setRunTabsScroller} data-more-start={runTabEdges.start || undefined} data-more-end={runTabEdges.end || undefined}>
@@ -7419,6 +7449,30 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               </LazyLoadBoundary>
               )
             })()}
+            {runSettingsTab === 'parameters' && (
+              <LazyLoadBoundary title="Parameters could not be loaded.">
+                <Suspense fallback={<LoadingState what="parameters" inline />}>
+                  <InputsPanel
+                    projectId={activeProjectId}
+                    layer="scenario"
+                    sections="parameters"
+                    inherited={scenarioInputs.data}
+                    inheritedLoading={scenarioInputs.loading}
+                    inheritedError={scenarioInputs.error}
+                    onRetryInherited={scenarioInputs.retry}
+                    bindings={scenarioBindings}
+                    parameterOverrides={scenarioParameterOverrides}
+                    onParameterOverridesChange={updateScenarioParameterOverrides}
+                    scripts={scripts.filter(script => formGroups.some(group => group.script_id === script.id))}
+                    capabilities={{ editBindings: false, tableChoices: [], editParameters: canManageTests }}
+                    canManageDataPools={canManageDataPools}
+                    canImportRows={canManageDataPools}
+                    issues={scenarioIssues}
+                    onOpenData={openDataStep}
+                  />
+                </Suspense>
+              </LazyLoadBoundary>
+            )}
             {runSettingsTab === 'infrastructure' && (
               <div className="scenario-subpanel">
             <div className="scenario-assignment-header">
@@ -7534,8 +7588,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       return (
         <section className="scenario-wizard-panel scenario-data-editor">
           <div className="scenario-wizard-panel-header">
-            <h4>Test data and parameters</h4>
-            <p>Bind data pools and live tables, and adjust script parameters for this scenario.</p>
+            <h4 id="scenario-data-step-heading" tabIndex={-1}>Test data</h4>
+            <p>Bind data pools and live tables for this scenario. Each group's parameters are shown for reference.</p>
           </div>
           <details><summary>Create a data pool without leaving this draft</summary>
             <p>{canManageDataPools
@@ -7571,6 +7625,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               {scenarioGroupNameError} Duplicate groups are labeled with (#position) until renamed.
             </Notice>
           )}
+          <p className="scenario-data-parameters-note">
+            Parameters are edited in Run settings.{' '}
+            <button type="button" className="btn btn-sm btn-secondary" onClick={openParametersTab}>{canManageTests ? 'Edit in Run settings' : 'View in Run settings'}</button>
+          </p>
           <LazyLoadBoundary title="Data inputs could not be loaded.">
             <Suspense fallback={<LoadingState what="data inputs" inline />}>
               <InputsPanel
@@ -7585,7 +7643,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 parameterOverrides={scenarioParameterOverrides}
                 onParameterOverridesChange={updateScenarioParameterOverrides}
                 scripts={scripts.filter(script => formGroups.some(group => group.script_id === script.id))}
-                capabilities={{ editBindings: canManageTests, tableChoices: ['snapshot', 'run', 'project'], editParameters: canManageTests }}
+                capabilities={{ editBindings: canManageTests, tableChoices: ['snapshot', 'run', 'project'], editParameters: false }}
+                onEditParameters={canManageTests ? openParametersTab : undefined}
                 canManageDataPools={canManageDataPools}
                 canImportRows={canManageDataPools}
                 issues={scenarioIssues}
@@ -7636,7 +7695,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         {renderRuntimePlacementSummary(true, 'h4')}
         <LazyLoadBoundary title="Readiness checks could not be loaded.">
           <Suspense fallback={<LoadingState what="readiness checks" inline />}>
-            <NewTestReadiness headingLevel="h4" projectId={activeProjectId || ''} scenario={reviewReadinessScenario} inputsStepLabel="Test data and parameters" compact />
+            <NewTestReadiness headingLevel="h4" projectId={activeProjectId || ''} scenario={reviewReadinessScenario} inputsStepLabel="Data" compact />
           </Suspense>
         </LazyLoadBoundary>
         {renderReviewGroupsTable()}
@@ -7835,7 +7894,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             )}
             <LazyLoadBoundary title="Readiness checks could not be loaded.">
               <Suspense fallback={<LoadingState what="readiness checks" inline />}>
-                <NewTestReadiness headingLevel="h3" projectId={activeProjectId || ''} scenario={reviewReadinessScenario} inputsStepLabel="Test data and parameters" compact />
+                <NewTestReadiness headingLevel="h3" projectId={activeProjectId || ''} scenario={reviewReadinessScenario} inputsStepLabel="Data" compact />
               </Suspense>
             </LazyLoadBoundary>
             {renderReviewGroupsTable()}
@@ -7970,11 +8029,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       </div>}
       {savedNotice && <p className="scenario-save-notice" role="status">{savedNotice}</p>}
       {inputsNotice && <p className="scenario-save-notice" role="status">{inputsNotice}</p>}
-      {savedInputWarnings.length > 0 && wizardStep !== 'data' && (
+      {/* Saved input warnings are all parameter override findings (the server checks only overridden groups). */}
+      {savedInputWarnings.length > 0 && !parametersTabActive && (
         <p className="scenario-save-notice" role="status">
           {savedInputWarnings.map(warning => warning.message).join(' ')}{' '}
-          <button type="button" className="btn btn-sm btn-secondary" onClick={() => setWizardStepAndRoute('data')}>
-            Review in Test data and parameters
+          <button type="button" className="btn btn-sm btn-secondary" onClick={openParametersTab}>
+            Review in Run settings › Parameters
           </button>
         </p>
       )}
@@ -8140,7 +8200,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   return
                 }
                 if (targetStep === 'run' && targetRunSection) {
-                  if (targetRunSection === 'infrastructure' || targetRunSection === 'runtime' || targetRunSection === 'monitoring') openRunSettingsTarget(targetRunSection)
+                  if (targetRunSection === 'infrastructure' || targetRunSection === 'runtime' || targetRunSection === 'parameters' || targetRunSection === 'monitoring') openRunSettingsTarget(targetRunSection)
                   else openRunSettingsTarget('scenario', targetRunSection)
                   return
                 }

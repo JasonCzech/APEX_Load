@@ -84,8 +84,8 @@ export function scriptsPageStepDepth(step: ScriptsPageStep): number {
 }
 const SCENARIO_VIEWS = ['library', 'builder', 'inspect', 'plans'] as const
 const SCENARIO_STEPS: readonly ScenarioWizardStep[] = ['scripts', 'source', 'run', 'data', 'review']
-export type ScenarioRunTab = 'runtime' | 'monitoring' | 'infrastructure'
-const SCENARIO_RUN_TABS: readonly ScenarioRunTab[] = ['runtime', 'monitoring', 'infrastructure']
+export type ScenarioRunTab = 'runtime' | 'parameters' | 'monitoring' | 'infrastructure'
+const SCENARIO_RUN_TABS: readonly ScenarioRunTab[] = ['runtime', 'parameters', 'monitoring', 'infrastructure']
 const TEST_WORKSPACE_TABS = ['overview', 'diagnostics', 'configuration', 'infrastructure', 'control', 'graphs', 'archive', 'action-summary', 'load-impact', 'transaction-drilldown'] as const
 const MONITORING_CATEGORIES = ['overview', 'telemetry', 'alerts'] as const
 // Activity filters and page travel in the URL so a reload or link keeps them.
