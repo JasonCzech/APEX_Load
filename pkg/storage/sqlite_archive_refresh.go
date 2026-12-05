@@ -22,25 +22,13 @@ func bumpArchiveRefreshJobTx(tx *storeTx, dialect storeDialect, testID string) (
 	if err := keyShareRunProjectFirst(tx, testID); err != nil {
 		return nil, err
 	}
-	projectQuery := `SELECT project_id, COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
+	projectQuery := `SELECT project_id FROM tests WHERE id = ?`
 	if dialect == storeDialectPostgres {
 		projectQuery += ` FOR UPDATE`
 	}
-	var (
-		projectID, placementState string
-		execSlot                  int
-	)
-	if err := tx.QueryRow(projectQuery, testID).Scan(&projectID, &execSlot, &placementState); err != nil {
+	var projectID string
+	if err := tx.QueryRow(projectQuery, testID).Scan(&projectID); err != nil {
 		return nil, err
-	}
-	if execSlot >= 1 && placementState == "in_window" {
-		var archiveExists int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM run_archives WHERE test_id = ?`, testID).Scan(&archiveExists); err != nil {
-			return nil, err
-		}
-		if archiveExists == 0 {
-			return nil, nil
-		}
 	}
 	var cleanupExists int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM archive_cleanup_jobs WHERE test_id = ?`, testID).Scan(&cleanupExists); err != nil {

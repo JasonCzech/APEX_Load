@@ -129,7 +129,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/storage/scaleout_state.go` | `ExecutionLeaseName` | `primary` | Startup guard rejecting scale-out disable while worker state exists. |
 | `pkg/storage/sqlite.go` | `ExecutionLeaseName` | `infra` | Canonical constant definition and reserved `leaseDB` routing. |
 | `pkg/storage/sqlite_execution_lease_rotation.go` | `ExecutionLeaseName` | `infra` | Locks target slot lease (`Rank 1`) -> slot 0 (`Rank 2`) and refuses unaccepted grants before rotation. |
-| `pkg/storage/sqlite_execution_targets.go` | `ExecutionLeaseName` | `primary` / `slot` | Execution target slot updates lock target worker lease (`Rank 1 -> Rank 4b`), reject active worker slots, and fast-forward target lease generation past cluster-wide max. |
+| `pkg/storage/sqlite_execution_targets.go` | `ExecutionLeaseName` | `primary` / `slot` | Execution target create/update locks Rank 1 worker lease -> Rank 2 Primary lease -> Rank 4b target row, rejects active slots on move, and advances inactive slot generation past cluster max. |
 | `pkg/storage/sqlite_fleet.go` | `ExecutionLeaseName` | `slot` | Pool/target admin (`slot 0`) and capacity commit / idle pool rebind (`Rank 1 -> 2 -> 4 -> 7`). |
 | `pkg/storage/sqlite_idle_execution_lease.go` | `ExecutionLeaseName` | `infra` | Slot-idle check (`Rank 1 -> 2 -> 7`) refusing release while slot work or grants remain. |
 | `pkg/storage/sqlite_schedules.go` | `ExecutionLeaseName` | `infra` | `ExecutionLeaseNameForSlot` / `ExecutionSlotForLeaseName` canonical mapping. |

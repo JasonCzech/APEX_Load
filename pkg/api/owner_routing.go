@@ -1146,6 +1146,75 @@ func restoreHeaderMap(dst, snapshot http.Header) {
 	}
 }
 
+func isRewindableBoundedOwnerRouteBody(r *http.Request) bool {
+	if r == nil || r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+		return false
+	}
+	if isMultipartFormDataContentType(r.Header.Get("Content-Type")) {
+		return false
+	}
+	limit := requestMaxBodyBytes(r)
+	return limit > 0 && limit <= defaultMaxRequestBodyBytes
+}
+
+type localOwnerMismatchCaptureBody struct {
+	inner    io.ReadCloser
+	limit    int64
+	buf      bytes.Buffer
+	overflow bool
+}
+
+func newLocalOwnerMismatchCaptureBody(body io.ReadCloser, limit int64) *localOwnerMismatchCaptureBody {
+	return &localOwnerMismatchCaptureBody{inner: body, limit: limit}
+}
+
+func (c *localOwnerMismatchCaptureBody) Read(p []byte) (int, error) {
+	n, err := c.inner.Read(p)
+	if n > 0 && !c.overflow {
+		if c.limit > 0 && int64(c.buf.Len()+n) > c.limit {
+			c.overflow = true
+			c.buf.Reset()
+		} else {
+			_, _ = c.buf.Write(p[:n])
+		}
+	}
+	return n, err
+}
+
+func (c *localOwnerMismatchCaptureBody) Close() error {
+	return c.inner.Close()
+}
+
+func (c *localOwnerMismatchCaptureBody) populateGetBodyAfterInterceptedMismatch(r *http.Request) bool {
+	if c == nil || r == nil || c.overflow {
+		return false
+	}
+	if c.limit > 0 {
+		remaining := c.limit - int64(c.buf.Len())
+		if remaining < 0 {
+			c.overflow = true
+			c.buf.Reset()
+			return false
+		}
+		tail, err := io.ReadAll(io.LimitReader(c.inner, remaining+1))
+		if err != nil || int64(len(tail)) > remaining {
+			c.overflow = true
+			c.buf.Reset()
+			return false
+		}
+		if len(tail) > 0 {
+			_, _ = c.buf.Write(tail)
+		}
+	}
+	_ = c.inner.Close()
+	raw := c.buf.Bytes()
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	r.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(raw)), nil
+	}
+	return true
+}
+
 func canRetryAfterOwnerMismatch(r *http.Request) bool {
 	if r == nil {
 		return false
@@ -1307,8 +1376,16 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 			}
 			if target.Local || forceLocalDirect {
 				wrapped := &ownerRoutingResponseWriter{w: w}
+				var capture *localOwnerMismatchCaptureBody
+				if !forceLocalDirect && r.GetBody == nil && isRewindableBoundedOwnerRouteBody(r) {
+					capture = newLocalOwnerMismatchCaptureBody(r.Body, requestMaxBodyBytes(r))
+					r.Body = capture
+				}
 				next.ServeHTTP(wrapped, r)
 				if wrapped.intercepted {
+					if capture != nil {
+						capture.populateGetBodyAfterInterceptedMismatch(r)
+					}
 					return true, false
 				}
 				return false, true
@@ -1319,6 +1396,11 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 			}
 			if !s.preflightAuthenticateForForward(w, r, spec) {
 				return false, true
+			}
+			if r.GetBody == nil && isRewindableBoundedOwnerRouteBody(r) {
+				if _, ok := readAndRewindJSONBody(w, r); !ok {
+					return false, true
+				}
 			}
 			extendForwardedPeerDeadlines(w, r)
 			peerMismatch, maxExceeded, transportErr := s.forwardRequestToPeer(w, r, target)

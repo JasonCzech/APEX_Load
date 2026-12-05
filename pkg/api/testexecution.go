@@ -3888,6 +3888,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context
 	proposedCeiling := admissionVUserCeiling(proposal)
 	previousReserved := test.reservedVUsers
 	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
+	targetWindowEnd := runtimeProposalWindowEnd(proposal, now)
 	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
 		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && proposedCeiling > previousReserved)
 	if !needQuotaReserve {
@@ -3901,7 +3902,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context
 		if quotaCtx == nil {
 			quotaCtx = context.Background()
 		}
-		quotaAdj, quotaErr := tr.reserveRuntimeQuotaOffLock(quotaCtx, id, previousReserved, previousWindowEnd, proposedCeiling, nil)
+		quotaAdj, quotaErr := tr.reserveRuntimeQuotaOffLock(quotaCtx, id, previousReserved, previousWindowEnd, proposedCeiling, targetWindowEnd)
 		if quotaErr != nil {
 			return nil, quotaErr
 		}
@@ -4687,12 +4688,13 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 	proposedCeiling := admissionVUserCeiling(proposal)
 	previousReserved := preTest.reservedVUsers
 	previousWindowEnd := cloneTimePtr(preTest.CapacityWindowEndAt)
+	targetWindowEnd := runtimeProposalWindowEnd(proposal, now)
 	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(preTest, proposal, now)) ||
 		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && proposedCeiling > previousReserved)
 	if needQuotaReserve {
 		tr.mu.Unlock()
 		var quotaErr error
-		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, nil)
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, targetWindowEnd)
 		if quotaErr != nil {
 			return quotaErr
 		}

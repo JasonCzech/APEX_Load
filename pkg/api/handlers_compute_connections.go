@@ -440,7 +440,24 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	if err := store.CreateExecutionTarget(target); err != nil {
+	if fencedStore, ok := store.(interface {
+		CreateExecutionTargetIfLeaseHeld(context.Context, string, uint64, *storage.ExecutionTarget) (bool, error)
+	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		held, createErr := fencedStore.CreateExecutionTargetIfLeaseHeld(r.Context(), term.ownerID, term.generation, target)
+		if createErr != nil {
+			writeComputeConnectionError(w, createErr)
+			return
+		}
+		if !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else if err := store.CreateExecutionTarget(target); err != nil {
 		writeComputeConnectionError(w, err)
 		return
 	}
@@ -544,9 +561,29 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	updated, err := store.UpdateExecutionTargetIfUnchanged(target, req.UpdatedAt)
-	if err != nil {
-		writeComputeConnectionError(w, err)
+	var (
+		updated bool
+		updErr  error
+	)
+	if fencedStore, ok := store.(interface {
+		UpdateExecutionTargetIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.ExecutionTarget, time.Time) (bool, bool, error)
+	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		var held bool
+		held, updated, updErr = fencedStore.UpdateExecutionTargetIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, target, req.UpdatedAt)
+		if updErr == nil && !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else {
+		updated, updErr = store.UpdateExecutionTargetIfUnchanged(target, req.UpdatedAt)
+	}
+	if updErr != nil {
+		writeComputeConnectionError(w, updErr)
 		return
 	}
 	if !updated {

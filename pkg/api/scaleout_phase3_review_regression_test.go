@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -677,7 +681,7 @@ func TestScaleOutPhase3Round2Regressions(t *testing.T) {
 		}},
 	}
 	primary.srv.runner.mu.Unlock()
-	if err := primary.srv.validatePrimaryWindowExtensionForQuota("r2-ext-test", 12, newEndAt); err != nil {
+	if err := primary.srv.validatePrimaryWindowExtensionForQuota("r2-ext-test", 12, &newEndAt); err != nil {
 		t.Fatalf("Finding 6: expected newEndAt fitting inside bound timeslot without double-counted StartDelay/RampDown, got %v", err)
 	}
 
@@ -797,5 +801,271 @@ func TestScaleOutPhase3Round2Regressions(t *testing.T) {
 	gotSlot, gotOK, sErr := primary.srv.runner.resolveSpecificHostsSlotConstraint([]string{"10.99.0.10:9090"})
 	if sErr != nil || !gotOK || gotSlot != 2 {
 		t.Fatalf("Finding 11: resolveSpecificHostsSlotConstraint = (%d, %v, %v), want (2, true, nil)", gotSlot, gotOK, sErr)
+	}
+}
+
+func TestScaleOutPhase3Round3Regressions(t *testing.T) {
+	store, primary, worker := setupWP32LaunchCluster(t)
+	defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+	// Finding 2: Worker PATCH /api/v1/tests/{id}/vusers enforces bound timeslot MaxVUsers on Primary quota validation.
+	// Allow generous project quota (100 VUsers), while timeslot caps at 15 VUsers.
+	proj, projErr := store.GetProject(storage.DefaultProjectID)
+	if projErr != nil || proj == nil {
+		t.Fatalf("GetProject: %v", projErr)
+	}
+	proj.Settings.MaxVUsers = 100
+	proj.Settings.MaxConcurrentTests = 5
+	if err := store.SaveProject(proj); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	tsID := "r3-ts-vuser-cap"
+	runID := "wp32-r3-worker-scale"
+	tsMaxVU := 15
+	startedAt := now.Add(-15 * time.Second)
+	scaleScript := makeWP32LaunchScript(t, primary, worker, "http://127.0.0.1:1", "r3-scale-script")
+	capWindowEnd := startedAt.Add(5 * time.Minute)
+	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+		ID: tsID, ProjectID: storage.DefaultProjectID,
+		StartAt: now.Add(-time.Minute), EndAt: now.Add(10 * time.Minute), ApprovalState: "approved",
+		RequestedCapacity: &storage.CapacityReservationRequest{VUsers: &tsMaxVU},
+	}); err != nil {
+		t.Fatalf("SaveCapacityReservation(pre): %v", err)
+	}
+	scaleRec := &storage.TestRecord{
+		ID: runID, RefKey: "R3-VU-1", ProjectID: storage.DefaultProjectID, Name: "R3 Worker VUser Scale Run",
+		Status: "RUNNING", ExecutionSlot: 0, PlacementState: "unbound",
+		TimeslotID: &tsID,
+		StartTime:  startedAt, StartedAt: &startedAt, TotalVUsers: 10, Duration: int64(5 * time.Minute),
+		Groups: encodeStoredGroups([]TestGroup{{Name: "g1", ScriptID: scaleScript.ID, Protocol: "http", VUsers: 10, RuntimeState: "running", script: scaleScript.Script, baseScript: scaleScript.Script}}),
+	}
+	if err := store.SaveTest(scaleRec); err != nil {
+		t.Fatalf("SaveTest(scale): %v", err)
+	}
+	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+		ID: tsID, ProjectID: storage.DefaultProjectID,
+		StartAt: now.Add(-time.Minute), EndAt: now.Add(10 * time.Minute), ApprovalState: "approved",
+		RequestedCapacity: &storage.CapacityReservationRequest{VUsers: &tsMaxVU},
+		BoundTestID:       &runID,
+	}); err != nil {
+		t.Fatalf("SaveCapacityReservation(r3): %v", err)
+	}
+	store.qmu.Lock()
+	wTerm, _ := worker.srv.runner.captureExecutionLeaseTerm()
+	store.placements[runID] = wp32PlacementOverlay{
+		ExecutionSlot:       1,
+		ExecutionGeneration: wTerm.generation,
+		PlacementState:      "in_window",
+		ReservedVUsers:      10,
+	}
+	store.qmu.Unlock()
+	if err := primary.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+		t.Fatalf("register primary: %v", err)
+	}
+	if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+		t.Fatalf("register worker: %v", err)
+	}
+	primary.srv.invalidateSlotPeerCache(0)
+	primary.srv.invalidateSlotPeerCache(1)
+	worker.srv.invalidateSlotPeerCache(0)
+
+	scaleBackend := &wp32RuntimeControlBackend{}
+	worker.srv.runner.setExecutionBackend(scaleBackend)
+	pTerm, _ := primary.srv.runner.captureExecutionLeaseTerm()
+	if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+		TestID: runID, RefKey: "R3-VU-1", ProjectID: storage.DefaultProjectID, StartTime: startedAt,
+		TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, GrantID: "g-r3-scale", ReservedVUsers: 10, WindowStartAt: startedAt,
+	}); gErr != nil || !held {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+	}
+	wManaged := managedTestFromRecord(scaleRec)
+	wManaged.executionSlot = 1
+	wManaged.placementState = "in_window"
+	wManaged.reservedVUsers = 10
+	wManaged.StartedAt = &startedAt
+	wCtx, wCancel := context.WithCancel(context.Background())
+	t.Cleanup(wCancel)
+	wManaged.executionCtx = wCtx
+	wManaged.cancel = wCancel
+	wManaged.executionFence = wTerm.ownerID
+	wManaged.executionGeneration = wTerm.generation
+	wManaged.durableExecutionGeneration = wTerm.generation
+	wManaged.remoteActivated = true
+	wManaged.CapacityWindowStartAt = &startedAt
+	wManaged.CapacityWindowEndAt = &capWindowEnd
+	if err := worker.srv.runner.restoreManagedTestRuntimeAndRepair(wManaged); err != nil {
+		t.Fatalf("restoreManagedTestRuntimeAndRepair(worker): %v", err)
+	}
+	worker.srv.runner.mu.Lock()
+	worker.srv.runner.tests[runID] = wManaged
+	worker.srv.runner.observeAndIndexRefKeyLocked(wManaged.RefKey, wManaged.ID)
+	worker.srv.runner.mu.Unlock()
+
+	pManaged := managedTestFromRecord(scaleRec)
+	pManaged.executionSlot = 1
+	pManaged.placementState = "in_window"
+	pManaged.reservedVUsers = 10
+	pManaged.CapacityWindowStartAt = &startedAt
+	pManaged.CapacityWindowEndAt = &capWindowEnd
+	primary.srv.runner.mu.Lock()
+	primary.srv.runner.tests[runID] = pManaged
+	primary.srv.runner.observeAndIndexRefKeyLocked(pManaged.RefKey, pManaged.ID)
+	primary.srv.runner.mu.Unlock()
+
+	// Scaling to 20 exceeds bound timeslot MaxVUsers=15 (even though project quota allows 100) -> MUST be rejected.
+	failScaleStatus, _, failScaleBody := wp34DoJSONRequest(t, http.MethodPatch, primary.http.URL+"/api/v1/tests/"+runID+"/vusers", map[string]any{
+		"group": "g1", "target_vusers": 20, "duration": "0s",
+	})
+	if failScaleStatus == http.StatusOK {
+		t.Fatalf("Finding 2: expected scaling past bound timeslot MaxVUsers=15 to fail, got 200: %s", string(failScaleBody))
+	}
+	// Scaling to 12 fits inside bound timeslot MaxVUsers=15 -> MUST succeed (or proceed past admission validation).
+	okScaleStatus, _, okScaleBody := wp34DoJSONRequest(t, http.MethodPatch, primary.http.URL+"/api/v1/tests/"+runID+"/vusers", map[string]any{
+		"group": "g1", "target_vusers": 12, "duration": "0s",
+	})
+	if okScaleStatus != http.StatusOK {
+		t.Fatalf("Finding 2: expected scaling within bound timeslot (12 <= 15) to succeed, got %d: %s", okScaleStatus, string(okScaleBody))
+	}
+
+	// Finding 3: Non-peeking JSON body mutation retries once across 409 X-APEXLoad-Owner-Mismatch: 1
+	// both when target1 was a stale remote peer AND when target1 was stale local capture.
+	mismatchRunID := "r3-mismatch-retry-run"
+	endTime := now.Add(-5 * time.Second)
+	if err := store.SaveTest(&storage.TestRecord{
+		ID: mismatchRunID, ProjectID: storage.DefaultProjectID, Name: "R3 Mismatch Retry Run",
+		Status: "COMPLETE", ExecutionSlot: 0, PlacementState: "unbound", StartTime: now.Add(-time.Minute), EndTime: &endTime, Groups: []any{},
+	}); err != nil {
+		t.Fatalf("SaveTest(mismatch): %v", err)
+	}
+	primary.srv.runner.mu.Lock()
+	primary.srv.runner.tests[mismatchRunID] = &ManagedTest{
+		ID: mismatchRunID, ProjectID: storage.DefaultProjectID, Name: "R3 Mismatch Retry Run",
+		Status: "COMPLETE", EndedAt: &endTime, CreatedAt: now.Add(-time.Minute),
+		executionSlot: 0, placementState: "completed", Groups: []TestGroup{{Name: "g1", VUsers: 1}},
+	}
+	primary.srv.runner.mu.Unlock()
+	peerHitCount := atomic.Int32{}
+	fakeStalePeer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peerHitCount.Add(1)
+		// Simulate stale peer completing archive finalization between target1 lookup and hop-1 arrival.
+		store.qmu.Lock()
+		store.placements[mismatchRunID] = wp32PlacementOverlay{ExecutionSlot: 0, PlacementState: "completed"}
+		store.qmu.Unlock()
+		w.Header().Set(ownerMismatchHeader, "1")
+		writeError(w, http.StatusConflict, "stale remote peer")
+	}))
+	defer fakeStalePeer.Close()
+	store.qmu.Lock()
+	store.placements[mismatchRunID] = wp32PlacementOverlay{ExecutionSlot: 1, PlacementState: "in_window"}
+	store.qmu.Unlock()
+	primary.srv.slotPeerCacheMu.Lock()
+	primary.srv.slotPeerCache[1] = slotPeerCacheEntry{
+		controllerID: worker.srv.controllerID,
+		peerAddr:     strings.TrimPrefix(fakeStalePeer.URL, "http://"),
+		resolvedAt:   time.Now(),
+	}
+	primary.srv.slotPeerCacheMu.Unlock()
+	notePayload := map[string]any{"body": "Finding 3 remote mismatch retry body"}
+	retryNoteStatus, _, retryNoteBody := wp34DoJSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/tests/"+mismatchRunID+"/notes", notePayload)
+	if retryNoteStatus != http.StatusCreated || peerHitCount.Load() != 1 || !strings.Contains(string(retryNoteBody), "Finding 3 remote mismatch retry body") {
+		t.Fatalf("Finding 3(remote mismatch): status=%d hits=%d body=%s", retryNoteStatus, peerHitCount.Load(), string(retryNoteBody))
+	}
+	// Verify localOwnerMismatchCaptureBody captures partial local reads and populates r.GetBody cleanly on retry.
+	localPayload := []byte(`{"body":"Finding 3 local capture body"}`)
+	localReq := httptest.NewRequest(http.MethodPost, "/api/v1/tests/"+mismatchRunID+"/notes", io.NopCloser(bytes.NewReader(localPayload)))
+	capture := newLocalOwnerMismatchCaptureBody(localReq.Body, requestMaxBodyBytes(localReq))
+	localReq.Body = capture
+	partial := make([]byte, 8)
+	if n, rErr := localReq.Body.Read(partial); rErr != nil || n != 8 {
+		t.Fatalf("local capture partial read: n=%d err=%v", n, rErr)
+	}
+	if !capture.populateGetBodyAfterInterceptedMismatch(localReq) || !canRetryAfterOwnerMismatch(localReq) {
+		t.Fatalf("Finding 3(local capture): expected rewindable body after intercepted mismatch")
+	}
+	if err := resetRequestBodyForRetry(localReq); err != nil {
+		t.Fatalf("resetRequestBodyForRetry: %v", err)
+	}
+	replayed, err := io.ReadAll(localReq.Body)
+	if err != nil || string(replayed) != string(localPayload) {
+		t.Fatalf("Finding 3(local capture): replayed=%q err=%v, want %q", string(replayed), err, string(localPayload))
+	}
+
+	// Finding 4: Note created on terminal in_window worker run BEFORE run_archives exists persists archive_refresh_jobs,
+	// both worker and Primary skip while still in_window, and Primary processes it after CompleteArchiveFinalization transitions completed.
+	archiveRoot := t.TempDir()
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", archiveRoot)
+	t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+	r3ArchQuota := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r3-archive-refresh.db"))
+	r3ArchOverlay := sqliteOverlay(r3ArchQuota)
+	r3ArchTest, r3ArchRec := createArchiveFinalizationTest(t, r3ArchQuota.SQLiteStore, "r3-worker-inwin-archive", archiveRoot)
+	if err := os.Remove(filepath.Join(archiveRoot, r3ArchTest.ID, testNotesArchiveFileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("remove initial test_notes.json: %v", err)
+	}
+	// Place run in worker slot 1, placement_state=in_window, WITH pending archive_finalization_jobs and NO run_archives row yet.
+	if err := r3ArchQuota.DeleteRunArchive(r3ArchTest.ID); err != nil {
+		t.Fatalf("DeleteRunArchive: %v", err)
+	}
+	finalJob := &storage.ArchiveFinalizationJob{
+		TestID:        r3ArchTest.ID,
+		ProjectID:     r3ArchTest.ProjectID,
+		IntentToken:   "r3-fin-intent-1",
+		ArchiveRecord: *r3ArchRec,
+	}
+	if err := r3ArchQuota.SaveArchiveFinalizationJob(finalJob); err != nil {
+		t.Fatalf("SaveArchiveFinalizationJob: %v", err)
+	}
+	r3ArchQuota.qmu.Lock()
+	r3ArchQuota.placements[r3ArchTest.ID] = wp32PlacementOverlay{ExecutionSlot: 1, PlacementState: "in_window"}
+	r3ArchQuota.qmu.Unlock()
+	// Simulate pre-completion worker note edit before run_archives row is committed:
+	if err := r3ArchOverlay.CreateTestNoteAndArchiveRefresh(&storage.TestNote{
+		ID: "r3-note-during-upload", TestID: r3ArchTest.ID, Body: "note during archive upload",
+		CreatedBy: "op", UpdatedBy: "op", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("CreateTestNoteAndArchiveRefresh: %v", err)
+	}
+	refreshJob, err := r3ArchOverlay.GetArchiveRefreshJob(r3ArchTest.ID)
+	if err != nil || refreshJob == nil {
+		t.Fatalf("Finding 4: expected archive_refresh_jobs persisted during in_window before run_archives, got (%v, %v)", refreshJob, err)
+	}
+	// Worker slot 1 calling processArchiveRefreshJob -> MUST leave refreshJob untouched for Primary!
+	wArchRunner := NewTestRunner(1, NewHub(), r3ArchOverlay, WithExecutionLeadership(newSlotExecutionLeadership(&fakeLeaseStore{dfltOK: true}, "r3-w1", 1)))
+	wArchRunner.leadership.leader.Store(true)
+	wArchRunner.leadership.reconciling.Store(false)
+	if err := wArchRunner.processArchiveRefreshJob(context.Background(), refreshJob); err != nil {
+		t.Fatalf("worker processArchiveRefreshJob: %v", err)
+	}
+	// Primary slot 0 also skips while placement_state is still in_window.
+	pArchRunner := NewTestRunner(1, NewHub(), r3ArchOverlay)
+	if err := pArchRunner.processArchiveRefreshJob(context.Background(), refreshJob); err != nil {
+		t.Fatalf("Primary pre-completed processArchiveRefreshJob: %v", err)
+	}
+	stillPending, err := r3ArchOverlay.GetArchiveRefreshJob(r3ArchTest.ID)
+	if err != nil || stillPending == nil || stillPending.IntentToken != refreshJob.IntentToken {
+		t.Fatalf("Finding 4: expected refresh job pending while in_window, got (%+v, %v)", stillPending, err)
+	}
+	// Initial archive finalization commits run_archives (refreshToken="") -> closes placement_state='completed' and preserves refreshJob.
+	committed, err := r3ArchOverlay.CompleteArchiveFinalization(r3ArchTest.ID, finalJob.IntentToken, "", r3ArchRec)
+	if err != nil || !committed {
+		t.Fatalf("CompleteArchiveFinalization: committed=%v err=%v", committed, err)
+	}
+	r3ArchQuota.qmu.Lock()
+	r3ArchQuota.placements[r3ArchTest.ID] = wp32PlacementOverlay{ExecutionSlot: 1, PlacementState: "completed"}
+	r3ArchQuota.qmu.Unlock()
+	// Now Primary slot 0 runs processArchiveRefreshJob -> embeds r3-note-during-upload into test_notes.json and deletes refreshJob.
+	if err := pArchRunner.processArchiveRefreshJob(context.Background(), stillPending); err != nil {
+		t.Fatalf("Primary processArchiveRefreshJob: %v", err)
+	}
+	if _, err := r3ArchOverlay.GetArchiveRefreshJob(r3ArchTest.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("Finding 4: expected archive_refresh_jobs deleted after Primary refresh, got err=%v", err)
+	}
+	committedArchive, err := r3ArchOverlay.GetRunArchive(r3ArchTest.ID)
+	if err != nil || committedArchive == nil {
+		t.Fatalf("Finding 4: GetRunArchive after Primary refresh: (%+v, %v)", committedArchive, err)
+	}
+	notesRaw, err := os.ReadFile(filepath.Join(committedArchive.ArchivePath, testNotesArchiveFileName))
+	if err != nil || !strings.Contains(string(notesRaw), "note during archive upload") {
+		t.Fatalf("Finding 4: expected refreshed archive at %q to include note uploaded during in_window, err=%v raw=%s", committedArchive.ArchivePath, err, string(notesRaw))
 	}
 }

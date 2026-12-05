@@ -130,11 +130,22 @@ func (s *SQLiteStore) SaveFleetPool(pool *FleetPool) error {
 // CreateFleetPoolWithMembers creates the pool and its initial membership in a
 // single transaction so a bad member cannot leave an orphaned partial pool.
 func (s *SQLiteStore) CreateFleetPoolWithMembers(pool *FleetPool, members []*FleetPoolMember) error {
+	_, err := s.createFleetPoolWithMembersInternal(context.Background(), pool, members, "", 0, false)
+	return err
+}
+
+// CreateFleetPoolWithMembersIfLeaseHeld creates the pool and its initial
+// membership while fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) CreateFleetPoolWithMembersIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, pool *FleetPool, members []*FleetPoolMember) (bool, error) {
+	return s.createFleetPoolWithMembersInternal(ctx, pool, members, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) createFleetPoolWithMembersInternal(ctx context.Context, pool *FleetPool, members []*FleetPoolMember, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, error) {
 	if pool == nil || strings.TrimSpace(pool.ID) == "" {
-		return errors.New("fleet pool id is required")
+		return false, errors.New("fleet pool id is required")
 	}
 	if strings.TrimSpace(pool.Name) == "" || strings.TrimSpace(pool.CloudProvider) == "" {
-		return errors.New("fleet pool name and cloud provider are required")
+		return false, errors.New("fleet pool name and cloud provider are required")
 	}
 	if pool.Status == "" {
 		pool.Status = "active"
@@ -145,12 +156,16 @@ func (s *SQLiteStore) CreateFleetPoolWithMembers(pool *FleetPool, members []*Fle
 		pool.CreatedAt = now
 	}
 	pool.UpdatedAt = now
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO fleet_pools (
+	held, prep, err := prepareWorkerSlotAndPrimaryLeasesTx(ctx, tx, s.db.dialect, pool.ExecutionSlot, primaryOwnerID, primaryGeneration, fencePrimary)
+	if err != nil || !held {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO fleet_pools (
 		id, name, description, cloud_provider, region, min_size, max_size, desired_size, status, tags_json,
 		cluster_id, execution_target_id, execution_slot, allocation_json, domain_id, lifecycle_mode, warm_floor,
 		readiness_timeout_seconds, idle_grace_seconds, runtime_profile_id, capacity_admission, created_at, updated_at)
@@ -159,17 +174,23 @@ func (s *SQLiteStore) CreateFleetPoolWithMembers(pool *FleetPool, members []*Fle
 		pool.ExecutionTargetID, pool.ExecutionSlot, marshalAllocation(pool.Allocation), pool.DomainID, pool.LifecycleMode, pool.WarmFloor,
 		pool.ReadinessTimeoutSeconds, pool.IdleGraceSeconds, pool.RuntimeProfileID, pool.CapacityAdmission,
 		pool.CreatedAt, pool.UpdatedAt); err != nil {
-		return err
+		return true, err
 	}
 	if strings.TrimSpace(pool.ExecutionTargetID) != "" {
 		if err := lockAndVerifyExecutionTargetSlotTx(tx, pool.ExecutionTargetID, pool.ExecutionSlot); err != nil {
-			return err
+			return true, err
 		}
 	}
 	if err := replaceFleetPoolMembersTx(tx, pool.ID, members); err != nil {
-		return err
+		return true, err
 	}
-	return tx.Commit()
+	if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, pool.ExecutionSlot, false); err != nil {
+		return true, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func lockAndVerifyExecutionTargetSlotTx(tx *storeTx, targetID string, expectedSlot int) error {

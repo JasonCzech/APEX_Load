@@ -1680,6 +1680,15 @@ func (o *sqliteStoreOverlay) CreateExecutionTarget(a0 *storage.ExecutionTarget) 
 	return o.base().CreateExecutionTarget(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateExecutionTargetIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.ExecutionTarget) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateExecutionTargetIfLeaseHeld(context.Context, string, uint64, *storage.ExecutionTarget) (bool, error)
+	}); ok {
+		return fake.CreateExecutionTargetIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().CreateExecutionTargetIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) CreateExternalResultImportIfAbsent(a0 *storage.ExternalResultImport) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		CreateExternalResultImportIfAbsent(*storage.ExternalResultImport) (bool, error)
@@ -1696,6 +1705,15 @@ func (o *sqliteStoreOverlay) CreateFleetPoolWithMembers(a0 *storage.FleetPool, a
 		return fake.CreateFleetPoolWithMembers(a0, a1)
 	}
 	return o.base().CreateFleetPoolWithMembers(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) CreateFleetPoolWithMembersIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.FleetPool, a4 []*storage.FleetPoolMember) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateFleetPoolWithMembersIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember) (bool, error)
+	}); ok {
+		return fake.CreateFleetPoolWithMembersIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().CreateFleetPoolWithMembersIfLeaseHeld(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) CreateImportAsset(a0 *storage.ImportAsset) error {
@@ -9216,6 +9234,15 @@ func (o *sqliteStoreOverlay) UpdateExecutionTargetIfUnchanged(a0 *storage.Execut
 		return fake.UpdateExecutionTargetIfUnchanged(a0, a1)
 	}
 	return o.base().UpdateExecutionTargetIfUnchanged(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) UpdateExecutionTargetIfUnchangedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.ExecutionTarget, a4 time.Time) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateExecutionTargetIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.ExecutionTarget, time.Time) (bool, bool, error)
+	}); ok {
+		return fake.UpdateExecutionTargetIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateExecutionTargetIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) UpdateFleetPoolAndRebindSlotIfLeaseHeld(a0 context.Context, a1 int, a2 *storage.FleetPool, a3 []*storage.FleetPoolMember, a4 bool, a5 time.Time, a6 func(projectID string) (bool, error), a7 string, a8 uint64) (bool, bool, error) {

@@ -855,6 +855,9 @@ type ManagedTest struct {
 	// follows admission (run_adoption.go).
 	continuityCheckpoint      string
 	continuityArmedGeneration uint64
+	// interruptedProofGate serializes concurrent automatic interrupted-run proof attempts
+	// (settle loop vs terminal retry) without blocking operator attestation.
+	interruptedProofGate chan struct{}
 	// rolledBackArchiveSources are evacuation replacement candidates whose
 	// staging this process saw positively rolled back before any CommitWork,
 	// still waiting to leave the run's archive collection intent because the

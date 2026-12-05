@@ -520,12 +520,11 @@ func (tr *TestRunner) processArchiveRefreshJob(ctx context.Context, snapshot *st
 			return fmt.Errorf("archive refresh project %q does not match test project %q", current.ProjectID, durableTest.ProjectID)
 		}
 		ownSlot := tr.runnerExecutionSlot()
+		if ownSlot != 0 {
+			return nil
+		}
 		ps := recordEffectivePlacementState(durableTest)
-		if ownSlot == 0 {
-			if durableTest.ExecutionSlot != 0 && ps != "completed" {
-				return nil
-			}
-		} else if durableTest.ExecutionSlot != ownSlot || ps != "in_window" {
+		if durableTest.ExecutionSlot != 0 && ps != "completed" {
 			return nil
 		}
 	} else if tr.runnerExecutionSlot() != 0 {

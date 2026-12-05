@@ -77,16 +77,9 @@ func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	if req.NewWindowEndAt != nil && !req.NewWindowEndAt.IsZero() {
-		if err := s.validatePrimaryWindowExtensionForQuota(req.TestID, req.NewReservedVUsers, req.NewWindowEndAt.UTC()); err != nil {
-			if errors.Is(err, errStartAdmissionEvidenceStale) {
-				writeJSON(w, http.StatusOK, runQuotaResponse{
-					Accepted:     false,
-					ErrorCode:    "quota_exceeded",
-					ErrorMessage: err.Error(),
-				})
-				return
-			}
+	if (req.NewWindowEndAt != nil && !req.NewWindowEndAt.IsZero()) ||
+		s.shouldValidatePrimaryVUserQuotaRaise(req.TestID, req.NewReservedVUsers) {
+		if err := s.validatePrimaryWindowExtensionForQuota(req.TestID, req.NewReservedVUsers, req.NewWindowEndAt); err != nil {
 			writeJSON(w, http.StatusOK, runQuotaResponse{
 				Accepted:     false,
 				ErrorCode:    "quota_exceeded",
@@ -351,7 +344,20 @@ func (s *Server) ensureManagedTestHydratedForCommand(idOrRef string) error {
 	return err
 }
 
-func (s *Server) validatePrimaryWindowExtensionForQuota(testID string, newReservedVUsers int, newEndAt time.Time) error {
+func (s *Server) shouldValidatePrimaryVUserQuotaRaise(testID string, newReservedVUsers int) bool {
+	if s == nil || s.runner == nil || strings.TrimSpace(testID) == "" {
+		return false
+	}
+	s.runner.mu.RLock()
+	defer s.runner.mu.RUnlock()
+	test := s.runner.tests[testID]
+	if test == nil {
+		return false
+	}
+	return newReservedVUsers > test.reservedVUsers || newReservedVUsers > test.TotalVUsers
+}
+
+func (s *Server) validatePrimaryWindowExtensionForQuota(testID string, newReservedVUsers int, requestedEndAt *time.Time) error {
 	if s == nil || s.runner == nil {
 		return nil
 	}
@@ -378,7 +384,18 @@ func (s *Server) validatePrimaryWindowExtensionForQuota(testID string, newReserv
 	if conflictStart.Before(evidenceStart) {
 		evidenceStart = conflictStart
 	}
-	if !newEndAt.After(evidenceStart) {
+	openEnded := false
+	var targetEndAt time.Time
+	if requestedEndAt != nil && !requestedEndAt.IsZero() {
+		targetEndAt = requestedEndAt.UTC()
+	} else if test.CapacityWindowEndAt != nil && !test.CapacityWindowEndAt.IsZero() {
+		targetEndAt = test.CapacityWindowEndAt.UTC()
+	} else {
+		full := launchWindowForTestAt(test, originalStart, now)
+		openEnded = full.OpenEnded
+		targetEndAt = full.EndAt.UTC()
+	}
+	if !openEnded && !targetEndAt.After(evidenceStart) {
 		s.runner.mu.RUnlock()
 		return nil
 	}
@@ -391,9 +408,10 @@ func (s *Server) validatePrimaryWindowExtensionForQuota(testID string, newReserv
 	s.runner.mu.RUnlock()
 
 	evidenceWindow := LaunchWindow{
+		OpenEnded:       openEnded,
 		StartAt:         evidenceStart,
-		EndAt:           newEndAt,
-		DurationSeconds: int(newEndAt.Sub(evidenceStart).Seconds()),
+		EndAt:           targetEndAt,
+		DurationSeconds: int(targetEndAt.Sub(evidenceStart).Seconds()),
 	}
 	evidence := s.runner.loadLaunchWindowEvidenceWithBoundTimeslotForProject(evidenceWindow, timeslotID, projectID, poolID)
 
@@ -414,19 +432,21 @@ func (s *Server) validatePrimaryWindowExtensionForQuota(testID string, newReserv
 	}
 	if proposal.TimeslotID != nil && strings.TrimSpace(*proposal.TimeslotID) != "" && s.runner.reservationStore != nil {
 		tsWindow := LaunchWindow{
+			OpenEnded:       openEnded,
 			StartAt:         launchStart,
-			EndAt:           newEndAt,
-			DurationSeconds: int(newEndAt.Sub(launchStart).Seconds()),
+			EndAt:           targetEndAt,
+			DurationSeconds: int(targetEndAt.Sub(launchStart).Seconds()),
 		}
 		if err := s.runner.validateExplicitTimeslotWindowLocked(&proposal, tsWindow, evidence); err != nil {
 			return err
 		}
 	}
-	if newEndAt.After(conflictStart) {
+	if openEnded || targetEndAt.After(conflictStart) {
 		cWindow := LaunchWindow{
+			OpenEnded:       openEnded,
 			StartAt:         conflictStart,
-			EndAt:           newEndAt,
-			DurationSeconds: int(newEndAt.Sub(conflictStart).Seconds()),
+			EndAt:           targetEndAt,
+			DurationSeconds: int(targetEndAt.Sub(conflictStart).Seconds()),
 		}
 		if conflicts := s.runner.launchWindowConflictsWithEvidenceLocked(&proposal, cWindow, conflictStart, proposal.ID, "", evidence); len(conflicts) > 0 {
 			return fmt.Errorf("runtime adjustment conflicts with launch window: %s", conflicts[0].Message)
@@ -496,6 +516,22 @@ func workerWithinReservedQuotaWindowLocked(test, proposal *ManagedTest, now time
 		return !proposedWindow.OpenEnded && !proposedWindow.EndAt.After(*test.CapacityWindowEndAt)
 	}
 	return proposal.Duration <= test.Duration && proposal.CumulativePause <= test.CumulativePause
+}
+
+func runtimeProposalWindowEnd(proposal *ManagedTest, now time.Time) *time.Time {
+	if proposal == nil {
+		return nil
+	}
+	start := calendarTestStart(proposal)
+	if start.IsZero() {
+		start = now.UTC()
+	}
+	proposedWindow := launchWindowForTestAt(proposal, start, now.UTC())
+	if proposedWindow.OpenEnded || proposedWindow.EndAt.IsZero() {
+		return nil
+	}
+	endUTC := proposedWindow.EndAt.UTC()
+	return &endUTC
 }
 
 func (tr *TestRunner) workerBypassesMirrorQuotaLocked(test, proposal *ManagedTest, now time.Time) bool {

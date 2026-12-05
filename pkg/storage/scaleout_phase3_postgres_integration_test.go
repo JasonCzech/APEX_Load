@@ -909,3 +909,172 @@ func TestPostgresPhase3Round2ConcurrencySlotGuardAndGenerations(t *testing.T) {
 		t.Fatalf("Finding 2(PG): expected ErrFleetPoolRebindLiveTablesRequirePrimary from inside tx, got %v", err)
 	}
 }
+
+func TestPostgresPhase3Round3ConcurrencyAndLifecycleFixes(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "phase3_r3_fixes")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	acq0, term0, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "pg-r3-primary", now, 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+	// Raise slot 0 generation to 7 so we verify cluster-wide MAX(generation) fast-forward on direct Create*.
+	for i := 0; i < 6; i++ {
+		if err := s.ReleaseSchedulerLease(ExecutionLeaseName, term0.OwnerID); err != nil {
+			t.Fatalf("release slot 0(%d): %v", i, err)
+		}
+		acq0, term0, err = s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, fmt.Sprintf("pg-r3-primary-%d", i), now.Add(time.Duration(i+1)*time.Second), 2*time.Minute)
+		if err != nil || !acq0 {
+			t.Fatalf("reacquire slot 0(%d): %v %v", i, err, acq0)
+		}
+	}
+
+	// Finding 5: CreateExecutionTarget & CreateFleetPoolWithMembers on inactive slot >= 1 fast-forward lease generation past cluster max.
+	etNew := &ExecutionTarget{
+		ID: "pg-r3-et-direct", Name: "PG R3 ET Direct", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 2, Static: &StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9701"}},
+	}
+	if held, err := s.CreateExecutionTargetIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, etNew); err != nil || !held {
+		t.Fatalf("CreateExecutionTargetIfLeaseHeld: held=%v err=%v", held, err)
+	}
+	ln2, _ := ExecutionLeaseNameForSlot(2)
+	l2, exists2, _ := s.SchedulerLeaseStateContext(ctx, ln2)
+	if !exists2 || l2.Generation <= term0.Generation {
+		t.Fatalf("Finding 5(ET): expected slot 2 gen > cluster max %d, got exists=%v gen=%d", term0.Generation, exists2, l2.Generation)
+	}
+	poolNew := &FleetPool{
+		ID: "pg-r3-pool-direct", Name: "PG R3 Pool Direct", CloudProvider: "static", Status: "active",
+		ExecutionSlot: 3,
+	}
+	if held, err := s.CreateFleetPoolWithMembersIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, poolNew, nil); err != nil || !held {
+		t.Fatalf("CreateFleetPoolWithMembersIfLeaseHeld: held=%v err=%v", held, err)
+	}
+	ln3, _ := ExecutionLeaseNameForSlot(3)
+	l3, exists3, _ := s.SchedulerLeaseStateContext(ctx, ln3)
+	if !exists3 || l3.Generation <= l2.Generation {
+		t.Fatalf("Finding 5(Pool): expected slot 3 gen > %d, got exists=%v gen=%d", l2.Generation, exists3, l3.Generation)
+	}
+
+	// Finding 5 (active slot preservation): If slot 1 IS already active, CreateExecutionTarget on slot 1 must NOT expire/clobber slot 1 lease.
+	ln1, _ := ExecutionLeaseNameForSlot(1)
+	acq1, term1, err := s.TryAcquireSchedulerLeaseTerm(ln1, "pg-r3-w1", now.Add(10*time.Second), 2*time.Minute)
+	if err != nil || !acq1 {
+		t.Fatalf("acquire slot 1: %v %v", acq1, err)
+	}
+	etOnActive := &ExecutionTarget{
+		ID: "pg-r3-et-active1", Name: "PG R3 Active Slot 1", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 1, Static: &StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9702"}},
+	}
+	if held, err := s.CreateExecutionTargetIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, etOnActive); err != nil || !held {
+		t.Fatalf("CreateExecutionTargetIfLeaseHeld(active slot 1): held=%v err=%v", held, err)
+	}
+	l1After, _, _ := s.SchedulerLeaseStateContext(ctx, ln1)
+	if l1After.OwnerID != term1.OwnerID || l1After.Generation != term1.Generation || l1After.Expired {
+		t.Fatalf("Finding 5(active slot preservation): expected active slot 1 untouched (%+v), got %+v", term1, l1After)
+	}
+
+	// Finding 1: Stale Primary generation rejected on UpdateExecutionTargetIfUnchangedIfLeaseHeld, and
+	// concurrent UpdateExecutionTargetIfUnchangedIfLeaseHeld vs RebindIdleFleetPoolSlotIfLeaseHeld never 40P01 deadlock.
+	etRace := &ExecutionTarget{
+		ID: "pg-r3-et-race", Name: "PG R3 ET Race", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 0, Static: &StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9703"}},
+	}
+	if err := s.CreateExecutionTarget(etRace); err != nil {
+		t.Fatalf("CreateExecutionTarget(etRace): %v", err)
+	}
+	etRace.ExecutionSlot = 4
+	if held, _, err := s.UpdateExecutionTargetIfUnchangedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation-1, etRace, etRace.UpdatedAt); err != nil || held {
+		t.Fatalf("Finding 1: expected stale Primary gen rejected with held=false, got held=%v err=%v", held, err)
+	}
+	poolRace := &FleetPool{
+		ID: "pg-r3-pool-race", Name: "PG R3 Pool Race", CloudProvider: "static", Status: "active", ExecutionSlot: 0,
+	}
+	if err := s.CreateFleetPoolWithMembers(poolRace, nil); err != nil {
+		t.Fatalf("CreateFleetPoolWithMembers(poolRace): %v", err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		etCopy := *etRace
+		etCopy.ExecutionSlot = 4
+		_, _, uErr := s.UpdateExecutionTargetIfUnchangedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, &etCopy, etCopy.UpdatedAt)
+		if uErr != nil && !errors.Is(uErr, ErrExecutionTargetReferenced) {
+			errs <- fmt.Errorf("UpdateExecutionTargetIfUnchangedIfLeaseHeld: %w", uErr)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		_, rErr := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, poolRace.ID, 5, nil, term0.OwnerID, term0.Generation)
+		if rErr != nil {
+			errs <- fmt.Errorf("RebindIdleFleetPoolSlotIfLeaseHeld: %w", rErr)
+		}
+	}()
+	wg.Wait()
+	close(errs)
+	for cErr := range errs {
+		t.Fatalf("Finding 1 concurrent Rank 1->Rank 2->Rank 4 deadlock/error: %v", cErr)
+	}
+
+	// Finding 4: CreateTestNoteAndArchiveRefreshIfLeaseHeld on slot 1 in_window BEFORE run_archives exists
+	// persists archive_refresh_jobs, and CompleteArchiveFinalization(refreshToken="") preserves it + closes completed.
+	r4Test := &TestRecord{
+		ID: "pg-r3-f4-run", RefKey: "PGR3-F4", ProjectID: DefaultProjectID, Name: "PG R3 F4",
+		Status: "QUEUED", StartTime: now, Groups: []any{},
+	}
+	if err := s.SaveTest(r4Test); err != nil {
+		t.Fatalf("SaveTest(f4): %v", err)
+	}
+	if held, _, gErr := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID: r4Test.ID, RefKey: r4Test.RefKey, ProjectID: DefaultProjectID, StartTime: now,
+		TargetSlot: 1, GrantOwnerID: term1.OwnerID, GrantGeneration: term1.Generation, GrantID: "g-r3-f4", ReservedVUsers: 1, WindowStartAt: now,
+	}); gErr != nil || !held {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld(f4): held=%v err=%v", held, gErr)
+	}
+	r4Start := *r4Test
+	r4Start.Status = "INITIALIZING"
+	endTime := now.Add(time.Second)
+	r4Start.ExecutionGeneration = term1.Generation
+	if saved, sErr := s.SaveTestStartWithGrantAcceptance(&r4Start, ln1, term1.OwnerID, TestStartGrantAcceptance{
+		GrantID: "g-r3-f4", ExpectedGeneration: term1.Generation,
+	}, DefaultDeploymentLeaseName, "", ""); sErr != nil || !saved {
+		t.Fatalf("SaveTestStartWithGrantAcceptance(f4): saved=%v err=%v", saved, sErr)
+	}
+	finJob := &ArchiveFinalizationJob{
+		TestID: r4Test.ID, ProjectID: DefaultProjectID, IntentToken: "pg-r3-fin-1",
+		ArchiveRecord: RunArchiveRecord{TestID: r4Test.ID, ArchivePath: "/archive/r3", ManifestPath: "/archive/r3/manifest.json", CreatedAt: now, CompletedAt: endTime},
+	}
+	if err := s.SaveArchiveFinalizationJob(finJob); err != nil {
+		t.Fatalf("SaveArchiveFinalizationJob: %v", err)
+	}
+	if res, uErr := s.UpdateTestStatusIfActiveAndLeaseHeld(r4Test.ID, "COMPLETE", &endTime, "", ln1, term1.OwnerID); uErr != nil || res != TestStatusTransitionUpdated {
+		t.Fatalf("UpdateTestStatusIfActiveAndLeaseHeld(COMPLETE): res=%+v err=%v", res, uErr)
+	}
+	if ok, nErr := s.CreateTestNoteAndArchiveRefreshIfLeaseHeld(&TestNote{
+		ID: "pg-r3-note-inwin", TestID: r4Test.ID, Body: "pg inwin note before archive commit",
+		CreatedBy: "op", UpdatedBy: "op", CreatedAt: now, UpdatedAt: endTime,
+	}, ln1, term1.OwnerID); nErr != nil || !ok {
+		t.Fatalf("CreateTestNoteAndArchiveRefreshIfLeaseHeld(slot1 in_window): ok=%v err=%v", ok, nErr)
+	}
+	rJob, rErr := s.GetArchiveRefreshJob(r4Test.ID)
+	if rErr != nil || rJob == nil {
+		t.Fatalf("Finding 4(PG): expected archive_refresh_jobs row before run_archives, got (%+v, %v)", rJob, rErr)
+	}
+	if okFin, fErr := s.CompleteArchiveFinalization(r4Test.ID, finJob.IntentToken, "", &finJob.ArchiveRecord); fErr != nil || !okFin {
+		t.Fatalf("CompleteArchiveFinalization: ok=%v err=%v", okFin, fErr)
+	}
+	gotAfterFin, _ := s.GetTest(r4Test.ID)
+	if gotAfterFin == nil || gotAfterFin.PlacementState != "completed" {
+		t.Fatalf("Finding 4(PG): expected placement_state='completed', got %+v", gotAfterFin)
+	}
+	rJobAfterFin, rAfterErr := s.GetArchiveRefreshJob(r4Test.ID)
+	if rAfterErr != nil || rJobAfterFin == nil || rJobAfterFin.IntentToken != rJob.IntentToken {
+		t.Fatalf("Finding 4(PG): expected CompleteArchiveFinalization to preserve refresh job (%s), got (%+v, %v)", rJob.IntentToken, rJobAfterFin, rAfterErr)
+	}
+}

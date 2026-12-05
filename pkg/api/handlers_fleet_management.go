@@ -131,15 +131,32 @@ func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	creator, supported := s.store.(interface {
+	if fencedCreator, supported := s.store.(interface {
+		CreateFleetPoolWithMembersIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember) (bool, error)
+	}); supported && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		held, err := fencedCreator.CreateFleetPoolWithMembersIfLeaseHeld(r.Context(), term.ownerID, term.generation, &req, req.Members)
+		if err != nil {
+			writeFleetMembershipError(w, err, http.StatusBadRequest)
+			return
+		}
+		if !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else if creator, supported := s.store.(interface {
 		CreateFleetPoolWithMembers(pool *storage.FleetPool, members []*storage.FleetPoolMember) error
-	})
-	if !supported {
+	}); supported {
+		if err := creator.CreateFleetPoolWithMembers(&req, req.Members); err != nil {
+			writeFleetMembershipError(w, err, http.StatusBadRequest)
+			return
+		}
+	} else {
 		writeError(w, http.StatusNotImplemented, "atomic fleet pool creation is not supported by this storage backend")
-		return
-	}
-	if err := creator.CreateFleetPoolWithMembers(&req, req.Members); err != nil {
-		writeFleetMembershipError(w, err, http.StatusBadRequest)
 		return
 	}
 	s.recordAuditEvent(r, "fleet.pool.create", "success", "fleet_pool", req.ID, "", map[string]any{
