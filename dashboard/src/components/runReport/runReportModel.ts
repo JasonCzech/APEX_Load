@@ -62,6 +62,12 @@ export function formatMsValue(value: number | undefined): string {
   return formatNumber(value, value >= 100 ? 0 : 1)
 }
 
+// Throughput by the vocabulary's rule: one decimal from 1/s, two below it, and
+// "<0.01" for a rate that is not zero.
+function formatRate(value: number): string {
+  return value > 0 && value < 0.01 ? `<${formatNumber(0.01, 2)}` : formatNumber(value, Math.abs(value) >= 1 ? 1 : 2)
+}
+
 export function formatPct(value: number | undefined, digits = 2): string {
   if (!finite(value)) return MISSING_VALUE
   return formatReportPercent(value, digits)
@@ -113,11 +119,16 @@ export function buildReportKpis(
   metricHistory: MetricsHistoryPoint[] = history,
 ): ReportKpi[] {
   const overview = reportPopulationOverview(report, population)
+  const peakTps = overview?.peak_tps
 
+  // Labels, units and rounding are the Run Results vocabulary's
+  // (metricVocabulary.ts). They are written out here because this module is on
+  // the Test execution route, which that table is kept off;
+  // runReportVocabulary.test.ts holds the two together.
   return [
     {
       id: 'avgLatency',
-      label: 'Avg latency',
+      label: 'Avg response time',
       value: formatMs(overview?.avg_response_ms),
       tone: 'neutral',
       delta: baselineDiff.avgLatency?.label,
@@ -126,7 +137,7 @@ export function buildReportKpis(
     },
     {
       id: 'p95',
-      label: 'P95 latency',
+      label: 'P95 response time',
       value: formatMs(overview?.p95_ms),
       tone: overview?.p95_ms && overview.p95_ms > 0 ? 'neutral' : 'warn',
       delta: baselineDiff.p95?.label,
@@ -136,9 +147,9 @@ export function buildReportKpis(
     },
     {
       id: 'p99',
-      label: 'P99 latency',
+      label: 'P99 response time',
       value: formatMs(overview?.p99_ms),
-      tone: overview?.p99_ms && overview.p99_ms > 0 ? 'neutral' : 'neutral',
+      tone: 'neutral',
       sparkline: sparkline(metricHistory, 'p99'),
       percentileQuality: overview?.percentile_quality,
     },
@@ -153,8 +164,8 @@ export function buildReportKpis(
     },
     goalAttainmentKpi(report?.overview?.goal_attainment, history) ?? {
       id: 'peakTps',
-      label: 'Peak TPS (attempts/s)',
-      value: formatNumber(overview?.peak_tps, 1),
+      label: 'Peak throughput',
+      value: finite(peakTps) ? `${formatRate(peakTps)} /s` : MISSING_VALUE,
       tone: 'neutral',
       delta: baselineDiff.peakTps?.label,
       deltaTone: baselineDiff.peakTps?.tone,
@@ -172,9 +183,10 @@ export function buildReportKpis(
   ]
 }
 
-// A goal or traffic-profile run leads with its goal: the TPS it delivered
-// against the TPS it was asked for, and how much of the run was on target.
-// This takes the peak TPS card's place; the peak stays in Performance.
+// A goal or traffic-profile run leads with its target: the throughput it
+// delivered against the throughput it was asked for, and how much of the run
+// was on target. This takes the peak throughput card's place; the peak stays
+// in Performance.
 function goalAttainmentKpi(attainment: RunArchiveOverview['goal_attainment'], history: MetricsHistoryPoint[]): ReportKpi | undefined {
   if (!attainment || attainment.windows <= 0) return undefined
   const off = attainment.over_windows + attainment.under_windows
@@ -183,12 +195,12 @@ function goalAttainmentKpi(attainment: RunArchiveOverview['goal_attainment'], hi
       : off > 0 ? ' off' : ''
   return {
     id: 'goalTps',
-    label: 'TPS delivered / goal',
-    value: `${formatNumber(attainment.achieved_average_tps, 1)} / ${formatNumber(attainment.target_average_tps, 1)}`,
+    label: 'Throughput / target',
+    value: `${formatRate(attainment.achieved_average_tps)} / ${formatRate(attainment.target_average_tps)} /s`,
     tone: off === 0 ? 'good' : off / attainment.windows > 0.2 ? 'warn' : 'neutral',
     delta: off === 0
-      ? `On goal (±${attainment.tolerance_pct}%) throughout`
-      : `${off} of ${attainment.windows} ${attainment.window_seconds}-second windows${direction} goal`,
+      ? `On target (±${attainment.tolerance_pct}%) throughout`
+      : `${off} of ${attainment.windows} ${attainment.window_seconds}-second windows${direction} target`,
     deltaTone: off === 0 ? 'good' : 'warn',
     sparkline: sparkline(history, 'tps'),
   }

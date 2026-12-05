@@ -35,16 +35,103 @@ export function sampleTimeline(data: MetricsHistoryPoint[], keys: string[], widt
   return [...selected].sort((a, b) => a - b).map(index => data[index])
 }
 
-export function parseTimelineTime(value: string, mode: 'relative' | 'clock', origin: number): number | null {
+/**
+ * A moment in the viewer's zone as ISO-8601 with its offset:
+ * "2026-10-05T07:00:10.000-05:00". Clock-time entry reads it back exactly,
+ * to the millisecond and across midnight or a daylight-saving change.
+ */
+export function localTimestamp(timestamp: number): string {
+  const date = new Date(timestamp)
+  const pad = (value: number, width = 2) => String(value).padStart(width, '0')
+  const offset = -date.getTimezoneOffset()
+  const zone = `${offset < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}${zone}`
+}
+
+export interface ClockTimeOptions {
+  /**
+   * The run's range: the earliest moment a window may start and the last
+   * sample. A bare clock time is the first time the clock reads it in here.
+   */
+  range?: readonly [number, number]
+  /** The viewer's zone when it is not the browser's (tests). */
+  timeZone?: string
+}
+
+const BARE_CLOCK_TIME = /^(\d{2}):(\d{2})(?::(\d{2}(?:\.\d{1,3})?))?$/
+
+/** The date and time a zone's clocks show at an instant. */
+function wallClock(time: number, timeZone?: string) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(new Date(time))
+  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find(item => item.type === type)?.value)
+  return { year: part('year'), month: part('month'), day: part('day'), hour: part('hour'), minute: part('minute'), second: part('second') }
+}
+
+/** How far a zone's clocks are ahead of UTC at an instant, in milliseconds. */
+function zoneOffset(time: number, timeZone?: string): number {
+  const wall = wallClock(time, timeZone)
+  return Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - Math.floor(time / 1000) * 1000
+}
+
+/**
+ * The instants at which a zone's clocks read a time on a date: one; none when
+ * the clocks skip it (daylight saving begins); two when they repeat it. `gap`
+ * spans where a skipped time would have fallen, either side of the change.
+ */
+function instantsAt(year: number, month: number, day: number, hour: number, minute: number, timeZone?: string): { instants: number[]; gap: [number, number] } {
+  const wall = Date.UTC(year, month - 1, day, hour, minute)
+  // The offsets a day either side cover both sides of any change between them.
+  const candidates = [wall - 86_400_000, wall + 86_400_000].map(probe => wall - zoneOffset(probe, timeZone))
+  const instants = new Set(candidates.filter(instant => zoneOffset(instant, timeZone) === wall - instant))
+  return { instants: [...instants].sort((left, right) => left - right), gap: [Math.min(...candidates), Math.max(...candidates)] }
+}
+
+/**
+ * A bare clock time is the viewer's local time, the first time the clock reads
+ * it inside the run's range: on the run's first date, or a later one for a
+ * run that crosses midnight. A time the clocks skip is reported, not moved.
+ */
+function bareClockTime(clock: RegExpExecArray, origin: number, { range, timeZone }: ClockTimeOptions): number | 'nonexistent' | null {
+  const hour = +clock[1]
+  const minute = +clock[2]
+  const seconds = +(clock[3] ?? 0)
+  if (hour > 23 || minute > 59 || seconds >= 60) return null
+  const [from, to] = range ?? [origin, origin]
+  const first = wallClock(from, timeZone)
+  let fallback: number | undefined
+  let skipped = false
+  for (let day = 0; day < 400; day++) {
+    const date = new Date(Date.UTC(first.year, first.month - 1, first.day + day))
+    // No zone is more than 14 hours ahead of UTC: later dates are past the run.
+    if (day > 0 && Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), hour, minute) - 14 * 3_600_000 > to) break
+    const { instants, gap } = instantsAt(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)
+    // A skipped time is the reason only when the clocks change during the run.
+    if (instants.length === 0 && gap[0] + seconds * 1000 <= to && gap[1] + seconds * 1000 >= from) skipped = true
+    for (const instant of instants) {
+      const time = instant + seconds * 1000
+      if (time >= from && time <= to) return time
+      fallback ??= time
+    }
+  }
+  // Outside the range the time on the first date stands, for the range check to refuse.
+  return skipped ? 'nonexistent' : fallback ?? null
+}
+
+/** A bare clock time that the viewer's clocks never show during the run: they moved forward past it. */
+export function clockTimeDoesNotExist(value: string, origin: number, options: ClockTimeOptions = {}): boolean {
+  const clock = BARE_CLOCK_TIME.exec(value.trim())
+  return clock !== null && bareClockTime(clock, origin, options) === 'nonexistent'
+}
+
+export function parseTimelineTime(value: string, mode: 'relative' | 'clock', origin: number, options: ClockTimeOptions = {}): number | null {
   const text = value.trim()
   if (mode === 'clock') {
-    // Clock-only input uses the run's UTC date; ISO input specifies its date and zone.
-    const clock = /^(\d{2}):(\d{2})(?::(\d{2}(?:\.\d{1,3})?))?$/.exec(text)
+    // Clock-only input is the viewer's local time; ISO input specifies its
+    // own date and zone.
+    const clock = BARE_CLOCK_TIME.exec(text)
     if (clock) {
-      if (+clock[1] > 23 || +clock[2] > 59 || +(clock[3] ?? 0) >= 60) return null
-      const date = new Date(origin)
-      date.setUTCHours(+clock[1], +clock[2], 0, 0)
-      return date.getTime() + +(clock[3] ?? 0) * 1000
+      const time = bareClockTime(clock, origin, options)
+      return typeof time === 'number' ? time : null
     }
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(text)) return null
     const date = text.slice(0, 10)

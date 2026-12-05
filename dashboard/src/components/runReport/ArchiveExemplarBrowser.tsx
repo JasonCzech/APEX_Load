@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useApi } from '../../hooks/useApi'
 import type { RunArchiveReport } from '../../types'
 import type { LinkedExemplar } from '../../types/rca'
-import { formatDateTime } from '../../utils/dateTime'
 import { getErrorMessage } from '../../utils/errorUtils'
 import EmptyState from '../ux/EmptyState'
 import FieldHelpTip from '../ux/FieldHelpTip'
 import LoadingState from '../ux/LoadingState'
 import { useInfiniteScrollTrigger } from '../ux/useInfiniteScrollTrigger'
+import { reportTime, reportTimeZone } from './metricVocabulary'
 import { MISSING_VALUE, type MetricPopulation } from './reportPresentation'
 import { formatMs } from './runReportModel'
 
@@ -167,6 +167,8 @@ export default function ArchiveExemplarBrowser({
               ? `${items.length.toLocaleString()} of ${totalCount.toLocaleString()} exemplars loaded`
               : `${totalCount.toLocaleString()} ${totalCount === 1 ? 'exemplar' : 'exemplars'} retained`}
             {captureTruncated ? ' (bounded archive cap reached)' : ''}
+            {/* The zone is named once here, not beside every timestamp. */}
+            {items.length > 0 && ` · Times in ${reportTimeZone(items[0].timestamp)}, your time zone`}
           </p>
         </div>
         <div className="run-report-table-controls">
@@ -241,7 +243,7 @@ export default function ArchiveExemplarBrowser({
                         key={`${item.trace_id}:${item.span_id || ''}:${item.timestamp}:${idx}`}
                         className={isSelected ? 'selected' : ''}
                       >
-                        <td>{formatDateTime(item.timestamp, { seconds: true })}</td>
+                        <td>{reportTime(item.timestamp, 'cell', { fallback: item.timestamp || MISSING_VALUE })}</td>
                         <td className="tx-name">
                           {onInspectExemplar ? (
                             <button

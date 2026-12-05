@@ -1,7 +1,10 @@
 import SeriesChartExport from "../SeriesChartExport"
 import FieldHelpTip from '../ux/FieldHelpTip'
 import LoadingState from '../ux/LoadingState'
+import SegmentedControl from '../ux/SegmentedControl'
+import { formatMetric, reportTime, reportTimeZone } from './metricVocabulary'
 import { MISSING_VALUE } from './reportPresentation'
+import { linkedTransactionCount, type ReportViewState } from './reportViewState'
 import { memo, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useDeferredValue, type CSSProperties } from 'react'
 import {
   Area,
@@ -43,7 +46,7 @@ import {
   type TimelineGraph,
 } from './timelineGraphModel'
 
-import { nearestTimelineTick, sampleTimeline, timelineTimeBounds } from './timelineSampling'
+import { nearestTimelineTick, sampleTimeline, timelineTimeBounds, timelineTimeWindow } from './timelineSampling'
 import TimelineTimeRange from './TimelineTimeRange'
 
 /** An operator note placed on the run timeline. */
@@ -81,7 +84,24 @@ interface Props {
   startedAt?: string
   slaPoliciesByGroup?: TransactionSlaPolicyMap
   slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>
+  /**
+   * The report's shareable view state. The timeline shows its graphs and
+   * transaction scope (`graphs`, `tx`, `txOnly`) and opens on its zoom window
+   * (`from`, `to`). Without it those choices are local to the component.
+   */
+  viewState?: ReportViewState
+  /**
+   * Reports the keys a change touched; a key that is undefined returns to its
+   * default. A zoom drag reports every step, and the timeline shows each one
+   * itself, so the owner need not render for them.
+   */
+  onViewStateChange?: (change: ReportViewState) => void
 }
+
+/** What elapsed time on the axis counts from. */
+type TimelineOriginLabel = 'run start' | 'first sample'
+
+const zoomKey = (from?: number, to?: number) => `${from ?? ''}:${to ?? ''}`
 
 const seriesColor = (index: number) => `var(--chart-${(index % 6) + 1})`
 
@@ -91,6 +111,9 @@ const LaneChart = memo(function LaneChart({
   lane,
   data,
   timed,
+  origin,
+  originLabel,
+  clockAxis,
   metricKeys,
   goalConfig,
   breachWindows,
@@ -110,6 +133,11 @@ const LaneChart = memo(function LaneChart({
   overlayBands?: TimelineOverlayBand<string | number>[]
   data: MetricsHistoryPoint[]
   timed: boolean
+  /** The zero of elapsed time, in epoch milliseconds. */
+  origin?: number
+  originLabel: TimelineOriginLabel
+  /** The axis shows the viewer's clock time rather than elapsed time. */
+  clockAxis: boolean
   metricKeys: Set<string>
   goalConfig?: GoalConfig
   breachWindows: TimelineBreachWindow<string | number>[]
@@ -188,6 +216,22 @@ const LaneChart = memo(function LaneChart({
     })
   }, [data, keySignature, width])
   const singlePoints = new Set(series.filter(item => chartRows.filter(point => Number.isFinite(point[item.key])).length === 1).map(item => item.key))
+  // Recharts formats ticks in order; the one before tells a clock axis when midnight has passed.
+  const ticks = useRef<number[]>([])
+  const tickLabel = (value: unknown, index: number) => {
+    const time = Number(value)
+    const previous = index > 0 ? ticks.current[index - 1] : undefined
+    ticks.current[index] = time
+    return reportTime(time, 'axis', { origin, clock: clockAxis, previous })
+  }
+  // CSV rows carry elapsed time and the UTC instant, whichever the axis shows.
+  const utcAxis = { key: 'utc', label: timed ? 'UTC timestamp' : 'UTC timestamp (when retained)', value: (point: MetricsHistoryPoint) => point.timestampMs === undefined ? undefined : new Date(point.timestampMs).toISOString() }
+  const exportAxes = timed && origin !== undefined
+    ? [{ key: 'elapsed', label: `Elapsed seconds from ${originLabel}`, value: (point: MetricsHistoryPoint) => (point.timestampMs! - origin) / 1000 }, utcAxis]
+    : [{ key: 'time', label: 'Run time', value: (point: MetricsHistoryPoint) => point.time }, utcAxis]
+  const timeAxisContext = !timed || origin === undefined
+    ? undefined
+    : clockAxis ? `clock time in the viewer's zone (${reportTimeZone(origin)})` : `elapsed time from ${originLabel}`
   // Whole-run thresholds and bands are not transaction-specific evidence; a
   // single selected transaction shows its own SLA target when active groups agree.
   const isLatencyLane = lane.id === 'latency' || lane.id === 'p50' || lane.id === 'p90' || lane.id === 'p95' || lane.id === 'p99'
@@ -233,16 +277,17 @@ const LaneChart = memo(function LaneChart({
           </p>
         ) : (
           <>
-            <SeriesChartExport id={`timeline-${lane.id}`} title={lane.title} rows={chartRows} axes={[{ key: "time", label: "Run time", value: point => point.time }, { key: "utc", label: "Captured UTC timestamp (when retained)", value: point => point.timestampMs === undefined ? undefined : new Date(point.timestampMs).toISOString() }]} series={series.map(item => ({ key: item.key, label: item.name, unit: lane.unit }))} context={{ run_id: runId, baseline_id: showBaseline && !transactionScoped ? baselineId : undefined, scope: transactionScoped ? transactions : "Whole run", baseline_visible: showBaseline && !transactionScoped, sla, breach_windows: transactionScoped ? undefined : breachWindows }}><ResponsiveContainer width="100%" height={138}>
+            <SeriesChartExport id={`timeline-${lane.id}`} title={lane.title} rows={chartRows} axes={exportAxes} series={series.map(item => ({ key: item.key, label: item.name, unit: lane.unit }))} context={{ time_axis: timeAxisContext, elapsed_from_utc: timeAxisContext ? new Date(origin!).toISOString() : undefined, run_id: runId, baseline_id: showBaseline && !transactionScoped ? baselineId : undefined, scope: transactionScoped ? transactions : "Whole run", baseline_visible: showBaseline && !transactionScoped, sla, breach_windows: transactionScoped ? undefined : breachWindows }}><ResponsiveContainer width="100%" height={138}>
               <ComposedChart data={chartRows} syncId="metrics" syncMethod={nearestTimelineTick} margin={{ top: 14, right: 24, bottom: 8, left: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                <XAxis dataKey={timed ? 'timestampMs' : 'time'} type={timed ? 'number' : 'category'} domain={timed ? [data[0].timestampMs!, data[data.length - 1].timestampMs!] : undefined} tickFormatter={timed ? value => new Date(Number(value)).toLocaleTimeString() : undefined} stroke="var(--text-muted)" fontSize={11} minTickGap={28} />
+                <XAxis dataKey={timed ? 'timestampMs' : 'time'} type={timed ? 'number' : 'category'} domain={timed ? [data[0].timestampMs!, data[data.length - 1].timestampMs!] : undefined} tickFormatter={timed ? tickLabel : undefined} stroke="var(--text-muted)" fontSize={11} minTickGap={28} />
                 <YAxis stroke="var(--text-muted)" fontSize={11} width={48} domain={lane.id === 'slaMisses' ? [0, 100] : [0, 'auto']} />
                 <Tooltip
-                  labelFormatter={value => timed ? new Date(Number(value)).toLocaleTimeString() : String(value)}
+                  labelFormatter={value => timed ? reportTime(Number(value), 'hover', { origin }) : String(value)}
                   formatter={(value, name) => [
                     typeof value === 'number' && Number.isFinite(value)
-                      ? `${value.toFixed(lane.unit === '%' ? 2 : 1)} ${lane.unit}`
+                      // A rate is rounded as the tables round it: a small one is not zero on hover.
+                      ? lane.unit === '/s' ? formatMetric('throughput', value) : `${value.toFixed(lane.unit === '%' ? 2 : 1)} ${lane.unit}`
                       : MISSING_VALUE,
                     String(name),
                   ]}
@@ -370,10 +415,12 @@ const LaneChart = memo(function LaneChart({
 // One track with a thumb for each end of the window. Each thumb is its own
 // range input, so either end keeps keyboard and screen-reader control; a
 // thumb stops at the other rather than passing it.
-function TimelineWindowSlider({ data, startIndex, endIndex, onChange }: {
+function TimelineWindowSlider({ data, startIndex, endIndex, label, onChange }: {
   data: MetricsHistoryPoint[]
   startIndex: number
   endIndex: number
+  /** A sample's time as the axis shows it. */
+  label: (point: MetricsHistoryPoint | undefined) => string | undefined
   onChange: (startIndex: number, endIndex: number) => void
 }) {
   const max = data.length - 1
@@ -381,8 +428,8 @@ function TimelineWindowSlider({ data, startIndex, endIndex, onChange }: {
   return (
     <div className="run-report-timeline-window" role="group" aria-label="Timeline window">
       <div className="run-report-timeline-window-labels">
-        <span>Window start: {data[startIndex]?.time}</span>
-        <span>Window end: {data[endIndex]?.time}</span>
+        <span>Window start: {label(data[startIndex])}</span>
+        <span>Window end: {label(data[endIndex])}</span>
       </div>
       <div
         className="run-report-timeline-window-range"
@@ -395,7 +442,7 @@ function TimelineWindowSlider({ data, startIndex, endIndex, onChange }: {
           min={0}
           max={max}
           value={startIndex}
-          aria-valuetext={data[startIndex]?.time}
+          aria-valuetext={label(data[startIndex])}
           // Where the thumbs meet, the start thumb sits on top in the right half
           // (more room to widen leftward) and the end thumb in the left half.
           data-raised={startIndex === endIndex && startIndex > max / 2 ? 'true' : undefined}
@@ -407,7 +454,7 @@ function TimelineWindowSlider({ data, startIndex, endIndex, onChange }: {
           min={0}
           max={max}
           value={endIndex}
-          aria-valuetext={data[endIndex]?.time}
+          aria-valuetext={label(data[endIndex])}
           onChange={(event) => onChange(startIndex, Math.max(Number(event.target.value), startIndex))}
         />
       </div>
@@ -429,13 +476,28 @@ export default function SynchronizedTimeline({
   startedAt,
   slaPoliciesByGroup,
   slaResults,
+  viewState,
+  onViewStateChange,
 }: Props) {
   const controlsId = useId()
   const [zoomState, dispatchZoom] = useReducer(timelineZoomReducer, initialTimelineZoomState)
-  const [visibleLanes, setVisibleLanes] = useState(() => new Set(DEFAULT_TIMELINE_GRAPHS))
+  // Graphs and transaction scope live in the report's view state when the
+  // page supplies it, and in this component otherwise.
+  const controlled = viewState !== undefined
+  const [localView, setLocalView] = useState<ReportViewState>({})
+  const view = viewState ?? localView
+  const latest = useRef({ view, controlled, onViewStateChange })
+  latest.current = { view, controlled, onViewStateChange }
+  const changeView = useCallback((change: ReportViewState) => {
+    const next: ReportViewState = { ...latest.current.view, ...change }
+    for (const key of Object.keys(next) as (keyof ReportViewState)[]) if (next[key] === undefined) delete next[key]
+    // Two changes in one event build on each other.
+    latest.current.view = next
+    if (!latest.current.controlled) setLocalView(next)
+    latest.current.onViewStateChange?.(change)
+  }, [])
   const [userRemovedSlaLane, setUserRemovedSlaLane] = useState(false)
-  const [visibleTransactions, setVisibleTransactions] = useState<Set<string>>(() => new Set())
-  const [selectedOnly, setSelectedOnly] = useState(false)
+  const [timeAxis, setTimeAxis] = useState<'elapsed' | 'clock'>('elapsed')
   const [panel, setPanel] = useState<'graphs' | 'transactions' | null>(null)
   const [graphSearch, setGraphSearch] = useState('')
   const [transactionSearch, setTransactionSearch] = useState('')
@@ -446,6 +508,16 @@ export default function SynchronizedTimeline({
   const metricKeys = useMemo(() => timelineMetricKeys(data), [data])
   const visibleMetricKeys = useMemo(() => timelineMetricKeys(visibleData), [visibleData])
   const timed = useMemo(() => timelineTimeBounds(visibleData) !== null, [visibleData])
+  // Elapsed time counts from the run start, or from the first sample when the start is unknown.
+  const bounds = useMemo(() => timelineTimeBounds(data), [data])
+  const startedTimestamp = startedAt ? Date.parse(startedAt) : Number.NaN
+  const hasRunStart = Number.isFinite(startedTimestamp)
+  const firstSample = useMemo(() => data.find(point => Number.isFinite(point.timestampMs))?.timestampMs, [data])
+  const origin = hasRunStart ? startedTimestamp : firstSample
+  const originLabel: TimelineOriginLabel = hasRunStart ? 'run start' : 'first sample'
+  const clockAxis = timeAxis === 'clock'
+  const sampleLabel = (point: MetricsHistoryPoint | undefined) =>
+    bounds && point ? reportTime(point.timestampMs, 'axis', { origin, clock: clockAxis }) : point?.time
   const breachWindows = useMemo(
     () => buildBreachWindows(visibleData, goalConfig?.p95_latency_ms, goalConfig?.max_error_pct, point => timed ? point.timestampMs! : point.time),
     [goalConfig?.max_error_pct, goalConfig?.p95_latency_ms, visibleData, timed],
@@ -457,18 +529,29 @@ export default function SynchronizedTimeline({
     const slaGraph = TIMELINE_GRAPHS.find(graph => graph.id === 'slaMisses')
     return Boolean(slaGraph && graphHasData(slaGraph, metricKeys))
   }, [metricKeys])
+  // With no graph choice made, a run with SLA misses shows them beside the defaults.
+  const defaultGraphs = useMemo(() => hasSlaMissData ? [...DEFAULT_TIMELINE_GRAPHS, 'slaMisses'] : DEFAULT_TIMELINE_GRAPHS, [hasSlaMissData])
+  // An id the catalog does not have (a link from another version) is not a graph.
+  const visibleLanes = useMemo(() => new Set((view.graphs ?? defaultGraphs).filter(id => TIMELINE_GRAPHS.some(graph => graph.id === id))), [view.graphs, defaultGraphs])
+  const visibleTransactions = useMemo(() => new Set(view.tx ?? []), [view.tx])
+  const selectedOnly = Boolean(view.txOnly)
+  // An address holds only so many characters of transaction names. When the
+  // selection is shared and is longer, say how much of it a link carries.
+  const linkedTransactions = linkedTransactionCount(view.tx)
+  const linkCarriesFewer = (controlled || onViewStateChange !== undefined) && linkedTransactions < (view.tx?.length ?? 0)
   useEffect(() => {
     setUserRemovedSlaLane(false)
   }, [runId])
+  // A local graph choice made before SLA misses were recorded still gains the
+  // lane. A choice from the report's view state is taken as given, so a link
+  // shows the graphs its sender saw.
   useEffect(() => {
-    if (!hasSlaMissData || userRemovedSlaLane) return
-    setVisibleLanes(current => {
-      if (current.has('slaMisses') || current.size >= MAX_TIMELINE_GRAPHS) return current
-      const next = new Set(current)
-      next.add('slaMisses')
-      return next
+    if (controlled || !hasSlaMissData || userRemovedSlaLane) return
+    setLocalView(current => {
+      if (!current.graphs || current.graphs.includes('slaMisses') || current.graphs.length >= MAX_TIMELINE_GRAPHS) return current
+      return { ...current, graphs: [...current.graphs, 'slaMisses'] }
     })
-  }, [hasSlaMissData, userRemovedSlaLane])
+  }, [controlled, hasSlaMissData, userRemovedSlaLane])
   const selectedTransactions = useMemo(
     () => transactionNames.filter((name) => visibleTransactions.has(name)),
     [transactionNames, visibleTransactions],
@@ -481,25 +564,99 @@ export default function SynchronizedTimeline({
       .toLocaleLowerCase()
       .includes(graphSearch.trim().toLocaleLowerCase()),
   )
-  const toggleGraph = useCallback((id: string) =>
-    setVisibleLanes((current) => {
-      const next = new Set(current)
-      if (next.has(id)) {
-        next.delete(id)
-        if (id === 'slaMisses') setUserRemovedSlaLane(true)
-      } else if (next.size < MAX_TIMELINE_GRAPHS) {
-        next.add(id)
-        if (id === 'slaMisses') setUserRemovedSlaLane(false)
+  const toggleGraph = useCallback((id: string) => {
+    const next = new Set((latest.current.view.graphs ?? defaultGraphs).filter(graph => TIMELINE_GRAPHS.some(known => known.id === graph)))
+    if (next.has(id)) {
+      next.delete(id)
+      if (id === 'slaMisses') setUserRemovedSlaLane(true)
+    } else if (next.size < MAX_TIMELINE_GRAPHS) {
+      next.add(id)
+      if (id === 'slaMisses') setUserRemovedSlaLane(false)
+    } else return
+    changeView({ graphs: TIMELINE_GRAPHS.filter(graph => next.has(graph.id)).map(graph => graph.id) })
+  }, [changeView, defaultGraphs])
+  const toggleTransaction = (name: string) => {
+    const current = new Set(latest.current.view.tx ?? [])
+    const next = new Set(transactionNames.filter((transaction) => current.has(transaction)))
+    if (next.has(name)) next.delete(name)
+    else if (next.size < MAX_TIMELINE_TRANSACTIONS) next.add(name)
+    // In the order they are listed, so the first a link carries are the first shown.
+    changeView({ tx: next.size ? transactionNames.filter((transaction) => next.has(transaction)) : undefined })
+  }
+
+  // The zoom window is this component's own, held as sample indices, so a drag
+  // redraws the timeline and nothing else. It is shared, and remembered here,
+  // as milliseconds from the run start, which only a fully timestamped history
+  // can express.
+  const zoomSync = useRef({
+    /** The view state's window when last looked at. */
+    seen: null as string | null,
+    /** The window last placed or reported here, and its bounds. */
+    current: null as string | null,
+    from: undefined as number | undefined,
+    to: undefined as number | undefined,
+    /** Windows reported since the view state last agreed with this component. */
+    reported: new Set<string>(),
+    /** The history the sample indices were last placed on. */
+    history: null as MetricsHistoryPoint[] | null,
+  })
+  const setZoomWindow = (nextStart: number, nextEnd: number) => {
+    dispatchZoom({ type: 'set-window', startIndex: nextStart, endIndex: nextEnd, pointCount: data.length })
+    if (!bounds || origin === undefined) return
+    const last = data.length - 1
+    const first = Math.max(0, Math.min(nextStart, nextEnd, last))
+    const final = Math.min(last, Math.max(nextStart, nextEnd, 0))
+    const whole = first === 0 && final === last
+    const from = whole ? undefined : Math.round(data[first].timestampMs! - origin)
+    const to = whole ? undefined : Math.round(data[final].timestampMs! - origin)
+    const sync = zoomSync.current
+    sync.current = zoomKey(from, to)
+    sync.from = from
+    sync.to = to
+    sync.history = data
+    // Back on the view state's own window, nothing reported is still on its way.
+    if (sync.current === sync.seen) sync.reported.clear()
+    else sync.reported.add(sync.current)
+    changeView({ from, to })
+  }
+  const routeFrom = viewState?.from
+  const routeTo = viewState?.to
+  useEffect(() => {
+    // A window is placed on the whole history, never on the part that has
+    // arrived: summary and resource samples load separately and interleave,
+    // so a sample index means a different moment once both are in.
+    if (!controlled || loading || !bounds || origin === undefined) return
+    const sync = zoomSync.current
+    const key = zoomKey(routeFrom, routeTo)
+    const newHistory = sync.history !== data
+    sync.history = data
+    let place = newHistory
+    if (sync.seen !== key) {
+      sync.seen = key
+      if (sync.current === key) {
+        sync.reported.clear()
+      } else if (!sync.reported.has(key)) {
+        // The view state names another window: an opened link. This
+        // component's own report coming back is not one, and can be a step
+        // behind while a drag goes on.
+        sync.current = key
+        sync.from = routeFrom
+        sync.to = routeTo
+        sync.reported.clear()
+        place = true
       }
-      return next
-    }), [])
-  const toggleTransaction = (name: string) =>
-    setVisibleTransactions((current) => {
-      const next = new Set(transactionNames.filter((transaction) => current.has(transaction)))
-      if (next.has(name)) next.delete(name)
-      else if (next.size < MAX_TIMELINE_TRANSACTIONS) next.add(name)
-      return next
-    })
+    }
+    // The window is kept in milliseconds: a history that gained rows since it
+    // was placed moves its sample indices, not the moments it shows.
+    if (!place) return
+    // A window that overlaps the recorded range is clamped to it; one that
+    // misses it altogether (a link to another run's window) is the whole run.
+    const from = sync.from === undefined ? bounds[0] : origin + sync.from
+    const to = sync.to === undefined ? bounds[1] : origin + sync.to
+    const placeable = (sync.from !== undefined || sync.to !== undefined) && from <= bounds[1] && to >= bounds[0]
+    const window = placeable ? timelineTimeWindow(data, Math.max(Math.min(origin, bounds[0]), from), Math.min(bounds[1], to), origin) : null
+    dispatchZoom(window ? { type: 'set-window', startIndex: window[0], endIndex: window[1], pointCount: data.length } : { type: 'reset' })
+  }, [bounds, controlled, data, loading, origin, routeFrom, routeTo])
 
   const toolbarWrapRef = useRef<HTMLDivElement | null>(null)
   const graphsBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -586,9 +743,20 @@ export default function SynchronizedTimeline({
               <span aria-hidden="true">⌄</span>
             </button>
             {zoomState.window && (
-              <button className="btn btn-sm btn-secondary" type="button" onClick={() => dispatchZoom({ type: 'reset' })}>
+              <button className="btn btn-sm btn-secondary" type="button" onClick={() => setZoomWindow(0, data.length - 1)}>
                 Reset zoom
               </button>
+            )}
+            {timed && origin !== undefined && (
+              <SegmentedControl<'elapsed' | 'clock'>
+                ariaLabel="Time axis"
+                value={timeAxis}
+                onChange={setTimeAxis}
+                options={[
+                  { value: 'elapsed', label: 'Elapsed time', title: `Time since ${originLabel}` },
+                  { value: 'clock', label: `Clock time (${reportTimeZone(origin)})`, title: 'Your local time' },
+                ]}
+              />
             )}
           </div>
           {panel === 'graphs' && (
@@ -613,7 +781,7 @@ export default function SynchronizedTimeline({
               className="btn btn-sm btn-ghost"
               onClick={() => {
                 setUserRemovedSlaLane(false)
-                setVisibleLanes(new Set(hasSlaMissData ? [...DEFAULT_TIMELINE_GRAPHS, 'slaMisses'] : DEFAULT_TIMELINE_GRAPHS))
+                changeView({ graphs: undefined })
               }}
             >
               Restore defaults
@@ -683,7 +851,7 @@ export default function SynchronizedTimeline({
             <div>
               <h3>Transaction scope</h3>
               <p className="run-report-muted">
-                Filter throughput, response times, and error rate. Load, resources, and diagnostics remain whole-run
+                Filter throughput, response times, and error rate. VUsers, resources, and diagnostics remain whole-run
                 context.
               </p>
             </div>
@@ -692,7 +860,7 @@ export default function SynchronizedTimeline({
             Display
             <select
               value={selectedOnly ? 'selected' : 'all'}
-              onChange={(event) => setSelectedOnly(event.target.value === 'selected')}
+              onChange={(event) => changeView({ txOnly: event.target.value === 'selected' ? true : undefined })}
             >
               <option value="all">Whole run</option>
               <option value="selected" disabled={transactionNames.length === 0}>
@@ -724,7 +892,7 @@ export default function SynchronizedTimeline({
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"
-                    onClick={() => setVisibleTransactions(new Set())}
+                    onClick={() => changeView({ tx: undefined })}
                   >
                     Clear selection
                   </button>
@@ -757,7 +925,7 @@ export default function SynchronizedTimeline({
       {selectedOnly && (
         <p className="run-report-timeline-scope" role="status">
           {selectedTransactions.length
-            ? `Showing only: ${selectedTransactions.join(', ')}. Load, resources, and diagnostics show the whole run.`
+            ? `Showing only: ${selectedTransactions.join(', ')}. VUsers, resources, and diagnostics show the whole run.${linkCarriesFewer ? ` A link to this view carries the first ${linkedTransactions} of them: the names are longer than an address can hold.` : ''}`
             : 'No transactions selected. Choose transactions in the filter to display their performance.'}
         </p>
       )}
@@ -767,13 +935,12 @@ export default function SynchronizedTimeline({
             data={data}
             startIndex={startIndex}
             endIndex={endIndex}
-            onChange={(nextStart, nextEnd) =>
-              dispatchZoom({ type: 'set-window', startIndex: nextStart, endIndex: nextEnd, pointCount: data.length })
-            }
+            label={sampleLabel}
+            onChange={setZoomWindow}
           />
           <details className="run-report-timeline-range-details">
             <summary>Exact time range</summary>
-            <TimelineTimeRange data={data} startIndex={startIndex} endIndex={endIndex} startedAt={startedAt} onChange={(nextStart, nextEnd) => dispatchZoom({ type: 'set-window', startIndex: nextStart, endIndex: nextEnd, pointCount: data.length })} />
+            <TimelineTimeRange data={data} startIndex={startIndex} endIndex={endIndex} startedAt={startedAt} onChange={setZoomWindow} />
           </details>
         </div>
       )}
@@ -784,6 +951,9 @@ export default function SynchronizedTimeline({
             lane={lane}
             data={visibleData}
             timed={timed}
+            origin={origin}
+            originLabel={originLabel}
+            clockAxis={clockAxis}
             metricKeys={visibleMetricKeys}
             goalConfig={goalConfig}
             breachWindows={breachWindows}
