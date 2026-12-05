@@ -91,6 +91,10 @@ func (s *Server) handleEvaluateScenarioEffectiveInputs(w http.ResponseWriter, r 
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	if len(req.DataPools) > 0 {
+		writeScenarioDataBindingsRetired(w, http.StatusBadRequest, scenarioEffectiveInputsBindingsRetiredMessage)
+		return
+	}
 	if authorizedProject, scoped := authorizedProjectFromRequest(r); scoped {
 		req.ProjectID = authorizedProject
 	}

@@ -5697,6 +5697,15 @@ func (o *sqliteStoreOverlay) ListProjectLiveTableRunAttachments(a0 context.Conte
 	return o.base().ListProjectLiveTableRunAttachments(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) ListProjectLiveTableScriptLinks(a0 string) ([]storage.ProjectLiveTableScriptLink, error) {
+	if fake, ok := o.fake.(interface {
+		ListProjectLiveTableScriptLinks(string) ([]storage.ProjectLiveTableScriptLink, error)
+	}); ok {
+		return fake.ListProjectLiveTableScriptLinks(a0)
+	}
+	return o.base().ListProjectLiveTableScriptLinks(a0)
+}
+
 func (o *sqliteStoreOverlay) ListProjectLiveTables(a0 context.Context, a1 string) ([]storage.ProjectLiveTableDefinition, error) {
 	if fake, ok := o.fake.(interface {
 		ListProjectLiveTables(context.Context, string) ([]storage.ProjectLiveTableDefinition, error)
@@ -5713,15 +5722,6 @@ func (o *sqliteStoreOverlay) ListProjectSecretMetadata(a0 string) ([]storage.Pro
 		return fake.ListProjectSecretMetadata(a0)
 	}
 	return o.base().ListProjectSecretMetadata(a0)
-}
-
-func (o *sqliteStoreOverlay) ListProjectSharedAssetBindings(a0 string) ([]storage.SharedAssetScenarioBinding, error) {
-	if fake, ok := o.fake.(interface {
-		ListProjectSharedAssetBindings(string) ([]storage.SharedAssetScenarioBinding, error)
-	}); ok {
-		return fake.ListProjectSharedAssetBindings(a0)
-	}
-	return o.base().ListProjectSharedAssetBindings(a0)
 }
 
 func (o *sqliteStoreOverlay) ListProjectSharedAssetScripts(a0 string, a1 bool) ([]storage.SharedAssetScript, error) {
@@ -6648,6 +6648,15 @@ func (o *sqliteStoreOverlay) PublishRunEvidenceReceipts(a0 string) (int64, error
 		return fake.PublishRunEvidenceReceipts(a0)
 	}
 	return o.base().PublishRunEvidenceReceipts(a0)
+}
+
+func (o *sqliteStoreOverlay) QueryDataPoolRows(a0 context.Context, a1 string, a2 storage.DataPoolRowQuery) (storage.DataPoolRowQueryResult, error) {
+	if fake, ok := o.fake.(interface {
+		QueryDataPoolRows(context.Context, string, storage.DataPoolRowQuery) (storage.DataPoolRowQueryResult, error)
+	}); ok {
+		return fake.QueryDataPoolRows(a0, a1, a2)
+	}
+	return o.base().QueryDataPoolRows(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) QueueMonitorObjectCleanup(a0 string, a1 string, a2 string) error {

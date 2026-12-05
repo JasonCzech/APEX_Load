@@ -9,6 +9,8 @@ export interface EffectiveInputsState {
   data?: EffectiveInputsResponse
   loading: boolean
   error?: string
+  /** True when `data` answers the current request (not an earlier one kept while this one loads). */
+  dataIsCurrent: boolean
   retry: () => void
 }
 
@@ -74,6 +76,7 @@ export function useEffectiveInputs(
     data: state.data,
     loading: state.loading,
     error: state.error,
+    dataIsCurrent: Boolean(key) && state.dataKey === key,
     retry,
   }
 }

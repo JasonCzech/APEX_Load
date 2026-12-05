@@ -98,12 +98,16 @@ func reconcileProjectIDCandidates(candidates ...string) (string, error) {
 }
 
 // validateScriptPlacement checks what a script points at in its project
-// before it is written: its folder and its linked data pools.
+// before it is written: its folder, its linked data pools (including live
+// table seeds) and its live table declarations.
 func validateScriptPlacement(store storage.Store, script *dsl.Script) error {
 	if err := validateScriptFolderProject(store, script); err != nil {
 		return err
 	}
-	return validateScriptDataPoolLinks(store, script)
+	if err := validateScriptDataPoolLinks(store, script); err != nil {
+		return err
+	}
+	return validateScriptLiveTableLinks(store, script)
 }
 
 // dataPoolGetter reads one data pool; storage.Store and the runner's data pool
@@ -123,6 +127,10 @@ func writeScriptPlacementError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusServiceUnavailable, errDataPoolLinkLookup.Error())
 		return
 	}
+	if errors.Is(err, errLiveTableLinkLookup) {
+		writeError(w, http.StatusServiceUnavailable, errLiveTableLinkLookup.Error())
+		return
+	}
 	writeError(w, http.StatusBadRequest, err.Error())
 }
 
@@ -136,7 +144,7 @@ func validateScriptDataPoolLinks(store dataPoolGetter, script *dsl.Script) error
 	checked := map[string]bool{}
 	for _, source := range script.DataSources {
 		poolID := strings.TrimSpace(source.PoolID)
-		if !source.IsDataPoolLink() || poolID == "" || checked[poolID] {
+		if !source.ReferencesDataPool() || poolID == "" || checked[poolID] {
 			continue
 		}
 		checked[poolID] = true
@@ -217,8 +225,18 @@ func activeDataPoolsByName(store dataPoolGetter, projectID string) func(name str
 // reports the failure. Otherwise a link whose data pool name matches exactly
 // one active data pool of this project links it. It returns a warning for
 // each link left to be chosen again.
+//
+// It also relinks the script's live table declarations; see
+// clearUnresolvedLiveTableLinks.
 func clearUnresolvedDataPoolLinks(store dataPoolGetter, script, prior *dsl.Script) []string {
-	if store == nil || script == nil || !dsl.ScriptHasDataPoolLinks(script) {
+	warnings := clearUnresolvedPoolLinks(store, script, prior)
+	return append(warnings, clearUnresolvedLiveTableLinks(store, script, prior)...)
+}
+
+// clearUnresolvedPoolLinks is clearUnresolvedDataPoolLinks for data pool
+// references only: data pool links and live table seed pools.
+func clearUnresolvedPoolLinks(store dataPoolGetter, script, prior *dsl.Script) []string {
+	if store == nil || script == nil || !dsl.ScriptReferencesDataPools(script) {
 		return nil
 	}
 	byName := activeDataPoolsByName(store, script.ProjectID)
@@ -233,14 +251,14 @@ func clearUnresolvedDataPoolLinks(store dataPoolGetter, script, prior *dsl.Scrip
 	priorLinks := map[string]dsl.DataSource{}
 	if prior != nil {
 		for _, source := range prior.DataSources {
-			if poolID := strings.TrimSpace(source.PoolID); source.IsDataPoolLink() && poolID != "" {
+			if poolID := strings.TrimSpace(source.PoolID); source.ReferencesDataPool() && poolID != "" {
 				priorLinks[strings.ToLower(strings.TrimSpace(source.Name))] = source
 			}
 		}
 	}
 	for i := range script.DataSources {
 		source := &script.DataSources[i]
-		if !source.IsDataPoolLink() {
+		if !source.ReferencesDataPool() {
 			continue
 		}
 		// An arriving link that resolves here is kept. One that does not, or one
@@ -264,7 +282,11 @@ func clearUnresolvedDataPoolLinks(store dataPoolGetter, script, prior *dsl.Scrip
 			if chosenOK, chosenKnown := resolves(chosen.PoolID); chosenOK || !chosenKnown {
 				source.PoolID = chosen.PoolID
 				source.PoolName = chosen.PoolName
-				source.Columns = append([]string(nil), chosen.Columns...)
+				if source.IsDataPoolLink() && chosen.IsDataPoolLink() {
+					// A data pool link's columns cache the pool's; a live table's
+					// columns are authored and stay.
+					source.Columns = append([]string(nil), chosen.Columns...)
+				}
 				continue
 			}
 		}
@@ -280,7 +302,9 @@ func clearUnresolvedDataPoolLinks(store dataPoolGetter, script, prior *dsl.Scrip
 				// link; the library hash ignores all three, so re-imports agree.
 				source.PoolID = matches[0].ID
 				source.PoolName = matches[0].Name
-				source.Columns = relinkedDataPoolColumns(store, matches[0])
+				if source.IsDataPoolLink() {
+					source.Columns = relinkedDataPoolColumns(store, matches[0])
+				}
 				continue
 			case len(matches) == 0:
 				warnings = append(warnings, fmt.Sprintf("dataset %q links the data pool %q, which this project does not have; choose its data pool again in the script editor", strings.TrimSpace(source.Name), name))
@@ -357,6 +381,12 @@ func importLinkWriteDigest(identity, scriptID string, script *dsl.Script) string
 		PoolName string   `json:"pool_name"`
 		Columns  []string `json:"columns,omitempty"`
 		Strategy string   `json:"strategy"`
+		// A live table declaration's project-local choices, which arrival
+		// relinking may write.
+		ProjectTableID   string `json:"project_table_id,omitempty"`
+		ProjectTableName string `json:"project_table_name,omitempty"`
+		EndMode          string `json:"end_mode,omitempty"`
+		OutputPoolName   string `json:"output_pool_name,omitempty"`
 	}
 	stored := script.DataSources
 	if encoded, err := json.Marshal(script.DataSources); err == nil {
@@ -367,8 +397,13 @@ func importLinkWriteDigest(identity, scriptID string, script *dsl.Script) string
 	}
 	var links []link
 	for _, source := range stored {
-		if source.IsDataPoolLink() {
-			links = append(links, link{Name: strings.ToLower(strings.TrimSpace(source.Name)), PoolID: source.PoolID, PoolName: source.PoolName, Columns: source.Columns, Strategy: source.Strategy})
+		if source.ReferencesDataPool() || source.IsLiveTableLink() {
+			entry := link{Name: strings.ToLower(strings.TrimSpace(source.Name)), PoolID: source.PoolID, PoolName: source.PoolName, Columns: source.Columns, Strategy: source.Strategy}
+			if source.IsLiveTableLink() && source.LiveTable != nil {
+				entry.ProjectTableID, entry.ProjectTableName = source.LiveTable.ProjectTableID, source.LiveTable.ProjectTableName
+				entry.EndMode, entry.OutputPoolName = source.LiveTable.EndMode, source.LiveTable.OutputPoolName
+			}
+			links = append(links, entry)
 		}
 	}
 	encoded, _ := json.Marshal(links)
@@ -436,7 +471,7 @@ func (s *Server) relinkImportDraft(draft *dsl.Script, target *importUpdateTarget
 	if !restored {
 		warnings = s.relinkImportedDataPoolLinks(draft, target)
 	}
-	if op.identity != "" && scriptID != "" && dsl.ScriptHasDataPoolLinks(draft) {
+	if op.identity != "" && scriptID != "" && (dsl.ScriptReferencesDataPools(draft) || dsl.ScriptHasLiveTableLinks(draft)) {
 		source := ""
 		if draft.Metadata != nil && draft.Metadata.Import != nil {
 			source = draft.Metadata.Import.Source
@@ -488,13 +523,17 @@ func (s *Server) relinkedImportRecoveryRequest(requestScripts []*dsl.Script, pla
 // A link the stored script lacks is relinked as an arriving one. It returns a
 // warning for each link left to choose again.
 func restoreRecoveredDataPoolLinks(store dataPoolGetter, draft, stored *dsl.Script) []string {
-	if draft == nil || !dsl.ScriptHasDataPoolLinks(draft) {
+	if draft == nil {
 		return nil
+	}
+	restoreRecoveredLiveTableChoices(draft, stored)
+	if !dsl.ScriptReferencesDataPools(draft) {
+		return clearUnresolvedLiveTableLinks(store, draft, stored)
 	}
 	storedLinks := map[string]dsl.DataSource{}
 	if stored != nil {
 		for _, source := range stored.DataSources {
-			if source.IsDataPoolLink() {
+			if source.ReferencesDataPool() {
 				storedLinks[strings.ToLower(strings.TrimSpace(source.Name))] = source
 			}
 		}
@@ -502,7 +541,7 @@ func restoreRecoveredDataPoolLinks(store dataPoolGetter, draft, stored *dsl.Scri
 	var unmatched []int
 	for i := range draft.DataSources {
 		source := &draft.DataSources[i]
-		if !source.IsDataPoolLink() {
+		if !source.ReferencesDataPool() {
 			continue
 		}
 		chosen, ok := storedLinks[strings.ToLower(strings.TrimSpace(source.Name))]
@@ -512,7 +551,9 @@ func restoreRecoveredDataPoolLinks(store dataPoolGetter, draft, stored *dsl.Scri
 		}
 		source.PoolID = chosen.PoolID
 		source.PoolName = chosen.PoolName
-		source.Columns = append([]string(nil), chosen.Columns...)
+		if source.IsDataPoolLink() && chosen.IsDataPoolLink() {
+			source.Columns = append([]string(nil), chosen.Columns...)
+		}
 	}
 	var warnings []string
 	if len(unmatched) > 0 {
@@ -520,20 +561,20 @@ func restoreRecoveredDataPoolLinks(store dataPoolGetter, draft, stored *dsl.Scri
 		for _, i := range unmatched {
 			rest.DataSources = append(rest.DataSources, draft.DataSources[i])
 		}
-		warnings = clearUnresolvedDataPoolLinks(store, rest, stored)
+		warnings = clearUnresolvedPoolLinks(store, rest, stored)
 		for k, i := range unmatched {
 			draft.DataSources[i] = rest.DataSources[k]
 		}
 	}
 	// Restored links the stored script still has to choose are named too.
 	for _, source := range draft.DataSources {
-		if source.IsDataPoolLink() && strings.TrimSpace(source.PoolID) == "" {
+		if source.ReferencesDataPool() && strings.TrimSpace(source.PoolID) == "" {
 			if _, restored := storedLinks[strings.ToLower(strings.TrimSpace(source.Name))]; restored {
 				warnings = append(warnings, unresolvedDataPoolLinkWarning(source))
 			}
 		}
 	}
-	return warnings
+	return append(warnings, clearUnresolvedLiveTableLinks(store, draft, stored)...)
 }
 
 // unresolvedDataPoolLinkWarning names a stored link whose data pool must be
@@ -561,11 +602,48 @@ func unresolvedDataPoolLinkWarnings(script *StoredScript) []string {
 	}
 	var warnings []string
 	for _, source := range script.Script.DataSources {
-		if source.IsDataPoolLink() && strings.TrimSpace(source.PoolID) == "" {
+		if source.ReferencesDataPool() && strings.TrimSpace(source.PoolID) == "" {
 			warnings = append(warnings, unresolvedDataPoolLinkWarning(source))
+		}
+		if source.ReferencesProjectLiveTable() && (source.LiveTable == nil || strings.TrimSpace(source.LiveTable.ProjectTableID) == "") {
+			hint := strings.TrimSpace(source.Name)
+			if source.LiveTable != nil && strings.TrimSpace(source.LiveTable.ProjectTableName) != "" {
+				hint = strings.TrimSpace(source.LiveTable.ProjectTableName)
+			}
+			warnings = append(warnings, fmt.Sprintf("Live table %q: choose its project live table again (%q is not chosen in this project yet).", strings.TrimSpace(source.Name), hint))
 		}
 	}
 	return warnings
+}
+
+// restoreRecoveredLiveTableChoices gives each live table declaration of an
+// arriving draft the project-local choices the already-stored script holds for
+// the same dataset (its project live table and how its rows are saved), so a
+// retry of a lost response stores what the first attempt did, as pool links
+// are restored.
+func restoreRecoveredLiveTableChoices(draft, stored *dsl.Script) {
+	if draft == nil || stored == nil {
+		return
+	}
+	storedLinks := map[string]dsl.LiveTableLink{}
+	for _, source := range stored.DataSources {
+		if source.IsLiveTableLink() && source.LiveTable != nil {
+			storedLinks[strings.ToLower(strings.TrimSpace(source.Name))] = *source.LiveTable
+		}
+	}
+	for i := range draft.DataSources {
+		source := &draft.DataSources[i]
+		chosen, ok := storedLinks[strings.ToLower(strings.TrimSpace(source.Name))]
+		if !source.IsLiveTableLink() || source.LiveTable == nil || !ok {
+			continue
+		}
+		link := *source.LiveTable
+		if source.ReferencesProjectLiveTable() {
+			link.ProjectTableID, link.ProjectTableName = chosen.ProjectTableID, chosen.ProjectTableName
+		}
+		link.EndMode, link.OutputPoolName = chosen.EndMode, chosen.OutputPoolName
+		source.LiveTable = &link
+	}
 }
 
 // scriptLinkWarnings prefixes each link warning with the script it is in, as

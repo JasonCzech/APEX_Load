@@ -1890,6 +1890,9 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 			iterationCompletion:                  test.TerminationMode == dsl.TerminationIterations,
 			linkedRowsSource:                     linkedRowsSource,
 			dataBindings:                         cloneScenarioDataPoolBindings(test.DataPools),
+			// The rebuild never re-derives live tables from the script: the
+			// stored bindings are what this test admitted.
+			declaredLiveTables: append([]DeclaredLiveTableUse(nil), group.DeclaredLiveTables...),
 		})
 	}
 	// The recompile enforces project feature gates the way creation does, so
@@ -1913,6 +1916,17 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 		// copied. Only test creation reads data pools.
 		if links := dsl.ScriptDataPoolLinks(groups[index].script); len(links) > 0 {
 			return fmt.Errorf("stored group %q cannot be rebuilt: data source %q links a data pool whose rows this test did not copy or no longer stores; create the test again", groups[index].Name, links[0].Name)
+		}
+		// A live table the library script declares now, but the stored test
+		// never admitted, would run with no table behind it.
+		admitted := map[string]bool{}
+		for _, binding := range test.DataPools {
+			admitted[strings.ToLower(strings.TrimSpace(binding.Alias))] = true
+		}
+		for _, use := range groups[index].DeclaredLiveTables {
+			if !use.Overridden && !admitted[strings.ToLower(use.Alias)] {
+				return fmt.Errorf("stored group %q cannot be rebuilt: its script now declares the live table %q, which this test did not admit; create the test again", groups[index].Name, use.Alias)
+			}
 		}
 	}
 	if totalVUsers != test.TotalVUsers {

@@ -22,6 +22,23 @@ afterEach(async () => {
 const button = (label: string) => Array.from(document.querySelectorAll('button')).find(candidate => candidate.textContent?.trim() === label) as HTMLButtonElement | undefined
 
 describe('AddDatasetMenu', () => {
+  it('offers a live table as a third way', async () => {
+    const onLinkLiveTable = vi.fn()
+    await act(async () => root.render(<AddDatasetMenu onNew={vi.fn()} onLink={vi.fn()} onLinkLiveTable={onLinkLiveTable} />))
+    await act(async () => button('Add dataset')!.click())
+    const items = Array.from(document.querySelectorAll('[role="menuitem"]')).map(item => item.textContent)
+    expect(items).toEqual(['New dataset in this script', 'Link a data pool…', 'Link a live table…'])
+    await act(async () => { (document.querySelectorAll('[role="menuitem"]')[2] as HTMLElement).click() })
+    expect(onLinkLiveTable).toHaveBeenCalled()
+  })
+
+  it('is a live table button when that is the only way offered', async () => {
+    const onLinkLiveTable = vi.fn()
+    await act(async () => root.render(<AddDatasetMenu onLinkLiveTable={onLinkLiveTable} />))
+    await act(async () => button('Link a live table…')!.click())
+    expect(onLinkLiveTable).toHaveBeenCalled()
+  })
+
   it('offers a new dataset in the script or a link to a data pool', async () => {
     const onNew = vi.fn()
     const onLink = vi.fn()

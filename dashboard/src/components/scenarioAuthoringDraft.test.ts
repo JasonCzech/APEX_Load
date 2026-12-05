@@ -4,7 +4,7 @@ import type { ScenarioFormState } from '../types/scenarioAuthoring'
 import { assertDraftHasNoInlineCredentials, clearScenarioAuthoringDraft, migrateScenarioDraftCheckpoint, parseScenarioDraftCheckpoint, readScenarioDraftCheckpoint, saveScenarioAuthoringDraft, scenarioAuthoringDraftFromScripts, scenarioDraftTargetForDraft, type ScenarioAuthoringDraft } from './scenarioAuthoringDraft'
 import { nextAuthoringCreateIntent } from './authoringCreateIntent'
 import { emptyScenarioForm } from './scenarioFormModel'
-const draft = (): ScenarioAuthoringDraft => ({ version: 3, projectId: 'project-a', savedAt: '2026-09-12T12:00:00Z', editingId: null, editingUpdatedAt: '', form: { name: '', duration: '', start_delay: '', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: '', script_id: '', stages: [], vusers: 0, ramp_up: '', ramp_down: '', initialization: 'at_runtime' }] } as ScenarioFormState, source: 'existing', startChoice: 'existing', shapeId: '', templateId: '', cloneId: '', step: 'source', visited: 1 })
+const draft = (): ScenarioAuthoringDraft => ({ version: 4, projectId: 'project-a', savedAt: '2026-09-12T12:00:00Z', editingId: null, editingUpdatedAt: '', form: { name: '', duration: '', start_delay: '', scenario_mode: 'vuser_driven', script_shakeout: false, resource_baseline: false, groups: [{ name: '', script_id: '', stages: [], vusers: 0, ramp_up: '', ramp_down: '', initialization: 'at_runtime' }] } as ScenarioFormState, source: 'existing', startChoice: 'existing', shapeId: '', templateId: '', cloneId: '', step: 'source', visited: 1 })
 afterEach(() => { localStorage.clear(); vi.restoreAllMocks() })
 const flatMirrors = () => ({ runtime_pacing_type: '', runtime_ignore_think_time: false, runtime_log_level: '', runtime_auto_transactions: '', assignment_mode: 'auto', assignment_targets: [] as string[] })
 describe('explicit scenario authoring checkpoints', () => {
@@ -103,14 +103,14 @@ describe('explicit scenario authoring checkpoints', () => {
   it('upgrades six-step checkpoints to the scripts-first step order', () => {
     // Version 1 and 2 forms carried the flat runtime mirrors.
     const legacy = (step: string, visited: number) => ({ ...draft(), form: { ...draft().form, ...flatMirrors() }, version: 1, step, visited })
-    expect(migrateScenarioDraftCheckpoint(legacy('start', 0))).toMatchObject({ version: 3, step: 'scripts', visited: 0 })
-    expect(migrateScenarioDraftCheckpoint(legacy('scripts', 1))).toMatchObject({ version: 3, step: 'scripts', visited: 0 })
-    expect(migrateScenarioDraftCheckpoint(legacy('source', 2))).toMatchObject({ version: 3, step: 'source', visited: 1 })
-    expect(migrateScenarioDraftCheckpoint(legacy('review', 5))).toMatchObject({ version: 3, step: 'review', visited: 4 })
+    expect(migrateScenarioDraftCheckpoint(legacy('start', 0))).toMatchObject({ version: 4, step: 'scripts', visited: 0 })
+    expect(migrateScenarioDraftCheckpoint(legacy('scripts', 1))).toMatchObject({ version: 4, step: 'scripts', visited: 0 })
+    expect(migrateScenarioDraftCheckpoint(legacy('source', 2))).toMatchObject({ version: 4, step: 'source', visited: 1 })
+    expect(migrateScenarioDraftCheckpoint(legacy('review', 5))).toMatchObject({ version: 4, step: 'review', visited: 4 })
     expect(migrateScenarioDraftCheckpoint(legacy('source', 6))).toBeNull()
     saveScenarioAuthoringDraft(draft())
     localStorage.setItem(localStorage.key(0)!, JSON.stringify(legacy('run', 3)))
-    expect(readScenarioDraftCheckpoint('project-a')).toMatchObject({ version: 3, step: 'run', visited: 2 })
+    expect(readScenarioDraftCheckpoint('project-a')).toMatchObject({ version: 4, step: 'run', visited: 2 })
   })
   it('composes a version 2 form\'s flat mirrors into its runtime override, goal config and assignment (AUTH-3)', () => {
     const v2 = {
@@ -134,7 +134,7 @@ describe('explicit scenario authoring checkpoints', () => {
       },
     }
     const migrated = migrateScenarioDraftCheckpoint(v2) as unknown as ScenarioAuthoringDraft
-    expect(migrated.version).toBe(3)
+    expect(migrated.version).toBe(4)
     expect(migrated.form.runtime_settings).toEqual({
       pacing: { type: 'fixed_delay', delay_ms: 1500 },
       think_time: { type: 'gaussian', mean_ms: 800, std_ms: 100, ignore: false },
@@ -155,7 +155,7 @@ describe('explicit scenario authoring checkpoints', () => {
   it('ignores corrupted, wrong-version and cross-project checkpoints', () => {
     saveScenarioAuthoringDraft(draft())
     const storageKey = localStorage.key(0)!
-    for (const invalid of ['{', JSON.stringify({ ...draft(), version: 4 }), JSON.stringify({ ...draft(), step: 'start' }), JSON.stringify({ ...draft(), visited: 5 }), JSON.stringify({ ...draft(), projectId: 'project-b' }), JSON.stringify({ ...draft(), form: { groups: [null] } })]) {
+    for (const invalid of ['{', JSON.stringify({ ...draft(), version: 5 }), JSON.stringify({ ...draft(), step: 'start' }), JSON.stringify({ ...draft(), visited: 5 }), JSON.stringify({ ...draft(), projectId: 'project-b' }), JSON.stringify({ ...draft(), form: { groups: [null] } })]) {
       localStorage.setItem(storageKey, invalid)
       expect(readScenarioDraftCheckpoint('project-a')).toBeNull()
     }
@@ -202,33 +202,33 @@ describe('explicit scenario authoring checkpoints', () => {
   })
 })
 
-it('upgrades legacy first-binding overlays and preserves canonical-only arrays', () => {
- saveScenarioAuthoringDraft(draft())
- const storageKey=localStorage.key(0)!
- const legacy={...draft(),form:{...draft().form,data_pool_id:'pool',data_pool_alias:'customers',data_pool_selection_strategy:'unique'}}
- localStorage.setItem(storageKey,JSON.stringify(legacy))
- const restored=readScenarioDraftCheckpoint('project-a')!
- expect(restored.form.data_pools).toEqual([{pool_id:'pool',alias:'customers',access_mode:'read_only',selection_strategy:'unique'}])
- expect(restored.form).not.toHaveProperty('data_pool_id')
- const canonical=[{pool_id:'first',alias:'first',access_mode:'read_only',selection_strategy:'sequential'},{pool_id:'second',alias:'second',access_mode:'read_only',selection_strategy:'random'}]
- // The old in-draft create action changed only the first-slot scalar fields.
- localStorage.setItem(storageKey,JSON.stringify({...legacy,form:{...legacy.form,data_pools:canonical}}))
- expect(readScenarioDraftCheckpoint('project-a')!.form.data_pools).toEqual([restored.form.data_pools![0],canonical[1]])
- localStorage.setItem(storageKey,JSON.stringify({...legacy,form:{...legacy.form,data_pool_id:'',data_pools:canonical}}))
- expect(readScenarioDraftCheckpoint('project-a')!.form.data_pools).toEqual([canonical[1]])
- // Current checkpoints have no scalar overlay and retain every canonical slot.
- localStorage.setItem(storageKey,JSON.stringify({...draft(),form:{...draft().form,data_pools:canonical}}))
- expect(readScenarioDraftCheckpoint('project-a')!.form.data_pools).toEqual(canonical)
- const current=readScenarioDraftCheckpoint('project-a')!
- saveScenarioAuthoringDraft(current)
- expect(readScenarioDraftCheckpoint('project-a')!.form.data_pools).toEqual(canonical)
-})
-
-it('round trips explicit live-table draft settings without reducing them to a read-only snapshot', () => {
- const value = draft()
- value.form.data_pools = [{ pool_id: '', alias: 'work', access_mode: 'live', selection_strategy: 'manual', live_options: { profile: 'native_queue', seed_policy: 'empty', columns: ['id'], durability: 'memory', end_mode: 'discard' } }]
- saveScenarioAuthoringDraft(value)
- expect(readScenarioDraftCheckpoint('project-a')?.form.data_pools).toEqual(value.form.data_pools)
+describe('scenario data bindings in stored drafts (retired)', () => {
+  const binding = { pool_id: 'pool', alias: 'customers', access_mode: 'read_only', selection_strategy: 'unique' }
+  it('a version 3 checkpoint with bindings loads as version 4 without them, baseline included', () => {
+    const stored = { ...draft(), version: 3, form: { ...draft().form, data_pools: [binding] }, baselineForm: { ...draft().form, data_pools: [binding] } }
+    const migrated = migrateScenarioDraftCheckpoint(stored as unknown as Record<string, unknown>)!
+    expect(migrated.version).toBe(4)
+    expect(migrated.form).not.toHaveProperty('data_pools')
+    expect(migrated.baselineForm).not.toHaveProperty('data_pools')
+    const parsed = parseScenarioDraftCheckpoint(stored, 'project-a')!
+    expect(parsed.version).toBe(4)
+    expect(parsed.form).not.toHaveProperty('data_pools')
+  })
+  it('drops legacy scalar pool fields', () => {
+    const stored = { ...draft(), version: 3, form: { ...draft().form, data_pool_id: 'pool', data_pool_alias: 'customers', data_pool_selection_strategy: 'unique', data_pool_access_mode: 'read_only' } }
+    const parsed = parseScenarioDraftCheckpoint(stored, 'project-a')!
+    for (const name of ['data_pool_id', 'data_pool_alias', 'data_pool_selection_strategy', 'data_pool_access_mode', 'data_pools']) expect(parsed.form).not.toHaveProperty(name)
+  })
+  it('malformed stored bindings no longer reject the draft', () => {
+    const stored = { ...draft(), version: 3, form: { ...draft().form, data_pools: 'not a list', data_pool_id: 42 } }
+    expect(parseScenarioDraftCheckpoint(stored, 'project-a')).not.toBeNull()
+    const current = { ...draft(), form: { ...draft().form, data_pools: [{ nonsense: true }] } }
+    expect(parseScenarioDraftCheckpoint(current, 'project-a')?.form).not.toHaveProperty('data_pools')
+  })
+  it('a baseline stored as a string is left as it is', () => {
+    const stored = { ...draft(), version: 3, baselineForm: '{"name":"x"}' }
+    expect(migrateScenarioDraftCheckpoint(stored as unknown as Record<string, unknown>)?.baselineForm).toBe('{"name":"x"}')
+  })
 })
 
 describe('a scenario draft built from imported scripts', () => {
@@ -319,13 +319,6 @@ describe('a scenario draft built from imported scripts', () => {
   it('names the groups of scripts that share a name apart, as the builder does', () => {
     const draft = scenarioAuthoringDraftFromScripts('project-a', 'Users', [{ id: 's1', name: 'Get user' }, { id: 's2', name: 'Get user' }, { id: 's3', name: 'get user' }])
     expect(draft.form.groups.map(group => group.name)).toEqual(['Get user', 'Get user (#2)', 'get user (#3)'])
-  })
-
-  it('keeps a read-only binding that takes each row once through a checkpoint', () => {
-    const value = draft()
-    value.form.data_pools = [{ pool_id: 'pool', alias: 'vouchers', access_mode: 'read_only', selection_strategy: 'pop' }]
-    saveScenarioAuthoringDraft(value)
-    expect(readScenarioDraftCheckpoint('project-a')?.form.data_pools).toEqual([{ pool_id: 'pool', alias: 'vouchers', access_mode: 'read_only', selection_strategy: 'pop' }])
   })
 })
 

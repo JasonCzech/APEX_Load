@@ -1176,6 +1176,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -2078,6 +2100,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -10032,6 +10076,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -10905,6 +10971,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -11680,6 +11768,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -18138,6 +18248,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -19074,6 +19206,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -19826,6 +19980,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -20541,6 +20717,7 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: (Record<string, unknown>) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -21159,6 +21336,7 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: (Record<string, unknown>) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -21842,6 +22020,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -22530,6 +22730,7 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: (Record<string, unknown>) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -23212,6 +23413,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -23775,39 +23998,6 @@ export interface operations {
               }) | null;
               "content_revision"?: string;
               "created_at": string;
-              "data_pools"?: Array<{
-                "access_mode": string;
-                "alias": string;
-                "created_at"?: string;
-                "id": string;
-                "live_options"?: ({
-                  "columns"?: Array<string>;
-                  "durability"?: string;
-                  "empty_policy"?: string;
-                  "end_mode"?: string;
-                  "lease_ttl_ms"?: number;
-                  "max_bytes"?: number;
-                  "max_delivery_attempts"?: number;
-                  "max_lease_lifetime_ms"?: number;
-                  "max_receipts"?: number;
-                  "max_result_bytes"?: number;
-                  "max_rows"?: number;
-                  "operation_timeout_ms"?: number;
-                  "output_pool_name"?: string;
-                  "profile"?: string;
-                  "retry_window_ms"?: number;
-                  "seed_policy"?: string;
-                  "seed_run_id"?: string;
-                  "wait_ms"?: number;
-                }) | null;
-                "pool_id": string;
-                "pool_name"?: string;
-                "project_table_id"?: string;
-                "scenario_id"?: string;
-                "scope"?: string;
-                "selection_strategy": string;
-                "updated_at"?: string;
-              }>;
               "duration": string;
               "goal_config"?: ({
                 "early_stop"?: ({
@@ -25088,6 +25278,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -25838,6 +26050,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -26331,6 +26565,7 @@ export interface operations {
                   "file_name"?: string;
                   "first_row_header": boolean;
                   "inline_data"?: string;
+                  "live_table"?: (Record<string, unknown>) | null;
                   "name": string;
                   "path"?: string;
                   "pool_id"?: string;
@@ -27108,6 +27343,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -27634,6 +27891,7 @@ export interface operations {
                   "file_name"?: string;
                   "first_row_header": boolean;
                   "inline_data"?: string;
+                  "live_table"?: (Record<string, unknown>) | null;
                   "name": string;
                   "path"?: string;
                   "pool_id"?: string;
@@ -27853,6 +28111,7 @@ export interface operations {
                   "file_name"?: string;
                   "first_row_header": boolean;
                   "inline_data"?: string;
+                  "live_table"?: (Record<string, unknown>) | null;
                   "name": string;
                   "path"?: string;
                   "pool_id"?: string;
@@ -28393,39 +28652,6 @@ export interface operations {
             }) | null;
             "content_revision"?: string;
             "created_at": string;
-            "data_pools"?: Array<{
-              "access_mode": string;
-              "alias": string;
-              "created_at"?: string;
-              "id": string;
-              "live_options"?: ({
-                "columns"?: Array<string>;
-                "durability"?: string;
-                "empty_policy"?: string;
-                "end_mode"?: string;
-                "lease_ttl_ms"?: number;
-                "max_bytes"?: number;
-                "max_delivery_attempts"?: number;
-                "max_lease_lifetime_ms"?: number;
-                "max_receipts"?: number;
-                "max_result_bytes"?: number;
-                "max_rows"?: number;
-                "operation_timeout_ms"?: number;
-                "output_pool_name"?: string;
-                "profile"?: string;
-                "retry_window_ms"?: number;
-                "seed_policy"?: string;
-                "seed_run_id"?: string;
-                "wait_ms"?: number;
-              }) | null;
-              "pool_id": string;
-              "pool_name"?: string;
-              "project_table_id"?: string;
-              "scenario_id"?: string;
-              "scope"?: string;
-              "selection_strategy": string;
-              "updated_at"?: string;
-            }>;
             "duration": string;
             "goal_config"?: ({
               "early_stop"?: ({
@@ -29974,39 +30200,6 @@ export interface operations {
             }) | null;
             "content_revision"?: string;
             "created_at": string;
-            "data_pools"?: Array<{
-              "access_mode": string;
-              "alias": string;
-              "created_at"?: string;
-              "id": string;
-              "live_options"?: ({
-                "columns"?: Array<string>;
-                "durability"?: string;
-                "empty_policy"?: string;
-                "end_mode"?: string;
-                "lease_ttl_ms"?: number;
-                "max_bytes"?: number;
-                "max_delivery_attempts"?: number;
-                "max_lease_lifetime_ms"?: number;
-                "max_receipts"?: number;
-                "max_result_bytes"?: number;
-                "max_rows"?: number;
-                "operation_timeout_ms"?: number;
-                "output_pool_name"?: string;
-                "profile"?: string;
-                "retry_window_ms"?: number;
-                "seed_policy"?: string;
-                "seed_run_id"?: string;
-                "wait_ms"?: number;
-              }) | null;
-              "pool_id": string;
-              "pool_name"?: string;
-              "project_table_id"?: string;
-              "scenario_id"?: string;
-              "scope"?: string;
-              "selection_strategy": string;
-              "updated_at"?: string;
-            }>;
             "duration": string;
             "goal_config"?: ({
               "early_stop"?: ({
@@ -31474,6 +31667,7 @@ export interface operations {
                   "file_name"?: string;
                   "first_row_header": boolean;
                   "inline_data"?: string;
+                  "live_table"?: (Record<string, unknown>) | null;
                   "name": string;
                   "path"?: string;
                   "pool_id"?: string;
@@ -32120,6 +32314,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -32600,6 +32816,7 @@ export interface operations {
                   "file_name"?: string;
                   "first_row_header": boolean;
                   "inline_data"?: string;
+                  "live_table"?: (Record<string, unknown>) | null;
                   "name": string;
                   "path"?: string;
                   "pool_id"?: string;
@@ -33246,6 +33463,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -34119,6 +34358,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -36008,6 +36269,7 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: (Record<string, unknown>) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -36636,6 +36898,7 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: (Record<string, unknown>) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -37466,6 +37729,7 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: (Record<string, unknown>) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -37967,6 +38231,7 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: (Record<string, unknown>) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -40128,6 +40393,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -40892,6 +41179,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -48239,6 +48548,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -50782,6 +51092,28 @@ export interface operations {
             "file_name"?: string;
             "first_row_header"?: boolean;
             "inline_data"?: string;
+            "live_table"?: ({
+              "durability"?: string;
+              "empty_policy"?: string;
+              "end_mode"?: string;
+              "lease_ttl_ms"?: number;
+              "max_bytes"?: number;
+              "max_delivery_attempts"?: number;
+              "max_lease_lifetime_ms"?: number;
+              "max_receipts"?: number;
+              "max_result_bytes"?: number;
+              "max_rows"?: number;
+              "operation_timeout_ms"?: number;
+              "output_pool_name"?: string;
+              "profile"?: string;
+              "project_table_id"?: string;
+              "project_table_name"?: string;
+              "retry_window_ms"?: number;
+              "scope"?: string;
+              "seed_policy"?: string;
+              "selection"?: string;
+              "wait_ms"?: number;
+            }) | null;
             "name"?: string;
             "path"?: string;
             "pool_id"?: string;
@@ -52566,39 +52898,6 @@ export interface operations {
             }) | null;
             "content_revision"?: string;
             "created_at": string;
-            "data_pools"?: Array<{
-              "access_mode": string;
-              "alias": string;
-              "created_at"?: string;
-              "id": string;
-              "live_options"?: ({
-                "columns"?: Array<string>;
-                "durability"?: string;
-                "empty_policy"?: string;
-                "end_mode"?: string;
-                "lease_ttl_ms"?: number;
-                "max_bytes"?: number;
-                "max_delivery_attempts"?: number;
-                "max_lease_lifetime_ms"?: number;
-                "max_receipts"?: number;
-                "max_result_bytes"?: number;
-                "max_rows"?: number;
-                "operation_timeout_ms"?: number;
-                "output_pool_name"?: string;
-                "profile"?: string;
-                "retry_window_ms"?: number;
-                "seed_policy"?: string;
-                "seed_run_id"?: string;
-                "wait_ms"?: number;
-              }) | null;
-              "pool_id": string;
-              "pool_name"?: string;
-              "project_table_id"?: string;
-              "scenario_id"?: string;
-              "scope"?: string;
-              "selection_strategy": string;
-              "updated_at"?: string;
-            }>;
             "duration": string;
             "goal_config"?: ({
               "early_stop"?: ({
@@ -54810,6 +55109,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -55286,6 +55607,7 @@ export interface operations {
                   "file_name"?: string;
                   "first_row_header": boolean;
                   "inline_data"?: string;
+                  "live_table"?: (Record<string, unknown>) | null;
                   "name": string;
                   "path"?: string;
                   "pool_id"?: string;
@@ -55932,6 +56254,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -58933,6 +59277,16 @@ export interface operations {
                 "scenario_value": boolean;
                 "source": string;
               }) | null;
+              "declared_live_tables"?: Array<{
+                "alias": string;
+                "derived"?: boolean;
+                "overridden"?: boolean;
+                "pool_id"?: string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "scope": string;
+              }>;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -74213,6 +74567,16 @@ export interface operations {
                 "scenario_value": boolean;
                 "source": string;
               }) | null;
+              "declared_live_tables"?: Array<{
+                "alias": string;
+                "derived"?: boolean;
+                "overridden"?: boolean;
+                "pool_id"?: string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "scope": string;
+              }>;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -75134,6 +75498,7 @@ export interface operations {
                 "available_columns"?: Array<string>;
                 "columns"?: Array<string>;
                 "layer"?: string;
+                "live_table"?: (Record<string, unknown>) | null;
                 "pool_id"?: string;
                 "pool_name"?: string;
                 "project_table_id"?: string;
@@ -75726,6 +76091,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -76511,6 +76898,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -77612,6 +78021,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -80631,6 +81062,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -84099,7 +84552,11 @@ export interface operations {
         "cursor"?: string;
         "limit"?: number;
         "offset"?: number;
+        "order"?: string;
+        "revision"?: string;
         "run_columns"?: string;
+        "search"?: string;
+        "sort"?: string;
       };
     };
     requestBody?: never;
@@ -84142,6 +84599,7 @@ export interface operations {
               "scanned_rows": number;
             }) | null;
             "total": number;
+            "unfiltered_total": number;
           };
         };
       };
@@ -84156,6 +84614,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -94034,6 +94497,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -98381,6 +98845,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -99631,6 +100096,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -106492,6 +106958,7 @@ export interface operations {
                   "assignment"?: (Record<string, unknown>) | null;
                   "browser_document_capture_requested"?: boolean;
                   "continue_on_error"?: (Record<string, unknown>) | null;
+                  "declared_live_tables"?: Array<Record<string, unknown>>;
                   "effective_end_at"?: (string) | null;
                   "ended_at"?: (string) | null;
                   "initialization"?: string;
@@ -107064,6 +107531,7 @@ export interface operations {
                   "assignment"?: (Record<string, unknown>) | null;
                   "browser_document_capture_requested"?: boolean;
                   "continue_on_error"?: (Record<string, unknown>) | null;
+                  "declared_live_tables"?: Array<Record<string, unknown>>;
                   "effective_end_at"?: (string) | null;
                   "ended_at"?: (string) | null;
                   "initialization"?: string;
@@ -109972,39 +110440,6 @@ export interface operations {
             }) | null;
             "content_revision"?: string;
             "created_at": string;
-            "data_pools"?: Array<{
-              "access_mode": string;
-              "alias": string;
-              "created_at"?: string;
-              "id": string;
-              "live_options"?: ({
-                "columns"?: Array<string>;
-                "durability"?: string;
-                "empty_policy"?: string;
-                "end_mode"?: string;
-                "lease_ttl_ms"?: number;
-                "max_bytes"?: number;
-                "max_delivery_attempts"?: number;
-                "max_lease_lifetime_ms"?: number;
-                "max_receipts"?: number;
-                "max_result_bytes"?: number;
-                "max_rows"?: number;
-                "operation_timeout_ms"?: number;
-                "output_pool_name"?: string;
-                "profile"?: string;
-                "retry_window_ms"?: number;
-                "seed_policy"?: string;
-                "seed_run_id"?: string;
-                "wait_ms"?: number;
-              }) | null;
-              "pool_id": string;
-              "pool_name"?: string;
-              "project_table_id"?: string;
-              "scenario_id"?: string;
-              "scope"?: string;
-              "selection_strategy": string;
-              "updated_at"?: string;
-            }>;
             "duration": string;
             "goal_config"?: ({
               "early_stop"?: ({
@@ -112180,6 +112615,7 @@ export interface operations {
                   "file_name"?: string;
                   "first_row_header": boolean;
                   "inline_data"?: string;
+                  "live_table"?: (Record<string, unknown>) | null;
                   "name": string;
                   "path"?: string;
                   "pool_id"?: string;
@@ -112826,6 +113262,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -113581,6 +114039,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -117935,6 +118415,16 @@ export interface operations {
                 "scenario_value": boolean;
                 "source": string;
               }) | null;
+              "declared_live_tables"?: Array<{
+                "alias": string;
+                "derived"?: boolean;
+                "overridden"?: boolean;
+                "pool_id"?: string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "scope": string;
+              }>;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -126202,6 +126692,7 @@ export interface operations {
                 "available_columns"?: Array<string>;
                 "columns"?: Array<string>;
                 "layer"?: string;
+                "live_table"?: (Record<string, unknown>) | null;
                 "pool_id"?: string;
                 "pool_name"?: string;
                 "project_table_id"?: string;
@@ -126493,6 +126984,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -127222,6 +127714,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -131394,6 +131887,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -134501,6 +134995,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -135260,6 +135776,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -138180,6 +138718,10 @@ export interface operations {
         "cursor"?: string;
         "limit"?: number;
         "offset"?: number;
+        "order"?: string;
+        "revision"?: string;
+        "search"?: string;
+        "sort"?: string;
       };
     };
     requestBody?: never;
@@ -138203,6 +138745,7 @@ export interface operations {
               "version": number;
             }) | null>;
             "total": number;
+            "unfiltered_total": number;
           };
         };
       };
@@ -138221,6 +138764,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -138232,6 +138780,11 @@ export interface operations {
         };
       };
       "501": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -140008,11 +140561,6 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
-      "500": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
       "default": {
         content?: never;
       };
@@ -140514,6 +141062,7 @@ export interface operations {
                     "file_name"?: string;
                     "first_row_header": boolean;
                     "inline_data"?: string;
+                    "live_table"?: (Record<string, unknown>) | null;
                     "name": string;
                     "path"?: string;
                     "pool_id"?: string;
@@ -141160,6 +141709,28 @@ export interface operations {
                   "file_name"?: string;
                   "first_row_header": boolean;
                   "inline_data"?: string;
+                  "live_table"?: ({
+                    "durability"?: string;
+                    "empty_policy"?: string;
+                    "end_mode"?: string;
+                    "lease_ttl_ms"?: number;
+                    "max_bytes"?: number;
+                    "max_delivery_attempts"?: number;
+                    "max_lease_lifetime_ms"?: number;
+                    "max_receipts"?: number;
+                    "max_result_bytes"?: number;
+                    "max_rows"?: number;
+                    "operation_timeout_ms"?: number;
+                    "output_pool_name"?: string;
+                    "profile"?: string;
+                    "project_table_id"?: string;
+                    "project_table_name"?: string;
+                    "retry_window_ms"?: number;
+                    "scope"?: string;
+                    "seed_policy"?: string;
+                    "selection"?: string;
+                    "wait_ms"?: number;
+                  }) | null;
                   "name": string;
                   "path"?: string;
                   "pool_id"?: string;
@@ -150909,6 +151480,16 @@ export interface operations {
                 "scenario_value": boolean;
                 "source": string;
               }) | null;
+              "declared_live_tables"?: Array<{
+                "alias": string;
+                "derived"?: boolean;
+                "overridden"?: boolean;
+                "pool_id"?: string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "scope": string;
+              }>;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -160025,6 +160606,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -161083,6 +161686,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -161848,6 +162473,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -162682,6 +163329,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -163766,6 +164435,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -164518,6 +165209,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -165233,6 +165946,7 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: (Record<string, unknown>) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -165851,6 +166565,7 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: (Record<string, unknown>) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -166059,6 +166774,28 @@ export interface operations {
             "file_name"?: string;
             "first_row_header"?: boolean;
             "inline_data"?: string;
+            "live_table"?: ({
+              "durability"?: string;
+              "empty_policy"?: string;
+              "end_mode"?: string;
+              "lease_ttl_ms"?: number;
+              "max_bytes"?: number;
+              "max_delivery_attempts"?: number;
+              "max_lease_lifetime_ms"?: number;
+              "max_receipts"?: number;
+              "max_result_bytes"?: number;
+              "max_rows"?: number;
+              "operation_timeout_ms"?: number;
+              "output_pool_name"?: string;
+              "profile"?: string;
+              "project_table_id"?: string;
+              "project_table_name"?: string;
+              "retry_window_ms"?: number;
+              "scope"?: string;
+              "seed_policy"?: string;
+              "selection"?: string;
+              "wait_ms"?: number;
+            }) | null;
             "name"?: string;
             "path"?: string;
             "pool_id"?: string;
@@ -166158,6 +166895,28 @@ export interface operations {
             "file_name"?: string;
             "first_row_header"?: boolean;
             "inline_data"?: string;
+            "live_table"?: ({
+              "durability"?: string;
+              "empty_policy"?: string;
+              "end_mode"?: string;
+              "lease_ttl_ms"?: number;
+              "max_bytes"?: number;
+              "max_delivery_attempts"?: number;
+              "max_lease_lifetime_ms"?: number;
+              "max_receipts"?: number;
+              "max_result_bytes"?: number;
+              "max_rows"?: number;
+              "operation_timeout_ms"?: number;
+              "output_pool_name"?: string;
+              "profile"?: string;
+              "project_table_id"?: string;
+              "project_table_name"?: string;
+              "retry_window_ms"?: number;
+              "scope"?: string;
+              "seed_policy"?: string;
+              "selection"?: string;
+              "wait_ms"?: number;
+            }) | null;
             "name"?: string;
             "path"?: string;
             "pool_id"?: string;
@@ -167066,6 +167825,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -167816,6 +168597,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -168309,6 +169112,7 @@ export interface operations {
                   "file_name"?: string;
                   "first_row_header": boolean;
                   "inline_data"?: string;
+                  "live_table"?: (Record<string, unknown>) | null;
                   "name": string;
                   "path"?: string;
                   "pool_id"?: string;
@@ -170442,6 +171246,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -171197,6 +172023,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -171947,6 +172795,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -173169,6 +174039,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -176119,6 +176990,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -179069,6 +179941,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -182019,6 +182892,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -184969,6 +185843,7 @@ export interface operations {
                   "scenario_value": boolean;
                   "source": string;
                 }) | null;
+                "declared_live_tables"?: Array<Record<string, unknown>>;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -187495,6 +188370,7 @@ export interface operations {
           "live_table_seeds"?: Array<{
             "alias"?: string;
             "columns"?: Array<string>;
+            "empty_policy"?: string;
             "profile"?: string;
             "rows"?: Array<{
               "delivery_attempts"?: number;
@@ -187503,6 +188379,8 @@ export interface operations {
               "values"?: Record<string, string>;
               "version"?: number;
             }>;
+            "strategy"?: string;
+            "wait_ms"?: number;
           }>;
           "project_id"?: string;
           "redaction_rules"?: Array<{
@@ -188506,6 +189384,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -188877,6 +189777,7 @@ export interface operations {
           "live_table_seeds"?: Array<{
             "alias"?: string;
             "columns"?: Array<string>;
+            "empty_policy"?: string;
             "profile"?: string;
             "rows"?: Array<{
               "delivery_attempts"?: number;
@@ -188885,6 +189786,8 @@ export interface operations {
               "values"?: Record<string, string>;
               "version"?: number;
             }>;
+            "strategy"?: string;
+            "wait_ms"?: number;
           }>;
           "project_id"?: string;
           "redaction_rules"?: Array<{
@@ -189888,6 +190791,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -191696,6 +192621,16 @@ export interface operations {
                 "scenario_value": boolean;
                 "source": string;
               }) | null;
+              "declared_live_tables"?: Array<{
+                "alias": string;
+                "derived"?: boolean;
+                "overridden"?: boolean;
+                "pool_id"?: string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "scope": string;
+              }>;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -201413,6 +202348,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -203665,6 +204622,7 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: (Record<string, unknown>) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -204497,6 +205455,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -204888,39 +205868,6 @@ export interface operations {
               }) | null;
               "content_revision"?: string;
               "created_at": string;
-              "data_pools"?: Array<{
-                "access_mode": string;
-                "alias": string;
-                "created_at"?: string;
-                "id": string;
-                "live_options"?: ({
-                  "columns"?: Array<string>;
-                  "durability"?: string;
-                  "empty_policy"?: string;
-                  "end_mode"?: string;
-                  "lease_ttl_ms"?: number;
-                  "max_bytes"?: number;
-                  "max_delivery_attempts"?: number;
-                  "max_lease_lifetime_ms"?: number;
-                  "max_receipts"?: number;
-                  "max_result_bytes"?: number;
-                  "max_rows"?: number;
-                  "operation_timeout_ms"?: number;
-                  "output_pool_name"?: string;
-                  "profile"?: string;
-                  "retry_window_ms"?: number;
-                  "seed_policy"?: string;
-                  "seed_run_id"?: string;
-                  "wait_ms"?: number;
-                }) | null;
-                "pool_id": string;
-                "pool_name"?: string;
-                "project_table_id"?: string;
-                "scenario_id"?: string;
-                "scope"?: string;
-                "selection_strategy": string;
-                "updated_at"?: string;
-              }>;
               "duration": string;
               "goal_config"?: ({
                 "early_stop"?: ({
@@ -205839,6 +206786,7 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: (Record<string, unknown>) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -206823,6 +207771,7 @@ export interface operations {
           "live_table_seeds"?: Array<{
             "alias"?: string;
             "columns"?: Array<string>;
+            "empty_policy"?: string;
             "profile"?: string;
             "rows"?: Array<{
               "delivery_attempts"?: number;
@@ -206831,6 +207780,8 @@ export interface operations {
               "values"?: Record<string, string>;
               "version"?: number;
             }>;
+            "strategy"?: string;
+            "wait_ms"?: number;
           }>;
           "log_level"?: string;
           "project_id"?: string;
@@ -207857,6 +208808,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -208335,6 +209308,7 @@ export interface operations {
           "live_table_seeds"?: Array<{
             "alias"?: string;
             "columns"?: Array<string>;
+            "empty_policy"?: string;
             "profile"?: string;
             "rows"?: Array<{
               "delivery_attempts"?: number;
@@ -208343,6 +209317,8 @@ export interface operations {
               "values"?: Record<string, string>;
               "version"?: number;
             }>;
+            "strategy"?: string;
+            "wait_ms"?: number;
           }>;
           "log_level"?: string;
           "project_id"?: string;
@@ -209369,6 +210345,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -210208,6 +211206,12 @@ export interface operations {
             "data_pools"?: (Record<string, Array<{
               "alias": string;
               "archived"?: boolean;
+              "id": string;
+              "name": string;
+            }>>) | null;
+            "live_table_scripts"?: (Record<string, Array<{
+              "archived"?: boolean;
+              "dataset": string;
               "id": string;
               "name": string;
             }>>) | null;
@@ -211312,6 +212316,7 @@ export interface operations {
           "live_table_seeds"?: Array<{
             "alias"?: string;
             "columns"?: Array<string>;
+            "empty_policy"?: string;
             "profile"?: string;
             "rows"?: Array<{
               "delivery_attempts"?: number;
@@ -211320,6 +212325,8 @@ export interface operations {
               "values"?: Record<string, string>;
               "version"?: number;
             }>;
+            "strategy"?: string;
+            "wait_ms"?: number;
           }>;
           "project_id"?: string;
           "record_har"?: (boolean) | null;
@@ -212325,6 +213332,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -213467,6 +214496,7 @@ export interface operations {
           "live_table_seeds"?: Array<{
             "alias"?: string;
             "columns"?: Array<string>;
+            "empty_policy"?: string;
             "profile"?: string;
             "rows"?: Array<{
               "delivery_attempts"?: number;
@@ -213475,6 +214505,8 @@ export interface operations {
               "values"?: Record<string, string>;
               "version"?: number;
             }>;
+            "strategy"?: string;
+            "wait_ms"?: number;
           }>;
           "project_id"?: string;
           "record_har"?: (boolean) | null;
@@ -214480,6 +215512,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -215757,6 +216811,7 @@ export interface operations {
           "live_table_seeds"?: Array<{
             "alias"?: string;
             "columns"?: Array<string>;
+            "empty_policy"?: string;
             "profile"?: string;
             "rows"?: Array<{
               "delivery_attempts"?: number;
@@ -215765,6 +216820,8 @@ export interface operations {
               "values"?: Record<string, string>;
               "version"?: number;
             }>;
+            "strategy"?: string;
+            "wait_ms"?: number;
           }>;
           "log_level"?: string;
           "project_id"?: string;
@@ -216791,6 +217848,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -218228,6 +219307,7 @@ export interface operations {
           "live_table_seeds"?: Array<{
             "alias"?: string;
             "columns"?: Array<string>;
+            "empty_policy"?: string;
             "profile"?: string;
             "rows"?: Array<{
               "delivery_attempts"?: number;
@@ -218236,6 +219316,8 @@ export interface operations {
               "values"?: Record<string, string>;
               "version"?: number;
             }>;
+            "strategy"?: string;
+            "wait_ms"?: number;
           }>;
           "log_level"?: string;
           "project_id"?: string;
@@ -219262,6 +220344,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -220695,6 +221799,7 @@ export interface operations {
           "live_table_seeds"?: Array<{
             "alias"?: string;
             "columns"?: Array<string>;
+            "empty_policy"?: string;
             "profile"?: string;
             "rows"?: Array<{
               "delivery_attempts"?: number;
@@ -220703,6 +221808,8 @@ export interface operations {
               "values"?: Record<string, string>;
               "version"?: number;
             }>;
+            "strategy"?: string;
+            "wait_ms"?: number;
           }>;
           "log_level"?: string;
           "project_id"?: string;
@@ -221729,6 +222836,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -223166,6 +224295,7 @@ export interface operations {
           "live_table_seeds"?: Array<{
             "alias"?: string;
             "columns"?: Array<string>;
+            "empty_policy"?: string;
             "profile"?: string;
             "rows"?: Array<{
               "delivery_attempts"?: number;
@@ -223174,6 +224304,8 @@ export interface operations {
               "values"?: Record<string, string>;
               "version"?: number;
             }>;
+            "strategy"?: string;
+            "wait_ms"?: number;
           }>;
           "log_level"?: string;
           "project_id"?: string;
@@ -224200,6 +225332,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -232861,6 +234015,16 @@ export interface operations {
                 "scenario_value": boolean;
                 "source": string;
               }) | null;
+              "declared_live_tables"?: Array<{
+                "alias": string;
+                "derived"?: boolean;
+                "overridden"?: boolean;
+                "pool_id"?: string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "scope": string;
+              }>;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -239793,6 +240957,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -240556,6 +241742,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -245558,39 +246766,6 @@ export interface operations {
             }) | null;
             "content_revision"?: string;
             "created_at": string;
-            "data_pools"?: Array<{
-              "access_mode": string;
-              "alias": string;
-              "created_at"?: string;
-              "id": string;
-              "live_options"?: ({
-                "columns"?: Array<string>;
-                "durability"?: string;
-                "empty_policy"?: string;
-                "end_mode"?: string;
-                "lease_ttl_ms"?: number;
-                "max_bytes"?: number;
-                "max_delivery_attempts"?: number;
-                "max_lease_lifetime_ms"?: number;
-                "max_receipts"?: number;
-                "max_result_bytes"?: number;
-                "max_rows"?: number;
-                "operation_timeout_ms"?: number;
-                "output_pool_name"?: string;
-                "profile"?: string;
-                "retry_window_ms"?: number;
-                "seed_policy"?: string;
-                "seed_run_id"?: string;
-                "wait_ms"?: number;
-              }) | null;
-              "pool_id": string;
-              "pool_name"?: string;
-              "project_table_id"?: string;
-              "scenario_id"?: string;
-              "scope"?: string;
-              "selection_strategy": string;
-              "updated_at"?: string;
-            }>;
             "duration": string;
             "goal_config"?: ({
               "early_stop"?: ({
@@ -246909,63 +248084,9 @@ export interface operations {
       "path": {
         "id": string;
       };
-      "header"?: {
-        "If-Match"?: string;
-      };
     };
-    requestBody: {
-      content: {
-        "application/json": {
-          "data_pools"?: Array<{
-            "access_mode"?: string;
-            "alias"?: string;
-            "created_at"?: string;
-            "id"?: string;
-            "live_options"?: ({
-              "columns"?: Array<string>;
-              "durability"?: string;
-              "empty_policy"?: string;
-              "end_mode"?: string;
-              "lease_ttl_ms"?: number;
-              "max_bytes"?: number;
-              "max_delivery_attempts"?: number;
-              "max_lease_lifetime_ms"?: number;
-              "max_receipts"?: number;
-              "max_result_bytes"?: number;
-              "max_rows"?: number;
-              "operation_timeout_ms"?: number;
-              "output_pool_name"?: string;
-              "profile"?: string;
-              "retry_window_ms"?: number;
-              "seed_policy"?: string;
-              "seed_run_id"?: string;
-              "wait_ms"?: number;
-            }) | null;
-            "pool_id"?: string;
-            "pool_name"?: string;
-            "project_table_id"?: string;
-            "scenario_id"?: string;
-            "scope"?: string;
-            "selection_strategy"?: string;
-            "updated_at"?: string;
-          }>;
-        };
-      };
-    };
+    requestBody?: never;
     responses: {
-      "200": {
-        headers: {
-          "ETag"?: string;
-        };
-        content: {
-          "application/json": Record<string, unknown>;
-        };
-      };
-      "400": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
       "401": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -246976,47 +248097,9 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
-      "404": {
+      "410": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "409": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "412": {
-        content: {
-          "application/json": {
-            "error": string;
-          };
-        };
-      };
-      "413": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "428": {
-        content: {
-          "application/json": {
-            "error": string;
-          };
-        };
-      };
-      "501": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "503": {
-        content: {
-          "application/json": {
-            "code"?: "scenario_save_outcome_unknown" | "scenario_writer_if_match_unavailable" | "scenario_save_strict_policy_unavailable";
-            "error": string;
-            "ref"?: string;
-          };
         };
       };
       "default": {
@@ -247939,6 +249022,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -248412,6 +249517,7 @@ export interface operations {
                   "file_name"?: string;
                   "first_row_header": boolean;
                   "inline_data"?: string;
+                  "live_table"?: (Record<string, unknown>) | null;
                   "name": string;
                   "path"?: string;
                   "pool_id"?: string;
@@ -249058,6 +250164,28 @@ export interface operations {
                 "file_name"?: string;
                 "first_row_header": boolean;
                 "inline_data"?: string;
+                "live_table"?: ({
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "project_table_id"?: string;
+                  "project_table_name"?: string;
+                  "retry_window_ms"?: number;
+                  "scope"?: string;
+                  "seed_policy"?: string;
+                  "selection"?: string;
+                  "wait_ms"?: number;
+                }) | null;
                 "name": string;
                 "path"?: string;
                 "pool_id"?: string;
@@ -255555,6 +256683,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header": boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name": string;
               "path"?: string;
               "pool_id"?: string;
@@ -256316,6 +257466,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;
@@ -259097,6 +260269,28 @@ export interface operations {
               "file_name"?: string;
               "first_row_header"?: boolean;
               "inline_data"?: string;
+              "live_table"?: ({
+                "durability"?: string;
+                "empty_policy"?: string;
+                "end_mode"?: string;
+                "lease_ttl_ms"?: number;
+                "max_bytes"?: number;
+                "max_delivery_attempts"?: number;
+                "max_lease_lifetime_ms"?: number;
+                "max_receipts"?: number;
+                "max_result_bytes"?: number;
+                "max_rows"?: number;
+                "operation_timeout_ms"?: number;
+                "output_pool_name"?: string;
+                "profile"?: string;
+                "project_table_id"?: string;
+                "project_table_name"?: string;
+                "retry_window_ms"?: number;
+                "scope"?: string;
+                "seed_policy"?: string;
+                "selection"?: string;
+                "wait_ms"?: number;
+              }) | null;
               "name"?: string;
               "path"?: string;
               "pool_id"?: string;

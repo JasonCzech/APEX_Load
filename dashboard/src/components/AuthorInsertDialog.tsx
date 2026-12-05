@@ -6,7 +6,6 @@ import { dslActionTypesForProtocol, type DslCatalogVariant } from './dslActionCa
 import { humanActionType, type InsertPosition } from './authorExperience'
 import { LINKED_TEMPLATES, linkedTemplateActions, sharedDataAction, suggestedResultPrefix, templateStepNames, type SharedDataContext, type TemplateSpot } from './sharedDataTemplates'
 import { LIVE_TABLE_KIND_LABELS, LIVE_TABLE_OPERATIONS, type DataAliasUsage, type LiveTableKind } from './scriptDataUsageModel'
-import type { AliasBinding } from './useScriptScenarioBindings'
 import type { ScriptActionDefinition as Action } from '../types/scripts'
 
 // What an LRE engineer scans for first. Imported source markers record what a
@@ -28,10 +27,9 @@ const ALIAS = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/
 const RESULT_PREFIX = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/
 const NO_VARIANTS: DslCatalogVariant[] = []
 
-/** What the insert dialog offers for shared data: the script's aliases, how scenarios bind them, and a step's wiring. */
+/** What the insert dialog offers for shared data: the script's aliases and a step's wiring. */
 export interface InsertSharedData {
   usage: DataAliasUsage[]
-  bindings: Map<string, AliasBinding[]>
   /** What a new step at the insertion point can be wired to (fresh each call). */
   context: (alias: string) => SharedDataContext
 }
@@ -105,7 +103,6 @@ export function AuthorInsertDialog({ protocol, seed, phase, position, anchorLabe
   }
   const kind = entryKind(entry)
   const table = alias.trim()
-  const boundOtherwise = kind ? (sharedData?.bindings.get(table) || []).filter(binding => binding.kind && binding.kind !== kind) : []
   const usedOtherwise = kind ? (sharedData?.usage.find(usage => usage.alias === table)?.kinds || []).filter(other => other !== kind) : []
   const optionLabel = (label: string, needs?: LiveTableKind) => needs ? `${label} (needs a ${LIVE_TABLE_KIND_LABELS[needs]} table)` : label
   const submit = () => {
@@ -151,9 +148,9 @@ export function AuthorInsertDialog({ protocol, seed, phase, position, anchorLabe
           return members.length ? <optgroup key={group} label={group}>{members.map(spec => <option key={spec.type} value={spec.type}>{humanActionType(spec.type)}</option>)}</optgroup> : null
         })}
       </select></label>
-      {shared && <p className="author-insert-hint">Most scripts need no table steps: a scenario binding can read, remove or lease a row every iteration, and steps read it as <code>{'{{data.alias.column}}'}</code>. Add table steps to add rows, change a row you read, or lease work.</p>}
+      {shared && <p className="author-insert-hint">Most scripts need no table steps: a live table link can read, remove or lease a row every iteration, and steps read it as <code>{'{{data.alias.column}}'}</code>. Add table steps to add rows, change a row you read, or lease work.</p>}
       {(variant?.summary || template?.summary || (!shared && selectedSpec?.summary)) && <p className="author-insert-hint">{variant?.summary || template?.summary || selectedSpec?.summary}</p>}
-      {kind && <p className="author-insert-hint">Needs a {LIVE_TABLE_KIND_LABELS[kind]} table.{boundOtherwise.map(binding => ` ${table} is a ${LIVE_TABLE_KIND_LABELS[binding.kind!]} table in ${binding.scenarioName}.`).join('')}{usedOtherwise.length ? ` Other steps here use ${table} as a ${LIVE_TABLE_KIND_LABELS[usedOtherwise[0]]} table.` : ''}</p>}
+      {kind && <p className="author-insert-hint">Needs a {LIVE_TABLE_KIND_LABELS[kind]} table.{usedOtherwise.length ? ` Other steps here use ${table} as a ${LIVE_TABLE_KIND_LABELS[usedOtherwise[0]]} table.` : ''}</p>}
       <p className="author-insert-hint">Think time and pacing are not actions; they are set in Runtime settings › Think time and Run logic &amp; pacing.{onOpenThinkTime && <> <button type="button" className="link-button" onClick={onOpenThinkTime}>Open think time settings</button></>}</p>
     </fieldset>
     {shared ? <fieldset className="author-insert-group"><legend>{template ? 'Table' : 'Name and table'}</legend>

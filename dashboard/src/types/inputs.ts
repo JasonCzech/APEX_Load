@@ -32,6 +32,21 @@ export interface EffectiveDataNeed {
   project_table_id?: string
   reads_each_iteration?: boolean
   uses_table_steps?: boolean
+  /** The live table behind a live need, at any layer. */
+  live_table?: EffectiveLiveTableSummary
+}
+
+/** How a live table behind a data need behaves (scope run or project). */
+export interface EffectiveLiveTableSummary {
+  scope: string
+  profile?: string
+  seed_policy?: string
+  end_mode?: string
+  durability?: string
+  output_pool_name?: string
+  empty_policy?: string
+  /** The groups whose scripts declare this live table. */
+  declared_in_groups?: string[]
 }
 
 export interface EffectiveParameter {

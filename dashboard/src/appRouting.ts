@@ -25,13 +25,15 @@ export type AppView = AppWorkspaceScope & (
   | { page: 'report'; testId: string; lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; transaction?: string; population?: 'action' | 'transaction' | 'unknown'; focus?: ReportFocus } & RootCauseRouteState
   // scenarioId opens that scenario in the builder, at scenarioStep when given.
   // scenarioDraftId opens that project scenario draft in the builder.
-  | { page: 'tests'; scenarioView?: 'library' | 'builder' | 'inspect' | 'plans'; scenarioId?: string; scenarioStep?: ScenarioWizardStep; scenarioDraftId?: string; returnTo?: string }
+  // scenarioRunTab names a Run settings tab other than the scenario's own
+  // sections; it is kept only with scenarioStep 'run'.
+  | { page: 'tests'; scenarioView?: 'library' | 'builder' | 'inspect' | 'plans'; scenarioId?: string; scenarioStep?: ScenarioWizardStep; scenarioRunTab?: ScenarioRunTab; scenarioDraftId?: string; returnTo?: string }
   | { page: 'new-test'; scenarioId?: string; prefillStartLocal?: string }
   // The Script builder's steps are routes of one page: the builder (create,
   // with its workflow and Start new category), Recording Studio (record,
   // with its method and optional open session) and an unsaved draft (draft,
   // which a reload cannot restore and so opens the builder).
-  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod; session?: string; returnTo?: string }
+  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; scriptDataSource?: string; scriptParameter?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod; session?: string; returnTo?: string }
   | { page: 'swagger'; search?: string; category?: string; method?: string; access?: 'my' }
   | { page: 'recorder-panel'; sessionId: string; folderId?: string }
   | { page: 'test'; testId: string; tab?: TestWorkspaceTabID }
@@ -82,6 +84,8 @@ export function scriptsPageStepDepth(step: ScriptsPageStep): number {
 }
 const SCENARIO_VIEWS = ['library', 'builder', 'inspect', 'plans'] as const
 const SCENARIO_STEPS: readonly ScenarioWizardStep[] = ['scripts', 'source', 'run', 'data', 'review']
+export type ScenarioRunTab = 'runtime' | 'parameters' | 'monitoring' | 'infrastructure'
+const SCENARIO_RUN_TABS: readonly ScenarioRunTab[] = ['runtime', 'parameters', 'monitoring', 'infrastructure']
 const TEST_WORKSPACE_TABS = ['overview', 'diagnostics', 'configuration', 'infrastructure', 'control', 'graphs', 'archive', 'action-summary', 'load-impact', 'transaction-drilldown'] as const
 const MONITORING_CATEGORIES = ['overview', 'telemetry', 'alerts'] as const
 // Activity filters and page travel in the URL so a reload or link keeps them.
@@ -271,6 +275,8 @@ export function parseAppViewFromHash(hash: string): AppView {
     const scenarioView = params.get('view')
     const scenarioId = params.get('scenarioId')?.trim() || undefined
     const scenarioStep = SCENARIO_STEPS.find(step => step === params.get('step'))
+    const scenarioRunTab = scenarioStep === 'run' ? SCENARIO_RUN_TABS.find(tab => tab === params.get('runTab')) : undefined
+    const stepScope = { ...(scenarioStep ? { scenarioStep } : {}), ...(scenarioRunTab ? { scenarioRunTab } : {}) }
     const returnTo = sanitizeReturnToOrigin(params.get('returnTo'), 'tests')
     const returnScope = returnTo ? { returnTo } : {}
     // A scenario opens in the builder (or read-only inspect view); the library and plans name none.
@@ -278,14 +284,14 @@ export function parseAppViewFromHash(hash: string): AppView {
       return { page: 'tests', scenarioView: 'inspect', scenarioId, ...returnScope, ...workspaceScope }
     }
     if (scenarioId && (!scenarioView || scenarioView === 'builder')) {
-      return { page: 'tests', scenarioView: 'builder', scenarioId, ...(scenarioStep ? { scenarioStep } : {}), ...returnScope, ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', scenarioId, ...stepScope, ...returnScope, ...workspaceScope }
     }
     const scenarioDraftId = params.get('draftId')?.trim() || params.get('scenarioDraftId')?.trim() || undefined
     if (scenarioDraftId && (!scenarioView || scenarioView === 'builder')) {
-      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...(scenarioStep ? { scenarioStep } : {}), ...returnScope, ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...stepScope, ...returnScope, ...workspaceScope }
     }
     if (scenarioView === 'builder') {
-      return { page: 'tests', scenarioView: 'builder', ...(scenarioStep ? { scenarioStep } : {}), ...returnScope, ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', ...stepScope, ...returnScope, ...workspaceScope }
     }
     if (scenarioView === 'inspect') {
       return { page: 'tests', scenarioView: 'library', ...returnScope, ...workspaceScope }
@@ -381,7 +387,14 @@ export function parseAppViewFromHash(hash: string): AppView {
     const editScoped = mode === 'edit' && Boolean(scriptId)
     const rawWorkspace = editScoped ? params.get('workspace') : null
     const rawTab = editScoped ? params.get('tab') : null
-    const normalizedTab = normalizeScriptEditorTab(rawTab)
+    // One-shot focus on a dataset or parameter of the saved script; it opens the data tab.
+    const focusParam = (name: string) => {
+      const value = editScoped ? params.get(name)?.trim() : undefined
+      return value && value.length <= 256 ? value : undefined
+    }
+    const scriptDataSource = focusParam('dataSource')
+    const scriptParameter = focusParam('parameter')
+    const normalizedTab = scriptDataSource || scriptParameter ? 'parameter-data' : normalizeScriptEditorTab(rawTab)
     const validReturnTo = sanitizeReturnToOrigin(params.get('returnTo'), 'scripts')
     return {
       page: 'scripts',
@@ -393,6 +406,8 @@ export function parseAppViewFromHash(hash: string): AppView {
       ...(scriptId ? { scriptId } : {}),
       ...(rawWorkspace === 'author' || rawWorkspace === 'debug' ? { scriptWorkspace: rawWorkspace } : {}),
       ...(normalizedTab ? { scriptTab: normalizedTab } : {}),
+      ...(scriptDataSource ? { scriptDataSource } : {}),
+      ...(scriptParameter ? { scriptParameter } : {}),
       ...(validReturnTo ? { returnTo: validReturnTo } : {}),
       ...workspaceScope,
     }
@@ -588,6 +603,7 @@ export function viewToLocationHash(view: AppView): string {
     } else if (view.scenarioId && view.scenarioStep) {
       params.set('step', view.scenarioStep)
     }
+    if (params.get('step') === 'run' && view.scenarioRunTab) params.set('runTab', view.scenarioRunTab)
     if (view.returnTo) params.set('returnTo', view.returnTo)
     appendWorkspaceScope(params, view)
     const query = params.toString()
@@ -635,6 +651,8 @@ export function viewToLocationHash(view: AppView): string {
     if (view.scriptId) params.set('scriptId', view.scriptId)
     if (view.mode === 'edit' && view.scriptId && view.scriptWorkspace) params.set('workspace', view.scriptWorkspace)
     if (view.mode === 'edit' && view.scriptId && view.scriptTab) params.set('tab', view.scriptTab)
+    if (view.mode === 'edit' && view.scriptId && view.scriptDataSource) params.set('dataSource', view.scriptDataSource)
+    if (view.mode === 'edit' && view.scriptId && view.scriptParameter) params.set('parameter', view.scriptParameter)
     const validReturnTo = sanitizeReturnToOrigin(view.returnTo, 'scripts')
     if (validReturnTo) params.set('returnTo', validReturnTo)
     appendWorkspaceScope(params, view)
@@ -789,6 +807,7 @@ export type ScenarioAuthoringRouteState = {
   scenarioId?: string | null
   scenarioDraftId?: string | null
   scenarioStep?: ScenarioWizardStep | null
+  scenarioRunTab?: ScenarioRunTab | null
 }
 
 export function scenarioRouteForAuthoringState(
@@ -823,6 +842,7 @@ export function scenarioRouteForAuthoringState(
       ...(scenarioId ? { scenarioId } : {}),
       ...(scenarioDraftId ? { scenarioDraftId } : {}),
       ...(scenarioStep ? { scenarioStep } : {}),
+      ...(scenarioStep === 'run' && state.scenarioRunTab ? { scenarioRunTab: state.scenarioRunTab } : {}),
       ...scope,
     }
   }

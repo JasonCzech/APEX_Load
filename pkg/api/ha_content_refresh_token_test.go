@@ -1,11 +1,8 @@
 package api
 
 import (
-	"bytes"
 	"database/sql"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -1099,68 +1096,6 @@ func TestDurableSingleRowReadsPublishWithoutConcurrentReload(t *testing.T) {
 	}
 	if got := f.cachedScenario(t).Name; got != "Peak v2" {
 		t.Fatalf("single-scenario refresh did not publish: cached name %q", got)
-	}
-}
-
-// A lost data-pool compare-and-swap proves the cached scenario disagrees with
-// the stored row even when no tracked table changed, so the 409 path must
-// rebuild the cache instead of trusting the unchanged content token; otherwise
-// every retry the response asks for would hit the same 409.
-func TestUpdateScenarioDataPoolsConflictRebuildsCacheWithUnchangedToken(t *testing.T) {
-	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { store.Close() })
-	now := time.Now().UTC()
-	script := &dsl.Script{
-		ID: "pool-conflict-script", Name: "Checkout", Protocol: "http", Version: "1.0.0", ProjectID: storage.DefaultProjectID,
-		Config: dsl.ScriptConfig{BaseURL: "https://example.test"}, Actions: []dsl.Action{{Name: "Open", Type: "GET", Target: "/"}},
-	}
-	if err := store.SaveScript(script); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveScenario(&storage.Scenario{ID: "pool-conflict-scenario", Name: "Peak", Duration: "1m", CreatedAt: now, UpdatedAt: now},
-		[]storage.ScenarioScript{{ScenarioID: "pool-conflict-scenario", ScriptID: script.ID, VUsers: 1}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveDataPool(&storage.SharedDataPool{ID: "pool-conflict-pool", Name: "Customers", ProjectID: storage.DefaultProjectID, CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatal(err)
-	}
-	server := NewServer(ServerConfig{Store: store, MaxConcurrent: 2, Addr: ":8080"})
-	server.runner.leadership = &executionLeadership{now: time.Now}
-	// With direct-import publication configured, GetScenario revalidates the
-	// cached updated_at against the stored row and hides a mismatch as a 404
-	// before the handler reaches its compare-and-swap. Turn it off so the
-	// handler acts on the cached value, as it does on stores without it.
-	server.runner.importPublicationMu.Lock()
-	server.runner.importPublicationSnapshot = nil
-	server.runner.importPublicationMu.Unlock()
-	// Cache the scenario and record the content token it was built from.
-	server.runner.refreshScenariosForHARead(true)
-	durable, _, err := store.GetScenario("pool-conflict-scenario")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A cached clock that differs from the stored one with no database write:
-	// the content token is unchanged.
-	server.runner.mu.Lock()
-	server.runner.scenarios["pool-conflict-scenario"].UpdatedAt = durable.UpdatedAt.Add(-time.Second)
-	server.runner.mu.Unlock()
-
-	body := bytes.NewBufferString(`{"data_pools":[{"pool_id":"pool-conflict-pool","alias":"customers","access_mode":"read_only","selection_strategy":"sequential"}]}`)
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/scenarios/pool-conflict-scenario/data-pools", body)
-	req.Header.Set("Content-Type", "application/json")
-	resp := httptest.NewRecorder()
-	server.mux.ServeHTTP(resp, req)
-	if resp.Code != http.StatusConflict {
-		t.Fatalf("status = %d body=%s, want 409 from the lost compare-and-swap", resp.Code, resp.Body.String())
-	}
-	server.runner.mu.RLock()
-	cached := server.runner.scenarios["pool-conflict-scenario"].UpdatedAt
-	server.runner.mu.RUnlock()
-	if !cached.Equal(durable.UpdatedAt) {
-		t.Fatalf("cached updated_at after the 409 = %s, want the durable %s", cached, durable.UpdatedAt)
 	}
 }
 

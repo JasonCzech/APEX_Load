@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import { scenarioAuthoringFixture } from '../test/scenarioAuthoringFixtures'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
@@ -177,8 +176,8 @@ describe('generated OpenAPI transport helpers', () => {
 
 type CreateDataPoolBody = JsonRequestBody<'handleCreateDataPool'>
 type UpdateDataPoolBody = JsonRequestBody<'handleUpdateDataPool'>
-type ScenarioDataPoolsBody = JsonRequestBody<'handleUpdateScenarioDataPools'>
-type ScenarioDataPoolBindingBody = NonNullable<ScenarioDataPoolsBody['data_pools']>[number]
+// Scenario-level bindings are retired; runs (and plan entries) still send them.
+type ScenarioDataPoolBindingBody = NonNullable<JsonRequestBody<'handleCreateTest'>['data_pools']>[number]
 type CreateCollectorBody = JsonRequestBody<'handleCreateMonitoringCollector'>
 type PatchCollectorBody = JsonRequestBody<'handlePatchMonitoringCollector'>
 type GoalTargetBody = JsonRequestBody<'handleUpdateGoalTarget'>
@@ -196,11 +195,6 @@ const CREATE_DATA_POOL_CONTRACT = {
 const UPDATE_DATA_POOL_CONTRACT = {
   required: ['updated_at'],
   known: ['archived_at', 'columns', 'description', 'name', 'schema', 'updated_at'],
-} as const
-
-const SCENARIO_DATA_POOLS_CONTRACT = {
-  required: [],
-  known: ['data_pools'],
 } as const
 
 const SCENARIO_DATA_POOL_BINDING_CONTRACT = {
@@ -344,12 +338,6 @@ describe('request bodies the dashboard sends versus the generated handler contra
     expectTypeOf<(typeof UPDATE_DATA_POOL_CONTRACT.known)[number]>().toEqualTypeOf<
       keyof UpdateDataPoolBody & string
     >()
-    expectTypeOf<(typeof SCENARIO_DATA_POOLS_CONTRACT.required)[number]>().toEqualTypeOf<
-      RequiredKeysOf<ScenarioDataPoolsBody> & string
-    >()
-    expectTypeOf<(typeof SCENARIO_DATA_POOLS_CONTRACT.known)[number]>().toEqualTypeOf<
-      keyof ScenarioDataPoolsBody & string
-    >()
     expectTypeOf<(typeof SCENARIO_DATA_POOL_BINDING_CONTRACT.required)[number]>().toEqualTypeOf<
       RequiredKeysOf<ScenarioDataPoolBindingBody> & string
     >()
@@ -419,26 +407,10 @@ describe('request bodies the dashboard sends versus the generated handler contra
     expect(contractViolations(decodeCapturedBody(requests[1]), UPDATE_DATA_POOL_CONTRACT)).toEqual([])
   })
 
-  it('sends a scenario data-pool binding body the handler accepts, bindings included', async () => {
-    await act(async () => {
-      await scriptApi.updateScenarioDataPools('scenario-1', [
-        {
-          pool_id: 'pool-1',
-          alias: 'customers',
-          access_mode: 'consume',
-          selection_strategy: 'unique',
-        },
-      ], scenarioAuthoringFixture({}, 'scenario-1'))
-    })
-
-    expect(requests[0].method).toBe('PUT')
-    const body = decodeCapturedBody(requests[0]) as Record<string, unknown>
-    expect(contractViolations(body, SCENARIO_DATA_POOLS_CONTRACT)).toEqual([])
-    const bindings = body.data_pools as Array<Record<string, unknown>>
-    expect(bindings).toHaveLength(1)
-    for (const binding of bindings) {
-      expect(contractViolations(binding, SCENARIO_DATA_POOL_BINDING_CONTRACT)).toEqual([])
-    }
+  it('a run data binding the client builds names only fields the run handler accepts', () => {
+    // Scenario-level bindings are retired; runs and plan entries still send them.
+    const binding: Record<string, unknown> = { pool_id: 'pool-1', alias: 'customers', access_mode: 'read_only', selection_strategy: 'sequential' }
+    expect(contractViolations(binding, SCENARIO_DATA_POOL_BINDING_CONTRACT)).toEqual([])
   })
 
   it('sends monitoring-collector create and patch bodies the handlers accept', async () => {

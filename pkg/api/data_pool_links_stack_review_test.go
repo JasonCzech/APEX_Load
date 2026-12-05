@@ -665,7 +665,7 @@ func TestEffectiveInputsDoesNotLoadALargeDataPoolWhole(t *testing.T) {
 	evaluate := func(t *testing.T, scriptID string, bindings ...storage.ScenarioDataPoolBinding) (*EffectiveInputsResponse, *countingPoolStore) {
 		t.Helper()
 		counting := newCountingPoolStore(store)
-		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, DataPools: bindings,
+		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, Run: &EffectiveInputsLayer{DataPools: bindings},
 			Groups: []EffectiveInputsGroupRequest{{Name: "one", ScriptID: scriptID}, {Name: "two", ScriptID: scriptID}}}, counting)
 		if err != nil {
 			t.Fatalf("EvaluateEffectiveInputs: %v", err)
@@ -862,7 +862,7 @@ func TestEffectiveInputsFindsABoundParameterColumnWithoutListingRows(t *testing.
 			t.Fatal(err)
 		}
 		counting := newCountingPoolStore(store)
-		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, DataPools: []storage.ScenarioDataPoolBinding{binding}, Groups: []EffectiveInputsGroupRequest{{ScriptID: id}}}, counting)
+		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, Run: &EffectiveInputsLayer{DataPools: []storage.ScenarioDataPoolBinding{binding}}, Groups: []EffectiveInputsGroupRequest{{ScriptID: id}}}, counting)
 		if err != nil {
 			t.Fatalf("EvaluateEffectiveInputs: %v", err)
 		}
@@ -936,7 +936,7 @@ func TestEffectiveInputsOffersAnUnlistedColumnLaterRowsCarry(t *testing.T) {
 	available := func(scriptID, alias string, bindings ...storage.ScenarioDataPoolBinding) string {
 		t.Helper()
 		counting := newCountingPoolStore(store)
-		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, DataPools: bindings, Groups: []EffectiveInputsGroupRequest{{ScriptID: scriptID}}}, counting)
+		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, Run: &EffectiveInputsLayer{DataPools: bindings}, Groups: []EffectiveInputsGroupRequest{{ScriptID: scriptID}}}, counting)
 		if err != nil {
 			t.Fatalf("EvaluateEffectiveInputs: %v", err)
 		}
@@ -983,7 +983,7 @@ func TestEffectiveInputsOffersAnUnlistedColumnLaterRowsCarry(t *testing.T) {
 	bulkSaveDataPoolRows(t, store, "pool-partly", partly)
 	read := func(scriptID, alias string, bindings ...storage.ScenarioDataPoolBinding) string {
 		t.Helper()
-		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, DataPools: bindings, Groups: []EffectiveInputsGroupRequest{{ScriptID: scriptID}}}, store)
+		response, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{ProjectID: storage.DefaultProjectID, Run: &EffectiveInputsLayer{DataPools: bindings}, Groups: []EffectiveInputsGroupRequest{{ScriptID: scriptID}}}, store)
 		if err != nil {
 			t.Fatalf("EvaluateEffectiveInputs: %v", err)
 		}
