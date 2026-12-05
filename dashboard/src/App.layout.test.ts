@@ -666,6 +666,20 @@ describe('standalone layout fixes', () => {
       expect(uncompensated, `${label} has uncompensated viewport units`).toEqual([])
     }
   })
+
+  it('styles the sidebar New run primary action without an outline box', async () => {
+    // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const sidebarCss = readFileSync(`${cwd}/src/components/Sidebar.css`, 'utf8') as string
+    const themeCss = readFileSync(`${cwd}/src/themeComponents.css`, 'utf8') as string
+
+    expect(cssRule(sidebarCss, '.nav-item-primary')).not.toContain('box-shadow:')
+    expect(cssRule(sidebarCss, '.nav-item-primary:hover')).not.toContain('box-shadow:')
+    expect(cssRule(sidebarCss, '.nav-item-primary.active,\n.nav-item-primary.active:hover')).not.toContain('box-shadow:')
+    expect(themeCss).not.toContain(':not(.nav-item-primary)')
+    expect(cssRule(themeCss, ':root[data-theme] body .sidebar .nav-item.active')).toContain('box-shadow: inset 3px 0 0 var(--brand-highlight);')
+  })
 })
 
 function atRuleBlocks(css: string, header: string, topLevelOnly = false): string {

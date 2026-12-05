@@ -66,7 +66,7 @@ describe('Sidebar', () => {
   const expandSidebar = async () => {
     if (!container.querySelector('.sidebar.collapsed')) return
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('.collapse-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
   }
 
@@ -290,7 +290,7 @@ describe('Sidebar', () => {
     await act(async () => logout.click())
     expect(authApiMock.logout).toHaveBeenCalledWith('local-csrf-token')
     expect(container.querySelector<HTMLButtonElement>('.sidebar-identity-action-button')!.disabled).toBe(true)
-    await act(async () => container.querySelector<HTMLButtonElement>('.collapse-btn')!.click())
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')!.click())
     const avatar = container.querySelector<HTMLButtonElement>('.sidebar-rail-avatar')!
     expect(document.activeElement).toBe(avatar)
     await act(async () => avatar.click())
@@ -1285,7 +1285,9 @@ describe('Sidebar', () => {
       root.render(<Sidebar active="dashboard" onNavigate={onNavigate} connectionState="connected" />)
     })
 
-    await expandSidebar()
+    await act(async () => {
+      container.querySelector<HTMLElement>('.sidebar')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
     const underneath = document.createElement('button')
     const activated = vi.fn()
     underneath.addEventListener('click', activated)
@@ -1298,7 +1300,6 @@ describe('Sidebar', () => {
     expect(activated).toHaveBeenCalledTimes(1)
     underneath.remove()
 
-    await expandSidebar()
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     })
@@ -1341,7 +1342,7 @@ describe('Sidebar', () => {
     expect(container.querySelector('.sidebar.collapsed')).toBeNull()
   })
 
-  it('closes workspace controls when the chevron is activated by keyboard', async () => {
+  it('closes workspace controls when Hide is activated by keyboard', async () => {
     await act(async () => {
       root.render(<Sidebar active="dashboard" onNavigate={vi.fn()} connectionState="connected" />)
     })
@@ -1349,7 +1350,7 @@ describe('Sidebar', () => {
     expect(container.querySelector('.sidebar-workspace.open')).not.toBeNull()
     await act(async () => {
       // Keyboard activation produces a click without a preceding pointerdown.
-      container.querySelector<HTMLButtonElement>('.collapse-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
+      container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
     })
     expect(container.querySelector('.sidebar.collapsed')).not.toBeNull()
     expect(container.querySelector('.sidebar-workspace.open')).toBeNull()
@@ -1371,7 +1372,7 @@ describe('Sidebar', () => {
     expect(window.localStorage.getItem('apexload.devViewMode')).toBe('admin')
     // Keep the old authStatus prop in place to model a delayed server response.
     expect(container.querySelector('.sidebar-identity')).toBeNull()
-    await act(async () => container.querySelector<HTMLButtonElement>('.collapse-btn')!.click())
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')!.click())
     expect(container.querySelector('.sidebar-rail-avatar')).toBeNull()
     expect(document.activeElement).toBe(container.querySelector('.sidebar-brand'))
   })
@@ -1385,7 +1386,7 @@ describe('Sidebar', () => {
     }} />)
     try {
       await act(async () => render(false))
-      const expand = container.querySelector<HTMLButtonElement>('.collapse-btn')!
+      const expand = container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')!
       await act(async () => expand.focus())
       await act(async () => render(true))
       const avatar = container.querySelector<HTMLButtonElement>('.sidebar-rail-avatar')!
@@ -1428,18 +1429,18 @@ describe('Sidebar', () => {
       }} /></DevViewProvider>))
       await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-rail-avatar')!.focus())
       await switchMode('admin')
-      expect(document.activeElement).toBe(container.querySelector('.collapse-btn'))
+      expect(document.activeElement).toBe(container.querySelector('.sidebar-keep-visible-btn'))
 
       await switchMode('user')
       await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-rail-avatar')!.click())
       expect(document.activeElement).toBe(container.querySelector('.sidebar-identity-action'))
       await switchMode('admin')
-      expect(document.activeElement).toBe(container.querySelector('.collapse-btn'))
+      expect(document.activeElement).toBe(container.querySelector('.sidebar-keep-visible-btn'))
 
       await switchMode('user')
       await act(async () => container.querySelector<HTMLElement>('#sidebar-identity')!.focus())
       await switchMode('admin')
-      expect(document.activeElement).toBe(container.querySelector('.collapse-btn'))
+      expect(document.activeElement).toBe(container.querySelector('.sidebar-keep-visible-btn'))
 
       await switchMode('user')
       const brand = container.querySelector<HTMLButtonElement>('.sidebar-brand')!
@@ -1457,11 +1458,11 @@ describe('Sidebar', () => {
         authStatus={{ enabled: false, mode: 'dev', authenticated: false }} />)
     })
     expect(container.querySelector('.sidebar-rail-avatar')).toBeNull()
-    const expand = container.querySelector<HTMLButtonElement>('.collapse-btn')!
-    expect(expand.getAttribute('aria-label')).toBe('Expand sidebar')
+    const expand = container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')!
+    expect(expand.getAttribute('aria-label')).toBe('Keep visible')
     await act(async () => { expand.focus(); expand.click() })
     expect(container.querySelector('.sidebar.collapsed')).toBeNull()
-    const collapse = container.querySelector<HTMLButtonElement>('.collapse-btn')!
+    const collapse = container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')!
     await act(async () => { collapse.focus(); collapse.click() })
     expect(container.querySelector('.sidebar.collapsed')).not.toBeNull()
     expect(document.activeElement).toBe(container.querySelector('.sidebar-brand'))
@@ -1488,13 +1489,13 @@ describe('Sidebar', () => {
     expect(workspaceButton?.disabled).toBe(false)
     await act(async () => workspaceButton?.focus())
     expect(tooltipText()).toBe('Mobility / Mobility Web / Application / Release')
-    await act(async () => container.querySelector<HTMLButtonElement>('.collapse-btn')?.focus())
-    expect(tooltipText()).toBe('Expand sidebar')
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')?.focus())
+    expect(tooltipText()).toBe('Keep sidebar visible')
 
     await expandSidebar()
     await act(async () => navButton('Scripts')?.focus())
     expect(tooltipText()).toBeNull()
-    await act(async () => container.querySelector<HTMLButtonElement>('.collapse-btn')?.focus())
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')?.focus())
     expect(tooltipText()).toBeNull()
 
     await openWorkspaceContext()
@@ -1670,5 +1671,21 @@ describe('Sidebar', () => {
     })
     expect(container.querySelector('.sidebar-workspace.open')).toBeNull()
     expect(document.activeElement).toBe(workspaceButton)
+  })
+
+  it('omits the legacy bottom chevron and renders distinct icons for Activity, Scripts, and Help & documentation', async () => {
+    await act(async () => {
+      root.render(<Sidebar active="dashboard" onNavigate={vi.fn()} connectionState="connected" />)
+    })
+
+    expect(container.querySelector('.collapse-btn')).toBeNull()
+    const iconIds = ['Activity', 'Scripts', 'Help & documentation'].map(
+      label => navButton(label)?.querySelector('svg')?.getAttribute('data-nav-icon'),
+    )
+    expect(iconIds).toEqual(['activity-history', 'scripts-code', 'docs-open-book'])
+    expect(new Set(iconIds).size).toBe(3)
+
+    await expandSidebar()
+    expect(container.querySelector('.collapse-btn')).toBeNull()
   })
 })
