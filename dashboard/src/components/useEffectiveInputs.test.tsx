@@ -142,7 +142,7 @@ describe('useEffectiveInputs', () => {
       root.render(<Probe request={{ project_id: 'p1', groups: [{ script_id: 's1' }] }} onState={s => { states.push(s) }} />)
     })
     await act(async () => { await Promise.resolve() })
-    expect(states.at(-1)!.dataIsCurrent).toBe(true)
+    expect(states[states.length - 1].dataIsCurrent).toBe(true)
     states.length = 0
     await act(async () => {
       root.render(<Probe request={{ project_id: 'p1', groups: [{ script_id: 's2' }] }} onState={s => { states.push(s) }} />)
@@ -150,17 +150,17 @@ describe('useEffectiveInputs', () => {
     // Every render for the new request, the first one included, flags the kept data as not current.
     expect(states.length).toBeGreaterThan(0)
     expect(states.every(state => state.dataIsCurrent === false)).toBe(true)
-    expect(states.at(-1)!.data?.groups[0].name).toBe('A')
+    expect(states[states.length - 1].data?.groups[0].name).toBe('A')
     await act(async () => {
       resolveSecond({ editable: true, fingerprint: 'fp-b', groups: [{ name: 'B', group_index: 0, script_id: 's2', data: [], parameters: [] }] })
       await Promise.resolve()
     })
-    expect(states.at(-1)!.dataIsCurrent).toBe(true)
-    expect(states.at(-1)!.data?.groups[0].name).toBe('B')
+    expect(states[states.length - 1].dataIsCurrent).toBe(true)
+    expect(states[states.length - 1].data?.groups[0].name).toBe('B')
     await act(async () => {
       root.render(<Probe request={null} onState={s => { states.push(s) }} />)
     })
-    expect(states.at(-1)!.dataIsCurrent).toBe(false)
+    expect(states[states.length - 1].dataIsCurrent).toBe(false)
   })
 
   it('keeps data when the same request retry fails, and clears stale data when a different request fails', async () => {

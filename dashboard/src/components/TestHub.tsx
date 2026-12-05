@@ -1972,7 +1972,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // keep the last result for the same scenario rather than "not checked".
   // Keyed by the builder session and the groups' scripts, so a result never
   // outlives the draft or the scripts it was taken for.
-  const scenarioCheckKey = `${activeProjectId || ''}|${editingId || 'new'}|${builderSessionRef.current}|${formGroups.map(group => group.script_id).join(',')}`
+  // Every switch to another scenario starts a new builder session, so the
+  // first save of a new scenario keeps its result. The groups part mirrors
+  // what the request sends (names, scripts and parameter overrides).
+  const scenarioCheckKey = `${activeProjectId || ''}|${builderSessionRef.current}|${JSON.stringify(formGroups.map((group, index) => [requestGroupNames[index], group.script_id, group.parameterOverrides ?? null]))}`
   const [lastScenarioCheck, setLastScenarioCheck] = useState<{ key: string; data: EffectiveInputsResponse } | null>(null)
   // The hook keeps an earlier request's result while a new one loads; only a
   // result for the current request is shown or remembered, so a scenario
@@ -2006,6 +2009,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const scenarioInputsRetry = scenarioInputs.retry
   const refreshScenarioData = useCallback(() => {
     setScenarioDataRefresh(value => value + 1)
+    // A refresh off the checked steps has no request to rerun: forget the
+    // kept result rather than show findings from before the change.
+    setLastScenarioCheck(null)
     scenarioCheckRetry()
     scenarioInputsRetry()
     if (activeProjectId) invalidateDataPools(activeProjectId)
@@ -2085,8 +2091,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }, [scenarioGroupDisplayKeys])
 
   const scenarioIssues = useMemo<EffectiveInputsIssue[]>(
-    () => [...(scenarioCheckOwnData?.issues || []), ...savedInputWarnings],
-    [savedInputWarnings, scenarioCheckOwnData?.issues],
+    () => [...(scenarioCheckData?.issues || []), ...savedInputWarnings],
+    [savedInputWarnings, scenarioCheckData?.issues],
   )
   const buildScenarioDraftPayload = useCallback((draftForm: ScenarioFormState = form, shapeId: string = selectedShapeId) => (
     scenarioUpsertPayload(scenarioDraftFromForm(draftForm), { projectId: activeProjectId, workloadShapeId: shapeId, fallbackName: 'Draft scenario' })
