@@ -508,12 +508,18 @@ const mib = (value) => value * 1024 * 1024
 // budgets. A RunMonitorTimeline asset is now forbidden on the Test execution
 // route; routeStaticImports.test.ts guards the source import graph itself, so
 // a static import cannot pull it back under another chunk name.
+// 2026-12-05 Metric SLAs slices 1-3 (run report scoreboard, baseline and
+// composer tables, findings line; all in lazy route chunks): with origin/main
+// 086cb10f1 (PR #508) merged, JS totals 12.72 MiB raw (13,337,854 bytes),
+// 10.5 KiB over the 12.71 MiB limit; main alone is 13,318,234 bytes. Raw
+// total raised to 12.73 MiB (10.3 KiB of headroom) with the owner's approval.
+// The gzip total (3.73 MiB) and every route budget are unchanged.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(12.71),
+    maxTotalBytes: mib(12.73),
     maxTotalGzipBytes: mib(3.73),
   }),
   '.css': Object.freeze({
