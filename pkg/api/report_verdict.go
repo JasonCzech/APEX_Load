@@ -198,6 +198,10 @@ func reportConditionalConcerns(report *RunArchiveReport) []string {
 				off, reportCountNoun(attainment.Windows, fmt.Sprintf("%d-second window", attainment.WindowSeconds), fmt.Sprintf("%d-second windows", attainment.WindowSeconds)),
 				attainment.OverWindows, attainment.UnderWindows))
 		}
+	} else if stages := report.Overview.ThroughputAttainment; stages != nil {
+		if stages.MissedStages > 0 {
+			concerns = append(concerns, fmt.Sprintf("throughput was below its stage-scaled pace in %d of %s", stages.MissedStages, reportCountNoun(int64(len(stages.Stages)), "stage", "stages")))
+		}
 	} else if report.Overview.ThroughputMissedIntervals > 0 {
 		concerns = append(concerns, "throughput missed its target in "+reportCountNoun(report.Overview.ThroughputMissedIntervals, "interval", "intervals"))
 	}
@@ -274,6 +278,15 @@ func deriveReportFindings(report *RunArchiveReport) []ReportFinding {
 				Observed: fmt.Sprintf("The goal averaged %.1f TPS and the run delivered %.1f TPS. Within ±%.0f%% in %d of %d %d-second windows; over in %d, under in %d.",
 					attainment.TargetAverageTPS, attainment.AchievedAverageTPS, attainment.TolerancePct,
 					attainment.WithinWindows, attainment.Windows, attainment.WindowSeconds, attainment.OverWindows, attainment.UnderWindows),
+			})
+		}
+	} else if stages := report.Overview.ThroughputAttainment; stages != nil {
+		// Raised only when a stage missed the pace it could deliver.
+		if stages.MissedStages > 0 {
+			findings = append(findings, ReportFinding{
+				Title:    "Throughput below target",
+				Severity: "minor",
+				Observed: "Throughput was below its stage-scaled pace in " + throughputAttainmentMissedSummary(stages) + ".",
 			})
 		}
 	} else if report.Overview.ThroughputMissedIntervals > 0 {
