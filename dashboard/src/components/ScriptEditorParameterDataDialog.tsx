@@ -161,6 +161,8 @@ export interface ParameterDataDialogProps {
   onUpdateParameterDraftValue: (value: string) => void
   onSelectDataSource: (idx: number | null) => void
   onSelectParameter: (idx: number | null) => void
+  /** The author picked a section, parameter, dataset or shared name (not the dialog keeping its selection valid). */
+  onAuthorPick?: () => void
   openDataEditor: number | null
   pendingParameterDraft: ActionEditorParameterDraft | null
   selectedParameterIdx: number | null
@@ -240,6 +242,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   onUpdateParameterDraftValue,
   onSelectDataSource,
   onSelectParameter,
+  onAuthorPick,
   openDataEditor,
   pendingParameterDraft,
   selectedParameterIdx,
@@ -421,7 +424,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                 type="button"
                 className="ux-segmented-item"
                 aria-pressed={selection.section === 'parameters'}
-                onClick={() => setActiveSection('parameters')}
+                onClick={() => { onAuthorPick?.(); setActiveSection('parameters') }}
               >
                 Parameters ({nav.counts.parameters})
               </button>
@@ -429,7 +432,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                 type="button"
                 className="ux-segmented-item"
                 aria-pressed={selection.section === 'datasets'}
-                onClick={() => setActiveSection('datasets')}
+                onClick={() => { onAuthorPick?.(); setActiveSection('datasets') }}
               >
                 Datasets ({nav.counts.datasets})
               </button>
@@ -438,7 +441,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                   type="button"
                   className="ux-segmented-item"
                   aria-pressed={selection.section === 'shared'}
-                  onClick={() => setActiveSection('shared')}
+                  onClick={() => { onAuthorPick?.(); setActiveSection('shared') }}
                 >
                   Supplied at run time ({nav.counts.shared})
                 </button>
@@ -500,6 +503,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                   current={selection.section === 'parameters' && selection.parameterIndex === item.index}
                   onClick={() => {
                     setActiveSection('parameters')
+                    onAuthorPick?.()
                     onSelectParameter(item.index!)
                     const clickedParam = script.parameters?.[item.index!]
                     onSelectDataSource(parameterReadsDataset(clickedParam) ? findDataSourceIndexByName(script.data_sources, clickedParam?.data_source) : null)
@@ -518,6 +522,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                   item={item}
                   current={selection.section === 'datasets' && selection.datasetIndex === item.index}
                   onClick={() => {
+                    onAuthorPick?.()
                     setActiveSection('datasets')
                     onSelectDataSource(item.index!)
                   }}
@@ -543,6 +548,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                   item={item}
                   current={selection.section === 'shared' && selection.sharedAlias === item.alias}
                   onClick={() => {
+                    onAuthorPick?.()
                     setActiveSection('shared')
                     setActiveSharedAlias(item.alias ?? null)
                   }}
@@ -639,6 +645,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                     index={selection.datasetIndex}
                     onShowParameter={index => {
                       setActiveSection('parameters')
+                      onAuthorPick?.()
                       onSelectParameter(index)
                       const targetParam = script.parameters?.[index]
                       onSelectDataSource(parameterReadsDataset(targetParam) ? findDataSourceIndexByName(script.data_sources, targetParam?.data_source) : null)

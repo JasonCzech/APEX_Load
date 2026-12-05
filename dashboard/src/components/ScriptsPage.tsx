@@ -1,4 +1,5 @@
 import type { ScriptAuthoringBaseline, ScriptSaveOptions } from '../types/storedContent'
+import type { ScriptDefinition } from '../types/scripts'
 import { baselineFromSavedScript, reapplyScriptDraft } from '../utils/scriptAuthoringRevision'
 import { brunoDestinationFolderOptions } from './brunoFolderOptions'
 import LibraryAssignmentFilters from './LibraryAssignmentFilters'
@@ -78,6 +79,11 @@ interface Props {
   initialEditId?: string
   initialWorkspace?: 'author' | 'debug'
   initialEditTab?: string
+  /** One-shot focus for the saved script opened by initialEditId: a dataset or parameter on its data tab. */
+  initialFocusedDataSourceName?: string
+  initialFocusedParameterName?: string
+  /** Called once a focus target is held, so the route can drop its one-shot params. */
+  onFocusTargetTaken?: (target: { scriptId: string; dataSource?: string; parameter?: string }) => void
   returnTo?: string
   nativeImportRequest?: {
     id: number
@@ -259,7 +265,7 @@ function githubSyncWarnings(job: { summary_json?: string }): string[] {
   }
 }
 
-export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, initialWorkspace, initialEditTab, returnTo, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
+export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, initialWorkspace, initialEditTab, initialFocusedDataSourceName, initialFocusedParameterName, onFocusTargetTaken, returnTo, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
   const activeProjectId = activeProject?.id
@@ -613,6 +619,36 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
   })
   const authoringStateRef = useRef(authoringState)
   authoringStateRef.current = authoringState
+  // The route drops its focus params as soon as the editor echoes its state, often
+  // before the script has loaded: keep the target for the script it named. Each time
+  // the params appear is a new request, applied once to the first loaded copy of that
+  // script; a later reload of the script (after a save, say) does not apply it again.
+  const routeFocus = initialEditId && (initialFocusedDataSourceName || initialFocusedParameterName)
+    ? { id: initialEditId, dataSource: initialFocusedDataSourceName, parameter: initialFocusedParameterName }
+    : null
+  const routeFocusKey = routeFocus ? JSON.stringify([routeFocus.id, routeFocus.dataSource || '', routeFocus.parameter || '']) : ''
+  const [seenRouteFocusKey, setSeenRouteFocusKey] = useState('')
+  // Request numbers never repeat in this page, even after the latch is dropped.
+  const [focusRequestCount, setFocusRequestCount] = useState(0)
+  const [focusLatch, setFocusLatch] = useState<(NonNullable<typeof routeFocus> & { request: number; script?: ScriptDefinition }) | null>(null)
+  if (routeFocusKey !== seenRouteFocusKey) {
+    setSeenRouteFocusKey(routeFocusKey)
+    if (routeFocus) {
+      setFocusRequestCount(focusRequestCount + 1)
+      setFocusLatch({ ...routeFocus, request: focusRequestCount + 1 })
+    }
+  } else if (focusLatch && initialEditId !== focusLatch.id) {
+    setFocusLatch(null)
+  } else if (focusLatch && !focusLatch.script && authoringState.editingId === focusLatch.id && authoringState.editingScript) {
+    setFocusLatch({ ...focusLatch, script: authoringState.editingScript })
+  }
+  const focusRequest = focusLatch?.request
+  useEffect(() => {
+    if (!focusRequest || !focusLatch) return
+    onFocusTargetTaken?.({ scriptId: focusLatch.id, dataSource: focusLatch.dataSource, parameter: focusLatch.parameter })
+    // Once per request: capturing the loaded script into the latch is not a new request.
+  }, [focusRequest]) // eslint-disable-line react-hooks/exhaustive-deps
+  const editorFocus = focusLatch?.script && authoringState.editingId === focusLatch.id && authoringState.editingScript === focusLatch.script ? focusLatch : null
   // The builder's tabs and the recorder's method, held here so the route can
   // name them; a route that names one moves it (Back, Forward, a link).
   const [builderTabs, setBuilderTabs] = useState<{ workflow: ScriptsBuilderWorkflow; category: ScriptsBuilderCategory; method: ScriptsRecordMethod }>(() => ({
@@ -1477,6 +1513,9 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
         onRecordSessionChange={setRecordSession}
         authoringState={authoringState}
         initialEditTab={authoringState.editingTab !== undefined ? (authoringState.editingTab || undefined) : initialEditTab}
+        initialFocusedDataSourceName={editorFocus?.dataSource}
+        initialFocusedParameterName={editorFocus?.parameter}
+        initialFocusRequest={editorFocus?.request}
         onEditWorkspaceChange={setEditingWorkspace}
         onEditTabChange={setEditingTab}
         projectId={activeProject?.id}
