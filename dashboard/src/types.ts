@@ -1084,6 +1084,8 @@ export interface RunArchiveManifest {
   monitor_diagnostics_file?: string
   monitor_diagnostics_count?: number
   monitor_rule_results?: import('./types/runMonitoring').MonitorRuleResult[]
+  /** Metric SLA outcomes judged at run end (provider-pinned rules stay in monitor_rule_results). */
+  metric_sla_results?: import('./types/metricSla').MetricSLAResult[]
   source_coverage?: { mode: string; sources: Array<{ target: string; collected: boolean; generator_id?: string; region?: string; groups?: string[] }> }
   csv_exports?: Array<{ id: string; group: string; file_name: string; status: string; rows: number; error?: string }>
   termination_reason?: string
@@ -2332,6 +2334,9 @@ export interface RunArchiveReport {
   llm_inference?: RunArchiveLLMReport
   monitor_diagnostics?: import('./types/runMonitoring').RunMonitorDiagnostic[]
   monitor_rule_results?: import('./types/runMonitoring').MonitorRuleResult[]
+  /** Every metric SLA outcome: provider-pinned rules first (projected, `legacy`), then metric SLAs. */
+  metric_sla_results?: import('./types/metricSla').MetricSLAResult[]
+  metric_sla_rollup?: import('./types/metricSla').MetricSLARollup | null
   outcome?: IntegrationOutcome
   by_unknown?: Record<string, RunArchiveActionStats>
   by_request?: Record<string, RunArchiveActionStats>

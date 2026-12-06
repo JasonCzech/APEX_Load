@@ -11,6 +11,10 @@ import (
 // Finite canonical values remain useful evidence when their upstream query was
 // partial. Acceptance additionally needs a completed query for this criterion's
 // own identity and window, independently from unrelated capture failures.
+// prometheusRuleCoverageIncompleteMessage marks a rule result the coverage
+// guard downgraded (a warning rule keeps status "warning" with it).
+const prometheusRuleCoverageIncompleteMessage = "Prometheus query coverage is incomplete for the monitoring criterion"
+
 func guardPrometheusRuleCoverage(result analysis.MonitorRuleResult, jobs []storage.RunMonitorJob, start, end time.Time) analysis.MonitorRuleResult {
 	rule := result.Rule
 	for _, job := range jobs {
@@ -51,7 +55,7 @@ func guardPrometheusRuleCoverage(result analysis.MonitorRuleResult, jobs []stora
 			if rule.Severity == "warning" {
 				result.Status = "warning"
 			}
-			result.Message = "Prometheus query coverage is incomplete for the monitoring criterion"
+			result.Message = prometheusRuleCoverageIncompleteMessage
 		}
 		return result
 	}

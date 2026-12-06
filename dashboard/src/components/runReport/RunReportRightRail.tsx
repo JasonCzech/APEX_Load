@@ -20,6 +20,7 @@ import type {
   TransactionEvent,
   TransactionResponseTimeSLAResult,
 } from '../../types'
+import type { MetricSLAResult } from '../../types/metricSla'
 import type { LinkedExemplar } from '../../types/rca'
 import type { RunArchiveAnatomyRequest } from '../../types/timeAnatomy'
 import { formatDateTime } from '../../utils/dateTime'
@@ -33,6 +34,20 @@ import StatusBadge from '../StatusBadge'
 import { formatTransactionSlaSourceLabel } from '../testExecutionChartModel'
 import WorkspaceCompanionRail, { type WorkspaceHelpTopic } from '../ux/WorkspaceCompanionRail'
 import { executionFacts, recordedNumber } from './executionPresentation'
+import {
+  countMetricSlaResults,
+  formatMetricSlaCoverage,
+  formatMetricSlaValue,
+  metricSlaCountsText,
+  metricSlaLimitText,
+  metricSlaOriginLabel,
+  metricSlaScopeText,
+  metricSlaSentence,
+  metricSlaSeriesNote,
+  metricSlaSeriesSummary,
+  metricSlaSeverityLabel,
+  metricSlaStatusLabel,
+} from '../metricSlaModel'
 import { metricLabel } from './metricVocabulary'
 import { MISSING_VALUE, type MetricPopulation } from './reportPresentation'
 import {
@@ -80,6 +95,10 @@ export type RunReportInspectorSelection =
       analysis: RunArchiveAnalysisResponse
     }
   | {
+      kind: 'metric-sla'
+      result: MetricSLAResult
+    }
+  | {
       kind: 'warning'
       title: string
       eyebrow?: string
@@ -117,6 +136,9 @@ interface Props {
   onOpenExemplars?: (transactionName?: string, population?: MetricPopulation) => void
   onOpenEventDrilldown?: (transactionName?: string, group?: string, population?: MetricPopulation) => void
   onOpenSetupEvidence?: (subView?: 'runtime' | 'telemetry') => void
+  /** Every metric SLA outcome of the run (provider-pinned rules projected first). */
+  metricSlaResults?: readonly MetricSLAResult[]
+  onOpenMetricSlas?: () => void
   onOpenComparisonDetail?: (row: ComparisonRow) => void
   onSelectAnalysisItem?: (selection: RunReportInspectorSelection) => void
 }
@@ -161,6 +183,8 @@ export default function RunReportRightRail({
   onOpenExemplars,
   onOpenEventDrilldown,
   onOpenSetupEvidence,
+  metricSlaResults = [],
+  onOpenMetricSlas,
   onOpenComparisonDetail,
   onSelectAnalysisItem,
 }: Props) {
@@ -217,6 +241,7 @@ export default function RunReportRightRail({
     const coveragePct = report?.completeness?.score_pct
     const continueConflicts = manifest?.continue_on_error?.conflicts?.length ?? 0
     const validityFindings = report?.manifest?.telemetry_validity_findings?.filter(item => !item.compliant) ?? []
+    const metricSlaSummary = metricSlaResults.length > 0 ? metricSlaCountsText(countMetricSlaResults(metricSlaResults)) : ''
 
     return (
       <div className="settings-right-rail-panel-body" data-testid="run-report-rail-default">
@@ -262,6 +287,18 @@ export default function RunReportRightRail({
                 {annotations?.verdict_override ? ` (analyst: ${annotations.verdict_override})` : ''}
               </dd>
             </div>
+            {metricSlaSummary && (
+              <div>
+                <dt>Metric SLAs</dt>
+                <dd>
+                  {onOpenMetricSlas ? (
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenMetricSlas}>
+                      {metricSlaSummary}
+                    </button>
+                  ) : metricSlaSummary}
+                </dd>
+              </div>
+            )}
             <div>
               <dt>Load</dt>
               <dd>{recordedNumber(facts.vusers)} configured · peak {facts.peak}</dd>
@@ -562,6 +599,40 @@ export default function RunReportRightRail({
                 )
               })}
             </dl>
+          </div>
+        </div>
+      )
+    }
+
+    if (selection.kind === 'metric-sla') {
+      const { result } = selection
+      const scope = metricSlaScopeText(result.sla)
+      const seriesNote = metricSlaSeriesNote(result)
+      return (
+        <div className="settings-right-rail-panel-body" data-testid="run-report-rail-metric-sla">
+          <div className="settings-companion-card">
+            <div className="settings-companion-card-header">
+              <div className="settings-companion-card-heading">
+                <h3 className="settings-companion-eyebrow">{result.legacy ? 'Provider-pinned metric SLA' : 'Metric SLA'}</h3>
+                <strong>{metricSlaSentence(result.sla)}</strong>
+              </div>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={onClearSelection}>
+                Clear
+              </button>
+            </div>
+            <dl className="settings-help-kv">
+              <div><dt>Result</dt><dd><span className="sr-only">SLA status: </span>{metricSlaStatusLabel(result.status)}</dd></div>
+              {result.sla.name && <div><dt>Name</dt><dd>{result.sla.name}</dd></div>}
+              {scope && <div><dt>Scope</dt><dd>{scope}</dd></div>}
+              <div><dt>Observed</dt><dd>{formatMetricSlaValue(result.observed, result.unit || result.sla.unit)}</dd></div>
+              <div><dt>Limit</dt><dd>{metricSlaLimitText(result.sla)}</dd></div>
+              <div><dt>Series</dt><dd>{metricSlaSeriesSummary(result)}</dd></div>
+              <div><dt>Coverage</dt><dd>{formatMetricSlaCoverage(result.coverage_pct)}</dd></div>
+              <div><dt>Severity</dt><dd>{metricSlaSeverityLabel(result.sla.severity)}</dd></div>
+              <div><dt>Origin</dt><dd>{metricSlaOriginLabel(result)}</dd></div>
+              {result.message && <div><dt>Message</dt><dd>{result.message}</dd></div>}
+            </dl>
+            {seriesNote && <p className="settings-help-copy">{seriesNote}</p>}
           </div>
         </div>
       )

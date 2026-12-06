@@ -31,6 +31,8 @@ export interface StartLiveRunOptions {
   transactionSla?: Record<string, unknown>
   /** Optional `config.run_logic.auto_transactions` mode (defaults to `per_action` when `transactionSla` is set). */
   autoTransactions?: 'none' | 'per_action' | 'per_iteration'
+  /** Optional `goal_config` for the seeded run (for example scenario metric SLAs). */
+  goalConfig?: Record<string, unknown>
 }
 
 const HEALTH_PATH = '/api/v1/system/health'
@@ -113,6 +115,7 @@ export async function startLiveRun(
         name: `${label}-run`,
         duration: options.duration ?? RUN_DURATION,
         groups: [{ name: 'smoke', script_id: scriptId, vusers, ramp_up: '1s' }],
+        ...(options.goalConfig ? { goal_config: options.goalConfig } : {}),
       },
     }),
     'create e2e run',

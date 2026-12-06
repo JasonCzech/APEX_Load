@@ -449,6 +449,11 @@ export function buildConfiguredSettingsSummary(
           : '#settings-section-thresholds .phase-latency-rules button:not(:disabled)',
       }),
       makeEntryFromCatalog('thresholds.max_avg_server_processing_ms', context, { focusFieldId: 'thresholds.max_avg_server_processing_ms' }),
+      makeEntryFromCatalog('metric_slas.defaults', context, {
+        domSelector: (settings.metric_slas?.defaults?.length ?? 0) > 0
+          ? '#settings-section-metric-slas .metric-sla-row > summary'
+          : '#settings-section-metric-slas .metric-sla-editor button:not(:disabled)',
+      }),
       makeEntryFromCatalog('thresholds.max_avg_transfer_ms', context, { focusFieldId: 'thresholds.max_avg_transfer_ms' }),
       makeEntryFromCatalog('thresholds.fleet_constrained_available_slots', context, { focusFieldId: 'thresholds.fleet_constrained_available_slots' }),
       makeEntryFromCatalog('thresholds.fleet_saturated_available_slots', context, { focusFieldId: 'thresholds.fleet_saturated_available_slots' }),

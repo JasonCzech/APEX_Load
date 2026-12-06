@@ -5,5 +5,6 @@ export function changedSettingsFields(before: unknown, after: unknown, prefix = 
     const left = before as Record<string, unknown>, right = after as Record<string, unknown>
     return [...new Set([...Object.keys(left), ...Object.keys(right)])].filter(key => key !== 'revision').flatMap(key => changedSettingsFields(left[key], right[key], prefix ? `${prefix}.${key}` : key))
   }
-  return [prefix.replace(/_/g, ' ').replace(/\./g, ' › ')]
+  // "metric_slas.defaults" reads as "Metric SLAs › defaults", not "metric slas".
+  return [prefix.replace(/^metric_slas\b/, 'Metric SLAs').replace(/_/g, ' ').replace(/\./g, ' › ')]
 }

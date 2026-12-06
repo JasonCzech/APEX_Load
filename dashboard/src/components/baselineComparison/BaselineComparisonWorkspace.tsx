@@ -10,7 +10,8 @@ import { downloadBlob } from '../../utils/fileUtils'
 import { request } from '../../hooks/apiClient'
 import type { DashboardDefinition } from '../../hooks/api/useDashboardDefinitionsApi'
 import { freezeBrowserPanelDefinition } from '../browserPanelInputs'
-import { comparisonColors, comparisonMagnitude, comparisonApi, comparisonVerdictLabel, type SavedComparisonSummary, comparisonRequestSignature, defaultPolicy, difference, measurementValue, metricOptions, metricUnit, number, parseBaselineIds, resourceProviderLabel, verdictBlockers, withUnit, type ComparisonPolicy, type ComparisonRequest, type ComparisonRow, type ComparisonSnapshot, type MeasurementWindow, type Metric, type ResourceMapping, type RunIdentity } from './model'
+import { comparisonColors, comparisonMagnitude, comparisonApi, comparisonVerdictLabel, type SavedComparisonSummary, comparisonRequestSignature, defaultPolicy, difference, measurementValue, metricOptions, metricUnit, number, parseBaselineIds, resourceProviderLabel, verdictBlockers, withUnit, type ComparisonPolicy, type ComparisonRequest, type ComparisonRow, type ComparisonSnapshot, type MeasurementWindow, type Metric, type ResourceMapping, type RunIdentity, metricSlaComparisonRows } from './model'
+import BaselineMetricSlas from './BaselineMetricSlas'
 import { ComparisonDetail } from './ComparisonDetail'
 import { useAnatomyReports, type AnatomyReportSeeds } from './useAnatomyReports'
 import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView, type ReportLens } from '../../appRouting'
@@ -469,6 +470,9 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
           </tbody></table>{!rows.length && <p>No matching evidence. Review the measurement windows and capture notes.</p>}</div>
         </>}
       </section>
+      {/* Metric SLAs are shown in each row's detail (after its transaction SLA results). A comparison with no rows has
+          no detail to open, so the run-level table is shown here instead of being unreachable. */}
+      {snapshot.transactions.length + snapshot.resources.length === 0 && <BaselineMetricSlas placement="workspace" rows={metricSlaComparisonRows(snapshot)} baselines={snapshot.baselines} />}
       <BaselineTelemetryEvidence evidence={snapshot.telemetry} currentHash={currentHash} runNames={new Map([...runNames, [test.id, test.name]])} />
       <BaselineTelemetryCompatibility comparisons={snapshot.telemetry_comparisons} projectId={snapshot.project_id} runNames={new Map([...runNames, [snapshot.current.id, `${snapshot.current.release_name || 'No release'} · ${snapshot.current.name}`]])} />
       <BaselineBrowserDocuments rows={snapshot.browser_documents} baselines={snapshot.baselines} softNavigation={snapshot.browser_soft_navigation} />

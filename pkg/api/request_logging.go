@@ -302,10 +302,12 @@ func httpServerErrorLog() *log.Logger {
 // accessLogLevel is ERROR for a 5xx, WARN for a 4xx, INFO otherwise. A 503
 // coded not_execution_leader is INFO: a replica that is not the execution
 // leader refusing a leader-only request is a designed answer, not a server
-// fault (HA-11), and behind a load balancer it is routine.
+// fault (HA-11), and behind a load balancer it is routine. So is a 503 coded
+// sla_status_pending: a finished run's SLA outcome still being judged, which
+// apexctl polls every few seconds.
 func accessLogLevel(status int, code string) slog.Level {
 	switch {
-	case status == http.StatusServiceUnavailable && code == notExecutionLeaderCode:
+	case status == http.StatusServiceUnavailable && (code == notExecutionLeaderCode || code == slaStatusPendingCode):
 		return slog.LevelInfo
 	case status >= http.StatusInternalServerError:
 		return slog.LevelError

@@ -5376,31 +5376,110 @@ describe('NewTestPage', () => {
   }
   const auditButton = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === name)
 
-  it('retains invalid criterion drafts across schedule views and discards back to inherited dimensions', async () => {
-    const catalog = await apiMock.listScenarios('project-1')
-    const rule = { source_id: 'elastic', metric: 'interval_count', unit: 'count', statistic: 'sum', comparator: 'lte', threshold: 100, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0, dimensions: { host: 'inherited' } }
-    apiMock.listScenarios.mockResolvedValue({ ...catalog, scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({ ...scenario, goal_config: { monitor_rules: [rule] } })) })
+  const metricSlaRule = { source_id: 'elastic', metric: 'interval_count', unit: 'count', statistic: 'sum', comparator: 'lte', threshold: 100, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0, dimensions: { host: 'inherited' } }
+  const withScenarioGoals = async (goalConfig: Record<string, unknown>, project?: string) => {
+    const catalog = project ? await apiMock.listScenarios(project) : await apiMock.listScenarios()
+    apiMock.listScenarios.mockResolvedValue({ ...catalog, scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({ ...scenario, goal_config: goalConfig })) })
+  }
+  const metricSlaInput = (label: string) => container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)
+
+  it('retains an unfinished metric SLA across schedule views and discards back to the scenario layer', async () => {
+    await withScenarioGoals({ monitor_rules: [metricSlaRule] }, 'project-1')
     const left = vi.fn()
     function LeaveRunSetup() { const { runGuarded } = useNavigationGuardRunner(); return <button type="button" onClick={() => runGuarded(left)}>Leave Run setup</button> }
     await renderAuditPage(<LeaveRunSetup />)
-    const dimensions = () => container.querySelector<HTMLInputElement>('[aria-label="Criterion 1 entity dimensions"]')!
-    expect(dimensions().value).toBe('{"host":"inherited"}')
-    await act(async () => setInputValue(dimensions(), '{'))
+    // The scenario's provider-pinned SLA shows its filter as a name and a value, not as JSON.
+    expect(container.querySelector('fieldset[aria-label="Provider-pinned metric SLAs"]')).not.toBeNull()
+    expect(metricSlaInput('Pinned SLA 1 filter 1 name')?.value).toBe('host')
+    expect(metricSlaInput('Pinned SLA 1 filter 1 value')?.value).toBe('inherited')
+    expect(container.querySelector('[aria-label="Criterion 1 entity dimensions"]')).toBeNull()
+    await act(async () => auditButton('Add metric SLA')?.click())
+    await act(async () => setInputValue(metricSlaInput('Metric SLA 1 limit (ms)')!, ''))
     await act(async () => auditButton('Schedules')?.click())
-    expect(dimensions().closest('[hidden]')).not.toBeNull()
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')!.closest('[hidden]')).not.toBeNull()
     await act(async () => auditButton('Run setup')?.click())
-    expect(dimensions().value).toBe('{')
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')!.value).toBe('')
     await act(async () => auditButton('Save draft')?.click())
     expect(readNewTestDraft('project-1', 'app-1')).toBeNull()
-    expect(container.textContent).toContain('before saving or launching')
+    expect(container.textContent).toContain('Metric SLA 1: enter a limit.')
     await act(async () => auditButton('Leave Run setup')?.click())
     expect(left).not.toHaveBeenCalled()
     await act(async () => auditButton('Discard changes')?.click())
     expect(left).toHaveBeenCalledOnce()
-    expect(dimensions().value).toBe('{"host":"inherited"}')
-    expect(dimensions().getAttribute('aria-invalid')).toBe('false')
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')).toBeNull()
+    expect(metricSlaInput('Pinned SLA 1 filter 1 value')?.value).toBe('inherited')
+  })
+
+  it('sends no goal config for a run that leaves the metric SLA layer untouched', async () => {
+    await withScenarioGoals({ p95_latency_ms: 900, monitor_rules: [metricSlaRule], metric_slas: { overrides: { 'route-latency': { disabled: true } } } }, 'project-1')
+    await renderAuditPage()
+    await flushDebouncedPreflight()
+    const hold = () => Array.from(container.querySelectorAll('button')).find(element => element.textContent === 'Hold for manual start')
+    await act(async () => { hold()?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    // Untouched: the run inherits the scenario's goal config, so the request carries none.
+    expect(apiMock.createTest).toHaveBeenCalledTimes(1)
+    expect(apiMock.createTest.mock.calls[0][0]).not.toHaveProperty('goal_config')
+  })
+
+  it('carries a changed metric SLA layer and the provider-pinned SLAs in the launch payload', async () => {
+    await withScenarioGoals({ p95_latency_ms: 900, monitor_rules: [metricSlaRule], metric_slas: { overrides: { 'route-latency': { disabled: true } } } }, 'project-1')
+    await renderAuditPage()
+    await act(async () => auditButton('Add metric SLA')?.click())
+    expect(container.querySelector('details.new-test-monitoring > summary small')?.textContent).toContain('3 metric SLAs')
+    expect(auditButton('Reset to scenario settings')).toBeTruthy()
+    await flushDebouncedPreflight()
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(element => element.textContent === 'Hold for manual start')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
+    const goalConfig = apiMock.createTest.mock.calls[0][0].goal_config
+    // A whole-layer replacement beside the scenario's other goals.
+    expect(goalConfig.p95_latency_ms).toBe(900)
+    expect(goalConfig.monitor_rules).toEqual([metricSlaRule])
+    expect(goalConfig.metric_slas.overrides).toEqual({ 'route-latency': { disabled: true } })
+    expect(goalConfig.metric_slas.additional).toEqual([expect.objectContaining({ family: 'network_latency', metric: 'latency_ms', unit: 'ms', threshold: 100, enabled: true, id: expect.stringMatching(/^sla-[0-9a-f]{12}$/) })])
+  })
+
+  it('returns to the scenario layer with Reset to scenario settings', async () => {
+    await withScenarioGoals({ monitor_rules: [metricSlaRule] }, 'project-1')
+    await renderAuditPage()
+    const summary = () => container.querySelector('details.new-test-monitoring > summary small')?.textContent
+    expect(summary()).toContain('1 metric SLA')
+    await act(async () => auditButton('Add metric SLA')?.click())
+    expect(summary()).toContain('2 metric SLAs')
+    await act(async () => auditButton('Reset to scenario settings')?.click())
+    expect(summary()).toContain('1 metric SLA')
+    expect(summary()).not.toContain('2 metric SLAs')
+    expect(auditButton('Reset to scenario settings')).toBeUndefined()
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')).toBeNull()
+  })
+
+  it('restores the run metric SLA layer from a draft, including one saved with monitor rules only', async () => {
+    await withScenarioGoals({ monitor_rules: [metricSlaRule], metric_slas: { overrides: { 'route-latency': { disabled: true } } } }, 'project-1')
+    await renderAuditPage()
+    await act(async () => auditButton('Add metric SLA')?.click())
     await act(async () => auditButton('Save draft')?.click())
-    expect(readNewTestDraft('project-1', 'app-1')).not.toBeNull()
+    const saved = readNewTestDraft('project-1', 'app-1')!
+    expect(saved.metricSlaDraft?.metric_slas?.additional).toHaveLength(1)
+    expect(saved.metricSlaDraft?.monitor_rules).toEqual([metricSlaRule])
+    expect(saved).not.toHaveProperty('monitorRules')
+
+    await act(async () => root.render(null))
+    await renderAuditPage()
+    await act(async () => auditButton('Restore saved draft')?.click())
+    await flushPromises()
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')?.value).toBe('100')
+
+    // A draft from before metric SLAs: only the run's monitor rules. The scenario's own layer stays.
+    const legacyRule = { ...metricSlaRule, dimensions: { host: 'from-draft' } }
+    window.sessionStorage.setItem('apexload.newTest.draft.v1.project-1.app-1', JSON.stringify({ ...saved, metricSlaDraft: undefined, monitorRules: [legacyRule] }))
+    await act(async () => root.render(null))
+    await renderAuditPage()
+    await act(async () => auditButton('Restore saved draft')?.click())
+    await flushPromises()
+    expect(metricSlaInput('Pinned SLA 1 filter 1 value')?.value).toBe('from-draft')
+    expect(metricSlaInput('Metric SLA 1 limit (ms)')).toBeNull()
+    await act(async () => auditButton('Save draft')?.click())
+    expect(readNewTestDraft('project-1', 'app-1')?.metricSlaDraft).toEqual({ metric_slas: { overrides: { 'route-latency': { disabled: true } } }, monitor_rules: [legacyRule] })
   })
 
   it('keeps the selected scenario identity visible when filtering excludes its row', async () => {
@@ -5637,23 +5716,22 @@ describe('NewTestPage', () => {
   })
 
   it('opens monitoring from its launch blocker even after the user folded it', async () => {
-    const catalog = await apiMock.listScenarios()
-    const rule = { source_id: 'elastic', metric: 'interval_count', unit: 'count', statistic: 'sum', comparator: 'lte', threshold: 100, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0, dimensions: { host: 'inherited' } }
-    apiMock.listScenarios.mockResolvedValue({ ...catalog, scenarios: catalog.scenarios.map((scenario: Record<string, unknown>) => ({ ...scenario, goal_config: { monitor_rules: [rule] } })) })
+    await withScenarioGoals({ monitor_rules: [metricSlaRule] })
     await renderAuditPage()
     const monitoring = container.querySelector<HTMLDetailsElement>('details.new-test-monitoring')!
     expect(monitoring.open).toBe(false)
-    expect(monitoring.querySelector('summary')?.textContent).toBe('Monitoring for this run1 monitor rule')
+    expect(monitoring.querySelector('summary')?.textContent).toBe('Monitoring for this run1 metric SLA')
 
-    // A rule that needs fixing opens the section and says so.
-    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('[aria-label="Criterion 1 entity dimensions"]')!, '{'))
+    // A metric SLA that needs fixing opens the section and says so.
+    await act(async () => auditButton('Add metric SLA')?.click())
+    await act(async () => setInputValue(metricSlaInput('Metric SLA 1 limit (ms)')!, ''))
     expect(monitoring.open).toBe(true)
     expect(monitoring.querySelector('summary small')?.textContent).toBe('Needs review')
 
     // Folded by the user, it opens again from the blocker that names it.
     await act(async () => monitoring.querySelector('summary')!.click())
     expect(monitoring.open).toBe(false)
-    const blocker = Array.from(container.querySelectorAll<HTMLButtonElement>('#new-test-launch-blockers button')).find(button => button.textContent === 'Fix the monitor rules')
+    const blocker = Array.from(container.querySelectorAll<HTMLButtonElement>('#new-test-launch-blockers button')).find(button => button.textContent === 'Fix the metric SLAs')
     expect(blocker).toBeTruthy()
     await act(async () => blocker!.click())
     expect(monitoring.open).toBe(true)

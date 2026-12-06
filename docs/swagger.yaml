@@ -7515,6 +7515,28 @@ paths:
                                 type: string
                         id:
                           type: string
+                        metric_slas:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              baselines:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: BaselineMetricSLASide'
+                                  additionalProperties: true
+                              current:
+                                type: object
+                                description: 'Go type: BaselineMetricSLASide'
+                                additionalProperties: true
+                                nullable: true
+                              description:
+                                type: string
+                              key:
+                                type: string
+                              legacy:
+                                type: boolean
                         policy:
                           type: object
                           properties:
@@ -18415,6 +18437,10 @@ paths:
                                 type: object
                                 description: 'Go type: RunArchiveLiveTableSummary'
                                 additionalProperties: true
+                            metric_slas:
+                              type: object
+                              additionalProperties: true
+                              nullable: true
                             policy_pins:
                               type: array
                               items:
@@ -18652,6 +18678,68 @@ paths:
                               type: integer
                               format: int64
                           nullable: true
+                        metric_sla_evaluation:
+                          type: object
+                          properties:
+                            evaluated_at:
+                              type: string
+                              format: date-time
+                            results:
+                              type: integer
+                              format: int64
+                            slas:
+                              type: integer
+                              format: int64
+                            window_end:
+                              type: string
+                              format: date-time
+                            window_start:
+                              type: string
+                              format: date-time
+                          nullable: true
+                        metric_sla_results:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              coverage_pct:
+                                type: number
+                                format: double
+                              legacy:
+                                type: boolean
+                              legacy_key:
+                                type: string
+                              message:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              series:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLASeriesResult'
+                                  additionalProperties: true
+                              series_breached:
+                                type: integer
+                                format: int64
+                              series_evaluated:
+                                type: integer
+                                format: int64
+                              series_not_evaluated:
+                                type: integer
+                                format: int64
+                              series_truncated:
+                                type: boolean
+                              sla:
+                                type: object
+                                description: 'Go type: ResolvedMetricSLA'
+                                additionalProperties: true
+                              status:
+                                type: string
+                              unit:
+                                type: string
                         monitor_coverage:
                           type: array
                           items:
@@ -18686,6 +18774,9 @@ paths:
                                 format: date-time
                               executor_mode:
                                 type: string
+                              interval_seconds:
+                                type: integer
+                                format: int64
                               job_id:
                                 type: string
                               management_incomplete_snapshots:
@@ -18694,6 +18785,8 @@ paths:
                               management_snapshots:
                                 type: integer
                                 format: int64
+                              pack:
+                                type: string
                               prometheus:
                                 type: object
                                 additionalProperties: true
@@ -18712,6 +18805,8 @@ paths:
                               required:
                                 type: boolean
                               source_id:
+                                type: string
+                              source_name:
                                 type: string
                               source_revision:
                                 type: integer
@@ -18946,6 +19041,10 @@ paths:
                                 type: object
                                 description: 'Go type: RunArchiveLiveTableSummary'
                                 additionalProperties: true
+                            metric_slas:
+                              type: object
+                              additionalProperties: true
+                              nullable: true
                             policy_pins:
                               type: array
                               items:
@@ -20719,6 +20818,75 @@ paths:
                                     type: number
                                     format: double
                             nullable: true
+                    metric_sla_results:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          coverage_pct:
+                            type: number
+                            format: double
+                          legacy:
+                            type: boolean
+                          legacy_key:
+                            type: string
+                          message:
+                            type: string
+                          observed:
+                            type: number
+                            format: double
+                            nullable: true
+                          series:
+                            type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                          series_breached:
+                            type: integer
+                            format: int64
+                          series_evaluated:
+                            type: integer
+                            format: int64
+                          series_not_evaluated:
+                            type: integer
+                            format: int64
+                          series_truncated:
+                            type: boolean
+                          sla:
+                            type: object
+                            properties:
+                              overridden_fields:
+                                type: array
+                                items:
+                                  type: string
+                              provenance:
+                                type: string
+                          status:
+                            type: string
+                          unit:
+                            type: string
+                    metric_sla_rollup:
+                      type: object
+                      properties:
+                        failed:
+                          type: integer
+                          format: int64
+                        not_applicable:
+                          type: integer
+                          format: int64
+                        not_evaluated:
+                          type: integer
+                          format: int64
+                        passed:
+                          type: integer
+                          format: int64
+                        total:
+                          type: integer
+                          format: int64
+                        warned:
+                          type: integer
+                          format: int64
+                      nullable: true
                     monitor_diagnostics:
                       type: array
                       items:
@@ -24811,6 +24979,22 @@ paths:
                         max_vusers:
                           type: integer
                           format: int64
+                          nullable: true
+                        metric_slas:
+                          type: object
+                          properties:
+                            additional:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: MetricSLA'
+                                additionalProperties: true
+                            overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                description: 'Go type: MetricSLAOverride'
+                                additionalProperties: true
                           nullable: true
                         min_llm_goodput_pct:
                           type: number
@@ -63981,6 +64165,72 @@ paths:
                       type: number
                       format: double
                       nullable: true
+                    metric_slas:
+                      type: object
+                      properties:
+                        additional:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              enabled:
+                                type: boolean
+                              end_offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              family:
+                                type: string
+                              id:
+                                type: string
+                              metric:
+                                type: string
+                              min_coverage_pct:
+                                type: number
+                                format: double
+                              name:
+                                type: string
+                              pack:
+                                type: string
+                              severity:
+                                type: string
+                              source_id:
+                                type: string
+                              start_offset_seconds:
+                                type: integer
+                                format: int64
+                              statistic:
+                                type: string
+                              threshold:
+                                type: number
+                                format: double
+                              unit:
+                                type: string
+                        overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                                nullable: true
+                              disabled:
+                                type: boolean
+                                nullable: true
+                              severity:
+                                type: string
+                                nullable: true
+                              threshold:
+                                type: number
+                                format: double
+                                nullable: true
+                      nullable: true
                     monitor_rules:
                       type: array
                       items:
@@ -64175,6 +64425,140 @@ paths:
                   errors:
                     type: integer
                     format: int64
+                  metric_sla_results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        coverage_pct:
+                          type: number
+                          format: double
+                        legacy:
+                          type: boolean
+                        legacy_key:
+                          type: string
+                        message:
+                          type: string
+                        observed:
+                          type: number
+                          format: double
+                          nullable: true
+                        series:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              coverage_pct:
+                                type: number
+                                format: double
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              message:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              pack:
+                                type: string
+                              samples:
+                                type: integer
+                                format: int64
+                              source_id:
+                                type: string
+                              source_name:
+                                type: string
+                              status:
+                                type: string
+                            required:
+                              - coverage_pct
+                              - samples
+                              - status
+                        series_breached:
+                          type: integer
+                          format: int64
+                        series_evaluated:
+                          type: integer
+                          format: int64
+                        series_not_evaluated:
+                          type: integer
+                          format: int64
+                        series_truncated:
+                          type: boolean
+                        sla:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            dimensions:
+                              type: object
+                              additionalProperties:
+                                type: string
+                            enabled:
+                              type: boolean
+                            end_offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            family:
+                              type: string
+                            id:
+                              type: string
+                            metric:
+                              type: string
+                            min_coverage_pct:
+                              type: number
+                              format: double
+                            name:
+                              type: string
+                            overridden_fields:
+                              type: array
+                              items:
+                                type: string
+                            pack:
+                              type: string
+                            provenance:
+                              type: string
+                            severity:
+                              type: string
+                            source_id:
+                              type: string
+                            start_offset_seconds:
+                              type: integer
+                              format: int64
+                            statistic:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - enabled
+                            - family
+                            - id
+                            - metric
+                            - provenance
+                            - severity
+                            - statistic
+                            - threshold
+                            - unit
+                        status:
+                          type: string
+                        unit:
+                          type: string
+                      required:
+                        - coverage_pct
+                        - message
+                        - series_breached
+                        - series_evaluated
+                        - series_not_evaluated
+                        - sla
+                        - status
+                        - unit
                   monitor_rule_results:
                     type: array
                     items:
@@ -65091,6 +65475,140 @@ paths:
                   errors:
                     type: integer
                     format: int64
+                  metric_sla_results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        coverage_pct:
+                          type: number
+                          format: double
+                        legacy:
+                          type: boolean
+                        legacy_key:
+                          type: string
+                        message:
+                          type: string
+                        observed:
+                          type: number
+                          format: double
+                          nullable: true
+                        series:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              coverage_pct:
+                                type: number
+                                format: double
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              message:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              pack:
+                                type: string
+                              samples:
+                                type: integer
+                                format: int64
+                              source_id:
+                                type: string
+                              source_name:
+                                type: string
+                              status:
+                                type: string
+                            required:
+                              - coverage_pct
+                              - samples
+                              - status
+                        series_breached:
+                          type: integer
+                          format: int64
+                        series_evaluated:
+                          type: integer
+                          format: int64
+                        series_not_evaluated:
+                          type: integer
+                          format: int64
+                        series_truncated:
+                          type: boolean
+                        sla:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            dimensions:
+                              type: object
+                              additionalProperties:
+                                type: string
+                            enabled:
+                              type: boolean
+                            end_offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            family:
+                              type: string
+                            id:
+                              type: string
+                            metric:
+                              type: string
+                            min_coverage_pct:
+                              type: number
+                              format: double
+                            name:
+                              type: string
+                            overridden_fields:
+                              type: array
+                              items:
+                                type: string
+                            pack:
+                              type: string
+                            provenance:
+                              type: string
+                            severity:
+                              type: string
+                            source_id:
+                              type: string
+                            start_offset_seconds:
+                              type: integer
+                              format: int64
+                            statistic:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - enabled
+                            - family
+                            - id
+                            - metric
+                            - provenance
+                            - severity
+                            - statistic
+                            - threshold
+                            - unit
+                        status:
+                          type: string
+                        unit:
+                          type: string
+                      required:
+                        - coverage_pct
+                        - message
+                        - series_breached
+                        - series_evaluated
+                        - series_not_evaluated
+                        - sla
+                        - status
+                        - unit
                   monitor_rule_results:
                     type: array
                     items:
@@ -65978,6 +66496,140 @@ paths:
                   errors:
                     type: integer
                     format: int64
+                  metric_sla_results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        coverage_pct:
+                          type: number
+                          format: double
+                        legacy:
+                          type: boolean
+                        legacy_key:
+                          type: string
+                        message:
+                          type: string
+                        observed:
+                          type: number
+                          format: double
+                          nullable: true
+                        series:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              coverage_pct:
+                                type: number
+                                format: double
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              message:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              pack:
+                                type: string
+                              samples:
+                                type: integer
+                                format: int64
+                              source_id:
+                                type: string
+                              source_name:
+                                type: string
+                              status:
+                                type: string
+                            required:
+                              - coverage_pct
+                              - samples
+                              - status
+                        series_breached:
+                          type: integer
+                          format: int64
+                        series_evaluated:
+                          type: integer
+                          format: int64
+                        series_not_evaluated:
+                          type: integer
+                          format: int64
+                        series_truncated:
+                          type: boolean
+                        sla:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            dimensions:
+                              type: object
+                              additionalProperties:
+                                type: string
+                            enabled:
+                              type: boolean
+                            end_offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            family:
+                              type: string
+                            id:
+                              type: string
+                            metric:
+                              type: string
+                            min_coverage_pct:
+                              type: number
+                              format: double
+                            name:
+                              type: string
+                            overridden_fields:
+                              type: array
+                              items:
+                                type: string
+                            pack:
+                              type: string
+                            provenance:
+                              type: string
+                            severity:
+                              type: string
+                            source_id:
+                              type: string
+                            start_offset_seconds:
+                              type: integer
+                              format: int64
+                            statistic:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - enabled
+                            - family
+                            - id
+                            - metric
+                            - provenance
+                            - severity
+                            - statistic
+                            - threshold
+                            - unit
+                        status:
+                          type: string
+                        unit:
+                          type: string
+                      required:
+                        - coverage_pct
+                        - message
+                        - series_breached
+                        - series_evaluated
+                        - series_not_evaluated
+                        - sla
+                        - status
+                        - unit
                   monitor_rule_results:
                     type: array
                     items:
@@ -95344,6 +95996,218 @@ paths:
       tags:
         - Projects
       x-handler: handleSaveProjectLiveTableAsPool
+  /api/v1/projects/{id}/metric-slas:
+    get:
+      summary: Project Metric SL As
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      operationId: handleProjectMetricSLAs
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  catalog:
+                    type: object
+                    properties:
+                      packs:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            dynamic:
+                              type: boolean
+                            metrics:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            pack:
+                              type: string
+                          required:
+                            - dynamic
+                            - metrics
+                            - pack
+                      route_latency:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            display_name:
+                              type: string
+                            metric:
+                              type: string
+                            unit:
+                              type: string
+                          required:
+                            - display_name
+                            - metric
+                            - unit
+                    required:
+                      - packs
+                      - route_latency
+                  defaults:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        comparator:
+                          type: string
+                        dimensions:
+                          type: object
+                          additionalProperties:
+                            type: string
+                        enabled:
+                          type: boolean
+                        end_offset_seconds:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        family:
+                          type: string
+                        id:
+                          type: string
+                        metric:
+                          type: string
+                        min_coverage_pct:
+                          type: number
+                          format: double
+                        name:
+                          type: string
+                        pack:
+                          type: string
+                        severity:
+                          type: string
+                        source_id:
+                          type: string
+                        start_offset_seconds:
+                          type: integer
+                          format: int64
+                        statistic:
+                          type: string
+                        threshold:
+                          type: number
+                          format: double
+                        unit:
+                          type: string
+                      required:
+                        - comparator
+                        - enabled
+                        - family
+                        - id
+                        - metric
+                        - severity
+                        - statistic
+                        - threshold
+                        - unit
+                  limits:
+                    type: object
+                    properties:
+                      default_min_coverage_pct:
+                        type: number
+                        format: double
+                      max_additional:
+                        type: integer
+                        format: int64
+                      max_defaults:
+                        type: integer
+                        format: int64
+                      max_overrides:
+                        type: integer
+                        format: int64
+                      max_reported_series:
+                        type: integer
+                        format: int64
+                    required:
+                      - default_min_coverage_pct
+                      - max_additional
+                      - max_defaults
+                      - max_overrides
+                      - max_reported_series
+                  monitoring_enabled:
+                    type: boolean
+                  settings_revision:
+                    type: string
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        dynamic:
+                          type: boolean
+                        enabled:
+                          type: boolean
+                        id:
+                          type: string
+                        metrics:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              display_name:
+                                type: string
+                              metric:
+                                type: string
+                              unit:
+                                type: string
+                            required:
+                              - display_name
+                              - metric
+                              - unit
+                        name:
+                          type: string
+                        pack:
+                          type: string
+                      required:
+                        - dynamic
+                        - enabled
+                        - id
+                        - metrics
+                        - name
+                        - pack
+                required:
+                  - catalog
+                  - defaults
+                  - limits
+                  - monitoring_enabled
+                  - settings_revision
+                  - sources
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Projects
+      x-handler: handleProjectMetricSLAs
   /api/v1/projects/{id}/monitor-sources:
     get:
       summary: Monitor Sources
@@ -110775,6 +111639,22 @@ paths:
                       type: integer
                       format: int64
                       nullable: true
+                    metric_slas:
+                      type: object
+                      properties:
+                        additional:
+                          type: array
+                          items:
+                            type: object
+                            description: 'Go type: MetricSLA'
+                            additionalProperties: true
+                        overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            description: 'Go type: MetricSLAOverride'
+                            additionalProperties: true
+                      nullable: true
                     min_llm_goodput_pct:
                       type: number
                       format: double
@@ -112388,6 +113268,22 @@ paths:
                         max_vusers:
                           type: integer
                           format: int64
+                          nullable: true
+                        metric_slas:
+                          type: object
+                          properties:
+                            additional:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: MetricSLA'
+                                additionalProperties: true
+                            overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                description: 'Go type: MetricSLAOverride'
+                                additionalProperties: true
                           nullable: true
                         min_llm_goodput_pct:
                           type: number
@@ -115461,6 +116357,22 @@ paths:
                           max_vusers:
                             type: integer
                             format: int64
+                            nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
                             nullable: true
                           min_llm_goodput_pct:
                             type: number
@@ -124750,6 +125662,22 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
+                            nullable: true
                           min_llm_goodput_pct:
                             type: number
                             format: double
@@ -134032,6 +134960,22 @@ paths:
                           max_vusers:
                             type: integer
                             format: int64
+                            nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
                             nullable: true
                           min_llm_goodput_pct:
                             type: number
@@ -143328,6 +144272,22 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
+                            nullable: true
                           min_llm_goodput_pct:
                             type: number
                             format: double
@@ -152622,6 +153582,22 @@ paths:
                           max_vusers:
                             type: integer
                             format: int64
+                            nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
                             nullable: true
                           min_llm_goodput_pct:
                             type: number
@@ -161918,6 +162894,22 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
+                            nullable: true
                           min_llm_goodput_pct:
                             type: number
                             format: double
@@ -171212,6 +172204,22 @@ paths:
                           max_vusers:
                             type: integer
                             format: int64
+                            nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
                             nullable: true
                           min_llm_goodput_pct:
                             type: number
@@ -202413,6 +203421,72 @@ paths:
                       type: integer
                       format: int64
                       nullable: true
+                    metric_slas:
+                      type: object
+                      properties:
+                        additional:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              enabled:
+                                type: boolean
+                              end_offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              family:
+                                type: string
+                              id:
+                                type: string
+                              metric:
+                                type: string
+                              min_coverage_pct:
+                                type: number
+                                format: double
+                              name:
+                                type: string
+                              pack:
+                                type: string
+                              severity:
+                                type: string
+                              source_id:
+                                type: string
+                              start_offset_seconds:
+                                type: integer
+                                format: int64
+                              statistic:
+                                type: string
+                              threshold:
+                                type: number
+                                format: double
+                              unit:
+                                type: string
+                        overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                                nullable: true
+                              disabled:
+                                type: boolean
+                                nullable: true
+                              severity:
+                                type: string
+                                nullable: true
+                              threshold:
+                                type: number
+                                format: double
+                                nullable: true
+                      nullable: true
                     min_llm_goodput_pct:
                       type: number
                       format: double
@@ -205740,6 +206814,10 @@ paths:
                                     type: integer
                                     format: int64
                                     nullable: true
+                                  metric_slas:
+                                    type: object
+                                    additionalProperties: true
+                                    nullable: true
                                   min_llm_goodput_pct:
                                     type: number
                                     format: double
@@ -206173,6 +207251,82 @@ paths:
                           max_vusers:
                             type: integer
                             format: int64
+                            nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    comparator:
+                                      type: string
+                                    dimensions:
+                                      type: object
+                                      additionalProperties:
+                                        type: string
+                                    enabled:
+                                      type: boolean
+                                    end_offset_seconds:
+                                      type: integer
+                                      format: int64
+                                      nullable: true
+                                    family:
+                                      type: string
+                                    id:
+                                      type: string
+                                    metric:
+                                      type: string
+                                    min_coverage_pct:
+                                      type: number
+                                      format: double
+                                    name:
+                                      type: string
+                                    pack:
+                                      type: string
+                                    severity:
+                                      type: string
+                                    source_id:
+                                      type: string
+                                    start_offset_seconds:
+                                      type: integer
+                                      format: int64
+                                    statistic:
+                                      type: string
+                                    threshold:
+                                      type: number
+                                      format: double
+                                    unit:
+                                      type: string
+                                  required:
+                                    - comparator
+                                    - enabled
+                                    - family
+                                    - id
+                                    - metric
+                                    - severity
+                                    - statistic
+                                    - threshold
+                                    - unit
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  properties:
+                                    comparator:
+                                      type: string
+                                      nullable: true
+                                    disabled:
+                                      type: boolean
+                                      nullable: true
+                                    severity:
+                                      type: string
+                                      nullable: true
+                                    threshold:
+                                      type: number
+                                      format: double
+                                      nullable: true
                             nullable: true
                           min_llm_goodput_pct:
                             type: number
@@ -210209,6 +211363,10 @@ paths:
                                     type: integer
                                     format: int64
                                     nullable: true
+                                  metric_slas:
+                                    type: object
+                                    additionalProperties: true
+                                    nullable: true
                                   min_llm_goodput_pct:
                                     type: number
                                     format: double
@@ -210642,6 +211800,82 @@ paths:
                           max_vusers:
                             type: integer
                             format: int64
+                            nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    comparator:
+                                      type: string
+                                    dimensions:
+                                      type: object
+                                      additionalProperties:
+                                        type: string
+                                    enabled:
+                                      type: boolean
+                                    end_offset_seconds:
+                                      type: integer
+                                      format: int64
+                                      nullable: true
+                                    family:
+                                      type: string
+                                    id:
+                                      type: string
+                                    metric:
+                                      type: string
+                                    min_coverage_pct:
+                                      type: number
+                                      format: double
+                                    name:
+                                      type: string
+                                    pack:
+                                      type: string
+                                    severity:
+                                      type: string
+                                    source_id:
+                                      type: string
+                                    start_offset_seconds:
+                                      type: integer
+                                      format: int64
+                                    statistic:
+                                      type: string
+                                    threshold:
+                                      type: number
+                                      format: double
+                                    unit:
+                                      type: string
+                                  required:
+                                    - comparator
+                                    - enabled
+                                    - family
+                                    - id
+                                    - metric
+                                    - severity
+                                    - statistic
+                                    - threshold
+                                    - unit
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  properties:
+                                    comparator:
+                                      type: string
+                                      nullable: true
+                                    disabled:
+                                      type: boolean
+                                      nullable: true
+                                    severity:
+                                      type: string
+                                      nullable: true
+                                    threshold:
+                                      type: number
+                                      format: double
+                                      nullable: true
                             nullable: true
                           min_llm_goodput_pct:
                             type: number
@@ -214273,6 +215507,22 @@ paths:
                                 type: integer
                                 format: int64
                                 nullable: true
+                              metric_slas:
+                                type: object
+                                properties:
+                                  additional:
+                                    type: array
+                                    items:
+                                      type: object
+                                      description: 'Go type: MetricSLA'
+                                      additionalProperties: true
+                                  overrides:
+                                    type: object
+                                    additionalProperties:
+                                      type: object
+                                      description: 'Go type: MetricSLAOverride'
+                                      additionalProperties: true
+                                nullable: true
                               min_llm_goodput_pct:
                                 type: number
                                 format: double
@@ -216076,6 +217326,72 @@ paths:
                     max_vusers:
                       type: integer
                       format: int64
+                      nullable: true
+                    metric_slas:
+                      type: object
+                      properties:
+                        additional:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              enabled:
+                                type: boolean
+                              end_offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              family:
+                                type: string
+                              id:
+                                type: string
+                              metric:
+                                type: string
+                              min_coverage_pct:
+                                type: number
+                                format: double
+                              name:
+                                type: string
+                              pack:
+                                type: string
+                              severity:
+                                type: string
+                              source_id:
+                                type: string
+                              start_offset_seconds:
+                                type: integer
+                                format: int64
+                              statistic:
+                                type: string
+                              threshold:
+                                type: number
+                                format: double
+                              unit:
+                                type: string
+                        overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                                nullable: true
+                              disabled:
+                                type: boolean
+                                nullable: true
+                              severity:
+                                type: string
+                                nullable: true
+                              threshold:
+                                type: number
+                                format: double
+                                nullable: true
                       nullable: true
                     min_llm_goodput_pct:
                       type: number
@@ -219403,6 +220719,10 @@ paths:
                                 type: integer
                                 format: int64
                                 nullable: true
+                              metric_slas:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               min_llm_goodput_pct:
                                 type: number
                                 format: double
@@ -219836,6 +221156,82 @@ paths:
                       max_vusers:
                         type: integer
                         format: int64
+                        nullable: true
+                      metric_slas:
+                        type: object
+                        properties:
+                          additional:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                dimensions:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                enabled:
+                                  type: boolean
+                                end_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                family:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                min_coverage_pct:
+                                  type: number
+                                  format: double
+                                name:
+                                  type: string
+                                pack:
+                                  type: string
+                                severity:
+                                  type: string
+                                source_id:
+                                  type: string
+                                start_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                statistic:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - enabled
+                                - family
+                                - id
+                                - metric
+                                - severity
+                                - statistic
+                                - threshold
+                                - unit
+                          overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                  nullable: true
+                                disabled:
+                                  type: boolean
+                                  nullable: true
+                                severity:
+                                  type: string
+                                  nullable: true
+                                threshold:
+                                  type: number
+                                  format: double
+                                  nullable: true
                         nullable: true
                       min_llm_goodput_pct:
                         type: number
@@ -223747,6 +225143,10 @@ paths:
                                 type: integer
                                 format: int64
                                 nullable: true
+                              metric_slas:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               min_llm_goodput_pct:
                                 type: number
                                 format: double
@@ -224180,6 +225580,82 @@ paths:
                       max_vusers:
                         type: integer
                         format: int64
+                        nullable: true
+                      metric_slas:
+                        type: object
+                        properties:
+                          additional:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                dimensions:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                enabled:
+                                  type: boolean
+                                end_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                family:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                min_coverage_pct:
+                                  type: number
+                                  format: double
+                                name:
+                                  type: string
+                                pack:
+                                  type: string
+                                severity:
+                                  type: string
+                                source_id:
+                                  type: string
+                                start_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                statistic:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - enabled
+                                - family
+                                - id
+                                - metric
+                                - severity
+                                - statistic
+                                - threshold
+                                - unit
+                          overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                  nullable: true
+                                disabled:
+                                  type: boolean
+                                  nullable: true
+                                severity:
+                                  type: string
+                                  nullable: true
+                                threshold:
+                                  type: number
+                                  format: double
+                                  nullable: true
                         nullable: true
                       min_llm_goodput_pct:
                         type: number
@@ -228113,6 +229589,162 @@ paths:
       tags:
         - Scenarios
       x-handler: handleScenarioLibraryAssignment
+  /api/v1/scenarios/{id}/metric-slas:
+    get:
+      summary: Scenario Metric SL As
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read'
+      operationId: handleScenarioMetricSLAs
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  monitoring_enabled:
+                    type: boolean
+                  orphaned_overrides:
+                    type: array
+                    items:
+                      type: string
+                  scenario_id:
+                    type: string
+                  settings_revision:
+                    type: string
+                  shadowed_additional:
+                    type: array
+                    items:
+                      type: string
+                  slas:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        applicability:
+                          type: string
+                        matching_source_ids:
+                          type: array
+                          items:
+                            type: string
+                        message:
+                          type: string
+                        sla:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            dimensions:
+                              type: object
+                              additionalProperties:
+                                type: string
+                            enabled:
+                              type: boolean
+                            end_offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            family:
+                              type: string
+                            id:
+                              type: string
+                            metric:
+                              type: string
+                            min_coverage_pct:
+                              type: number
+                              format: double
+                            name:
+                              type: string
+                            overridden_fields:
+                              type: array
+                              items:
+                                type: string
+                            pack:
+                              type: string
+                            provenance:
+                              type: string
+                            severity:
+                              type: string
+                            source_id:
+                              type: string
+                            start_offset_seconds:
+                              type: integer
+                              format: int64
+                            statistic:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - enabled
+                            - family
+                            - id
+                            - metric
+                            - provenance
+                            - severity
+                            - statistic
+                            - threshold
+                            - unit
+                      required:
+                        - applicability
+                        - message
+                        - sla
+                required:
+                  - monitoring_enabled
+                  - orphaned_overrides
+                  - scenario_id
+                  - settings_revision
+                  - shadowed_additional
+                  - slas
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Scenarios
+      x-handler: handleScenarioMetricSLAs
   /api/v1/scenarios/{id}/monitor-bindings:
     get:
       summary: Monitor Bindings
@@ -228806,6 +230438,10 @@ paths:
                                 type: integer
                                 format: int64
                                 nullable: true
+                              metric_slas:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               min_llm_goodput_pct:
                                 type: number
                                 format: double
@@ -229239,6 +230875,82 @@ paths:
                       max_vusers:
                         type: integer
                         format: int64
+                        nullable: true
+                      metric_slas:
+                        type: object
+                        properties:
+                          additional:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                dimensions:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                enabled:
+                                  type: boolean
+                                end_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                family:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                min_coverage_pct:
+                                  type: number
+                                  format: double
+                                name:
+                                  type: string
+                                pack:
+                                  type: string
+                                severity:
+                                  type: string
+                                source_id:
+                                  type: string
+                                start_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                statistic:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - enabled
+                                - family
+                                - id
+                                - metric
+                                - severity
+                                - statistic
+                                - threshold
+                                - unit
+                          overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                  nullable: true
+                                disabled:
+                                  type: boolean
+                                  nullable: true
+                                severity:
+                                  type: string
+                                  nullable: true
+                                threshold:
+                                  type: number
+                                  format: double
+                                  nullable: true
                         nullable: true
                       min_llm_goodput_pct:
                         type: number
@@ -233265,6 +234977,22 @@ paths:
                           max_vusers:
                             type: integer
                             format: int64
+                            nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
                             nullable: true
                           min_llm_goodput_pct:
                             type: number
@@ -237506,6 +239234,22 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        metric_slas:
+                          type: object
+                          properties:
+                            additional:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: MetricSLA'
+                                additionalProperties: true
+                            overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                description: 'Go type: MetricSLAOverride'
+                                additionalProperties: true
+                          nullable: true
                         min_llm_goodput_pct:
                           type: number
                           format: double
@@ -239970,6 +241714,22 @@ paths:
                           max_vusers:
                             type: integer
                             format: int64
+                            nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
                             nullable: true
                           min_llm_goodput_pct:
                             type: number
@@ -243406,6 +245166,22 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
+                            nullable: true
                           min_llm_goodput_pct:
                             type: number
                             format: double
@@ -245672,6 +247448,22 @@ paths:
                         max_vusers:
                           type: integer
                           format: int64
+                          nullable: true
+                        metric_slas:
+                          type: object
+                          properties:
+                            additional:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: MetricSLA'
+                                additionalProperties: true
+                            overrides:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                description: 'Go type: MetricSLAOverride'
+                                additionalProperties: true
                           nullable: true
                         min_llm_goodput_pct:
                           type: number
@@ -248138,6 +249930,22 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
+                            nullable: true
                           min_llm_goodput_pct:
                             type: number
                             format: double
@@ -250302,6 +252110,72 @@ paths:
                     max_vusers:
                       type: integer
                       format: int64
+                      nullable: true
+                    metric_slas:
+                      type: object
+                      properties:
+                        additional:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              enabled:
+                                type: boolean
+                              end_offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              family:
+                                type: string
+                              id:
+                                type: string
+                              metric:
+                                type: string
+                              min_coverage_pct:
+                                type: number
+                                format: double
+                              name:
+                                type: string
+                              pack:
+                                type: string
+                              severity:
+                                type: string
+                              source_id:
+                                type: string
+                              start_offset_seconds:
+                                type: integer
+                                format: int64
+                              statistic:
+                                type: string
+                              threshold:
+                                type: number
+                                format: double
+                              unit:
+                                type: string
+                        overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                                nullable: true
+                              disabled:
+                                type: boolean
+                                nullable: true
+                              severity:
+                                type: string
+                                nullable: true
+                              threshold:
+                                type: number
+                                format: double
+                                nullable: true
                       nullable: true
                     min_llm_goodput_pct:
                       type: number
@@ -403872,6 +405746,22 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
+                            nullable: true
                           min_llm_goodput_pct:
                             type: number
                             format: double
@@ -473649,6 +475539,65 @@ paths:
                         format: int64
                     required:
                       - enabled
+                  metric_slas:
+                    type: object
+                    properties:
+                      defaults:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            dimensions:
+                              type: object
+                              additionalProperties:
+                                type: string
+                            enabled:
+                              type: boolean
+                            end_offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            family:
+                              type: string
+                            id:
+                              type: string
+                            metric:
+                              type: string
+                            min_coverage_pct:
+                              type: number
+                              format: double
+                            name:
+                              type: string
+                            pack:
+                              type: string
+                            severity:
+                              type: string
+                            source_id:
+                              type: string
+                            start_offset_seconds:
+                              type: integer
+                              format: int64
+                            statistic:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - enabled
+                            - family
+                            - id
+                            - metric
+                            - severity
+                            - statistic
+                            - threshold
+                            - unit
+                    required:
+                      - defaults
                   notifications:
                     type: object
                     properties:
@@ -473861,6 +475810,7 @@ paths:
                   - general
                   - github
                   - grafana
+                  - metric_slas
                   - notifications
                   - opensearch
                   - powerbi
@@ -474298,6 +476248,55 @@ paths:
                     timeout_seconds:
                       type: integer
                       format: int64
+                  additionalProperties: false
+                metric_slas:
+                  type: object
+                  properties:
+                    defaults:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          comparator:
+                            type: string
+                          dimensions:
+                            type: object
+                            additionalProperties:
+                              type: string
+                          enabled:
+                            type: boolean
+                          end_offset_seconds:
+                            type: integer
+                            format: int64
+                            nullable: true
+                          family:
+                            type: string
+                          id:
+                            type: string
+                          metric:
+                            type: string
+                          min_coverage_pct:
+                            type: number
+                            format: double
+                          name:
+                            type: string
+                          pack:
+                            type: string
+                          severity:
+                            type: string
+                          source_id:
+                            type: string
+                          start_offset_seconds:
+                            type: integer
+                            format: int64
+                          statistic:
+                            type: string
+                          threshold:
+                            type: number
+                            format: double
+                          unit:
+                            type: string
+                        additionalProperties: false
                   additionalProperties: false
                 notifications:
                   type: object
@@ -474922,6 +476921,65 @@ paths:
                         format: int64
                     required:
                       - enabled
+                  metric_slas:
+                    type: object
+                    properties:
+                      defaults:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            dimensions:
+                              type: object
+                              additionalProperties:
+                                type: string
+                            enabled:
+                              type: boolean
+                            end_offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            family:
+                              type: string
+                            id:
+                              type: string
+                            metric:
+                              type: string
+                            min_coverage_pct:
+                              type: number
+                              format: double
+                            name:
+                              type: string
+                            pack:
+                              type: string
+                            severity:
+                              type: string
+                            source_id:
+                              type: string
+                            start_offset_seconds:
+                              type: integer
+                              format: int64
+                            statistic:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - enabled
+                            - family
+                            - id
+                            - metric
+                            - severity
+                            - statistic
+                            - threshold
+                            - unit
+                    required:
+                      - defaults
                   notifications:
                     type: object
                     properties:
@@ -475134,6 +477192,7 @@ paths:
                   - general
                   - github
                   - grafana
+                  - metric_slas
                   - notifications
                   - opensearch
                   - powerbi
@@ -477899,6 +479958,72 @@ paths:
                     max_vusers:
                       type: integer
                       format: int64
+                      nullable: true
+                    metric_slas:
+                      type: object
+                      properties:
+                        additional:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              enabled:
+                                type: boolean
+                              end_offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              family:
+                                type: string
+                              id:
+                                type: string
+                              metric:
+                                type: string
+                              min_coverage_pct:
+                                type: number
+                                format: double
+                              name:
+                                type: string
+                              pack:
+                                type: string
+                              severity:
+                                type: string
+                              source_id:
+                                type: string
+                              start_offset_seconds:
+                                type: integer
+                                format: int64
+                              statistic:
+                                type: string
+                              threshold:
+                                type: number
+                                format: double
+                              unit:
+                                type: string
+                        overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                                nullable: true
+                              disabled:
+                                type: boolean
+                                nullable: true
+                              severity:
+                                type: string
+                                nullable: true
+                              threshold:
+                                type: number
+                                format: double
+                                nullable: true
                       nullable: true
                     min_llm_goodput_pct:
                       type: number
@@ -484606,6 +486731,82 @@ paths:
                       max_vusers:
                         type: integer
                         format: int64
+                        nullable: true
+                      metric_slas:
+                        type: object
+                        properties:
+                          additional:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                dimensions:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                enabled:
+                                  type: boolean
+                                end_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                family:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                min_coverage_pct:
+                                  type: number
+                                  format: double
+                                name:
+                                  type: string
+                                pack:
+                                  type: string
+                                severity:
+                                  type: string
+                                source_id:
+                                  type: string
+                                start_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                statistic:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - enabled
+                                - family
+                                - id
+                                - metric
+                                - severity
+                                - statistic
+                                - threshold
+                                - unit
+                          overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                  nullable: true
+                                disabled:
+                                  type: boolean
+                                  nullable: true
+                                severity:
+                                  type: string
+                                  nullable: true
+                                threshold:
+                                  type: number
+                                  format: double
+                                  nullable: true
                         nullable: true
                       min_llm_goodput_pct:
                         type: number
@@ -508481,6 +510682,82 @@ paths:
                       max_vusers:
                         type: integer
                         format: int64
+                        nullable: true
+                      metric_slas:
+                        type: object
+                        properties:
+                          additional:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                dimensions:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                enabled:
+                                  type: boolean
+                                end_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                family:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                min_coverage_pct:
+                                  type: number
+                                  format: double
+                                name:
+                                  type: string
+                                pack:
+                                  type: string
+                                severity:
+                                  type: string
+                                source_id:
+                                  type: string
+                                start_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                statistic:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - enabled
+                                - family
+                                - id
+                                - metric
+                                - severity
+                                - statistic
+                                - threshold
+                                - unit
+                          overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                  nullable: true
+                                disabled:
+                                  type: boolean
+                                  nullable: true
+                                severity:
+                                  type: string
+                                  nullable: true
+                                threshold:
+                                  type: number
+                                  format: double
+                                  nullable: true
                         nullable: true
                       min_llm_goodput_pct:
                         type: number
@@ -535422,6 +537699,22 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
+                            nullable: true
                           min_llm_goodput_pct:
                             type: number
                             format: double
@@ -536344,6 +538637,39 @@ paths:
                             - revision
                             - state
                             - table_id
+                      metric_slas:
+                        type: object
+                        properties:
+                          frozen_at:
+                            type: string
+                            format: date-time
+                          orphaned_overrides:
+                            type: array
+                            items:
+                              type: string
+                          settings_revision:
+                            type: string
+                          shadowed_additional:
+                            type: array
+                            items:
+                              type: string
+                          slas:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                overridden_fields:
+                                  type: array
+                                  items:
+                                    type: string
+                                provenance:
+                                  type: string
+                              required:
+                                - provenance
+                        required:
+                          - frozen_at
+                          - slas
+                        nullable: true
                       policy_pins:
                         type: array
                         items:
@@ -537868,6 +540194,163 @@ paths:
                       - retained_items
                       - truncated_items
                     nullable: true
+                  metric_sla_evaluation:
+                    type: object
+                    properties:
+                      evaluated_at:
+                        type: string
+                        format: date-time
+                      results:
+                        type: integer
+                        format: int64
+                      slas:
+                        type: integer
+                        format: int64
+                      window_end:
+                        type: string
+                        format: date-time
+                      window_start:
+                        type: string
+                        format: date-time
+                    required:
+                      - evaluated_at
+                      - results
+                      - slas
+                    nullable: true
+                  metric_sla_results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        coverage_pct:
+                          type: number
+                          format: double
+                        legacy:
+                          type: boolean
+                        legacy_key:
+                          type: string
+                        message:
+                          type: string
+                        observed:
+                          type: number
+                          format: double
+                          nullable: true
+                        series:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              coverage_pct:
+                                type: number
+                                format: double
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              message:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              pack:
+                                type: string
+                              samples:
+                                type: integer
+                                format: int64
+                              source_id:
+                                type: string
+                              source_name:
+                                type: string
+                              status:
+                                type: string
+                            required:
+                              - coverage_pct
+                              - samples
+                              - status
+                        series_breached:
+                          type: integer
+                          format: int64
+                        series_evaluated:
+                          type: integer
+                          format: int64
+                        series_not_evaluated:
+                          type: integer
+                          format: int64
+                        series_truncated:
+                          type: boolean
+                        sla:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            dimensions:
+                              type: object
+                              additionalProperties:
+                                type: string
+                            enabled:
+                              type: boolean
+                            end_offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            family:
+                              type: string
+                            id:
+                              type: string
+                            metric:
+                              type: string
+                            min_coverage_pct:
+                              type: number
+                              format: double
+                            name:
+                              type: string
+                            overridden_fields:
+                              type: array
+                              items:
+                                type: string
+                            pack:
+                              type: string
+                            provenance:
+                              type: string
+                            severity:
+                              type: string
+                            source_id:
+                              type: string
+                            start_offset_seconds:
+                              type: integer
+                              format: int64
+                            statistic:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - enabled
+                            - family
+                            - id
+                            - metric
+                            - provenance
+                            - severity
+                            - statistic
+                            - threshold
+                            - unit
+                        status:
+                          type: string
+                        unit:
+                          type: string
+                      required:
+                        - coverage_pct
+                        - message
+                        - series_breached
+                        - series_evaluated
+                        - series_not_evaluated
+                        - sla
+                        - status
+                        - unit
                   monitor_coverage:
                     type: array
                     items:
@@ -538018,6 +540501,9 @@ paths:
                           format: date-time
                         executor_mode:
                           type: string
+                        interval_seconds:
+                          type: integer
+                          format: int64
                         job_id:
                           type: string
                         management_incomplete_snapshots:
@@ -538026,6 +540512,8 @@ paths:
                         management_snapshots:
                           type: integer
                           format: int64
+                        pack:
+                          type: string
                         prometheus:
                           type: object
                           properties:
@@ -538139,6 +540627,8 @@ paths:
                         required:
                           type: boolean
                         source_id:
+                          type: string
+                        source_name:
                           type: string
                         source_revision:
                           type: integer
@@ -539154,6 +541644,22 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
+                            nullable: true
                           min_llm_goodput_pct:
                             type: number
                             format: double
@@ -540076,6 +542582,39 @@ paths:
                             - revision
                             - state
                             - table_id
+                      metric_slas:
+                        type: object
+                        properties:
+                          frozen_at:
+                            type: string
+                            format: date-time
+                          orphaned_overrides:
+                            type: array
+                            items:
+                              type: string
+                          settings_revision:
+                            type: string
+                          shadowed_additional:
+                            type: array
+                            items:
+                              type: string
+                          slas:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                overridden_fields:
+                                  type: array
+                                  items:
+                                    type: string
+                                provenance:
+                                  type: string
+                              required:
+                                - provenance
+                        required:
+                          - frozen_at
+                          - slas
+                        nullable: true
                       policy_pins:
                         type: array
                         items:
@@ -543650,6 +546189,54 @@ paths:
                             - status
                       id:
                         type: string
+                      metric_slas:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            baselines:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
+                            current:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                observed:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                severity:
+                                  type: string
+                                statistic:
+                                  type: string
+                                status:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - severity
+                                - statistic
+                                - status
+                                - threshold
+                                - unit
+                              nullable: true
+                            description:
+                              type: string
+                            key:
+                              type: string
+                            legacy:
+                              type: boolean
+                          required:
+                            - baselines
+                            - description
+                            - key
                       policy:
                         type: object
                         properties:
@@ -562888,6 +565475,10 @@ paths:
                                 type: integer
                                 format: int64
                                 nullable: true
+                              metric_slas:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               min_llm_goodput_pct:
                                 type: number
                                 format: double
@@ -563277,6 +565868,32 @@ paths:
                                 - revision
                                 - state
                                 - table_id
+                          metric_slas:
+                            type: object
+                            properties:
+                              frozen_at:
+                                type: string
+                                format: date-time
+                              orphaned_overrides:
+                                type: array
+                                items:
+                                  type: string
+                              settings_revision:
+                                type: string
+                              shadowed_additional:
+                                type: array
+                                items:
+                                  type: string
+                              slas:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: ResolvedMetricSLA'
+                                  additionalProperties: true
+                            required:
+                              - frozen_at
+                              - slas
+                            nullable: true
                           policy_pins:
                             type: array
                             items:
@@ -563810,6 +566427,87 @@ paths:
                           - retained_items
                           - truncated_items
                         nullable: true
+                      metric_sla_evaluation:
+                        type: object
+                        properties:
+                          evaluated_at:
+                            type: string
+                            format: date-time
+                          results:
+                            type: integer
+                            format: int64
+                          slas:
+                            type: integer
+                            format: int64
+                          window_end:
+                            type: string
+                            format: date-time
+                          window_start:
+                            type: string
+                            format: date-time
+                        required:
+                          - evaluated_at
+                          - results
+                          - slas
+                        nullable: true
+                      metric_sla_results:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            coverage_pct:
+                              type: number
+                              format: double
+                            legacy:
+                              type: boolean
+                            legacy_key:
+                              type: string
+                            message:
+                              type: string
+                            observed:
+                              type: number
+                              format: double
+                              nullable: true
+                            series:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            series_breached:
+                              type: integer
+                              format: int64
+                            series_evaluated:
+                              type: integer
+                              format: int64
+                            series_not_evaluated:
+                              type: integer
+                              format: int64
+                            series_truncated:
+                              type: boolean
+                            sla:
+                              type: object
+                              properties:
+                                overridden_fields:
+                                  type: array
+                                  items:
+                                    type: string
+                                provenance:
+                                  type: string
+                              required:
+                                - provenance
+                            status:
+                              type: string
+                            unit:
+                              type: string
+                          required:
+                            - coverage_pct
+                            - message
+                            - series_breached
+                            - series_evaluated
+                            - series_not_evaluated
+                            - sla
+                            - status
+                            - unit
                       monitor_coverage:
                         type: array
                         items:
@@ -563965,6 +566663,9 @@ paths:
                               format: date-time
                             executor_mode:
                               type: string
+                            interval_seconds:
+                              type: integer
+                              format: int64
                             job_id:
                               type: string
                             management_incomplete_snapshots:
@@ -563973,6 +566674,8 @@ paths:
                             management_snapshots:
                               type: integer
                               format: int64
+                            pack:
+                              type: string
                             prometheus:
                               type: object
                               properties:
@@ -564027,6 +566730,8 @@ paths:
                             required:
                               type: boolean
                             source_id:
+                              type: string
+                            source_name:
                               type: string
                             source_revision:
                               type: integer
@@ -564725,6 +567430,10 @@ paths:
                                 type: integer
                                 format: int64
                                 nullable: true
+                              metric_slas:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               min_llm_goodput_pct:
                                 type: number
                                 format: double
@@ -565114,6 +567823,32 @@ paths:
                                 - revision
                                 - state
                                 - table_id
+                          metric_slas:
+                            type: object
+                            properties:
+                              frozen_at:
+                                type: string
+                                format: date-time
+                              orphaned_overrides:
+                                type: array
+                                items:
+                                  type: string
+                              settings_revision:
+                                type: string
+                              shadowed_additional:
+                                type: array
+                                items:
+                                  type: string
+                              slas:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: ResolvedMetricSLA'
+                                  additionalProperties: true
+                            required:
+                              - frozen_at
+                              - slas
+                            nullable: true
                           policy_pins:
                             type: array
                             items:
@@ -568931,6 +571666,169 @@ paths:
                         - max_response_ms
                         - min_response_ms
                         - transactions
+                  metric_sla_results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        coverage_pct:
+                          type: number
+                          format: double
+                        legacy:
+                          type: boolean
+                        legacy_key:
+                          type: string
+                        message:
+                          type: string
+                        observed:
+                          type: number
+                          format: double
+                          nullable: true
+                        series:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              coverage_pct:
+                                type: number
+                                format: double
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              message:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              pack:
+                                type: string
+                              samples:
+                                type: integer
+                                format: int64
+                              source_id:
+                                type: string
+                              source_name:
+                                type: string
+                              status:
+                                type: string
+                            required:
+                              - coverage_pct
+                              - samples
+                              - status
+                        series_breached:
+                          type: integer
+                          format: int64
+                        series_evaluated:
+                          type: integer
+                          format: int64
+                        series_not_evaluated:
+                          type: integer
+                          format: int64
+                        series_truncated:
+                          type: boolean
+                        sla:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            dimensions:
+                              type: object
+                              additionalProperties:
+                                type: string
+                            enabled:
+                              type: boolean
+                            end_offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            family:
+                              type: string
+                            id:
+                              type: string
+                            metric:
+                              type: string
+                            min_coverage_pct:
+                              type: number
+                              format: double
+                            name:
+                              type: string
+                            overridden_fields:
+                              type: array
+                              items:
+                                type: string
+                            pack:
+                              type: string
+                            provenance:
+                              type: string
+                            severity:
+                              type: string
+                            source_id:
+                              type: string
+                            start_offset_seconds:
+                              type: integer
+                              format: int64
+                            statistic:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - enabled
+                            - family
+                            - id
+                            - metric
+                            - provenance
+                            - severity
+                            - statistic
+                            - threshold
+                            - unit
+                        status:
+                          type: string
+                        unit:
+                          type: string
+                      required:
+                        - coverage_pct
+                        - message
+                        - series_breached
+                        - series_evaluated
+                        - series_not_evaluated
+                        - sla
+                        - status
+                        - unit
+                  metric_sla_rollup:
+                    type: object
+                    properties:
+                      failed:
+                        type: integer
+                        format: int64
+                      not_applicable:
+                        type: integer
+                        format: int64
+                      not_evaluated:
+                        type: integer
+                        format: int64
+                      passed:
+                        type: integer
+                        format: int64
+                      total:
+                        type: integer
+                        format: int64
+                      warned:
+                        type: integer
+                        format: int64
+                    required:
+                      - failed
+                      - not_applicable
+                      - not_evaluated
+                      - passed
+                      - total
+                      - warned
+                    nullable: true
                   monitor_diagnostics:
                     type: array
                     items:
@@ -580363,6 +583261,78 @@ paths:
                         - status
                   id:
                     type: string
+                  metric_slas:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        baselines:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              severity:
+                                type: string
+                              statistic:
+                                type: string
+                              status:
+                                type: string
+                              threshold:
+                                type: number
+                                format: double
+                              unit:
+                                type: string
+                            required:
+                              - comparator
+                              - severity
+                              - statistic
+                              - status
+                              - threshold
+                              - unit
+                        current:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            observed:
+                              type: number
+                              format: double
+                              nullable: true
+                            severity:
+                              type: string
+                            statistic:
+                              type: string
+                            status:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - severity
+                            - statistic
+                            - status
+                            - threshold
+                            - unit
+                          nullable: true
+                        description:
+                          type: string
+                        key:
+                          type: string
+                        legacy:
+                          type: boolean
+                      required:
+                        - baselines
+                        - description
+                        - key
                   policy:
                     type: object
                     properties:
@@ -584524,6 +587494,78 @@ paths:
                         - status
                   id:
                     type: string
+                  metric_slas:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        baselines:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              severity:
+                                type: string
+                              statistic:
+                                type: string
+                              status:
+                                type: string
+                              threshold:
+                                type: number
+                                format: double
+                              unit:
+                                type: string
+                            required:
+                              - comparator
+                              - severity
+                              - statistic
+                              - status
+                              - threshold
+                              - unit
+                        current:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            observed:
+                              type: number
+                              format: double
+                              nullable: true
+                            severity:
+                              type: string
+                            statistic:
+                              type: string
+                            status:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - severity
+                            - statistic
+                            - status
+                            - threshold
+                            - unit
+                          nullable: true
+                        description:
+                          type: string
+                        key:
+                          type: string
+                        legacy:
+                          type: boolean
+                      required:
+                        - baselines
+                        - description
+                        - key
                   policy:
                     type: object
                     properties:
@@ -592260,6 +595302,82 @@ paths:
                       max_vusers:
                         type: integer
                         format: int64
+                        nullable: true
+                      metric_slas:
+                        type: object
+                        properties:
+                          additional:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                dimensions:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                enabled:
+                                  type: boolean
+                                end_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                family:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                min_coverage_pct:
+                                  type: number
+                                  format: double
+                                name:
+                                  type: string
+                                pack:
+                                  type: string
+                                severity:
+                                  type: string
+                                source_id:
+                                  type: string
+                                start_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                statistic:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - enabled
+                                - family
+                                - id
+                                - metric
+                                - severity
+                                - statistic
+                                - threshold
+                                - unit
+                          overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                  nullable: true
+                                disabled:
+                                  type: boolean
+                                  nullable: true
+                                severity:
+                                  type: string
+                                  nullable: true
+                                threshold:
+                                  type: number
+                                  format: double
+                                  nullable: true
                         nullable: true
                       min_llm_goodput_pct:
                         type: number
@@ -615974,6 +619092,82 @@ paths:
                       max_vusers:
                         type: integer
                         format: int64
+                        nullable: true
+                      metric_slas:
+                        type: object
+                        properties:
+                          additional:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                dimensions:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                enabled:
+                                  type: boolean
+                                end_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                family:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                min_coverage_pct:
+                                  type: number
+                                  format: double
+                                name:
+                                  type: string
+                                pack:
+                                  type: string
+                                severity:
+                                  type: string
+                                source_id:
+                                  type: string
+                                start_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                statistic:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - enabled
+                                - family
+                                - id
+                                - metric
+                                - severity
+                                - statistic
+                                - threshold
+                                - unit
+                          overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                  nullable: true
+                                disabled:
+                                  type: boolean
+                                  nullable: true
+                                severity:
+                                  type: string
+                                  nullable: true
+                                threshold:
+                                  type: number
+                                  format: double
+                                  nullable: true
                         nullable: true
                       min_llm_goodput_pct:
                         type: number
@@ -649069,6 +652263,82 @@ paths:
                         type: integer
                         format: int64
                         nullable: true
+                      metric_slas:
+                        type: object
+                        properties:
+                          additional:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                dimensions:
+                                  type: object
+                                  additionalProperties:
+                                    type: string
+                                enabled:
+                                  type: boolean
+                                end_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                family:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                min_coverage_pct:
+                                  type: number
+                                  format: double
+                                name:
+                                  type: string
+                                pack:
+                                  type: string
+                                severity:
+                                  type: string
+                                source_id:
+                                  type: string
+                                start_offset_seconds:
+                                  type: integer
+                                  format: int64
+                                statistic:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - enabled
+                                - family
+                                - id
+                                - metric
+                                - severity
+                                - statistic
+                                - threshold
+                                - unit
+                          overrides:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                comparator:
+                                  type: string
+                                  nullable: true
+                                disabled:
+                                  type: boolean
+                                  nullable: true
+                                severity:
+                                  type: string
+                                  nullable: true
+                                threshold:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                        nullable: true
                       min_llm_goodput_pct:
                         type: number
                         format: double
@@ -669899,6 +673169,22 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
+                            nullable: true
                           min_llm_goodput_pct:
                             type: number
                             format: double
@@ -672011,6 +675297,22 @@ paths:
                           max_vusers:
                             type: integer
                             format: int64
+                            nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
                             nullable: true
                           min_llm_goodput_pct:
                             type: number
@@ -700183,12 +703485,367 @@ paths:
       description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
       operationId: handleGetTestSLAStatus
       responses:
-        2XX:
-          description: Successful response; exact status is selected by the handler.
+        "200":
+          description: OK
           content:
             application/json:
               schema:
-                description: Operation-specific JSON response.
+                type: object
+                properties:
+                  details:
+                    type: array
+                    items:
+                      type: string
+                  metric_sla_provisional:
+                    type: object
+                    properties:
+                      complete:
+                        type: boolean
+                      computed_at:
+                        type: string
+                        format: date-time
+                      evaluated_through:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      evidence_from:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      partial_window:
+                        type: boolean
+                    required:
+                      - complete
+                      - computed_at
+                      - partial_window
+                    nullable: true
+                  metric_sla_results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        coverage_pct:
+                          type: number
+                          format: double
+                        legacy:
+                          type: boolean
+                        legacy_key:
+                          type: string
+                        message:
+                          type: string
+                        observed:
+                          type: number
+                          format: double
+                          nullable: true
+                        series:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              coverage_pct:
+                                type: number
+                                format: double
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              message:
+                                type: string
+                              observed:
+                                type: number
+                                format: double
+                                nullable: true
+                              pack:
+                                type: string
+                              samples:
+                                type: integer
+                                format: int64
+                              source_id:
+                                type: string
+                              source_name:
+                                type: string
+                              status:
+                                type: string
+                            required:
+                              - coverage_pct
+                              - samples
+                              - status
+                        series_breached:
+                          type: integer
+                          format: int64
+                        series_evaluated:
+                          type: integer
+                          format: int64
+                        series_not_evaluated:
+                          type: integer
+                          format: int64
+                        series_truncated:
+                          type: boolean
+                        sla:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            dimensions:
+                              type: object
+                              additionalProperties:
+                                type: string
+                            enabled:
+                              type: boolean
+                            end_offset_seconds:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            family:
+                              type: string
+                            id:
+                              type: string
+                            metric:
+                              type: string
+                            min_coverage_pct:
+                              type: number
+                              format: double
+                            name:
+                              type: string
+                            overridden_fields:
+                              type: array
+                              items:
+                                type: string
+                            pack:
+                              type: string
+                            provenance:
+                              type: string
+                            severity:
+                              type: string
+                            source_id:
+                              type: string
+                            start_offset_seconds:
+                              type: integer
+                              format: int64
+                            statistic:
+                              type: string
+                            threshold:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                          required:
+                            - comparator
+                            - enabled
+                            - family
+                            - id
+                            - metric
+                            - provenance
+                            - severity
+                            - statistic
+                            - threshold
+                            - unit
+                        status:
+                          type: string
+                        unit:
+                          type: string
+                      required:
+                        - coverage_pct
+                        - message
+                        - series_breached
+                        - series_evaluated
+                        - series_not_evaluated
+                        - sla
+                        - status
+                        - unit
+                  metric_slas:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        comparator:
+                          type: string
+                        dimensions:
+                          type: object
+                          additionalProperties:
+                            type: string
+                        enabled:
+                          type: boolean
+                        end_offset_seconds:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        family:
+                          type: string
+                        id:
+                          type: string
+                        metric:
+                          type: string
+                        min_coverage_pct:
+                          type: number
+                          format: double
+                        name:
+                          type: string
+                        overridden_fields:
+                          type: array
+                          items:
+                            type: string
+                        pack:
+                          type: string
+                        provenance:
+                          type: string
+                        severity:
+                          type: string
+                        source_id:
+                          type: string
+                        start_offset_seconds:
+                          type: integer
+                          format: int64
+                        statistic:
+                          type: string
+                        threshold:
+                          type: number
+                          format: double
+                        unit:
+                          type: string
+                      required:
+                        - comparator
+                        - enabled
+                        - family
+                        - id
+                        - metric
+                        - provenance
+                        - severity
+                        - statistic
+                        - threshold
+                        - unit
+                  metric_slas_frozen:
+                    type: boolean
+                  sla_breached:
+                    type: boolean
+                  sla_evaluated:
+                    type: boolean
+                  sla_incomplete:
+                    type: boolean
+                  status:
+                    type: string
+                  test_id:
+                    type: string
+                  transaction_response_time_sla_results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        eligible_success_count:
+                          type: integer
+                          format: int64
+                        excluded_error_count:
+                          type: integer
+                          format: int64
+                        group:
+                          type: string
+                        met_pct:
+                          type: number
+                          format: double
+                        missed_count:
+                          type: integer
+                          format: int64
+                        missed_pct:
+                          type: number
+                          format: double
+                        required_met_pct:
+                          type: number
+                          format: double
+                        required_met_pct_source:
+                          type: string
+                        status:
+                          type: string
+                        threshold_ms:
+                          type: number
+                          format: double
+                        threshold_source:
+                          type: string
+                        total_count:
+                          type: integer
+                          format: int64
+                        transaction:
+                          type: string
+                      required:
+                        - eligible_success_count
+                        - excluded_error_count
+                        - group
+                        - met_pct
+                        - missed_count
+                        - missed_pct
+                        - required_met_pct
+                        - status
+                        - threshold_ms
+                        - total_count
+                        - transaction
+                  transaction_rule_results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        matched_count:
+                          type: integer
+                          format: int64
+                        message:
+                          type: string
+                        observed:
+                          type: number
+                          format: double
+                          nullable: true
+                        percentile_quality:
+                          type: string
+                        rule:
+                          type: object
+                          properties:
+                            comparator:
+                              type: string
+                            group:
+                              type: string
+                            iterations:
+                              type: string
+                            metric:
+                              type: string
+                            phase:
+                              type: string
+                            population:
+                              type: string
+                            protocol:
+                              type: string
+                            severity:
+                              type: string
+                            slo_e2e_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                            slo_tpot_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                            slo_ttft_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                            threshold:
+                              type: number
+                              format: double
+                            transaction:
+                              type: string
+                          required:
+                            - comparator
+                            - metric
+                            - threshold
+                            - transaction
+                        status:
+                          type: string
+                      required:
+                        - matched_count
+                        - message
+                        - rule
+                        - status
+                required:
+                  - sla_breached
+                  - sla_evaluated
+                  - status
+                  - test_id
         "401":
           description: Authentication required or invalid.
           content:
@@ -700213,12 +703870,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal Server Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "503":
-          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -701920,6 +705571,72 @@ paths:
                     max_vusers:
                       type: integer
                       format: int64
+                      nullable: true
+                    metric_slas:
+                      type: object
+                      properties:
+                        additional:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                              dimensions:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                              enabled:
+                                type: boolean
+                              end_offset_seconds:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              family:
+                                type: string
+                              id:
+                                type: string
+                              metric:
+                                type: string
+                              min_coverage_pct:
+                                type: number
+                                format: double
+                              name:
+                                type: string
+                              pack:
+                                type: string
+                              severity:
+                                type: string
+                              source_id:
+                                type: string
+                              start_offset_seconds:
+                                type: integer
+                                format: int64
+                              statistic:
+                                type: string
+                              threshold:
+                                type: number
+                                format: double
+                              unit:
+                                type: string
+                        overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              comparator:
+                                type: string
+                                nullable: true
+                              disabled:
+                                type: boolean
+                                nullable: true
+                              severity:
+                                type: string
+                                nullable: true
+                              threshold:
+                                type: number
+                                format: double
+                                nullable: true
                       nullable: true
                     min_llm_goodput_pct:
                       type: number
@@ -708166,6 +711883,22 @@ paths:
                           max_vusers:
                             type: integer
                             format: int64
+                            nullable: true
+                          metric_slas:
+                            type: object
+                            properties:
+                              additional:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: MetricSLA'
+                                  additionalProperties: true
+                              overrides:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: MetricSLAOverride'
+                                  additionalProperties: true
                             nullable: true
                           min_llm_goodput_pct:
                             type: number
@@ -716283,6 +720016,22 @@ paths:
                     max_vusers:
                       type: integer
                       format: int64
+                      nullable: true
+                    metric_slas:
+                      type: object
+                      properties:
+                        additional:
+                          type: array
+                          items:
+                            type: object
+                            description: 'Go type: MetricSLA'
+                            additionalProperties: true
+                        overrides:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            description: 'Go type: MetricSLAOverride'
+                            additionalProperties: true
                       nullable: true
                     min_llm_goodput_pct:
                       type: number

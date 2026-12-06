@@ -4,6 +4,7 @@ import { useTestApi } from '../hooks/api/useTestApi'
 import { IntervalSummaryRecord, MetricsHistoryPoint, TestSummary } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import { ARCHIVE_CHART_MAX_SAMPLES } from './archiveHistorySampling'
+import { routeLatencyTargetNamesByKey } from './latencySeries'
 import { mapArchiveSummarySamples } from './testExecutionMetricsModel'
 
 function isTerminalStatus(status?: string): boolean {
@@ -19,6 +20,8 @@ interface ArchiveSummaryState {
 
 export function useExecutionArchiveSummaryHistory(test: TestSummary | null): {
   archiveSummaryHistory: MetricsHistoryPoint[]
+  /** Route latency series key → probed target name, for the series whose key is not the name. */
+  archiveRouteLatencyTargetNames: ReadonlyMap<string, string>
   archiveSummaryError: string
   archiveSummariesLoading: boolean
 } {
@@ -83,8 +86,14 @@ export function useExecutionArchiveSummaryHistory(test: TestSummary | null): {
     [stateMatchesTest, summaryState.summaries],
   )
 
+  const archiveRouteLatencyTargetNames = useMemo(
+    () => routeLatencyTargetNamesByKey((stateMatchesTest ? summaryState.summaries : []).map(summary => summary.latency?.targets)),
+    [stateMatchesTest, summaryState.summaries],
+  )
+
   return {
     archiveSummaryHistory,
+    archiveRouteLatencyTargetNames,
     archiveSummaryError: stateMatchesTest ? summaryState.error : '',
     archiveSummariesLoading: shouldLoadSummaries && (!stateMatchesTest || summaryState.loading),
   }

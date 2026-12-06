@@ -1208,9 +1208,10 @@ groups, one row per group (an empty draft can instead copy a saved scenario).
 its recommended variant, another variant can be picked instead, and **Next** moves on.
 Goal-Driven asks for its targets in a sizing dialog, and Traffic Profile for its
 demand source. **Run settings** has one row of tabs for target load, ramp pattern, run
-phases, advanced settings, the browser and script runtime, parameters (per-group
-parameter overrides), monitoring (the scenario's monitor bindings and pass/fail
-criteria), and generator assignment;
+phases, advanced settings (with the scenario's transaction SLAs and
+[metric SLAs](#metric-slas)), the browser and script runtime, parameters (per-group
+parameter overrides), monitoring (the scenario's monitor bindings), and generator
+assignment;
 then come **Data** (**Test data**) and **Review**. Every step it has
 been through is marked done, and **Save scenario** is on every step. The builder
 warns, without stopping you, when another scenario already has the name you type.
@@ -1291,6 +1292,74 @@ A scenario brings together:
   scripts with a canary, and whether it captures an idle resource baseline before load
   starts.
 
+### Metric SLAs
+
+A transaction SLA judges response times. A **metric SLA** judges another measurement
+of the run against a limit: **Route latency** (the network probes a run makes to each
+endpoint it targets: latency, jitter, the DNS, connect, TLS and first-byte phases, and
+the probe success rate) or a **Monitored metric** (a series from an attached
+Prometheus, Dynatrace or Elastic source, or a host metric from a collector pack). Each
+one reads as a sentence, such as "Average route latency at most 100 ms": a statistic
+(**Average**, **Minimum** or **Maximum**), the metric, a comparison, a limit with its
+unit, and what a breach does (**Fail the run** or **Warning only**).
+
+Metric SLAs are judged once, when the run ends, from the evidence the run archived.
+They never raise an alert and never stop a run; live alerts and automatic stops are
+set in [Alert & stop policies](#/settings?setting=thresholds).
+
+They come in two layers:
+
+- **System defaults** are set once for the whole deployment in
+  [Settings → Metric SLAs](#/settings?setting=metric-slas). A default applies to every
+  run where the metric is reported in the default's unit, in every project.
+- A **scenario** edits its own under **Run settings › Advanced settings**, in **Metric
+  SLAs**, after the transaction SLAs. For each system default choose **Use default**,
+  **Override** (which changes only the comparison, the limit and what a breach does) or
+  **Off**. Under **Scenario metric SLAs**, **Add metric SLA** adds one that belongs to
+  the scenario: it judges **Any attached monitor** that reports the metric, or one
+  monitor you pick. The Monitoring tab says how many metric SLAs judge the scenario's
+  monitors and links back here.
+
+A metric with more than one series (one per probed endpoint, host or label set) is
+judged series by series, and one breaching series breaches the SLA. **Filters** narrow
+which series are judged: each filter is a name and a value, and a series is judged
+when it carries every filter (it may carry other labels too). With no filters, every
+series of the metric is judged. Under **Evidence and window**, **Minimum coverage (%)**
+is how much of the judged window must have samples (95% unless you change it), and
+**Start offset (s)** skips the ramp and **End offset (s)** stops judging before the run
+ends. Both are seconds from the start of load, so the end offset must be greater than
+the start offset; without one, the window runs to the end of the run.
+
+Each row says what to expect before you run. A system default whose metric no attached
+monitor declares or reports in its unit is **Not applicable** to the scenario and is
+ignored. A scenario's own
+SLA is stricter: when nothing will report its metric, the row says no evidence is
+expected, and a **Fail the run** SLA the run cannot judge makes that run
+**Inconclusive**. A scenario SLA pinned to a monitor that is not attached, or a
+monitored-metric SLA in a project with run monitoring off, stops the run from
+starting. These hints use the scenario's saved monitor bindings, so save a change to
+the bindings before relying on them.
+
+Route latency is measured by the controller. A distributed run, whose load comes from
+separate generators, records no route latency probes today, so route latency SLAs are
+not applicable to it: a system default is ignored, and a scenario's own SLA is not
+evaluated (Inconclusive when it is set to fail the run).
+
+The monitoring criteria a scenario had before metric SLAs are kept as they were and
+shown under **Provider-pinned metric SLAs**. A pinned SLA names one source and one
+exact series, and can use what only the provider can compute: a total, a single
+exact-window value, or required sample freshness. **Add provider-pinned SLA** adds
+another; for everything else, add a scenario metric SLA.
+
+**New run** shows the same **Metric SLAs** editor under **Monitoring for this run**,
+where the scenario's own list is headed **Metric SLAs for this run**. What you change
+there applies to that run only: changed rows are marked **Changed for this run**, and
+**Reset to scenario settings** undoes them. The **Create queued run** and **Create
+revised queued run** dialogs have the editor too, for that one run, without the
+change marks or the reset. A run's metric SLAs are fixed when it starts:
+editing the defaults or the scenario afterwards does not change a run that has
+started or finished, and a re-run picks up the current ones.
+
 ### Measuring A Real Device Under Load
 
 A **device observer** times what a person on a real phone or tablet sees while the
@@ -1359,8 +1428,9 @@ scenario).
    run defaults; every other runtime setting is under **All runtime settings** in a
    group's **Edit settings** (see
    [scope decisions](RUNTIME_SETTINGS_PARITY.md#new-test-run-defaults-are-quick-edit-cards)).
-   Monitor bindings, criteria, Elastic and Dynatrace capture and trace context are
-   under **Monitoring for this run**, folded unless one needs attention.
+   Monitor bindings, [metric SLAs](#metric-slas), Elastic and Dynatrace capture and
+   trace context are under **Monitoring for this run**, folded unless one needs
+   attention.
 4. Choose to start now or schedule a start time. If something blocks the launch, each
    reason you can fix on the page links to its field. The launch review lists each
    data binding: a read-only data pool, or a live table with where it starts and what
@@ -1552,6 +1622,23 @@ generators that support browser evidence. The run readiness review names the bro
 groups that will capture none and where to turn them on, and empty panels name the
 setting.
 
+A run with [metric SLAs](#metric-slas) shows them as it goes. **Metric SLAs so far**
+lists each one with its status so far (**Within limit so far**, **Breaching so far**,
+**Warning so far** or **Not enough data yet**), the value observed so far, its limit
+and how many of its series are breaching, and the same list is a **Metric SLAs** tab
+beside the Command Center tables. Some limits are also drawn as a dashed line on the
+Route Latency chart, where the chart plots the value the SLA judges: a probe total
+time limit on the all-targets view and the phase view, route latency and connect
+time limits on the phase view's TCP Connect row (for an HTTP or HTTPS target, route
+latency is the TCP connect time, not the whole probe), and jitter and probe success
+limits on the stability view. A limit pinned to one target shows only while that
+target's line does. At most three lines show at once; limits on the DNS, TLS and
+first-byte times are listed but not drawn. A monitored metric's limit is drawn on its
+monitor timeline only when it is an average, minimum or maximum limit in the series'
+own unit, at most three per timeline; provider-pinned SLAs get no line. All of this is **Provisional**: it is judged on the data collected so far,
+can change until the run ends, and never stops the run. The verdict in the run report
+is the final one.
+
 When errors climb, drill into the live error evidence to see representative failures
 rather than guessing — a 500 from your application and a connection reset from an
 exhausted generator look identical in an error-rate chart and call for opposite
@@ -1713,6 +1800,11 @@ A run report gives you:
   usage over the run, per transaction and per group.
 - **Verdict / pass-fail** against the scenario's SLA gates and per-transaction response-time SLA scoreboard (showing target, must-meet %, provenance source, eligible/missed counts, and `Not observed` rows). Authorized users can
   override a verdict; overrides are audit-logged with the reason.
+- **Metric SLAs** — a scoreboard beside the transaction one: each metric SLA's result,
+  the worst value observed, its limit, how many series breached, and where it came
+  from (**System default**, **Overridden in this scenario**, **Scenario** or
+  **Provider-pinned**). A row opens to its series. The same rows are in the HTML, PDF,
+  Word and CSV exports, the Report Composer and the baseline comparison.
 - **Load comparison** — compare this run against one or more other runs across TPS, ART, percentiles, errors, or **SLA misses (%)** (whole-run or filtered to a single transaction) to see what
   changed.
 - **Release trend** — how this run's key transactions compare across releases of the
@@ -1731,6 +1823,23 @@ The **Confidence** chip in the report header (High, Review or Low) states eviden
 ### Interpret The Outcome
 
 COMPLETE is a lifecycle state: execution ended. Check whether SLA evaluation ran and whether its verdict passed, failed or lacks enough evidence. A technically completed run can breach its SLA; missing evaluation is not an automatic pass.
+
+Metric SLAs feed the same verdict. Each one ends as **Pass**, **Fail**, **Warn**,
+**Not evaluated** or **Not applicable**:
+
+| Result | When | Effect on the verdict |
+| --- | --- | --- |
+| Fail | A series breached and the SLA is set to fail the run | The run fails |
+| Warn | A series breached and the SLA is a warning only | None |
+| Not evaluated | No series breached, but one series or the whole SLA lacked the evidence to judge (too little coverage, a window that never opened, a pinned monitor whose collection was incomplete, a monitor that declares the metric but reported nothing) | **Inconclusive** when the SLA is set to fail the run; none for a warning |
+| Pass | Every series met the limit | Counts as evaluated |
+| Not applicable | A system default (overridden or not) whose metric no attached monitor declared or reported in its unit | None; the report counts these in one line |
+
+An Inconclusive run is not a pass: a pipeline gate treats it as a failed gate, not as a
+breach. A run judged only by system defaults that all passed is assessed, and passes
+when nothing else holds it back; a scenario that
+only turns defaults off is still not assessed, and the report of a run from before
+metric SLAs shows its monitoring criteria as provider-pinned rows.
 
 Action failures describe unsuccessful work, such as HTTP 4xx/5xx, failed assertions or transport problems. SLA gates evaluate aggregate performance thresholds. Read both, and compare request/transaction counts before comparing error rates.
 
@@ -1965,6 +2074,7 @@ capabilities; a help link does not grant permission.
 | Project limits and usage | [Project limits & quotas](#/settings?setting=limits), [Usage accounting](#/settings?setting=usage) |
 | Generator connections and capacity | [Kubernetes clusters](#/settings?setting=clusters), [Generator pools](#/settings?setting=pools), [Standing allocations](#/settings?setting=allocations) |
 | Alert thresholds and stop policy | [Alert & stop policies](#/settings?setting=thresholds) |
+| Pass/fail limits on route latency and monitored metrics, for every run | [Metric SLAs](#/settings?setting=metric-slas) |
 | Root-cause analysis and business-key lookups for a project | [Project analysis](#/settings?setting=analysis) |
 | Schedule behavior and notification delivery | [Schedule defaults](#/settings?setting=scheduling), [Notification routes](#/settings?setting=notifications) |
 | Archive and recording retention | [Archive & HAR retention](#/settings?setting=retention) |
@@ -1972,7 +2082,10 @@ capabilities; a help link does not grant permission.
 | Authentication, import policy, redaction and secrets | [Access → Authentication](#/access?setting=authentication), [Import credential policy](#/access?setting=imports), [Project redaction rules](#/access?setting=redaction), [Secrets](#/shared-assets?section=secrets) |
 
 Alert/stop policy affects runtime decisions; a run's SLA verdict and lifecycle status
-remain distinct. Shared data pools provide snapshots to runs, as described in
+remain distinct. [Metric SLAs](#metric-slas) are the other half: deployment-wide
+pass/fail limits judged when a run ends, which never alert or stop a run. They save
+with the page's Save, and once a default is saved its family, metric and unit cannot
+be changed; to judge a different metric, add a new SLA and remove the old one. Shared data pools provide snapshots to runs, as described in
 [Parameters, data & secrets](APPLICATION_USER_GUIDE.md#parameterizing-and-data).
 See [Administration](ADMIN_USER_GUIDE.md) for scoped roles and operational responsibilities.
 
@@ -2032,6 +2145,14 @@ then failed or was aborted (`execution_error` or `cancelled` with status `FAILED
 `ABORTED` or `NO_RESULTS`) is `1`; a configuration error and an unmapped inconclusive
 telemetry verdict (`telemetry_inconclusive`) are `2`; and any other outcome (other
 execution errors, timeout, cancellation) is `3`. A controller-backed `run --api` that hits an observation error is `3`.
+
+A controller run's [metric SLAs](#metric-slas) gate the same way. A breached
+fail-the-run SLA is an SLA breach (`1`). One the run could not judge leaves the result
+incomplete: `apexctl run --api`, `status` and `wait` exit `1` with `sla_incomplete`,
+and `apexctl ci run` reports `monitoring_incomplete` and exits `3`. System defaults
+apply to pipeline runs too, so a run with no thresholds of its own can be failed by
+one. `apexctl ci run --metric-slas-file` adds overrides and SLAs for one run; see
+[CI/CD Integration](CICD_INTEGRATION.md#metric-slas).
 
 Add `--format json` for a machine-readable result object (`status`, `sla_evaluated`,
 `sla_breached`, `sla_details`, `transactions`, `errors`, `tps`, `duration_ms`), and
@@ -2101,6 +2222,9 @@ eye.
 - **Generator** — a worker that drives VUsers. Runs are distributed across the fleet.
 - **Group** — one script plus its VUser count and ramp inside a scenario.
 - **Load zone** — a placement region; groups can be distributed across zones by weight.
+- **Metric SLA** — a pass/fail limit on route latency or a monitored metric, judged
+  when a run ends. A system default applies to every run; a scenario can override it,
+  turn it off or add its own.
 - **Observer group** — a small browser canary that measures the experience a real user
   gets while load groups generate the pressure.
 - **Pacing** — how often a VUser starts a new iteration.

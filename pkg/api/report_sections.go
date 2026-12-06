@@ -751,6 +751,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			pdfSLALines(lines, d.SLARows)
 			pdfTransactionResponseTimeSLALines(lines, d.TransactionResponseTimeSLAResults)
 			pdfTransactionSLARuleLines(lines, d.TransactionRuleResults)
+			pdfMetricSLALines(lines, d.MetricSLAs, false)
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
@@ -760,7 +761,10 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if err := csvTransactionResponseTimeSLARows(write, "sla", d.TransactionResponseTimeSLAResults); err != nil {
 				return err
 			}
-			return csvTransactionSLARules(write, "sla", d.TransactionRuleResults)
+			if err := csvTransactionSLARules(write, "sla", d.TransactionRuleResults); err != nil {
+				return err
+			}
+			return csvMetricSLARows(write, "sla", reportArchiveMetricSLAResults(d.Report))
 		}})
 	add(reportSectionRenderer{ID: "sla_detail", Label: "SLA Compliance",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
@@ -768,6 +772,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			pdfSLALines(lines, d.SLARows)
 			pdfTransactionResponseTimeSLALines(lines, d.TransactionResponseTimeSLAResults)
 			pdfTransactionSLARuleLines(lines, d.TransactionRuleResults)
+			pdfMetricSLALines(lines, d.MetricSLAs, true)
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
@@ -777,7 +782,10 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if err := csvTransactionResponseTimeSLARows(write, "sla", d.TransactionResponseTimeSLAResults); err != nil {
 				return err
 			}
-			return csvTransactionSLARules(write, "sla", d.TransactionRuleResults)
+			if err := csvTransactionSLARules(write, "sla", d.TransactionRuleResults); err != nil {
+				return err
+			}
+			return csvMetricSLARows(write, "sla", reportArchiveMetricSLAResults(d.Report))
 		}})
 
 	// --- Performance graphs ------------------------------------------------

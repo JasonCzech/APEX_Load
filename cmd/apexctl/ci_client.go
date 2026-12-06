@@ -51,14 +51,15 @@ type CIExecution struct {
 }
 
 type CIGoals struct {
-	MonitorRules             []analysis.MonitorRule `json:"monitor_rules,omitempty"`
-	P95LatencyMs             *float64               `json:"p95_latency_ms,omitempty"`
-	MaxErrorPct              *float64               `json:"max_error_pct,omitempty"`
-	MaxAvgServerProcessingMs *float64               `json:"max_avg_server_processing_ms,omitempty"`
-	MaxAvgTransferMs         *float64               `json:"max_avg_transfer_ms,omitempty"`
-	MaxErrorCount            *int                   `json:"max_error_count,omitempty"`
-	RequireSLA               bool                   `json:"require_sla"`
-	RequireResults           bool                   `json:"require_results"`
+	MonitorRules             []analysis.MonitorRule    `json:"monitor_rules,omitempty"`
+	MetricSLAs               *analysis.MetricSLAConfig `json:"metric_slas,omitempty"`
+	P95LatencyMs             *float64                  `json:"p95_latency_ms,omitempty"`
+	MaxErrorPct              *float64                  `json:"max_error_pct,omitempty"`
+	MaxAvgServerProcessingMs *float64                  `json:"max_avg_server_processing_ms,omitempty"`
+	MaxAvgTransferMs         *float64                  `json:"max_avg_transfer_ms,omitempty"`
+	MaxErrorCount            *int                      `json:"max_error_count,omitempty"`
+	RequireSLA               bool                      `json:"require_sla"`
+	RequireResults           bool                      `json:"require_results"`
 }
 
 type CISource struct {
@@ -121,6 +122,7 @@ type CIMetrics struct {
 type CIRunResponse struct {
 	MonitoringStatus                  string                                         `json:"monitoring_status,omitempty"`
 	MonitorRuleResults                []analysis.MonitorRuleResult                   `json:"monitor_rule_results,omitempty"`
+	MetricSLAResults                  []analysis.MetricSLAResult                     `json:"metric_sla_results,omitempty"`
 	SchemaVersion                     int                                            `json:"schema_version"`
 	TestID                            string                                         `json:"test_id"`
 	Status                            string                                         `json:"status"`

@@ -22,6 +22,22 @@ describe('New Test draft storage and presentation', () => {
     window.sessionStorage.setItem('apexload.newTest.draft.v1.project.app', value)
     expect(readNewTestDraft('project', 'app')).toBeNull()
   })
+  it('round-trips the run metric SLA layer, still reads monitor-rule-only drafts, and refuses malformed layers', () => {
+    const rule = { source_id: 'prom', metric: 'cpu', unit: 'percent', statistic: 'avg' as const, comparator: 'lte' as const, threshold: 80, severity: 'fail' as const, min_coverage_pct: 95, start_offset_seconds: 0 }
+    const metricSlaDraft: NewTestDraft['metricSlaDraft'] = {
+      metric_slas: { overrides: { 'route-latency': { disabled: true } }, additional: [{ id: 'sla-1', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true }] },
+      monitor_rules: [rule],
+    }
+    saveNewTestDraft({ ...draftFixture(), metricSlaDraft })
+    expect(readNewTestDraft('project', 'app')?.metricSlaDraft).toEqual(metricSlaDraft)
+    // Written before metric SLAs existed.
+    saveNewTestDraft({ ...draftFixture(), monitorRules: [rule] })
+    expect(readNewTestDraft('project', 'app')?.monitorRules).toEqual([rule])
+    for (const bad of [[], { monitor_rules: {} }, { monitor_rules: [{ source_id: 'prom' }] }, { metric_slas: [] }, { metric_slas: { overrides: [] } }, { metric_slas: { overrides: { a: 1 } } }, { metric_slas: { additional: {} } }, { metric_slas: { additional: [{ id: 'x' }] } }]) {
+      window.sessionStorage.setItem('apexload.newTest.draft.v1.project.app', JSON.stringify({ ...draftFixture(), metricSlaDraft: bad }))
+      expect(readNewTestDraft('project', 'app'), JSON.stringify(bad)).toBeNull()
+    }
+  })
   it('round-trips the run data bindings and refuses malformed ones', () => {
     const draft: NewTestDraft = { ...draftFixture(), runDataPools: [{ alias: 'users', pool_id: 'pool-b', access_mode: 'read_only', selection_strategy: 'sequential' }] }
     saveNewTestDraft(draft)

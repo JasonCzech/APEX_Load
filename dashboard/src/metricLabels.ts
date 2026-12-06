@@ -34,6 +34,9 @@ export const METRIC_LABELS = {
   outputTokensPerSec: { label: 'Output tok/s', unit: 'tok/s' },
   inputTokensPerSec: { label: 'Input tok/s', unit: 'tok/s' },
   goodput: { label: 'Goodput', unit: '%' },
+  routeLatency: { label: 'Route latency', unit: 'ms' },
+  routeJitter: { label: 'Route jitter', unit: 'ms' },
+  probeSuccessRate: { label: 'Route probe success rate', unit: '%' },
 } as const
 
 export type MetricLabelId = keyof typeof METRIC_LABELS

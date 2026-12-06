@@ -50,27 +50,56 @@ type ciRunExecutionRequest struct {
 }
 
 type ciRunGoalsRequest struct {
-	MonitorRules             []analysis.MonitorRule `json:"monitor_rules,omitempty"`
-	P95LatencyMs             *float64               `json:"p95_latency_ms,omitempty"`
-	MaxErrorPct              *float64               `json:"max_error_pct,omitempty"`
-	MaxAvgServerProcessingMs *float64               `json:"max_avg_server_processing_ms,omitempty"`
-	MaxAvgTransferMs         *float64               `json:"max_avg_transfer_ms,omitempty"`
-	MaxErrorCount            *int                   `json:"max_error_count,omitempty"`
-	RequireSLA               bool                   `json:"require_sla"`
-	RequireResults           bool                   `json:"require_results"`
+	MonitorRules []analysis.MonitorRule `json:"monitor_rules,omitempty"`
+	// MetricSLAs is the run's metric SLA layer (overrides of system defaults
+	// and SLAs of its own). Only SLAs it adds count as explicit goals.
+	MetricSLAs               *analysis.MetricSLAConfig `json:"metric_slas,omitempty"`
+	P95LatencyMs             *float64                  `json:"p95_latency_ms,omitempty"`
+	MaxErrorPct              *float64                  `json:"max_error_pct,omitempty"`
+	MaxAvgServerProcessingMs *float64                  `json:"max_avg_server_processing_ms,omitempty"`
+	MaxAvgTransferMs         *float64                  `json:"max_avg_transfer_ms,omitempty"`
+	MaxErrorCount            *int                      `json:"max_error_count,omitempty"`
+	RequireSLA               bool                      `json:"require_sla"`
+	RequireResults           bool                      `json:"require_results"`
 }
 
 func (g ciRunGoalsRequest) loadGoalsEvaluated() bool {
 	return g.P95LatencyMs != nil || g.MaxErrorPct != nil || g.MaxAvgServerProcessingMs != nil || g.MaxAvgTransferMs != nil || g.MaxErrorCount != nil
 }
 
-func (g ciRunGoalsRequest) evaluated() bool { return g.loadGoalsEvaluated() || len(g.MonitorRules) > 0 }
+// evaluated reports whether the request carries goals of its own that the
+// run will judge. At admission metric SLAs count only when the request adds
+// one (spec WP1.7): an override may name a default that does not exist or
+// does not apply, so it cannot promise a judged SLA. At run end an override
+// that was judged does count (applyMetricSLAResults); a default alone never
+// satisfies require_sla.
+func (g ciRunGoalsRequest) evaluated() bool {
+	return g.loadGoalsEvaluated() || len(g.MonitorRules) > 0 || g.MetricSLAs.HasEnabledAdditional()
+}
+
+// ciRequireSLAOnlyByShadowedMetricSLAs reports a require_sla request whose
+// only criteria are added metric SLAs that current defaults shadow: the run
+// could only end as an execution error.
+func ciRequireSLAOnlyByShadowedMetricSLAs(goals ciRunGoalsRequest, defaults []analysis.MetricSLA, script *dsl.Script) bool {
+	if !goals.RequireSLA || goals.loadGoalsEvaluated() || len(goals.MonitorRules) > 0 || !goals.MetricSLAs.HasEnabledAdditional() {
+		return false
+	}
+	if script != nil && dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA) {
+		return false
+	}
+	for _, sla := range analysis.ResolveMetricSLAs(defaults, goals.MetricSLAs).SLAs {
+		if sla.Provenance == analysis.MetricSLAProvenanceScenario {
+			return false
+		}
+	}
+	return true
+}
 
 func (g ciRunGoalsRequest) goalConfig() *GoalConfig {
-	if !g.evaluated() {
+	if !g.evaluated() && g.MetricSLAs == nil {
 		return nil
 	}
-	return cloneGoalConfig(&GoalConfig{MonitorRules: g.MonitorRules, P95LatencyMs: g.P95LatencyMs, MaxErrorPct: g.MaxErrorPct, MaxAvgServerProcessingMs: g.MaxAvgServerProcessingMs, MaxAvgTransferMs: g.MaxAvgTransferMs, MaxErrorCount: g.MaxErrorCount})
+	return cloneGoalConfig(&GoalConfig{MonitorRules: g.MonitorRules, MetricSLAs: g.MetricSLAs, P95LatencyMs: g.P95LatencyMs, MaxErrorPct: g.MaxErrorPct, MaxAvgServerProcessingMs: g.MaxAvgServerProcessingMs, MaxAvgTransferMs: g.MaxAvgTransferMs, MaxErrorCount: g.MaxErrorCount})
 }
 
 type ciRunSource struct {
@@ -174,8 +203,11 @@ type ciRunMetadata struct {
 }
 
 type ciRunResponse struct {
-	MonitoringStatus                  string                             `json:"monitoring_status,omitempty"`
-	MonitorRuleResults                []analysis.MonitorRuleResult       `json:"monitor_rule_results,omitempty"`
+	MonitoringStatus   string                       `json:"monitoring_status,omitempty"`
+	MonitorRuleResults []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
+	// MetricSLAResults are the run's metric SLA outcomes, legacy
+	// provider-pinned rules included (marked legacy).
+	MetricSLAResults                  []analysis.MetricSLAResult         `json:"metric_sla_results,omitempty"`
 	MonitoringIncomplete              bool                               `json:"-"`
 	SchemaVersion                     int                                `json:"schema_version"`
 	TestID                            string                             `json:"test_id"`
@@ -443,8 +475,29 @@ func (s *Server) handleCreateCIRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if !existingOK {
 		bindings := requestMonitorBindings(req.MonitorBindings)
-		if err := s.runner.validateTestMonitorBindings(req.ProjectID, bindings, req.Goals.goalConfig()); err != nil {
+		// A copy of the defaults: this handler does not hold tr.mu. A CI
+		// layer whose id a default also uses is shadowed, not rejected, so a
+		// default never blocks a start on its own. The one exception is
+		// require_sla when every added metric SLA is shadowed: that run could
+		// only end as an execution error, so it is refused up front (checked
+		// against today's defaults; admission freezes its own set).
+		defaults := s.runner.GetSystemSettings().MetricSLAs.Defaults
+		if ciRequireSLAOnlyByShadowedMetricSLAs(req.Goals, defaults, script) {
+			writeError(w, 400, "goals.require_sla is true but every added metric SLA uses the id of a system default, so it is set aside and never judged; rename them or add another SLA threshold")
+			return
+		}
+		if err := s.runner.validateTestMonitorBindings(req.ProjectID, bindings, req.Goals.goalConfig(), defaults); err != nil {
 			writeError(w, 400, err.Error())
+			return
+		}
+		// A CI run has no scenario to inherit bindings from, so a pinned
+		// metric SLA needs its source bound in this request.
+		if err := validateMetricSLAPinnedSources(bindings, req.Goals.goalConfig(), defaults); err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		if hasEnabledMonitorMetricSLA(req.Goals.goalConfig(), defaults) && !runMonitoringEnabled(req.ProjectID) {
+			writeError(w, 400, "metric SLAs on monitor data require run monitoring to be enabled for this project")
 			return
 		}
 		if len(req.Goals.MonitorRules) > 0 {
@@ -1146,6 +1199,9 @@ func validateCIGoals(goals ciRunGoalsRequest) error {
 		if err := rule.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := goals.MetricSLAs.Validate(); err != nil {
+		return fmt.Errorf("goals.metric_slas: %w", err)
 	}
 	if goals.P95LatencyMs != nil && *goals.P95LatencyMs <= 0 {
 		return fmt.Errorf("goals.p95_latency_ms must be greater than zero")

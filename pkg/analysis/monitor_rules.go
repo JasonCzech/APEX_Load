@@ -1,10 +1,14 @@
 package analysis
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"maps"
 	"math"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
@@ -85,6 +89,37 @@ func (r MonitorRule) Validate() error {
 	}
 	return nil
 }
+
+// Operation is the operation the rule is evaluated with: the explicit
+// evaluation operation when set, otherwise its statistic.
+func (r MonitorRule) Operation() string { return r.operation() }
+
+// MonitorRuleSeriesKey identifies what a rule judges, independent of its
+// limit: source, provider series selection, metric, unit, operation and
+// filters. Two rules on the same series with different operations differ.
+func MonitorRuleSeriesKey(r MonitorRule) string {
+	sortedPairs := func(m map[string]string) []string {
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		out := make([]string, 0, len(keys)*2)
+		for _, k := range keys {
+			out = append(out, k, m[k])
+		}
+		return out
+	}
+	parts := []string{r.SourceID, r.Provider, r.Backend, r.QueryID, r.EvaluationMode, r.MetricID, r.Metric, r.Unit, r.operation(), r.SourceStatistic, strconv.Itoa(r.ResolutionSeconds)}
+	parts = append(parts, "dims")
+	parts = append(parts, sortedPairs(r.Dimensions)...)
+	parts = append(parts, "entities")
+	parts = append(parts, sortedPairs(r.EntityIDs)...)
+	encoded, _ := json.Marshal(parts)
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:12])
+}
+
 func (r MonitorRule) operation() string {
 	if r.EvaluationOperation != "" {
 		return r.EvaluationOperation

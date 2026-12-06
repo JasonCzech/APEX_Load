@@ -408,6 +408,9 @@ var explicitRouteContractTypes = map[string]struct {
 	"POST /api/v1/analysis/imports/{id}/precision-review": {responseTypes: map[int]string{200: "AnalysisPrecisionReview"}},
 	"GET /api/v1/tests/{id}/archive/browser-resources":    {responseTypes: map[int]string{200: "BrowserResourcePage"}, responseDescription: "A completed bounded scan of retained resource observations. Counts do not attest browser capture coverage; native resource details appear only where explicitly retained."},
 	"GET /api/v1/tests/{id}/metrics":                      {responseTypes: map[int]string{200: "liveMetricsReadResponseContract"}},
+	// The SLA report is written through helpers shared by the live and
+	// archived paths, which the walker does not follow.
+	"GET /api/v1/tests/{id}/sla-status": {responseTypes: map[int]string{200: "SLABreachReport"}},
 	// The compatibility test handler creates its own verification body before
 	// delegation. That internal body is not a caller-visible request contract.
 	"POST /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}/test": {

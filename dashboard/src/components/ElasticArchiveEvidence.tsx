@@ -7,6 +7,8 @@ import { elasticEvidenceTimeError, elasticEvidenceTimestampKey, readBoundedElast
 import { readBoundedMonitorArchive } from './monitorArchiveModel'
 import { monitorSeriesIdentity } from './monitorTimelineModel'
 import MonitorTimelinePlot from './MonitorTimelinePlot'
+import { metricSlaMonitorLines } from './metricSlaChartLines'
+import { judgedMetricSlasForReport } from './metricSlaModel'
 import ElasticEvidenceTable, { ElasticTraceWaterfall } from './ElasticEvidenceTable'
 import DesktopApiResourceLink from './DesktopApiResourceLink'
 
@@ -42,6 +44,6 @@ export default function ElasticArchiveEvidence({ report, testId, history = [], h
     {error && <p role="alert">{error}</p>}{loading && <p role="status">Loading archived Elastic evidence…</p>}
     <fieldset><legend>Archived Elastic record filters</legend>{Object.entries(filters).map(([name, value]) => <label key={name}>Archived Elastic {name.replace(/_/g, ' ')}<input className="settings-input" value={value} onChange={event => setFilters({ ...filters, [name]: event.target.value })} /></label>)}</fieldset>
     {timeError ? <p role="alert">{timeError}</p> : <><ElasticEvidenceTable evidence={filtered} /><ElasticTraceWaterfall evidence={filtered} /></>}
-    {points.length > 0 && <><label>Archived Elastic metric series<select className="settings-input" value={series} onChange={event => setSeries(event.target.value)}>{identities.map(([id, point]) => <option value={id} key={id}>{point.source} · {point.metric_name} ({point.unit}) · {point.provider?.statistic} · {JSON.stringify(point.dimensions || {})}</option>)}</select></label><MonitorTimelinePlot points={points.filter(point => monitorSeriesIdentity(point) === series)} history={history} /></>}
+    {points.length > 0 && <><label>Archived Elastic metric series<select className="settings-input" value={series} onChange={event => setSeries(event.target.value)}>{identities.map(([id, point]) => <option value={id} key={id}>{point.source} · {point.metric_name} ({point.unit}) · {point.provider?.statistic} · {JSON.stringify(point.dimensions || {})}</option>)}</select></label><MonitorTimelinePlot points={points.filter(point => monitorSeriesIdentity(point) === series)} history={history} slaLines={metricSlaMonitorLines(judgedMetricSlasForReport(report), points.find(point => monitorSeriesIdentity(point) === series))} /></>}
   </section>
 }

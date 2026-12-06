@@ -28,6 +28,7 @@ func TestTestRunExitCodeContract(t *testing.T) {
 		{name: "complete test with unavailable SLA", controllerBacked: true, terminalStatus: "COMPLETE", runErr: runErr, want: exitCodeControllerOrTransport},
 		{name: "partial remote evidence", controllerBacked: true, runErr: runErr, want: exitCodeControllerOrTransport},
 		{name: "remote transport failure", controllerBacked: true, runErr: runErr, want: exitCodeControllerOrTransport},
+		{name: "incomplete SLA evidence", controllerBacked: true, terminalStatus: "COMPLETE", runErr: &slaIncompleteError{}, want: exitCodeTestFailure},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -53,6 +54,7 @@ func TestTestRunOutcomeContract(t *testing.T) {
 		{name: "local execution failure", runErr: runErr, want: "failed"},
 		{name: "remote failed verdict", controllerBacked: true, terminalStatus: "FAILED", runErr: runErr, want: "failed"},
 		{name: "remote observation error", controllerBacked: true, terminalStatus: "COMPLETE", runErr: runErr, want: "error"},
+		{name: "incomplete SLA evidence", controllerBacked: true, terminalStatus: "COMPLETE", runErr: &slaIncompleteError{}, want: "failed"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -298,5 +300,15 @@ func TestCISummaryShowsChosenTelemetryBudgets(t *testing.T) {
 		if shown := strings.Contains(string(data), "| Telemetry budgets | chosen by the run (tight-budgets) |"); shown != (chosen != "") || chosen == "" && strings.Contains(string(data), "Telemetry budgets") {
 			t.Fatalf("summary for choice %q:\n%s", chosen, data)
 		}
+	}
+}
+
+func TestScrubRunErrorKeepsTheIncompleteVerdict(t *testing.T) {
+	err := scrubRunError(&slaIncompleteError{}, nil)
+	if code := testRunExitCode(true, "COMPLETE", false, err); code != exitCodeTestFailure {
+		t.Fatalf("apexctl run must exit 1 on an incomplete SLA outcome, got %d", code)
+	}
+	if outcome := testRunOutcome(true, "COMPLETE", false, err); outcome != "failed" {
+		t.Fatalf("outcome %q", outcome)
 	}
 }

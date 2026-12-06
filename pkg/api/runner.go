@@ -217,6 +217,10 @@ type runtimeSecretRecoveryState struct {
 }
 
 type TestRunner struct {
+	// metricSLALiveCache holds provisional metric SLA evaluations of active
+	// runs (display only; see metric_sla_live.go).
+	metricSLALiveOnce  sync.Once
+	metricSLALiveCache *metricSLALiveCache
 	// telemetrySegmentMu serializes telemetry policy changes (TEL-B).
 	telemetrySegmentMu sync.Mutex
 	// Run drivers register under mu before dispatch and stay owned through terminal finalization.

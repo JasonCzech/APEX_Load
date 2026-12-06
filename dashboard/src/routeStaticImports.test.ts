@@ -126,6 +126,31 @@ describe('route static imports', () => {
     }
   })
 
+  it('keeps the run monitor timeline off the Test execution route', () => {
+    // The timeline loads with the Diagnostics tab (React.lazy in TestExecution). A static import
+    // of it, direct or through a module that re-exports it, would put it and its evidence panels
+    // back on the live run route, whatever name the bundler gives the resulting chunk.
+    expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', '/src/components/RunMonitorTimeline.tsx')).toBeNull()
+    // The same holds for the panels the timeline renders, imported on their own, and for the monitor
+    // source forms it was split from: none of them belongs on the live run route.
+    for (const lazyOnly of ['MonitorRunEvidence.tsx', 'DependencyEvidence.tsx', 'ElasticRunEvidence.tsx', 'RunManagementEvidence.tsx', 'MonitorTimelinePlot.tsx', 'RunMonitoring.tsx']) {
+      expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', `/src/components/${lazyOnly}`)).toBeNull()
+    }
+  })
+
+  it('keeps the metric SLA table and its model off the Test execution route', () => {
+    // The live metric SLA table loads on use (React.lazy in TestExecution and the Command Center). The
+    // route itself only polls the status and draws chart limits from metricSlaChartLines, which must not
+    // pull in the table, the run report scoreboard it reuses, or the authoring model.
+    for (const lazyOnly of ['MetricSlaLiveStatus.tsx', 'runReport/MetricSlaScoreboard.tsx', 'metricSlaModel.ts']) {
+      expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', `/src/components/${lazyOnly}`)).toBeNull()
+      expect(forbiddenLocalImportChain('/src/components/metricSlaChartLines.ts', `/src/components/${lazyOnly}`)).toBeNull()
+      expect(forbiddenLocalImportChain('/src/components/useMetricSlaLiveStatus.ts', `/src/components/${lazyOnly}`)).toBeNull()
+    }
+    expect(sources['/src/components/MetricSlaLiveStatus.tsx']).toBeTruthy()
+    expect(sources['/src/components/metricSlaChartLines.ts']).toBeTruthy()
+  })
+
   it('keeps the virtual list off the Test execution route', () => {
     expect(forbiddenImportChain('/src/components/TestExecution.tsx', /^@tanstack\/(?:react-virtual|virtual-core)(?:\/|$)/)).toBeNull()
   })

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -686,6 +687,7 @@ func consistencyMatrixReport() *RunArchiveReport {
 			Artifacts: []RunArchiveArtifact{
 				{Name: "transactions.jsonl", Kind: "transactions", Format: "jsonl", RecordType: "transaction", Count: 42, SizeBytes: 4096, SHA256: "abc123"},
 			},
+			MetricSLAResults: []analysis.MetricSLAResult{metricSLAReportFixture("route-latency", analysis.MetricSLAStatusFail, 180)},
 			Provenance: RunArchiveProvenance{
 				ProjectID:            "checkout",
 				ReleaseID:            "2026.06",

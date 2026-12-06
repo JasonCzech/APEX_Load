@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -81,4 +82,50 @@ func decodeCIMonitorArray(raw []byte, destination any) error {
 		return errors.New("monitor configuration contains trailing JSON")
 	}
 	return nil
+}
+
+// loadCIMetricSLAs reads a metric SLA layer: an object with optional
+// "overrides" (keyed by system default id) and "additional" SLAs. Unknown
+// fields are rejected so a misspelt key cannot silently drop an SLA.
+func loadCIMetricSLAs(ctx context.Context, path string) (*analysis.MetricSLAConfig, error) {
+	if path == "" {
+		return nil, nil
+	}
+	raw, _, err := loadTrustedCIFileSnapshot(ctx, path, 256<<10, "metric-slas-file")
+	if err != nil {
+		return nil, err
+	}
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, errors.New("metric SLAs must be a JSON object with known fields")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var layer analysis.MetricSLAConfig
+	if err := decoder.Decode(&layer); err != nil {
+		return nil, errors.New("metric SLAs must be a JSON object with known fields")
+	}
+	var trailing any
+	if decoder.Decode(&trailing) != io.EOF {
+		return nil, errors.New("metric SLAs must contain a single JSON object")
+	}
+	if err := layer.Validate(); err != nil {
+		return nil, fmt.Errorf("metric SLAs: %w", err)
+	}
+	// An omitted "enabled" decodes as false and would silently skip the SLA.
+	var keys struct {
+		Additional []map[string]json.RawMessage `json:"additional"`
+	}
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		return nil, errors.New("metric SLAs must be a JSON object with known fields")
+	}
+	for i, sla := range keys.Additional {
+		found := false
+		for key := range sla {
+			found = found || strings.EqualFold(key, "enabled")
+		}
+		if !found {
+			return nil, fmt.Errorf("metric SLAs: additional[%d] must set \"enabled\" explicitly", i)
+		}
+	}
+	return &layer, nil
 }

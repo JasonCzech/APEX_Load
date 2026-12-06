@@ -63,6 +63,7 @@ type runArchiveHTMLReportData struct {
 	SLARows                           []SLAComplianceRow
 	TransactionResponseTimeSLAResults []TransactionResponseTimeSLAResult
 	TransactionRuleResults            []TransactionSLARuleResult
+	MetricSLAs                        reportMetricSLAView
 	GeneratorCount                    int
 	InventoryRows                     []GeneratorInventoryEntry
 	InventoryOverflow                 int
@@ -328,6 +329,7 @@ func buildRunArchiveReportRenderData(report *RunArchiveReport, profile RunArchiv
 		SLARows:                           buildSLAComplianceRows(report),
 		TransactionResponseTimeSLAResults: append([]TransactionResponseTimeSLAResult(nil), report.TransactionResponseTimeSLAResults...),
 		TransactionRuleResults:            reportTransactionSLARuleResults(report),
+		MetricSLAs:                        buildReportMetricSLAView(reportArchiveMetricSLAResults(report)),
 		GeneratorCount:                    manifestGeneratorCount(manifest),
 		InventoryRows:                     inventoryRows,
 		InventoryOverflow:                 inventoryOverflow,

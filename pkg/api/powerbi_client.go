@@ -19,8 +19,9 @@ import (
 // powerBIDatasetSchemaVersion identifies the push-dataset table layout this
 // build creates. Bump it when the runs/transactions column sets change; a
 // stored publish with a different version marks the remote dataset as drifted.
-// Version 2 added the HTTP version mix columns.
-const powerBIDatasetSchemaVersion = 2
+// Version 2 added the HTTP version mix columns; version 3 the metric SLA
+// columns.
+const powerBIDatasetSchemaVersion = 3
 
 // powerBIMaxRowsPerPost is the Power BI push API's documented per-request row
 // ceiling.
@@ -373,6 +374,8 @@ func powerBIRunsColumns() []map[string]any {
 		powerBIColumn("sla_passed", "Int64"),
 		powerBIColumn("sla_warned", "Int64"),
 		powerBIColumn("sla_failed", "Int64"),
+		powerBIColumn("metric_sla_evaluated", "Int64"),
+		powerBIColumn("metric_sla_failed", "Int64"),
 		powerBIColumn("apexload_url", "String"),
 		powerBIColumn("published_at", "DateTime"),
 		powerBIColumn("http_actions", "Int64"),

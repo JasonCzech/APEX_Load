@@ -2,7 +2,7 @@ import type { GraphGroupTabId, UnderLoadDisplayMode } from './TestExecutionChart
 import type { WorkspaceHelpTopic } from './ux/WorkspaceCompanionRail'
 
 export type CommandCenterHelpVariant = 'ops' | 'grafana'
-export type CommandCenterHelpTableTab = 'groups' | 'transactions' | 'errors' | 'infrastructure'
+export type CommandCenterHelpTableTab = 'groups' | 'transactions' | 'errors' | 'infrastructure' | 'metric_slas'
 
 export interface CommandCenterHelpContext {
   variant: CommandCenterHelpVariant
@@ -79,6 +79,22 @@ const OPS_HELP_BY_TABLE_TAB: Record<CommandCenterHelpTableTab, WorkspaceHelpTopi
     ],
     callout:
       'Generator saturation can throttle VUser pacing and inflate client-side latency independently of the target.',
+    docsHref: MONITORING_RUN_DOCS,
+    docsLabel: 'Open live run guide',
+  },
+  metric_slas: {
+    id: 'ops-metric-slas',
+    eyebrow: 'OPS View · Metric SLAs',
+    title: 'Follow metric SLAs while the run is in progress',
+    summary:
+      'See how each pass/fail limit on route latency and monitored metrics stands on the data collected so far.',
+    points: [
+      'Each row shows the status so far, the worst observed value, the limit, and how many series are breaching.',
+      'Expand a row to see every judged series, such as one route latency target or one monitored host.',
+      'Limits on probe total time, route latency (the TCP connect time), jitter and probe success appear as dashed lines on the Route Latency chart in Graph Wall.',
+    ],
+    callout:
+      'Provisional: judged on the data collected so far. The verdict in the run report is final. Metric SLAs never stop a run.',
     docsHref: MONITORING_RUN_DOCS,
     docsLabel: 'Open live run guide',
   },

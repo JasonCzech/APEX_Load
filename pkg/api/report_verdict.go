@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/jasonczech/apexload/pkg/analysis"
 )
 
 // Report verdict labels rendered in the report's headline verdict bar.
@@ -89,8 +91,9 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 	configured := latencyConfigured || errorConfigured || panelConfigured
 	evaluated := rollup.Evaluated > 0 || panelEvaluated
 	if report.Manifest != nil {
-		configured = configured || len(monitorRulesFromManifest(report.Manifest)) > 0 || hasReportAcceptanceCriteria(report.Manifest.Provenance.GoalConfig) || len(report.Manifest.TransactionRuleResults) > 0 || manifestHasTransactionResponseTimeSLACriteria(report.Manifest)
-		evaluated = evaluated || report.Manifest.SLAEvaluated
+		metricConfigured, metricEvaluated := metricSLAVerdictState(report.Manifest)
+		configured = configured || len(monitorRulesFromManifest(report.Manifest)) > 0 || hasReportAcceptanceCriteria(report.Manifest.Provenance.GoalConfig) || len(report.Manifest.TransactionRuleResults) > 0 || manifestHasTransactionResponseTimeSLACriteria(report.Manifest) || metricConfigured
+		evaluated = evaluated || report.Manifest.SLAEvaluated || metricEvaluated
 	}
 	if !configured {
 		return ReportVerdict{Status: reportVerdictNotAssessed, Conditional: true, Explanation: "No acceptance criteria were configured. Performance acceptance has not been assessed."}
@@ -152,6 +155,26 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 	}
 }
 
+// metricSLAVerdictState says whether any metric SLA applied to the run
+// (a result other than not applicable) and whether any was judged (pass,
+// fail or warning). A default that passed on its own makes the run assessed;
+// defaults that did not apply leave it not assessed.
+func metricSLAVerdictState(manifest *RunArchiveManifest) (configured, evaluated bool) {
+	for _, result := range manifest.MetricSLAResults {
+		// A warning SLA without evidence has no effect (spec 3.4), so it must
+		// not leave the report "configured but not evaluated" while CI passes.
+		if result.Status == analysis.MetricSLAStatusNotApplicable || result.Status == analysis.MetricSLAStatusNotEvaluated && result.SLA.Severity == analysis.MetricSLASeverityWarning {
+			continue
+		}
+		configured = true
+		switch result.Status {
+		case analysis.MetricSLAStatusPass, analysis.MetricSLAStatusFail, analysis.MetricSLAStatusWarning:
+			evaluated = true
+		}
+	}
+	return configured, evaluated
+}
+
 func manifestHasTransactionResponseTimeSLACriteria(manifest *RunArchiveManifest) bool {
 	if manifest == nil {
 		return false
@@ -177,6 +200,9 @@ func hasReportAcceptanceCriteria(config *GoalConfig) bool {
 	goals := *config
 	goals.MinVUsers, goals.MaxVUsers = nil, nil
 	goals.StopOnSLABreach, goals.StopOnMaxErrors = false, false
+	// Metric SLAs count through their frozen set and results, never through
+	// the raw goal field.
+	goals.MetricSLAs = nil
 	return hasGoalConfig(&goals)
 }
 
@@ -566,6 +592,9 @@ func attachReportVerdictAndSLA(report *RunArchiveReport) {
 	}
 	rollup := buildSLARollup(report.SLARows)
 	report.SLARollup = &rollup
+	report.MetricSLAResults = reportMetricSLAResults(report.Manifest)
+	metricRollup := buildMetricSLARollup(report.MetricSLAResults)
+	report.MetricSLARollup = &metricRollup
 }
 
 // reportGoalThresholds extracts the global p95 latency SLA and max error-rate
