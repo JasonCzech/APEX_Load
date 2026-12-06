@@ -211,7 +211,7 @@ func (s *Server) pruneSupersededArchiveVersion(ctx context.Context, record *stor
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	releaseSource, err := lockArchivePublicationSource(ctx, record.TestID)
+	releaseSource, err := lockArchivePublicationSourceInRoot(ctx, archiveSlotRootForPath(record.ArchivePath), record.TestID)
 	if err != nil {
 		return err
 	}

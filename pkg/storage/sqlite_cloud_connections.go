@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -59,18 +60,40 @@ func scanCloudConnection(row capacityRowScanner) (*CloudConnection, error) {
 }
 
 func (s *SQLiteStore) CreateCloudConnection(connection *CloudConnection) error {
+	_, err := s.createCloudConnectionInternal(context.Background(), connection, "", 0, false)
+	return err
+}
+
+// CreateCloudConnectionIfLeaseHeld creates a cloud connection while fenced by
+// Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) CreateCloudConnectionIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, connection *CloudConnection) (bool, error) {
+	return s.createCloudConnectionInternal(ctx, connection, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) createCloudConnectionInternal(ctx context.Context, connection *CloudConnection, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, error) {
 	if connection == nil {
-		return errors.New("cloud connection is required")
+		return false, errors.New("cloud connection is required")
 	}
 	if err := connection.Validate(); err != nil {
-		return err
+		return false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, err
+		}
 	}
 	now := localVersionTimestamp()
 	if connection.CreatedAt.IsZero() {
 		connection.CreatedAt = now
 	}
 	connection.UpdatedAt = now
-	_, err := s.db.Exec(`INSERT INTO cloud_connections (
+	_, err = tx.ExecContext(ctx, `INSERT INTO cloud_connections (
 		id, name, description, provider, auth_mode, azure_cloud, azure_tenant_id, azure_subscription_id,
 		azure_resource_group, azure_client_id, aws_partition, aws_account_id, aws_region, aws_access_key_id,
 		aws_role_arn, client_secret_ciphertext, client_secret_wrapped_key, aws_secret_key_ciphertext,
@@ -86,44 +109,70 @@ func (s *SQLiteStore) CreateCloudConnection(connection *CloudConnection) error {
 		connection.AWSExternalIDCiphertext, connection.AWSExternalIDWrappedKey,
 		connection.CredentialEnvVar, connection.Status, marshalTags(connection.Labels),
 		connection.CreatedAt, connection.UpdatedAt)
-	return err
+	if err != nil {
+		return true, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *SQLiteStore) UpdateCloudConnectionIfUnchanged(connection *CloudConnection, expected time.Time) (bool, error) {
+	held, updated, err := s.updateCloudConnectionIfUnchangedInternal(context.Background(), connection, expected, "", 0, false)
+	if !held && err == nil {
+		return false, nil
+	}
+	return updated, err
+}
+
+// UpdateCloudConnectionIfUnchangedIfLeaseHeld updates a cloud connection while
+// fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) UpdateCloudConnectionIfUnchangedIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, connection *CloudConnection, expected time.Time) (bool, bool, error) {
+	return s.updateCloudConnectionIfUnchangedInternal(ctx, connection, expected, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) updateCloudConnectionIfUnchangedInternal(ctx context.Context, connection *CloudConnection, expected time.Time, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, bool, error) {
 	if connection == nil || expected.IsZero() {
-		return false, errors.New("cloud connection and expected updated_at are required")
+		return false, false, errors.New("cloud connection and expected updated_at are required")
 	}
 	if err := connection.Validate(); err != nil {
-		return false, err
+		return false, false, err
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, false, err
+		}
+	}
 	locked, err := lockCloudConnectionTx(tx, connection.ID)
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	if !locked {
-		return false, nil
+		return true, false, nil
 	}
 	var current time.Time
 	var currentRaw, currentProvider, currentAzureCloud, currentAzureSubscriptionID, currentAzureResourceGroup string
 	var currentAWSPartition, currentAWSAccountID, currentAWSRegion string
-	if err := tx.QueryRow(`SELECT updated_at, CAST(updated_at AS TEXT), provider,
+	if err := tx.QueryRowContext(ctx, `SELECT updated_at, CAST(updated_at AS TEXT), provider,
 		COALESCE(azure_cloud, ''), COALESCE(azure_subscription_id, ''), COALESCE(azure_resource_group, ''),
 		COALESCE(aws_partition, ''), COALESCE(aws_account_id, ''), COALESCE(aws_region, '')
 		FROM cloud_connections WHERE id = ?`, connection.ID).Scan(&current, &currentRaw, &currentProvider,
 		&currentAzureCloud, &currentAzureSubscriptionID, &currentAzureResourceGroup,
 		&currentAWSPartition, &currentAWSAccountID, &currentAWSRegion); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+			return true, false, nil
 		}
-		return false, err
+		return true, false, err
 	}
 	if !current.Equal(expected) {
-		return false, nil
+		return true, false, nil
 	}
 	providerChanged := currentProvider != connection.Provider
 	scopeChanged := currentAzureCloud != connection.AzureCloud ||
@@ -134,18 +183,18 @@ func (s *SQLiteStore) UpdateCloudConnectionIfUnchanged(connection *CloudConnecti
 		currentAWSRegion != connection.AWSRegion
 	if providerChanged || scopeChanged {
 		var references int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM execution_targets WHERE cloud_connection_id = ?`, connection.ID).Scan(&references); err != nil {
-			return false, err
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM execution_targets WHERE cloud_connection_id = ?`, connection.ID).Scan(&references); err != nil {
+			return true, false, err
 		}
 		if references > 0 {
 			if providerChanged {
-				return false, ErrCloudConnectionProviderImmutable
+				return true, false, ErrCloudConnectionProviderImmutable
 			}
-			return false, ErrCloudConnectionScopeImmutable
+			return true, false, ErrCloudConnectionScopeImmutable
 		}
 	}
 	connection.UpdatedAt = localVersionTimestamp()
-	result, err := tx.Exec(`UPDATE cloud_connections SET name = ?, description = ?, provider = ?, auth_mode = ?,
+	result, err := tx.ExecContext(ctx, `UPDATE cloud_connections SET name = ?, description = ?, provider = ?, auth_mode = ?,
 		azure_cloud = ?, azure_tenant_id = ?, azure_subscription_id = ?, azure_resource_group = ?, azure_client_id = ?,
 		aws_partition = ?, aws_account_id = ?, aws_region = ?, aws_access_key_id = ?, aws_role_arn = ?,
 		client_secret_ciphertext = ?, client_secret_wrapped_key = ?, aws_secret_key_ciphertext = ?,
@@ -162,29 +211,57 @@ func (s *SQLiteStore) UpdateCloudConnectionIfUnchanged(connection *CloudConnecti
 		connection.CredentialEnvVar, connection.Status, marshalTags(connection.Labels), connection.UpdatedAt,
 		connection.ID, currentRaw)
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil || affected != 1 {
-		return false, err
+		return true, false, err
 	}
-	return true, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, false, err
+	}
+	return true, true, nil
 }
 
 func (s *SQLiteStore) UpdateCloudConnectionHealth(id, status, message string, checkedAt time.Time) error {
-	result, err := s.db.Exec(`UPDATE cloud_connections SET last_checked_at = ?, last_check_status = ?, last_check_message = ? WHERE id = ?`,
+	_, err := s.updateCloudConnectionHealthInternal(context.Background(), id, status, message, checkedAt, "", 0, false)
+	return err
+}
+
+// UpdateCloudConnectionHealthIfLeaseHeld records a probe result while fenced
+// by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) UpdateCloudConnectionHealthIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, id, status, message string, checkedAt time.Time) (bool, error) {
+	return s.updateCloudConnectionHealthInternal(ctx, id, status, message, checkedAt, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) updateCloudConnectionHealthInternal(ctx context.Context, id, status, message string, checkedAt time.Time, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, err
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE cloud_connections SET last_checked_at = ?, last_check_status = ?, last_check_message = ? WHERE id = ?`,
 		checkedAt, status, message, strings.TrimSpace(id))
 	if err != nil {
-		return err
+		return true, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return err
+		return true, err
 	}
 	if affected != 1 {
-		return sql.ErrNoRows
+		return true, sql.ErrNoRows
 	}
-	return nil
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *SQLiteStore) GetCloudConnection(id string) (*CloudConnection, error) {
@@ -209,35 +286,58 @@ func (s *SQLiteStore) ListCloudConnections() ([]*CloudConnection, error) {
 }
 
 func (s *SQLiteStore) DeleteCloudConnectionIfUnreferenced(id string) (bool, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	locked, err := lockCloudConnectionTx(tx, id)
-	if err != nil {
-		return false, err
-	}
-	if !locked {
-		return false, sql.ErrNoRows
-	}
-	var references int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM execution_targets WHERE cloud_connection_id = ?`, strings.TrimSpace(id)).Scan(&references); err != nil {
-		return false, err
-	}
-	if references > 0 {
+	held, deleted, err := s.deleteCloudConnectionIfUnreferencedInternal(context.Background(), id, "", 0, false)
+	if !held && err == nil {
 		return false, nil
 	}
-	result, err := tx.Exec(`DELETE FROM cloud_connections WHERE id = ?`, strings.TrimSpace(id))
+	return deleted, err
+}
+
+// DeleteCloudConnectionIfUnreferencedIfLeaseHeld deletes an unreferenced cloud
+// connection while fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) DeleteCloudConnectionIfUnreferencedIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, id string) (bool, bool, error) {
+	return s.deleteCloudConnectionIfUnreferencedInternal(ctx, id, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) deleteCloudConnectionIfUnreferencedInternal(ctx context.Context, id, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
+	}
+	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, false, err
+		}
+	}
+	locked, err := lockCloudConnectionTx(tx, id)
+	if err != nil {
+		return true, false, err
+	}
+	if !locked {
+		return true, false, sql.ErrNoRows
+	}
+	var references int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM execution_targets WHERE cloud_connection_id = ?`, strings.TrimSpace(id)).Scan(&references); err != nil {
+		return true, false, err
+	}
+	if references > 0 {
+		return true, false, nil
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM cloud_connections WHERE id = ?`, strings.TrimSpace(id))
+	if err != nil {
+		return true, false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	if affected != 1 {
-		return false, sql.ErrNoRows
+		return true, false, sql.ErrNoRows
 	}
-	return true, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, false, err
+	}
+	return true, true, nil
 }

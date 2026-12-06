@@ -88,7 +88,7 @@ func (b *distributedExecutionBackend) stageRemoteArchiveWithTargetHistoryContext
 	if err := validateArchiveRunID(test.ID); err != nil {
 		return nil, err
 	}
-	releaseSource, err := lockArchivePublicationSource(sourceCtx, test.ID)
+	releaseSource, err := lockArchivePublicationSourceInRoot(sourceCtx, tr.runnerArchiveRoot(), test.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 	if tr != nil && !tr.isExecutionLeader() {
 		return nil, errNotExecutionLeader
 	}
-	archiveRoot, err := resolveArchiveDirectoryRoot(resolveArchiveRoot(), true)
+	archiveRoot, err := resolveArchiveDirectoryRoot(tr.runnerArchiveRoot(), true)
 	if err != nil {
 		return nil, fmt.Errorf("prepare distributed archive root: %w", err)
 	}

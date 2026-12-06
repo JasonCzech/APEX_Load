@@ -142,6 +142,7 @@ type Server struct {
 	controllerHeartbeatCancel context.CancelFunc
 	controllerHeartbeatDone   chan struct{}
 	haExecution               bool
+	slotTopologyMu            sync.Mutex
 	authoringMu               sync.Mutex
 	// authoringMutationMu serializes session edits, deletion, correlation
 	// write-back, and approval within one controller. The storage CAS used by
@@ -240,8 +241,11 @@ type Server struct {
 	fleetCapacityOwners               map[string]*capacityOperationOwner
 	leadership                        *executionLeadership
 	activeEndpointPublisher           ExecutionEndpointPublisher
+	activeEndpointPublisherFactory    func(int) ExecutionEndpointPublisher
 	activeEndpointMu                  sync.RWMutex
 	activeEndpointSlots               map[int]*activeEndpointSlotState
+	slotEndpointPublishers            map[int]ExecutionEndpointPublisher
+	rawGeneratorTargets               []string
 	mux                               *http.ServeMux
 	backgroundMu                      sync.Mutex
 	backgroundStopping                bool
@@ -258,6 +262,9 @@ type Server struct {
 	archiveCleanupDone                chan struct{}
 	providerMonitoringCancel          context.CancelFunc
 	archiveFinalizationCancel         context.CancelFunc
+	testMirrorWakeCh                  chan struct{}
+	grantWakeCh                       chan struct{}
+	testMirrorCancel                  context.CancelFunc
 	archiveFinalizationWake           chan struct{}
 	archiveOrphanWake                 chan struct{}
 	archiveFinalizationDone           chan struct{}
@@ -651,7 +658,8 @@ type ServerConfig struct {
 	// for leader-only execution/CI traffic. It is configured only for HA
 	// Kubernetes deployments; ordinary read traffic continues to use the
 	// all-replica Service.
-	ActiveEndpointPublisher ExecutionEndpointPublisher
+	ActiveEndpointPublisher        ExecutionEndpointPublisher
+	ActiveEndpointPublisherFactory func(slot int) ExecutionEndpointPublisher
 	// TracingStatus reports whether process-level OTLP export was successfully
 	// initialized. The zero value is the deliberately disabled default.
 	TracingStatus telemetry.Status
@@ -730,9 +738,15 @@ func NewServer(cfg ServerConfig) *Server {
 			slog.Warn("HA execution leadership requested but the store does not support scheduler leases; running single-active")
 		}
 	}
+	rawGeneratorTargets := append([]string(nil), cfg.GeneratorTargets...)
 	staticTargets, discoverySpecs := splitGeneratorTargets(cfg.GeneratorTargets)
+	if cfg.ScaleOutEnabled {
+		// Wait for slot acquisition + disjointness validation before binding targets.
+		staticTargets = nil
+		discoverySpecs = nil
+	}
 	var distributedBackend *distributedExecutionBackend
-	if cfg.EnableDynamicGenerators || len(staticTargets) > 0 || len(discoverySpecs) > 0 {
+	if cfg.EnableDynamicGenerators || len(cfg.GeneratorTargets) > 0 || cfg.ScaleOutEnabled {
 		distributedBackend = newDistributedExecutionBackend(staticTargets, cfg.GeneratorTimeout, nil)
 		distributedBackend.enableRunSupervision(cfg.GeneratorRunSupervisionTTL, cfg.GeneratorRunSupervisionRenew)
 		distributedBackend.ApplyGeneratorDrainStates(loadGeneratorDrainStates(cfg.Store))
@@ -793,6 +807,7 @@ func NewServer(cfg ServerConfig) *Server {
 	secretReferenceMutations := &projectMutationCoordinator{}
 	secretReferenceMutations.configureDurableLease(cfg.Store)
 	runnerOpts = append(runnerOpts,
+		WithScaleOut(cfg.ScaleOutEnabled, cfg.ScaleOutMaxSlots),
 		WithProjectSecretStore(projectSecretStore),
 		WithApplicationSecretStore(applicationSecretStore),
 		withSecretReferenceMutationCoordinator(secretReferenceMutations),
@@ -805,7 +820,7 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.setLiveStateStore(cache)
 	startupAuthSettings := normalizeAuthSettings(runner.GetSystemSettings().Auth)
 	var discovery *generatorDiscovery
-	if distributedBackend != nil && len(discoverySpecs) > 0 {
+	if distributedBackend != nil && (len(discoverySpecs) > 0 || cfg.ScaleOutEnabled) {
 		discovery = newGeneratorDiscovery(staticTargets, discoverySpecs, distributedBackend)
 	}
 	proxyAddr := strings.TrimSpace(cfg.ProxyAddr)
@@ -826,80 +841,83 @@ func NewServer(cfg ServerConfig) *Server {
 	scheduler := newScenarioScheduler(runner)
 	startupCtx, startupCancel := context.WithCancel(context.Background())
 	s := &Server{
-		hub:                         hub,
-		runner:                      runner,
-		archiveCacheOwner:           archiveCacheOwner{caches: runner.archiveReadCaches()},
-		startupAuthSettings:         startupAuthSettings,
-		startupAuthSettingsSet:      true,
-		settingsService:             newTestRunnerSystemSettingsService(runner),
-		archiveService:              newTestRunnerArchiveService(runner, cfg.Store),
-		schedulingService:           newTestRunnerSchedulingService(runner, scheduler),
-		executionPlanService:        newTestRunnerExecutionPlanService(runner, cfg.Store),
-		objectRepositoryService:     newTestRunnerObjectRepositoryService(runner, cfg.Store),
-		correlationRulesetService:   newTestRunnerCorrelationRulesetService(runner, cfg.Store),
-		scheduler:                   scheduler,
-		browserReplay:               NewBrowserReplayManager(hub),
-		replayArtifacts:             newReplayArtifactRuntime(cfg.Store, currentArchiveBackend()),
-		scriptDebug:                 NewScriptDebugManager(hub),
-		replaySessionReservations:   make(map[string]replaySessionReservation),
-		replaySessionLeaseTTL:       defaultReplaySessionLeaseTTL,
-		browserRecording:            browserRecording,
-		browserInstall:              newBrowserInstallState(),
-		recorder:                    rec,
-		store:                       cfg.Store,
-		nativeReconciliationStore:   cfg.Store,
-		cache:                       cache,
-		controllerID:                controllerID,
-		processNonce:                newControllerProcessNonce(),
-		controllerLoad:              newControllerLoadSampler(),
-		metricsControllerLoad:       newControllerLoadSampler(),
-		haExecution:                 cfg.HAExecutionLeadership,
-		scaleOutEnabled:             cfg.ScaleOutEnabled,
-		scaleOutMaxSlots:            cfg.ScaleOutMaxSlots,
-		scaleOutStandbys:            cfg.ScaleOutStandbys,
-		scaleOutPeerKeyFile:         strings.TrimSpace(cfg.ScaleOutPeerKeyFile),
-		scaleOutPeerScheme:          strings.ToLower(strings.TrimSpace(cfg.ScaleOutPeerScheme)),
-		scaleOutPeerCAFile:          strings.TrimSpace(cfg.ScaleOutPeerCAFile),
-		peerKeyRing:                 newPeerKeyRingStore(cfg.ScaleOutPeerKeyFile),
-		executionLeaseViews:         make(map[int]*executionLeaseObserver),
-		slotPeerCache:               make(map[int]slotPeerCacheEntry),
-		authoring:                   make(map[string]*storage.AuthoringSession),
-		importDraftOwner:            importreview.NewMemoryDraftOwner(),
-		libraryRemotes:              make(map[string]*LibraryRemote),
-		libraryLinks:                make(map[string]*librarySyncLink),
-		libraryCreds:                cfg.LibraryCredentials,
-		slaWaivers:                  make(map[string][]*storage.ReleaseSLAWaiver),
-		resultImports:               make(map[string]*storage.ExternalResultImport),
-		githubTokens:                make(map[string]githubCachedToken),
-		ciOIDCProviders:             make(map[string]*ciOIDCProviderRuntime),
-		ciOIDCExchanges:             make(map[string]ciOIDCExchangeCacheEntry),
-		collectorMetrics:            newCollectorMetricStore(),
-		fleetProvisioningActive:     make(map[string]string),
-		leadership:                  leadership,
-		activeEndpointPublisher:     cfg.ActiveEndpointPublisher,
-		activeEndpointSlots:         make(map[int]*activeEndpointSlotState),
-		mux:                         http.NewServeMux(),
-		desktopMode:                 cfg.DesktopMode,
-		desktopCapability:           desktopCapability,
-		desktopBootstrapNonces:      make(map[string]desktopBrowserBootstrap),
-		desktopBrowserCapabilities:  make(map[string]desktopBrowserCapability),
-		desktopBrowserDownloads:     make(map[string]desktopBrowserDownloadGrant),
-		desktopOIDCStates:           make(map[string]desktopOIDCStateGrant),
-		desktopGitHubStates:         make(map[string]desktopGitHubStateGrant),
-		bridgeMode:                  cfg.BridgeMode,
-		desktopAppData:              cfg.DesktopAppDataPath,
-		desktopLogPath:              cfg.DesktopLogPath,
-		importAssetDir:              resolveImportAssetDir(cfg),
-		brunoImportSessions:         make(map[string]*brunoImportSession),
-		brunoArtifactDir:            strings.TrimSpace(cfg.BrunoArtifactDir),
-		brunoArtifactWrapper:        cfg.BrunoArtifactWrapper,
-		projectSecretStore:          projectSecretStore,
-		applicationSecretStore:      applicationSecretStore,
-		secretReferenceMutations:    secretReferenceMutations,
-		protectedSourceSessions:     protectedSourceSessions,
-		sourceSecretSessions:        make(map[string]*sourceSecretSession),
-		sourceSecretSessionLifetime: sourceSecretSessionTTL,
-		bindScope:                   cfg.BindScope,
+		hub:                            hub,
+		runner:                         runner,
+		archiveCacheOwner:              archiveCacheOwner{caches: runner.archiveReadCaches()},
+		startupAuthSettings:            startupAuthSettings,
+		startupAuthSettingsSet:         true,
+		settingsService:                newTestRunnerSystemSettingsService(runner),
+		archiveService:                 newTestRunnerArchiveService(runner, cfg.Store),
+		schedulingService:              newTestRunnerSchedulingService(runner, scheduler),
+		executionPlanService:           newTestRunnerExecutionPlanService(runner, cfg.Store),
+		objectRepositoryService:        newTestRunnerObjectRepositoryService(runner, cfg.Store),
+		correlationRulesetService:      newTestRunnerCorrelationRulesetService(runner, cfg.Store),
+		scheduler:                      scheduler,
+		browserReplay:                  NewBrowserReplayManager(hub),
+		replayArtifacts:                newReplayArtifactRuntime(cfg.Store, currentArchiveBackend()),
+		scriptDebug:                    NewScriptDebugManager(hub),
+		replaySessionReservations:      make(map[string]replaySessionReservation),
+		replaySessionLeaseTTL:          defaultReplaySessionLeaseTTL,
+		browserRecording:               browserRecording,
+		browserInstall:                 newBrowserInstallState(),
+		recorder:                       rec,
+		store:                          cfg.Store,
+		nativeReconciliationStore:      cfg.Store,
+		cache:                          cache,
+		controllerID:                   controllerID,
+		processNonce:                   newControllerProcessNonce(),
+		controllerLoad:                 newControllerLoadSampler(),
+		metricsControllerLoad:          newControllerLoadSampler(),
+		haExecution:                    cfg.HAExecutionLeadership,
+		scaleOutEnabled:                cfg.ScaleOutEnabled,
+		scaleOutMaxSlots:               cfg.ScaleOutMaxSlots,
+		scaleOutStandbys:               cfg.ScaleOutStandbys,
+		scaleOutPeerKeyFile:            strings.TrimSpace(cfg.ScaleOutPeerKeyFile),
+		scaleOutPeerScheme:             strings.ToLower(strings.TrimSpace(cfg.ScaleOutPeerScheme)),
+		scaleOutPeerCAFile:             strings.TrimSpace(cfg.ScaleOutPeerCAFile),
+		peerKeyRing:                    newPeerKeyRingStore(cfg.ScaleOutPeerKeyFile),
+		executionLeaseViews:            make(map[int]*executionLeaseObserver),
+		slotPeerCache:                  make(map[int]slotPeerCacheEntry),
+		authoring:                      make(map[string]*storage.AuthoringSession),
+		importDraftOwner:               importreview.NewMemoryDraftOwner(),
+		libraryRemotes:                 make(map[string]*LibraryRemote),
+		libraryLinks:                   make(map[string]*librarySyncLink),
+		libraryCreds:                   cfg.LibraryCredentials,
+		slaWaivers:                     make(map[string][]*storage.ReleaseSLAWaiver),
+		resultImports:                  make(map[string]*storage.ExternalResultImport),
+		githubTokens:                   make(map[string]githubCachedToken),
+		ciOIDCProviders:                make(map[string]*ciOIDCProviderRuntime),
+		ciOIDCExchanges:                make(map[string]ciOIDCExchangeCacheEntry),
+		collectorMetrics:               newCollectorMetricStore(),
+		fleetProvisioningActive:        make(map[string]string),
+		leadership:                     leadership,
+		activeEndpointPublisher:        cfg.ActiveEndpointPublisher,
+		activeEndpointPublisherFactory: cfg.ActiveEndpointPublisherFactory,
+		activeEndpointSlots:            make(map[int]*activeEndpointSlotState),
+		slotEndpointPublishers:         make(map[int]ExecutionEndpointPublisher),
+		rawGeneratorTargets:            rawGeneratorTargets,
+		mux:                            http.NewServeMux(),
+		desktopMode:                    cfg.DesktopMode,
+		desktopCapability:              desktopCapability,
+		desktopBootstrapNonces:         make(map[string]desktopBrowserBootstrap),
+		desktopBrowserCapabilities:     make(map[string]desktopBrowserCapability),
+		desktopBrowserDownloads:        make(map[string]desktopBrowserDownloadGrant),
+		desktopOIDCStates:              make(map[string]desktopOIDCStateGrant),
+		desktopGitHubStates:            make(map[string]desktopGitHubStateGrant),
+		bridgeMode:                     cfg.BridgeMode,
+		desktopAppData:                 cfg.DesktopAppDataPath,
+		desktopLogPath:                 cfg.DesktopLogPath,
+		importAssetDir:                 resolveImportAssetDir(cfg),
+		brunoImportSessions:            make(map[string]*brunoImportSession),
+		brunoArtifactDir:               strings.TrimSpace(cfg.BrunoArtifactDir),
+		brunoArtifactWrapper:           cfg.BrunoArtifactWrapper,
+		projectSecretStore:             projectSecretStore,
+		applicationSecretStore:         applicationSecretStore,
+		secretReferenceMutations:       secretReferenceMutations,
+		protectedSourceSessions:        protectedSourceSessions,
+		sourceSecretSessions:           make(map[string]*sourceSecretSession),
+		sourceSecretSessionLifetime:    sourceSecretSessionTTL,
+		bindScope:                      cfg.BindScope,
 
 		generatorDiscovery:      discovery,
 		k8sRestart:              normalizeK8sRestartSettings(cfg.K8sRestart),
@@ -919,6 +937,10 @@ func NewServer(cfg ServerConfig) *Server {
 		semaphores:              newServerSemaphores(),
 	}
 	runner.latencyRouteProbeSlots = s.semaphores.latencyRouteProbeSlots
+	runner.scaleOutEnabled = cfg.ScaleOutEnabled
+	runner.scaleOutMaxSlots = cfg.ScaleOutMaxSlots
+	runner.slotCandidateProvider = s.listSlotPlacementCandidates
+	runner.peerCommandCaller = s.postInternalPeerCommand
 	s.wrappingKey.configErr = wrappingConfigErr
 	s.configureReplaySessionReservations()
 	s.configureSavedScriptDebugRunPruner(cfg.Store)
@@ -929,6 +951,7 @@ func NewServer(cfg ServerConfig) *Server {
 	if leadership != nil {
 		leadership.setOnTermLoss(func(lostGeneration uint64) {
 			s.clearActiveExecutionEndpoint()
+			s.clearBoundSlotGeneratorTargets()
 			// The epoch cancellation stops the scan; closing a slow directory
 			// stream must not delay generator teardown on lease loss.
 			go runner.closeOrphanArchiveScanner()
@@ -942,16 +965,16 @@ func NewServer(cfg ServerConfig) *Server {
 		})
 		leadership.setOnAcquire(s.recoverExecutionLeadership)
 		leadership.setOnAdmit(func() {
-			if runner.runnerExecutionSlot() != 0 {
-				return
-			}
 			// Restore adopted runtimes before publishing normal execution readiness.
 			runner.resumeAdoptedRuns()
+			isPrimary := runner.runnerExecutionSlot() == 0
 			s.publishActiveExecutionEndpoint()
 			s.generatorDiscovery.trigger()
 			_, generation := leadership.executionLeaseTerm()
 			s.launchBackground(func() {
-				runner.ReconcilePendingTests()
+				if isPrimary {
+					runner.ReconcilePendingTests()
+				}
 				s.wakeArchiveFinalizationRetry()
 			})
 			s.launchBackground(func() {
@@ -965,7 +988,7 @@ func NewServer(cfg ServerConfig) *Server {
 		runner.interruptedRunHeldHook.Store(&wake)
 	}
 	if s.generatorDiscovery != nil && cfg.ScaleOutEnabled {
-		s.generatorDiscovery.shouldRun = s.isPrimaryExecutionLeader
+		s.generatorDiscovery.shouldRun = s.isExecutionLeader
 	}
 	if err := fileasset.RegisterProjectRoot(s.importAssetDir); err != nil {
 		slog.Warn("invalid import asset store; file assets will be unavailable", "dir", s.importAssetDir, "error", err)
@@ -2055,6 +2078,7 @@ func (s *Server) Start() (startErr error) {
 	s.startAuthoringReceiptOutcomeJanitor()
 	s.startProtectedSourceSecretSessionJanitor()
 	s.startCacheFanout()
+	s.startTestMirrorCadence()
 	s.startGeneratorDiscovery()
 
 	if err := s.startRecorderProxy(); err != nil {
@@ -2713,6 +2737,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 		&s.entraGraphRefreshCancel,
 		&s.ciChecksCancel,
 		&s.fanoutCancel,
+		&s.testMirrorCancel,
 		&s.discoveryCancel,
 		&s.generatorInventoryCancel,
 	)
@@ -3121,7 +3146,80 @@ func (s *Server) relayCacheFanoutPayload(payload []byte) {
 		broadcast.projectID = envelope.ProjectID
 		broadcast.broadcastAll = envelope.BroadcastAll && envelope.TestID == "" && envelope.ProjectID == ""
 	}
+	if envelope.TestID != "" || envelope.BroadcastAll {
+		s.wakeTestMirror()
+	}
 	s.hub.broadcastLocal(broadcast)
+}
+
+const testMirrorCadenceInterval = time.Second
+
+func (s *Server) wakeTestMirror() {
+	if s == nil || s.testMirrorWakeCh == nil {
+		return
+	}
+	select {
+	case s.testMirrorWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) wakeGrantRunner() {
+	if s == nil || s.grantWakeCh == nil {
+		return
+	}
+	select {
+	case s.grantWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) startTestMirrorCadence() {
+	if s == nil || s.runner == nil || s.leadership == nil || s.testMirrorCancel != nil {
+		return
+	}
+	if s.testMirrorWakeCh == nil {
+		s.testMirrorWakeCh = make(chan struct{}, 1)
+	}
+	if s.grantWakeCh == nil {
+		s.grantWakeCh = make(chan struct{}, 1)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if !s.launchBackground(func() {
+		ticker := time.NewTicker(testMirrorCadenceInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.runner.refreshTestsForHARead()
+				if s.scaleOutEnabled {
+					if s.isPrimaryExecutionLeader() {
+						s.runner.reconcileSequentialExecutionPlansFromStore()
+					}
+					s.sweepGrantPlacementCycle(ctx, false)
+				}
+			case <-s.testMirrorWakeCh:
+				s.runner.refreshTestsForHARead()
+				if s.scaleOutEnabled && s.isPrimaryExecutionLeader() {
+					s.runner.reconcileSequentialExecutionPlansFromStore()
+				}
+			case <-s.grantWakeCh:
+				s.runner.refreshTestsForHARead()
+				if s.scaleOutEnabled {
+					if s.isPrimaryExecutionLeader() {
+						s.runner.reconcileSequentialExecutionPlansFromStore()
+					}
+					s.sweepGrantPlacementCycle(ctx, true)
+				}
+			}
+		}
+	}) {
+		cancel()
+		return
+	}
+	s.testMirrorCancel = cancel
 }
 
 func (s *Server) startUsageAccountingSnapshotCadence() {
@@ -3252,7 +3350,7 @@ func (s *Server) refreshGeneratorInventory(ctx context.Context) {
 	if s == nil || s.runner == nil {
 		return
 	}
-	if s.scaleOutEnabled && !s.isPrimaryExecutionLeader() {
+	if s.scaleOutEnabled && !s.isExecutionLeader() {
 		return
 	}
 	defer func() {
@@ -3335,7 +3433,7 @@ func (s *Server) RunExecutionLeadership(ctx context.Context) {
 		return
 	}
 	var activeEndpointDone chan struct{}
-	if s.activeEndpointPublisher != nil {
+	if s.hasAnyEndpointPublisherConfigured() {
 		activeEndpointDone = make(chan struct{})
 		go func() {
 			defer close(activeEndpointDone)

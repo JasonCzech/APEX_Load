@@ -19,7 +19,7 @@ import (
 // acquiring execution leadership. The scan performs no provider calls, so a
 // shared provider outage cannot turn acquisition into serial remote timeouts.
 func (tr *TestRunner) recoverQueuedCIRuns() error {
-	if tr == nil || !tr.holdsExecutionLeadership() {
+	if tr == nil || !tr.holdsExecutionLeadership() || tr.runnerExecutionSlot() != 0 {
 		return nil
 	}
 	term, err := tr.captureExecutionLeaseTerm()
@@ -35,12 +35,15 @@ func (tr *TestRunner) recoverQueuedCIRuns() error {
 		scenarioID string
 		projectID  string
 	}
-	slot := tr.runnerExecutionSlot()
 	tr.mu.RLock()
 	ciCandidates := make([]recoveryCandidate, 0)
 	scheduled := make([]scheduledCandidate, 0)
 	for id, test := range tr.tests {
-		if test == nil || test.executionSlot != slot || !queuedCIStartupRecoveryEligible(test) {
+		if test == nil {
+			continue
+		}
+		ps := managedTestEffectivePlacementState(test)
+		if (ps != "unbound" && ps != "bound_idle") || !queuedCIStartupRecoveryEligible(test) {
 			continue
 		}
 		if _, err := decodeCIRunMetadata(test.MaterializationKey); err == nil {

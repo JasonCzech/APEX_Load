@@ -262,7 +262,7 @@ func (b *distributedExecutionBackend) maintainGeneratorExecutionEpoch(ctx contex
 		return
 	}
 	for {
-		if tr.runnerExecutionSlot() != 0 {
+		if !tr.holdsExecutionLeadership() {
 			if !waitForGeneratorEpochKeeper(ctx, generatorEpochKeeperFollowerPoll) {
 				return
 			}
@@ -347,8 +347,15 @@ func (b *distributedExecutionBackend) generatorEpochKeeperTargets() []string {
 	if b == nil {
 		return nil
 	}
-	if b.executionSlot != nil && b.executionSlot() >= 1 {
-		return nil
+	b.targetsMu.RLock()
+	slotBound := b.slotTargetsBound
+	boundSlot := b.boundSlot
+	b.targetsMu.RUnlock()
+	if b.executionSlot != nil {
+		slot := b.executionSlot()
+		if slot >= 1 && (!slotBound || boundSlot != slot) {
+			return nil
+		}
 	}
 	// Keep cordoned/draining targets process-fenced too. Run-scoped loss fences
 	// are renewed independently and must never interrupt unrelated assignments.

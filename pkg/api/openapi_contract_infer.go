@@ -502,6 +502,10 @@ var explicitRouteContractTypes = map[string]struct {
 		responseTypes:       map[int]string{http.StatusSwitchingProtocols: "GeneratorGatewayConnectResponse"},
 		responseDescription: "Upgrades an authenticated generator-originated WebSocket to the reverse gRPC transport.",
 	},
+	"GET /api/v1/generator-gateway/slots/{slot}/connect": {
+		responseTypes:       map[int]string{http.StatusSwitchingProtocols: "GeneratorGatewayConnectResponse"},
+		responseDescription: "Upgrades an authenticated generator-originated WebSocket for a specific controller slot to the reverse gRPC transport.",
+	},
 	"PUT /api/v1/fleet/pools/{id}/allocation": {
 		requestType:   "FleetPoolAllocationRequest",
 		responseTypes: map[int]string{200: "FleetPoolAllocationResponse"},

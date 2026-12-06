@@ -50,9 +50,11 @@ var notReferences = map[columnRef]bool{
 	{"monitor_collection_leases", "instance_id"}: true, {"monitor_management_polls", "instance_id"}: true,
 	{"run_monitor_collector_readiness", "instance_id"}: true, {"run_archive_replica_holds", "fleet_id"}: true,
 	{"service_accounts", "owner_id"}: true,
-	// Claim, attempt, session and upload tokens.
+	{"tests", "grant_owner_id"}:      true,
+	// Claim, attempt, grant, session and upload tokens.
 	{"github_script_sync_claims", "claim_id"}: true, {"github_script_sync_target_claims", "claim_id"}: true,
 	{"dynatrace_scan_reservations", "attempt_id"}: true, {"replay_session_leases", "session_id"}: true,
+	{"tests", "grant_id"}: true, {"test_quota_reservations", "grant_id"}: true,
 	{"script_debug_runs", "source_session_id"}: true,
 	{"analysis_upload_writers", "file_id"}:     true, {"import_assets", "import_id"}: true,
 	{"run_monitor_observation_heads", "evidence_trace_id"}: true,

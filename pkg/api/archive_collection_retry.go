@@ -128,8 +128,9 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 	}
 	ctx, cancel := tr.archiveOperationContext(ctx)
 	defer cancel()
+	archiveRoot := tr.runnerArchiveRoot()
 	lockCtx, lockCancel := context.WithTimeout(ctx, time.Second)
-	release, err := lockArchivePublicationSource(lockCtx, listed.TestID)
+	release, err := lockArchivePublicationSourceInRoot(lockCtx, archiveRoot, listed.TestID)
 	lockCancel()
 	// A busy source waits a second, then this collection is left for the next
 	// pass. The lock wait reports its deadline from the clock, so it can expire
@@ -166,7 +167,7 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 	if err != nil {
 		return err
 	}
-	if row == nil || row.ExecutionSlot != tr.runnerExecutionSlot() || row.EndTime == nil || !isTerminalTestStatus(row.Status) || normalizeProjectID(row.ProjectID) != normalizeProjectID(intent.ProjectID) || !archiveRunTimestampMatches(row.StartTime, intent.StartTime, tr.testStore) {
+	if row == nil || row.ExecutionSlot != tr.runnerExecutionSlot() || (tr.runnerExecutionSlot() >= 1 && recordEffectivePlacementState(row) != "in_window") || row.EndTime == nil || !isTerminalTestStatus(row.Status) || normalizeProjectID(row.ProjectID) != normalizeProjectID(intent.ProjectID) || !archiveRunTimestampMatches(row.StartTime, intent.StartTime, tr.testStore) {
 		return nil
 	}
 	test := managedTestFromRecord(row)
@@ -210,7 +211,7 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 	}
 	// A committed merged source may have survived a crash before its outbox write.
 	// Recover it first, without redownloading or replacing it.
-	sourcePath := filepath.Join(resolveArchiveRoot(), "remote", test.ID)
+	sourcePath := filepath.Join(archiveRoot, "remote", test.ID)
 	if info, statErr := os.Lstat(sourcePath); statErr == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			return errors.New("invalid existing collection source")

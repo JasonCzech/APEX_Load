@@ -4,17 +4,40 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
 var autoscalingFleetIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$`)
 
-// New KEDA signals are installation-scoped and emitted only by a fully reconciled
-// execution leader. Legacy controller metrics remain available for dashboards.
+func fleetIDForSlot(baseFleetID string, slot int) string {
+	base := strings.TrimSpace(baseFleetID)
+	if base == "" || slot <= 0 {
+		return base
+	}
+	return base + "-slot-" + strconv.Itoa(slot)
+}
+
+func (s *Server) activeAutoscalingFleetID() (string, bool) {
+	base := strings.TrimSpace(os.Getenv("APEXLOAD_FLEET_ID"))
+	if !autoscalingFleetIDPattern.MatchString(base) || strings.Contains(strings.ToLower(base), "change-me") {
+		return "", false
+	}
+	if s != nil && s.scaleOutEnabled && s.runner != nil {
+		if s.runner.leadership != nil && !s.runner.leadership.IsAdmitted() {
+			return "", false
+		}
+		return fleetIDForSlot(base, s.runner.runnerExecutionSlot()), true
+	}
+	return base, true
+}
+
+// New KEDA signals are installation-scoped (or slot-fleet-scoped in scale-out)
+// and emitted only by a fully reconciled execution leader for its own slot.
 func (s *Server) writeFleetAutoscalingMetrics(body *strings.Builder, observedOwner string, stats scalingSignals, regions map[string]generatorRegionStats, floor int, complete bool) {
-	fleet := strings.TrimSpace(os.Getenv("APEXLOAD_FLEET_ID"))
-	if !autoscalingFleetIDPattern.MatchString(fleet) || strings.Contains(strings.ToLower(fleet), "change-me") || !complete {
+	fleet, ok := s.activeAutoscalingFleetID()
+	if !ok || !complete {
 		return
 	}
 	now := time.Now()

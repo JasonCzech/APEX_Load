@@ -11,11 +11,13 @@ import (
 // ScaleOutDisableBlockers summarizes active or bound worker-slot state that
 // forbids restarting a shared PostgreSQL deployment with scale-out disabled.
 type ScaleOutDisableBlockers struct {
-	LiveWorkerLeases     bool
-	LiveWorkerInstances  bool
-	ActiveOrBoundTests   bool
-	PendingWorkerArchive bool
-	ActiveWorkerSessions bool
+	LiveWorkerLeases            bool
+	LiveWorkerInstances         bool
+	ActiveOrBoundTests          bool
+	PendingWorkerArchive        bool
+	ActiveWorkerSessions        bool
+	WorkerPoolsOrTargets        bool
+	ActiveWorkerCapacityIntents bool
 }
 
 // Any reports whether any worker-slot state remains present.
@@ -24,7 +26,9 @@ func (b ScaleOutDisableBlockers) Any() bool {
 		b.LiveWorkerInstances ||
 		b.ActiveOrBoundTests ||
 		b.PendingWorkerArchive ||
-		b.ActiveWorkerSessions
+		b.ActiveWorkerSessions ||
+		b.WorkerPoolsOrTargets ||
+		b.ActiveWorkerCapacityIntents
 }
 
 // Summary returns a human-readable list of active blocker categories.
@@ -44,6 +48,12 @@ func (b ScaleOutDisableBlockers) Summary() string {
 	}
 	if b.ActiveWorkerSessions {
 		parts = append(parts, "active worker-slot interactive sessions")
+	}
+	if b.WorkerPoolsOrTargets {
+		parts = append(parts, "worker-slot fleet pools or execution targets")
+	}
+	if b.ActiveWorkerCapacityIntents {
+		parts = append(parts, "worker-slot provisioning requests or capacity intents")
 	}
 	return strings.Join(parts, ", ")
 }
@@ -85,27 +95,48 @@ func (s *SQLiteStore) CheckScaleOutDisableBlockersContext(ctx context.Context) (
 		return ScaleOutDisableBlockers{}, fmt.Errorf("check worker controller instances: %w", err)
 	}
 
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM tests
-			WHERE execution_slot >= 1
-			  AND (status IS NULL OR status NOT IN `+terminalRunStatusIn+`)
-		)`, terminalRunStatusArgs...).Scan(&blockers.ActiveOrBoundTests); err != nil {
-		return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot tests: %w", err)
+	hasPlacementState, err := s.tableHasColumnTx(ctx, tx, "tests", "placement_state")
+	if err != nil {
+		return ScaleOutDisableBlockers{}, fmt.Errorf("inspect tests schema: %w", err)
+	}
+	if hasPlacementState {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM tests
+				WHERE (execution_slot >= 1 OR grant_slot > 0)
+				  AND placement_state <> 'completed'
+				  AND (status IS NULL OR status NOT IN `+terminalRunStatusIn+` OR placement_state = 'in_window')
+			)`, terminalRunStatusArgs...).Scan(&blockers.ActiveOrBoundTests); err != nil {
+			return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot tests: %w", err)
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM archive_finalization_jobs j
+				JOIN tests t ON t.id = j.test_id
+				WHERE t.execution_slot >= 1 AND t.placement_state = 'in_window' AND COALESCE(j.refresh_token, '') = ''
+			) OR EXISTS (SELECT 1`+currentArchiveCollection+` AND t.execution_slot >= 1 AND t.placement_state = 'in_window' AND c.resolved = 0 AND c.exhausted = 0)`).Scan(&blockers.PendingWorkerArchive); err != nil {
+			return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot archive work: %w", err)
+		}
+	} else {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM tests
+				WHERE execution_slot >= 1
+				  AND (status IS NULL OR status NOT IN `+terminalRunStatusIn+`)
+			)`, terminalRunStatusArgs...).Scan(&blockers.ActiveOrBoundTests); err != nil {
+			return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot tests: %w", err)
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM archive_finalization_jobs j
+				JOIN tests t ON t.id = j.test_id
+				WHERE t.execution_slot >= 1
+			) OR EXISTS (
+				SELECT 1 FROM archive_refresh_jobs r
+				JOIN tests t ON t.id = r.test_id
+				WHERE t.execution_slot >= 1
+			) OR EXISTS (SELECT 1`+currentArchiveCollection+` AND t.execution_slot >= 1 AND c.resolved = 0 AND c.exhausted = 0)`).Scan(&blockers.PendingWorkerArchive); err != nil {
+			return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot archive work: %w", err)
+		}
 	}
 
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM archive_finalization_jobs j
-			JOIN tests t ON t.id = j.test_id
-			WHERE t.execution_slot >= 1
-		) OR EXISTS (
-			SELECT 1 FROM archive_refresh_jobs r
-			JOIN tests t ON t.id = r.test_id
-			WHERE t.execution_slot >= 1
-		) OR EXISTS (SELECT 1`+currentArchiveCollection+` AND t.execution_slot >= 1 AND c.resolved = 0 AND c.exhausted = 0)`).Scan(&blockers.PendingWorkerArchive); err != nil {
-		return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot archive work: %w", err)
-	}
-
-	hasSessionSlotCol, err := s.replaySessionLeasesHasExecutionSlotTx(ctx, tx)
+	hasSessionSlotCol, err := s.tableHasColumnTx(ctx, tx, "replay_session_leases", "execution_slot")
 	if err != nil {
 		return ScaleOutDisableBlockers{}, fmt.Errorf("inspect replay_session_leases schema: %w", err)
 	}
@@ -118,21 +149,80 @@ func (s *SQLiteStore) CheckScaleOutDisableBlockersContext(ctx context.Context) (
 		}
 	}
 
+	hasPoolSlotCol, err := s.tableHasColumnTx(ctx, tx, "fleet_pools", "execution_slot")
+	if err != nil {
+		return ScaleOutDisableBlockers{}, fmt.Errorf("inspect fleet_pools schema: %w", err)
+	}
+	if hasPoolSlotCol {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM fleet_pools WHERE execution_slot > 0
+			) OR EXISTS (
+				SELECT 1 FROM execution_targets WHERE execution_slot > 0
+			)`).Scan(&blockers.WorkerPoolsOrTargets); err != nil {
+			return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot pools and targets: %w", err)
+		}
+	}
+
+	hasIntentSlotCol, err := s.tableHasColumnTx(ctx, tx, "provisioning_requests", "execution_slot")
+	if err != nil {
+		return ScaleOutDisableBlockers{}, fmt.Errorf("inspect provisioning_requests schema: %w", err)
+	}
+	if hasIntentSlotCol {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM provisioning_requests WHERE execution_slot > 0
+			) OR EXISTS (
+				SELECT 1 FROM capacity_instance_intents WHERE execution_slot > 0 AND state <> ?
+			)`, CapacityIntentTerminated).Scan(&blockers.ActiveWorkerCapacityIntents); err != nil {
+			return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot capacity intents: %w", err)
+		}
+	}
+
 	return blockers, nil
 }
 
+// ResetUnboundIntendedSlotsContext clears purely advisory intended_slot values
+// on 'unbound' tests when shutting down or disabling scale-out.
+func (s *SQLiteStore) ResetUnboundIntendedSlotsContext(ctx context.Context) error {
+	if s == nil || s.db == nil {
+		return errors.New("storage is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	hasPlacementState, err := s.tableHasColumnTx(ctx, tx, "tests", "placement_state")
+	if err != nil {
+		return err
+	}
+	if !hasPlacementState {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tests SET intended_slot = 0 WHERE placement_state = 'unbound' AND intended_slot <> 0`); err != nil {
+		return fmt.Errorf("reset unbound intended_slot: %w", err)
+	}
+	return tx.Commit()
+}
+
 func (s *SQLiteStore) replaySessionLeasesHasExecutionSlotTx(ctx context.Context, tx *storeTx) (bool, error) {
+	return s.tableHasColumnTx(ctx, tx, "replay_session_leases", "execution_slot")
+}
+
+func (s *SQLiteStore) tableHasColumnTx(ctx context.Context, tx *storeTx, table, column string) (bool, error) {
 	if s.db.dialect == storeDialectPostgres {
 		var exists bool
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM information_schema.columns
 			WHERE table_schema = current_schema()
-			  AND table_name = 'replay_session_leases'
-			  AND column_name = 'execution_slot'
-		)`).Scan(&exists)
+			  AND table_name = ?
+			  AND column_name = ?
+		)`, table, column).Scan(&exists)
 		return exists, err
 	}
-	rows, err := tx.QueryContext(ctx, `PRAGMA table_info('replay_session_leases')`)
+	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
 	if err != nil {
 		return false, err
 	}
@@ -146,7 +236,7 @@ func (s *SQLiteStore) replaySessionLeasesHasExecutionSlotTx(ctx context.Context,
 		if scanErr := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); scanErr != nil {
 			return false, scanErr
 		}
-		if name == "execution_slot" {
+		if name == column {
 			return true, nil
 		}
 	}

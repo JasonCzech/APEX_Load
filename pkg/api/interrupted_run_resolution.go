@@ -353,7 +353,7 @@ func (tr *TestRunner) interruptedDistributedRunsLocked() []*ManagedTest {
 	slot := tr.runnerExecutionSlot()
 	runs := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if interruptedDistributedRunLocked(test) && test.executionSlot == slot {
+		if interruptedDistributedRunLocked(test) && test.executionSlot == slot && managedTestEffectivePlacementState(test) == "in_window" {
 			runs = append(runs, test)
 		}
 	}
@@ -438,6 +438,37 @@ func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, back
 	if test == nil || test.executionSlot != tr.runnerExecutionSlot() {
 		return false, nil
 	}
+	tr.mu.Lock()
+	if tr.tests[test.ID] != test || isTerminalTestStatus(test.Status) {
+		tr.mu.Unlock()
+		return true, nil
+	}
+	if !interruptedDistributedRunLocked(test) {
+		tr.mu.Unlock()
+		return false, nil
+	}
+	if test.interruptedProofGate == nil {
+		test.interruptedProofGate = make(chan struct{}, 1)
+	}
+	gate := test.interruptedProofGate
+	tr.mu.Unlock()
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	tr.mu.RLock()
+	if tr.tests[test.ID] != test || isTerminalTestStatus(test.Status) {
+		tr.mu.RUnlock()
+		return true, nil
+	}
+	if !interruptedDistributedRunLocked(test) {
+		tr.mu.RUnlock()
+		return false, nil
+	}
+	tr.mu.RUnlock()
+
 	current, owner, _, err := tr.generatorExecutionClaim()
 	if err != nil || current != generation {
 		return false, errNotExecutionLeader
@@ -445,13 +476,31 @@ func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, back
 	tr.mu.RLock()
 	resume, offered := interruptedRunAdoptionProofLocked(test, generation, owner)
 	tr.mu.RUnlock()
+	finalizeResolved := func(message string) (bool, error) {
+		finErr := tr.finalizeInterruptedDistributedRun(ctx, test, message)
+		if errors.Is(finErr, errInterruptedRunNotEligible) {
+			tr.mu.RLock()
+			alreadyTerminal := tr.tests[test.ID] != test || isTerminalTestStatus(test.Status)
+			tr.mu.RUnlock()
+			if alreadyTerminal {
+				return true, nil
+			}
+		}
+		return finErr == nil, finErr
+	}
 	if offered {
 		// A run this term failed to adopt (HA-07): its stop proof is the
 		// adoption replay, which records each generator's proof durably.
 		if err := tr.confirmAdoptedRunStopped(backend, test, resume); err != nil {
+			tr.mu.RLock()
+			alreadyTerminal := tr.tests[test.ID] != test || isTerminalTestStatus(test.Status)
+			tr.mu.RUnlock()
+			if alreadyTerminal {
+				return true, nil
+			}
 			return false, err
 		}
-		return true, tr.finalizeInterruptedDistributedRun(ctx, test, "controller execution ownership was interrupted before the run completed; every generator it reached has confirmed the run's work stopped")
+		return finalizeResolved("controller execution ownership was interrupted before the run completed; every generator it reached has confirmed the run's work stopped")
 	}
 	intent, err := tr.runArchiveCollectionIntent(test)
 	if err != nil {
@@ -490,10 +539,16 @@ func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, back
 		proven[target] = true
 	}
 	if len(unproven) > 0 {
+		tr.mu.RLock()
+		alreadyTerminal := tr.tests[test.ID] != test || isTerminalTestStatus(test.Status)
+		tr.mu.RUnlock()
+		if alreadyTerminal {
+			return true, nil
+		}
 		return false, fmt.Errorf("%d of %d generators have not confirmed the run stopped: %s", len(unproven), len(targets), strings.Join(unproven, ", "))
 	}
 	message := "controller execution ownership was interrupted before the run completed; every generator it reached has confirmed the run's work stopped"
-	return true, tr.finalizeInterruptedDistributedRun(ctx, test, message)
+	return finalizeResolved(message)
 }
 
 // finalizeInterruptedDistributedRun reports an interrupted run FAILED through
@@ -621,13 +676,21 @@ func (tr *TestRunner) finalizeAttestedInterruptedEvacuation(ctx context.Context,
 		return err
 	}
 	tr.mu.RLock()
-	proven := tr.tests[test.ID] == test && interruptedEvacuationHasDurableFenceProof(test)
+	current := tr.tests[test.ID]
+	target := test
+	proven := false
+	if current == test && interruptedEvacuationHasDurableFenceProof(test) {
+		proven = true
+	} else if current != nil && interruptedEvacuationHasDurableFenceProof(test) && interruptedEvacuationHasDurableFenceProof(current) {
+		proven = true
+		target = current
+	}
 	tr.mu.RUnlock()
 	if !proven {
 		return errors.New("interrupted run terminal state is not durable yet")
 	}
-	tr.enqueueTerminalRetry("evacuation-guard:"+test.ID, "interrupted evacuation process fences", func() error {
-		return tr.recoverInterruptedRunEvacuation(test)
+	tr.enqueueTerminalRetry("evacuation-guard:"+target.ID, "interrupted evacuation process fences", func() error {
+		return tr.recoverInterruptedRunEvacuation(target)
 	})
 	return nil
 }

@@ -581,7 +581,11 @@ func (s *Server) ensureRunCapacity(ctx context.Context, test *ManagedTest) (runE
 	if s == nil {
 		return nil
 	}
-	request := &storage.ProvisioningRequest{ID: uuid.NewString(), Revision: 1, AttemptToken: uuid.NewString(), Status: "provisioning"}
+	ownSlot := 0
+	if s.runner != nil {
+		ownSlot = s.runner.runnerExecutionSlot()
+	}
+	request := &storage.ProvisioningRequest{ID: uuid.NewString(), Revision: 1, AttemptToken: uuid.NewString(), Status: "provisioning", ExecutionSlot: ownSlot}
 	owner, err := s.capacityOperationOwner(request, ctx)
 	if err != nil {
 		return err
@@ -621,6 +625,9 @@ func (s *Server) ensureRunCapacity(ctx context.Context, test *ManagedTest) (runE
 	}
 	if domainErr := s.runner.validateFleetPoolForProject(pool, test.ProjectID); domainErr != nil {
 		return domainErr
+	}
+	if pool.ExecutionSlot != ownSlot {
+		return fmt.Errorf("%w: fleet pool %s is assigned to execution slot %d (this controller holds slot %d)", errWrongExecutionSlot, pool.ID, pool.ExecutionSlot, ownSlot)
 	}
 	if strings.TrimSpace(pool.ExecutionTargetID) == "" {
 		return nil
@@ -748,11 +755,28 @@ func (s *Server) ensureRunCapacity(ctx context.Context, test *ManagedTest) (runE
 	}
 	for index := 0; index < plan.Launch; index++ {
 		intent := &storage.CapacityInstanceIntent{
-			ID: uuid.NewString(), ExecutionTargetID: target.ID, FleetPoolID: pool.ID, TestID: test.ID,
+			ID: uuid.NewString(), ExecutionTargetID: target.ID, FleetPoolID: pool.ID, ExecutionSlot: ownSlot, TestID: test.ID,
 			ProvisioningRequestID: request.ID, ClientToken: fmt.Sprintf("%s-%d", request.ID, index),
 			LaunchNonce: uuid.NewString(), GeneratorID: uuid.NewString(), CleanupDeadline: &cleanupDeadline,
 		}
-		if err := intentStore.CreateCapacityInstanceIntent(intent); err != nil {
+		if s.runner != nil && s.runner.durableExecutionFence {
+			fencedIntentStore, ok := s.store.(interface {
+				CreateCapacityInstanceIntentIfLeaseTermHeld(*storage.CapacityInstanceIntent, string, string, string, string, uint64) (bool, error)
+			})
+			if !ok {
+				return errors.New("storage backend does not support lease-fenced run capacity intents")
+			}
+			created, createErr := fencedIntentStore.CreateCapacityInstanceIntentIfLeaseTermHeld(
+				intent, request.ID, request.AttemptToken,
+				s.runner.executionLeaseName(), owner.term.ownerID, owner.term.generation,
+			)
+			if createErr != nil {
+				return createErr
+			}
+			if !created {
+				return errNotExecutionLeader
+			}
+		} else if err := intentStore.CreateCapacityInstanceIntent(intent); err != nil {
 			return err
 		}
 		intents = append(intents, intent)
@@ -1077,7 +1101,7 @@ func (s *Server) markCapacityIntentsTerminated(intents []*storage.CapacityInstan
 		expected := intent.UpdatedAt
 		intent.State = storage.CapacityIntentTerminated
 		intent.ArchiveState = archiveState
-		if updated, err := updateOwnedCapacityIntent(store, intent, expected, owners); err != nil || !updated {
+		if updated, err := s.updateCapacityIntentUnderExecutionTerm(store, intent, expected, owners...); err != nil || !updated {
 			slog.Warn("persist terminated capacity intent", "intent_id", intent.ID, "error", err)
 			continue
 		}
@@ -1116,15 +1140,19 @@ func (s *Server) releaseRunCapacity(test *ManagedTest, archiveTerminal bool) {
 		slog.Error("list run capacity for teardown", "test_id", test.ID, "error", err)
 		return
 	}
+	ownSlot := 0
+	if s.runner != nil {
+		ownSlot = s.runner.runnerExecutionSlot()
+	}
 	byPool := make(map[string][]*storage.CapacityInstanceIntent)
 	for _, intent := range intents {
-		if intent != nil && intent.TestID == test.ID && intent.State != storage.CapacityIntentTerminated {
+		if intent != nil && intent.ExecutionSlot == ownSlot && intent.TestID == test.ID && intent.State != storage.CapacityIntentTerminated {
 			byPool[intent.FleetPoolID] = append(byPool[intent.FleetPoolID], intent)
 		}
 	}
 	for poolID, poolIntents := range byPool {
 		pool, err := s.store.GetFleetPool(poolID)
-		if err != nil {
+		if err != nil || pool.ExecutionSlot != ownSlot {
 			continue
 		}
 		backend, target, err := s.capacityBackendForMaintenance(context.Background(), pool)
@@ -1188,9 +1216,10 @@ func (s *Server) reconcileOrphanedCapacityForTerm(ctx context.Context, generatio
 	if err != nil {
 		return err
 	}
+	ownSlot := s.runner.runnerExecutionSlot()
 	byPool := make(map[string][]*storage.CapacityInstanceIntent)
 	for _, intent := range intents {
-		if intent != nil && intent.State != storage.CapacityIntentTerminated {
+		if intent != nil && intent.ExecutionSlot == ownSlot && intent.State != storage.CapacityIntentTerminated {
 			byPool[intent.FleetPoolID] = append(byPool[intent.FleetPoolID], intent)
 		}
 	}
@@ -1220,7 +1249,7 @@ func (s *Server) reconcileOrphanedCapacityForTerm(ctx context.Context, generatio
 		if pool == nil || s.capacitySweep.alreadySwept(generation, pool.ID) {
 			continue
 		}
-		if pool.ExecutionTargetID == "" {
+		if pool.ExecutionSlot != ownSlot || pool.ExecutionTargetID == "" {
 			s.capacitySweep.markSwept(generation, pool.ID)
 			continue
 		}
@@ -1334,7 +1363,7 @@ func (s *Server) sweepOrphanedPoolCapacity(ctx context.Context, intentStore stor
 				} else {
 					candidate.State = storage.CapacityIntentLaunching
 				}
-				updated, updateErr := intentStore.UpdateCapacityInstanceIntentIfUnchanged(candidate, expected)
+				updated, updateErr := s.updateCapacityIntentUnderExecutionTerm(intentStore, candidate, expected)
 				if updateErr != nil {
 					return fmt.Errorf("persist adopted provider instance %s: %w", instance.ProviderID, updateErr)
 				}
