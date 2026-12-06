@@ -3418,8 +3418,8 @@ func (tr *TestRunner) upgradeExistingStopTeardownRetryIntent(testID string, forc
 
 func (tr *TestRunner) runStopTeardownRetryWorker(testID, retryKey string) {
 	delay := executionPlanRetryInitialDelay
-	for tr.executionPlanRetryAllowed() {
-		if !tr.waitExecutionPlanRetry(delay) {
+	for tr.executionSlotRetryAllowed() {
+		if !tr.waitExecutionSlotRetry(delay) {
 			break
 		}
 
@@ -3951,18 +3951,18 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 		tr.mu.Lock()
 		if !tr.isExecutionLeader() {
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
 			return nil, errNotExecutionLeader
 		}
 		test, ok = tr.tests[id]
 		if !ok {
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
 			return nil, fmt.Errorf("test not found: %s", id)
 		}
 		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
 			return nil, err
 		}
 		if test.remoteFinalizing || test.Status != "RUNNING" {
@@ -3970,7 +3970,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 			status := test.Status
 			finalizing := test.remoteFinalizing
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 			if finalizing {
 				return nil, fmt.Errorf("test is finalizing and cannot be scaled")
 			}
@@ -3980,13 +3980,13 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 		if !found {
 			floor := activeAndRampFloorVUsersLocked(test)
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 			return nil, fmt.Errorf("group not found: %s", groupName)
 		}
 		if _, err := tr.vuserScaleProposalWithEvidenceLocked(test, groupName, targetVUsers, now, evidence); err != nil {
 			floor := activeAndRampFloorVUsersLocked(test)
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 			return nil, err
 		}
 	}
@@ -4004,7 +4004,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 				adjs = append(adjs, prevAdj)
 			}
 			merged := tr.ensureQuotaShrinkAdjustment(id, floor, true, adjs...)
-			_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), merged, floor, false)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(merged, floor, false)
 		}
 		return nil, nil
 	}
@@ -4051,7 +4051,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 	projectID := normalizeProjectID(test.ProjectID)
 	tr.mu.Unlock()
 	if hasPrev && newFloor < curReserved && !opts.deferQuotaRelease {
-		_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), runtimeQuotaAdjustment{
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(runtimeQuotaAdjustment{
 			applied:          true,
 			testID:           id,
 			previousReserved: newFloor,
@@ -4777,14 +4777,14 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 		id = tr.resolveRefKeyLocked(id)
 		if err := tr.requireTestExecutionSlotLocked(tr.tests[id]); err != nil {
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
 			return err
 		}
 		if guard != nil {
 			if err := guard(tr.tests[id]); err != nil {
 				floor := activeAndRampFloorVUsersLocked(tr.tests[id])
 				tr.mu.Unlock()
-				tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+				tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 				return err
 			}
 		}
@@ -4793,7 +4793,7 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 	if err != nil {
 		floor := activeAndRampFloorVUsersLocked(tr.tests[id])
 		tr.mu.Unlock()
-		tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 		return err
 	}
 	test := reservation.test
@@ -5538,19 +5538,19 @@ func (tr *TestRunner) adjustDurationInternal(id string, newDuration time.Duratio
 		tr.mu.Lock()
 		if !tr.isExecutionLeader() {
 			tr.mu.Unlock()
-			_ = tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
 			return errNotExecutionLeader
 		}
 		test, ok = tr.tests[id]
 		if !ok {
 			tr.mu.Unlock()
-			_ = tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, true)
 			return fmt.Errorf("test not found: %s", id)
 		}
 		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
 			floor := activeAndRampFloorVUsersLocked(test)
 			tr.mu.Unlock()
-			_ = tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 			return err
 		}
 		oldDuration = test.Duration
@@ -5561,7 +5561,7 @@ func (tr *TestRunner) adjustDurationInternal(id string, newDuration time.Duratio
 			floor := activeAndRampFloorVUsersLocked(test)
 			test.CapacityWindowEndAt = cloneTimePtr(previousWindowEnd)
 			tr.mu.Unlock()
-			_ = tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 			return err
 		}
 	}
@@ -5570,14 +5570,14 @@ func (tr *TestRunner) adjustDurationInternal(id string, newDuration time.Duratio
 			floor := activeAndRampFloorVUsersLocked(test)
 			test.CapacityWindowEndAt = cloneTimePtr(previousWindowEnd)
 			tr.mu.Unlock()
-			_ = tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 			return err
 		}
 		if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
 			floor := activeAndRampFloorVUsersLocked(test)
 			test.CapacityWindowEndAt = cloneTimePtr(previousWindowEnd)
 			tr.mu.Unlock()
-			_ = tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
 			return err
 		}
 	}
@@ -5605,7 +5605,7 @@ func (tr *TestRunner) adjustDurationInternal(id string, newDuration time.Duratio
 			cur.durationAdjustmentPrevious = 0
 		}
 		tr.mu.Unlock()
-		_ = tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floorAfter)
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floorAfter, true)
 		return fmt.Errorf("persist duration reservation: %w", err)
 	}
 	if err := tr.applyDurationAdjustment(test, multiEngine, backend, newDuration); err != nil {

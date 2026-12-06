@@ -681,7 +681,7 @@ func (tr *TestRunner) rollbackRuntimeAdjustment(id string, duration time.Duratio
 		}
 	}
 	if releaseAdj.applied {
-		if err := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), releaseAdj, floor, quotaAdj.applied && windowExtended); err != nil {
+		if err := tr.releaseRuntimeQuotaAdjustmentWithRetry(releaseAdj, floor, quotaAdj.applied && windowExtended); err != nil {
 			compensationErr = errors.Join(compensationErr, fmt.Errorf("release runtime quota reservation: %w", err))
 		}
 	}

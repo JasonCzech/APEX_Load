@@ -879,8 +879,8 @@ func (tr *TestRunner) enqueueCapacityReservationReleaseRetry(testID, slotID stri
 	go func() {
 		defer tr.endExecutionPlanRetry(key)
 		delay := executionPlanRetryInitialDelay
-		for tr.executionPlanRetryAllowed() {
-			if !tr.waitExecutionPlanRetry(delay) {
+		for tr.executionSlotRetryAllowed() {
+			if !tr.waitExecutionSlotRetry(delay) {
 				return
 			}
 			err := tr.releaseCapacityReservationBinding(testID, slotID)

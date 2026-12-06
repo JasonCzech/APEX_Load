@@ -2076,7 +2076,7 @@ register(Scenario(
     prepare=prepare_scaleout(max_slots=2, autoscaling=True, standbys=1, controllers=3),
     load={"duration": 30, "fault_at": 10, "quiet": 5},
     expect={"scaleout": True, "leader_loss": False, "load": "any", "watched_slot": 1, "docker_heavy": True,
-            "terminal": ["COMPLETE", "COMPLETED"], "skip": ["I2"]},
+            "terminal": ["COMPLETE", "COMPLETED"]},
 ))
 
 
@@ -2485,7 +2485,7 @@ register(Scenario(
     load={"duration": 85, "fault_at": 12, "quiet": 8},
     expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
             "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": True,
-            "watched_slot": 1, "dual_loss": True, "skip": ["I7"]},
+            "watched_slot": 1, "dual_loss": True},
 ))
 
 
@@ -2572,40 +2572,100 @@ register(Scenario(
 # S16: Worker killed right around start grant -> never runs twice, returns cleanly / recovers on successor.
 def s16_kill_at_grant_boundary(run) -> None:
     holders = _wait_slot_holders(run, (0, 1))
+    primary, worker1 = holders[0], holders[1]
+    w1_idx = halab.controller_index(worker1)
     run.script_id = run.seed_script()
     p1 = _create_slot_pool(run, "s16-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
-    t1_id = run.create_test("s16-grant-race", duration=45, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1, "failover_policy": "continue"})
-    _set_watched(run, t1_id)
     import threading
-    res: dict = {}
-    th = threading.Thread(target=lambda: res.update(start=run.start_test(t1_id)))
+
+    # Phase 1: Kill worker between Primary grant write ('granted') and worker's first DB commit.
+    t1_id = run.create_test("s16-grant-before-commit", duration=20, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1, "failover_policy": "continue"})
+    _set_watched(run, t1_id)
+    faults.latency(f"{primary}:peer-{w1_idx}", 1500, 0)
+    res1: dict = {}
+    th1 = threading.Thread(target=lambda: res1.update(start=run.start_test(t1_id)))
     run.t0 = time.time()
-    th.start()
-    kill_state = ""
-    poll_deadline = time.time() + 10
-    while time.time() < poll_deadline:
-        row_state = halab.psql(f"SELECT status || ':' || COALESCE(placement_state,'') FROM tests WHERE id = '{t1_id}'")
-        if row_state.startswith("RUNNING:"):
-            kill_state = row_state
+    th1.start()
+    kill1_state = ""
+    poll_deadline1 = time.time() + 10
+    while time.time() < poll_deadline1:
+        row_state = halab.psql(f"SELECT status || ':' || COALESCE(placement_state,'') FROM tests WHERE id = '{t1_id}'").strip()
+        if row_state.endswith(":granted"):
+            kill1_state = row_state
             break
-        time.sleep(0.03)
-    worker = holders[1]
-    run.mark("leader_loss", controller=worker, slot=1, at=f"grant_commit:{kill_state or 'timeout'}")
-    faults.kill(worker)
-    th.join(25)
-    new_worker = run.wait_new_slot_holder(1, worker, timeout=90)
-    if not new_worker:
-        run.failures.append("no replacement worker took slot 1 after grant kill")
+        time.sleep(0.015)
+    run.mark("leader_loss", controller=worker1, slot=1, at=f"phase1_granted:{kill1_state or 'timeout'}")
+    faults.kill(worker1)
+    faults.heal(primary)
+    th1.join(25)
+    if not kill1_state.endswith(":granted"):
+        run.failures.append(f"s16 phase1 did not catch :granted state before kill: got {kill1_state!r}")
+    worker2 = run.wait_new_slot_holder(1, worker1, timeout=90)
+    faults.start(worker1)
+    if not worker2:
+        run.failures.append("no replacement worker took slot 1 after phase1 grant kill")
     if run.test(t1_id).get("status") in ("QUEUED", "PENDING"):
         run.start_test(t1_id)
     final1 = run.wait_terminal(120, t1_id)
-    run.notes["s16_start_res"] = str(res)[:200]
-    run.notes["s16_kill_state"] = kill_state
-    run.notes["s16_final"] = final1
     if final1 not in ("COMPLETE", "COMPLETED"):
-        run.failures.append(f"s16 run did not complete cleanly after grant kill: {final1} (res={res})")
+        run.failures.append(f"s16 phase1 run did not complete cleanly: {final1} (res={res1})")
     else:
         _wait_archive_csv(run, t1_id, timeout=45.0)
+
+    # Phase 2: Wait for a warm standby (worker1 restarted), then kill worker2 between first
+    # 'in_window' commit (INITIALIZING:in_window) and generator dispatch completion (RUNNING).
+    sb_deadline = time.time() + 45
+    while time.time() < sb_deadline:
+        st_c, body_c = run.api("GET", "/api/v1/system/controllers", timeout=5)
+        ctrls = (body_c.get("controllers") or []) if st_c == 200 and isinstance(body_c, dict) else []
+        if any(isinstance(c, dict) and c.get("execution_slot") is None and c.get("state") == "standby" for c in ctrls):
+            break
+        time.sleep(0.5)
+    t2_id = run.create_test("s16-commit-before-dispatch", duration=25, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1, "failover_policy": "continue"})
+    faults.latency(f"{worker2}:all-gen", 900, 0)
+    res2: dict = {}
+    th2 = threading.Thread(target=lambda: res2.update(start=run.start_test(t2_id)))
+    th2.start()
+    kill2_state = ""
+    poll_deadline2 = time.time() + 10
+    while time.time() < poll_deadline2:
+        row_state = halab.psql(f"SELECT status || ':' || COALESCE(placement_state,'') FROM tests WHERE id = '{t2_id}'").strip()
+        if row_state.endswith(":in_window") and not row_state.startswith("RUNNING:"):
+            kill2_state = row_state
+            break
+        if row_state.startswith("RUNNING:"):
+            kill2_state = row_state
+            break
+        time.sleep(0.01)
+    run.mark("fault_begin", service=worker2, slot=1, at=f"phase2_in_window:{kill2_state or 'timeout'}")
+    faults.kill(worker2)
+    faults.heal(worker2)
+    th2.join(25)
+    if not (kill2_state.endswith(":in_window") and not kill2_state.startswith("RUNNING:")):
+        run.failures.append(f"s16 phase2 did not catch pre-RUNNING :in_window state before kill: got {kill2_state!r}")
+    worker3 = run.wait_new_slot_holder(1, worker2, timeout=90)
+    faults.start(worker2)
+    if not worker3:
+        run.failures.append("no replacement worker took slot 1 after phase2 commit-to-dispatch kill")
+    if run.test(t2_id).get("status") in ("QUEUED", "PENDING"):
+        run.start_test(t2_id)
+    final2 = run.wait_terminal(120, t2_id)
+    t2_row = run.test(t2_id)
+    leaked_res = halab.psql("SELECT COUNT(*) FROM test_quota_reservations").strip()
+    run.notes["s16_phase1_res"] = str(res1)[:200]
+    run.notes["s16_kill1_state"] = kill1_state
+    run.notes["s16_phase1_final"] = final1
+    run.notes["s16_phase2_res"] = str(res2)[:200]
+    run.notes["s16_kill2_state"] = kill2_state
+    run.notes["s16_phase2_final"] = final2
+    run.notes["s16_phase2_slot"] = t2_row.get("execution_slot")
+    run.notes["s16_leaked_quota_reservations"] = leaked_res
+    if t2_row.get("execution_slot") != 1:
+        run.failures.append(f"s16 phase2 run lost slot stamp: slot={t2_row.get('execution_slot')}, want 1")
+    if final2 not in ("FAILED", "COMPLETE", "COMPLETED"):
+        run.failures.append(f"s16 phase2 run ended in unexpected status after commit-to-dispatch kill: {final2} (res={res2})")
+    if leaked_res != "0":
+        run.failures.append(f"s16 leaked test_quota_reservations: {leaked_res}")
 
 
 register(Scenario(
@@ -2615,7 +2675,7 @@ register(Scenario(
     load={"duration": 45, "fault_at": 1, "quiet": 5},
     expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
             "terminal": ["COMPLETE", "COMPLETED"],
-            "load": "any", "leader_loss": True, "watched_slot": 1, "expect_failover_report": True},
+            "load": "any", "leader_loss": True, "watched_slot": 1},
 ))
 
 
@@ -2832,28 +2892,50 @@ def s22_grant_term_rotation(run) -> None:
     p1 = _create_slot_pool(run, "s22-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
     t1_id = run.create_test("s22-term-rotate", duration=30, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1})
     _set_watched(run, t1_id)
-    # Slow peer link so worker term rotates right as start grant dispatches.
-    faults.latency(f"{primary}:peer-{w_idx}", 800, 50)
+    gen_before_raw = halab.psql("SELECT COALESCE(generation, 0) FROM scheduler_leases WHERE name = 'controller-execution-slot-1'").strip()
+    gen_before = int(gen_before_raw or "0")
+    # Slow peer link so worker term rotates while the test holds a durable grant.
+    faults.latency(f"{primary}:peer-{w_idx}", 1500, 50)
     import threading
     res: dict = {}
     th = threading.Thread(target=lambda: res.update(start=run.start_test(t1_id)))
     run.t0 = time.time()
     th.start()
-    time.sleep(0.2)
-    faults.term(worker, grace=1)
+    saw_granted = False
+    grant_deadline = time.time() + 10
+    while time.time() < grant_deadline:
+        ps = halab.psql(f"SELECT COALESCE(placement_state,'') FROM tests WHERE id = '{t1_id}'").strip()
+        if ps == "granted":
+            saw_granted = True
+            break
+        time.sleep(0.015)
+    run.mark("fault_begin", service=worker, slot=1, at=f"grant_term_rotate:granted={saw_granted}")
+    faults.term(worker, grace=2)
     th.join(25)
     faults.heal(primary)
     new_w = run.wait_new_slot_holder(1, worker, timeout=90)
     faults.start(worker)
-    if not new_w:
-        run.failures.append("slot 1 did not rotate to successor after term stop")
+    gen_after_raw = halab.psql("SELECT COALESCE(generation, 0) FROM scheduler_leases WHERE name = 'controller-execution-slot-1'").strip()
+    gen_after = int(gen_after_raw or "0")
+    if not saw_granted:
+        run.failures.append("s22 did not observe durable 'granted' placement state before term rotation")
+    if not new_w or gen_after <= gen_before:
+        run.failures.append(f"slot 1 did not rotate generation on grant term rotation: new_w={new_w} gen_before={gen_before} gen_after={gen_after}")
     if run.test(t1_id).get("status") in ("QUEUED", "PENDING"):
         run.start_test(t1_id)
     final1 = run.wait_terminal(90, t1_id)
+    leaked_res = halab.psql("SELECT COUNT(*) FROM test_quota_reservations").strip()
+    run.notes["s22_saw_granted"] = saw_granted
+    run.notes["s22_gen_before"] = gen_before
+    run.notes["s22_gen_after"] = gen_after
+    run.notes["s22_start_res"] = str(res)[:200]
+    run.notes["s22_leaked_quota_reservations"] = leaked_res
     if final1 not in ("COMPLETE", "COMPLETED"):
         run.failures.append(f"s22 run did not complete: {final1} (res={res})")
     else:
         _wait_archive_csv(run, t1_id, timeout=45.0)
+    if leaked_res != "0":
+        run.failures.append(f"s22 leaked test_quota_reservations: {leaked_res}")
 
 
 register(Scenario(

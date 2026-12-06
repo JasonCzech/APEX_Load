@@ -85,6 +85,10 @@ Minimum production values:
   deployment-specific GitHub Actions OIDC audience
 - `keda.azureMonitor.identityId` and `keda.azureMonitor.serverAddress` when
   `keda.azureMonitor.enabled=true`
+- Pre-created Kubernetes Secret `controller.scaleOut.peerSecretName` (default
+  `apexload-controller-peer`, key `peer.key` holding an HMAC-SHA256 peer keyring
+  JSON or 32-byte key) when `controller.scaleOut.enabled=true` — the chart
+  does not generate it so all controller replicas share one HMAC keyring
 
 Set `controller.ciOIDCAudience` only when an explicit fixed audience is required
 by policy. Production and HA controllers fail CI discovery/exchange closed when

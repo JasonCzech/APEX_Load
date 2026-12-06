@@ -81,6 +81,7 @@ type scaleOutDoc struct {
 				AutomountServiceAccountToken  *bool `yaml:"automountServiceAccountToken"`
 				Containers                    []struct {
 					Name         string        `yaml:"name"`
+					Image        string        `yaml:"image"`
 					Env          []scaleOutEnv `yaml:"env"`
 					EnvFrom      []any         `yaml:"envFrom"`
 					VolumeMounts []struct {
@@ -140,7 +141,9 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 	slotCtrlSlices := make(map[string]bool)
 	slotGenSvcs := make(map[string]bool)
 	slotGenSts := make(map[string]bool)
+	slotGenImages := make(map[string]string)
 	slotGenPDBs := make(map[string]bool)
+	slot0GenImage := ""
 	for _, doc := range docs {
 		switch {
 		case doc.Kind == "ConfigMap" && doc.Metadata.Name == "apexload-data-platform":
@@ -248,10 +251,18 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			sawControllerPDB = true
 		case doc.Kind == "PodDisruptionBudget" && strings.HasPrefix(doc.Metadata.Name, "apexload-generator-slot-"):
 			slotGenPDBs[doc.Metadata.Name] = true
+		case doc.Kind == "StatefulSet" && doc.Metadata.Name == "apexload-generator":
+			if len(doc.Spec.Template.Spec.Containers) > 0 {
+				slot0GenImage = strings.TrimSpace(doc.Spec.Template.Spec.Containers[0].Image)
+			}
 		case doc.Kind == "StatefulSet" && strings.HasPrefix(doc.Metadata.Name, "apexload-generator-slot-"):
 			if doc.Spec.Replicas == nil || *doc.Spec.Replicas != 0 {
 				t.Fatalf("worker generator %s replicas = %v, want 0", doc.Metadata.Name, doc.Spec.Replicas)
 			}
+			if len(doc.Spec.Template.Spec.Containers) == 0 || strings.TrimSpace(doc.Spec.Template.Spec.Containers[0].Image) == "" {
+				t.Fatalf("worker generator %s missing container image", doc.Metadata.Name)
+			}
+			slotGenImages[doc.Metadata.Name] = strings.TrimSpace(doc.Spec.Template.Spec.Containers[0].Image)
 			slotGenSts[doc.Metadata.Name] = true
 		case doc.Kind == "Ingress" && doc.Metadata.Name == "apexload-controller":
 			sawIngress = true
@@ -328,6 +339,17 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			sawController, sawActiveService, sawEndpointSlice, sawIngress, sawNetworkPolicy, sawControllerPeer,
 			sawSlotGeneratorsNetp, sawSlotConfigMap, sawEndpointRole,
 			len(slotCtrlSvcs), len(slotCtrlSlices), len(slotGenSvcs), len(slotGenSts))
+	}
+	if slot0GenImage == "" {
+		t.Fatal("missing slot-0 apexload-generator image in rendered scale-out manifests")
+	}
+	for name, img := range slotGenImages {
+		if img != slot0GenImage {
+			t.Fatalf("worker generator %s image = %q, want %q (must match transformed slot-0 image)", name, img, slot0GenImage)
+		}
+		if img == "apexload-generator:0.1.0" {
+			t.Fatalf("worker generator %s image = %q kept bare unqualified default tag", name, img)
+		}
 	}
 	if sawControllerPDB && len(slotGenPDBs) != 7 {
 		t.Fatalf("missing per-slot generator PDBs: got %d (%v), want 7", len(slotGenPDBs), slotGenPDBs)

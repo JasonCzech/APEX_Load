@@ -2527,6 +2527,11 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fanoutBacked := s.scaleOutEnabled || (s.haExecution && !s.runner.holdsExecutionLeadership())
+	if fanoutBacked && s.remoteFanoutConfigured() && !s.fanoutSubscribed.Load() {
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusServiceUnavailable, "live event fan-out is temporarily unavailable")
+		return
+	}
 	s.hub.serveProjectWSWithFanout(w, r, projectID, fanoutBacked, func() bool { return authorize(context.Background(), projectID, false, false) }, nil, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }
 

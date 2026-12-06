@@ -185,3 +185,7 @@ patches:
       - op: add
         path: /spec/maxUnavailable
         value: 1
+images:
+  - name: apexload-generator
+    newName: changeme.dkr.ecr.changeme-region.amazonaws.com/apexload-generator
+    newTag: 0.1.0

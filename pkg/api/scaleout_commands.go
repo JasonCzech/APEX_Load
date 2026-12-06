@@ -873,8 +873,12 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 }
 
 func (tr *TestRunner) releaseRuntimeQuotaAdjustmentBestEffort(adj runtimeQuotaAdjustment, floorVUsers int, updateWindowEnd bool) {
+	_ = tr.releaseRuntimeQuotaAdjustmentWithRetry(adj, floorVUsers, updateWindowEnd)
+}
+
+func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdjustment, floorVUsers int, updateWindowEnd bool) error {
 	if tr == nil || !adj.applied || strings.TrimSpace(adj.testID) == "" {
-		return
+		return nil
 	}
 	if adj.usedPrimaryRPC {
 		if adj.workerSlot == 0 {
@@ -884,9 +888,10 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentBestEffort(adj runtimeQuotaAd
 			_, adj.executionGeneration = tr.leadership.executionLeaseTerm()
 		}
 	}
-	if err := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), adj, floorVUsers, updateWindowEnd); err != nil {
+	err := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), adj, floorVUsers, updateWindowEnd)
+	if err != nil {
 		if errors.Is(err, storage.ErrTestQuotaReservationConflict) {
-			return
+			return err
 		}
 		retryKey := fmt.Sprintf("quota-release:%s:%d", adj.testID, adj.workerSlot)
 		tr.enqueueTerminalRetry(retryKey, "release runtime quota reservation", func() error {
@@ -905,4 +910,5 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentBestEffort(adj runtimeQuotaAd
 			return relErr
 		})
 	}
+	return err
 }

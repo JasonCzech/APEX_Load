@@ -141,6 +141,17 @@ func (d *generatorDiscovery) trigger() {
 	}
 }
 
+func (d *generatorDiscovery) invalidateApplied() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.lastApplied = ""
+	d.lastComplete = false
+	d.lastResolved = 0
+	d.mu.Unlock()
+}
+
 func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generatorDiscoverySpec, disallowed map[string]struct{}) bool {
 	if d == nil {
 		return false

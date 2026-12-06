@@ -11,8 +11,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,14 +206,58 @@ var peerForwardedSignedHeaders = []string{
 	"Cookie",
 	"X-APEXLoad-API-Key",
 	"X-Auth-Request-User",
+	"X-Auth-Request-Name",
 	"X-Auth-Request-Email",
 	"X-Auth-Request-Groups",
 	"X-APEXLoad-Roles",
+	"X-APEXLoad-Project-Roles",
+	"X-APEXLoad-Domain-Roles",
+	"X-APEXLoad-Application-Repository-Roles",
 	"X-APEXLoad-Proxy-Secret",
 	"X-Forwarded-For",
 	"X-Forwarded-Host",
 	"X-Forwarded-Proto",
 	"Forwarded",
+}
+
+func (s *Server) effectivePeerForwardedSignedHeaders() []string {
+	if s == nil || s.runner == nil {
+		return peerForwardedSignedHeaders
+	}
+	auth := s.authSettingsForRequest()
+	seen := make(map[string]struct{}, len(peerForwardedSignedHeaders)+8)
+	for _, h := range peerForwardedSignedHeaders {
+		seen[textproto.CanonicalMIMEHeaderKey(h)] = struct{}{}
+	}
+	var extras []string
+	for _, raw := range []string{
+		auth.UserHeader,
+		auth.NameHeader,
+		auth.EmailHeader,
+		auth.RolesHeader,
+		auth.ProjectRolesHeader,
+		auth.DomainRolesHeader,
+		auth.RepositoryRolesHeader,
+	} {
+		h := strings.TrimSpace(raw)
+		if h == "" {
+			continue
+		}
+		canon := textproto.CanonicalMIMEHeaderKey(h)
+		if _, exists := seen[canon]; exists {
+			continue
+		}
+		seen[canon] = struct{}{}
+		extras = append(extras, canon)
+	}
+	if len(extras) == 0 {
+		return peerForwardedSignedHeaders
+	}
+	sort.Strings(extras)
+	out := make([]string, 0, len(peerForwardedSignedHeaders)+len(extras))
+	out = append(out, peerForwardedSignedHeaders...)
+	out = append(out, extras...)
+	return out
 }
 
 func peerRequestHost(r *http.Request) string {
@@ -228,8 +274,12 @@ func peerRequestHost(r *http.Request) string {
 }
 
 func peerForwardedHeadersDigest(h http.Header) string {
+	return peerForwardedHeadersDigestForHeaders(h, peerForwardedSignedHeaders)
+}
+
+func peerForwardedHeadersDigestForHeaders(h http.Header, headers []string) string {
 	var b strings.Builder
-	for _, name := range peerForwardedSignedHeaders {
+	for _, name := range headers {
 		appendLenPrefixed(&b, name)
 		if h == nil {
 			appendLenPrefixed(&b, "")
@@ -371,15 +421,20 @@ func (s *Server) signPeerRequestWithKey(req *http.Request, key []byte, keyID, or
 		keyID = peerKeyIDActive
 	}
 	nonce := generatePeerNonce()
+	isCommand := isInternalPeerCommandRequest(req)
 	bodySHA256 := ""
-	if isInternalPeerCommandRequest(req) {
+	if isCommand {
 		var err error
 		bodySHA256, err = computePeerBodySHA256AndRewind(req)
 		if err != nil {
 			return err
 		}
 	}
-	headersDigest := peerForwardedHeadersDigest(req.Header)
+	signedHeaders := peerForwardedSignedHeaders
+	if !isCommand {
+		signedHeaders = s.effectivePeerForwardedSignedHeaders()
+	}
+	headersDigest := peerForwardedHeadersDigestForHeaders(req.Header, signedHeaders)
 	msg := peerCanonicalMessage(req.Method, urlPathAndQuery(req.URL), peerRequestHost(req), hop, ts, keyID, controllerID, origRemoteAddr, origProto, nonce, bodySHA256, headersDigest)
 	sig := signPeerCanonicalMessage(key, msg)
 
@@ -531,7 +586,11 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 			return r, false
 		}
 	}
-	headersDigest := peerForwardedHeadersDigest(r.Header)
+	signedHeaders := peerForwardedSignedHeaders
+	if !isCommand {
+		signedHeaders = s.effectivePeerForwardedSignedHeaders()
+	}
+	headersDigest := peerForwardedHeadersDigestForHeaders(r.Header, signedHeaders)
 	canonical := peerCanonicalMessage(r.Method, urlPathAndQuery(r.URL), peerRequestHost(r), hop, tsStr, keyID, sourceController, origRemoteAddr, origProto, nonce, bodySHA256, headersDigest)
 	ring, ringErr := s.peerKeyRing.currentRing()
 	verified := ringErr == nil && verifyPeerSignatureWithRing(ring, keyID, canonical, sig)

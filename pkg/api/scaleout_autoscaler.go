@@ -21,10 +21,17 @@ const (
 	scaleOutAutoscalerInterval    = 5 * time.Second
 	scaleOutAutoscalerEvalTimeout = 4 * time.Second
 	scaleOutDemandRecentWindow    = 30 * time.Second
+	scaleOutMaxSlotsCap           = 64
+	orphanRecoveryCacheTTL        = time.Second
 	podDeletionCostAnnotationKey  = "controller.kubernetes.io/pod-deletion-cost"
 	podDeletionCostRetiringValue  = "-2147483647"
 	defaultControllerPodSelector  = "app.kubernetes.io/name=apexload-controller,app.kubernetes.io/component=controller"
 )
+
+type orphanRecoveryCacheEntry struct {
+	needed    bool
+	checkedAt time.Time
+}
 
 type controllerScaleStateReader interface {
 	GetControllerScaleStateContext(ctx context.Context) (storage.ControllerScaleState, error)
@@ -204,16 +211,18 @@ func (s *Server) isSlotOpenForPlacement(slot int) bool {
 		return false
 	}
 	st, ok := s.cachedScaleOutState()
-	if !s.scaleOutAutoscaling {
+	if !ok {
+		st, ok = s.ensureScaleOutStateLoadedForContention()
 		if !ok {
-			return true
+			// Fail closed on cold/unavailable scale-out state so placements never
+			// target draining, retired, or closed worker slots.
+			return false
 		}
+	}
+	if !s.scaleOutAutoscaling {
 		return !slices.Contains(st.DrainingSlots, slot) &&
 			!slices.Contains(st.ManualDrainSlots, slot) &&
 			!slices.Contains(st.RetiredSlots, slot)
-	}
-	if !ok {
-		return true
 	}
 	if slot >= st.DesiredSlots {
 		return false
@@ -237,6 +246,74 @@ func (s *Server) ensureScaleOutStateLoadedForContention() (storage.ControllerSca
 	return refreshed, true
 }
 
+func (s *Server) maxTrackedScaleOutSlots() int {
+	if s == nil {
+		return 1
+	}
+	limit := s.effectiveMaxSlots()
+	s.scaleOutStateMu.RLock()
+	if s.maxObservedScaleOutSlots > limit {
+		limit = s.maxObservedScaleOutSlots
+	}
+	if s.scaleOutStateLoaded {
+		if s.scaleOutState.DesiredSlots > limit {
+			limit = s.scaleOutState.DesiredSlots
+		}
+		for _, lists := range [][]int{s.scaleOutState.DrainingSlots, s.scaleOutState.ManualDrainSlots, s.scaleOutState.RetiredSlots} {
+			for _, slot := range lists {
+				if slot+1 > limit {
+					limit = slot + 1
+				}
+			}
+		}
+	}
+	s.scaleOutStateMu.RUnlock()
+	if limit > scaleOutMaxSlotsCap {
+		return scaleOutMaxSlotsCap
+	}
+	return max(1, limit)
+}
+
+func (s *Server) workerSlotNeedsOrphanRecovery(slot int) bool {
+	if s == nil || !s.scaleOutEnabled || slot < 1 || slot >= scaleOutMaxSlotsCap || s.store == nil {
+		return false
+	}
+	emptinessReader, ok := s.store.(workerSlotEmptinessReader)
+	if !ok {
+		return false
+	}
+	now := time.Now()
+	s.orphanRecoveryCacheMu.Lock()
+	if s.orphanRecoveryCache != nil {
+		if entry, exists := s.orphanRecoveryCache[slot]; exists && now.Sub(entry.checkedAt) < orphanRecoveryCacheTTL {
+			s.orphanRecoveryCacheMu.Unlock()
+			return entry.needed
+		}
+	}
+	s.orphanRecoveryCacheMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	emptiness, err := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+	needed := false
+	if err == nil && !emptiness.LiveLease {
+		needed = emptiness.ActiveTests > 0 ||
+			emptiness.PendingGrants > 0 ||
+			emptiness.QuotaReservations > 0 ||
+			emptiness.PendingArchives > 0 ||
+			emptiness.ProvisioningReqs > 0 ||
+			emptiness.CapacityIntents > 0 ||
+			emptiness.OpenLiveTables > 0
+	}
+	s.orphanRecoveryCacheMu.Lock()
+	if s.orphanRecoveryCache == nil {
+		s.orphanRecoveryCache = make(map[int]orphanRecoveryCacheEntry)
+	}
+	s.orphanRecoveryCache[slot] = orphanRecoveryCacheEntry{needed: needed, checkedAt: time.Now()}
+	s.orphanRecoveryCacheMu.Unlock()
+	return needed
+}
+
 func (s *Server) isControllerSlotContentionAllowed(slot int) bool {
 	if s == nil || !s.scaleOutEnabled {
 		return slot == 0
@@ -247,8 +324,11 @@ func (s *Server) isControllerSlotContentionAllowed(slot int) bool {
 	if slot == 0 {
 		return true
 	}
-	if slot >= s.effectiveMaxSlots() {
+	if slot >= scaleOutMaxSlotsCap {
 		return false
+	}
+	if slot >= s.effectiveMaxSlots() {
+		return s.workerSlotNeedsOrphanRecovery(slot)
 	}
 	st, ok := s.cachedScaleOutState()
 	if !s.scaleOutAutoscaling {
@@ -260,23 +340,27 @@ func (s *Server) isControllerSlotContentionAllowed(slot int) bool {
 		if !ok {
 			return true
 		}
-		return !slices.Contains(st.DrainingSlots, slot) &&
-			!slices.Contains(st.ManualDrainSlots, slot) &&
-			!slices.Contains(st.RetiredSlots, slot)
+		if slices.Contains(st.DrainingSlots, slot) ||
+			slices.Contains(st.ManualDrainSlots, slot) ||
+			slices.Contains(st.RetiredSlots, slot) {
+			return s.workerSlotNeedsOrphanRecovery(slot)
+		}
+		return true
 	}
 	if !ok {
 		st, ok = s.ensureScaleOutStateLoadedForContention()
 		if !ok {
-			// Before durable desired_slots can be loaded in autoscaling mode, fail closed on worker slots > 0.
-			return false
+			// Before durable desired_slots can be loaded in autoscaling mode, still recover orphaned slots.
+			return s.workerSlotNeedsOrphanRecovery(slot)
 		}
 	}
-	if slot >= st.DesiredSlots {
-		return false
+	if slot >= st.DesiredSlots ||
+		slices.Contains(st.DrainingSlots, slot) ||
+		slices.Contains(st.ManualDrainSlots, slot) ||
+		slices.Contains(st.RetiredSlots, slot) {
+		return s.workerSlotNeedsOrphanRecovery(slot)
 	}
-	return !slices.Contains(st.DrainingSlots, slot) &&
-		!slices.Contains(st.ManualDrainSlots, slot) &&
-		!slices.Contains(st.RetiredSlots, slot)
+	return true
 }
 
 func (s *Server) maybeReleaseRetiredWorkerSlot() {
@@ -314,6 +398,10 @@ func (s *Server) hasLocalActiveSlotWork(slot int) bool {
 	if s == nil {
 		return false
 	}
+	if s.leadership != nil && !s.leadership.IsAdmitted() {
+		// Keep a newly acquired slot until startup adoption/recovery admission settles.
+		return true
+	}
 	if s.hostedSessionCount() > 0 {
 		return true
 	}
@@ -321,18 +409,28 @@ func (s *Server) hasLocalActiveSlotWork(slot int) bool {
 		return false
 	}
 	s.runner.mu.RLock()
-	defer s.runner.mu.RUnlock()
 	for _, test := range s.runner.tests {
 		if test == nil {
 			continue
 		}
 		if test.grantSlot == slot && managedTestEffectivePlacementState(test) == "granted" {
+			s.runner.mu.RUnlock()
 			return true
 		}
 		if test.executionSlot != slot {
 			continue
 		}
 		if test.placementState == "in_window" || !runcontract.TerminalRunStatuses.Contains(test.Status) {
+			s.runner.mu.RUnlock()
+			return true
+		}
+	}
+	s.runner.mu.RUnlock()
+	if emptinessReader, ok := s.store.(workerSlotEmptinessReader); ok && slot >= 1 {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		emptiness, err := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+		cancel()
+		if err == nil && !emptiness.WorkEmpty() {
 			return true
 		}
 	}
@@ -706,9 +804,19 @@ func (s *Server) reconcileFixedModeManualDrains(ctx context.Context) (storage.Co
 		}
 		s.setCachedScaleOutState(saved)
 		s.broadcastScaleStateToPeers(ctx, saved)
+		if maxSlots == 1 && saved.DesiredSlots <= 1 && len(saved.DrainingSlots) == 0 && len(saved.ManualDrainSlots) == 0 && len(saved.RetiredSlots) == 0 {
+			if resetter, ok := s.store.(interface{ ResetUnboundIntendedSlotsContext(context.Context) error }); ok {
+				_ = resetter.ResetUnboundIntendedSlotsContext(ctx)
+			}
+		}
 		return saved, nil
 	}
 	s.setCachedScaleOutState(state)
+	if maxSlots == 1 && state.DesiredSlots <= 1 && len(state.DrainingSlots) == 0 && len(state.ManualDrainSlots) == 0 && len(state.RetiredSlots) == 0 {
+		if resetter, ok := s.store.(interface{ ResetUnboundIntendedSlotsContext(context.Context) error }); ok {
+			_ = resetter.ResetUnboundIntendedSlotsContext(ctx)
+		}
+	}
 	return state, nil
 }
 
@@ -718,7 +826,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	}
 	maxSlots := s.effectiveMaxSlots()
 	if s.leadership != nil {
-		s.leadership.setMaxSlots(maxSlots)
+		s.leadership.setMaxSlots(s.maxTrackedScaleOutSlots())
 	}
 	if !s.scaleOutAutoscaling || s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
 		var (
@@ -731,6 +839,9 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 			st, err = s.refreshScaleOutStateCache(ctx)
 		}
 		if err == nil {
+			if s.leadership != nil {
+				s.leadership.setMaxSlots(s.maxTrackedScaleOutSlots())
+			}
 			s.reconcileRetiringPodDeletionCost(ctx, s.isRetiringController())
 			s.maybeReleaseRetiredWorkerSlot()
 			if s.runner != nil && s.runner.isPrimaryExecutionLeader() && (s.hasDueUnboundQueuedRun(now) || s.hasPendingControllerCapacityTest()) {
@@ -993,6 +1104,8 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	}
 
 	// 4. Standby pod retirement and Q2 readiness release gate.
+	prevRetiringID := state.RetiringInstanceID
+	prevHeldDesired := state.HeldDesiredReplicas
 	hasActiveDrain := len(state.DrainingSlots) > 0
 	if !hasActiveDrain {
 		for _, ms := range state.ManualDrainSlots {
@@ -1009,15 +1122,18 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	var k8sEnabled bool
 	var k8sErr error
 	runningObservedPods := liveCount
+	activeKubePods := 0
+	pendingKubePods := false
 	if liveCount > requiredReplicas || hasActiveDrain || state.RetiringInstanceID != "" {
 		kubePods, k8sEnabled, k8sErr = s.listControllerKubePodsForQ2(ctx)
 		if k8sEnabled && k8sErr == nil {
-			activeKubePods := 0
 			runningKubePods := 0
 			for i := range kubePods {
 				if !kubePods[i].Terminating {
 					activeKubePods++
-					if !strings.EqualFold(strings.TrimSpace(kubePods[i].Phase), "Pending") {
+					if strings.EqualFold(strings.TrimSpace(kubePods[i].Phase), "Pending") {
+						pendingKubePods = true
+					} else {
 						runningKubePods++
 					}
 				}
@@ -1047,6 +1163,13 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		if state.RetiringInstanceID != "" {
 			if s.retiringPodReadyToTerminateQ2(state.RetiringInstanceID, instances, kubePods, k8sEnabled, k8sErr) {
 				state.HeldDesiredReplicas = max(requiredReplicas, observedPods-1)
+			} else if prevRetiringID != "" && state.RetiringInstanceID == prevRetiringID &&
+				prevHeldDesired >= requiredReplicas && prevHeldDesired < observedPods &&
+				k8sEnabled && k8sErr == nil && !pendingKubePods && activeKubePods <= prevHeldDesired {
+				// Q2 already released this standby and Kubernetes deleted its pod
+				// while the controller_instances heartbeat TTL is still expiring.
+				// Never re-inflate HeldDesiredReplicas back to observedPods.
+				state.HeldDesiredReplicas = max(requiredReplicas, activeKubePods)
 			} else {
 				hold := max(requiredReplicas+1, observedPods)
 				if state.HeldDesiredReplicas < hold {

@@ -117,6 +117,9 @@ controller:
       minReplicaCount: null
       maxReplicaCount: null
       prometheusServerAddress: ""
+    # Out-of-band Secret required when controller.scaleOut.enabled=true (key
+    # defaults to peer.key with a 32-byte key or peer keyring JSON). The chart
+    # does not generate it so all controller replicas share one immutable HMAC key.
     peerSecretName: apexload-controller-peer
     peerSecretKey: peer.key
     peerScheme: ""

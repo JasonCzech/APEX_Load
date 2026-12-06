@@ -182,3 +182,7 @@ patches:
       - op: add
         path: /spec/maxUnavailable
         value: 1
+images:
+  - name: apexload-generator
+    newName: registry.example.internal/apexload/apexload-generator
+    newTag: 0.1.0

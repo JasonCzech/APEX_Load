@@ -255,6 +255,14 @@ func (s *Server) controllerInstanceRole() string {
 	return "primary"
 }
 
+func (s *Server) remoteFanoutConfigured() bool {
+	if s == nil || s.cache == nil {
+		return false
+	}
+	info := s.cache.Info()
+	return cacheBackendIsRemote(info.Backend) && strings.TrimSpace(info.FanoutChannel) != ""
+}
+
 func (s *Server) isFanoutHealthy() bool {
 	return s != nil && s.fanoutSubscribed.Load()
 }
@@ -460,7 +468,7 @@ func (s *Server) resolveSlotOwner(ctx context.Context, slot int, forceFresh bool
 		obs = s.observeExecutionLeaseForSlot(slot)
 	}
 	if obs == nil || obs.State != executionLeaseStateHeld {
-		return slotOwnerTarget{}, false
+		return slotOwnerTarget{Unavailable: obs != nil && obs.State == executionLeaseStateUnavailable}, false
 	}
 	holderID := strings.TrimSpace(obs.Holder)
 	if holderID == "" {
@@ -704,7 +712,13 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 				}
 				sawOpenSlotInstance = true
 				target, ownerOK := s.resolveSlotOwner(ctx, slot, forceFresh)
-				if !ownerOK || target.ControllerID != inst.ID {
+				if !ownerOK {
+					if forceFresh && target.Unavailable {
+						break
+					}
+					continue
+				}
+				if target.ControllerID != inst.ID {
 					continue
 				}
 				if !target.Local && !validatePeerInternalAddr(target.PeerAddr) {
@@ -1277,16 +1291,19 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 	reqID := requestIDFromContext(r.Context())
 
 	responseCommitted := false
+	signedHeaders := s.effectivePeerForwardedSignedHeaders()
 	proxy := &httputil.ReverseProxy{
 		Transport:     tr,
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(targetURL)
 			pr.Out.Host = pr.In.Host
-			for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", trustedProxySecretHeader} {
-				pr.Out.Header.Del(name)
-				for _, v := range pr.In.Header.Values(name) {
-					pr.Out.Header.Add(name, v)
+			for _, name := range signedHeaders {
+				if vals := pr.In.Header.Values(name); len(vals) > 0 {
+					pr.Out.Header.Del(name)
+					for _, v := range vals {
+						pr.Out.Header.Add(name, v)
+					}
 				}
 			}
 			if reqID != "" {

@@ -488,6 +488,13 @@ func validateScaleOutDisabledOnStore(ctx context.Context, scaleOutEnabled bool, 
 	if blockers.Any() {
 		return fmt.Errorf("cannot disable APEXLOAD_CONTROLLER_SCALE_OUT while worker-slot state remains active: %s", blockers.Summary())
 	}
+	if resetter, ok := store.(interface {
+		ResetUnboundIntendedSlotsContext(context.Context) error
+	}); ok {
+		if err := resetter.ResetUnboundIntendedSlotsContext(checkCtx); err != nil {
+			return fmt.Errorf("reset advisory unbound slot hints: %w", err)
+		}
+	}
 	return nil
 }
 

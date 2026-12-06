@@ -745,11 +745,21 @@ func (tr *TestRunner) dispatchRemoteStartGrantAndHandleVerdict(
 	req *executeStartGrantRequest,
 	primaryTerm executionLeaseTerm,
 ) error {
+	_, err := tr.dispatchRemoteStartGrantWithFallback(ctx, req, primaryTerm, nil)
+	return err
+}
+
+func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
+	ctx context.Context,
+	req *executeStartGrantRequest,
+	primaryTerm executionLeaseTerm,
+	canFallbackToOtherSlot func(slot int) bool,
+) (bool, error) {
 	if tr == nil || req == nil {
-		return nil
+		return false, nil
 	}
 	if tr.peerCommandCaller == nil {
-		return &remoteGrantAdmissionUnavailableError{message: "peer command caller unavailable for remote start grant"}
+		return false, &remoteGrantAdmissionUnavailableError{message: "peer command caller unavailable for remote start grant"}
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -763,7 +773,7 @@ func (tr *TestRunner) dispatchRemoteStartGrantAndHandleVerdict(
 		// Strict No-Void-On-Timeout rule: never void 'granted' on timeout or transport error.
 		tr.sendBestEffortGrantWake(req.GrantSlot, req.TestID, req.GrantID)
 		tr.refreshTestProjectionFromStore(req.TestID)
-		return &remoteGrantAdmissionUnavailableError{
+		return false, &remoteGrantAdmissionUnavailableError{
 			message: fmt.Sprintf("worker slot %d timed out or could not be reached for grant %s: %v", req.GrantSlot, req.GrantID, err),
 			cause:   err,
 		}
@@ -771,8 +781,16 @@ func (tr *TestRunner) dispatchRemoteStartGrantAndHandleVerdict(
 	if status >= http.StatusInternalServerError && !resp.CommittedInWindow && !resp.RefusedPreWindow {
 		tr.sendBestEffortGrantWake(req.GrantSlot, req.TestID, req.GrantID)
 		tr.refreshTestProjectionFromStore(req.TestID)
-		return &remoteGrantAdmissionUnavailableError{
+		return false, &remoteGrantAdmissionUnavailableError{
 			message: fmt.Sprintf("worker slot %d returned status %d for grant %s", req.GrantSlot, status, req.GrantID),
+		}
+	}
+
+	if !resp.CommittedInWindow && (resp.ErrorCode == "start_admission_temporarily_unavailable" || resp.ErrorCode == "execution_term_ended") {
+		tr.sendBestEffortGrantWake(req.GrantSlot, req.TestID, req.GrantID)
+		tr.refreshTestProjectionFromStore(req.TestID)
+		return false, &remoteGrantAdmissionUnavailableError{
+			message: firstNonEmpty(resp.ErrorMessage, fmt.Sprintf("worker slot %d admission unavailable for grant %s (%s)", req.GrantSlot, req.GrantID, resp.ErrorCode)),
 		}
 	}
 
@@ -780,23 +798,29 @@ func (tr *TestRunner) dispatchRemoteStartGrantAndHandleVerdict(
 		// Verified peer refusal before entering window: safe to void the grant cleanly.
 		tr.voidVerifiedGrantRefusal(context.Background(), req.TestID, req.GrantID, primaryTerm)
 		tr.refreshTestProjectionFromStore(req.TestID)
+		deferReason := strings.TrimSpace(resp.DeferToPendingReason)
 		if resp.ErrorCode == "no_usable_generator" {
 			tr.setSlotGeneratorWaitBackoff(req.GrantSlot)
+		}
+		if (resp.ErrorCode == "no_usable_generator" || deferReason != "") && canFallbackToOtherSlot != nil && canFallbackToOtherSlot(req.GrantSlot) {
+			return true, nil
+		}
+		if resp.ErrorCode == "no_usable_generator" {
 			tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
 		}
-		if strings.TrimSpace(resp.DeferToPendingReason) != "" {
+		if deferReason != "" {
 			tr.mu.Lock()
 			if cur := tr.tests[req.TestID]; cur != nil && testexecIsStartable(cur.Status) {
-				_ = tr.markTestPendingLockedWithExpectedTerm(cur, resp.DeferToPendingReason, &primaryTerm)
+				_ = tr.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm)
 			}
 			tr.mu.Unlock()
 			tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
-			return nil
+			return false, nil
 		}
 		if decoded := decodeGrantResponseError(req.TestID, &resp); decoded != nil {
-			return decoded
+			return false, decoded
 		}
-		return errors.New(firstNonEmpty(resp.ErrorMessage, "worker refused start grant before execution"))
+		return false, errors.New(firstNonEmpty(resp.ErrorMessage, "worker refused start grant before execution"))
 	}
 
 	// Grant committed into window (or terminal post-shakeout outcome).
@@ -811,16 +835,16 @@ func (tr *TestRunner) dispatchRemoteStartGrantAndHandleVerdict(
 		}
 		tr.mu.Unlock()
 		tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
-		return nil
+		return false, nil
 	}
 	if !resp.Accepted && resp.ErrorCode != "" {
 		if resp.ErrorCode == "no_usable_generator" {
 			tr.setSlotGeneratorWaitBackoff(req.GrantSlot)
 			tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
 		}
-		return decodeGrantResponseError(req.TestID, &resp)
+		return false, decodeGrantResponseError(req.TestID, &resp)
 	}
-	return nil
+	return false, nil
 }
 
 func (tr *TestRunner) clearInFlightGrantReservationVUsers(testID string) {
@@ -976,7 +1000,18 @@ func (tr *TestRunner) startTestViaPrimaryPlacement(id string, opts StartTestOpti
 		if err != nil || grantReq == nil {
 			return err
 		}
-		return tr.dispatchRemoteStartGrantAndHandleVerdict(ctx, grantReq, primaryTerm)
+		retryOther, err := tr.dispatchRemoteStartGrantWithFallback(ctx, grantReq, primaryTerm, func(refusedSlot int) bool {
+			if excludedSlots == nil {
+				excludedSlots = make(map[int]bool)
+			}
+			excludedSlots[refusedSlot] = true
+			retrySel, retryErr := tr.selectEligibleSlotExcludingForTest(ctx, resolvedID, opts, false, excludedSlots)
+			return retryErr == nil && retrySel.Candidate != nil
+		})
+		if retryOther {
+			continue
+		}
+		return err
 	}
 }
 
@@ -1089,6 +1124,27 @@ func (s *Server) handleInternalExecuteStartGrant(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func (s *Server) resolvePostCommitOwnershipLossGrantResponse(testID, contextPrefix string, persistErr error) executeStartGrantResponse {
+	var resp executeStartGrantResponse
+	if s != nil && s.store != nil {
+		if rec, err := s.store.GetTest(testID); err == nil && rec != nil && strings.EqualFold(strings.TrimSpace(rec.PlacementState), "in_window") {
+			resp.Accepted = true
+			resp.CommittedInWindow = true
+			resp.RefusedPreWindow = false
+			resp.OutcomeStatus = rec.Status
+			if s.runner != nil {
+				if mt, ok := s.runner.GetTest(testID); ok {
+					resp.Test = maskManagedTest(mt)
+				}
+			}
+			return resp
+		}
+	}
+	encodeStartErrorForGrantResponse(fmt.Errorf("%s: %w", contextPrefix, persistErr), &resp)
+	resp.RefusedPreWindow = false
+	return resp
+}
+
 func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGrantRequest) executeStartGrantResponse {
 	resp := executeStartGrantResponse{
 		GrantID:         req.GrantID,
@@ -1130,7 +1186,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 
 	unlockControl, err := tr.lockTestLifecycleControl(ctx, req.TestID)
 	if err != nil {
-		resp.RefusedPreWindow = true
+		resp.RefusedPreWindow = false
 		resp.ErrorCode = "start_admission_temporarily_unavailable"
 		resp.ErrorMessage = err.Error()
 		resp.RetryAfterSeconds = 1
@@ -1235,8 +1291,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			if retryable && errors.Is(evErr, errStartAdmissionEvidenceStale) {
 				continue
 			}
-			resp.RefusedPreWindow = true
 			encodeStartErrorForGrantResponse(evErr, &resp)
+			resp.RefusedPreWindow = resp.ErrorCode != "start_admission_temporarily_unavailable" && resp.ErrorCode != "execution_term_ended"
 			return resp
 		}
 
@@ -1257,8 +1313,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				if retryable && errors.Is(fpErr, errStartAdmissionEvidenceStale) {
 					continue
 				}
-				resp.RefusedPreWindow = true
 				encodeStartErrorForGrantResponse(fpErr, &resp)
+				resp.RefusedPreWindow = resp.ErrorCode != "start_admission_temporarily_unavailable" && resp.ErrorCode != "execution_term_ended"
 				return resp
 			}
 			shakeoutInputFingerprint = fp
@@ -1285,8 +1341,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			if retryable && errors.Is(err, errStartAdmissionEvidenceStale) {
 				continue
 			}
-			resp.RefusedPreWindow = true
 			encodeStartErrorForGrantResponse(err, &resp)
+			resp.RefusedPreWindow = resp.ErrorCode != "start_admission_temporarily_unavailable" && resp.ErrorCode != "execution_term_ended"
 			return resp
 		}
 		tr.refreshCapacityAdvisoryLocked(test)
@@ -1303,8 +1359,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			if retryable && errors.Is(conflictErr, errStartAdmissionEvidenceStale) {
 				continue
 			}
-			resp.RefusedPreWindow = true
 			encodeStartErrorForGrantResponse(conflictErr, &resp)
+			resp.RefusedPreWindow = resp.ErrorCode != "start_admission_temporarily_unavailable" && resp.ErrorCode != "execution_term_ended"
 			return resp
 		}
 		if len(javaConflicts) > 0 {
@@ -1424,8 +1480,11 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				if owned && retryable && errors.Is(persistErr, errStartAdmissionEvidenceStale) {
 					continue
 				}
-				resp.RefusedPreWindow = true
+				if !owned {
+					return s.resolvePostCommitOwnershipLossGrantResponse(req.TestID, "persist grant shakeout state", persistErr)
+				}
 				encodeStartErrorForGrantResponse(fmt.Errorf("persist grant shakeout state: %w", persistErr), &resp)
+				resp.RefusedPreWindow = resp.ErrorCode != "start_admission_temporarily_unavailable" && resp.ErrorCode != "execution_term_ended"
 				return resp
 			}
 			releasePassiveOperationTokenLocked(test)
@@ -1532,8 +1591,11 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			if owned && retryable && errors.Is(persistErr, errStartAdmissionEvidenceStale) {
 				continue
 			}
-			resp.RefusedPreWindow = true
+			if !owned {
+				return s.resolvePostCommitOwnershipLossGrantResponse(req.TestID, "persist initializing grant state", persistErr)
+			}
 			encodeStartErrorForGrantResponse(fmt.Errorf("persist initializing grant state: %w", persistErr), &resp)
+			resp.RefusedPreWindow = resp.ErrorCode != "start_admission_temporarily_unavailable" && resp.ErrorCode != "execution_term_ended"
 			return resp
 		}
 		if prevCancel != nil {

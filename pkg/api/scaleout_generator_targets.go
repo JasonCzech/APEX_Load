@@ -429,11 +429,15 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 	if len(partition.conflicts) > 0 {
 		return fmt.Errorf("slot %d generator target configuration conflict: %s", slot, strings.Join(partition.conflicts, "; "))
 	}
-	if backend, ok := s.runner.getExecutionBackend().(*distributedExecutionBackend); ok && backend != nil {
-		backend.BindSlotTargets(slot, partition.staticTargets)
-	}
+	backend, hasDist := s.runner.getExecutionBackend().(*distributedExecutionBackend)
 	if s.generatorDiscovery != nil {
+		if hasDist && backend != nil && backend.ActivateSlotBinding(slot) {
+			s.generatorDiscovery.invalidateApplied()
+		}
 		if s.generatorDiscovery.reconfigureForSlot(partition.staticTargets, partition.discoverySpecs, partition.otherSlotAddresses) {
+			if hasDist && backend != nil {
+				backend.BindSlotTargets(slot, partition.staticTargets)
+			}
 			if s.isExecutionLeader() {
 				discoverCtx, cancel := context.WithTimeout(context.Background(), generatorDiscoveryResolveTimeout+time.Second)
 				s.generatorDiscovery.runOnce(discoverCtx)
@@ -442,6 +446,8 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 				s.generatorDiscovery.trigger()
 			}
 		}
+	} else if hasDist && backend != nil {
+		backend.BindSlotTargets(slot, partition.staticTargets)
 	}
 	return nil
 }
@@ -450,6 +456,8 @@ func (s *Server) clearBoundSlotGeneratorTargets() {
 	if s == nil {
 		return
 	}
+	s.reverseLifecycleMu.Lock()
+	defer s.reverseLifecycleMu.Unlock()
 	if s.reverseGenerators != nil {
 		s.reverseGenerators.DisconnectAll()
 	}

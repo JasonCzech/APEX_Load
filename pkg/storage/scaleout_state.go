@@ -126,8 +126,8 @@ func (s *SQLiteStore) CheckScaleOutDisableBlockersContext(ctx context.Context) (
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 				SELECT 1 FROM archive_finalization_jobs j
 				JOIN tests t ON t.id = j.test_id
-				WHERE t.execution_slot >= 1 AND t.placement_state = 'in_window' AND COALESCE(j.refresh_token, '') = ''
-			) OR EXISTS (SELECT 1`+currentArchiveCollection+` AND t.execution_slot >= 1 AND t.placement_state = 'in_window' AND c.resolved = 0 AND c.exhausted = 0)`).Scan(&blockers.PendingWorkerArchive); err != nil {
+				WHERE t.execution_slot >= 1 AND COALESCE(j.refresh_token, '') = ''
+			) OR EXISTS (SELECT 1`+currentArchiveCollection+` AND t.execution_slot >= 1 AND c.resolved = 0 AND c.exhausted = 0)`).Scan(&blockers.PendingWorkerArchive); err != nil {
 			return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot archive work: %w", err)
 		}
 	} else {

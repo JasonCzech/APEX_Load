@@ -2244,6 +2244,9 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	if err := validateSystemSettings(normalized); err != nil {
 		return SystemSettings{}, err
 	}
+	if normalized.Auth.Mode == authModeLocal && (tr.durableExecutionFence || tr.scaleOutEnabled) {
+		return SystemSettings{}, fmt.Errorf("auth.mode %q uses single-controller test sessions and is not permitted when multi-controller HA or scale-out is enabled", authModeLocal)
+	}
 	if err := validateSystemSettingsUpdateRules(normalized); err != nil {
 		return SystemSettings{}, err
 	}

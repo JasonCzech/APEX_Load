@@ -465,6 +465,8 @@ type Server struct {
 	scaleOutPlacementDemand  time.Time
 	scaleOutHighLoadTicks    int
 	scaleOutEmptyTicks       map[int]int
+	orphanRecoveryCacheMu    sync.Mutex
+	orphanRecoveryCache      map[int]orphanRecoveryCacheEntry
 	retiringPodCostMu        sync.Mutex
 	retiringPodCostPatched   bool
 	retiringPodCostName      string
@@ -1986,6 +1988,9 @@ func (s *Server) enforceAuthPosture() error {
 		}
 	}
 	mode := settings.Mode
+	if mode == authModeLocal && (s.haExecution || s.scaleOutEnabled) {
+		return fmt.Errorf("refusing to start: auth mode %q uses single-controller test sessions and cannot run with multi-controller HA or scale-out; configure %q, %q, or %q auth", authModeLocal, authModeDev, authModeTrustedHeaders, authModeOIDC)
+	}
 	if mode == authModeLocal && productionMode() {
 		return fmt.Errorf("refusing to start: auth mode %q uses fixed non-production credentials and cannot run with production authentication posture", authModeLocal)
 	}
@@ -3102,8 +3107,8 @@ func (s *Server) runCacheFanout(ctx context.Context, channel string, policy cach
 			return
 		}
 		if err != nil {
-			s.fanoutSubscribed.Store(false)
-			if s.hub != nil {
+			wasSubscribed := s.fanoutSubscribed.Swap(false)
+			if wasSubscribed && s.hub != nil {
 				s.hub.CloseFanoutBackedClients()
 			}
 			failures++

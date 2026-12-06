@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1218,5 +1219,666 @@ func TestPhase5TrustedProxySecretForwardedAcrossPeerHMAC(t *testing.T) {
 	_ = unauthResp.Body.Close()
 	if unauthResp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("GET /api/v1/fleet/alerts without proxy secret status = %d, want 401", unauthResp.StatusCode)
+	}
+}
+
+func TestPhase5R2C1BindAndValidatePreservesDNSTargets(t *testing.T) {
+	store := newMultiSlotMemoryLeaseStore(t, "phase5-r2-c1.db")
+	primary := NewServer(ServerConfig{
+		Store:                 store,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutMaxSlots:      2,
+	})
+	defer primary.leadership.relinquish()
+	acquireAndAwaitWP24Slot(t, &wp24TestNode{srv: primary}, 0)
+
+	srv := NewServer(ServerConfig{
+		Store:                 store,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutMaxSlots:      2,
+		GeneratorTargets:      []string{"dns://slot{slot}-headless.local:19011"},
+	})
+	defer srv.leadership.relinquish()
+	backend := newDistributedExecutionBackend(nil, time.Second, nil)
+	srv.runner.setExecutionBackend(backend)
+	srv.generatorDiscovery.backend = backend
+	resolver := &phase5DiscoveryResolver{addrs: map[string][]string{"slot1-headless.local": {"10.1.0.11", "10.1.0.12"}}}
+	srv.generatorDiscovery.resolver = resolver
+	acquireAndAwaitWP24Slot(t, &wp24TestNode{srv: srv}, 1)
+
+	if err := srv.bindAndValidateSlotGeneratorTargets(1); err != nil {
+		t.Fatalf("initial bindAndValidateSlotGeneratorTargets: %v", err)
+	}
+	srv.generatorDiscovery.runOnce(context.Background())
+	if len(backend.configuredTargets()) != 2 {
+		t.Fatalf("targets after initial dns:// bind = %v, want 2 resolved targets", backend.configuredTargets())
+	}
+	// Repeat calls (e.g. executeWorkerStartGrant / sweepGrantPlacementCycle) must NOT wipe dns:// targets.
+	if err := srv.bindAndValidateSlotGeneratorTargets(1); err != nil {
+		t.Fatalf("repeat bindAndValidateSlotGeneratorTargets: %v", err)
+	}
+	if got := backend.configuredTargets(); len(got) != 2 {
+		t.Fatalf("targets after repeat bindAndValidateSlotGeneratorTargets = %v, want 2 preserved dns:// targets", got)
+	}
+}
+
+func TestPhase5R2H1GrantUnavailableDoesNotVoidAndPostCommitLossReportsInWindow(t *testing.T) {
+	store, primary, worker := setupWP32LaunchCluster(t)
+	defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+	okTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okTarget.Close()
+	script := makeWP32LaunchScript(t, primary, worker, okTarget.URL, "p5-r2-h1-script")
+
+	primaryTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatalf("capture primary term: %v", err)
+	}
+	workerTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatalf("capture worker term: %v", err)
+	}
+	testRun, err := primary.srv.runner.CreateTest(CreateTestRequest{
+		Name: "R2-H1 No Void Transient", ScriptID: script.ID, VUsers: 1, Duration: "5s",
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	const grantID = "grant-r2-h1-transient"
+	if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), primaryTerm.ownerID, primaryTerm.generation, storage.TestStartGrantInput{
+		TestID: testRun.ID, RefKey: testRun.RefKey, ProjectID: storage.DefaultProjectID, StartTime: testRun.CreatedAt,
+		TargetSlot: 1, GrantOwnerID: workerTerm.ownerID, GrantGeneration: workerTerm.generation,
+		GrantID: grantID, ReservedVUsers: 1, WindowStartAt: time.Now().UTC(),
+	}); gErr != nil || !held {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+	}
+
+	origCaller := primary.srv.runner.peerCommandCaller
+	defer func() { primary.srv.runner.peerCommandCaller = origCaller }()
+	primary.srv.runner.peerCommandCaller = func(_ context.Context, _ int, command string, _ any, out any, _ int64) (int, error) {
+		if command == "execute-start-grant" {
+			*out.(*executeStartGrantResponse) = executeStartGrantResponse{
+				GrantID:          grantID,
+				RefusedPreWindow: true,
+				ErrorCode:        "start_admission_temporarily_unavailable",
+				ErrorMessage:     "transient stale admission",
+			}
+			return http.StatusOK, nil
+		}
+		return http.StatusOK, nil
+	}
+
+	err = primary.srv.runner.dispatchRemoteStartGrantAndHandleVerdict(context.Background(), &executeStartGrantRequest{
+		TestID: testRun.ID, GrantID: grantID, GrantSlot: 1, GrantOwnerID: workerTerm.ownerID, GrantGeneration: workerTerm.generation,
+	}, primaryTerm)
+	var unavailErr *remoteGrantAdmissionUnavailableError
+	if !errors.As(err, &unavailErr) {
+		t.Fatalf("expected remoteGrantAdmissionUnavailableError, got %v", err)
+	}
+	rec, err := store.GetTest(testRun.ID)
+	if err != nil || rec.PlacementState != "granted" || rec.GrantID != grantID {
+		t.Fatalf("expected grant preserved on transient error, got rec=%+v err=%v", rec, err)
+	}
+
+	// Post-commit ownership loss helper must report CommittedInWindow=true when DB row entered 'in_window'.
+	store.qmu.Lock()
+	ov := store.placements[testRun.ID]
+	ov.PlacementState = "in_window"
+	ov.ExecutionSlot = 1
+	ov.GrantSlot = 0
+	ov.GrantID = ""
+	store.placements[testRun.ID] = ov
+	store.qmu.Unlock()
+	postResp := worker.srv.resolvePostCommitOwnershipLossGrantResponse(testRun.ID, "persist", errNotExecutionLeader)
+	if !postResp.Accepted || !postResp.CommittedInWindow || postResp.RefusedPreWindow {
+		t.Fatalf("expected CommittedInWindow=true after durable in_window commit, got %+v", postResp)
+	}
+}
+
+func TestPhase5R2H2RegisterReverseGeneratorRejectsLostLeadership(t *testing.T) {
+	store := newMultiSlotMemoryLeaseStore(t, "phase5-r2-h2.db")
+	srv := NewServer(ServerConfig{
+		Store:                 store,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutMaxSlots:      2,
+	})
+	backend := newDistributedExecutionBackend(nil, time.Second, nil)
+	srv.runner.setExecutionBackend(backend)
+
+	srv.leadership.mu.Lock()
+	srv.leadership.setTargetSlotLocked(1)
+	srv.leadership.leader.Store(false)
+	srv.leadership.mu.Unlock()
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	if _, err := srv.registerReverseGeneratorForSlot(1, "et-1", "gen-reverse-1", c1); !errors.Is(err, errNotExecutionLeader) {
+		t.Fatalf("registerReverseGeneratorForSlot while demoted = %v, want errNotExecutionLeader", err)
+	}
+	if srv.reverseGenerators.Connected("gen-reverse-1") {
+		t.Fatal("expected demoted registerReverseGenerator not to register transport")
+	}
+}
+
+func TestPhase5R1H1LocalAuthRefusedInMultiControllerScaleOut(t *testing.T) {
+	store := newMultiSlotMemoryLeaseStore(t, "phase5-r1-h1.db")
+	srv := NewServer(ServerConfig{
+		Store:                 store,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutMaxSlots:      2,
+	})
+	s := srv.runner.GetSystemSettings()
+	s.Auth = normalizeAuthSettings(AuthSettings{Mode: authModeLocal})
+	if _, err := srv.runner.UpdateSystemSettings(s); err == nil {
+		t.Fatal("expected UpdateSystemSettings to refuse auth.mode=local in HA/scale-out mode")
+	}
+	srv.authRuntimeMu.Lock()
+	srv.startupAuthSettings = normalizeAuthSettings(AuthSettings{Mode: authModeLocal})
+	srv.startupAuthSettingsSet = true
+	srv.authRuntimeMu.Unlock()
+	srv.runner.mu.Lock()
+	srv.runner.settings.Auth = normalizeAuthSettings(AuthSettings{Mode: authModeLocal})
+	srv.runner.mu.Unlock()
+	if err := srv.enforceAuthPosture(); err == nil {
+		t.Fatal("expected enforceAuthPosture to refuse auth.mode=local in HA/scale-out mode")
+	}
+}
+
+func TestPhase5R1M2WebSocketRejects503WhenRemoteFanoutUnsubscribed(t *testing.T) {
+	cache := &hangingFanoutCache{memoryCacheBackend: newMemoryCacheBackend(cacheRuntimeConfig{})}
+	srv := NewServer(ServerConfig{
+		Cache:                 cache,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutMaxSlots:      2,
+	})
+	srv.fanoutSubscribed.Store(false)
+	hs := httptest.NewServer(srv.httpServer.Handler)
+	defer hs.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(hs.URL, "http") + "/api/v1/ws"
+	_, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err == nil {
+		t.Fatal("expected WS dial to fail with 503 when remote fanout is unsubscribed")
+	}
+	if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		t.Fatalf("GET /api/v1/ws without subscribed fanout status = %d, want 503", status)
+	}
+	if got := resp.Header.Get("Retry-After"); got != "2" {
+		t.Fatalf("Retry-After = %q, want 2", got)
+	}
+}
+
+type blockingLeaseReadStore struct {
+	*multiSlotMemoryLeaseStore
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingLeaseReadStore) SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error) {
+	b.calls.Add(1)
+	select {
+	case b.entered <- struct{}{}:
+	default:
+	}
+	select {
+	case <-b.release:
+		return storage.SchedulerLeaseState{}, false, errors.New("db unavailable")
+	case <-ctx.Done():
+		return storage.SchedulerLeaseState{}, false, ctx.Err()
+	}
+}
+
+func TestPhase5R1M3ForceFreshLeaseObservationSingleflightAndCooldown(t *testing.T) {
+	base := newMultiSlotMemoryLeaseStore(t, "phase5-r1-m3.db")
+	st := &blockingLeaseReadStore{
+		multiSlotMemoryLeaseStore: base,
+		entered:                   make(chan struct{}, 8),
+		release:                   make(chan struct{}),
+	}
+	l := newExecutionLeadership(st, "ctrl-m3")
+	var obs executionLeaseObserver
+
+	const callers = 6
+	var wg sync.WaitGroup
+	results := make([]ExecutionLeaseObservation, callers)
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx] = obs.observeLeaseFresh(l, storage.ExecutionLeaseName)
+		}(i)
+	}
+	<-st.entered
+	time.Sleep(30 * time.Millisecond)
+	close(st.release)
+	wg.Wait()
+
+	if got := st.calls.Load(); got != 1 {
+		t.Fatalf("concurrent forceFresh DB calls = %d, want 1 (singleflight coalesced)", got)
+	}
+	for i, res := range results {
+		if res.State != executionLeaseStateUnavailable {
+			t.Fatalf("result[%d].State = %q, want unavailable", i, res.State)
+		}
+	}
+	// Normal (non-forceFresh) callers continue to share the cached observation within maxAge,
+	// while sequential forceFresh recovers immediately without waiting for cooldown.
+	if res := obs.observeLease(l, storage.ExecutionLeaseName); res.State != executionLeaseStateUnavailable {
+		t.Fatalf("cached non-forceFresh state = %q, want unavailable", res.State)
+	}
+	if got := st.calls.Load(); got != 1 {
+		t.Fatalf("cached non-forceFresh triggered extra DB call: calls=%d", got)
+	}
+}
+
+func TestPhase5R1M4PeerHMACSignsCustomAndScopedRoleHeadersAgainstConnectionSmuggling(t *testing.T) {
+	store, _, _, _, primary, standby := setupWP24PrimaryAndStandbyWithSettings(t, func(auth *AuthSettings) {
+		*auth = normalizeAuthSettings(AuthSettings{
+			Mode:                  authModeTrustedHeaders,
+			TrustedProxyCIDRs:     []string{"0.0.0.0/0", "::/0"},
+			UserHeader:            "X-Custom-User",
+			EmailHeader:           "X-Custom-Email",
+			RolesHeader:           "X-Custom-Roles",
+			ProjectRolesHeader:    "X-Custom-Project-Roles",
+		})
+	})
+	now := time.Now().UTC()
+	alice := &storage.User{
+		ID: "u-r1-m4", Subject: "m4@example.com", DisplayName: "M4 User", Email: "m4@example.com", Active: true, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.SaveUser(alice); err != nil {
+		t.Fatalf("SaveUser: %v", err)
+	}
+	if err := store.SaveUserRoleBinding(&storage.UserRoleBinding{
+		ID: "b-r1-m4", UserID: alice.ID, ScopeType: "global", Role: RoleSystemAdmin, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveUserRoleBinding: %v", err)
+	}
+
+	headers := standby.srv.effectivePeerForwardedSignedHeaders()
+	joined := strings.Join(headers, ",")
+	for _, want := range []string{"X-Auth-Request-Name", "X-APEXLoad-Project-Roles", "X-Custom-User", "X-Custom-Project-Roles"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("effectivePeerForwardedSignedHeaders missing %q: %v", want, headers)
+		}
+	}
+
+	// Forwarding even when client passes Connection: X-Custom-Project-Roles must succeed cleanly (not 401).
+	req, _ := http.NewRequest(http.MethodGet, standby.http.URL+"/api/v1/fleet/alerts", nil)
+	req.Header.Set("X-Custom-User", "m4@example.com")
+	req.Header.Set("X-Custom-Email", "m4@example.com")
+	req.Header.Set("X-Custom-Roles", RoleSystemAdmin)
+	req.Header.Set("X-Custom-Project-Roles", storage.DefaultProjectID+":"+RoleProjectAdmin)
+	req.Header.Set("Connection", "keep-alive, X-Custom-Project-Roles")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("forwarded GET fleet/alerts: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("forwarded GET fleet/alerts status = %d, want 200 (primary=%v)", resp.StatusCode, primary.srv.controllerID)
+	}
+}
+
+func TestPhase5R3H1DrainedSlotOrphanWorkContentionAndRelease(t *testing.T) {
+	rawStore, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "phase5-r3-h1.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer rawStore.Close()
+	store := &wp4ScaleOutFakeStore{
+		SQLiteStore: rawStore,
+		scaleState: storage.ControllerScaleState{
+			DesiredSlots:  2,
+			DrainingSlots: []int{1},
+			RetiredSlots:  []int{1},
+		},
+		slotEmptiness: map[int]storage.WorkerSlotEmptiness{
+			1: {Slot: 1, LiveLease: false, ActiveTests: 1, QuotaReservations: 1},
+		},
+	}
+	srv := NewServer(ServerConfig{
+		Store:                 store,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutAutoscaling:   true,
+		ScaleOutMaxSlots:      1, // Lowered below slot 1 while orphaned test still exists!
+	})
+	srv.setCachedScaleOutState(store.scaleState)
+
+	if srv.isSlotOpenForPlacement(1) {
+		t.Fatal("drained/above-max_slots slot 1 must NEVER be open for new placement")
+	}
+	if !srv.isControllerSlotContentionAllowed(1) {
+		t.Fatal("crashed drained/above-max_slots slot 1 with orphaned work must allow recovery contention")
+	}
+
+	// Once orphan work is resolved (emptiness clean), contention is denied again.
+	store.mu.Lock()
+	store.slotEmptiness[1] = storage.WorkerSlotEmptiness{Slot: 1, LiveLease: false}
+	store.mu.Unlock()
+	srv.orphanRecoveryCacheMu.Lock()
+	srv.orphanRecoveryCache = nil
+	srv.orphanRecoveryCacheMu.Unlock()
+
+	if srv.isControllerSlotContentionAllowed(1) {
+		t.Fatal("empty drained/retired slot 1 must refuse contention once orphan work cleared")
+	}
+}
+
+func TestPhase5R3H2GeneratorWorkloadForPoolResolvesSlotSuffix(t *testing.T) {
+	if got := generatorWorkloadForPool(&storage.FleetPool{ExecutionSlot: 0}, "apexload-generator"); got != "apexload-generator" {
+		t.Fatalf("slot 0 workload = %q, want apexload-generator", got)
+	}
+	if got := generatorWorkloadForPool(&storage.FleetPool{ExecutionSlot: 3}, "apexload-generator"); got != "apexload-generator-slot-3" {
+		t.Fatalf("slot 3 workload = %q, want apexload-generator-slot-3", got)
+	}
+	if got := generatorWorkloadForPool(&storage.FleetPool{ExecutionSlot: 3, Tags: map[string]string{"kubernetes.statefulset": "apexload-generator-custom"}}, "apexload-generator"); got != "apexload-generator-custom" {
+		t.Fatalf("explicit statefulset tag = %q, want apexload-generator-custom", got)
+	}
+}
+
+type failingScaleStateReaderStore struct {
+	*multiSlotMemoryLeaseStore
+}
+
+func (f *failingScaleStateReaderStore) GetControllerScaleStateContext(context.Context) (storage.ControllerScaleState, error) {
+	return storage.DefaultControllerScaleState(), errors.New("store unavailable")
+}
+
+func TestPhase5R3M1M2M4ColdPlacementQ2PostDeleteAndRemoteSlotFallback(t *testing.T) {
+	// R3-M1: Cold scaleOutState cache when store fails must fail closed on worker slot >= 1.
+	badStore := &failingScaleStateReaderStore{multiSlotMemoryLeaseStore: newMultiSlotMemoryLeaseStore(t, "phase5-r3-m1.db")}
+	coldSrv := NewServer(ServerConfig{
+		Store:                 badStore,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutAutoscaling:   true,
+		ScaleOutMaxSlots:      4,
+	})
+	if coldSrv.isSlotOpenForPlacement(1) {
+		t.Fatal("isSlotOpenForPlacement(1) must fail closed when scaleOutState is cold and store read fails")
+	}
+	if !coldSrv.isSlotOpenForPlacement(0) {
+		t.Fatal("isSlotOpenForPlacement(0) must stay open")
+	}
+
+	// R3-M2: Q2 post-deletion window does not re-inflate HeldDesiredReplicas when K8s pod already deleted.
+	rawStore, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "phase5-r3-m2.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer rawStore.Close()
+	now := time.Now().UTC()
+	slot0 := 0
+	q2Store := &wp4ScaleOutFakeStore{
+		SQLiteStore: rawStore,
+		scaleState: storage.ControllerScaleState{
+			DesiredSlots:        1,
+			RetiringInstanceID:  "ctrl-sb-b/uuidB",
+			HeldDesiredReplicas: 2, // Already stepped down from 3 -> 2 by Q2!
+		},
+		liveControllers: []storage.ControllerInstanceRecord{
+			{ID: "ctrl-0-pod/uuid0", ExecutionSlot: &slot0, State: "accepting", LoadScoreMilli: 50, StartedAt: now},
+			{ID: "ctrl-sb-a/uuidA", State: "standby", LoadScoreMilli: 10, StartedAt: now.Add(time.Second)},
+			{ID: "ctrl-sb-b/uuidB", State: "standby", LoadScoreMilli: 10, StartedAt: now.Add(2 * time.Second)},
+		},
+	}
+	q2Kube := &wp4FakeKubeRestarter{
+		pods: []KubePodRef{
+			{Name: "ctrl-0-pod", Phase: "Running", Ready: true},
+			{Name: "ctrl-sb-a", Phase: "Running", Ready: true},
+			// ctrl-sb-b was already deleted by K8s before its 20s heartbeat row expired!
+		},
+	}
+	q2Srv := NewServer(ServerConfig{
+		Store:                 q2Store,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutAutoscaling:   true,
+		ScaleOutMaxSlots:      2,
+		ScaleOutStandbys:      1,
+		KubeRestarter:         q2Kube,
+		K8sRestart:            K8sRestartSettings{Enabled: true, Namespace: "apexload"},
+	})
+	q2Srv.controllerID = "ctrl-0-pod/uuid0"
+	defer q2Srv.leadership.relinquish()
+	acquireAndAwaitWP24Slot(t, &wp24TestNode{srv: q2Srv}, 0)
+	stAfterDel, evalErr := q2Srv.evaluateScaleOutOnce(context.Background(), now.Add(10*time.Second))
+	if evalErr != nil {
+		t.Fatalf("evaluateScaleOutOnce: %v", evalErr)
+	}
+	if stAfterDel.HeldDesiredReplicas > 2 {
+		t.Fatalf("HeldDesiredReplicas re-inflated after retiring pod deleted by K8s: got %d, want <= 2 (%+v)", stAfterDel.HeldDesiredReplicas, stAfterDel)
+	}
+}
+
+func TestPhase5R3M3RuntimeQuotaRollbackEnqueuesRetry(t *testing.T) {
+	store := newMultiSlotMemoryLeaseStore(t, "phase5-r3-m3.db")
+
+	leadership := newSlotExecutionLeadership(store, "worker-1", 1)
+	leadership.tick()
+	if !leadership.IsAdmitted() {
+		t.Fatal("worker-1 did not acquire slot 1 leadership")
+	}
+	defer leadership.relinquish()
+
+	var calls atomic.Int32
+	tr := &TestRunner{
+		scaleOutEnabled:       true,
+		durableExecutionFence: true,
+		leadership:            leadership,
+		peerCommandCaller: func(_ context.Context, _ int, _ string, _ any, out any, _ int64) (int, error) {
+			if calls.Add(1) == 1 {
+				return http.StatusServiceUnavailable, errors.New("primary failover")
+			}
+			if out != nil {
+				*out.(*runQuotaResponse) = runQuotaResponse{Accepted: true}
+			}
+			return http.StatusOK, nil
+		},
+	}
+	t.Cleanup(func() {
+		tr.mu.Lock()
+		tr.shuttingDown = true
+		tr.mu.Unlock()
+	})
+	adj := runtimeQuotaAdjustment{
+		applied:             true,
+		testID:              "test-r3-m3",
+		previousReserved:    5,
+		usedPrimaryRPC:      true,
+		workerSlot:          1,
+		executionGeneration: 2,
+	}
+	err := tr.releaseRuntimeQuotaAdjustmentWithRetry(adj, 5, true)
+	if err == nil {
+		t.Fatal("expected error from primary failover during release-run-quota")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		tr.terminalRetryMu.Lock()
+		_, queued := tr.terminalRetrying["quota-release:test-r3-m3:1"]
+		tr.terminalRetryMu.Unlock()
+		if !queued && calls.Load() >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected worker slot 1 quota rollback retry to execute and retire (calls=%d queued=%v)", calls.Load(), queued)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestPhase5R3M4StartPlacementFallsBackPastRefusedWorkerSlot(t *testing.T) {
+	store, primary, worker1 := setupWP32LaunchCluster(t)
+	defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker1.srv.testMirrorCancel)
+
+	okTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okTarget.Close()
+	script := makeWP32LaunchScript(t, primary, worker1, okTarget.URL, "p5-r3-m4-script")
+
+	// Slot 0 has usable generator; slot 1 is ordered first as candidate
+	// and refuses pre-window with no_usable_generator, forcing fallback to slot 0.
+	slot0Backend := newWP32BlockingBackend()
+	close(slot0Backend.release)
+	primary.srv.runner.setExecutionBackend(slot0Backend)
+	pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatalf("primary captureExecutionLeaseTerm: %v", err)
+	}
+	wTerm, err := worker1.srv.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatalf("worker1 captureExecutionLeaseTerm: %v", err)
+	}
+	origProvider := primary.srv.runner.slotCandidateProvider
+	defer func() { primary.srv.runner.slotCandidateProvider = origProvider }()
+	primary.srv.runner.slotCandidateProvider = func(context.Context) ([]slotPlacementCandidate, int, error) {
+		return []slotPlacementCandidate{
+			{Slot: 1, OwnerID: wTerm.ownerID, Generation: wTerm.generation},
+			{Slot: 0, OwnerID: pTerm.ownerID, Generation: pTerm.generation},
+		}, 1, nil
+	}
+	_ = store
+
+	testRun, err := primary.srv.runner.CreateTest(CreateTestRequest{
+		Name: "R3-M4 Slot Fallback", ScriptID: script.ID, VUsers: 1, Duration: "5s",
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+
+	var triedSlot1 atomic.Int32
+	origCaller := primary.srv.runner.peerCommandCaller
+	defer func() { primary.srv.runner.peerCommandCaller = origCaller }()
+	primary.srv.runner.peerCommandCaller = func(_ context.Context, slot int, command string, _ any, out any, _ int64) (int, error) {
+		if command == "execute-start-grant" && slot == 1 {
+			triedSlot1.Add(1)
+			*out.(*executeStartGrantResponse) = executeStartGrantResponse{
+				RefusedPreWindow: true,
+				ErrorCode:        "no_usable_generator",
+				ErrorMessage:     "slot 1 has no usable generators",
+			}
+			return http.StatusOK, nil
+		}
+		return http.StatusOK, nil
+	}
+
+	if err := primary.srv.runner.startTestViaPrimaryPlacement(testRun.ID, StartTestOptions{}, nil); err != nil {
+		t.Fatalf("startTestViaPrimaryPlacement failed instead of falling back to slot 0: %v", err)
+	}
+	if triedSlot1.Load() != 1 {
+		t.Fatalf("triedSlot1 = %d, want 1", triedSlot1.Load())
+	}
+	got, ok := primary.srv.runner.GetTest(testRun.ID)
+	if !ok || got.executionSlot != 0 {
+		t.Fatalf("expected test to fall back onto slot 0, got slot=%d ok=%v status=%q", got.executionSlot, ok, got.Status)
+	}
+}
+
+func TestPhase5CrossSlotLowerGenerationAdoptionFence(t *testing.T) {
+	store := newMultiSlotMemoryLeaseStore(t, "phase5-cross-slot-adopt.db")
+	// Occupy slots 0..2 so srv acquires slot 3 first.
+	holders := make([]*executionLeadership, 3)
+	for s := 0; s < 3; s++ {
+		h := newSlotExecutionLeadership(store, fmt.Sprintf("holder-%d", s), s)
+		h.tick()
+		if !h.IsAdmitted() {
+			t.Fatalf("holder-%d failed to acquire slot %d", s, s)
+		}
+		holders[s] = h
+	}
+	defer func() {
+		for _, h := range holders {
+			if h != nil {
+				h.relinquish()
+			}
+		}
+	}()
+
+	srv := NewServer(ServerConfig{
+		Store:                 store,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutMaxSlots:      4,
+	})
+	defer srv.leadership.relinquish()
+	srv.runner.continuityKeyWrapper = testContinuityWrapper(t)
+	if !srv.runner.runAdoptionEnabled() {
+		t.Fatal("expected runAdoptionEnabled() == true")
+	}
+	backend := newDistributedExecutionBackend([]string{"127.0.0.1:19091"}, time.Second, nil)
+	srv.runner.setExecutionBackend(backend)
+
+	acquireAndAwaitWP24Slot(t, &wp24TestNode{srv: srv}, 3)
+	srv.runner.markRunAdoptionDone(5)
+	if got := srv.runner.slotAdoptionDoneGeneration(3); got != 5 {
+		t.Fatalf("slot 3 adoption done generation = %d, want 5", got)
+	}
+
+	srv.leadership.relinquish()
+	holders[0].relinquish()
+	holders[0] = nil
+	acquireAndAwaitWP24Slot(t, &wp24TestNode{srv: srv}, 0)
+	if got := srv.runner.runAdoptionDoneGeneration.Load(); got != 2 {
+		t.Fatalf("slot 0 initial runAdoptionDoneGeneration after takeover = %d, want 2 (not leaked slot 3 watermark 5)", got)
+	}
+
+	srv.leadership.reconciling.Store(true)
+	t.Cleanup(func() { srv.leadership.reconciling.Store(false) })
+
+	// Moving from slot 3 (watermark 5) to slot 0 (watermark 2): a newer slot-0 generation 3 must still wait for slot 0 adoption.
+	releasedGen3 := make(chan struct{})
+	go func() {
+		srv.runner.awaitRunAdoptionReconcile(context.Background(), 3)
+		close(releasedGen3)
+	}()
+	select {
+	case <-releasedGen3:
+		t.Fatal("awaitRunAdoptionReconcile unblocked for slot 0 generation 3 using slot 3 watermark 5")
+	case <-time.After(150 * time.Millisecond):
+	}
+	srv.runner.markRunAdoptionDone(3)
+	select {
+	case <-releasedGen3:
+	case <-time.After(2 * time.Second):
+		t.Fatal("awaitRunAdoptionReconcile stayed blocked after slot 0 markRunAdoptionDone(3)")
+	}
+
+	// Slot 0 generation 5 is still unsatisfied even though slot 3 completed generation 5.
+	releasedGen5 := make(chan struct{})
+	go func() {
+		srv.runner.awaitRunAdoptionReconcile(context.Background(), 5)
+		close(releasedGen5)
+	}()
+	select {
+	case <-releasedGen5:
+		t.Fatal("awaitRunAdoptionReconcile unblocked for slot 0 generation 5 before slot 0 reached 5")
+	case <-time.After(150 * time.Millisecond):
+	}
+	srv.runner.markRunAdoptionDone(5)
+	select {
+	case <-releasedGen5:
+	case <-time.After(2 * time.Second):
+		t.Fatal("awaitRunAdoptionReconcile stayed blocked after slot 0 markRunAdoptionDone(5)")
+	}
+	if srv.runner.slotAdoptionDoneGeneration(0) != 5 || srv.runner.slotAdoptionDoneGeneration(3) != 5 {
+		t.Fatalf("unexpected slot adoption watermarks: slot0=%d slot3=%d",
+			srv.runner.slotAdoptionDoneGeneration(0), srv.runner.slotAdoptionDoneGeneration(3))
 	}
 }

@@ -492,9 +492,11 @@ type TestRunner struct {
 	// Production leaves it nil.
 	beforeLiveTableRestoreRegistration func()
 	// runAdoptionDoneGeneration is the durable execution generation whose
-	// acquire-time run adoption (Phase A) has finished. The generator epoch
-	// keeper waits for it instead of for the whole reconcile.
+	// acquire-time run adoption (Phase A) has finished for the active slot.
+	// The generator epoch keeper waits for it instead of for the whole reconcile.
 	runAdoptionDoneGeneration       atomic.Uint64
+	runAdoptionDoneMu               sync.Mutex
+	runAdoptionDoneBySlot           map[int]uint64
 	runAdoptionKeeperWaitOverrideNs atomic.Int64
 	// runAdoptionHolds are Phase A holds whose write failed and is retried
 	// (run_adoption_hold_retry.go), one per run; runAdoptionHoldWG counts

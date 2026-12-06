@@ -253,7 +253,7 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 		}
 	}
 	// Finish durable admission before replacing a previous live transport.
-	generation, err := s.registerReverseGenerator(targetID, generatorID, conn)
+	generation, err := s.registerReverseGeneratorForSlot(ownSlot, targetID, generatorID, conn)
 	if err != nil {
 		_ = conn.Close()
 		return
@@ -277,8 +277,19 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 // one lifecycle transition. Admission and durable writes happen before this
 // lock; waiting for the connection to close happens after it is released.
 func (s *Server) registerReverseGenerator(targetID, generatorID string, conn net.Conn) (uint64, error) {
+	return s.registerReverseGeneratorImpl(false, 0, targetID, generatorID, conn)
+}
+
+func (s *Server) registerReverseGeneratorForSlot(expectedSlot int, targetID, generatorID string, conn net.Conn) (uint64, error) {
+	return s.registerReverseGeneratorImpl(true, expectedSlot, targetID, generatorID, conn)
+}
+
+func (s *Server) registerReverseGeneratorImpl(checkSlot bool, expectedSlot int, targetID, generatorID string, conn net.Conn) (uint64, error) {
 	s.reverseLifecycleMu.Lock()
 	defer s.reverseLifecycleMu.Unlock()
+	if checkSlot && (s.runner == nil || !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != expectedSlot) {
+		return 0, errNotExecutionLeader
+	}
 	generation, err := s.reverseGenerators.Register(generatorID, conn)
 	if err != nil {
 		return 0, err

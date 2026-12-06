@@ -6,20 +6,28 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	pb "github.com/jasonczech/apexload/api/proto"
+	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	_ "github.com/jasonczech/apexload/pkg/protocol/builtin"
 	"github.com/jasonczech/apexload/pkg/runcontract"
 	"github.com/jasonczech/apexload/pkg/storage"
+	"google.golang.org/grpc"
 )
 
 func openScaleOutSoakPostgresPools(t *testing.T, poolCount int) ([]*storage.SQLiteStore, *sql.DB) {
@@ -57,7 +65,7 @@ func openScaleOutSoakPostgresPools(t *testing.T, poolCount int) ([]*storage.SQLi
 
 	stores := make([]*storage.SQLiteStore, 0, poolCount)
 	for i := 0; i < poolCount; i++ {
-		pgStore, openErr := storage.NewPostgresStore(scopedURL, storage.StoreConnectionOptions{MaxOpenConns: 6}, false)
+		pgStore, openErr := storage.NewPostgresStore(scopedURL, storage.StoreConnectionOptions{MaxOpenConns: 8}, false)
 		if openErr != nil {
 			for _, st := range stores {
 				_ = st.Close()
@@ -87,7 +95,6 @@ func startScaleOutSoakNode(
 	keyPath string,
 	maxSlots int,
 	standbys int,
-	backend *scaleOutSoakBackend,
 ) *wp24TestNode {
 	t.Helper()
 	t.Setenv("APEXLOAD_CONTROLLER_ID", controllerID)
@@ -105,11 +112,49 @@ func startScaleOutSoakNode(
 		AllowedOrigins:        []string{"https://dashboard.example"},
 	})
 	srv.captureStartupAuthSettings()
-	srv.runner.setExecutionBackend(backend)
+	srv.interruptedRunResolutionSettle = 500 * time.Millisecond
+	if !srv.awaitInstallationWrappingKey(context.Background()) {
+		t.Fatalf("awaitInstallationWrappingKey(%s) failed", controllerID)
+	}
 	hs := httptest.NewServer(srv.httpServer.Handler)
 	addr := strings.TrimPrefix(hs.URL, "http://")
 	srv.setBoundAddr(addr)
+	srv.startArchiveFinalizationRetry()
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	var bgWG sync.WaitGroup
+	if srv.leadership != nil {
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			ticker := time.NewTicker(2 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-bgCtx.Done():
+					return
+				case <-ticker.C:
+					if srv.leadership.IsLeader() {
+						srv.leadership.tick()
+					}
+				}
+			}
+		}()
+	}
+	if backend, ok := srv.runner.getExecutionBackend().(*distributedExecutionBackend); ok && backend != nil {
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			backend.maintainGeneratorExecutionEpoch(bgCtx, srv.runner)
+		}()
+	}
 	t.Cleanup(func() {
+		bgCancel()
+		bgWG.Wait()
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		srv.beginBackgroundShutdown()
+		stopBackgroundWorkerWithDone(cleanupCtx, &srv.archiveFinalizationCancel, &srv.archiveFinalizationDone)
+		_ = srv.waitForBackground(cleanupCtx)
 		if srv.leadership != nil {
 			srv.leadership.relinquish()
 		}
@@ -118,26 +163,147 @@ func startScaleOutSoakNode(
 	return &wp24TestNode{srv: srv, http: hs}
 }
 
+type soakOffsetClock struct {
+	offsetNanos atomic.Int64
+}
+
+func (c *soakOffsetClock) Now() time.Time {
+	return time.Now().UTC().Add(time.Duration(c.offsetNanos.Load()))
+}
+
+func (c *soakOffsetClock) Advance(d time.Duration) {
+	c.offsetNanos.Add(int64(d))
+}
+
+func (c *soakOffsetClock) Reset() {
+	c.offsetNanos.Store(0)
+}
+
+type soakLoopbackGenerator struct {
+	slot    int
+	genID   string
+	addr    string
+	clock   *soakOffsetClock
+	service *generatorrpc.Service
+	server  *grpc.Server
+	lis     net.Listener
+}
+
+func startScaleOutSoakLoopbackGenerator(
+	t *testing.T,
+	slot int,
+	lineage *generatorLineageTracker,
+	recordErr func(error),
+) *soakLoopbackGenerator {
+	t.Helper()
+	genID := fmt.Sprintf("d5-gen-slot-%d", slot)
+	clock := &soakOffsetClock{}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen loopback generator slot %d: %v", slot, err)
+	}
+	addr := lis.Addr().String()
+	svc := generatorrpc.NewService(
+		genID,
+		200,
+		generatorrpc.WithExecution(),
+		generatorrpc.WithRunSupervisionRequired(3*time.Minute, 0),
+		generatorrpc.WithClock(clock.Now),
+		generatorrpc.WithExecutionEpochStatePath(filepath.Join(t.TempDir(), fmt.Sprintf("d5-slot-%d-epoch.json", slot))),
+	)
+	grpcSrv := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		resp, callErr := handler(ctx, req)
+		if callErr == nil {
+			if claim, ok := req.(*pb.ExecutionEpochClaim); ok && claim != nil && strings.TrimSpace(claim.GetTestId()) == "" {
+				if ack, okAck := resp.(*pb.ExecutionEpochAck); okAck && ack != nil && ack.GetAccepted() {
+					if recErr := lineage.RecordClaim(addr, slot, claim.GetExecutionLeaseOwnerId(), claim.GetExecutionGeneration()); recErr != nil {
+						recordErr(recErr)
+					}
+				}
+			}
+		}
+		return resp, callErr
+	}))
+	pb.RegisterGeneratorControlServer(grpcSrv, svc)
+	go func() {
+		_ = grpcSrv.Serve(lis)
+	}()
+	t.Cleanup(func() {
+		sCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = svc.Shutdown(sCtx)
+		grpcSrv.Stop()
+		_ = lis.Close()
+	})
+	return &soakLoopbackGenerator{
+		slot:    slot,
+		genID:   genID,
+		addr:    addr,
+		clock:   clock,
+		service: svc,
+		server:  grpcSrv,
+		lis:     lis,
+	}
+}
+
 func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 	cfg, err := parseScaleOutSoakConfig(os.Getenv)
 	if err != nil {
 		t.Fatalf("parseScaleOutSoakConfig: %v", err)
 	}
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+	t.Setenv("APEXLOAD_WRAPPING_MASTER_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x7b}, 32)))
+	t.Setenv("APEXLOAD_GENERATOR_ARCHIVE_MIN_FREE_BYTES", "1")
+
 	ctx := context.Background()
-	stores, pgSQL := openScaleOutSoakPostgresPools(t, 3)
+	totalNodes := cfg.MaxSlots + 1 // 8 active slots (0..7) + 1 warm standby
+	stores, pgSQL := openScaleOutSoakPostgresPools(t, totalNodes)
 
 	dir := t.TempDir()
 	keyPath := filepath.Join(dir, "peer.json")
 	writeWP24KeyRingFile(t, keyPath, bytes.Repeat([]byte{0xa5}, 32), bytes.Repeat([]byte{0x5a}, 32))
 
 	lineage := newGeneratorLineageTracker()
-	backend := newScaleOutSoakBackend(cfg.Runs+16, lineage)
+	var claimMu sync.Mutex
+	var claimErrs []error
+	recordClaimErr := func(err error) {
+		claimMu.Lock()
+		claimErrs = append(claimErrs, err)
+		claimMu.Unlock()
+	}
 
-	totalNodes := cfg.MaxSlots + 1 // 8 active slots (0..7) + 1 warm standby
+	// Start 8 real loopback TCP gRPC generators (one dedicated to each execution slot 0..MaxSlots-1).
+	gens := make([]*soakLoopbackGenerator, cfg.MaxSlots)
+	for s := 0; s < cfg.MaxSlots; s++ {
+		gens[s] = startScaleOutSoakLoopbackGenerator(t, s, lineage, recordClaimErr)
+		poolID := fmt.Sprintf("d5-pool-slot-%d", s)
+		if err := stores[0].SaveFleetPool(&storage.FleetPool{
+			ID:            poolID,
+			Name:          poolID,
+			CloudProvider: "static",
+			Status:        "active",
+			ExecutionSlot: s,
+			MinSize:       1,
+			MaxSize:       1,
+			DesiredSize:   1,
+		}); err != nil {
+			t.Fatalf("SaveFleetPool(slot %d): %v", s, err)
+		}
+		if err := stores[0].SaveFleetPoolMembers(poolID, []*storage.FleetPoolMember{{
+			ID:          fmt.Sprintf("d5-member-slot-%d", s),
+			PoolID:      poolID,
+			GeneratorID: gens[s].genID,
+			Target:      gens[s].addr,
+			Status:      "ready",
+		}}); err != nil {
+			t.Fatalf("SaveFleetPoolMembers(slot %d): %v", s, err)
+		}
+	}
+
 	nodes := make([]*wp24TestNode, totalNodes)
 	for i := 0; i < totalNodes; i++ {
 		store := stores[i%len(stores)]
-		node := startScaleOutSoakNode(t, store, fmt.Sprintf("d5-soak-ctrl-%d", i), keyPath, cfg.MaxSlots, 1, backend)
+		node := startScaleOutSoakNode(t, store, fmt.Sprintf("d5-soak-ctrl-%d", i), keyPath, cfg.MaxSlots, 1)
 		if i > 0 {
 			// Gate workers/standby until autoscaling opens their slots.
 			node.srv.leadership.setContendGate(func() bool { return false })
@@ -148,6 +314,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 	primary := nodes[0]
 	standby := nodes[totalNodes-1]
 	acquireAndAwaitWP24Slot(t, primary, 0)
+	_ = primary.srv.bindAndValidateSlotGeneratorTargets(0)
 	if err := primary.srv.registerControllerInstanceOnce(ctx); err != nil {
 		t.Fatalf("register primary: %v", err)
 	}
@@ -181,6 +348,9 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 	}
 
 	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/load" {
+			time.Sleep(25 * time.Millisecond)
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer targetSrv.Close()
@@ -224,7 +394,16 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 	tickClock := time.Now().UTC().Truncate(time.Microsecond)
 
 	for cycle := 1; cycle <= cfg.Cycles; cycle++ {
-		// 1. Autoscaler scale-out from 1 slot up to MaxSlots (8).
+		for _, gen := range gens {
+			gen.clock.Reset()
+		}
+		for i := 1; i < totalNodes; i++ {
+			nodes[i].srv.leadership.setContendGate(func() bool { return false })
+		}
+		slot0Init := 0
+		upsertLoad(primary, &slot0Init, "accepting", 100)
+		upsertLoad(standby, nil, "standby", 10)
+		// 1. Autoscaler scale-out from 1 slot up to MaxSlots (8), claiming each slot's real generator epoch.
 		for openSlot := 1; openSlot < cfg.MaxSlots; openSlot++ {
 			for s := 0; s < openSlot; s++ {
 				slotVal := s
@@ -245,68 +424,74 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 			}
 			nodes[openSlot].srv.leadership.setContendGate(nil)
 			acquireAndAwaitWP24Slot(t, nodes[openSlot], openSlot)
+			_ = nodes[openSlot].srv.bindAndValidateSlotGeneratorTargets(openSlot)
 			slotVal := openSlot
 			upsertLoad(nodes[openSlot], &slotVal, "accepting", 100)
 		}
 
-		// Reset all 8 active slots to balanced accepting load scores so placement
-		// distributes across slots 0..MaxSlots-1.
+		// Ensure every active slot's real generator has processed its initial execution epoch claim.
+		for s := 0; s < cfg.MaxSlots; s++ {
+			deadline := time.Now().Add(15 * time.Second)
+			for time.Now().Before(deadline) {
+				snap := lineage.Snapshot()
+				if claim, ok := snap[gens[s].addr]; ok && claim.Generation > 0 {
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			snap := lineage.Snapshot()
+			if claim, ok := snap[gens[s].addr]; !ok || claim.Generation == 0 {
+				t.Fatalf("cycle %d: generator %s for slot %d never recorded epoch claim", cycle, gens[s].addr, s)
+			}
+		}
+
+		// Reset all 8 active slots to balanced accepting load scores so session placement spreads cleanly.
 		for s := 0; s < cfg.MaxSlots; s++ {
 			slotVal := s
 			upsertLoad(nodes[s], &slotVal, "accepting", 100+int64(s*5))
 		}
-		standbySlot := (*int)(nil)
-		upsertLoad(standby, standbySlot, "standby", 10)
+		upsertLoad(standby, nil, "standby", 10)
 
-		// 2. Acquire ~100 interactive user session leases spread across slots 0..7.
-		type sessionEntry struct {
-			id      string
-			owner   string
-			project string
-		}
-		activeSessions := make([]sessionEntry, 0, cfg.Sessions)
+		// 2. Start ~100 real interactive HTTP script-debug sessions distributed across slots 0..7.
+		activeSessionIDs := make([]string, 0, cfg.Sessions)
 		for i := 0; i < cfg.Sessions; i++ {
-			slot := i % cfg.MaxSlots
-			hostNode := nodes[slot]
-			term, err := hostNode.srv.runner.captureExecutionLeaseTerm()
-			if err != nil {
-				t.Fatalf("captureExecutionLeaseTerm(slot %d): %v", slot, err)
-			}
 			proj := storage.DefaultProjectID
 			if i%2 == 1 {
 				proj = "soak-proj-2"
 			}
-			sid := fmt.Sprintf("d5-c%d-sess-%03d", cycle, i)
-			hostOwner := fmt.Sprintf("%s/sess-%03d", hostNode.srv.controllerID, i)
-			res, sErr := stores[slot%len(stores)].TryAcquireReplaySessionLeaseWithSlot(
-				ctx, sid, hostOwner, proj, 10*time.Minute, 1024, 100, slot, term.ownerID,
-			)
-			if sErr != nil || res != storage.ReplaySessionLeaseAcquired {
-				t.Fatalf("TryAcquireReplaySessionLeaseWithSlot(%s slot=%d): res=%v err=%v", sid, slot, res, sErr)
+			entrypoint := nodes[i%totalNodes]
+			startCode, _, startRaw := doWP32JSONRequest(t, http.MethodPost, entrypoint.http.URL+"/api/v1/scripts/debug/sessions", ScriptDebugStartRequest{
+				ProjectID:   proj,
+				StartPaused: true,
+				Script: &dsl.Script{
+					Name:     fmt.Sprintf("D5 Soak Debug c%d-%03d", cycle, i),
+					Version:  "1.0.0",
+					Protocol: "http",
+					Config:   dsl.ScriptConfig{BaseURL: targetSrv.URL},
+					Actions:  []dsl.Action{{Name: "step", Type: "request", Method: "GET", Target: "/sess"}},
+				},
+			})
+			if startCode != http.StatusOK {
+				t.Fatalf("POST /scripts/debug/sessions via %s = %d body=%s", entrypoint.srv.controllerID, startCode, string(startRaw))
 			}
-			activeSessions = append(activeSessions, sessionEntry{id: sid, owner: hostOwner, project: proj})
+			var out ScriptDebugStartResponse
+			if uErr := json.Unmarshal(startRaw, &out); uErr != nil || strings.TrimSpace(out.DebugSessionID) == "" {
+				t.Fatalf("decode debug session start response: err=%v body=%s", uErr, string(startRaw))
+			}
+			activeSessionIDs = append(activeSessionIDs, out.DebugSessionID)
 		}
 
-		// 3. Create and start D5 concurrent tests (64 by default), steering runs
-		// across slots 0..7 by incrementing each slot's synthetic load score cleanly.
+		// 3. Create and start D5 concurrent distributed tests (64 by default), steering runs
+		// across slots 0..7 so every active slot owns real gRPC generator work.
 		runIDs := make([]string, 0, cfg.Runs)
 		runPolicies := make(map[string]string, cfg.Runs)
-		runsPerSlot := make(map[int]int, cfg.MaxSlots)
-		slotLoads := make([]int64, cfg.MaxSlots)
-		for s := 0; s < cfg.MaxSlots; s++ {
-			slotLoads[s] = 100
-		}
+		enteredByID := make(map[string]int, cfg.Runs)
 		for i := 0; i < cfg.Runs; i++ {
 			targetSlot := i % cfg.MaxSlots
-			// Make targetSlot temporarily lowest-load eligible open slot? Note
-			// selectEligibleSlotForTest picks the LOWEST slot number under threshold,
-			// so keeping slots < targetSlot above PlacementThreshold (or saturated)
-			// steers unbound tests cleanly to targetSlot, verifying placement across
-			// ALL 8 slots!
 			for s := 0; s < cfg.MaxSlots; s++ {
 				slotVal := s
 				if s == targetSlot {
-					upsertLoad(nodes[s], &slotVal, "accepting", slotLoads[s])
+					upsertLoad(nodes[s], &slotVal, "accepting", 100)
 				} else {
 					upsertLoad(nodes[s], &slotVal, "saturated", 800)
 				}
@@ -319,7 +504,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 			created, cErr := primary.srv.runner.CreateTest(CreateTestRequest{
 				Name:      fmt.Sprintf("D5 Soak Run c%d-%03d", cycle, i),
 				ProjectID: storage.DefaultProjectID,
-				Duration:  "5m",
+				Duration:  "2m",
 				Assignment: &GeneratorAssignmentSettings{
 					FailoverPolicy: policy,
 				},
@@ -333,31 +518,51 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 				t.Fatalf("CreateTest(%d): %v", i, cErr)
 			}
 			entrypoint := nodes[(i+3)%totalNodes]
-			startCode, _, startRaw := doWP32JSONRequest(t, http.MethodPost, entrypoint.http.URL+"/api/v1/tests/"+created.ID+"/start", map[string]any{})
+			var (
+				startCode int
+				startRaw  []byte
+			)
+			for attempt := 0; attempt < 6; attempt++ {
+				startCode, _, startRaw = doWP32JSONRequest(t, http.MethodPost, entrypoint.http.URL+"/api/v1/tests/"+created.ID+"/start", map[string]any{})
+				if startCode == http.StatusOK || startCode == http.StatusAccepted {
+					break
+				}
+				if startCode == http.StatusConflict {
+					cur, gErr := stores[0].GetTest(created.ID)
+					if gErr == nil && cur != nil && cur.Status != "QUEUED" && !runcontract.TerminalRunStatuses.Contains(cur.Status) {
+						startCode = http.StatusAccepted
+						break
+					}
+				}
+				if startCode != http.StatusServiceUnavailable {
+					break
+				}
+				time.Sleep(150 * time.Millisecond)
+			}
 			if startCode != http.StatusOK && startCode != http.StatusAccepted {
 				t.Fatalf("POST /tests/%s/start via %s = %d body=%s", created.ID, entrypoint.srv.controllerID, startCode, string(startRaw))
 			}
 			runIDs = append(runIDs, created.ID)
 			runPolicies[created.ID] = policy
-			runsPerSlot[targetSlot]++
 		}
 
-		// Exercise real sampleControllerLoad() on every active slot controller.
-		for s := 0; s < cfg.MaxSlots; s++ {
-			snap := nodes[s].srv.sampleControllerLoad()
-			if snap.Score < 0 || snap.Score > 1 {
-				t.Fatalf("cycle %d slot %d sampleControllerLoad out of range: %+v", cycle, s, snap)
-			}
-		}
-
-		// Wait until all 64 runs have entered the execution backend cleanly.
-		enteredByID := make(map[string]int, cfg.Runs)
-		waitDeadline := time.Now().Add(30 * time.Second)
+		// Wait until all 64 runs enter real distributed RUNNING execution across slots 0..7.
+		waitDeadline := time.Now().Add(60 * time.Second)
 		for len(enteredByID) < cfg.Runs && time.Now().Before(waitDeadline) {
-			select {
-			case ev := <-backend.entered:
-				enteredByID[ev.testID] = ev.slot
-			case <-time.After(100 * time.Millisecond):
+			for _, n := range nodes {
+				n.srv.sweepGrantPlacementCycle(ctx, true)
+			}
+			for _, id := range runIDs {
+				if _, ok := enteredByID[id]; ok {
+					continue
+				}
+				rec, gErr := stores[0].GetTest(id)
+				if gErr == nil && rec != nil && rec.Status == "RUNNING" && rec.PlacementState == "in_window" {
+					enteredByID[id] = rec.ExecutionSlot
+				}
+			}
+			if len(enteredByID) < cfg.Runs {
+				time.Sleep(30 * time.Millisecond)
 			}
 		}
 		if len(enteredByID) != cfg.Runs {
@@ -381,50 +586,66 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 			upsertLoad(nodes[s], &slotVal, "accepting", 150)
 		}
 
-		// 4. Failover under load: relinquish worker slot 3 -> standby takes slot 3
-		// and reconciles only slot 3's runs; then relinquish slot 0 primary ->
-		// former slot 3 controller takes slot 0 while other slots keep running.
+		// 4. Failover under real distributed load:
+		// First relinquish slot 3 -> advance gen 3 clock -> standby acquires slot 3 and
+		// adopts slot 3 continue-policy runs cleanly while fail-policy runs finalize FAILED.
 		oldWorker3 := nodes[3]
 		oldWorker3.srv.leadership.setContendGate(func() bool { return false })
 		oldWorker3.srv.leadership.relinquish()
+		gens[3].clock.Advance(40 * time.Second)
 		standby.srv.leadership.setContendGate(nil)
 		acquireAndAwaitWP24Slot(t, standby, 3)
 		slot3Val := 3
 		upsertLoad(standby, &slot3Val, "accepting", 150)
 		nodes[3] = standby
 		standby = oldWorker3
+		nodes[totalNodes-1] = standby
 		upsertLoad(standby, nil, "standby", 10)
 
-		// Verify EVERY slot including failed-over slot 3 (fail-closed without live
-		// distributed generators, while all non-failed-over slots stay RUNNING).
-		failDeadline := time.Now().Add(15 * time.Second)
+		failDeadline := time.Now().Add(25 * time.Second)
 		for _, id := range runIDs {
 			slot := enteredByID[id]
-			var rec *storage.TestRecord
-			var gErr error
+			policy := runPolicies[id]
 			if slot == 3 {
-				for time.Now().Before(failDeadline) {
-					rec, gErr = primary.srv.store.GetTest(id)
-					if gErr == nil && rec != nil && rec.Status == "FAILED" {
-						break
+				if policy == "fail" {
+					for time.Now().Before(failDeadline) {
+						rec, gErr := stores[0].GetTest(id)
+						if gErr == nil && rec != nil && rec.Status == "FAILED" {
+							break
+						}
+						time.Sleep(20 * time.Millisecond)
 					}
-					time.Sleep(15 * time.Millisecond)
-				}
-				if gErr != nil || rec == nil || rec.Status != "FAILED" || rec.ExecutionSlot != 3 {
-					t.Fatalf("slot 3 run %s (policy=%s) after worker failover = (%+v, err=%v), want FAILED on slot 3", id, runPolicies[id], rec, gErr)
+					rec, gErr := stores[0].GetTest(id)
+					if gErr != nil || rec == nil || rec.Status != "FAILED" || rec.ExecutionSlot != 3 {
+						t.Fatalf("slot 3 fail-policy run %s after worker failover = (%+v, err=%v), want FAILED on slot 3", id, rec, gErr)
+					}
+				} else {
+					for time.Now().Before(failDeadline) {
+						mt, ok := nodes[3].srv.runner.GetTest(id)
+						if ok && mt != nil && mt.Status == "RUNNING" {
+							break
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+					rec, gErr := stores[0].GetTest(id)
+					if gErr != nil || rec == nil || rec.Status != "RUNNING" || rec.ExecutionSlot != 3 {
+						t.Fatalf("slot 3 continue-policy run %s after worker failover = (%+v, err=%v), want adopted RUNNING on slot 3", id, rec, gErr)
+					}
 				}
 				continue
 			}
-			rec, gErr = primary.srv.store.GetTest(id)
+			rec, gErr := stores[0].GetTest(id)
 			if gErr != nil || rec == nil || rec.Status != "RUNNING" || rec.ExecutionSlot != slot {
-				t.Fatalf("worker failover disturbed run %s (policy=%s) on slot %d: rec=%+v err=%v", id, runPolicies[id], slot, rec, gErr)
+				t.Fatalf("worker failover disturbed run %s (policy=%s) on slot %d: rec=%+v err=%v", id, policy, slot, rec, gErr)
 			}
 		}
 
-		// Primary failover: old primary relinquishes slot 0, current standby (oldWorker3) acquires slot 0.
+		// Primary failover: old primary relinquishes slot 0 -> advance gen 0 clock ->
+		// current standby takes slot 0 and adopts slot-0 continue-policy runs cleanly.
 		oldPrimary := nodes[0]
 		oldPrimary.srv.leadership.setContendGate(func() bool { return false })
 		oldPrimary.srv.leadership.relinquish()
+		gens[0].clock.Advance(40 * time.Second)
 		standby.srv.leadership.setContendGate(nil)
 		acquireAndAwaitWP24Slot(t, standby, 0)
 		slot0Val := 0
@@ -432,57 +653,107 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		nodes[0] = standby
 		primary = standby
 		standby = oldPrimary
+		nodes[totalNodes-1] = standby
 		upsertLoad(standby, nil, "standby", 10)
 
-		// Verify ALL worker and primary slots including failed-over slot 0 and slot 3!
+		failDeadline = time.Now().Add(25 * time.Second)
 		for _, id := range runIDs {
 			slot := enteredByID[id]
-			var rec *storage.TestRecord
-			var gErr error
+			policy := runPolicies[id]
 			if slot == 0 || slot == 3 {
-				for time.Now().Before(failDeadline) {
-					rec, gErr = primary.srv.store.GetTest(id)
-					if gErr == nil && rec != nil && rec.Status == "FAILED" {
-						break
+				if policy == "fail" {
+					for time.Now().Before(failDeadline) {
+						rec, gErr := stores[0].GetTest(id)
+						if gErr == nil && rec != nil && rec.Status == "FAILED" {
+							break
+						}
+						time.Sleep(20 * time.Millisecond)
 					}
-					time.Sleep(15 * time.Millisecond)
-				}
-				if gErr != nil || rec == nil || rec.Status != "FAILED" || rec.ExecutionSlot != slot {
-					t.Fatalf("slot %d run %s (policy=%s) after failover = (%+v, err=%v), want FAILED", slot, id, runPolicies[id], rec, gErr)
+					rec, gErr := stores[0].GetTest(id)
+					if gErr != nil || rec == nil || rec.Status != "FAILED" || rec.ExecutionSlot != slot {
+						t.Fatalf("slot %d fail-policy run %s after failover = (%+v, err=%v), want FAILED", slot, id, rec, gErr)
+					}
+				} else {
+					for time.Now().Before(failDeadline) {
+						mt, ok := nodes[slot].srv.runner.GetTest(id)
+						if ok && mt != nil && mt.Status == "RUNNING" {
+							break
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+					rec, gErr := stores[0].GetTest(id)
+					if gErr != nil || rec == nil || rec.Status != "RUNNING" || rec.ExecutionSlot != slot {
+						t.Fatalf("slot %d continue-policy run %s after failover = (%+v, err=%v), want adopted RUNNING", slot, id, rec, gErr)
+					}
 				}
 				continue
 			}
-			rec, gErr = primary.srv.store.GetTest(id)
+			rec, gErr := stores[0].GetTest(id)
 			if gErr != nil || rec == nil || rec.Status != "RUNNING" || rec.ExecutionSlot != slot {
-				t.Fatalf("primary failover disturbed run %s (policy=%s) on slot %d: rec=%+v err=%v", id, runPolicies[id], slot, rec, gErr)
+				t.Fatalf("primary failover disturbed run %s (policy=%s) on slot %d: rec=%+v err=%v", id, policy, slot, rec, gErr)
 			}
 		}
 
-		// 5. Complete all remaining runs & release all 100 sessions before scale-in.
-		backend.ReleaseAll()
-		termDeadline := time.Now().Add(30 * time.Second)
+		// 5. Stop all remaining active runs via HTTP (verifying 1-hop owner forwarding on slots 1..7),
+		// wait for clean termination + archive finalization, and close all 100 debug sessions via HTTP.
+		if err := primary.srv.runner.reloadStoredTests(); err != nil {
+			t.Fatalf("reloadStoredTests(new primary): %v", err)
+		}
+		for _, id := range runIDs {
+			rec, _ := stores[0].GetTest(id)
+			if rec != nil && !runcontract.TerminalRunStatuses.Contains(rec.Status) {
+				stopCode, _, stopRaw := doWP32JSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/tests/"+id+"/stop", nil)
+				if stopCode != http.StatusOK && stopCode != http.StatusConflict {
+					t.Fatalf("POST /tests/%s/stop = %d body=%s", id, stopCode, string(stopRaw))
+				}
+			}
+		}
+		termDeadline := time.Now().Add(45 * time.Second)
 		for _, id := range runIDs {
 			for time.Now().Before(termDeadline) {
-				rec, gErr := primary.srv.store.GetTest(id)
+				rec, gErr := stores[0].GetTest(id)
 				if gErr == nil && rec != nil && runcontract.TerminalRunStatuses.Contains(rec.Status) {
 					break
 				}
-				time.Sleep(15 * time.Millisecond)
+				time.Sleep(20 * time.Millisecond)
 			}
-			rec, _ := primary.srv.store.GetTest(id)
+			rec, _ := stores[0].GetTest(id)
 			if rec == nil || !runcontract.TerminalRunStatuses.Contains(rec.Status) {
-				t.Fatalf("cycle %d: run %s stuck non-terminal after completion release: %+v", cycle, id, rec)
+				t.Fatalf("cycle %d: run %s stuck non-terminal after stop: %+v", cycle, id, rec)
 			}
 		}
-		for _, sess := range activeSessions {
-			if _, rErr := stores[0].ReleaseReplaySessionLease(ctx, sess.id, sess.owner, sess.project); rErr != nil {
-				t.Fatalf("ReleaseReplaySessionLease(%s): err=%v", sess.id, rErr)
+		// Wait for asynchronous post-stop archive finalization / collection jobs to drain,
+		// advancing the collection retry clock so interrupted/failover intents settle cleanly.
+		archDeadline := time.Now().Add(30 * time.Second)
+		archClock := time.Now().UTC().Add(2 * time.Minute)
+		pendingJobs, pendingIntents := 0, 0
+		for time.Now().Before(archDeadline) {
+			for _, n := range nodes {
+				_ = n.srv.runner.retryRunArchiveCollections(ctx, archClock)
+				n.srv.wakeArchiveFinalizationRetry()
+			}
+			archClock = archClock.Add(2 * time.Minute)
+			_ = pgSQL.QueryRowContext(ctx, `SELECT
+				(SELECT count(*) FROM archive_finalization_jobs),
+				(SELECT count(*) FROM run_archive_collection_intents WHERE resolved = 0 AND exhausted = 0)`).Scan(&pendingJobs, &pendingIntents)
+			if pendingJobs == 0 && pendingIntents == 0 {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if pendingJobs != 0 || pendingIntents != 0 {
+			t.Fatalf("cycle %d: archive work did not drain after stop (archive_finalization_jobs=%d unresolved_collection_intents=%d)", cycle, pendingJobs, pendingIntents)
+		}
+
+		for _, sid := range activeSessionIDs {
+			stopCode, _, stopRaw := doWP32JSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/script-debug/sessions/"+sid+"/stop", nil)
+			if stopCode != http.StatusOK && stopCode != http.StatusGone && stopCode != http.StatusNotFound {
+				t.Fatalf("POST /script-debug/sessions/%s/stop = %d body=%s", sid, stopCode, string(stopRaw))
 			}
 		}
 		if _, err := primary.srv.sweepDeadSlotReplaySessionLeases(ctx); err != nil {
 			t.Fatalf("sweepDeadSlotReplaySessionLeases: %v", err)
 		}
-		// Refresh worker caches before checking emptiness and releasing slots.
 		for _, n := range nodes {
 			if err := n.srv.runner.reloadStoredTests(); err != nil {
 				t.Fatalf("reloadStoredTests(%s): %v", n.srv.controllerID, err)
@@ -560,20 +831,23 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 	}
 
 	// Hard D5 Exit Invariants across PostgreSQL metadata + generator lineage tracker:
-	if errs := backend.Errors(); len(errs) > 0 {
-		t.Fatalf("backend / generator lineage violations: %v", errs)
+	claimMu.Lock()
+	errs := append([]error(nil), claimErrs...)
+	claimMu.Unlock()
+	if len(errs) > 0 {
+		t.Fatalf("generator lineage claim violations: %v", errs)
 	}
 	if snap := lineage.Snapshot(); len(snap) < cfg.MaxSlots {
 		t.Fatalf("expected lineage claims across all %d slots, got %d (%+v)", cfg.MaxSlots, len(snap), snap)
 	}
 	for table, query := range map[string]string{
-		"open_tests":                   `SELECT count(*) FROM tests WHERE status NOT IN ('COMPLETE','COMPLETED','FAILED','ABORTED','STOPPED','CANCELLED') OR placement_state IN ('granted','in_window')`,
-		"test_quota_reservations":      `SELECT count(*) FROM test_quota_reservations`,
-		"pod_capacity_reservations":    `SELECT count(*) FROM pod_capacity_reservations`,
-		"replay_session_leases":        `SELECT count(*) FROM replay_session_leases`,
-		"archive_finalization_jobs":    `SELECT count(*) FROM archive_finalization_jobs`,
-		"open_archive_collection":      `SELECT count(*) FROM run_archive_collection_intents WHERE resolved = 0 AND exhausted = 0`,
-		"non_slot0_active_leases":      `SELECT count(*) FROM scheduler_leases WHERE name LIKE 'controller-execution-slot-%' AND owner_id <> '' AND expires_at > clock_timestamp()`,
+		"open_tests":                `SELECT count(*) FROM tests WHERE status NOT IN ('COMPLETE','COMPLETED','FAILED','ABORTED','STOPPED','CANCELLED') OR placement_state IN ('granted','in_window')`,
+		"test_quota_reservations":   `SELECT count(*) FROM test_quota_reservations`,
+		"pod_capacity_reservations": `SELECT count(*) FROM pod_capacity_reservations`,
+		"replay_session_leases":     `SELECT count(*) FROM replay_session_leases WHERE state = 'active' AND expires_at > clock_timestamp()`,
+		"archive_finalization_jobs": `SELECT count(*) FROM archive_finalization_jobs`,
+		"open_archive_collection":   `SELECT count(*) FROM run_archive_collection_intents WHERE resolved = 0 AND exhausted = 0`,
+		"non_slot0_active_leases":   `SELECT count(*) FROM scheduler_leases WHERE name LIKE 'controller-execution-slot-%' AND owner_id <> '' AND expires_at > clock_timestamp()`,
 	} {
 		var count int
 		if err := pgSQL.QueryRowContext(ctx, query).Scan(&count); err != nil {

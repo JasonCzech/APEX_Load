@@ -553,6 +553,21 @@ func (b *distributedExecutionBackend) SetTargets(targets []string) {
 	b.identityMu.Unlock()
 }
 
+// ActivateSlotBinding binds the controller execution slot on the backend without
+// clearing previously discovered dns:// targets; it returns true when the bound
+// slot changed (requiring an initial static seed + DNS rediscovery).
+func (b *distributedExecutionBackend) ActivateSlotBinding(slot int) bool {
+	if b == nil {
+		return false
+	}
+	b.targetsMu.Lock()
+	changed := !b.slotTargetsBound || b.boundSlot != slot
+	b.slotTargetsBound = true
+	b.boundSlot = slot
+	b.targetsMu.Unlock()
+	return changed
+}
+
 // BindSlotTargets activates and replaces the static/discovered targets for an
 // admitted controller execution slot, enabling generator epoch claims for it.
 func (b *distributedExecutionBackend) BindSlotTargets(slot int, targets []string) {

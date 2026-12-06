@@ -11,6 +11,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -99,6 +100,12 @@ func generatorWorkloadForPool(pool *storage.FleetPool, defaultWorkload string) s
 			}
 			slog.Warn("ignoring fleet pool kubernetes.statefulset tag that is not a generator workload",
 				"tag", name, "default_workload", defaultWorkload)
+		}
+		if pool.ExecutionSlot >= 1 && strings.TrimSpace(defaultWorkload) != "" {
+			slotSuffix := fmt.Sprintf("-slot-%d", pool.ExecutionSlot)
+			if !strings.HasSuffix(defaultWorkload, slotSuffix) {
+				return defaultWorkload + slotSuffix
+			}
 		}
 	}
 	return defaultWorkload

@@ -24,8 +24,8 @@ func (tr *TestRunner) enqueueTerminalRetry(testID, transition string, operation 
 	go func() {
 		defer tr.endTerminalRetry(testID)
 		delay := executionPlanRetryInitialDelay
-		for tr.executionPlanRetryAllowed() {
-			if !tr.waitExecutionPlanRetry(delay) {
+		for tr.executionSlotRetryAllowed() {
+			if !tr.waitExecutionSlotRetry(delay) {
 				return
 			}
 			if err := operation(); err == nil {
@@ -111,4 +111,27 @@ func (tr *TestRunner) enqueueRunArchiveFinalizationRetry(test *ManagedTest, arch
 		defer cancel()
 		return tr.finalizeRunArchiveDurablyUnderFence(publishCtx, test, &record, persistArtifacts)
 	})
+}
+
+// executionSlotRetryAllowed reports whether a background retry owned by the
+// runner's current execution slot may continue (unlike executionPlanRetryAllowed,
+// it allows worker slots 1..N holding their own lease in addition to slot 0).
+func (tr *TestRunner) executionSlotRetryAllowed(leaseTerms ...executionLeaseTerm) bool {
+	if tr == nil || !tr.holdsExecutionLeadership() {
+		return false
+	}
+	if len(leaseTerms) > 0 && leaseTerms[0].valid() && !tr.executionLeaseTermCurrent(leaseTerms[0]) {
+		return false
+	}
+	tr.mu.RLock()
+	shuttingDown := tr.shuttingDown
+	tr.mu.RUnlock()
+	return !shuttingDown
+}
+
+func (tr *TestRunner) waitExecutionSlotRetry(delay time.Duration, leaseTerms ...executionLeaseTerm) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	<-timer.C
+	return tr.executionSlotRetryAllowed(leaseTerms...)
 }

@@ -1194,20 +1194,20 @@ func (s *Server) reconcileOrphanedCapacityForTerm(ctx context.Context, generatio
 	if s == nil || s.runner == nil || !s.runner.holdsExecutionLeadership() {
 		return nil
 	}
-	required, planned, retry := s.capacitySweep.pending(generation)
+	ownSlot := s.runner.runnerExecutionSlot()
+	required, planned, retry := s.capacitySweep.pendingForSlot(ownSlot, generation)
 	if !required {
 		return nil
 	}
 	intentStore, ok := s.store.(storage.CapacityInstanceIntentStore)
 	if s.store == nil || s.capacityBackends == nil || !ok {
-		s.capacitySweep.markPlanned(generation)
+		s.capacitySweep.markPlannedForSlot(ownSlot, generation)
 		return nil
 	}
 	intents, err := intentStore.ListCapacityInstanceIntents("", "")
 	if err != nil {
 		return err
 	}
-	ownSlot := s.runner.runnerExecutionSlot()
 	byPool := make(map[string][]*storage.CapacityInstanceIntent)
 	for _, intent := range intents {
 		if intent != nil && intent.ExecutionSlot == ownSlot && intent.State != storage.CapacityIntentTerminated {
@@ -1221,7 +1221,7 @@ func (s *Server) reconcileOrphanedCapacityForTerm(ctx context.Context, generatio
 			pool, getErr := s.store.GetFleetPool(poolID)
 			if errors.Is(getErr, sql.ErrNoRows) {
 				// A deleted pool cannot launch again; nothing remains to gate.
-				s.capacitySweep.markSwept(generation, poolID)
+				s.capacitySweep.markSweptForSlot(ownSlot, generation, poolID)
 				continue
 			}
 			if getErr != nil {
@@ -1234,14 +1234,14 @@ func (s *Server) reconcileOrphanedCapacityForTerm(ctx context.Context, generatio
 		return err
 	}
 	for _, pool := range pools {
-		if ctx.Err() != nil || !s.runner.holdsExecutionLeadership() {
+		if ctx.Err() != nil || !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != ownSlot {
 			return firstNonNilError(ctx.Err(), errNotExecutionLeader)
 		}
-		if pool == nil || s.capacitySweep.alreadySwept(generation, pool.ID) {
+		if pool == nil || s.capacitySweep.alreadySweptForSlot(ownSlot, generation, pool.ID) {
 			continue
 		}
 		if pool.ExecutionSlot != ownSlot || pool.ExecutionTargetID == "" {
-			s.capacitySweep.markSwept(generation, pool.ID)
+			s.capacitySweep.markSweptForSlot(ownSlot, generation, pool.ID)
 			continue
 		}
 		backend, target, resolveErr := s.capacityBackendForMaintenance(ctx, pool)
@@ -1249,27 +1249,27 @@ func (s *Server) reconcileOrphanedCapacityForTerm(ctx context.Context, generatio
 			// Without the owner identity this pool's instances cannot be
 			// recognized; keep it gated and retry rather than skip its sweep.
 			resolveErr = fmt.Errorf("pool %s: %w", pool.ID, resolveErr)
-			s.capacitySweep.markFailed(generation, pool.ID, resolveErr)
+			s.capacitySweep.markFailedForSlot(ownSlot, generation, pool.ID, resolveErr)
 			errs = append(errs, resolveErr)
 			continue
 		}
 		if resolveErr != nil || target.Kind == storage.ExecutionTargetKubernetes {
-			s.capacitySweep.markSwept(generation, pool.ID)
+			s.capacitySweep.markSweptForSlot(ownSlot, generation, pool.ID)
 			continue
 		}
 		if sweepErr := s.sweepOrphanedPoolCapacity(ctx, intentStore, backend, target, pool, byPool[pool.ID]); sweepErr != nil {
-			if ctx.Err() != nil || !s.runner.holdsExecutionLeadership() {
+			if ctx.Err() != nil || !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != ownSlot {
 				return firstNonNilError(ctx.Err(), errNotExecutionLeader)
 			}
 			sweepErr = fmt.Errorf("pool %s: %w", pool.ID, sweepErr)
-			s.capacitySweep.markFailed(generation, pool.ID, sweepErr)
+			s.capacitySweep.markFailedForSlot(ownSlot, generation, pool.ID, sweepErr)
 			errs = append(errs, sweepErr)
 			continue
 		}
-		s.capacitySweep.markSwept(generation, pool.ID)
+		s.capacitySweep.markSweptForSlot(ownSlot, generation, pool.ID)
 	}
 	if !planned {
-		s.capacitySweep.markPlanned(generation)
+		s.capacitySweep.markPlannedForSlot(ownSlot, generation)
 	}
 	return errors.Join(errs...)
 }
