@@ -331,7 +331,7 @@
    the bottom of the center pane without stretching on scroll. */
 .script-import-review-preview-aside .source-map-panels,
 .lr-result .source-map-panels {
-  height: max(420px, var(--source-map-panels-room, 420px));
+  height: max(360px, var(--source-map-panels-room, 420px));
   max-height: none;
 }
 

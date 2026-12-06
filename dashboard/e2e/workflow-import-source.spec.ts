@@ -219,8 +219,11 @@ test('JMeter review uses the shared six tabs and retains project scope during up
   await controls.getByRole('button', { name: 'Return to comparison', exact: true }).click()
   await expect(mappingPanels.locator('.source-map-panel:not(.hidden)')).toHaveCount(2)
   await page.screenshot({ path: testInfo.outputPath('mapping-height.png') })
-  await page.setViewportSize({ width: 1280, height: 720 })
-  await expect.poll(async () => (await mappingPanels.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(420)
+  await page.setViewportSize({ width: 1440, height: 720 })
+  await expect.poll(async () => {
+    const h = (await mappingPanels.boundingBox())?.height ?? 0
+    return h >= 360 && h < 600
+  }).toBe(true)
   const heightBeforeScroll = Math.round((await mappingPanels.boundingBox())!.height)
   await page.locator('.main-content').evaluate(el => { el.scrollTop = el.scrollHeight })
   await page.waitForTimeout(100)
