@@ -1102,3 +1102,49 @@ func TestPhase5WorkerStartGrantRetriesStaleAdmissionEvidenceAndIdempotentDiscove
 		t.Fatalf("expected executeWorkerStartGrant to retry and accept grant after transient stale evidence, got %+v", resp)
 	}
 }
+
+func TestPhase5OwnerRoutingBypassesStaleNegativeLeaseCacheAfterFailover(t *testing.T) {
+	store, keyPath, _, _, primary, standby := setupWP24PrimaryAndStandby(t)
+	worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+	defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+	acquireAndAwaitWP24Slot(t, worker, 1)
+	ctx := context.Background()
+	for _, srv := range []*Server{primary.srv, worker.srv, standby.srv} {
+		if err := srv.registerControllerInstanceOnce(ctx); err != nil {
+			t.Fatalf("registerControllerInstanceOnce(%s): %v", srv.controllerID, err)
+		}
+	}
+
+	// Hold standby briefly while slot 0 is vacated, then prime worker's non-fresh lease cache with a 503.
+	standby.srv.leadership.setContendGate(func() bool { return false })
+	primary.srv.leadership.relinquish()
+	worker.srv.invalidateSlotPeerCache(0)
+	worker.srv.invalidateExecutionLeaseForSlot(0)
+
+	vacantResp, err := http.Get(worker.http.URL + "/api/v1/fleet/alerts")
+	if err != nil {
+		t.Fatalf("GET fleet/alerts while slot 0 vacant: %v", err)
+	}
+	_ = vacantResp.Body.Close()
+	if vacantResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("GET fleet/alerts while slot 0 vacant status = %d, want 503", vacantResp.StatusCode)
+	}
+
+	// Elect standby as slot 0 immediately (well inside executionLeaseObservationMaxAge=1s) and register it.
+	standby.srv.leadership.setContendGate(nil)
+	acquireAndAwaitWP24Slot(t, standby, 0)
+	if err := standby.srv.registerControllerInstanceOnce(ctx); err != nil {
+		t.Fatalf("register standby instance: %v", err)
+	}
+
+	// Worker must bypass the stale negative cache entry via forceFresh=true and forward cleanly -> 200.
+	recoveredResp, err := http.Get(worker.http.URL + "/api/v1/fleet/alerts")
+	if err != nil {
+		t.Fatalf("GET fleet/alerts after standby took slot 0: %v", err)
+	}
+	_ = recoveredResp.Body.Close()
+	if recoveredResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET fleet/alerts after failover status = %d, want 200 (stale negative lease cache should not serve 503)", recoveredResp.StatusCode)
+	}
+}

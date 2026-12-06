@@ -1713,6 +1713,9 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 		}
 
 		target1 := s.resolveRouteOwnerTarget(r.Context(), r, spec, false)
+		if target1.Unavailable && !target1.SessionHostLost {
+			target1 = s.resolveRouteOwnerTarget(r.Context(), r, spec, true)
+		}
 		mismatch, done := resolveAndExecute(target1, false)
 		if done || !mismatch {
 			return
