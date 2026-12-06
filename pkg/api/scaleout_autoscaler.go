@@ -180,7 +180,7 @@ func (s *Server) isRetiringController() bool {
 	if s == nil || !s.scaleOutEnabled || strings.TrimSpace(s.controllerID) == "" {
 		return false
 	}
-	if s.leadership != nil && (s.leadership.IsLeader() || s.leadership.slot() >= 0) {
+	if s.leadership != nil && s.leadership.IsLeader() {
 		return false
 	}
 	st, ok := s.cachedScaleOutState()

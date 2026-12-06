@@ -125,13 +125,19 @@ func TestWP4RetiringReadiness503AndPodDeletionCostAnnotation(t *testing.T) {
 	t.Setenv("APEXLOAD_POD_NAME", "apexload-controller-retire-xyz")
 
 	srv.controllerID = "standby-retire"
+	srv.leadership = newExecutionLeadership(nil, "standby-retire")
 	srv.setCachedScaleOutState(storage.ControllerScaleState{
 		DesiredSlots:       1,
 		RetiringInstanceID: "standby-retire",
 	})
 	if !srv.isRetiringController() {
-		t.Fatal("expected controller to report retiring")
+		t.Fatal("expected standby controller (IsLeader=false, slot=0) to report retiring")
 	}
+	srv.leadership.leader.Store(true)
+	if srv.isRetiringController() {
+		t.Fatal("active slot holder must not report retiring even if controllerID matches")
+	}
+	srv.leadership.leader.Store(false)
 	if srv.isControllerSlotContentionAllowed(0) || srv.isControllerSlotContentionAllowed(1) {
 		t.Fatal("retiring controller must not contend for any execution slot")
 	}
