@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunArchiveReport, TestSummary } from '../../types'
+import type { MetricSLAResult } from '../../types/metricSla'
 import RunReportRightRail from './RunReportRightRail'
 import { getRunReportDefaultHelpTopic } from './runReportHelpCatalog'
 
@@ -175,5 +176,79 @@ describe('RunReportRightRail', () => {
       'Max response time': '4,100 ms',
     })
     expect(panel.textContent).not.toMatch(/latency/i)
+  })
+
+  it('summarises metric SLAs after the acceptance gate and shows a selected metric SLA', async () => {
+    const metricSla = (status: MetricSLAResult['status'], id: string): MetricSLAResult => ({
+      sla: { id, family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true, provenance: 'system_default' },
+      status, unit: 'ms', observed: status === 'fail' ? 180 : 40, series_evaluated: 4, series_breached: status === 'fail' || status === 'warning' ? 1 : 0, series_not_evaluated: 0, coverage_pct: 100, message: status === 'fail' ? '1 target breached' : '',
+    })
+    const results = [metricSla('fail', 'a'), metricSla('warning', 'b'), ...['c', 'd', 'e', 'f'].map(id => metricSla('pass', id)), metricSla('not_applicable', 'g')]
+    const onOpenMetricSlas = vi.fn()
+    const baseProps = {
+      test,
+      resolvedStatus: 'COMPLETE',
+      report,
+      annotations: null,
+      onClearSelection: vi.fn(),
+      slaRows: [],
+      collapsed: false,
+      onToggleCollapsed: vi.fn(),
+      helpFocusTrigger: 0,
+      defaultHelpTopic: getRunReportDefaultHelpTopic('summary'),
+      onClearHelpTopic: vi.fn(),
+      currentHash: '#/report/run-1',
+      onOpenNotes: vi.fn(),
+      onOpenExport: vi.fn(),
+      metricSlaResults: results,
+      onOpenMetricSlas,
+    }
+    await act(async () => {
+      root.render(<RunReportRightRail {...baseProps} selection={null} detailsFocusTrigger={0} />)
+    })
+    const terms = Array.from(container.querySelectorAll('[data-testid="run-report-rail-default"] dt')).map(dt => dt.textContent)
+    expect(terms.indexOf('Metric SLAs')).toBe(terms.indexOf('Acceptance gate') + 1)
+    const row = Array.from(container.querySelectorAll('[data-testid="run-report-rail-default"] dt')).find(dt => dt.textContent === 'Metric SLAs')!.parentElement!
+    const button = row.querySelector('button')!
+    expect(button.textContent).toBe('1 failed · 1 warning · 4 passed')
+    await act(async () => button.click())
+    expect(onOpenMetricSlas).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      root.render(<RunReportRightRail {...baseProps} selection={{ kind: 'metric-sla', result: results[0] }} detailsFocusTrigger={1} />)
+    })
+    const card = container.querySelector('[data-testid="run-report-rail-metric-sla"]')!
+    expect(card.textContent).toContain('Average route latency at most 100 ms')
+    expect(card.textContent).toContain('SLA status: Fail')
+    expect(card.textContent).toContain('180 ms')
+    expect(card.textContent).toContain('1 of 4 breached')
+    expect(card.textContent).toContain('System default')
+    expect(card.textContent).toContain('1 target breached')
+  })
+
+  it('omits the metric SLA row when the run has none', async () => {
+    await act(async () => {
+      root.render(
+        <RunReportRightRail
+          test={test}
+          resolvedStatus="COMPLETE"
+          report={report}
+          annotations={null}
+          selection={null}
+          onClearSelection={vi.fn()}
+          slaRows={[]}
+          collapsed={false}
+          onToggleCollapsed={vi.fn()}
+          detailsFocusTrigger={0}
+          helpFocusTrigger={0}
+          defaultHelpTopic={getRunReportDefaultHelpTopic('summary')}
+          onClearHelpTopic={vi.fn()}
+          currentHash="#/report/run-1"
+          onOpenNotes={vi.fn()}
+          onOpenExport={vi.fn()}
+        />,
+      )
+    })
+    expect(container.textContent).not.toContain('Metric SLAs')
   })
 })

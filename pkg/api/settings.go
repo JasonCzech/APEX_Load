@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -52,6 +53,15 @@ type SystemSettings struct {
 	ClientDownloads   ClientDownloadsSettings   `json:"client_downloads"`
 	ScriptImports     ScriptImportSettings      `json:"script_imports"`
 	ControllerScaling ControllerScalingSettings `json:"controller_scaling,omitzero"`
+	MetricSLAs        MetricSLASettings         `json:"metric_slas"`
+}
+
+// MetricSLASettings holds the deployment-wide metric SLA defaults. A default
+// selects a metric by name and unit and applies to every run that reports it;
+// scenarios inherit, override or turn off each default. A run freezes the set
+// in force when it starts, so editing defaults never changes a started run.
+type MetricSLASettings struct {
+	Defaults []analysis.MetricSLA `json:"defaults"`
 }
 
 // ControllerScalingSettings configures per-controller load thresholds and
@@ -817,6 +827,7 @@ func defaultSystemSettings(maxConcurrent int) SystemSettings {
 		ClientDownloads:   defaultClientDownloadsSettings(),
 		ScriptImports:     ScriptImportSettings{},
 		ControllerScaling: defaultControllerScalingSettings(),
+		MetricSLAs:        MetricSLASettings{Defaults: []analysis.MetricSLA{}},
 	}
 }
 
@@ -912,6 +923,7 @@ func cloneSystemSettings(in SystemSettings) SystemSettings {
 	out.ClientDownloads = in.ClientDownloads
 	out.ScriptImports = in.ScriptImports
 	out.ControllerScaling = in.ControllerScaling
+	out.MetricSLAs = cloneMetricSLASettings(in.MetricSLAs)
 	return out
 }
 
@@ -972,8 +984,64 @@ func normalizeLoadedSystemSettings(in SystemSettings, raw string, defaultMaxConc
 	out.ClientApp = normalizeClientAppSettings(out.ClientApp)
 	out.ClientDownloads = normalizeClientDownloadsSettings(out.ClientDownloads)
 	out.ControllerScaling = normalizeControllerScalingSettings(out.ControllerScaling, raw)
+	out.MetricSLAs = normalizeLoadedMetricSLASettings(out.MetricSLAs)
 
 	return out
+}
+
+func cloneMetricSLASettings(in MetricSLASettings) MetricSLASettings {
+	return MetricSLASettings{Defaults: analysis.CloneMetricSLAs(in.Defaults)}
+}
+
+// normalizeLoadedMetricSLASettings bounds a stored defaults list without ever
+// failing: a structurally invalid, duplicate or over-limit entry (for example
+// from a hand-edited blob) is dropped so the rest of the settings still load.
+// Write-time validation rejects such entries instead of dropping them.
+func normalizeLoadedMetricSLASettings(in MetricSLASettings) MetricSLASettings {
+	out := MetricSLASettings{Defaults: make([]analysis.MetricSLA, 0, len(in.Defaults))}
+	seen := make(map[string]bool, len(in.Defaults))
+	for _, sla := range in.Defaults {
+		if seen[sla.ID] || len(out.Defaults) >= analysis.MaxMetricSLADefaults || sla.Validate(analysis.MetricSLAScopeSystemDefault) != nil {
+			continue
+		}
+		seen[sla.ID] = true
+		out.Defaults = append(out.Defaults, analysis.CloneMetricSLA(sla))
+	}
+	return out
+}
+
+// normalizeMetricSLASettingsForUpdate is the write-side counterpart: it only
+// canonicalises (a missing list becomes an empty one, entries are copied);
+// anything out of bounds is rejected by validateMetricSLADefaultsUpdate
+// rather than dropped.
+func normalizeMetricSLASettingsForUpdate(in MetricSLASettings) MetricSLASettings {
+	out := cloneMetricSLASettings(in)
+	if out.Defaults == nil {
+		out.Defaults = []analysis.MetricSLA{}
+	}
+	return out
+}
+
+// validateMetricSLADefaultsUpdate holds every write-time rule of the metric
+// SLA defaults: shape, list limit, unique ids, no source pin, and the
+// identity lock against the stored list. A stored default keeps its family,
+// metric and unit, because scenario overrides refer to defaults by id and
+// must not start applying to a different metric while the default exists.
+// To judge another metric, add a new default and remove the old one.
+func validateMetricSLADefaultsUpdate(candidate, stored []analysis.MetricSLA) error {
+	if err := analysis.ValidateMetricSLADefaults(candidate); err != nil {
+		return fmt.Errorf("metric_slas.%w", err)
+	}
+	previous := make(map[string]analysis.MetricSLA, len(stored))
+	for _, sla := range stored {
+		previous[sla.ID] = sla
+	}
+	for i, sla := range candidate {
+		if old, ok := previous[sla.ID]; ok && (old.Family != sla.Family || old.Metric != sla.Metric || old.Unit != sla.Unit) {
+			return fmt.Errorf("metric_slas.defaults[%d]: the metric of an existing default cannot change; add a new default and remove %q instead", i, sla.ID)
+		}
+	}
+	return nil
 }
 
 func normalizeControllerScalingSettings(in ControllerScalingSettings, raw string) ControllerScalingSettings {
@@ -1209,7 +1277,7 @@ func validateControllerScalingSettings(settings ControllerScalingSettings) error
 // fails validation is silently replaced with defaults (loadSystemSettings) or
 // bricks every subsequent fenced settings write (systemSettingsFromStoredValue).
 // Mirrors the validateReservationPools precedent.
-func validateSystemSettingsUpdateRules(settings SystemSettings) error {
+func validateSystemSettingsUpdateRules(settings SystemSettings, storedMetricSLADefaults []analysis.MetricSLA) error {
 	if isEntraAuth(settings.Auth) {
 		if err := validateEntraStartupSecrets(settings.Auth); err != nil {
 			return err
@@ -1240,7 +1308,7 @@ func validateSystemSettingsUpdateRules(settings SystemSettings) error {
 	if err := validateAdminSupportSettingsUpdateRules(settings.AdminSupport); err != nil {
 		return err
 	}
-	return nil
+	return validateMetricSLADefaultsUpdate(settings.MetricSLAs.Defaults, storedMetricSLADefaults)
 }
 
 func validateGrafanaSettings(settings GrafanaSettings) error {
@@ -2221,10 +2289,14 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	if normalized.ControllerScaling == (ControllerScalingSettings{}) {
 		normalized.ControllerScaling = defaultControllerScalingSettings()
 	}
+	normalized.MetricSLAs = normalizeMetricSLASettingsForUpdate(normalized.MetricSLAs)
 	if err := validateSystemSettings(normalized); err != nil {
 		return SystemSettings{}, err
 	}
-	if err := validateSystemSettingsUpdateRules(normalized); err != nil {
+	tr.mu.RLock()
+	storedMetricSLADefaults := analysis.CloneMetricSLAs(tr.settings.MetricSLAs.Defaults)
+	tr.mu.RUnlock()
+	if err := validateSystemSettingsUpdateRules(normalized, storedMetricSLADefaults); err != nil {
 		return SystemSettings{}, err
 	}
 	// Reject a pool-scoped reservation that points at a fleet pool which does not

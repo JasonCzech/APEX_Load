@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/compute"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -228,9 +229,10 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "test not found")
 		return
 	}
-	if test.executionSlot != 0 {
+	ps := managedTestEffectivePlacementState(test)
+	if test.executionSlot != 0 || ps == "granted" {
 		s.runner.mu.RUnlock()
-		writeError(w, http.StatusConflict, "test preparations require primary execution slot 0")
+		writeError(w, http.StatusConflict, "test preparations require primary execution slot 0 in unbound placement")
 		return
 	}
 	assignment := cloneGeneratorAssignmentSettings(test.Assignment)
@@ -241,6 +243,12 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.runner.mu.RUnlock()
+	if assignment != nil && strings.TrimSpace(assignment.PoolID) != "" && s.store != nil {
+		if pool, loadErr := s.store.GetFleetPool(strings.TrimSpace(assignment.PoolID)); loadErr == nil && pool != nil && pool.ExecutionSlot != 0 {
+			writeError(w, http.StatusConflict, "test preparations require a primary-slot (slot 0) fleet pool")
+			return
+		}
+	}
 	if err := s.runner.validateRetiredExecution(id, req.PreparationID); err != nil {
 		if startAdmissionTemporarilyUnavailable(err) {
 			writeStartAdmissionTemporarilyUnavailable(w, id, err)
@@ -985,6 +993,7 @@ func (tr *TestRunner) validatePreparedMonitorReadiness(id string) error {
 	}
 	record := &storage.TestRecord{ID: id, ProjectID: test.ProjectID, ScenarioID: test.ScenarioID, MonitorBindings: cloneMonitorBindings(test.MonitorBindings)}
 	goals := cloneGoalConfig(test.GoalConfig)
+	metricSLADefaults := analysis.CloneMetricSLAs(tr.settings.MetricSLAs.Defaults)
 	readinessContext := test.executionCtx
 	tr.mu.RUnlock()
 	if readinessContext == nil {
@@ -1003,6 +1012,9 @@ func (tr *TestRunner) validatePreparedMonitorReadiness(id string) error {
 		if goals != nil && len(goals.MonitorRules) > 0 {
 			return errors.New("monitoring rules require run monitoring to be enabled for this project")
 		}
+		if hasEnabledMonitorMetricSLA(goals, metricSLADefaults) {
+			return errors.New("metric SLAs on monitor data require run monitoring to be enabled for this project")
+		}
 		return nil
 	}
 	if err := tr.validateMonitorStorageAndSigning(record); err != nil {
@@ -1017,6 +1029,9 @@ func (tr *TestRunner) validatePreparedMonitorReadiness(id string) error {
 		return admissionStoreUnavailable("load monitor sources", err)
 	}
 	if err := tr.validateSelectedMonitorRules(bindings, sources, goals); err != nil {
+		return err
+	}
+	if err := validateMetricSLAPinnedSources(bindings, goals, metricSLADefaults); err != nil {
 		return err
 	}
 	if err := tr.validatePrometheusCollectionBudgets(bindings, sources, goals); err != nil {

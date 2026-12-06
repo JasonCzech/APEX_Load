@@ -1,7 +1,5 @@
 package api
 
-import "github.com/jasonczech/apexload/pkg/internal/importreview"
-
 import (
 	"context"
 	"crypto/rand"
@@ -22,9 +20,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/buildinfo"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/internal/importreview"
 	"github.com/jasonczech/apexload/pkg/runcontract"
 	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -187,7 +187,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "analysis policy store unavailable")
 			return
 		}
-		if errors.Is(err, errRunPolicyConfiguration) {
+		if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, errSlotPlacementConflict) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
@@ -295,7 +295,7 @@ func (s *Server) handlePreflightTest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "analysis policy store unavailable")
 			return
 		}
-		if errors.Is(err, errRunPolicyConfiguration) {
+		if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, errSlotPlacementConflict) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
@@ -576,6 +576,10 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 			writeExecutionTermEnded(w, s.runner.leadership, id)
 			return
 		}
+		if errors.Is(err, errSlotPlacementConflict) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -649,6 +653,9 @@ func (s *Server) waitForStartResponseState(id string) (*ManagedTest, bool) {
 		if !ok {
 			return nil, false
 		}
+		if s.runner != nil && s.runner.scaleOutEnabled && test.executionSlot != s.runner.runnerExecutionSlot() && managedTestEffectivePlacementState(test) == "in_window" {
+			return test, true
+		}
 		if test.Status != "INITIALIZING" || time.Now().After(deadline) {
 			return test, true
 		}
@@ -695,30 +702,50 @@ func browserDensityGateAuditDetails(advisory *CapacityAdvisory) map[string]any {
 	return details
 }
 
+func (s *Server) writeComparisonBaselineError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errNotExecutionLeader) {
+		writeNotExecutionLeader(w, "", err)
+		return
+	}
+	if errors.Is(err, errPrimarySlotRequired) {
+		writeOwnerSlotMismatchConflict(w, err.Error())
+		return
+	}
+	if errors.Is(err, errWrongExecutionSlot) || strings.Contains(err.Error(), "post-window completed placement state") {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if strings.Contains(err.Error(), "test not found") {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeError(w, http.StatusBadRequest, err.Error())
+}
+
+// OpenAPI-Responses: 400, 404, 409, 503
 func (s *Server) handlePinComparisonBaseline(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	id := r.PathValue("id")
 	test, err := s.runner.PinComparisonBaseline(id)
 	if err != nil {
-		if strings.Contains(err.Error(), "test not found") {
-			writeError(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.writeComparisonBaselineError(w, err)
 		return
 	}
 	s.recordAuditEvent(r, "test.comparison_baseline.pin", "success", "test", id, test.ProjectID, map[string]any{"name": test.Name, "scenario_id": test.ScenarioID, "baseline_pinned": test.BaselinePinned})
 	writeJSON(w, http.StatusOK, maskManagedTest(test))
 }
 
+// OpenAPI-Responses: 400, 404, 409, 503
 func (s *Server) handleUnpinComparisonBaseline(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	id := r.PathValue("id")
 	test, err := s.runner.UnpinComparisonBaseline(id)
 	if err != nil {
-		if strings.Contains(err.Error(), "test not found") {
-			writeError(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.writeComparisonBaselineError(w, err)
 		return
 	}
 	s.recordAuditEvent(r, "test.comparison_baseline.unpin", "success", "test", id, test.ProjectID, map[string]any{"name": test.Name, "scenario_id": test.ScenarioID, "baseline_pinned": test.BaselinePinned})
@@ -864,6 +891,10 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 		testSlot = test.executionSlot
 		terminal = isTerminalTestStatus(test.Status)
 		if err := s.runner.checkTestDeletionAllowedBeforeExternalSync(test); err != nil {
+			if errors.Is(err, errTestCurrentlyActive) {
+				writeError(w, http.StatusNotFound, "test not found or currently active")
+				return
+			}
 			if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
 				if s.runner.runnerExecutionSlot() == 0 && terminal && testSlot > 0 {
 					writeError(w, http.StatusConflict, err.Error())
@@ -895,6 +926,10 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimaryControllerUnavailable) {
+			writeScaleOutUnavailable(w, true, "", 0, err.Error())
 			return
 		}
 		if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
@@ -1786,6 +1821,7 @@ func (s *Server) handleMoveScript(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "folder_id": req.FolderID})
 }
 
+// OpenAPI-Responses: 400, 404, 409, 503
 func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1796,8 +1832,9 @@ func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
+	ownerSlot := managedTestEffectiveOwnerSlot(test)
 	exemptSlotZeroTerminal := s.runner.runnerExecutionSlot() == 0 && isTerminalTestStatus(test.Status)
-	if s.runner.leadership != nil && !exemptSlotZeroTerminal && test.executionSlot != s.runner.runnerExecutionSlot() {
+	if s.runner.leadership != nil && !exemptSlotZeroTerminal && ownerSlot != s.runner.runnerExecutionSlot() {
 		writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
 		return
 	}
@@ -1809,6 +1846,18 @@ func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
 	}
 	moved, err := s.runner.MoveTestDurable(id, req.FolderID)
 	if err != nil {
+		if errors.Is(err, errNotExecutionLeader) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimaryControllerUnavailable) {
+			writeScaleOutUnavailable(w, true, "", 0, err.Error())
+			return
+		}
+		if errors.Is(err, errWrongExecutionSlot) {
+			writeOwnerSlotMismatchConflict(w, err.Error())
+			return
+		}
 		if errors.Is(err, storage.ErrMoveActiveWorkerTest) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
@@ -2030,6 +2079,10 @@ func (s *Server) handleApplyRuntimeAdjustment(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimaryControllerUnavailable) {
+			writeScaleOutUnavailable(w, true, "", 0, err.Error())
 			return
 		}
 		status := http.StatusBadRequest
@@ -2316,6 +2369,15 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		"notification_credentials_changed":             result.NotificationCredentialsChanged,
 		"notification_credential_count_before":         result.PreviousCredentialCount,
 		"notification_credential_count_after":          result.CandidateCredentialCount,
+	}
+	if result.MetricSLADefaultsChanged {
+		auditDetails["metric_sla_defaults_changed"] = true
+		auditDetails["metric_sla_default_count_before"] = len(result.Previous.MetricSLAs.Defaults)
+		auditDetails["metric_sla_default_count_after"] = len(result.Updated.MetricSLAs.Defaults)
+		auditDetails["metric_sla_default_ids_added"] = result.MetricSLADefaultIDsAdded
+		auditDetails["metric_sla_default_ids_changed"] = result.MetricSLADefaultIDsChanged
+		auditDetails["metric_sla_default_ids_removed"] = result.MetricSLADefaultIDsRemoved
+		auditDetails["metric_sla_defaults_reordered"] = result.MetricSLADefaultsReordered
 	}
 	if requiredAuditOperationID != "" {
 		if auditErr := s.completeRequiredAuditOperation(r, requiredAuditOperationID, "system.settings.update", "success", "updated", "system_settings", "global", "", auditDetails); auditErr != nil {
@@ -2698,12 +2760,12 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 				s.writeArchivedSLAReport(w, id, manifest)
 				return
 			}
-			if (test.GoalConfig != nil && len(test.GoalConfig.TransactionRules) > 0) || managedTestHasTransactionResponseTimeSLA(test) {
-				writeError(w, http.StatusServiceUnavailable, "terminal transaction SLA evidence is not yet available")
+			if criteria := terminalSLACriteriaForTest(test); criteria.any() && s.answerTerminalSLAStatusWithoutManifest(w, id, test, criteria) {
 				return
 			}
 		}
-		s.writeSLAReport(w, id, test.Status, test.GoalConfig, test.LiveMetrics)
+		metricSLAs, frozen := metricSLAStatusForTest(test, s.runner.GetSystemSettings())
+		s.writeSLAReport(w, id, test.Status, test.GoalConfig, test.LiveMetrics, metricSLAs, frozen)
 		return
 	}
 
@@ -2724,12 +2786,268 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 	s.writeArchivedSLAReport(w, id, manifest)
 }
 
+// answerTerminalSLAStatusWithoutManifest answers for a finished run whose
+// archive manifest could not be read yet, from the archive's state: the
+// manifest after all, "pending" (503), an error, or "incomplete". It reports
+// false when the live view should answer instead, which is only ever the case
+// for criteria that cannot fail the run (warning-only rules, or metric SLAs
+// of a run that did not complete).
+func (s *Server) answerTerminalSLAStatusWithoutManifest(w http.ResponseWriter, id string, test *ManagedTest, criteria terminalSLACriteria) bool {
+	now := time.Now()
+	// Metric SLAs that cannot fail the run, with no transaction criteria
+	// beside them, take the bounded advisory path. (Warning-only transaction
+	// rules keep the path below, as before metric SLAs existed.)
+	if !criteria.canFail() && !criteria.transaction {
+		return s.answerAdvisorySLAStatusWithoutManifest(w, id, test, criteria, now)
+	}
+	// The run has criteria its archive judges: a live report would show
+	// them unjudged as passing, so answer from the archive's state instead.
+	recovering := runArchiveRecoveryLive(test.ArchiveRecovery, now)
+	jobPending, jobErr := s.runner.archiveFinalizationJobPending(test.ID)
+	if jobErr == nil {
+		jobErr = s.runner.archiveStateLookupError(test.ID)
+	}
+	if jobErr != nil {
+		writeError(w, http.StatusInternalServerError, "the run's archive state could not be read")
+		return true
+	}
+	// A finalization job (prepared or not) will still publish the archive,
+	// but jobs retry without limit: past the longest legitimate finalization
+	// (collection recovery plus one attempt) a job that never succeeds is
+	// stuck, not pending.
+	recovering = recovering || jobPending && slaFinalizationStillExpected(test, now)
+	if definitiveRunArchiveFailure(test.ArchiveFailure) && !recovering {
+		// Finalization gave up: the outcome will never arrive. (The routine
+		// "unconfirmed" marker, written with every terminal status until the
+		// archive job exists, is not.)
+		writeError(w, http.StatusInternalServerError, "the run's archive could not be finalized, so its SLA outcome is unavailable")
+		return true
+	}
+	absent, lookupErr := s.runArchiveAbsent(test.ID)
+	if lookupErr == nil && !absent {
+		// The record exists: the in-memory attach may simply lag the catalog
+		// commit, so read once more.
+		if manifest, err := s.runner.GetRunArchiveManifest(test.ID); err == nil {
+			s.writeArchivedSLAReport(w, id, manifest)
+			return true
+		}
+	}
+	pending := recovering || slaStatusPending(test, now)
+	if lookupErr != nil || !absent && !pending {
+		// The archive's existence could not be checked, or it exists and
+		// stayed unreadable: an error, never "pending" or "incomplete".
+		writeError(w, http.StatusInternalServerError, "the run's archive could not be read")
+		return true
+	}
+	if pending {
+		writeSLAStatusPending(w, criteria.label())
+		return true
+	}
+	if !criteria.canFail() {
+		return false
+	}
+	// Long finished with no archive (pruned by retention, or never
+	// published): the archived outcome is unknown.
+	report := SLABreachReport{TestID: id, Status: test.Status, SLAIncomplete: true,
+		Details: []string{"the run's archive is not available, so its SLA outcome is unknown"}}
+	if criteria.metricSLAsFrozen {
+		report.MetricSLAs, report.MetricSLAsFrozen = criteria.metricSLAs, true
+	}
+	writeJSON(w, http.StatusOK, report)
+	return true
+}
+
+// Advisory criteria cannot change a run's outcome, so their wait is always
+// bounded: slaStatusAdvisoryWait while an archive is on its way (kept below
+// the time apexctl waits on a pending status by default; a caller with a
+// shorter --timeout of its own can still time out while results are pending),
+// and slaStatusAdvisoryGrace right after a run that reached its load phase
+// ends, before its finalization job exists.
+const (
+	slaStatusAdvisoryWait  = 30 * time.Minute
+	slaStatusAdvisoryGrace = 2 * time.Minute
+)
+
+// answerAdvisorySLAStatusWithoutManifest answers for criteria that cannot
+// fail the run. Their results are worth a bounded wait while an archive is
+// actually coming; anything else (no archive expected, a lost or unreadable
+// archive, a storage error, a wait that ran out) leaves the answer to the
+// live view. It never answers with an error or an incomplete SLA.
+func (s *Server) answerAdvisorySLAStatusWithoutManifest(w http.ResponseWriter, id string, test *ManagedTest, criteria terminalSLACriteria, now time.Time) bool {
+	jobPending, jobErr := s.runner.archiveFinalizationJobPending(test.ID)
+	if jobErr != nil || s.runner.archiveStateLookupError(test.ID) != nil {
+		return false
+	}
+	absent, lookupErr := s.runArchiveAbsent(test.ID)
+	if lookupErr != nil {
+		return false
+	}
+	if !absent {
+		if manifest, err := s.runner.GetRunArchiveManifest(test.ID); err == nil {
+			s.writeArchivedSLAReport(w, id, manifest)
+			return true
+		}
+	}
+	if test.EndedAt == nil {
+		return false
+	}
+	sinceEnd := now.Sub(*test.EndedAt)
+	working := jobPending || runArchiveRecoveryLive(test.ArchiveRecovery, now)
+	gaveUp := definitiveRunArchiveFailure(test.ArchiveFailure) && !working
+	coming := !gaveUp && (working || !absent)
+	if coming && sinceEnd < slaStatusAdvisoryWait || !gaveUp && test.StartedAt != nil && sinceEnd < slaStatusAdvisoryGrace {
+		writeSLAStatusPending(w, criteria.label())
+		return true
+	}
+	return false
+}
+
+// terminalSLACriteria are a finished run's criteria that only its archive
+// judges.
+type terminalSLACriteria struct {
+	transaction, transactionFail bool
+	// metric: the run froze metric SLAs, so its results exist only in the
+	// archive; metricFail: some of them can fail the run or leave it
+	// incomplete.
+	metric, metricFail bool
+	monitor            bool
+	metricSLAs         []analysis.ResolvedMetricSLA
+	metricSLAsFrozen   bool
+}
+
+func (c terminalSLACriteria) any() bool {
+	return c.transaction || c.metric || c.monitor
+}
+
+// canFail reports criteria that can fail or make the run incomplete; a
+// warning-only set never fails a run.
+func (c terminalSLACriteria) canFail() bool {
+	return c.transactionFail || c.metricFail || c.monitor
+}
+
+func (c terminalSLACriteria) label() string {
+	switch {
+	case c.transaction:
+		return "transaction SLA"
+	case c.metric:
+		return "metric SLA"
+	}
+	return "monitoring SLA"
+}
+
+func terminalSLACriteriaForTest(test *ManagedTest) terminalSLACriteria {
+	var c terminalSLACriteria
+	if test.GoalConfig != nil {
+		for _, rule := range test.GoalConfig.TransactionRules {
+			c.transaction = true
+			c.transactionFail = c.transactionFail || rule.Severity != "warning"
+		}
+	}
+	if managedTestHasTransactionResponseTimeSLA(test) {
+		c.transaction, c.transactionFail = true, true
+	}
+	complete := strings.EqualFold(test.Status, "COMPLETE")
+	// Frozen metric SLAs are judged from the archive whatever the run's
+	// final status and severity, so until the manifest exists their results
+	// are pending. Only fail-severity ones on a completed run (like
+	// monitoring criteria and required monitors) can change its outcome.
+	c.metricSLAs, c.metricSLAsFrozen = metricSLAStatusForTest(test, SystemSettings{})
+	c.metric = c.metricSLAsFrozen && len(c.metricSLAs) > 0
+	c.metricFail = complete && c.metric && hasFailSeverityMetricSLA(c.metricSLAs)
+	if complete && test.GoalConfig != nil {
+		for _, rule := range test.GoalConfig.MonitorRules {
+			c.monitor = c.monitor || rule.Severity != "warning"
+		}
+	}
+	if complete && test.MonitorBindings != nil {
+		for _, binding := range test.MonitorBindings.Sources {
+			c.monitor = c.monitor || binding.Required
+		}
+	}
+	return c
+}
+
+// slaStatusPendingCode marks a finished run whose SLA outcome is still being
+// judged. It is a machine-readable field because 5xx error text is scrubbed.
+const slaStatusPendingCode = "sla_status_pending"
+
+// writeSLAStatusPending answers 503 with Retry-After and the pending code.
+// It bypasses writeError, which replaces every 5xx body with a generic
+// message; the access log records the code at INFO (accessLogLevel), since
+// pending is expected, not a server fault.
+func writeSLAStatusPending(w http.ResponseWriter, label string) {
+	w.Header().Set("Retry-After", "5")
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "terminal " + label + " evidence is not yet available", "code": slaStatusPendingCode})
+}
+
+// slaFinalizationStillExpected bounds how long after a run ends an archive
+// job is still expected to publish it.
+func slaFinalizationStillExpected(test *ManagedTest, now time.Time) bool {
+	return test.EndedAt == nil || now.Sub(*test.EndedAt) < archiveCollectionTerminalDeadline+archiveFinalizationAttemptTimeout
+}
+
+// runArchiveRecoveryLive reports a collection or publication that is still
+// being retried: its archive can still arrive, whatever failure was recorded
+// for an earlier attempt and however long ago the run ended.
+func runArchiveRecoveryLive(recovery *RunArchiveRecovery, now time.Time) bool {
+	if recovery == nil {
+		return false
+	}
+	// Liveness is read from stored state; past the retry window (plus one
+	// finalization attempt) no worker is still expected to finish it.
+	if recovery.RetryWindowEndsAt != nil && now.After(recovery.RetryWindowEndsAt.Add(archiveFinalizationAttemptTimeout)) {
+		return false
+	}
+	switch recovery.State {
+	case "collection_pending", "cache_recovery_pending", "publication_pending":
+		return true
+	}
+	return false
+}
+
+func definitiveRunArchiveFailure(failure *storage.RunArchiveFailure) bool {
+	if failure == nil {
+		return false
+	}
+	switch failure.Reason {
+	case storage.RunArchiveFailureLocalFinalization, storage.RunArchiveFailureRemoteCollection, storage.RunArchiveFailureRemoteUnavailable:
+		return true
+	}
+	return false
+}
+
+// runArchiveAbsent reports whether the run has no archive record at all;
+// a failed lookup is an error, never "absent".
+func (s *Server) runArchiveAbsent(id string) (bool, error) {
+	if s.store == nil {
+		_, known := s.runner.GetRunArchive(id)
+		return !known, nil
+	}
+	record, err := s.store.GetRunArchive(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return record == nil, nil
+}
+
+// slaStatusPendingWindow is how long after a run ends its archive may still
+// be finalizing: twice the controller's finalization attempt. Past it, a
+// missing archive is not "pending" any more.
+const slaStatusPendingWindow = 2 * archiveFinalizationAttemptTimeout
+
+func slaStatusPending(test *ManagedTest, now time.Time) bool {
+	return test.EndedAt == nil || now.Sub(*test.EndedAt) < slaStatusPendingWindow
+}
+
 func (s *Server) writeArchivedSLAReport(w http.ResponseWriter, id string, manifest *RunArchiveManifest) {
 	status := "COMPLETE"
 	if manifest != nil && strings.TrimSpace(manifest.Status) != "" {
 		status = manifest.Status
 	}
-	writeJSON(w, http.StatusOK, SLABreachReport{
+	report := SLABreachReport{
 		TestID:                            id,
 		Status:                            status,
 		SLAEvaluated:                      manifest.SLAEvaluated,
@@ -2737,15 +3055,29 @@ func (s *Server) writeArchivedSLAReport(w http.ResponseWriter, id string, manife
 		Details:                           manifest.SLADetails,
 		TransactionRuleResults:            manifest.TransactionRuleResults,
 		TransactionResponseTimeSLAResults: append([]TransactionResponseTimeSLAResult(nil), manifest.TransactionResponseTimeSLAResults...),
-	})
+		MetricSLAResults:                  reportMetricSLAResults(manifest),
+		// Report and CI treat incomplete acceptance evidence as Inconclusive;
+		// clients see the same signal here.
+		SLAIncomplete: monitoringAcceptanceIncomplete(manifest),
+	}
+	if freeze := metricSLAsFromManifest(manifest); freeze != nil {
+		report.MetricSLAs, report.MetricSLAsFrozen = analysis.CloneResolvedMetricSLAs(freeze.SLAs), true
+	} else if manifest.InitialProvenance != nil {
+		// Admitted before metric SLAs existed: final, with none (as the
+		// in-memory answer reports it).
+		report.MetricSLAsFrozen = true
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
-func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *GoalConfig, live *LiveMetrics) {
+func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *GoalConfig, live *LiveMetrics, metricSLAs []analysis.ResolvedMetricSLA, metricSLAsFrozen bool) {
 	if live == nil {
 		writeJSON(w, http.StatusOK, SLABreachReport{
-			TestID:      id,
-			Status:      status,
-			SLABreached: false,
+			TestID:           id,
+			Status:           status,
+			SLABreached:      false,
+			MetricSLAs:       metricSLAs,
+			MetricSLAsFrozen: metricSLAsFrozen,
 		})
 		return
 	}
@@ -2779,6 +3111,8 @@ func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *G
 		SLABreached:                       breach,
 		Details:                           details,
 		TransactionResponseTimeSLAResults: append([]TransactionResponseTimeSLAResult(nil), live.TransactionResponseTimeSLA...),
+		MetricSLAs:                        metricSLAs,
+		MetricSLAsFrozen:                  metricSLAsFrozen,
 	})
 }
 

@@ -581,7 +581,7 @@ Use **Test connection** after saving to verify token acquisition and workspace a
 
 ### Dataset schema (v2)
 
-Two tables, related on `run_id` (relationship is created with the dataset, cross-filtering both directions). Version 2 added the HTTP version mix columns; a dataset created by an earlier build reports drift until it is recreated (see below).
+Two tables, related on `run_id` (relationship is created with the dataset, cross-filtering both directions). Version 2 added the HTTP version mix columns and version 3 the metric SLA columns; a dataset created by an earlier build reports drift until it is recreated (see below).
 
 #### `runs` — one row per published run
 
@@ -603,6 +603,7 @@ Two tables, related on `run_id` (relationship is created with the dataset, cross
 | `p50_ms`, `p90_ms`, `p95_ms`, `p99_ms` | Double | Percentiles |
 | `peak_tps`, `peak_target_tps` | Double | |
 | `sla_evaluated`, `sla_passed`, `sla_warned`, `sla_failed` | Int64 | SLA rollup counts |
+| `metric_sla_evaluated`, `metric_sla_failed` | Int64 | Metric SLAs (route latency and monitored metrics) judged pass, fail or warning, and those that failed. Provider-pinned monitoring rules are included; not-evaluated and not-applicable ones are not counted |
 | `apexload_url` | String | Deep link to the APEX Load run report |
 | `published_at` | DateTime | Publish timestamp |
 | `http_actions` | Int64 | Native HTTP actions with version facts (0 for runs archived before the mix existed) |

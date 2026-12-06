@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/runcontract"
@@ -13,9 +14,13 @@ import (
 type SLASummary struct {
 	Evaluated                         bool                                           `json:"evaluated"`
 	Breached                          bool                                           `json:"breached"`
+	Incomplete                        bool                                           `json:"incomplete,omitempty"`
 	Details                           []string                                       `json:"details,omitempty"`
 	TransactionRuleResults            []runcontract.TransactionSLARuleResult         `json:"transaction_rule_results,omitempty"`
 	TransactionResponseTimeSLAResults []runcontract.TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
+	// MetricSLAResults are the run's metric SLA outcomes (route latency and
+	// monitored metrics), provider-pinned monitor rules first.
+	MetricSLAResults []analysis.MetricSLAResult `json:"metric_sla_results,omitempty"`
 }
 
 func resolveGoalConfig(script *dsl.Script, args runArgs) *runcontract.GoalConfig {

@@ -232,6 +232,9 @@ func (tr *TestRunner) telemetryAdmissionProvenanceWithInputsLocked(test *Managed
 	initial.RequestedAt = archiveRunTimestamp(test.CreatedAt, tr.testStore)
 	settings := cloneSystemSettings(tr.settings)
 	initial.ExecutionSettings = RunArchiveExecutionSettingsSnapshot{General: settings.General, Thresholds: settings.Thresholds, CapacityPlanning: settings.CapacityPlanning}
+	// Metric SLAs are frozen from the same settings snapshot, so later edits
+	// to the defaults or the scenario never change how this run is judged.
+	initial.MetricSLAs = freezeRunMetricSLAs(settings, prospective.GoalConfig, time.Now())
 	_, distributed := tr.execution.(*distributedExecutionBackend)
 	initial.TelemetryPolicy = captureTelemetryBudgetPolicy(initial.ExecutionSettings, distributed, time.Now())
 	if initial.TelemetryPolicy == nil {

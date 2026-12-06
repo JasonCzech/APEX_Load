@@ -60,22 +60,27 @@ func (s *SQLiteStore) SaveRunArchiveFailure(failure *RunArchiveFailure, leaseNam
 	if err := keyShareOwningProjectFirst(tx, failure.ProjectID); err != nil {
 		return false, err
 	}
-	query := `SELECT project_id, start_time, end_time, status, execution_slot FROM tests WHERE id = ?`
+	query := `SELECT project_id, start_time, end_time, status, execution_slot, COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
-	var project, status string
+	var project, status, placementState string
 	var start time.Time
 	var end sql.NullTime
 	var currentSlot int
-	if err := tx.QueryRow(query, failure.TestID).Scan(&project, &start, &end, &status, &currentSlot); err != nil {
+	if err := tx.QueryRow(query, failure.TestID).Scan(&project, &start, &end, &status, &currentSlot, &placementState); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return false, err
 	}
-	if expectedSlot != nil && currentSlot != *expectedSlot {
-		return false, nil
+	if expectedSlot != nil {
+		if currentSlot != *expectedSlot {
+			return false, nil
+		}
+		if *expectedSlot >= 1 && placementState != "in_window" {
+			return false, nil
+		}
 	}
 	canonical := func(at time.Time) time.Time {
 		if s.db.dialect == storeDialectPostgres {
@@ -108,6 +113,9 @@ func (s *SQLiteStore) SaveRunArchiveFailure(failure *RunArchiveFailure, leaseNam
 	// The run is terminal and never adopted again. Without an archive commit to
 	// drop its recovery checkpoint, drop it here; the revision is retained.
 	if _, err := tx.Exec(`UPDATE tests SET telemetry_checkpoint_json = NULL WHERE id = ? AND telemetry_checkpoint_json IS NOT NULL`, failure.TestID); err != nil {
+		return false, err
+	}
+	if err := closeTestPlacementWindowIfArchiveDoneTx(tx, failure.TestID); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {

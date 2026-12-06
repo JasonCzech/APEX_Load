@@ -3,8 +3,11 @@ package api
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/analysis"
 )
 
 // Group roles. Load groups generate protocol traffic and participate in
@@ -44,6 +47,7 @@ func cloneGoalConfig(config *GoalConfig) *GoalConfig {
 		return nil
 	}
 	clone := *config
+	clone.MetricSLAs = analysis.CloneMetricSLAConfig(config.MetricSLAs)
 	clone.MonitorRules = append(config.MonitorRules[:0:0], config.MonitorRules...)
 	for i := range clone.MonitorRules {
 		if config.MonitorRules[i].EndOffsetSeconds != nil {
@@ -273,8 +277,30 @@ func hasGoalConfig(config *GoalConfig) bool {
 		config.MinLLMGoodputPct != nil ||
 		config.MaxLLMThrottleRatePct != nil ||
 		len(config.TransactionRules) > 0 ||
+		// A metric SLA the scenario adds is a goal; overrides of system
+		// defaults alone are not (a scenario that only turns a default off
+		// has configured nothing). Metric SLAs never drive load or act live:
+		// hasLiveGoalConfig and hasReportAcceptanceCriteria clear the field.
+		config.MetricSLAs.HasEnabledAdditional() ||
 		config.StopOnSLABreach ||
 		config.StopOnMaxErrors
+}
+
+// goalConfigHasExecutionControls reports whether a goal config carries
+// anything besides its metric SLA layer. Metric SLAs only judge a finished
+// run, so a config holding nothing else must not count as goal-driven
+// execution (fixed-workload checks such as iteration termination and
+// distributed rendezvous keep accepting it).
+func goalConfigHasExecutionControls(config *GoalConfig) bool {
+	if config == nil {
+		return false
+	}
+	if config.MetricSLAs == nil {
+		return true
+	}
+	rest := *config
+	rest.MetricSLAs = nil
+	return !reflect.ValueOf(rest).IsZero()
 }
 
 func hasLiveGoalConfig(config *GoalConfig) bool {
@@ -283,6 +309,7 @@ func hasLiveGoalConfig(config *GoalConfig) bool {
 	}
 	live := *config
 	live.MonitorRules = nil
+	live.MetricSLAs = nil // judged at run end only, never live
 	return hasGoalConfig(&live)
 }
 

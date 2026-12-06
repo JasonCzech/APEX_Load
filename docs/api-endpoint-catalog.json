@@ -2636,6 +2636,16 @@
       "access": "Public (no authentication required)"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/generator-gateway/slots/{slot}/connect",
+      "operationId": "handleGeneratorGatewaySlotConnect",
+      "summary": "Generator Gateway Slot Connect",
+      "category": "Generator Gateway",
+      "public": true,
+      "authenticated": false,
+      "access": "Public (no authentication required)"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v1/integrations/admin-support/credentials",
       "operationId": "handleDeleteAdminSupportCredentials",
@@ -3814,6 +3824,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{id}/metric-slas",
+      "operationId": "handleProjectMetricSLAs",
+      "summary": "Project Metric SL As",
+      "category": "Workspace \u0026 Assets",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
     },
     {
       "method": "GET",
@@ -5044,6 +5064,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scenarios/{id}/metric-slas",
+      "operationId": "handleScenarioMetricSLAs",
+      "summary": "Scenario Metric SL As",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read"
     },
     {
       "method": "GET",

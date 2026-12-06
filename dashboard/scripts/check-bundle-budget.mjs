@@ -497,6 +497,23 @@ const mib = (value) => value * 1024 * 1024
 // (3,905,496 bytes) JS, 4.7 KiB gzip over the old limit after removing the
 // scenario binding editor. Raised to 12.71 MiB raw / 3.73 MiB gzip with the
 // owner's approval; route budgets unchanged (Test execution 518.84 KiB).
+// 2026-12-05 Metric SLAs WP0.1 — lazy run monitor timeline: RunMonitorTimeline
+// (with its evidence panels and MonitorTimelinePlot) moved out of
+// RunMonitoring into its own chunk that TestExecution loads only on the
+// Diagnostics tab. With origin/main bd6cf83c9 (PR #507) merged the Test
+// execution route measures 477.10 KiB gzip (62 static .js files) against the
+// unchanged 520 KiB guard: 42.90 KiB of headroom, where the same route
+// measured 519.79 KiB (74 files) before the move at 94103ca9e. Initial shell
+// (211.03 KiB) and Scripts library (221.42 KiB) stay within their unchanged
+// budgets. A RunMonitorTimeline asset is now forbidden on the Test execution
+// route; routeStaticImports.test.ts guards the source import graph itself, so
+// a static import cannot pull it back under another chunk name.
+// 2026-12-05 Metric SLAs slices 1-3 (run report scoreboard, baseline and
+// composer tables, findings line; all in lazy route chunks): with origin/main
+// 086cb10f1 (PR #508) merged, JS totals 12.72 MiB raw (13,337,854 bytes),
+// 10.5 KiB over the 12.71 MiB limit; main alone is 13,318,234 bytes. Raw
+// total raised to 12.73 MiB (10.3 KiB of headroom) with the owner's approval.
+// The gzip total (3.73 MiB) and every route budget are unchanged.
 // 2026-12-05 Run Results PT1 (metric vocabulary, one time rule, view state in
 // the URL): 12.71 MiB raw (13,330,792 bytes) / 3.73 MiB gzip (3,910,996 bytes)
 // JS, 3.3 KiB over the raw limit. Raised to 12.75 MiB raw / 3.75 MiB gzip
@@ -541,7 +558,7 @@ export const DEFAULT_ROUTE_BUDGETS = Object.freeze([
     entryKey: 'src/components/TestExecution.tsx',
     forbiddenEntryKeys: ['index.html'],
     maxGzipBytes: kib(520),
-    forbiddenAssets: [/codemirror/i, /vendor-three/i, /LoadImpact3DHeatmap/i, /LoadImpactDistributionChart/i, /assets\/Waterfall-/, /vendor-virtual/i, /LiveWaterfallPanel/i, /LiveExemplarDrawer/i, /TestExecutionConnectionHealth/i],
+    forbiddenAssets: [/codemirror/i, /vendor-three/i, /LoadImpact3DHeatmap/i, /LoadImpactDistributionChart/i, /assets\/Waterfall-/, /vendor-virtual/i, /LiveWaterfallPanel/i, /LiveExemplarDrawer/i, /TestExecutionConnectionHealth/i, /RunMonitorTimeline/i],
   }),
 ])
 

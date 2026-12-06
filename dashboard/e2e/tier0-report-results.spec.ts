@@ -61,6 +61,284 @@ async function waitForReport(request: APIRequestContext, testId: string): Promis
   throw new Error(`report never became available; last status ${lastStatus}`)
 }
 
+// ---------------------------------------------------------------------------
+// Metric SLAs (route latency and monitored metrics, judged when a run ends).
+//
+// A system default applies to every run on the controller, so the two below are
+// installed for one test only and the previous list is put back in afterEach,
+// which (unlike a `finally` in the test body) still runs after a timeout.
+// ---------------------------------------------------------------------------
+
+interface MetricSlaDefault {
+  id: string
+  family: string
+  metric: string
+  unit: string
+  statistic: string
+  comparator: string
+  threshold: number
+  severity: string
+  min_coverage_pct?: number
+  enabled: boolean
+}
+
+// One default every reachable target meets and one no target can meet. The
+// second is warning-severity so the run still ends without an SLA breach.
+// Coverage is not what this spec tests: a 1% minimum keeps a slow runner (a
+// late first probe in a long window) from turning both results into
+// "not evaluated".
+const ROUTE_LATENCY_PASS: MetricSlaDefault = { id: 'e2e-route-latency-avg', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 5000, severity: 'fail', min_coverage_pct: 1, enabled: true }
+const ROUTE_LATENCY_WARN: MetricSlaDefault = { id: 'e2e-route-latency-max', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'max', comparator: 'lt', threshold: 0.001, severity: 'warning', min_coverage_pct: 1, enabled: true }
+const PASS_SENTENCE = 'Average route latency at most 5000 ms'
+const WARN_SENTENCE = 'Maximum route latency less than 0.001 ms'
+const STATUS_LABEL: Record<string, string> = { pass: 'Pass', fail: 'Fail', warning: 'Warn', not_evaluated: 'Not evaluated', not_applicable: 'Not applicable' }
+
+type StoredDefault = { id?: string }
+let metricSlaDefaultsToRestore: StoredDefault[] | null = null
+
+/** The stored defaults without this spec's own: a list left behind by an interrupted run is never "the previous list". */
+async function readMetricSlaDefaults(request: APIRequestContext): Promise<{ all: StoredDefault[]; foreign: StoredDefault[] }> {
+  const current = await request.get('/api/v1/system/settings')
+  if (!current.ok()) throw new Error(`system settings could not be read: HTTP ${current.status()}`)
+  const settings = (await current.json()) as { metric_slas?: { defaults?: StoredDefault[] } }
+  const all = settings.metric_slas?.defaults ?? []
+  const own = new Set([ROUTE_LATENCY_PASS.id, ROUTE_LATENCY_WARN.id])
+  return { all, foreign: all.filter(entry => !own.has(String(entry.id ?? ''))) }
+}
+
+/** Replaces the defaults list; a revision conflict (another settings write in between) is retried once. */
+async function putMetricSlaDefaults(request: APIRequestContext, defaults: unknown[]): Promise<void> {
+  let failure = ''
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const current = await request.get('/api/v1/system/settings')
+    if (!current.ok()) throw new Error(`system settings could not be read: HTTP ${current.status()}`)
+    const etag = current.headers()['etag']
+    // Only this section: the server keeps every section a PUT omits, so nothing else
+    // (redacted URLs, write-only secrets) is echoed back.
+    const saved = await request.put('/api/v1/system/settings', {
+      headers: etag ? { 'If-Match': etag } : undefined,
+      data: { metric_slas: { defaults } },
+    })
+    if (saved.ok()) return
+    failure = `HTTP ${saved.status()} ${(await saved.text()).slice(0, 500)}`
+    if (saved.status() !== 409 && saved.status() !== 412) break
+  }
+  throw new Error(`metric SLA defaults could not be saved: ${failure}`)
+}
+
+// A default left behind by an interrupted run of this spec would be frozen by
+// every later run on the controller; remove it before each test here.
+test.beforeEach(async ({ request }) => {
+  try {
+    const { all, foreign } = await readMetricSlaDefaults(request)
+    if (foreign.length !== all.length) await putMetricSlaDefaults(request, foreign)
+  } catch (error) {
+    // Cleanup of a previous run's leftovers must not fail tests that have nothing to do with metric SLAs.
+    console.warn(`[metric SLAs] removing leftover e2e defaults failed: ${String(error)}`)
+  }
+})
+
+test.afterEach(async ({ playwright, baseURL }) => {
+  if (metricSlaDefaultsToRestore === null) return
+  const previous = metricSlaDefaultsToRestore
+  metricSlaDefaultsToRestore = null
+  // Its own request context: the built-in one may already be disposed after a timeout.
+  const context = await playwright.request.newContext({ baseURL })
+  try {
+    await putMetricSlaDefaults(context, previous)
+  } catch (error) {
+    // Never fail a spec from cleanup, but never leak a deployment-wide default silently either
+    // (the beforeEach above removes a leaked one on the next run of this spec).
+    console.warn(`[metric SLAs] restoring the previous defaults failed: ${String(error)}`)
+  } finally {
+    await context.dispose()
+  }
+})
+
+/** Waits until the run has recorded a successful route latency probe, so a latency SLA has evidence to judge. */
+async function waitForRouteLatencyProbe(request: APIRequestContext, testId: string): Promise<void> {
+  const deadline = Date.now() + 45_000
+  while (Date.now() < deadline) {
+    const response = await request.get(`/api/v1/tests/${testId}`)
+    if (response.ok()) {
+      const body = (await response.json()) as Record<string, unknown>
+      const record = (body.test ?? body) as { live_metrics?: { latency?: { targets?: Array<{ last_success?: boolean }> } } }
+      if (record.live_metrics?.latency?.targets?.some(target => target.last_success)) return
+    }
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  throw new Error('the run recorded no successful route latency probe')
+}
+
+interface SlaStatusMetricResult { sla: { id: string }; status: string; series?: unknown[] }
+
+async function metricSlaResults(request: APIRequestContext, testId: string): Promise<SlaStatusMetricResult[]> {
+  const response = await request.get(`/api/v1/tests/${testId}/sla-status`)
+  expect(response.ok(), 'the finished run must report its SLA status').toBeTruthy()
+  return ((await response.json()) as { metric_sla_results?: SlaStatusMetricResult[] }).metric_sla_results ?? []
+}
+
+test('metric SLAs are judged when a run ends and shown in the scoreboard, the right rail and the composer', async ({ request, page, seedLiveRun }) => {
+  test.setTimeout(TEST_TIMEOUT_MS + 60_000)
+  await enableRunReport(page)
+
+  // Arm the restore before installing: a PUT that lands but whose response is lost must still be undone.
+  const { foreign } = await readMetricSlaDefaults(request)
+  metricSlaDefaultsToRestore = foreign
+  await putMetricSlaDefaults(request, [...foreign, ROUTE_LATENCY_PASS, ROUTE_LATENCY_WARN])
+  // A transaction SLA too, so the metric scoreboard has the transaction one to sit beside.
+  const run = await seedLiveRun({
+    label: 'tier0-metric-sla',
+    transactionSla: { default_threshold_ms: 500, default_required_met_pct: 95, transactions: { Health: { threshold_ms: 500, required_met_pct: 95 } } },
+    readyTimeoutMs: READY_TIMEOUT_MS,
+  })
+  await waitForRouteLatencyProbe(request, run.testId)
+  expect((await request.post(`/api/v1/tests/${run.testId}/stop`)).ok(), 'stop must be accepted').toBeTruthy()
+  await waitForTerminal(request, run.testId)
+  await waitForReport(request, run.testId)
+
+  // The API's verdict is the reference: the run froze both defaults and judged them.
+  const judged = await metricSlaResults(request, run.testId)
+  const statusOf = (id: string) => judged.find(result => result.sla.id === id)?.status
+  expect(statusOf(ROUTE_LATENCY_PASS.id), 'a generous route latency limit must pass').toBe('pass')
+  expect(statusOf(ROUTE_LATENCY_WARN.id), 'an impossible warning-severity limit must warn, not fail').toBe('warning')
+
+  await test.step('scoreboard beside the transaction one, with per-series expansion', async () => {
+    await page.goto(`/#/report/${run.testId}?section=performance`)
+    await expect(page.getByRole('tab', { name: 'Workload & SLAs', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
+    const transactionScoreboard = page.getByRole('region', { name: 'Transaction SLA scoreboard', exact: true })
+    const scoreboard = page.getByRole('region', { name: 'Metric SLAs', exact: true })
+    await expect(transactionScoreboard).toBeVisible({ timeout: 30_000 })
+    await expect(scoreboard).toBeVisible()
+    // "Beside": the metric scoreboard directly follows the transaction one in the same area.
+    const follows = await scoreboard.evaluate((node, other) => Boolean(other && (other.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)), await transactionScoreboard.elementHandle())
+    expect(follows, 'the metric SLA scoreboard must come after the transaction SLA scoreboard').toBeTruthy()
+
+    const results = scoreboard.getByRole('table', { name: 'Metric SLA results', exact: true })
+    await expect(results.getByRole('columnheader')).toHaveText([/^Result/, /^Metric SLA/, 'Observed', 'Limit', 'Series', 'Severity', 'Origin'])
+    // Worst first: the warning row leads, and each row shows what the API reported.
+    const rows = results.locator(':scope > tbody > tr:not([hidden])')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0)).toContainText(WARN_SENTENCE)
+    await expect(rows.nth(0).locator('td').first()).toHaveText(`SLA status: ${STATUS_LABEL.warning}`)
+    await expect(rows.nth(0)).toContainText('Warning only')
+    await expect(rows.nth(0)).toContainText('System default')
+    await expect(rows.nth(1)).toContainText(PASS_SENTENCE)
+    await expect(rows.nth(1).locator('td').first()).toHaveText(`SLA status: ${STATUS_LABEL.pass}`)
+    await expect(rows.nth(1).locator('td').nth(3)).toHaveText('5000 ms')
+
+    // Per-series expansion: one series per probed target.
+    const toggle = scoreboard.getByRole('button', { name: new RegExp(`Show series for ${WARN_SENTENCE.replace(/[.]/g, '\\.')}$`) })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await toggle.click()
+    await expect(scoreboard.getByRole('button', { name: new RegExp(`Hide series for ${WARN_SENTENCE.replace(/[.]/g, '\\.')}$`) })).toHaveAttribute('aria-expanded', 'true')
+    const series = scoreboard.getByRole('table', { name: `Series judged for ${WARN_SENTENCE}`, exact: true })
+    await expect(series).toBeVisible()
+    await expect(series.getByRole('columnheader')).toHaveText(['Series', 'Observed', 'Coverage', 'Samples', 'Result'])
+    const expectedSeries = judged.find(result => result.sla.id === ROUTE_LATENCY_WARN.id)?.series?.length ?? 0
+    expect(expectedSeries, 'the breached SLA must report the series it judged').toBeGreaterThan(0)
+    await expect(series.locator('tbody tr')).toHaveCount(expectedSeries)
+    await expect(series.locator('tbody tr').first().locator('td').last()).toHaveText(`SLA status: ${STATUS_LABEL.warning}`)
+  })
+
+  await test.step('right rail row and details', async () => {
+    const rail = page.getByTestId('run-report-rail-default')
+    await expect(rail).toBeVisible()
+    const summary = rail.getByRole('button', { name: '1 warning · 1 passed', exact: true })
+    await expect(summary, 'the rail must summarise the metric SLA outcomes').toBeVisible()
+    await expect(rail.locator('dt', { hasText: /^Metric SLAs$/ })).toBeVisible()
+    await summary.click()
+    const scoreboard = page.getByRole('region', { name: 'Metric SLAs', exact: true })
+    await expect(scoreboard).toBeInViewport()
+    // Selecting a metric SLA shows its details card in the rail.
+    await scoreboard.getByRole('button', { name: WARN_SENTENCE, exact: true }).click()
+    const details = page.getByTestId('run-report-rail-metric-sla')
+    await expect(details).toBeVisible()
+    await expect(details).toContainText(WARN_SENTENCE)
+    await expect(details).toContainText(`SLA status: ${STATUS_LABEL.warning}`)
+    await expect(details).toContainText('System default')
+  })
+
+  await test.step('report composer preview', async () => {
+    await page.getByRole('button', { name: 'Export report', exact: true }).click()
+    await page.getByRole('button', { name: 'Preview / edit commentary' }).click()
+    const preview = page.locator('.report-composer-overlay')
+    // The rendered export lists the same SLAs...
+    const exported = preview.locator('iframe[title="Report preview"]').contentFrame().getByRole('table', { name: /^Metric SLAs/ })
+    await expect(exported).toBeVisible({ timeout: 30_000 })
+    await expect(exported).toContainText(WARN_SENTENCE)
+    await expect(exported).toContainText(PASS_SENTENCE)
+    // ...and so does the composer's own table, placed after the transaction SLA content.
+    await preview.getByRole('button', { name: 'Edit commentary' }).click()
+    const section = preview.locator('.report-section').filter({ has: page.getByRole('heading', { name: 'Metric SLAs', exact: true }) })
+    await expect(section).toBeVisible()
+    const composerRows = section.locator('tbody tr')
+    await expect(composerRows).toHaveCount(2)
+    await expect(composerRows.nth(0)).toContainText(WARN_SENTENCE)
+    // The Result cell itself: the same row's Severity cell also reads "Warning only".
+    await expect(composerRows.nth(0).locator('td').first()).toHaveText(STATUS_LABEL.warning)
+    await expect(composerRows.nth(1)).toContainText(PASS_SENTENCE)
+    await expect(composerRows.nth(1)).toContainText('5000 ms')
+    await preview.getByRole('button', { name: 'Close', exact: true }).click()
+  })
+})
+
+test('a report without metric SLA results falls back to the manifest monitoring criteria, shown as provider-pinned metric SLAs', async ({ request, page, seedLiveRun }) => {
+  test.setTimeout(TEST_TIMEOUT_MS)
+  await enableRunReport(page)
+
+  const run = await seedLiveRun({ label: 'tier0-metric-sla-legacy', readyTimeoutMs: READY_TIMEOUT_MS })
+  expect((await request.post(`/api/v1/tests/${run.testId}/stop`)).ok(), 'stop must be accepted').toBeTruthy()
+  await waitForTerminal(request, run.testId)
+  await waitForReport(request, run.testId)
+
+  // The dashboard's own fallback: a report payload with no metric SLA fields at
+  // all (an older controller's) is projected from the manifest's monitoring
+  // criteria results. Today's controller always attaches the projection itself
+  // (covered by its Go tests), so the real report is rewritten on the way to
+  // the browser into the older shape.
+  await page.route(`**/api/v1/tests/${run.testId}/archive/report*`, async route => {
+    const response = await route.fetch()
+    if (!(response.headers()['content-type'] || '').includes('application/json')) {
+      await route.fulfill({ response })
+      return
+    }
+    const report = (await response.json()) as Record<string, unknown> & { manifest?: Record<string, unknown> }
+    delete report.metric_sla_results
+    delete report.metric_sla_rollup
+    if (report.manifest) {
+      delete report.manifest.metric_sla_results
+      delete report.manifest.metric_sla_evaluation
+      report.manifest.monitor_rule_results = [
+        {
+          rule: { source_id: 'prom', metric: 'cpu', unit: 'percent', statistic: 'max', comparator: 'lte', threshold: 80, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0 },
+          status: 'fail', observed: 93, coverage_pct: 100, eligible_buckets: 10, message: 'breached',
+        },
+        {
+          rule: { source_id: 'prom', metric: 'heap', unit: 'bytes', statistic: 'avg', comparator: 'lt', threshold: 1024, severity: 'warning', min_coverage_pct: 95, start_offset_seconds: 0 },
+          status: 'pass', observed: 512, coverage_pct: 100, eligible_buckets: 10, message: 'passed',
+        },
+      ]
+    }
+    await route.fulfill({ response, json: report })
+  })
+
+  await page.goto(`/#/report/${run.testId}?section=performance`)
+  await expect(page.getByRole('tab', { name: 'Workload & SLAs', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
+  const scoreboard = page.getByRole('region', { name: 'Metric SLAs', exact: true })
+  await expect(scoreboard).toBeVisible({ timeout: 30_000 })
+  const rows = scoreboard.getByRole('table', { name: 'Metric SLA results', exact: true }).locator(':scope > tbody > tr:not([hidden])')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toContainText('Maximum cpu at most 80%')
+  await expect(rows.nth(0).locator('td').first()).toHaveText(`SLA status: ${STATUS_LABEL.fail}`)
+  await expect(rows.nth(0).locator('td').nth(2)).toHaveText('93%')
+  await expect(rows.nth(0).locator('td').last()).toHaveText('Provider-pinned')
+  await expect(rows.nth(1)).toContainText('Average heap less than 1024 bytes')
+  await expect(rows.nth(1).locator('td').first()).toHaveText(`SLA status: ${STATUS_LABEL.pass}`)
+  await expect(rows.nth(1).locator('td').last()).toHaveText('Provider-pinned')
+  await expect(page.getByTestId('run-report-rail-default').getByRole('button', { name: '1 failed · 1 passed', exact: true })).toBeVisible()
+})
+
 test('[U16] a finished run produces a report and stays findable in results', async ({ request, page, seedLiveRun }, testInfo) => {
   test.setTimeout(TEST_TIMEOUT_MS)
   await enableRunReport(page)

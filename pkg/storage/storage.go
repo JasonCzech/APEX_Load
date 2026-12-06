@@ -1562,6 +1562,16 @@ type TestRecord struct {
 	// run (0 = primary/default). SaveTest never writes it; only slot-binding
 	// transitions set it (migration 104).
 	ExecutionSlot int `json:"-"`
+	// Phase 3 (migration 108) placement-state, advisory intended_slot,
+	// grant-term fencing, and durable quota ceiling fields. Controller-owned
+	// and excluded from testRowColumnNames so full-row saves never overwrite them.
+	PlacementState  string `json:"-"`
+	IntendedSlot    int    `json:"-"`
+	GrantSlot       int    `json:"-"`
+	GrantOwnerID    string `json:"-"`
+	GrantGeneration uint64 `json:"-"`
+	GrantID         string `json:"-"`
+	ReservedVUsers  int    `json:"-"`
 	// TerminalSummaryJSON is the finished run's summary (its compacted last
 	// metrics point and sparkline), an opaque JSON blob with a schema_version
 	// that the API package owns (data-model remediation WP5.3). It is written
@@ -1578,6 +1588,11 @@ type TestRecord struct {
 	ExpectedApplicationUpdatedAt   time.Time `json:"-"`
 	ExpectedReleaseUpdatedAt       time.Time `json:"-"`
 	ExpectedStartAdmissionRevision int64     `json:"-"`
+	// Transient admission quota context populated by slot-0 start paths so the
+	// start transaction re-validates global/project/pool ceilings atomically
+	// before inserting test_quota_reservations.
+	EnforceQuotaOnStart      bool `json:"-"`
+	GlobalMaxConcurrentTests int  `json:"-"`
 }
 
 // TestCapacityBindingState is the lightweight durable projection used by HA
@@ -1653,6 +1668,7 @@ type TestPendingTransition struct {
 	ExecutionLeaseName             string
 	ExecutionLeaseOwnerID          string
 	ExecutionLeaseGeneration       uint64
+	SetIntendedSlot                *int
 }
 
 // TestShakeoutTransition is the narrow durable compare-and-swap used to

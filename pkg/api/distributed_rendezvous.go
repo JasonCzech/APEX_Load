@@ -38,7 +38,7 @@ func distributedRendezvousContracts(test *ManagedTest, group TestGroup) ([]rende
 	if len(specs) == 0 {
 		return nil, nil
 	}
-	if test.ScenarioMode == "goal_oriented" || test.GoalConfig != nil || group.stageDriven || len(group.Stages) > 0 || strings.EqualFold(group.script.Config.RunLogic.WorkloadModel, "open") || group.script.Config.JMeter != nil {
+	if test.ScenarioMode == "goal_oriented" || goalConfigHasExecutionControls(test.GoalConfig) || group.stageDriven || len(group.Stages) > 0 || strings.EqualFold(group.script.Config.RunLogic.WorkloadModel, "open") || group.script.Config.JMeter != nil {
 		return nil, errors.New("distributed rendezvous requires a fixed closed group without adaptive targets, stages or source plans")
 	}
 	if group.VUsers < 1 || group.VUsers > rendezvous.MaxPopulation {

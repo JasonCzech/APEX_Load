@@ -46,7 +46,6 @@ import TestExecutionStatusPanels from './TestExecutionStatusPanels'
 import GRPCDiagnosticsPanel from './GRPCDiagnosticsPanel'
 import WebSocketDiagnosticsPanel from './WebSocketDiagnosticsPanel'
 import PreparationControls from './PreparationControls'
-import { RunMonitorTimeline } from './RunMonitoring'
 import TestExecutionRunState from './TestExecutionRunState'
 import TestExecutionInfrastructure from './TestExecutionInfrastructure'
 import ErrorDiagnostic from './ErrorDiagnostic'
@@ -77,6 +76,7 @@ const ReportComposer = lazy(() => import('./ReportComposer'))
 // Connection health and live tables are optional workspace panels: load them on use.
 const TestExecutionConnectionHealth = lazy(() => import('./TestExecutionConnectionHealth'))
 const LiveTablesPanel = lazy(() => import('./LiveTablesPanel'))
+const RunMonitorTimeline = lazy(() => import('./RunMonitorTimeline').then(module => ({ default: module.RunMonitorTimeline })))
 // The Inputs card brings the inputs panel, its data-source editors and the run
 // inputs dialog; it loads when the card is shown.
 const TestExecutionInputsCard = lazy(() => import('./TestExecutionInputsCard'))
@@ -933,7 +933,11 @@ export default function TestExecution({
           )}
           {activeWorkspaceTab === 'diagnostics' && (
             <>
-              <RunMonitorTimeline key={`monitor-${testId}`} projectId={test.project_id} testId={testId} history={filteredData} />
+              <LazyLoadBoundary title="Run monitor evidence could not be loaded.">
+                <Suspense fallback={<LoadingState what="run monitor evidence" />}>
+                  <RunMonitorTimeline key={`monitor-${testId}`} projectId={test.project_id} testId={testId} history={filteredData} />
+                </Suspense>
+              </LazyLoadBoundary>
               <JavaHTTPDiagnostics evidence={archiveReport ? javaHTTPActionsFromArchive(archiveReport.by_action) : test.live_metrics?.java_http} archived={!!archiveReport} />
               <MessagingProgressDiagnostics snapshot={test.live_metrics?.messaging_progress} />
               <MessagingDiagnostics series={Object.entries(test.live_metrics?.messaging || {}).map(([name, messaging]) => ({ name, messaging }))} />

@@ -136,6 +136,12 @@ func acquireAndAwaitWP24Slot(t *testing.T, node *wp24TestNode, wantSlot int) {
 func setupWP24PrimaryAndStandbyWithSettings(t *testing.T, configureAuth func(*AuthSettings)) (store *multiSlotMemoryLeaseStore, keyPath string, key1, key2 []byte, primary, standby *wp24TestNode) {
 	t.Helper()
 	store = newMultiSlotMemoryLeaseStore(t, "wp24.db")
+	keyPath, key1, key2, primary, standby = setupWP24PrimaryAndStandbyWithStore(t, store, configureAuth)
+	return store, keyPath, key1, key2, primary, standby
+}
+
+func setupWP24PrimaryAndStandbyWithStore(t *testing.T, store storage.Store, configureAuth func(*AuthSettings)) (keyPath string, key1, key2 []byte, primary, standby *wp24TestNode) {
+	t.Helper()
 	dir := t.TempDir()
 	keyPath = filepath.Join(dir, "peer.json")
 	key1 = bytes.Repeat([]byte{0x31}, 32)
@@ -165,7 +171,7 @@ func setupWP24PrimaryAndStandbyWithSettings(t *testing.T, configureAuth func(*Au
 	if err := standby.srv.registerControllerInstanceOnce(context.Background()); err != nil {
 		t.Fatalf("register standby instance: %v", err)
 	}
-	return store, keyPath, key1, key2, primary, standby
+	return keyPath, key1, key2, primary, standby
 }
 
 func TestWP24InternalCommandsAndPeerEnvelopeSecurity(t *testing.T) {

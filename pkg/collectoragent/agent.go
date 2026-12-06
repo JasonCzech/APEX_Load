@@ -496,14 +496,24 @@ func goRuntimeSamples() map[string]float64 {
 	}
 }
 
+// Metric names the linux-hosts pack emits; the metric SLA catalogue
+// (FixedPackMetrics) is checked against them.
+const (
+	linuxHostLoadAvg1m      = "load_avg_1m"
+	linuxHostMemTotalMB     = "mem_total_mb"
+	linuxHostMemAvailableMB = "mem_available_mb"
+)
+
+var linuxHostMetricNames = []string{linuxHostLoadAvg1m, linuxHostMemTotalMB, linuxHostMemAvailableMB}
+
 func linuxHostSamples() map[string]float64 {
 	samples := map[string]float64{}
 	if load, ok := readLoadAvg(); ok {
-		samples["load_avg_1m"] = load
+		samples[linuxHostLoadAvg1m] = load
 	}
 	if total, available, ok := readMemInfo(); ok {
-		samples["mem_total_mb"] = total
-		samples["mem_available_mb"] = available
+		samples[linuxHostMemTotalMB] = total
+		samples[linuxHostMemAvailableMB] = available
 	}
 	return samples
 }

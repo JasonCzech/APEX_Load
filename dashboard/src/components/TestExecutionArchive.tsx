@@ -4,7 +4,8 @@ import RunInputsSummary, { type RunInputsSnapshot } from './RunInputsSummary'
 import LiveTableReportSummary from './LiveTableReportSummary'
 import { rcaErrorPatternAnchor } from './rca/rcaModel'
 import ElasticArchiveEvidence from './ElasticArchiveEvidence'
-import MonitorRuleResults from './MonitorRuleResults'
+import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
+import { metricSlaResultsForReport, normalizeMetricSlaStatus } from './metricSlaModel'
 import PrometheusArchiveEvidence from './PrometheusArchiveEvidence'
 import MonitorArchiveEvidence from './MonitorArchiveEvidence'
 import BrowserResourceEvidence from './BrowserResourceEvidence'
@@ -1348,13 +1349,15 @@ export default function TestExecutionArchive({
               {showReportMetadataView && !deduplicateExecutionMetadata && <RunInputsSummary inputs={runInputs} headingLevel={3} className="archive-metadata-summary" />}
               {showReportMetadataView && <LiveTableReportSummary tables={archiveReport.manifest.provenance?.live_tables} projectTables={archiveReport.manifest.provenance?.project_live_tables} projectId={archiveReport.manifest.provenance?.project_id} />}
               {showReportMetadataView && (() => {
-                const monitorRuleCount = archiveReport.manifest.monitor_rule_results?.length || 0
+                const metricSlaResults = metricSlaResultsForReport(archiveReport)
+                // Not-applicable results are not evidence: a run judged only by defaults that did not apply has none.
+                const metricSlaCount = metricSlaResults.filter(result => normalizeMetricSlaStatus(result.status) !== 'not_applicable').length
                 const monitorCoverageCount = archiveReport.manifest.monitor_coverage?.length || 0
                 const monitorDiagCount = archiveReport.monitor_diagnostics?.length || 0
                 const elkCount = archiveReport.elk_samples?.length || 0
                 const dynatraceCount = archiveReport.dynatrace_evidence?.length || 0
-                const hasMonitorEvidence = monitorRuleCount > 0 || elkCount > 0 || dynatraceCount > 0 || monitorDiagCount > 0 || monitorCoverageCount > 0
-                const monitorSourceCount = monitorCoverageCount + monitorRuleCount + elkCount + dynatraceCount
+                const hasMonitorEvidence = metricSlaCount > 0 || elkCount > 0 || dynatraceCount > 0 || monitorDiagCount > 0 || monitorCoverageCount > 0
+                const monitorSourceCount = monitorCoverageCount + metricSlaCount + elkCount + dynatraceCount
                 return (
                 <section className="archive-metadata-summary" aria-label="Archive metadata summary">
                   <div className="archive-metadata-grid">
@@ -1403,9 +1406,9 @@ export default function TestExecutionArchive({
                     </summary>
                     <div className="rr-disclosure-body">
                       {!hasMonitorEvidence && (
-                        <p className="archive-section-copy">No monitor rules, Prometheus, Elastic, Dynatrace, or packet-capture evidence was captured for this run.</p>
+                        <p className="archive-section-copy">No metric SLAs, Prometheus, Elastic, Dynatrace, or packet-capture evidence was captured for this run.</p>
                       )}
-                      <MonitorRuleResults results={archiveReport.manifest.monitor_rule_results} />
+                      <MetricSlaScoreboard results={metricSlaResults} compact reportFocus="archive-metric-slas" />
                       <PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />
                       <ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} hideDuplicateFileDownloads={Boolean(archiveReport.manifest.monitor_coverage?.some(source => source.appdynamics || source.dynatrace) || (archiveReport.monitor_diagnostics || []).length > 0)} />
                       <MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -336,7 +337,7 @@ func newRunArtifacts(tr *TestRunner, test *ManagedTest, saveRecord func(record *
 	if err != nil {
 		return nil, fmt.Errorf("persist initial archive provenance: %w", err)
 	}
-	recorder, err := newRunArchiveWriter(test, authoritativeInitial)
+	recorder, err := newRunArchiveWriterInRoot(tr.runnerArchiveRoot(), test, authoritativeInitial)
 	if err != nil {
 		return nil, err
 	}
@@ -393,6 +394,12 @@ func buildRunArchiveProvenance(tr *TestRunner, test *ManagedTest) RunArchiveProv
 		Thresholds:       settings.Thresholds,
 		CapacityPlanning: settings.CapacityPlanning,
 	}
+	if snapshot.initialArchiveProvenance == nil {
+		// Paths that never pass Start admission (compatibility stores, tests)
+		// have no receipt: resolve once here. A receipt without a freeze is a
+		// run admitted by an older binary and stays without metric SLAs.
+		provenance.MetricSLAs = freezeRunMetricSLAs(settings, snapshot.GoalConfig, time.Now())
+	}
 	backend := snapshot.executionBackend
 	if backend == nil {
 		backend = tr.getExecutionBackend()
@@ -433,6 +440,7 @@ func buildRunArchiveProvenanceFromSnapshotWithInputs(snapshot *ManagedTest, incl
 		provenance.TelemetryPolicy = cloneTelemetryBudgetPolicy(snapshot.initialArchiveProvenance.TelemetryPolicy)
 		provenance.PolicyPins = cloneRunPolicyPins(snapshot.initialArchiveProvenance.PolicyPins)
 		provenance.TelemetryAcceptancePolicy = cloneTelemetryAcceptancePolicySnapshot(snapshot.initialArchiveProvenance.TelemetryAcceptancePolicy)
+		provenance.MetricSLAs = analysis.CloneRunMetricSLAFreeze(snapshot.initialArchiveProvenance.MetricSLAs)
 	}
 	provenance.BrowserAuthoredSources = browserAuthoredDefinitionsForGroups(snapshot.Groups)
 	provenance.ApplicationID = snapshot.ApplicationID

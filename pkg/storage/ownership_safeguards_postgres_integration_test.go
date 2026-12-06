@@ -477,7 +477,9 @@ func TestOwnershipSafeguardsPostgres(t *testing.T) {
 			t.Fatalf("ReleaseSchedulerLease slot-1 (term1a): %v", err)
 		}
 
-		// Guard B + ReleaseSchedulerLeaseTermIfTestsIdle must also block while archive_refresh_jobs exists for execution_slot >= 1.
+		// Phase 3 contract: post-window archive_refresh_jobs on a completed slot-1 test belongs to
+		// Primary slot 0 (does NOT block slot-1 ReleaseSchedulerLeaseTermIfTestsIdle or Guard B),
+		// whereas an initial archive_finalization_jobs (refresh_token = '') on slot-1 blocks both.
 		slot1Latest2, err := s.GetTest(slot1Test.ID)
 		if err != nil {
 			t.Fatalf("GetTest slot1Latest2: %v", err)
@@ -489,18 +491,42 @@ func TestOwnershipSafeguardsPostgres(t *testing.T) {
 		if _, err := s.BumpArchiveRefreshJob(slot1Latest2.ID); err != nil {
 			t.Fatalf("BumpArchiveRefreshJob: %v", err)
 		}
-		releasedIdle, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(ctx, "controller-execution-slot-1", term1b.OwnerID, term1b.Generation)
-		if err != nil || releasedIdle {
-			t.Fatalf("ReleaseSchedulerLeaseTermIfTestsIdle with open archive_refresh_jobs = (%v, %v), want (false, nil)", releasedIdle, err)
-		}
-		if err := s.ReleaseSchedulerLeaseContext(ctx, "controller-execution-slot-1", term1b.OwnerID); err != nil {
-			t.Fatalf("ReleaseSchedulerLeaseContext(slot-1): %v", err)
-		}
-		if _, err := rawDB.ExecContext(ctx, rawLeaseSQL, ExecutionLeaseName, "old-non-slot-aware-refresh"); err == nil {
-			t.Fatal("raw Guard B allowed non-slot-aware primary acquisition while worker archive_refresh_jobs exists")
+		releasedWithRefresh, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(ctx, "controller-execution-slot-1", term1b.OwnerID, term1b.Generation)
+		if err != nil || !releasedWithRefresh {
+			t.Fatalf("ReleaseSchedulerLeaseTermIfTestsIdle with post-window archive_refresh_jobs = (%v, %v), want (true, nil)", releasedWithRefresh, err)
 		}
 		if err := s.DeleteArchiveRefreshJob(slot1Latest2.ID); err != nil {
 			t.Fatalf("DeleteArchiveRefreshJob: %v", err)
+		}
+		held1c, term1c, err := s.TryAcquireSchedulerLeaseTerm("controller-execution-slot-1", "worker-initial-job-owner", time.Now().UTC(), time.Minute)
+		if err != nil || !held1c {
+			t.Fatalf("reacquire slot 1 (initial job): held=%v err=%v", held1c, err)
+		}
+		if err := s.SaveArchiveFinalizationJob(&ArchiveFinalizationJob{
+			TestID:      slot1Latest2.ID,
+			ProjectID:   slot1Latest2.ProjectID,
+			IntentToken: "tok-guard-b",
+			ArchiveRecord: RunArchiveRecord{
+				TestID:      slot1Latest2.ID,
+				CompletedAt: now,
+			},
+			CreatedAt: now,
+			UpdatedAt: now,
+		}); err != nil {
+			t.Fatalf("SaveArchiveFinalizationJob: %v", err)
+		}
+		releasedWithInitialJob, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(ctx, "controller-execution-slot-1", term1c.OwnerID, term1c.Generation)
+		if err != nil || releasedWithInitialJob {
+			t.Fatalf("ReleaseSchedulerLeaseTermIfTestsIdle with open initial archive_finalization_jobs = (%v, %v), want (false, nil)", releasedWithInitialJob, err)
+		}
+		if err := s.ReleaseSchedulerLeaseContext(ctx, "controller-execution-slot-1", term1c.OwnerID); err != nil {
+			t.Fatalf("ReleaseSchedulerLeaseContext(slot-1): %v", err)
+		}
+		if _, err := rawDB.ExecContext(ctx, rawLeaseSQL, ExecutionLeaseName, "old-non-slot-aware-initial"); err == nil {
+			t.Fatal("raw Guard B allowed non-slot-aware primary acquisition while worker initial archive_finalization_jobs exists")
+		}
+		if err := s.DeleteArchiveFinalizationJob(slot1Latest2.ID); err != nil {
+			t.Fatalf("DeleteArchiveFinalizationJob: %v", err)
 		}
 	})
 

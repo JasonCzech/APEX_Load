@@ -82,6 +82,11 @@ type LiveStateStore interface {
 	GetGeneratorInventory(ctx context.Context) ([]GeneratorInventoryEntry, error)
 }
 
+type slotGeneratorInventoryStore interface {
+	SetSlotGeneratorInventory(ctx context.Context, slot int, generators []GeneratorInventoryEntry, ttl time.Duration) error
+	GetSlotGeneratorInventory(ctx context.Context, slot int) ([]GeneratorInventoryEntry, error)
+}
+
 type IdempotencyStore interface {
 	ReserveIdempotencyKey(ctx context.Context, key, ownerToken string, ttl time.Duration) (bool, error)
 	ReleaseIdempotencyKey(ctx context.Context, key, ownerToken string) (bool, error)
@@ -432,6 +437,24 @@ func (m *memoryCacheBackend) SetGeneratorInventory(ctx context.Context, generato
 func (m *memoryCacheBackend) GetGeneratorInventory(ctx context.Context) ([]GeneratorInventoryEntry, error) {
 	var generators []GeneratorInventoryEntry
 	if err := m.getJSON(ctx, m.key("generators", "inventory"), &generators); err != nil {
+		return nil, err
+	}
+	return generators, nil
+}
+
+func (m *memoryCacheBackend) SetSlotGeneratorInventory(ctx context.Context, slot int, generators []GeneratorInventoryEntry, ttl time.Duration) error {
+	if slot <= 0 {
+		return m.SetGeneratorInventory(ctx, generators, ttl)
+	}
+	return m.setJSON(ctx, m.key("generators", "inventory", fmt.Sprintf("slot:%d", slot)), generators, ttl)
+}
+
+func (m *memoryCacheBackend) GetSlotGeneratorInventory(ctx context.Context, slot int) ([]GeneratorInventoryEntry, error) {
+	if slot <= 0 {
+		return m.GetGeneratorInventory(ctx)
+	}
+	var generators []GeneratorInventoryEntry
+	if err := m.getJSON(ctx, m.key("generators", "inventory", fmt.Sprintf("slot:%d", slot)), &generators); err != nil {
 		return nil, err
 	}
 	return generators, nil
@@ -878,6 +901,24 @@ func (r *redisCacheBackend) SetGeneratorInventory(ctx context.Context, generator
 func (r *redisCacheBackend) GetGeneratorInventory(ctx context.Context) ([]GeneratorInventoryEntry, error) {
 	var generators []GeneratorInventoryEntry
 	if err := r.getJSON(ctx, r.key("generators", "inventory"), &generators); err != nil {
+		return nil, err
+	}
+	return generators, nil
+}
+
+func (r *redisCacheBackend) SetSlotGeneratorInventory(ctx context.Context, slot int, generators []GeneratorInventoryEntry, ttl time.Duration) error {
+	if slot <= 0 {
+		return r.SetGeneratorInventory(ctx, generators, ttl)
+	}
+	return r.setJSON(ctx, r.key("generators", "inventory", fmt.Sprintf("slot:%d", slot)), generators, ttl)
+}
+
+func (r *redisCacheBackend) GetSlotGeneratorInventory(ctx context.Context, slot int) ([]GeneratorInventoryEntry, error) {
+	if slot <= 0 {
+		return r.GetGeneratorInventory(ctx)
+	}
+	var generators []GeneratorInventoryEntry
+	if err := r.getJSON(ctx, r.key("generators", "inventory", fmt.Sprintf("slot:%d", slot)), &generators); err != nil {
 		return nil, err
 	}
 	return generators, nil

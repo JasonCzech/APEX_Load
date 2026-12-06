@@ -174,6 +174,7 @@ archiveStaging:
 
 generator:
   replicas: 2
+  workerSlotReplicas: 0
   serviceAccountName: apexload-generator
   grpcTlsSecretName: apexload-generator-grpc-tls
   maxVUsers: 10000
@@ -349,6 +350,7 @@ keda:
   fleetID: ""
   enabled: true
   minReplicaCount: 2
+  workerMinReplicaCount: 0
   maxReplicaCount: 50
   pollingInterval: 15
   cooldownPeriod: 300

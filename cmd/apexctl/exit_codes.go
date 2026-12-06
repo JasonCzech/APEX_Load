@@ -43,6 +43,16 @@ func cliConfigurationErrorf(format string, values ...any) error {
 	return &cliConfigurationError{cause: fmt.Errorf(format, values...)}
 }
 
+// slaIncompleteError is a finished run whose acceptance evidence was
+// incomplete (a fail-severity SLA could not be judged). The report calls it
+// Inconclusive and CI monitoring_incomplete; apexctl run/wait fail it (exit 1),
+// since a pass was not shown.
+type slaIncompleteError struct{}
+
+func (*slaIncompleteError) Error() string {
+	return "SLA incomplete: the run's acceptance evidence was incomplete (the run report shows Inconclusive)"
+}
+
 // apexctl's public exit-code contract lets automation distinguish a failed
 // load-test verdict from bad inputs and from a controller/transport failure.
 const (
@@ -58,7 +68,8 @@ const (
 // are controller/transport failures. Local engine errors remain test failures
 // because no controller or transport is involved.
 func testRunExitCode(controllerBacked bool, terminalStatus string, breached bool, runErr error) int {
-	if breached || isFailedTestStatus(terminalStatus) {
+	var incomplete *slaIncompleteError
+	if breached || isFailedTestStatus(terminalStatus) || errors.As(runErr, &incomplete) {
 		return exitCodeTestFailure
 	}
 	if runErr == nil {
@@ -75,7 +86,8 @@ func testRunExitCode(controllerBacked bool, terminalStatus string, breached bool
 }
 
 func testRunOutcome(controllerBacked bool, terminalStatus string, breached bool, runErr error) string {
-	if breached || isFailedTestStatus(terminalStatus) || (!controllerBacked && runErr != nil) {
+	var incomplete *slaIncompleteError
+	if breached || isFailedTestStatus(terminalStatus) || (!controllerBacked && runErr != nil) || errors.As(runErr, &incomplete) {
 		return "failed"
 	}
 	if runErr != nil {

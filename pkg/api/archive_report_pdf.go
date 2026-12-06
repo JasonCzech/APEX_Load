@@ -555,6 +555,7 @@ var pdfASCIITransliterations = map[rune]string{
 	'…': "...",           // ellipsis
 	' ': " ",             // non-breaking space
 	'•': "*",             // bullet
+	'·': "-",             // middle dot, used as a separator
 	'«': "<<", '»': ">>", // guillemets
 	'≥': ">=", '≤': "<=", '÷': "/", '×': "x", // comparison and arithmetic signs
 	// Latin letters NFD does not decompose.

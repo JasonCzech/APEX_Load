@@ -10,6 +10,21 @@ import PercentileQualityMark from './PercentileQualityMark'
 import ReportCharts from './ReportCharts'
 import { formatMs, formatNumber } from './runReport/runReportModel'
 import ReportRootCauseView from './rca/ReportRootCauseView'
+import {
+  formatMetricSlaCoverage,
+  formatMetricSlaValue,
+  metricSlaLimitText,
+  metricSlaNotApplicableText,
+  metricSlaOriginLabel,
+  metricSlaResultsForReport,
+  metricSlaScopeText,
+  metricSlaSentence,
+  metricSlaSeriesSummary,
+  metricSlaSeverityLabel,
+  metricSlaStatusLabel,
+  normalizeMetricSlaStatus,
+  sortMetricSlaResults,
+} from './metricSlaModel'
 import { useApi } from '../hooks/useApi'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
@@ -306,6 +321,16 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
         executionPlanApproval.decision_reason || 'no reason captured',
       ].join(' · ')
     : 'not captured'
+  const metricSlaResults = useMemo(() => metricSlaResultsForReport(report), [report])
+  const metricSlaRows = useMemo(
+    () => sortMetricSlaResults(metricSlaResults.filter(result => normalizeMetricSlaStatus(result.status) !== 'not_applicable')),
+    [metricSlaResults],
+  )
+  const metricSlaNotApplicable = metricSlaNotApplicableText(metricSlaResults)
+  // The compliance section (a superset of the scorecard) wins when a profile declares both. Without declared
+  // sections the built-in profiles decide, as the export does: engineer is compliance, executive the scorecard.
+  const metricSlaCompliance = has('sla_detail', isEngineer)
+  const metricSlaScorecard = !metricSlaCompliance && has('sla_rollup', isExecutive)
   const selectedNote = useMemo(
     () => testNotes.find((note) => note.id === selectedNoteId) || null,
     [selectedNoteId, testNotes],
@@ -531,6 +556,52 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
 				</div>
 			  </section>
 			)}
+
+            {/* Gated on the profile's section set, as the export is: the scorecard section (sla_rollup) lists
+                result, SLA, observed and limit; the compliance section (sla_detail) adds origin, severity,
+                coverage and series, and the not-applicable line. */}
+            {((metricSlaCompliance || metricSlaScorecard) && metricSlaRows.length > 0 || (metricSlaCompliance && Boolean(metricSlaNotApplicable))) && (
+              <section className="report-section">
+                <h2>Metric SLAs</h2>
+                {metricSlaRows.length > 0 && <div className="report-table-viewport">
+                <table className="report-table" data-table-pagination="off">
+                  <thead>{metricSlaCompliance
+                    ? <tr><th>Metric SLA</th><th>Origin</th><th>Severity</th><th>Observed</th><th>Limit</th><th>Coverage</th><th>Series</th><th>Result</th></tr>
+                    : <tr><th>Result</th><th>Metric SLA</th><th>Observed</th><th>Limit</th></tr>}</thead>
+                  <tbody>
+                    {metricSlaRows.map((result, index) => {
+                      const scope = metricSlaScopeText(result.sla)
+                      // The compliance export prints each result's message (why it was not evaluated, how many series breached).
+                      const sentence = <td>{metricSlaSentence(result.sla)}{scope && <small> · {scope}</small>}{metricSlaCompliance && result.message && <small className="report-hint"> {result.message}</small>}</td>
+                      const observed = <td>{formatMetricSlaValue(result.observed, result.unit || result.sla.unit)}</td>
+                      const limit = <td>{metricSlaLimitText(result.sla)}</td>
+                      const status = <td>{metricSlaStatusLabel(result.status)}</td>
+                      return metricSlaCompliance ? (
+                        <tr key={`${result.sla.id}-${index}`}>
+                          {sentence}
+                          <td>{metricSlaOriginLabel(result)}</td>
+                          <td>{metricSlaSeverityLabel(result.sla.severity)}</td>
+                          {observed}
+                          {limit}
+                          <td>{formatMetricSlaCoverage(result.coverage_pct)}</td>
+                          <td>{metricSlaSeriesSummary(result)}</td>
+                          {status}
+                        </tr>
+                      ) : (
+                        <tr key={`${result.sla.id}-${index}`}>
+                          {status}
+                          {sentence}
+                          {observed}
+                          {limit}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+                </div>}
+                {metricSlaNotApplicable && metricSlaCompliance && <p className="report-hint">{metricSlaNotApplicable}.</p>}
+              </section>
+            )}
 
             {has('actions', isEngineer) && topActions.length > 0 && (
               <section className="report-section">

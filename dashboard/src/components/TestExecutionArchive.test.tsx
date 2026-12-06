@@ -830,6 +830,126 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('—')
   })
 
+  it('renders a pre-feature archive\'s monitor rules as provider-pinned metric SLAs', async () => {
+    const legacyReport: RunArchiveReport = {
+      ...archiveReport,
+      manifest: {
+        ...archiveReport.manifest,
+        monitor_rule_results: [{
+          rule: { source_id: 'prom', metric: 'cpu', unit: 'percent', statistic: 'avg', comparator: 'lte', threshold: 80, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0 },
+          status: 'pass', observed: 0, coverage_pct: 100, eligible_buckets: 3, message: 'met',
+        }, {
+          rule: { source_id: 'prom', metric: 'cpu', unit: 'percent', statistic: 'avg', comparator: 'lte', threshold: 80, severity: 'warning', min_coverage_pct: 95, start_offset_seconds: 0 },
+          status: 'warning', coverage_pct: 40, eligible_buckets: 1, message: 'Prometheus query coverage is incomplete for the monitoring criterion',
+        }],
+      },
+    }
+    await act(async () => {
+      root.render(
+        <TestExecutionArchive
+          view="report-metadata"
+          hasArchive={true}
+          test={test}
+          archiveError=""
+          archiveLoading={false}
+          archiveReport={legacyReport}
+          onDownloadBrowserDiagnostics={vi.fn()}
+          onDownloadArchiveArtifact={vi.fn()}
+          archiveActionEntries={[]}
+          archiveSOAPOperationEntries={[]}
+          selectedArchiveAction=""
+          onSelectedArchiveActionChange={vi.fn()}
+          selectedArchiveSOAPOperation=""
+          onSelectedArchiveSOAPOperationChange={vi.fn()}
+          archiveGroups={[]}
+          selectedArchiveGroup=""
+          onSelectedArchiveGroupChange={vi.fn()}
+          archiveErrorsOnly={false}
+          onArchiveErrorsOnlyChange={vi.fn()}
+          archiveTransactionsLoading={false}
+          archiveTransactionsTotal={0}
+          archivePageStart={0}
+          archivePageEnd={0}
+          archiveTransactionsOffset={0}
+          archivePageSize={50}
+          onPageSizeChange={vi.fn()}
+          onPreviousPage={vi.fn()}
+          onNextPage={vi.fn()}
+          archiveTransactions={[]}
+          expandedArchiveEvent={null}
+          onExpandedArchiveEventChange={vi.fn()}
+        />,
+      )
+    })
+
+    const scoreboard = container.querySelector('section[data-report-focus="archive-metric-slas"]')
+    expect(scoreboard).not.toBeNull()
+    expect(scoreboard?.closest('details')?.open).toBe(true)
+    const rows = Array.from(scoreboard?.querySelectorAll<HTMLTableRowElement>(':scope table.advanced-group-table > tbody > tr:not([hidden])') ?? [])
+    // The coverage guard's warning is not a breach: it reads as not evaluated, ahead of the pass.
+    expect(rows.map(row => row.cells[0].textContent)).toEqual(['SLA status: Not evaluated', 'SLA status: Pass'])
+    expect(rows[1].textContent).toContain('Average cpu at most 80%')
+    expect(rows[1].textContent).toContain('0%')
+    expect(rows[1].textContent).toContain('Provider-pinned · Fail the run')
+    expect(container.textContent).not.toContain('Monitoring performance criteria')
+  })
+
+  it('does not open monitor evidence for defaults that did not apply', async () => {
+    const naReport: RunArchiveReport = {
+      ...archiveReport,
+      elk_samples: [],
+      dynatrace_evidence: [],
+      monitor_diagnostics: [],
+      manifest: { ...archiveReport.manifest, monitor_coverage: [] },
+      metric_sla_results: [{
+        sla: { id: 'route-latency', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true, provenance: 'system_default' },
+        status: 'not_applicable', unit: 'ms', series_evaluated: 0, series_breached: 0, series_not_evaluated: 0, coverage_pct: 0, message: 'The run recorded no route latency probes.',
+      }],
+    }
+    await act(async () => {
+      root.render(
+        <TestExecutionArchive
+          view="report-metadata"
+          hasArchive={true}
+          test={test}
+          archiveError=""
+          archiveLoading={false}
+          archiveReport={naReport}
+          onDownloadBrowserDiagnostics={vi.fn()}
+          onDownloadArchiveArtifact={vi.fn()}
+          archiveActionEntries={[]}
+          archiveSOAPOperationEntries={[]}
+          selectedArchiveAction=""
+          onSelectedArchiveActionChange={vi.fn()}
+          selectedArchiveSOAPOperation=""
+          onSelectedArchiveSOAPOperationChange={vi.fn()}
+          archiveGroups={[]}
+          selectedArchiveGroup=""
+          onSelectedArchiveGroupChange={vi.fn()}
+          archiveErrorsOnly={false}
+          onArchiveErrorsOnlyChange={vi.fn()}
+          archiveTransactionsLoading={false}
+          archiveTransactionsTotal={0}
+          archivePageStart={0}
+          archivePageEnd={0}
+          archiveTransactionsOffset={0}
+          archivePageSize={50}
+          onPageSizeChange={vi.fn()}
+          onPreviousPage={vi.fn()}
+          onNextPage={vi.fn()}
+          archiveTransactions={[]}
+          expandedArchiveEvent={null}
+          onExpandedArchiveEventChange={vi.fn()}
+        />,
+      )
+    })
+
+    const scoreboard = container.querySelector('section[data-report-focus="archive-metric-slas"]')
+    const details = scoreboard?.closest('details')
+    expect(details?.open).toBe(false)
+    expect(details?.textContent).toContain('None captured')
+  })
+
   it('shows the run inputs and live table outcomes with the archive metadata', async () => {
     const withTables: RunArchiveReport = {
       ...archiveReport,

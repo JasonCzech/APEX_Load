@@ -95,8 +95,9 @@ func TestParseRunArgsUsesFlagContracts(t *testing.T) {
 		}
 	}
 	derived := parseRunArgs([]string{"--duration=2m"})
-	if derived.timeout != 32*time.Minute {
-		t.Fatalf("derived API timeout = %s, want 32m", derived.timeout)
+	// Duration + 30 minutes for the run, plus the pending SLA outcome window.
+	if derived.timeout != 32*time.Minute+slaStatusPendingWait {
+		t.Fatalf("derived API timeout = %s, want 32m + %s", derived.timeout, slaStatusPendingWait)
 	}
 }
 

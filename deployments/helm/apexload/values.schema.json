@@ -243,6 +243,7 @@
     "generator": {
       "type": "object",
       "properties": {
+        "workerSlotReplicas": { "type": "integer", "minimum": 0 },
         "runSupervision": {
           "type": "object",
           "additionalProperties": false,
@@ -490,6 +491,7 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "minReplicaCount": { "type": "integer", "minimum": 0 },
+        "workerMinReplicaCount": { "type": "integer", "minimum": 0 },
         "maxReplicaCount": { "type": "integer", "minimum": 1 },
         "azureMonitor": {
           "type": "object",

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/contentmutation"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
@@ -547,6 +548,21 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		Groups:          req.Groups,
 	}); err != nil {
 		return nil, err
+	}
+	// tr.mu is held by every scenario store path, so read the field directly.
+	// Only ids this save introduces are checked: a default created after the
+	// scenario (or the scenario a copy is made from) was saved must not block
+	// the save; it shadows the SLA instead. An import counts as authoring.
+	// Edits to a shadowed SLA save without an error but have no effect; the
+	// scenario preview lists it in shadowed_additional.
+	if req.GoalConfig != nil {
+		var previous *analysis.MetricSLAConfig
+		if prior != nil && prior.GoalConfig != nil {
+			previous = prior.GoalConfig.MetricSLAs
+		}
+		if err := req.GoalConfig.MetricSLAs.ValidateAgainstDefaults(tr.settings.MetricSLAs.Defaults, previous); err != nil {
+			return nil, fmt.Errorf("invalid goal_config.metric_slas: %w", err)
+		}
 	}
 	groups, err := normalizeCreateTestGroups(CreateTestRequest{Groups: req.Groups})
 	if err != nil {

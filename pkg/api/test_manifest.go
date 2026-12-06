@@ -942,6 +942,15 @@ func (tr *TestRunner) persistTestManifestArtifactWithPreparation(test *ManagedTe
 	if err := tr.persistRunMonitorArchive(test.ProjectID, test.ID, record, archiveManifest, budget); err != nil {
 		return err
 	}
+	// Metric SLAs read the monitor evidence just written and the interval
+	// summaries; they are judged for every run, monitored or not.
+	metricSLACtx := budget.ctx
+	if metricSLACtx == nil {
+		metricSLACtx = context.Background()
+	}
+	if err := tr.persistRunMetricSLAs(metricSLACtx, record, archiveManifest); err != nil {
+		return err
+	}
 	if err := tr.persistIntervalDistributionArchive(context.Background(), test.ID, record, archiveManifest); err != nil {
 		// The sidecar is additive evidence; a later adjunct refresh retries it.
 		// Exemplars wait for it: they read its medians and are written once.

@@ -367,6 +367,14 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 		ExecutionPlanApproval:        cloneRunArchiveExecutionPlanApprovalSnapshot(test.ExecutionPlanApproval),
 		ExecutionPlan:                cloneTestExecutionPlanLink(test.ExecutionPlan),
 		ScenarioMode:                 test.ScenarioMode,
+		executionSlot:                test.executionSlot,
+		placementState:               managedTestEffectivePlacementState(test),
+		intendedSlot:                 test.intendedSlot,
+		grantSlot:                    test.grantSlot,
+		grantOwnerID:                 test.grantOwnerID,
+		grantGeneration:              test.grantGeneration,
+		grantID:                      test.grantID,
+		reservedVUsers:               test.reservedVUsers,
 	}
 }
 
@@ -379,6 +387,10 @@ type managedTestBuildFence struct {
 }
 
 func managedTestBuildSettingsFingerprint(settings SystemSettings) [sha256.Size]byte {
+	// Metric SLA defaults are read during a build only for advisory checks
+	// (which scenario SLAs are shadowed); preparation re-checks them against
+	// the live defaults, so editing them must not invalidate a build.
+	settings.MetricSLAs = MetricSLASettings{}
 	encoded, _ := json.Marshal(settings) // SystemSettings contains only JSON-supported configuration fields.
 	return sha256.Sum256(encoded)
 }
@@ -1538,6 +1550,11 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if err := tr.mergeScriptDeclaredLiveTablesLocked(&req, groups, revisionSource); err != nil {
 		return nil, err
 	}
+	if hasProjectLiveTables(req.DataPools) && req.Assignment != nil && strings.TrimSpace(req.Assignment.PoolID) != "" && tr.fleetStore != nil {
+		if pool, poolErr := tr.fleetStore.GetFleetPool(strings.TrimSpace(req.Assignment.PoolID)); poolErr == nil && pool != nil && pool.ExecutionSlot != 0 {
+			return nil, fmt.Errorf("%w: project-scoped live tables require a primary-slot (slot 0) fleet pool", errSlotPlacementConflict)
+		}
+	}
 	for index := range groups {
 		normalizedOverrides, err := normalizeParameterOverrides(fmt.Sprintf("group[%d]", index), groups[index].ParameterOverrides)
 		if err != nil {
@@ -1563,9 +1580,16 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if revisionSource != nil && normalizeProjectID(revisionSource.ProjectID) != projectID {
 		return nil, fmt.Errorf("revision source test and referenced test resources must belong to one project")
 	}
-	if err := tr.validateTestMonitorBindings(projectID, requestMonitorBindings(req.MonitorBindings), req.GoalConfig); err != nil {
+	// tr is a private build snapshot here (its settings were cloned under
+	// the live runner's tr.mu), so reading its settings field is safe.
+	if err := tr.validateTestMonitorBindings(projectID, requestMonitorBindings(req.MonitorBindings), req.GoalConfig, tr.settings.MetricSLAs.Defaults); err != nil {
 		return nil, err
 	}
+	// No default-id collision check here: the goal config may be inherited
+	// from a scenario or revision saved before a colliding default existed,
+	// and a system default never blocks a start. Collisions are rejected
+	// where a layer is authored (scenario save, CI request) and otherwise
+	// resolved as shadowed SLAs.
 	elkCapture, err := tr.resolveELKCaptureForTest(projectID, req.ELKCapture)
 	if err != nil {
 		return nil, err
@@ -1839,6 +1863,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		CreatedBySubject:             creationActor.Subject,
 		CreatedByDisplayName:         creationActor.DisplayName,
 		ScheduledStartAt:             cloneTimePtr(req.ScheduledStartAt),
+		placementState:               "unbound",
 		groupSpecs:                   engineGroups,
 		pinnedSecrets:                &runPinnedSecretState{},
 	}
@@ -2840,6 +2865,9 @@ func validateScenarioRequestWithRevisionSource(req CreateTestRequest, revisionSo
 		}
 		if err := validateEarlyStopConfig(req.GoalConfig.EarlyStop); err != nil {
 			return "", err
+		}
+		if err := req.GoalConfig.MetricSLAs.Validate(); err != nil {
+			return "", fmt.Errorf("invalid goal_config.metric_slas: %w", err)
 		}
 		if err := validateWorkloadShapeConfig(req.GoalConfig.WorkloadShapeConfig, scenarioMode, req.Groups, req.GoalConfig.TargetAverageTPS); err != nil {
 			return "", err

@@ -426,7 +426,11 @@ func (tr *TestRunner) BindCapacityTimeslot(timeslotID, requestedTestID string) (
 	}
 	if err != nil || result != storage.CapacityBindingBound {
 		if err == nil && result == storage.CapacityBindingFenced {
-			err = errNotExecutionLeader
+			if !tr.durableExecutionLeaseStillHeld(tr.executionLeaseName(), token) {
+				err = errNotExecutionLeader
+			} else {
+				err = fmt.Errorf("%w: test %s is active or granted to an execution slot", errWrongExecutionSlot, resolvedID)
+			}
 		}
 		return nil, result, err
 	}

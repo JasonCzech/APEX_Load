@@ -425,6 +425,7 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 		out.BrowserSoftNavigation = protocolmetrics.BrowserSoftNavigationUnsupported
 		out.Warnings = append(out.Warnings, "Browser document metrics compare the p75 of qualified final document measurements per tuple over each whole run (not the selected measurement windows or load range); they are not part of the regression verdict. Soft (same-document) navigations are not measured.")
 	}
+	out.MetricSLAs = compareBaselineMetricSLAs(current, baselines)
 	buildBaselineFindings(out)
 	out.Verdict = evaluateBaselineRegression(out)
 	return out

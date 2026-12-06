@@ -344,6 +344,13 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <tbody>{{range .TransactionRuleResults}}<tr><td>{{.Rule.Transaction}}{{with .Rule.Population}} · {{.}}{{end}}{{with .Rule.Protocol}} · {{.}}{{end}}{{with .Rule.Group}} · {{.}}{{end}}</td><td>{{with .Rule.Phase}}{{.}} {{end}}{{.Rule.Metric}}</td><td>{{.Rule.Comparator}} {{formatFloat .Rule.Threshold}}</td><td class="num">{{optFloat .Observed}}</td><td>{{.Rule.Severity}}</td><td>{{.Status}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
+{{with .MetricSLAs}}{{if .Rows}}
+<table>
+  <caption>Metric SLAs</caption>
+  <thead><tr><th>Result</th><th>Metric SLA</th><th class="num">Observed</th><th class="num">Limit</th></tr></thead>
+  <tbody>{{range .Rows}}<tr><td><span class="pill {{.PillClass}}">{{.StatusLabel}}</span></td><td>{{.Sentence}}{{with .Scope}}<div class="muted">{{.}}</div>{{end}}</td><td class="num">{{.Observed}}</td><td class="num">{{.Limit}}</td></tr>{{end}}</tbody>
+</table>
+{{end}}{{end}}
 {{with index .Annotations.SectionComments "sla"}}<div class="analyst"><p>{{.}}</p></div>{{end}}
 {{end}}
 
@@ -373,6 +380,13 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <tbody>{{range .TransactionRuleResults}}<tr><td>{{.Rule.Transaction}}{{with .Rule.Population}} · {{.}}{{end}}{{with .Rule.Protocol}} · {{.}}{{end}}{{with .Rule.Group}} · {{.}}{{end}}</td><td>{{with .Rule.Phase}}{{.}} {{end}}{{.Rule.Metric}}</td><td>{{.Rule.Comparator}} {{formatFloat .Rule.Threshold}}</td><td class="num">{{optFloat .Observed}}</td><td>{{.Rule.Severity}}</td><td>{{.Status}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
+{{with .MetricSLAs}}{{if .Rows}}
+<table>
+<caption>Metric SLAs (route latency and monitored metrics, judged when the run ended)</caption>
+<thead><tr><th>Metric SLA</th><th>Origin</th><th>Severity</th><th class="num">Observed</th><th class="num">Limit</th><th class="num">Coverage</th><th>Series</th><th>Result</th></tr></thead>
+<tbody>{{range .Rows}}<tr><td>{{.Sentence}}{{with .Scope}}<div class="muted">{{.}}</div>{{end}}{{with .Message}}<div class="muted">{{.}}</div>{{end}}</td><td>{{.Origin}}</td><td>{{.Severity}}</td><td class="num">{{.Observed}}</td><td class="num">{{.Limit}}</td><td class="num">{{.Coverage}}</td><td>{{.SeriesSummary}}</td><td><span class="pill {{.PillClass}}">{{.StatusLabel}}</span></td></tr>{{range .Series}}<tr class="muted"><td colspan="3">↳ {{.Label}}{{with .Message}} — {{.}}{{end}}</td><td class="num">{{.Observed}}</td><td></td><td class="num">{{.Coverage}}</td><td class="num">{{.Samples}} samples</td><td>{{.StatusLabel}}</td></tr>{{end}}{{with .SeriesNote}}<tr class="muted"><td colspan="8">{{.}}</td></tr>{{end}}{{end}}</tbody>
+</table>
+{{end}}{{with .NotApplicableLine}}<p class="muted">{{.}}</p>{{end}}{{end}}
 {{with index .Annotations.SectionComments "sla"}}<div class="analyst"><p>{{.}}</p></div>{{end}}
 {{end}}
 

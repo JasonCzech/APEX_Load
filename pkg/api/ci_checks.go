@@ -802,11 +802,13 @@ func ciGitHubCheckSummary(test *ManagedTest, response ciRunResponse, metadata ci
 	if id := sanitizeCIExternalText(metadata.TelemetryBudgetPolicyID, 128); id != "" {
 		lines = append(lines, "", "Telemetry budgets: chosen by the run (project policy "+id+"), not the system threshold settings.")
 	}
-	if len(response.MonitorRuleResults) > 0 {
+	metricSLALines := ciGitHubCheckMetricSLALines(response.MetricSLAResults)
+	if len(response.MonitorRuleResults) > 0 || len(metricSLALines) > 0 {
 		lines = append(lines, "", "Monitoring criteria:")
 		for _, result := range response.MonitorRuleResults {
 			lines = append(lines, "- "+sanitizeCIExternalText(result.Rule.Metric, 128)+": "+sanitizeCIExternalText(result.Status, 32)+"; "+sanitizeCIExternalText(result.Message, 512))
 		}
+		lines = append(lines, metricSLALines...)
 	}
 	responseError := strings.TrimSpace(response.Error)
 	if responseError == "" && test != nil {
@@ -828,7 +830,8 @@ func ciGitHubCheckSummary(test *ManagedTest, response ciRunResponse, metadata ci
 	if details := sanitizeCIExternalDetails(response.SLADetails); len(details) > 0 {
 		lines = append(lines, "", "SLA failures:")
 		for _, detail := range details {
-			lines = append(lines, "- "+detail)
+			// Details quote authored SLA names and metrics: literal text.
+			lines = append(lines, "- "+ciMarkdownLineText(detail, len(detail)))
 		}
 	}
 	return truncateCIUTF8WithSuffix(strings.Join(lines, "\n"), ciGitHubCheckSummaryMaxBytes, ciGitHubCheckTruncatedSuffix)
@@ -950,7 +953,7 @@ func ciGitHubCheckSLARows(test *ManagedTest, response ciRunResponse) []ciGitHubC
 	if len(slaResults) == 0 && test != nil && test.LiveMetrics != nil {
 		slaResults = test.LiveMetrics.TransactionResponseTimeSLA
 	}
-	hasGoals := test != nil && test.GoalConfig != nil
+	hasGoals := test != nil && goalConfigHasExecutionControls(test.GoalConfig)
 	if !hasGoals && len(slaResults) == 0 {
 		return nil
 	}

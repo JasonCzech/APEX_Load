@@ -2,6 +2,7 @@ package k8s_test
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os/exec"
 	"strings"
@@ -15,10 +16,18 @@ type scaleOutDoc struct {
 	Metadata struct {
 		Name string `yaml:"name"`
 	} `yaml:"metadata"`
+	Data  map[string]string `yaml:"data"`
+	Rules []struct {
+		Resources     []string `yaml:"resources"`
+		ResourceNames []string `yaml:"resourceNames"`
+	} `yaml:"rules"`
 	Spec struct {
-		Replicas *int `yaml:"replicas"`
-		Selector any  `yaml:"selector"`
-		Rules    []struct {
+		Replicas    *int `yaml:"replicas"`
+		Selector    any  `yaml:"selector"`
+		PodSelector *struct {
+			MatchLabels map[string]string `yaml:"matchLabels"`
+		} `yaml:"podSelector"`
+		Rules []struct {
 			HTTP struct {
 				Paths []struct {
 					Path     string `yaml:"path"`
@@ -90,15 +99,39 @@ func decodeScaleOutDocs(t *testing.T, data []byte) []scaleOutDoc {
 func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas int, wantScheme string) {
 	t.Helper()
 	var (
-		sawController     bool
-		sawActiveService  bool
-		sawEndpointSlice  bool
-		sawIngress        bool
-		sawNetworkPolicy  bool
-		sawControllerPeer bool
+		sawController         bool
+		sawActiveService      bool
+		sawEndpointSlice      bool
+		sawIngress            bool
+		sawNetworkPolicy      bool
+		sawControllerPeer     bool
+		sawSlotGeneratorsNetp bool
+		sawSlotConfigMap      bool
+		sawEndpointRole       bool
 	)
+	slotCtrlSvcs := make(map[string]bool)
+	slotCtrlSlices := make(map[string]bool)
+	slotGenSvcs := make(map[string]bool)
+	slotGenSts := make(map[string]bool)
 	for _, doc := range docs {
 		switch {
+		case doc.Kind == "ConfigMap" && doc.Metadata.Name == "apexload-data-platform":
+			if strings.Contains(doc.Data["APEXLOAD_GENERATORS"], "-slot-{slot}") {
+				sawSlotConfigMap = true
+			}
+		case doc.Kind == "Role" && doc.Metadata.Name == "apexload-controller-active-endpoint":
+			have := make(map[string]bool)
+			for _, rule := range doc.Rules {
+				for _, rn := range rule.ResourceNames {
+					have[rn] = true
+				}
+			}
+			sawEndpointRole = have["apexload-controller-active"]
+			for slot := 1; slot < 8; slot++ {
+				if !have[fmt.Sprintf("apexload-controller-slot-%d", slot)] {
+					sawEndpointRole = false
+				}
+			}
 		case doc.Kind == "Deployment" && doc.Metadata.Name == "apexload-controller":
 			sawController = true
 			if doc.Spec.Replicas == nil || *doc.Spec.Replicas != wantReplicas {
@@ -164,14 +197,41 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			}
 		case doc.Kind == "EndpointSlice" && doc.Metadata.Name == "apexload-controller-active":
 			sawEndpointSlice = true
+		case doc.Kind == "Service" && strings.HasPrefix(doc.Metadata.Name, "apexload-controller-slot-"):
+			if doc.Spec.Selector != nil {
+				t.Fatalf("%s should stay selectorless, got %+v", doc.Metadata.Name, doc.Spec.Selector)
+			}
+			slotCtrlSvcs[doc.Metadata.Name] = true
+		case doc.Kind == "EndpointSlice" && strings.HasPrefix(doc.Metadata.Name, "apexload-controller-slot-"):
+			slotCtrlSlices[doc.Metadata.Name] = true
+		case doc.Kind == "Service" && strings.HasPrefix(doc.Metadata.Name, "apexload-generator-slot-"):
+			slotGenSvcs[doc.Metadata.Name] = true
+		case doc.Kind == "StatefulSet" && strings.HasPrefix(doc.Metadata.Name, "apexload-generator-slot-"):
+			if doc.Spec.Replicas == nil || *doc.Spec.Replicas != 0 {
+				t.Fatalf("worker generator %s replicas = %v, want 0", doc.Metadata.Name, doc.Spec.Replicas)
+			}
+			slotGenSts[doc.Metadata.Name] = true
 		case doc.Kind == "Ingress" && doc.Metadata.Name == "apexload-controller":
 			sawIngress = true
 			if len(doc.Spec.Rules) == 0 || len(doc.Spec.Rules[0].HTTP.Paths) == 0 {
 				t.Fatal("Ingress has no HTTP paths")
 			}
 			sawGeneratorGateway := false
+			sawSlotGateways := make(map[string]bool)
 			sawRootCatchAll := false
 			for _, p := range doc.Spec.Rules[0].HTTP.Paths {
+				if strings.HasPrefix(p.Path, "/api/v1/generator-gateway/slots/") {
+					if sawRootCatchAll {
+						t.Fatalf("scale-out Ingress places / before %s", p.Path)
+					}
+					slotNum := strings.TrimPrefix(p.Path, "/api/v1/generator-gateway/slots/")
+					wantSvc := "apexload-controller-slot-" + slotNum
+					if p.Backend.Service.Name != wantSvc {
+						t.Fatalf("scale-out Ingress path %q routes to %q, want %s", p.Path, p.Backend.Service.Name, wantSvc)
+					}
+					sawSlotGateways[p.Path] = true
+					continue
+				}
 				if p.Path == "/api/v1/generator-gateway" {
 					if sawRootCatchAll {
 						t.Fatal("scale-out Ingress places / before /api/v1/generator-gateway")
@@ -192,6 +252,16 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			if !sawGeneratorGateway {
 				t.Fatal("scale-out Ingress missing /api/v1/generator-gateway route to apexload-controller-active")
 			}
+			for slot := 1; slot < 8; slot++ {
+				wantPath := fmt.Sprintf("/api/v1/generator-gateway/slots/%d", slot)
+				if !sawSlotGateways[wantPath] {
+					t.Fatalf("scale-out Ingress missing %s route", wantPath)
+				}
+			}
+		case doc.Kind == "NetworkPolicy" && doc.Metadata.Name == "apexload-generator-ingress":
+			if doc.Spec.PodSelector != nil && doc.Spec.PodSelector.MatchLabels["app.kubernetes.io/component"] == "generator" {
+				sawSlotGeneratorsNetp = true
+			}
 		case doc.Kind == "NetworkPolicy" && doc.Metadata.Name == "apexload-controller-ingress":
 			sawNetworkPolicy = true
 			for _, rule := range doc.Spec.Ingress {
@@ -209,9 +279,13 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			}
 		}
 	}
-	if !sawController || !sawActiveService || !sawEndpointSlice || !sawIngress || !sawNetworkPolicy || !sawControllerPeer {
-		t.Fatalf("missing expected scale-out resources: controller=%v activeSvc=%v slice=%v ingress=%v netpol=%v peerRule=%v",
-			sawController, sawActiveService, sawEndpointSlice, sawIngress, sawNetworkPolicy, sawControllerPeer)
+	if !sawController || !sawActiveService || !sawEndpointSlice || !sawIngress || !sawNetworkPolicy || !sawControllerPeer ||
+		!sawSlotGeneratorsNetp || !sawSlotConfigMap || !sawEndpointRole ||
+		len(slotCtrlSvcs) != 7 || len(slotCtrlSlices) != 7 || len(slotGenSvcs) != 7 || len(slotGenSts) != 7 {
+		t.Fatalf("missing expected scale-out resources: controller=%v activeSvc=%v slice=%v ingress=%v netpol=%v peerRule=%v genNetpol=%v cfg=%v role=%v ctrlSvcs=%d ctrlSlices=%d genSvcs=%d genSts=%d",
+			sawController, sawActiveService, sawEndpointSlice, sawIngress, sawNetworkPolicy, sawControllerPeer,
+			sawSlotGeneratorsNetp, sawSlotConfigMap, sawEndpointRole,
+			len(slotCtrlSvcs), len(slotCtrlSlices), len(slotGenSvcs), len(slotGenSts))
 	}
 }
 

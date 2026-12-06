@@ -28,6 +28,19 @@ func (s *Server) writePrometheusMetrics(w http.ResponseWriter, r *http.Request, 
 	regionStats := s.generatorRegionStats(r.Context())
 	demandAt := time.Now()
 	scalingStats := scalingSignalStatsAt(tests, demandAt)
+	fleetTests := tests
+	ownSlot := 0
+	if s.scaleOutEnabled && s.runner != nil {
+		ownSlot = s.runner.runnerExecutionSlot()
+		fleetTests = filterTestsForSlotScalingSignals(tests, ownSlot, demandAt)
+	}
+	fleetScalingStats := scalingSignalStatsAt(fleetTests, demandAt)
+	testSlotByID := make(map[string]int, len(tests))
+	for _, test := range tests {
+		if test != nil {
+			testSlotByID[test.ID] = test.executionSlot
+		}
+	}
 	podReplicaFloor := 0
 	reservedResources := protocol.CapacityVector{}
 	queuedResources := protocol.CapacityVector{}
@@ -43,16 +56,32 @@ func (s *Server) writePrometheusMetrics(w http.ResponseWriter, r *http.Request, 
 	}
 	if store, ok := s.runner.testStore.(podCapacityStore); ok {
 		if claims, err := store.ListPodCapacityReservations(); err == nil {
+			filteredClaims := claims
+			if s.scaleOutEnabled {
+				filteredClaims = make([]storage.PodCapacityReservation, 0, len(claims))
+				for _, claim := range claims {
+					claimSlot, known := testSlotByID[claim.TestID]
+					if !known && s.runner != nil {
+						if t, ok := s.runner.GetTest(claim.TestID); ok && t != nil {
+							claimSlot = t.executionSlot
+							known = true
+						}
+					}
+					if known && claimSlot == ownSlot {
+						filteredClaims = append(filteredClaims, claim)
+					}
+				}
+			}
 			reserved := 0
-			for _, claim := range claims {
+			for _, claim := range filteredClaims {
 				reserved += int(claim.Demand.VUsers)
 				reservedResources = reservedResources.Add(claim.Demand)
 			}
-			scalingStats.ActiveVUsers = max(scalingStats.ActiveVUsers, reserved)
+			fleetScalingStats.ActiveVUsers = max(fleetScalingStats.ActiveVUsers, reserved)
 			if browser := int(math.Ceil(reservedResources.Protocols["browser"])); browser > 0 {
-				scalingStats.ActiveProtocolVUsers["browser"] = max(scalingStats.ActiveProtocolVUsers["browser"], browser)
+				fleetScalingStats.ActiveProtocolVUsers["browser"] = max(fleetScalingStats.ActiveProtocolVUsers["browser"], browser)
 			}
-			podReplicaFloor = reservedReplicaFloor(claims, settings.CapacityPlanning.Availability.ConfiguredAvailableGenerators)
+			podReplicaFloor = reservedReplicaFloor(filteredClaims, settings.CapacityPlanning.Availability.ConfiguredAvailableGenerators)
 		} else {
 			observationComplete = false
 			entries, _ := s.runner.cachedGeneratorInventorySnapshot()
@@ -63,7 +92,7 @@ func (s *Server) writePrometheusMetrics(w http.ResponseWriter, r *http.Request, 
 			podReplicaFloor = max(settings.CapacityPlanning.Availability.ConfiguredAvailableGenerators, reservedReplicaFloor(unknown, len(entries)))
 		}
 	}
-	if floor, complete := s.runner.recoveryAdmissionReplicaFloor(tests, settings, podReplicaFloor, demandAt); complete {
+	if floor, complete := s.runner.recoveryAdmissionReplicaFloor(fleetTests, settings, podReplicaFloor, demandAt); complete {
 		podReplicaFloor = floor
 	} else {
 		observationComplete = false
@@ -72,8 +101,15 @@ func (s *Server) writePrometheusMetrics(w http.ResponseWriter, r *http.Request, 
 		GetRunArchiveReplicaFloor(string, string, string) (int, error)
 		HasPendingRunArchiveReplicaHolds(string) (bool, error)
 	}); ok {
-		fleet := strings.TrimSpace(os.Getenv("APEXLOAD_FLEET_ID"))
-		if autoscalingFleetIDPattern.MatchString(fleet) {
+		fleet, fleetOK := s.activeAutoscalingFleetID()
+		if !fleetOK && !s.scaleOutEnabled {
+			candidate := strings.TrimSpace(os.Getenv("APEXLOAD_FLEET_ID"))
+			if autoscalingFleetIDPattern.MatchString(candidate) {
+				fleet = candidate
+				fleetOK = true
+			}
+		}
+		if fleetOK && autoscalingFleetIDPattern.MatchString(fleet) {
 			pending, err := store.HasPendingRunArchiveReplicaHolds(fleet)
 			if err != nil {
 				observationComplete = false
@@ -107,7 +143,7 @@ func (s *Server) writePrometheusMetrics(w http.ResponseWriter, r *http.Request, 
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	var body strings.Builder
-	s.writeFleetAutoscalingMetrics(&body, observedOwner, scalingStats, regionStats, podReplicaFloor, observationComplete)
+	s.writeFleetAutoscalingMetrics(&body, observedOwner, fleetScalingStats, regionStats, podReplicaFloor, observationComplete)
 	body.WriteString("# HELP apexload_up Whether the APEX Load controller is healthy.\n")
 	body.WriteString("# TYPE apexload_up gauge\n")
 	body.WriteString("apexload_up 1\n")
@@ -328,6 +364,9 @@ func (tr *TestRunner) liveMetricsSnapshot() []testLiveMetrics {
 		if t == nil || t.LiveMetrics == nil || prometheusTerminalTestStatus(t.Status) {
 			continue
 		}
+		if tr.leadership != nil && (!tr.isAdmittedOwnerOfSlot(t.executionSlot) || managedTestEffectivePlacementState(t) != "in_window") {
+			continue
+		}
 		distributed := t.remoteTarget != "" || t.remoteMetricsStream != nil || len(t.remoteClientsByTarget) > 0 || len(t.remoteMetricsStreamsByTarget) > 0 || len(t.remoteMetricsBatchesByTarget) > 0
 		out = append(out, testLiveMetrics{testID: t.ID, status: t.Status, distributed: distributed, metrics: t.LiveMetrics})
 	}
@@ -504,6 +543,32 @@ func hasQueuedScalingDemand(test *ManagedTest, now time.Time) bool {
 
 func scalingSignalStats(tests []*ManagedTest) scalingSignals {
 	return scalingSignalStatsAt(tests, time.Now())
+}
+
+func filterTestsForSlotScalingSignals(tests []*ManagedTest, ownSlot int, now time.Time) []*ManagedTest {
+	filtered := make([]*ManagedTest, 0, len(tests))
+	for _, test := range tests {
+		if test == nil {
+			continue
+		}
+		ps := managedTestEffectivePlacementState(test)
+		if test.executionSlot > 0 || ps == "bound_idle" || ps == "granted" || ps == "in_window" {
+			if test.executionSlot == ownSlot {
+				filtered = append(filtered, test)
+			}
+			continue
+		}
+		if hasQueuedScalingDemand(test, now) || test.Status == "QUEUED" || test.Status == "PENDING" {
+			if test.intendedSlot == ownSlot {
+				filtered = append(filtered, test)
+			}
+			continue
+		}
+		if test.executionSlot == ownSlot {
+			filtered = append(filtered, test)
+		}
+	}
+	return filtered
 }
 
 func scalingSignalStatsAt(tests []*ManagedTest, now time.Time) scalingSignals {

@@ -103,16 +103,19 @@ func generatorDiscoveryInterval() time.Duration {
 // generatorDiscovery periodically re-resolves dns:// generator entries and
 // pushes the merged fleet into the distributed execution backend.
 type generatorDiscovery struct {
-	static    []string
-	specs     []generatorDiscoverySpec
-	resolver  generatorHostResolver
-	backend   *distributedExecutionBackend
-	interval  time.Duration
-	shouldRun func() bool
-	wake      chan struct{}
+	static     []string
+	specs      []generatorDiscoverySpec
+	disallowed map[string]struct{}
+	resolver   generatorHostResolver
+	backend    *distributedExecutionBackend
+	interval   time.Duration
+	shouldRun  func() bool
+	wake       chan struct{}
 
-	mu          sync.Mutex
-	lastApplied string
+	mu           sync.Mutex
+	lastApplied  string
+	lastComplete bool
+	lastResolved int
 }
 
 func newGeneratorDiscovery(static []string, specs []generatorDiscoverySpec, backend *distributedExecutionBackend) *generatorDiscovery {
@@ -136,15 +139,70 @@ func (d *generatorDiscovery) trigger() {
 	}
 }
 
+func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generatorDiscoverySpec, disallowed map[string]struct{}) {
+	if d == nil {
+		return
+	}
+	clonedDisallowed := make(map[string]struct{}, len(disallowed))
+	for k := range disallowed {
+		clonedDisallowed[k] = struct{}{}
+	}
+	d.mu.Lock()
+	d.static = append([]string(nil), static...)
+	d.specs = append([]generatorDiscoverySpec(nil), specs...)
+	d.disallowed = clonedDisallowed
+	d.lastApplied = ""
+	d.lastComplete = false
+	d.lastResolved = 0
+	d.mu.Unlock()
+}
+
+func (d *generatorDiscovery) clearForStandby() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.static = nil
+	d.specs = nil
+	d.disallowed = nil
+	d.lastApplied = ""
+	d.lastComplete = false
+	d.lastResolved = 0
+	d.mu.Unlock()
+	if d.backend != nil {
+		d.backend.SetTargets(nil)
+	}
+}
+
+func (d *generatorDiscovery) scaledToZeroReadinessAllowed() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.static) == 0 && len(d.specs) > 0 && d.lastComplete && d.lastResolved == 0
+}
+
 // resolveTargets resolves every dns:// spec and merges the results with the
 // static entries, deduplicated by address with static entries first. The
 // second return value reports whether every lookup succeeded.
 func (d *generatorDiscovery) resolveTargets(ctx context.Context) ([]string, bool) {
-	targets := make([]string, 0, len(d.static))
+	d.mu.Lock()
+	staticCopy := append([]string(nil), d.static...)
+	specsCopy := append([]generatorDiscoverySpec(nil), d.specs...)
+	disallowedCopy := d.disallowed
+	d.mu.Unlock()
+
+	targets := make([]string, 0, len(staticCopy))
 	seen := make(map[string]struct{})
 	appendTarget := func(entry string) {
 		address := strings.TrimSpace(strings.SplitN(entry, "|", 2)[0])
 		if address == "" {
+			return
+		}
+		key := canonicalGeneratorTargetKey(address)
+		if _, blocked := disallowedCopy[key]; blocked {
+			slog.Warn("ignoring generator discovery target assigned to another controller slot", "target", address)
 			return
 		}
 		if _, dup := seen[address]; dup {
@@ -153,12 +211,12 @@ func (d *generatorDiscovery) resolveTargets(ctx context.Context) ([]string, bool
 		seen[address] = struct{}{}
 		targets = append(targets, entry)
 	}
-	for _, entry := range d.static {
+	for _, entry := range staticCopy {
 		appendTarget(entry)
 	}
 
 	complete := true
-	for _, spec := range d.specs {
+	for _, spec := range specsCopy {
 		lookupCtx, cancel := context.WithTimeout(ctx, generatorDiscoveryResolveTimeout)
 		addrs, err := d.resolver.LookupHost(lookupCtx, spec.Host)
 		cancel()
@@ -190,6 +248,8 @@ func (d *generatorDiscovery) runOnce(ctx context.Context) {
 	if !complete && d.lastApplied != "" {
 		return
 	}
+	d.lastComplete = complete
+	d.lastResolved = len(targets)
 	if applied == d.lastApplied {
 		return
 	}

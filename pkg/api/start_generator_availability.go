@@ -47,7 +47,10 @@ func (e *noUsableGeneratorError) Unwrap() error { return errNoUsableGenerator }
 // of failing the entry. A start fenced because the term ended is
 // errNotExecutionLeader, which they handle as before.
 func executionPlanStartDeferred(err error) bool {
-	return errors.Is(err, errNoUsableGenerator) || errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline)
+	var grantUnavailable *remoteGrantAdmissionUnavailableError
+	return errors.Is(err, errNoUsableGenerator) ||
+		errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) ||
+		errors.As(err, &grantUnavailable)
 }
 
 // executionPlanOnlyDeferredStarts reports whether err, a plan retry's (often
@@ -70,7 +73,7 @@ func executionPlanOnlyDeferredStarts(err error) bool {
 		return true
 	}
 	switch err.(type) {
-	case *noUsableGeneratorError, *storage.LocalDeadlineError:
+	case *noUsableGeneratorError, *storage.LocalDeadlineError, *remoteGrantAdmissionUnavailableError:
 		return true
 	}
 	switch node := err.(type) {

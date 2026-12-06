@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { RunMonitorSources, ScenarioMonitorBindings, RunMonitorTimeline } from './RunMonitoring'
+import { RunMonitorSources, ScenarioMonitorBindings } from './RunMonitoring'
+import { RunMonitorTimeline } from './RunMonitorTimeline'
 import type { AnalysisPoint } from '../types/analysis'
 
 const request = vi.hoisted(() => vi.fn())

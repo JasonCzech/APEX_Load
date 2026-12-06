@@ -1,6 +1,8 @@
 // Package runcontract contains shared client/server contracts without controller runtime dependencies.
 package runcontract
 
+import "github.com/jasonczech/apexload/pkg/analysis"
+
 type TransactionSLARuleResult struct {
 	Rule         TransactionSLARule `json:"rule"`
 	Status       string             `json:"status"`
@@ -37,4 +39,14 @@ type SLABreachReport struct {
 	Details                           []string                           `json:"details,omitempty"`
 	TransactionRuleResults            []TransactionSLARuleResult         `json:"transaction_rule_results,omitempty"`
 	TransactionResponseTimeSLAResults []TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
+	// MetricSLAs is the run's metric SLA set: the frozen set once the run has
+	// started (MetricSLAsFrozen), otherwise a preview resolved from current
+	// settings. MetricSLAResults are the run-end results of a finished run.
+	MetricSLAs       []analysis.ResolvedMetricSLA `json:"metric_slas,omitempty"`
+	MetricSLAsFrozen bool                         `json:"metric_slas_frozen,omitempty"`
+	MetricSLAResults []analysis.MetricSLAResult   `json:"metric_sla_results,omitempty"`
+	// SLAIncomplete is set on a finished run whose acceptance evidence was
+	// incomplete (for example a fail-severity metric SLA that could not be
+	// judged): the report calls it Inconclusive and CI monitoring_incomplete.
+	SLAIncomplete bool `json:"sla_incomplete,omitempty"`
 }
