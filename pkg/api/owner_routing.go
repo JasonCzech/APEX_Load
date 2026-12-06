@@ -1284,10 +1284,9 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 			pr.SetURL(targetURL)
 			pr.Out.Host = pr.In.Host
 			for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", trustedProxySecretHeader} {
-				if vals := pr.In.Header.Values(name); len(vals) > 0 {
-					copied := make([]string, len(vals))
-					copy(copied, vals)
-					pr.Out.Header[name] = copied
+				pr.Out.Header.Del(name)
+				for _, v := range pr.In.Header.Values(name) {
+					pr.Out.Header.Add(name, v)
 				}
 			}
 			if reqID != "" {

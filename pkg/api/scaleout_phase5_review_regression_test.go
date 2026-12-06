@@ -1148,3 +1148,75 @@ func TestPhase5OwnerRoutingBypassesStaleNegativeLeaseCacheAfterFailover(t *testi
 		t.Fatalf("GET fleet/alerts after failover status = %d, want 200 (stale negative lease cache should not serve 503)", recoveredResp.StatusCode)
 	}
 }
+
+func TestPhase5TrustedProxySecretForwardedAcrossPeerHMAC(t *testing.T) {
+	const proxySecret = "halab-test-proxy-secret-value-for-s17"
+	t.Setenv("HALAB_TEST_PROXY_SECRET", proxySecret)
+
+	store, _, _, _, _, standby := setupWP24PrimaryAndStandbyWithSettings(t, func(auth *AuthSettings) {
+		*auth = normalizeAuthSettings(AuthSettings{
+			Mode:                     authModeTrustedHeaders,
+			TrustedProxySecretEnvVar: "HALAB_TEST_PROXY_SECRET",
+		})
+	})
+
+	now := time.Now().UTC()
+	alice := &storage.User{
+		ID:          "user-s17-alice",
+		Subject:     "alice@halab.local",
+		DisplayName: "Alice",
+		Email:       "alice@halab.local",
+		Active:      true,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := store.SaveUser(alice); err != nil {
+		t.Fatalf("SaveUser: %v", err)
+	}
+	if err := store.SaveUserRoleBinding(&storage.UserRoleBinding{
+		ID:        "bind-s17-alice-admin",
+		UserID:    alice.ID,
+		ScopeType: "global",
+		Role:      RoleSystemAdmin,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("SaveUserRoleBinding: %v", err)
+	}
+
+	// Send primary-owned request through non-owner standby carrying X-APEXLoad-Proxy-Secret.
+	// Canonical header copy must match peerForwardedHeadersDigest on both sender and receiver (200, not 401).
+	req, err := http.NewRequest(http.MethodGet, standby.http.URL+"/api/v1/fleet/alerts", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("X-APEXLoad-Proxy-Secret", proxySecret)
+	req.Header.Set("X-Auth-Request-User", "alice@halab.local")
+	req.Header.Set("X-Auth-Request-Email", "alice@halab.local")
+	req.Header.Set("X-APEXLoad-Roles", RoleSystemAdmin)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET forwarded fleet/alerts with proxy secret: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("forwarded GET /api/v1/fleet/alerts with %s status = %d, want 200", trustedProxySecretHeader, resp.StatusCode)
+	}
+
+	// Missing shared secret must still be rejected with 401.
+	unauthReq, err := http.NewRequest(http.MethodGet, standby.http.URL+"/api/v1/fleet/alerts", nil)
+	if err != nil {
+		t.Fatalf("NewRequest unauth: %v", err)
+	}
+	unauthReq.Header.Set("X-Auth-Request-User", "alice@halab.local")
+	unauthReq.Header.Set("X-Auth-Request-Email", "alice@halab.local")
+	unauthResp, err := http.DefaultClient.Do(unauthReq)
+	if err != nil {
+		t.Fatalf("GET unauth fleet/alerts: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("GET /api/v1/fleet/alerts without proxy secret status = %d, want 401", unauthResp.StatusCode)
+	}
+}
