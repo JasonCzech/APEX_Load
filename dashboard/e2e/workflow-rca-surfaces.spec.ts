@@ -89,20 +89,21 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
   await expect(outcome).toContainText('#1 Resource pressure (medium confidence)', { timeout: 30000 })
   await outcome.screenshot({ path: testInfo.outputPath('run-outcome-root-cause.png') })
 
-  // Diagnostics without a hypothesis: the analysis's facts and the run's
+  // Where time goes without a hypothesis: the analysis's facts and the run's
   // largest changes on its timeline.
-  await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+  await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
   const panel = page.getByRole('region', { name: 'Root cause', exact: true })
   await expect(panel.locator('.rca-facts')).toContainText('Automatic · revision 2')
   const changes = panel.getByRole('region', { name: 'Largest changes', exact: true })
   await expect(changes).toContainText('Change: Checkout · p95 latency rose +300 ms')
   await expect(changes.locator('.recharts-surface').first()).toBeVisible()
-  // The error pattern names the hypothesis it overlaps.
+  // The error pattern, under Errors, names the hypothesis it overlaps.
+  await page.getByRole('tab', { name: /^Errors/ }).click()
   await expect(page.getByRole('button', { name: 'Explained by #1 Resource pressure', exact: true })).toBeVisible()
 
-  // Workload & SLAs marks the analysis on the timeline; a mark opens its
+  // Performance marks the analysis on the timeline; a mark opens its
   // hypothesis.
-  await page.getByRole('tab', { name: 'Workload & SLAs', exact: true }).click()
+  await page.getByRole('tab', { name: 'Performance', exact: true }).click()
   const timeline = page.getByRole('region', { name: 'Synchronized run timeline', exact: true })
   await timeline.getByText('Exact time range', { exact: true }).click()
   await timeline.getByLabel('Start time', { exact: true }).fill('1m')
@@ -133,7 +134,7 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
   await expect(markers).toContainText(`Symptom: Checkout · p95 latency +300 ms at ${await pageClock(page, '2026-10-05T12:03:20Z')} (#1 Resource pressure)`)
   await markers.screenshot({ path: testInfo.outputPath('performance-root-cause-markers.png') })
   await markers.getByRole('button', { name: /^Symptom: Checkout/ }).click()
-  await expect(page).toHaveURL(/section=diagnostics/)
+  await expect(page).toHaveURL(/section=time/)
   await expect(page).toHaveURL(/hypothesis=hypothesis-cpu/)
   await expect(panel.getByRole('region', { name: 'Investigation: Resource pressure' })).toBeVisible()
 })

@@ -49,6 +49,7 @@ import type { PowerBIPublishResponse, PowerBIPublishStatusResponse } from '../..
 import type { ExemplarPage, LiveTraceLinksRequest, LiveTraceLinksResponse, RcaAnalysisResponse, RcaCritique, RcaWindowLinks } from '../../types/rca'
 import type { ArchiveTransactionWaterfall, ArchiveTransactionWaterfallParams } from '../../types/timeAnatomy'
 import type { ArchiveIterationWaterfall, ArchiveIterationWaterfallParams } from '../../types/iterationReplay'
+import type { ArchiveLatencyDistribution, ArchiveLatencyDistributionQuery } from '../../types/latencyDistribution'
 import type {
   RunCalendarResponse,
   ScenarioSchedule,
@@ -762,6 +763,13 @@ export function useTestApi() {
     [],
   )
 
+  // One scope's archived latency distribution: histogram, percentile curve and heatmap (PT2.6).
+  const getTestArchiveLatencyDistribution = useCallback(
+    (id: string, query: ArchiveLatencyDistributionQuery = {}, options?: ApiCallOptions) =>
+      request<ArchiveLatencyDistribution>(`/tests/${encodeURIComponent(id)}/archive/latency-distribution${buildQuery({ ...query })}`, withCallOptions(undefined, options)),
+    [],
+  )
+
   // APM links for live exemplar trace ids; needs no archive.
   const getLiveTraceLinks = useCallback(
     (id: string, body: LiveTraceLinksRequest, options?: ApiCallOptions) =>
@@ -1008,6 +1016,7 @@ export function useTestApi() {
       getRootCauseAnalysis,
       requestRootCauseAnalysis,
       getTestArchiveExemplars,
+      getTestArchiveLatencyDistribution,
       getLiveTraceLinks,
       getTestArchiveTransactionWaterfall,
       getTestArchiveIterationWaterfall,
@@ -1116,6 +1125,7 @@ export function useTestApi() {
       getRootCauseAnalysis,
       requestRootCauseAnalysis,
       getTestArchiveExemplars,
+      getTestArchiveLatencyDistribution,
       getLiveTraceLinks,
       getTestArchiveTransactionWaterfall,
       getTestArchiveIterationWaterfall,

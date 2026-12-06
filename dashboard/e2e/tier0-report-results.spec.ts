@@ -207,7 +207,7 @@ test('metric SLAs are judged when a run ends and shown in the scoreboard, the ri
 
   await test.step('scoreboard beside the transaction one, with per-series expansion', async () => {
     await page.goto(`/#/report/${run.testId}?section=performance`)
-    await expect(page.getByRole('tab', { name: 'Workload & SLAs', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
+    await expect(page.getByRole('tab', { name: 'Performance', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
     const transactionScoreboard = page.getByRole('region', { name: 'SLA scoreboard', exact: true })
     const scoreboard = page.getByRole('region', { name: 'Metric SLAs', exact: true })
     await expect(transactionScoreboard).toBeVisible({ timeout: 30_000 })
@@ -243,11 +243,11 @@ test('metric SLAs are judged when a run ends and shown in the scoreboard, the ri
     await expect(series.locator('tbody tr').first().locator('td').last()).toHaveText(`SLA status: ${PAGE_STATUS_LABEL.warning}`)
   })
 
-  await test.step('Summary finding and right rail details', async () => {
-    // The Summary's one Findings list carries the metric SLA outcome; the slim rail does not repeat it.
-    await page.getByRole('tab', { name: 'Summary', exact: true }).click()
+  await test.step('Verdict finding and right rail details', async () => {
+    // The Verdict's one Findings list carries the metric SLA outcome; the slim rail does not repeat it.
+    await page.getByRole('tab', { name: 'Verdict', exact: true }).click()
     const finding = page.getByRole('region', { name: 'Findings', exact: true }).locator('[data-finding-id="metric-slas"]')
-    await expect(finding, 'Summary must surface the breached metric SLA').toContainText('Metric SLAs: 1 breached a warning limit.')
+    await expect(finding, 'Verdict must surface the breached metric SLA').toContainText('Metric SLAs: 1 breached a warning limit.')
     await finding.getByRole('button', { name: 'Review metric SLAs', exact: true }).click()
     const scoreboard = page.getByRole('region', { name: 'Metric SLAs', exact: true })
     await expect(scoreboard).toBeInViewport()
@@ -325,7 +325,7 @@ test('a report without metric SLA results falls back to the manifest monitoring 
   })
 
   await page.goto(`/#/report/${run.testId}?section=performance`)
-  await expect(page.getByRole('tab', { name: 'Workload & SLAs', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
+  await expect(page.getByRole('tab', { name: 'Performance', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
   const scoreboard = page.getByRole('region', { name: 'Metric SLAs', exact: true })
   await expect(scoreboard).toBeVisible({ timeout: 30_000 })
   const rows = scoreboard.getByRole('table', { name: 'Metric SLA results', exact: true }).locator(':scope > tbody > tr:not([hidden])')
@@ -337,7 +337,7 @@ test('a report without metric SLA results falls back to the manifest monitoring 
   await expect(rows.nth(1)).toContainText('Average heap less than 1024 bytes')
   await expect(rows.nth(1).locator('td').first()).toHaveText(`SLA status: ${STATUS_LABEL.pass}`)
   await expect(rows.nth(1).locator('td').last()).toHaveText('Provider-pinned')
-  await page.getByRole('tab', { name: 'Summary', exact: true }).click()
+  await page.getByRole('tab', { name: 'Verdict', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Findings', exact: true }).locator('[data-finding-id="metric-slas"]')).toContainText('Metric SLAs: 1 failed.')
 })
 
@@ -384,12 +384,15 @@ test('[U16] a finished run produces a report and stays findable in results', asy
   if (originalViewport) await page.setViewportSize(originalViewport)
   await openReport.click()
   await expect(page).toHaveURL(new RegExp(`#/report/${run.testId}`))
-  await expect(page.getByRole('tab', { name: 'Summary', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: 'Verdict', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('region', { name: 'Run outcome' })).toBeVisible({ timeout: 30_000 })
-  for (const area of ['Workload & SLAs', 'Diagnostics', 'Setup & evidence', 'Summary']) {
+  // Every section carries the Compare bar; without a baseline there is no Baseline comparison tab.
+  await expect(page.getByRole('tab', { name: 'Baseline comparison', exact: true })).toHaveCount(0)
+  for (const area of ['Performance', 'Where time goes', 'Infrastructure', 'Setup & evidence', 'Verdict']) {
     await page.getByRole('tab', { name: area, exact: true }).click()
     await expect(page.getByRole('tabpanel', { name: area, exact: true })).toBeVisible()
-    if (area === 'Workload & SLAs') {
+    await expect(page.getByRole('region', { name: 'Compare bar', exact: true })).toContainText('Compare with: none')
+    if (area === 'Performance') {
       const timeline = page.getByRole('region', { name: 'Synchronized run timeline' })
       await timeline.getByRole('button', { name: 'Graphs 4 / 6', exact: true }).click()
       const catalog = timeline.getByRole('region', { name: 'Graph catalog' })
@@ -461,13 +464,13 @@ test('[U16] every report lens renders the same run', async ({ request, page, see
     const onPageError = (error: Error) => pageErrors.push(error)
     page.on('pageerror', onPageError)
     try {
-      // Summary is named: an Audit link without a section opens on Setup & evidence.
-      await page.goto(`/#/report/${run.testId}?lens=${lens}&section=summary`)
+      // Verdict is named: an Audit link without a section opens on Setup & evidence.
+      await page.goto(`/#/report/${run.testId}?lens=${lens}&section=verdict`)
       await expect(
         page.getByText(runName, { exact: false }).first(),
         `the ${lens} lens must identify the run it describes`,
       ).toBeVisible({ timeout: 30_000 })
-      // The Summary's headline metrics are the results table's Whole-run row.
+      // The Verdict's headline metrics are the results table's Whole-run row.
       const wholeRun = page.locator('[aria-label="Results by group and transaction"] tr.run-report-group-breakdown-overall')
       await expect(wholeRun, `the ${lens} lens must show shared headline metrics`).toBeVisible()
       await expect(
@@ -519,7 +522,7 @@ test('completed SLA runs surface SLA Misses lane, scoreboard details, and compar
   }
 
   await page.goto(`/#/report/${runA.testId}?section=performance`)
-  await expect(page.getByRole('tab', { name: 'Workload & SLAs', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
+  await expect(page.getByRole('tab', { name: 'Performance', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
   const timeline = page.getByRole('region', { name: 'Synchronized run timeline' })
   await expect(timeline.locator('[data-lane="slaMisses"]')).toBeVisible({ timeout: 30_000 })
   const scoreboard = page.getByRole('region', { name: 'SLA scoreboard', exact: true })

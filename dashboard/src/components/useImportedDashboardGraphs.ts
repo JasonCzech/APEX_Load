@@ -7,7 +7,9 @@ import { getErrorMessage } from '../utils/errorUtils'
 import { LIVE_PROMETHEUS_REFRESH_STATUSES, usePrometheusQueryWindow } from './prometheusQueryWindow'
 
 const EMPTY_DASHBOARDS: ImportedDashboardResult[] = []
-const EMPTY_STATE = { dashboards: EMPTY_DASHBOARDS, loading: false, error: '', available: false }
+// settled: the run's dashboards are known (fetched, failed, or there is no
+// window to fetch for); until then their absence is unknown, not "none".
+const EMPTY_STATE = { dashboards: EMPTY_DASHBOARDS, loading: false, error: '', available: false, settled: false }
 
 // Imported dashboards share the curated pack's quantized query window, but their
 // availability comes from the run/project response, including frozen snapshots.
@@ -23,7 +25,7 @@ export function useImportedDashboardGraphs(test: TestSummary | null, filteredDat
 
   useEffect(() => {
     if (windowStartMs === null || windowEndMs === null || windowStepSeconds === null) {
-      setState({ scope, ...EMPTY_STATE })
+      setState({ scope, ...EMPTY_STATE, settled: true })
       return
     }
 
@@ -46,7 +48,7 @@ export function useImportedDashboardGraphs(test: TestSummary | null, filteredDat
         if (cancelled) return
         const enabledAndConfigured = response.enabled && response.configured
         const dashboards = enabledAndConfigured ? response.dashboards : EMPTY_DASHBOARDS
-        setState({ scope, dashboards, available: dashboards.some(dashboard => dashboard.panels.length > 0), loading: false, error: '' })
+        setState({ scope, dashboards, available: dashboards.some(dashboard => dashboard.panels.length > 0), loading: false, error: '', settled: true })
       } catch (err) {
         if (cancelled) return
         setState(previous => ({
@@ -55,6 +57,7 @@ export function useImportedDashboardGraphs(test: TestSummary | null, filteredDat
           available: !(err instanceof ApiError && err.status === 403) && previous.scope === scope && previous.available,
           loading: false,
           error: getErrorMessage(err, 'Imported dashboards unavailable.'),
+          settled: true,
         }))
       } finally {
         inFlight = false
@@ -80,5 +83,6 @@ export function useImportedDashboardGraphs(test: TestSummary | null, filteredDat
     importedDashboardsLoading: current.loading,
     importedDashboardsError: current.error,
     importedDashboardsAvailable: current.available,
+    importedDashboardsSettled: current.settled,
   }
 }

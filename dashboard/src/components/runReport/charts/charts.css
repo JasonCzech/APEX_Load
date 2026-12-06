@@ -1,0 +1,97 @@
+/*
+ * Run report charts (PT2): hand-drawn SVG coloured from the theme tokens.
+ * Status colours follow the SLA vocabulary; series use the --chart-* theme
+ * series, which are tuned per theme for colour-vision separation.
+ */
+.rr-chart-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.rr-chart-title { margin: 0; font-size: 15px; }
+.rr-chart-empty, .rr-chart-muted { color: var(--text-muted); }
+.rr-chart-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rr-chart-table-toggle { align-self: flex-start; }
+.rr-chart-switch { display: inline-flex; gap: 2px; }
+.rr-chart-svg { display: block; max-width: 100%; overflow: visible; }
+.rr-chart-tick { fill: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.rr-chart-axis { stroke: var(--border); }
+/* Stroke widths and dashes are SVG attributes, so an exported SVG keeps them; CSS sets the theme colours. */
+.rr-chart-limit { stroke: var(--text-primary); }
+.rr-sla-margin-bar .rr-chart-limit { stroke-width: 2; }
+.rr-chart-track { fill: var(--subtle-fill); }
+.rr-chart-kind-fail { fill: var(--danger); }
+.rr-chart-kind-warn { fill: var(--warning); }
+.rr-chart-kind-pass { fill: var(--success); }
+.rr-chart-kind-not_observed, .rr-chart-kind-no_sla { fill: var(--text-muted); }
+.rr-chart-kind-text-fail { color: var(--danger-text); }
+.rr-chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--text-secondary); }
+.rr-chart-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.rr-chart-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.rr-chart-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.rr-chart-headline { margin: 0; }
+.rr-chart-big { font-size: 22px; font-variant-numeric: tabular-nums; }
+
+/* SLA margin */
+.rr-sla-margin-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.rr-sla-margin-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 2fr) auto; align-items: center; gap: 4px 12px; }
+.rr-sla-margin-label { min-width: 0; overflow-wrap: break-word; }
+.rr-sla-margin-label small { color: var(--text-muted); }
+.rr-sla-margin-bar { width: 100%; height: 12px; overflow: visible; }
+.rr-sla-margin-break { stroke: var(--bg-primary); stroke-width: 2; fill: none; }
+.rr-sla-margin-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rr-sla-margin-nosla { margin: 0; color: var(--text-muted); }
+@media (max-width: 640px) {
+  .rr-sla-margin-row { grid-template-columns: minmax(0, 1fr); }
+  .rr-sla-margin-value { white-space: normal; }
+}
+
+/* Run shape */
+.rr-run-shape { position: relative; min-width: 0; }
+.rr-run-shape-vusers { fill: color-mix(in srgb, var(--chart-5) 22%, transparent); stroke: var(--chart-5); }
+.rr-run-shape-line { fill: none; stroke: var(--chart-1); }
+.rr-run-shape-band { fill: color-mix(in srgb, var(--danger) 16%, transparent); }
+.rr-run-shape-stage { stroke: var(--text-muted); }
+.rr-run-shape-stages { margin: 0; font-size: 12px; color: var(--text-muted); }
+.rr-run-shape-hit { position: absolute; padding: 0; border: 0; background: transparent; cursor: crosshair; }
+.rr-run-shape-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Scalability */
+.rr-scalability-throughput { fill: none; stroke: var(--chart-5); }
+.rr-scalability-p95 { fill: none; stroke: var(--chart-1); }
+.rr-scalability-ramp-down-line { opacity: 0.6; }
+.rr-scalability-throughput-marker { fill: var(--chart-5); stroke: var(--chart-5); }
+.rr-scalability-p95-marker { fill: var(--chart-1); stroke: var(--chart-1); }
+.rr-scalability-partial circle, .rr-scalability-partial rect { fill: var(--bg-secondary); }
+.rr-scalability-ramp-down { opacity: 0.6; }
+.rr-scalability-mark line { stroke: var(--text-secondary); }
+.rr-scalability-mark text { fill: var(--text-primary); font-size: 11px; font-weight: 600; }
+.rr-scalability-mark-sla line { stroke: var(--danger); }
+.rr-legend-throughput { color: var(--chart-5); }
+.rr-legend-p95 { color: var(--chart-1); }
+
+/* Stacked anatomy */
+.rr-stack-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.rr-stack-row { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; text-align: left; color: inherit; font: inherit; background: none; }
+.rr-stack-row-button { cursor: pointer; }
+.rr-stack-row-button:hover { background: var(--bg-hover); }
+.rr-stack-row-button[aria-pressed='true'] { border-color: var(--accent-border); background: var(--accent-soft); }
+.rr-stack-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.rr-stack-bar-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.rr-stack-band { width: 4.5em; font-size: 12px; color: var(--text-muted); }
+.rr-stack-bar { height: 12px; flex: none; }
+.rr-stack-bar rect[data-phase='unsplit'] { fill-opacity: 0.55; }
+.rr-stack-total { font-variant-numeric: tabular-nums; }
+.rr-stack-overlap { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.rr-stack-hatch { display: inline-block; width: 14px; height: 10px; border: 1px solid var(--text-muted); background: repeating-linear-gradient(135deg, transparent 0 3px, var(--text-muted) 3px 4px); }
+
+/* Connections and payload */
+.rr-connection-split { width: 100%; height: 12px; }
+.rr-connection-new { fill: var(--chart-3); background: var(--chart-3); }
+.rr-connection-reused { fill: var(--chart-2); background: var(--chart-2); }
+.rr-connection-unknown { fill: var(--text-muted); background: var(--text-muted); }
+.rr-connection-not-recorded { color: var(--text-muted); margin: 0; }
+.rr-connection-setup, .rr-connection-versions, .rr-connection-truncated, .rr-payload-constant { margin: 0; }
+.rr-payload-line { fill: none; }
+.rr-payload-request { stroke: var(--chart-5); background: var(--chart-5); }
+.rr-payload-response { stroke: var(--chart-2); background: var(--chart-2); }
+.rr-payload-overhead { stroke: var(--chart-3); background: var(--chart-3); }
+circle.rr-payload-request { fill: var(--chart-5); }
+circle.rr-payload-response { fill: var(--chart-2); }
+circle.rr-payload-overhead { fill: var(--chart-3); }

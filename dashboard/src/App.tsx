@@ -4255,7 +4255,7 @@ function AppShell({
                   onSelectTest={openRun}
                   onOpenTestArchive={openCompletedRun}
                   onOpenAnalysisReport={runReportEnabled ? (id, context) => setGuardedView({page: "report", testId: id, lens: "engineer", section: "performance", ...context, ...reportProjectScope}) : undefined}
-                  onOpenRootCause={runReportEnabled ? (id, rootCause) => setGuardedView({page: "report", testId: id, section: "diagnostics", ...(rootCause.analysis ? {analysis: rootCause.analysis} : {}), ...(rootCause.hypothesis ? {hypothesis: rootCause.hypothesis} : {focus: "root-cause"}), ...reportProjectScope}) : undefined}
+                  onOpenRootCause={runReportEnabled ? (id, rootCause) => setGuardedView({page: "report", testId: id, section: "time", ...(rootCause.analysis ? {analysis: rootCause.analysis} : {}), ...(rootCause.hypothesis ? {hypothesis: rootCause.hypothesis} : {focus: "root-cause"}), ...reportProjectScope}) : undefined}
                   onOpenCommandCenter={navigateToCommandCenter}
                   onNavigate={handleNavigate}
                   snapshotAudience={snapshotAudience}
@@ -4302,7 +4302,7 @@ function AppShell({
                   onEditScript={navigateToScriptEdit}
                   onOpenScenario={navigateToScenarioInspect}
                   onOpenArchive={openCompletedRun}
-                  onOpenRootCause={runReportEnabled ? id => setGuardedView({page: "report", testId: id, section: "diagnostics", focus: "root-cause", ...reportProjectScope}) : undefined}
+                  onOpenRootCause={runReportEnabled ? id => setGuardedView({page: "report", testId: id, section: "time", focus: "root-cause", ...reportProjectScope}) : undefined}
                   onOpenResults={() => handleNavigate("results")}
                 />
                 </div>

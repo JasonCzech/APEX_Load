@@ -177,8 +177,13 @@ export function timelineTimeWindow(data: MetricsHistoryPoint[], start: number, e
   return [left, right]
 }
 
+/** A nearest sample further than this many of the lane's own sample intervals is not the hovered moment. */
+const SYNC_MAX_INTERVALS = 2
+
 // Different lanes retain different extrema; synchronize to the closest actual
 // observation rather than requiring an exact match in their sampled arrays.
+// A lane with no sample near the hovered time (it starts later, or has a gap
+// there) shows no tooltip instead of snapping to an edge minutes away.
 export function nearestTimelineTick(ticks: ReadonlyArray<{ value?: unknown }>, state: { activeLabel?: string | number }): number {
   const exact = ticks.findIndex(tick => String(tick.value) === String(state.activeLabel))
   if (exact >= 0) return exact
@@ -186,9 +191,15 @@ export function nearestTimelineTick(ticks: ReadonlyArray<{ value?: unknown }>, s
   if (!Number.isFinite(target)) return -1
   let best = -1
   let distance = Infinity
+  const values: number[] = []
   ticks.forEach((tick, index) => {
-    const delta = Math.abs(Number(tick.value) - target)
+    const value = Number(tick.value)
+    if (Number.isFinite(value)) values.push(value)
+    const delta = Math.abs(value - target)
     if (delta < distance) { best = index; distance = delta }
   })
+  // The lane's sample interval: the median spacing of its own ticks.
+  const gaps = values.slice(1).map((value, index) => Math.abs(value - values[index])).filter(gap => gap > 0).sort((a, b) => a - b)
+  if (gaps.length > 0 && distance > SYNC_MAX_INTERVALS * gaps[Math.floor(gaps.length / 2)]) return -1
   return best
 }

@@ -61,7 +61,7 @@ test('telemetry policy remains immutable in live, archive and manifest views aft
     expect(report.telemetry_policy).toEqual(evidence)
     await test.info().attach('actual-immutable-policy-receipt', { body: JSON.stringify({ test_id: id, telemetry_policy: evidence, target_requests_observed: target.count() }), contentType: 'application/json' })
     const archivePage = await page.context().newPage()
-    await archivePage.goto(`/#/report/${id}?section=evidence&${scopeQuery(workspace)}`)
+    await archivePage.goto(`/#/report/${id}?section=setup&focus=telemetry&${scopeQuery(workspace)}`)
     const archived = archivePage.getByRole('region', { name: 'Telemetry budget policy', exact: true })
     await expect(archived).toContainText(evidence.policy.hash)
     await expect(archived).toContainText('17 ms')

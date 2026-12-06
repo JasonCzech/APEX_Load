@@ -10,6 +10,8 @@ import type { MetricsHistoryPoint, RunArchiveReport, TestRunManifest, TestRunMan
 import type { useExecutionTestManifest } from '../useExecutionTestManifest'
 import { executionFacts, executionLoadPlan, executionLoadPoints, executionObservedLoad, executionPauses, recordedNumber, recordedTime } from './executionPresentation'
 import { reportTime, reportTimeZone } from './metricVocabulary'
+import { OTHER_TARGETS, reportTargets, targetLabel } from './reportTargetsModel'
+import { formatNumber, formatPct } from './runReportModel'
 import { formatTimeLong } from '../../utils/timeUtils'
 import { copyTextToClipboard } from '../../utils/clipboardUtils'
 import { EffectiveRuntimeSettingsView } from '../runtime-settings/EffectiveRuntimeSettingsView'
@@ -75,6 +77,29 @@ export function RetainedRunDiagnostics({ test }: { test: TestSummary }) {
       <div><dt>Controller receive</dt><dd>{runTime(telemetry?.controller_received_at)}</dd></div>
     </dl>
     <p>Archived transaction diagnostics are unavailable. Review the recorded execution reason and retained events for the available failure evidence.</p>
+  </section>
+}
+
+/**
+ * PT2.16: each host and port the run called, from the recorded request
+ * targets: protocol, request count and share. Hosts come from the archive's
+ * records, never from the secret store. Omitted for an archive without them.
+ */
+export function ReportTargetsCard({ report }: { report: RunArchiveReport | null }) {
+  const targets = reportTargets(report)
+  if (targets.length === 0) return null
+  return <section className="run-report-panel" aria-label="Targets" data-help-topic="targets">
+    <h2>Targets</h2>
+    <p>The hosts and ports this run sent requests to, busiest first, from the recorded request targets.</p>
+    <div className="table-viewport-wrap"><table className="tx-table" data-table-pagination="off" aria-label="Targets">
+      <thead><tr><th scope="col">Target</th><th scope="col">Protocol</th><th scope="col">Requests</th><th scope="col">Share</th></tr></thead>
+      <tbody>{targets.map(target => <tr key={`${target.host}:${target.port ?? ''}:${target.protocol ?? ''}`}>
+        <th scope="row">{target.host === OTHER_TARGETS ? 'All other targets' : targetLabel(target)}</th>
+        <td>{target.protocol || 'Not recorded'}</td>
+        <td>{formatNumber(target.requests)}</td>
+        <td>{formatPct(target.share_pct, 1)}</td>
+      </tr>)}</tbody>
+    </table></div>
   </section>
 }
 
@@ -199,6 +224,7 @@ export default function RunExecutionDetails({
         </div>}
         {!historyLoading && !historyError && observed.length === 0 && <EmptyState compact title="No interval history was retained." hint="Planned workload completion cannot be inferred from the final controller sample." />}
       </section>
+      <ReportTargetsCard report={report} />
       <section className="run-report-panel" aria-label="Execution groups">
         <h2>Groups and configuration</h2>
         <p>{facts.immutable ? 'Configuration preserved in the immutable run manifest.' : 'Configuration from the retained test record. It may reflect later changes; the original plan is unverified.'}</p>

@@ -13,7 +13,7 @@ import SynchronizedTimeline from './SynchronizedTimeline'
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // hover is the x value the mocked tooltip is asked to label; downloads are the chart exports.
-const probe = vi.hoisted(() => ({ hover: undefined as number | undefined, value: undefined as number | undefined, downloads: [] as Array<{ blob: Blob; filename: string }> }))
+const probe = vi.hoisted(() => ({ hover: undefined as number | undefined, value: undefined as number | undefined, downloads: [] as Array<{ blob: Blob; filename: string }>, rows: new Map<string, Array<Record<string, unknown>>>() }))
 
 vi.mock('../../utils/fileUtils', async importOriginal => ({
   ...await importOriginal<typeof import('../../utils/fileUtils')>(),
@@ -25,10 +25,17 @@ vi.mock('recharts', () => {
   const MockChart = ({ children, data, syncId }: { children?: ReactNode; data?: unknown[]; syncId?: string }) => (
     <svg data-testid="mock-chart" data-sync-id={syncId || ''} data-length={String(data?.length ?? '')}>{children}</svg>
   )
+  // The rows a stacked area lane was given, by its first series key.
+  const Area = ({ dataKey, stackId, connectNulls }: { dataKey?: string; stackId?: string; connectNulls?: boolean }) => (
+    <path data-testid="mock-area" data-key={dataKey || ''} data-stack-id={stackId || ''} data-connect-nulls={String(Boolean(connectNulls))} />
+  )
   return {
-    Area: ({ dataKey }: { dataKey?: string }) => <path data-testid="mock-area" data-key={dataKey || ''} />,
+    Area,
     CartesianGrid: Mock,
-    ComposedChart: MockChart,
+    ComposedChart: (props: { children?: ReactNode; data?: Array<Record<string, unknown>>; syncId?: string }) => {
+      probe.rows.set(String(props.syncId), props.data ?? [])
+      return MockChart(props)
+    },
     Line: ({ dataKey, strokeDasharray, connectNulls, dot }: { dataKey?: string; strokeDasharray?: string; connectNulls?: boolean; dot?: unknown }) => (
       <path data-testid="mock-line" data-key={dataKey || ''} data-dash={strokeDasharray || ''} data-connect-nulls={String(Boolean(connectNulls))} data-dot={String(Boolean(dot))} />
     ),
@@ -88,6 +95,63 @@ describe('SynchronizedTimeline', () => {
     probe.hover = undefined
     probe.value = undefined
     probe.downloads = []
+    probe.rows.clear()
+  })
+
+  const phasePoint = (second: number, phases: Partial<Record<'txDnsMs' | 'txConnectMs' | 'txTlsMs' | 'txServerMs' | 'txDownloadMs' | 'txNoResponseMs', number>>): MetricsHistoryPoint => ({
+    time: String(second).padStart(2, '0'),
+    timestampMs: Date.parse('2026-05-12T20:00:00Z') + second * 1000,
+    vusers: 10,
+    ...phases,
+  }) as MetricsHistoryPoint
+
+  it('opens on the given default graphs, restores them, and keeps hover on its own sync id', async () => {
+    await act(async () => root.render(
+      <SynchronizedTimeline data={[phasePoint(0, { txDnsMs: 2, txServerMs: 400 }), phasePoint(1, { txDnsMs: 3, txServerMs: 420 })]} defaultGraphs={['networkPhases', 'vusers']} syncId="time" />,
+    ))
+    const lanes = () => Array.from(container.querySelectorAll('[data-lane]')).map(lane => lane.getAttribute('data-lane'))
+    expect(lanes()).toEqual(['vusers', 'networkPhases'])
+    const charts = Array.from(container.querySelectorAll('[data-testid="mock-chart"]'))
+    expect(charts.every(chart => chart.getAttribute('data-sync-id') === 'time')).toBe(true)
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remove VUsers graph"]')!.click())
+    expect(lanes()).toEqual(['networkPhases'])
+    await act(async () => Array.from(container.querySelectorAll('button')).find(item => item.textContent?.startsWith('Graphs'))!.click())
+    await act(async () => Array.from(container.querySelectorAll('button')).find(item => item.textContent === 'Restore defaults')!.click())
+    expect(lanes()).toEqual(['vusers', 'networkPhases'])
+  })
+
+  it('draws a stacked lane as stacked areas, unsplit last, with gaps for intervals without phase data', async () => {
+    const data = [
+      phasePoint(0, { txDnsMs: 2, txConnectMs: 78, txTlsMs: 83, txServerMs: 465, txDownloadMs: 12 }),
+      phasePoint(1, {}),
+      phasePoint(2, { txDnsMs: 4, txServerMs: 500, txNoResponseMs: 30 }),
+    ]
+    await act(async () => root.render(<SynchronizedTimeline data={data} defaultGraphs={['networkPhases']} syncId="time" />))
+    const areas = Array.from(container.querySelectorAll('[data-lane="networkPhases"] [data-testid="mock-area"]'))
+    expect(areas.map(area => area.getAttribute('data-key'))).toEqual(['txDnsMs', 'txConnectMs', 'txTlsMs', 'txServerMs', 'txDownloadMs', 'txNoResponseMs'])
+    expect(areas.every(area => area.getAttribute('data-stack-id') === 'networkPhases-stack' && area.getAttribute('data-connect-nulls') === 'false')).toBe(true)
+    expect(container.querySelectorAll('[data-lane="networkPhases"] [data-testid="mock-line"]')).toHaveLength(0)
+    const rows = probe.rows.get('time')!
+    // The empty interval is a gap; a missing phase inside a measured one is zero.
+    expect(rows[1].txServerMs).toBeUndefined()
+    expect(rows[1].txDnsMs).toBeUndefined()
+    expect(rows[2].txConnectMs).toBe(0)
+    expect(rows[0].txNoResponseMs).toBe(0)
+    // The legend carries each phase's average over the window.
+    expect(container.querySelector('[aria-label="Network Timing series"]')!.textContent).toContain('Server · interval mean 482.5 ms')
+  })
+
+  it('shares zoom with a stacked lane: the window applies to it like any other', async () => {
+    const data = Array.from({ length: 5 }, (_, second) => phasePoint(second, { txDnsMs: 1, txServerMs: 100 + second }))
+    await act(async () => root.render(<SynchronizedTimeline data={data} defaultGraphs={['vusers', 'networkPhases']} />))
+    const end = container.querySelector<HTMLInputElement>('[aria-label="Timeline window end"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(end, '2')
+      end.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const lengths = Array.from(container.querySelectorAll('[data-testid="mock-chart"]')).map(chart => chart.getAttribute('data-length'))
+    expect(lengths).toEqual(['3', '3'])
   })
 
   it('renders four synced lanes with SLA lines, breach bands, and baseline overlays', async () => {

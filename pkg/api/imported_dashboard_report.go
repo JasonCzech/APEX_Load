@@ -30,20 +30,31 @@ func (s *Server) attachDashboardPanels(report *RunArchiveReport) {
 	}
 	projectID := normalizeProjectID(report.Manifest.Provenance.ProjectID)
 	s.attachSavedAnalysisPanels(report, projectID, testID)
+	panels := s.importedDashboardPanels(testID, projectID)
+	if panels == nil {
+		return
+	}
+	report.DashboardPanels = panels
+	reconcileSUTUnobservedInsight(report, true)
+	attachReportVerdictAndSLA(report)
+}
+
+// importedDashboardPanels reads the run's frozen imported-dashboard snapshot
+// as its panel digest, or nil when there is none or it is unreadable.
+func (s *Server) importedDashboardPanels(testID, projectID string) *RunArchiveDashboardPanels {
 	snapshot, err := s.store.GetGrafanaDashboardSnapshot(testID, projectID)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			slog.Warn("archive report: imported dashboard snapshot unavailable", "test", testID, "err", err)
 		}
-		return
+		return nil
 	}
 	var resp ImportedDashboardGraphsResponse
 	if err := json.Unmarshal(snapshot.Payload, &resp); err != nil {
 		slog.Warn("archive report: imported dashboard snapshot is corrupt", "test", testID, "err", err)
-		return
+		return nil
 	}
-	report.DashboardPanels = buildRunArchiveDashboardPanels(&resp, snapshot.CapturedAt)
-	attachReportVerdictAndSLA(report)
+	return buildRunArchiveDashboardPanels(&resp, snapshot.CapturedAt)
 }
 
 func (s *Server) attachSavedAnalysisPanels(report *RunArchiveReport, projectID, testID string) {
@@ -131,6 +142,14 @@ func (s *Server) evaluateSavedPanelSourceRun(ctx context.Context, projectID, run
 // profiles (audit) that never display it.
 func (s *Server) attachDashboardPanelsForProfile(report *RunArchiveReport, profileID string) {
 	if !profileIncludesSection(profileID, "dashboard_panels") {
+		// The panels are not rendered, but they still observed the system
+		// under test: an insight must not say it went unobserved.
+		if s != nil && s.store != nil && report != nil && report.Manifest != nil && len(insightsByIDInReport(report, insightSUTUnobserved)) > 0 {
+			testID := strings.TrimSpace(report.Manifest.TestID)
+			if testID != "" {
+				reconcileSUTUnobservedInsight(report, s.importedDashboardPanels(testID, normalizeProjectID(report.Manifest.Provenance.ProjectID)) != nil)
+			}
+		}
 		return
 	}
 	s.attachDashboardPanels(report)

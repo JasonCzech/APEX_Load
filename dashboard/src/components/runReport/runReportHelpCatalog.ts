@@ -1,23 +1,28 @@
 import type { WorkspaceHelpTopic } from '../ux/WorkspaceCompanionRail'
 
 export type RunReportAreaKey =
-  | 'summary'
+  | 'verdict'
   | 'performance'
+  | 'time'
+  | 'errors'
+  | 'infrastructure'
   | 'comparison'
-  | 'diagnostics'
   | 'browser'
-  | 'setup-evidence'
+  | 'setup'
+
+const RESULTS_GUIDE = '#/docs?guide=user-guide&article=results'
 
 const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
-  summary: {
-    id: 'area-summary',
-    eyebrow: 'Run report · Summary',
-    title: 'Acceptance gate, validity, and workload outcome',
+  verdict: {
+    id: 'area-verdict',
+    eyebrow: 'Run report · Verdict',
+    title: 'Did the run pass, and what matters most',
     summary:
       'Review the run’s computed SLA verdict, the analyst sign-off beside it, and one ranked Findings list before promoting or comparing a release.',
     points: [
       'Lifecycle completion ("Complete") indicates how execution ended; computed acceptance evaluates SLA thresholds and error budgets independently.',
-      'Findings lists each issue once, most important first, with a link to where it is shown; more than seven fold under Show all.',
+      'SLA margin draws each criterion\'s measured value as a share of its limit, worst first; the run-shape strip shows VUsers, P95 and the limit over the run, and a click opens Performance on that window.',
+      'Findings lists each issue once, most important first, with a link to the section that shows it; more than seven fold under Show all. Checks the server could not run are listed under a disclosure.',
       'Confidence in the header summarizes evidence coverage and telemetry health; details for a selected row open in this panel.',
       'Switch between group/transaction rollups and stepped load stages when evaluating ramp or step-hold capacity runs.',
     ],
@@ -26,33 +31,85 @@ const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
       { label: 'Scenario library', href: '#/tests' },
       { label: 'Release trends', href: '#/dashboard' },
     ],
-    docsHref: '#/docs?guide=user-guide&article=results',
+    docsHref: RESULTS_GUIDE,
     docsLabel: 'Open run report guide',
   },
   performance: {
     id: 'area-performance',
-    eyebrow: 'Run report · Workload & SLAs',
-    title: 'Synchronized timelines, SLA gates, and latency anatomy',
+    eyebrow: 'Run report · Performance',
+    title: 'Synchronized timeline, latency distribution, SLA gates and scalability',
     summary:
-      'Correlate throughput, response-time percentiles, error rate, and generator resources across shared time windows, then inspect per-transaction SLA compliance and request waterfalls.',
+      'Correlate throughput, response-time percentiles and error rate across shared time windows, then check per-transaction SLA compliance and how latency changed as load climbed.',
     points: [
       'Percentiles come from mergeable DurationSketch sketches within 0.5% rank accuracy across distributed load generators.',
-      'Click any transaction row in the SLA scoreboard to inspect all percentiles and archived samples in Details; the Events card in Diagnostics filters to it.',
+      'Click any transaction row in the SLA scoreboard to inspect all percentiles and archived samples in Details; the Events card in Where time goes filters to it.',
       'Technical request errors are counted in error rate and excluded from response-time SLA compliance percentages.',
+      'The scalability curve plots throughput and P95 per load stage with the knee and the SLA crossing; View as table opens the load impact table.',
     ],
     relatedLinks: [
       { label: 'Results catalog', href: '#/results' },
       { label: 'Script library', href: '#/scripts' },
     ],
-    docsHref: '#/docs?guide=user-guide&article=results',
+    docsHref: RESULTS_GUIDE,
     docsLabel: 'Open performance analysis guide',
+  },
+  time: {
+    id: 'area-time',
+    eyebrow: 'Run report · Where time goes',
+    title: 'Time anatomy, connections, root cause and events',
+    summary:
+      'Find where a transaction spends its time: root-cause hypotheses, the request and phase breakdown, iteration replay, and the individual events behind them.',
+    points: [
+      'The section opens with one stacked bar per transaction; selecting a bar sets the transaction for the detail cards below it.',
+      'Connections shows how many requests paid for a new connection and what that cost; Message size draws SOAP payloads over the run.',
+      'The exemplar scatter plots individual slow and failed samples: click one to inspect it, drag across the plot to narrow the Events card.',
+      'Events is the one list of individual events: switch it between captured trace exemplars and all archived events.',
+      'Click any exemplar or archived event row to inspect trace IDs, APM deep links and timing phases in Details.',
+      'Business-key lookup scans archived artifacts on demand without persisting searched customer or order identifiers; Replay iteration opens the one iteration replay on this section.',
+    ],
+    relatedLinks: [
+      { label: 'Monitoring & telemetry', href: '#/monitoring?category=telemetry' },
+      { label: 'Project analysis settings', href: '#/settings?setting=analysis' },
+    ],
+    docsHref: RESULTS_GUIDE,
+    docsLabel: 'Open diagnostics guide',
+  },
+  errors: {
+    id: 'area-errors',
+    eyebrow: 'Run report · Errors',
+    title: 'What broke, and how often',
+    summary:
+      'Error rate by class over time, recurring error signatures across all populations and SOAP faults by code and category, with the events behind them one click away. A run without errors reads one line.',
+    points: [
+      'The tab’s count is the largest population’s error count; screen readers hear each population’s.',
+      'Show failed events opens the Events card in Where time goes on every event with errors.',
+    ],
+    docsHref: RESULTS_GUIDE,
+    docsLabel: 'Open run report guide',
+  },
+  infrastructure: {
+    id: 'area-infrastructure',
+    eyebrow: 'Run report · Infrastructure',
+    title: 'Load generators and the system under test',
+    summary:
+      'Whether the harness or the system was the limit: load generator resource peaks and lanes, UDP and HTTP/3 preflight facts, then the system under test’s monitor evidence and imported dashboards.',
+    points: [
+      'Resource peaks and lanes are the load generators, not the system under test; the lanes share the Performance timeline’s time window.',
+      'Imported dashboards show server-side panels for the run’s time window when the project has them.',
+      'Without monitor evidence or imported dashboards the section says the system under test was not observed, and links to monitoring setup.',
+    ],
+    relatedLinks: [
+      { label: 'Monitoring & telemetry', href: '#/monitoring?category=telemetry' },
+    ],
+    docsHref: RESULTS_GUIDE,
+    docsLabel: 'Open run report guide',
   },
   comparison: {
     id: 'area-comparison',
     eyebrow: 'Run report · Baseline comparison',
     title: 'Matched-load release comparisons and regression policy',
     summary:
-      'Compare up to five pinned baseline runs against the current run over load-aligned stable measurement windows.',
+      'Compare up to five pinned baseline runs against the current run over load-aligned stable measurement windows. Open it from Details on the Compare bar.',
     points: [
       'Stable windows exclude initial warm-up and require matching observed VUser bands within the configured load tolerance.',
       'Latency regression gates require at least 100 successful samples (1,000 for P99) in both runs; missing evidence blocks an automatic pass.',
@@ -62,26 +119,8 @@ const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
       { label: 'Results catalog', href: '#/results' },
       { label: 'Scenario library', href: '#/tests' },
     ],
-    docsHref: '#/docs?guide=user-guide&article=results',
+    docsHref: RESULTS_GUIDE,
     docsLabel: 'Open baseline comparison guide',
-  },
-  diagnostics: {
-    id: 'area-diagnostics',
-    eyebrow: 'Run report · Diagnostics',
-    title: 'Root-cause hypotheses, exemplars, and event forensics',
-    summary:
-      'Investigate causal anomalies, W3C trace exemplars, recurring error signatures, and raw transaction events.',
-    points: [
-      'Events is the one list of individual events: switch it between captured trace exemplars and all archived events.',
-      'Click any exemplar, error pattern, or archived event row to inspect trace IDs, APM deep links, and timing phases in Details.',
-      'Business-key lookup scans archived artifacts on demand without persisting searched customer or order identifiers.',
-    ],
-    relatedLinks: [
-      { label: 'Monitoring & telemetry', href: '#/monitoring?category=telemetry' },
-      { label: 'Project analysis settings', href: '#/settings?setting=analysis' },
-    ],
-    docsHref: '#/docs?guide=user-guide&article=results',
-    docsLabel: 'Open diagnostics guide',
   },
   browser: {
     id: 'area-browser',
@@ -93,10 +132,10 @@ const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
       'Browser canary VUsers measure end-user rendering alongside protocol-level load generators.',
       'Resource waterfalls synthesize retained browser network timings without inventing uncaptured payloads.',
     ],
-    docsHref: '#/docs?guide=user-guide&article=results',
+    docsHref: RESULTS_GUIDE,
     docsLabel: 'Open browser diagnostics guide',
   },
-  'setup-evidence': {
+  setup: {
     id: 'area-setup-evidence',
     eyebrow: 'Run report · Setup & evidence',
     title: 'Immutable run manifest, runtime overrides, and telemetry integrity',
@@ -112,7 +151,7 @@ const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
       { label: 'Script library', href: '#/scripts' },
       { label: 'Shared test data', href: '#/shared-assets' },
     ],
-    docsHref: '#/docs?guide=user-guide&article=results',
+    docsHref: RESULTS_GUIDE,
     docsLabel: 'Open evidence & manifest guide',
   },
 }
@@ -146,7 +185,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Governance',
     title: 'Analyst sign-off & verdict override',
     summary:
-      'The Summary shows the saved analyst sign-off ("Pass", "Conditional pass", or "Fail") and its rationale read-only beside the computed verdict. Editors record it under Review & sign-off in the header.',
+      'The Verdict section shows the saved analyst sign-off ("Pass", "Conditional pass", or "Fail") and its rationale read-only beside the computed verdict. Editors record it under Review & sign-off in the header.',
     points: [
       'Analyst sign-off is shared across Executive, Engineer, and Audit report exports and never erases the computed verdict.',
       'Review & sign-off also holds the audience commentary and the run timeline annotations; closing it with unsaved edits asks first.',
@@ -154,7 +193,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
   },
   'group-breakdown': {
     id: 'group-breakdown',
-    eyebrow: 'Summary',
+    eyebrow: 'Verdict',
     title: 'Results by group and load stage',
     summary:
       'Compare whole-run totals against each workload group or stepped load level to pinpoint which script or concurrency step drove latency or errors.',
@@ -169,7 +208,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'Use Time window to bracket steady-state holds or isolate a ramp step.',
       'The time axis shows elapsed time from the run start. Switch it to clock time to read your local time; hover and CSV export carry elapsed time and the UTC timestamp either way.',
       'The graphs, transaction scope and time window you choose are part of the address, so a reload or Copy link shows the same view.',
-      'Click any root-cause marker below the lanes to jump directly to its hypothesis in Diagnostics.',
+      'Click any root-cause marker below the lanes to jump directly to its hypothesis in Where time goes.',
     ],
   },
   'load-impact': {
@@ -186,7 +225,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     summary:
       'Combines response-time SLA compliance targets and missed percentages with full latency percentiles (Avg, Min, P50, P90, P95, P99, Max) and error rates.',
     points: [
-      'Click any transaction name to inspect archived samples in Details and filter the Events card in Diagnostics to it.',
+      'Click any transaction name to inspect archived samples in Details and filter the Events card in Where time goes to it.',
       'Result reads Pass, Pass — near limit (within 10% of the limit), Fail, Not observed (no samples) or No SLA (no rule); the result filter uses the same words.',
     ],
   },
@@ -241,7 +280,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
   },
   'business-key-lookup': {
     id: 'business-key-lookup',
-    eyebrow: 'Lookup & forensics',
+    eyebrow: 'Where time goes',
     title: 'Business key correlation',
     summary:
       'Queries archived request payloads and approved Elasticsearch or OpenSearch log sources for specific order, account, or session IDs without persisting searched values.',
@@ -261,6 +300,95 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'Select any node or link row to inspect the un-truncated endpoint URI, tail latency percentiles (P95/P99/Max), and connected links in Details.',
     ],
   },
+  'sla-margin': {
+    id: 'sla-margin',
+    eyebrow: 'Verdict',
+    title: 'SLA margin',
+    summary:
+      'One bar per SLA criterion: the measured value as a percentage of its limit, worst first, with the limit at 100% and the scale capped at 200%.',
+    points: ['Transactions without a rule are listed beneath as No SLA; a run with no rules says no acceptance criteria were configured.'],
+  },
+  'run-shape': {
+    id: 'run-shape',
+    eyebrow: 'Verdict',
+    title: 'Run shape',
+    summary:
+      'VUsers as a stepped area, P95 (or error rate when only an error limit applies) as a line, the limit as a rule and breach windows as bands.',
+    points: ['Click the strip or a breach window to open Performance zoomed to that part of the run.'],
+  },
+  'latency-distribution': {
+    id: 'latency-distribution',
+    eyebrow: 'Performance',
+    title: 'Latency distribution',
+    summary:
+      'How latency is distributed (histogram or percentile curve, with P50, P95, P99 and the limit) and how it changed over the run (heatmap), for the selected transaction and time window.',
+  },
+  scalability: {
+    id: 'scalability',
+    eyebrow: 'Performance',
+    title: 'Scalability curve',
+    summary:
+      'Throughput and P95 per load stage against VUsers, with the knee (where added VUsers stop adding throughput) and the stage where P95 crossed its limit.',
+    points: ['Hollow markers are partial stages and do not count toward the knee. View as table opens the load impact table.'],
+  },
+  'time-anatomy-stack': {
+    id: 'time-anatomy-stack',
+    eyebrow: 'Where time goes',
+    title: 'Where the time goes, per transaction',
+    summary:
+      'One stacked bar per transaction: DNS, connect, TLS, server, download and time outside requests. Switch to tail vs median to compare the slowest 5% with the median.',
+    points: ['Select a bar to show that transaction in the detail cards below.'],
+  },
+  connections: {
+    id: 'connections',
+    eyebrow: 'Where time goes',
+    title: 'Connections',
+    summary:
+      'How many requests opened a new connection or reused one, the mean connect and TLS cost of a new connection, its share of request time, and the HTTP version mix.',
+  },
+  payload: {
+    id: 'payload',
+    eyebrow: 'Where time goes',
+    title: 'Message size',
+    summary: 'SOAP request and response size over the run, with the envelope overhead; a payload that never changed reads as one sentence.',
+  },
+  'phases-over-time': {
+    id: 'phases-over-time',
+    eyebrow: 'Where time goes',
+    title: 'Phases over time',
+    summary: 'DNS, connect, TLS, server and download time per interval on the Performance timeline’s time window, so you can see when each phase grew.',
+  },
+  'exemplar-scatter': {
+    id: 'exemplar-scatter',
+    eyebrow: 'Where time goes',
+    title: 'Exemplar scatter',
+    summary: 'Individual slow, failed and near-median samples over the run on a log duration axis, with the limit as a rule. Click a point to inspect it; drag across the plot to narrow the Events card to that window.',
+  },
+  'error-timeline': {
+    id: 'error-timeline',
+    eyebrow: 'Errors',
+    title: 'Errors over time',
+    summary: 'Error rate by class over the run, on the Performance timeline’s time window. Lanes you add here stay on this section.',
+  },
+  'generator-lanes': {
+    id: 'generator-lanes',
+    eyebrow: 'Infrastructure',
+    title: 'Load generator lanes',
+    summary: 'The load generators’ CPU, memory, network, disk and GC over the run, on the Performance timeline’s time window.',
+  },
+  'system-under-test': {
+    id: 'system-under-test',
+    eyebrow: 'Infrastructure',
+    title: 'System under test',
+    summary: 'Monitor and observability evidence (Prometheus, Elastic, Dynatrace and other monitors) and imported dashboards captured over the run window.',
+    points: ['When neither was captured the section says so: server resources were not observed, so a slow run cannot be attributed to the server from this report alone.'],
+  },
+  targets: {
+    id: 'targets',
+    eyebrow: 'Setup & evidence',
+    title: 'Targets',
+    summary: 'Each host and port the run sent requests to, with the protocol, request count and share, taken from the recorded request targets. More than 20 are summed as all other targets.',
+  },
   'browser-evidence': {
     id: 'browser-evidence',
     eyebrow: 'Browser & HAR archive',
@@ -273,36 +401,12 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
   },
 }
 
-const LOOKUP_FORENSICS_DEFAULT_TOPIC: WorkspaceHelpTopic = {
-  id: 'area-diagnostics-lookup',
-  eyebrow: 'Run report · Lookup & forensics',
-  title: 'Business-key correlation, execution path topology, and retained HARs',
-  summary:
-    'Trace individual business identifiers across requests and logs, inspect full merged execution paths, and download retained HAR artifacts.',
-  points: [
-    'Select any row in Graph nodes or Graph links to inspect full un-truncated identifiers, P95/P99 latency, and connected topology in Details.',
-    'Business-key values typed for lookup are sent once and never persisted in the URL or database.',
-    'Expand Browser evidence to download synthetic or native HARs and inspect retained network resource pages.',
-  ],
-  relatedLinks: [
-    { label: 'Monitoring & telemetry', href: '#/monitoring?category=telemetry' },
-    { label: 'Project analysis settings', href: '#/settings?setting=analysis' },
-  ],
-  docsHref: '#/docs?guide=user-guide&article=results',
-  docsLabel: 'Open lookup & forensics guide',
+export function getRunReportDefaultHelpTopic(area: RunReportAreaKey): WorkspaceHelpTopic {
+  return AREA_DEFAULT_TOPICS[area] ?? AREA_DEFAULT_TOPICS.verdict
 }
 
-export function getRunReportDefaultHelpTopic(area: RunReportAreaKey, subView?: string): WorkspaceHelpTopic {
-  if (area === 'diagnostics' && subView === 'lookup') return LOOKUP_FORENSICS_DEFAULT_TOPIC
-  return AREA_DEFAULT_TOPICS[area] ?? AREA_DEFAULT_TOPICS.summary
-}
-
-export function getRunReportHelpTopic(
-  topicId: string | null | undefined,
-  area: RunReportAreaKey,
-  subView?: string,
-): WorkspaceHelpTopic {
-  if (!topicId) return getRunReportDefaultHelpTopic(area, subView)
+export function getRunReportHelpTopic(topicId: string | null | undefined, area: RunReportAreaKey): WorkspaceHelpTopic {
+  if (!topicId) return getRunReportDefaultHelpTopic(area)
   if (topicId === 'metric-population') return FOCUSED_HELP_TOPICS.population
-  return FOCUSED_HELP_TOPICS[topicId] ?? getRunReportDefaultHelpTopic(area, subView)
+  return FOCUSED_HELP_TOPICS[topicId] ?? getRunReportDefaultHelpTopic(area)
 }

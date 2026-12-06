@@ -145,7 +145,7 @@ test('[U13 U14] a run dismisses confirmation, pauses, resumes, scales, extends, 
     expect(report.mismatched, 'no artifact may fail its recorded checksum').toBe(0)
 
     await page.goto(`/#/test/${testId}?tab=archive`)
-    await expect(page).toHaveURL(new RegExp(`/report/${testId}\\?section=evidence`))
+    await expect(page).toHaveURL(new RegExp(`/report/${testId}\\?section=setup&focus=telemetry`))
     await page.getByText('Raw evidence downloads', { exact: true }).click()
     const downloadButton = page.getByRole('button', { name: 'Download transactions JSONL' }).first()
     await expect(downloadButton).toBeVisible({ timeout: 30_000 })

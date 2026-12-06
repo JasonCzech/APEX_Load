@@ -41,7 +41,7 @@ test('an operator-stopped run without SLAs never produces a passing executive re
   expect(html).not.toContain('met its SLA targets')
   expect(html).not.toContain('State the recommended release decision')
   await page.goto(`/#/test/${id}?tab=archive&${scopeQuery(workspace)}`)
-  await page.getByRole('tab',{name:'Summary',exact:true}).click()
+  await page.getByRole('tab',{name:'Verdict',exact:true}).click()
   await expect(page.getByRole('region',{name:'Run outcome'})).toContainText('Stopped by operator')
   await expect(page.getByRole('region',{name:'Run outcome'})).toContainText('Not assessed')
   await expect(page.getByRole('textbox',{name:'Test execution workspace profile name'})).toBeHidden()

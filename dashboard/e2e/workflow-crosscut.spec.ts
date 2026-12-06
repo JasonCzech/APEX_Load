@@ -70,13 +70,13 @@ test('stopped outcomes and report drill-down agree across populations', async ({
   await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('stopped')
   await expect(row).toBeVisible()
   await row.getByRole('link', { name: /^View results/ }).click()
-  await page.getByRole('tab', { name: 'Workload & SLAs', exact: true }).click()
+  await page.getByRole('tab', { name: 'Performance', exact: true }).click()
   await page.locator('.run-report-scoreboard .run-report-table tbody tr').filter({ hasText: 'Crosscut_population' }).click()
   await expect(page.getByRole('combobox', { name: 'Metric population', exact: true })).toHaveValue('transaction')
   await expect(page.getByRole('heading', { name: 'SLA scoreboard', exact: true })).toBeVisible()
-  // A row selection filters the one Events card in Diagnostics; no second pane opens under the scoreboard.
+  // A row selection filters the one Events card in Where time goes; no second pane opens under the scoreboard.
   await expect(page.locator('.run-report-scoreboard .run-report-drilldown')).toHaveCount(0)
-  await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+  await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
   const events = page.getByRole('region', { name: 'Events', exact: true })
   await expect(events).toBeVisible()
   await events.getByRole('button', { name: 'All archived events', exact: true }).click()

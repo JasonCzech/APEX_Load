@@ -1533,7 +1533,7 @@ describe('AppShell hook-order stability across navigation', () => {
   it('keeps the run report mounted when only its view state changes (routeBoundaryView)', async () => {
     scopeFixturesEnabled = true
     window.localStorage.setItem('apexload.featureFlags.runReport', 'true')
-    const reportHash = (viewQuery = '') => `#/report/run-b?section=summary${viewQuery ? `&${viewQuery}` : ''}&${projectBWorkspaceQuery}`
+    const reportHash = (viewQuery = '') => `#/report/run-b?section=verdict${viewQuery ? `&${viewQuery}` : ''}&${projectBWorkspaceQuery}`
     window.history.replaceState({}, '', reportHash())
     await act(async () => {
       root.render(<ApiProvider><App /></ApiProvider>)
@@ -1560,7 +1560,7 @@ describe('AppShell hook-order stability across navigation', () => {
   it('writes the run report\'s view state to the address in place, without asking about unsaved work', async () => {
     scopeFixturesEnabled = true
     window.localStorage.setItem('apexload.featureFlags.runReport', 'true')
-    window.history.replaceState({}, '', `#/report/run-c?section=summary&${projectBWorkspaceQuery}`)
+    window.history.replaceState({}, '', `#/report/run-c?section=verdict&${projectBWorkspaceQuery}`)
     await act(async () => {
       root.render(<ApiProvider><App /></ApiProvider>)
     })
@@ -1581,7 +1581,7 @@ describe('AppShell hook-order stability across navigation', () => {
     // The address follows a moment later, replacing the entry.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 260)) })
     await flush()
-    expect(window.location.hash).toBe(`#/report/run-c?section=summary&stage=1&${projectBWorkspaceQuery}`)
+    expect(window.location.hash).toBe(`#/report/run-c?section=verdict&stage=1&${projectBWorkspaceQuery}`)
     expect(navigationGuardMock.state.pending).toBeNull()
     expect(window.history.length).toBe(entries)
     expect(container.querySelector('.run-report-page')).toBe(reportEl)

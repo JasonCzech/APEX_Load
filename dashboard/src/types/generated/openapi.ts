@@ -6180,6 +6180,21 @@ export interface operations {
               "release"?: string;
               "scenario"?: string;
             };
+            "insights"?: Array<{
+              "evidence"?: Record<string, number>;
+              "id"?: string;
+              "jump"?: {
+                "focus"?: string;
+                "section"?: string;
+              };
+              "sentence"?: string;
+              "severity"?: string;
+              "subject"?: string;
+            }>;
+            "insights_not_evaluated"?: Array<{
+              "id"?: string;
+              "reason"?: string;
+            }>;
             "integrity"?: ({
               "artifacts"?: Array<{
                 "actual_sha256"?: string;
@@ -8135,6 +8150,23 @@ export interface operations {
               "tab_id"?: string;
               "title"?: string;
             }>;
+            "scalability"?: ({
+              "knee_at_vusers"?: (number) | null;
+              "knee_marginal_throughput"?: (number) | null;
+              "median_marginal_throughput"?: (number) | null;
+              "points"?: Array<{
+                "p95_group"?: string;
+                "p95_ms"?: number;
+                "partial"?: boolean;
+                "ramp_down"?: boolean;
+                "stage_index"?: number;
+                "throughput"?: number;
+                "vusers"?: number;
+              }>;
+              "sla_crossed_at_vusers"?: (number) | null;
+              "sla_ms"?: number;
+              "throughput_basis"?: string;
+            }) | null;
             "schema_version"?: string;
             "sla_rollup"?: ({
               "evaluated"?: number;
@@ -8260,6 +8292,13 @@ export interface operations {
               "total_transactions"?: number;
               "tps"?: number;
               "transactions"?: Record<string, Record<string, unknown>>;
+            }>;
+            "targets"?: Array<{
+              "host"?: string;
+              "port"?: number;
+              "protocol"?: string;
+              "requests"?: number;
+              "share_pct"?: number;
             }>;
             "telemetry_acceptance"?: ({
               "criteria"?: Array<{
@@ -99018,6 +99057,82 @@ export interface operations {
       };
     };
   };
+  "handleGetRunArchiveLatencyDistribution": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "query"?: {
+        "buckets"?: string;
+        "group"?: string;
+        "name"?: string;
+        "population"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "count": number;
+            "coverage_pct"?: (number) | null;
+            "errors": number;
+            "expected_count"?: (number) | null;
+            "from"?: (string) | null;
+            "group"?: string;
+            "heatmap"?: ({
+              "counts": Array<Array<number>>;
+              "latency_edges_ms": Array<number>;
+              "time_edges": Array<string>;
+            }) | null;
+            "histogram"?: ({
+              "counts": Array<number>;
+              "edges_ms": Array<number>;
+            }) | null;
+            "incomplete"?: boolean;
+            "intervals": number;
+            "name"?: string;
+            "percentile_curve": Array<{
+              "ms": number;
+              "p": number;
+            }>;
+            "population": string;
+            "quality": string;
+            "to"?: (string) | null;
+            "unavailable_reason"?: string;
+          }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetRunArchiveManifest": {
     parameters: {
       "path": {
@@ -106911,6 +107026,21 @@ export interface operations {
               "release"?: string;
               "scenario"?: string;
             };
+            "insights": Array<{
+              "evidence": Record<string, number>;
+              "id": string;
+              "jump": {
+                "focus"?: string;
+                "section": string;
+              };
+              "sentence": string;
+              "severity": string;
+              "subject"?: string;
+            }>;
+            "insights_not_evaluated": Array<{
+              "id": string;
+              "reason": string;
+            }>;
             "integrity"?: ({
               "artifacts"?: Array<{
                 "actual_sha256"?: string;
@@ -110372,6 +110502,23 @@ export interface operations {
               "tab_id": string;
               "title": string;
             }>;
+            "scalability"?: ({
+              "knee_at_vusers"?: (number) | null;
+              "knee_marginal_throughput"?: (number) | null;
+              "median_marginal_throughput"?: (number) | null;
+              "points": Array<{
+                "p95_group"?: string;
+                "p95_ms": number;
+                "partial"?: boolean;
+                "ramp_down"?: boolean;
+                "stage_index": number;
+                "throughput": number;
+                "vusers": number;
+              }>;
+              "sla_crossed_at_vusers"?: (number) | null;
+              "sla_ms"?: number;
+              "throughput_basis": string;
+            }) | null;
             "schema_version": string;
             "sla_rollup"?: ({
               "evaluated": number;
@@ -110501,6 +110648,13 @@ export interface operations {
                 "sla_eligible"?: (number) | null;
                 "sla_missed"?: (number) | null;
               }>;
+            }>;
+            "targets"?: Array<{
+              "host": string;
+              "port"?: number;
+              "protocol"?: string;
+              "requests": number;
+              "share_pct": number;
             }>;
             "telemetry_acceptance"?: ({
               "criteria": Array<{
@@ -265690,6 +265844,9 @@ export interface paths {
   };
   "/api/v1/tests/{id}/archive/journeys": {
     "get": operations["handleGetRunArchiveJourneys"];
+  };
+  "/api/v1/tests/{id}/archive/latency-distribution": {
+    "get": operations["handleGetRunArchiveLatencyDistribution"];
   };
   "/api/v1/tests/{id}/archive/llm-latency-decomposition": {
     "get": operations["handleGetRunArchiveLLMLatencyDecomposition"];

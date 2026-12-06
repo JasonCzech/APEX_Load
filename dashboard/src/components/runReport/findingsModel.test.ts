@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ReportFinding, RunArchiveReport } from '../../types'
 import type { MetricSLAResult } from '../../types/metricSla'
 import { rankFindings } from './findingsModel'
+import timeAnatomyFixture from './__fixtures__/timeAnatomyReport.json'
 
 const metricSla = (status: MetricSLAResult['status'], id: string): MetricSLAResult => ({
   sla: { id, family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true, provenance: 'system_default' },
@@ -55,7 +56,7 @@ describe('rankFindings', () => {
     expect(rankFindings(failingReport(), null, { continueOnErrorConflicts: 2 }).map(finding => finding.id)).toEqual(findings.map(finding => finding.id))
     const byId = Object.fromEntries(findings.map(finding => [finding.id, finding]))
     expect(byId['continue-on-error'].sentence).toBe('2 groups override the scenario policy for continue on error.')
-    expect(byId['time-anatomy']).toMatchObject({ sentence: 'Checkout: P95 tail is +440 ms vs median', jump: { section: 'performance', focus: 'time-anatomy', transaction: 'Checkout' } })
+    expect(byId['time-anatomy']).toMatchObject({ sentence: 'Checkout: P95 tail is +440 ms vs median', jump: { section: 'time', focus: 'time-anatomy', transaction: 'Checkout' } })
     expect(byId['metric-slas']).toMatchObject({ severity: 'major', sentence: 'Metric SLAs: 1 failed.', jump: { focus: 'metric-slas', label: 'Review metric SLAs' } })
     expect(byId['error-patterns'].sentence).toBe('2 error patterns were captured across all populations; the most frequent, "got 503", occurred 915 times.')
   })
@@ -116,7 +117,7 @@ describe('rankFindings', () => {
     // Evidence coverage is the Confidence chip's unless confidence is low.
     expect(findings.some(finding => finding.id === 'evidence')).toBe(false)
     const low = { ...failingReport(), completeness: { score_pct: 60, findings: [] } } as unknown as RunArchiveReport
-    expect(rankFindings(low, null).find(finding => finding.id === 'evidence')).toMatchObject({ severity: 'major', jump: { section: 'evidence' } })
+    expect(rankFindings(low, null).find(finding => finding.id === 'evidence')).toMatchObject({ severity: 'major', jump: { section: 'setup', focus: 'telemetry' } })
   })
 
   it('reads throughput from the stage-aware attainment, falling back to the interval tally only without it', () => {
@@ -142,7 +143,7 @@ describe('rankFindings', () => {
     ])
     const byId = Object.fromEntries(findings.map(finding => [finding.id, finding]))
     expect(byId.throughput).toMatchObject({ curated: true, severity: 'info', sentence: 'Throughput held by the payment stub — The stub caps at 8 TPS.', jump: { section: 'performance', label: 'Inspect timeline' } })
-    expect(byId['error-patterns']).toMatchObject({ curated: true, sentence: 'Known 503s from the staging gateway', jump: { section: 'diagnostics' } })
+    expect(byId['error-patterns']).toMatchObject({ curated: true, sentence: 'Known 503s from the staging gateway', jump: { section: 'errors' } })
     // An analyst's own finding follows, without a link.
     expect(byId['F-09']).toMatchObject({ curated: true, sentence: 'Ramp profile differs from production' })
     expect(byId['F-09'].jump).toBeUndefined()
@@ -153,5 +154,53 @@ describe('rankFindings', () => {
   it('has nothing to say about a clean run, and nothing before the report loads', () => {
     expect(rankFindings({ manifest: {}, overview: { transactions: 1 }, verdict: { status: 'Pass', failed: false, conditional: false, explanation: '' }, completeness: { score_pct: 100, findings: [] } } as unknown as RunArchiveReport, null)).toEqual([])
     expect(rankFindings(null, null)).toEqual([])
+  })
+})
+
+describe('server insights in the findings list', () => {
+  // Its headline transaction is Checkout, with an explained tail.
+  const anatomy = timeAnatomyFixture.time_anatomy
+  const insight = (id: string, severity: string, sentence: string, jump: { section: string; focus?: string }, subject?: string) => ({ id, severity, sentence, evidence: {}, jump, ...(subject ? { subject } : {}) })
+  const report = (insights: unknown[], extra: Record<string, unknown> = {}) => ({
+    manifest: {}, overview: { transactions: 1 }, completeness: { score_pct: 100, findings: [] }, insights, ...extra,
+  }) as unknown as RunArchiveReport
+
+  it('ranks majors after error patterns and the rest after the time anatomy, each with its link', () => {
+    const ranked = rankFindings(report([
+      insight('scalability_knee', 'info', 'Throughput stopped scaling at 12 VUsers.', { section: 'performance', focus: 'scalability' }),
+      insight('connection_reuse_low', 'major', 'No request reused a connection.', { section: 'time', focus: 'connection-reuse' }),
+    ], { error_patterns: [{ signature: 'a', sample: 'got 503', count: 2, first_seen: '', latest_seen: '' }], time_anatomy: anatomy }), null)
+    expect(ranked.map(finding => finding.id)).toEqual(['error-patterns', 'insight-connection-reuse-low', 'time-anatomy', 'insight-scalability-knee'])
+    expect(ranked[1].jump).toEqual({ section: 'time', focus: 'connection-reuse', label: 'Open connections' })
+    expect(ranked[3]).toMatchObject({ severity: 'info', sentence: 'Throughput stopped scaling at 12 VUsers.', jump: { section: 'performance', focus: 'scalability', label: 'Open scalability curve' } })
+  })
+
+  it('states a transaction\'s time anatomy once: the insight with numbers replaces the tail headline', () => {
+    const ranked = rankFindings(report([
+      insight('time_outside_requests', 'major', 'Checkout fails its 800 ms limit at a P95 of 1,149 ms while its requests\' P95 is 753 ms.', { section: 'time', focus: 'time-anatomy' }, 'Checkout'),
+      insight('time_outside_requests', 'major', 'Duplicate of the same rule and subject.', { section: 'time', focus: 'time-anatomy' }, 'Checkout'),
+    ], { time_anatomy: anatomy }), null)
+    expect(ranked.map(finding => finding.id)).toEqual(['insight-time-outside-requests-checkout'])
+    expect(ranked[0].jump).toEqual({ section: 'time', focus: 'time-anatomy', transaction: 'Checkout', label: 'Open time anatomy' })
+  })
+
+  it('keeps subjects that differ only in case apart, each replaceable by its own analyst copy', () => {
+    const ranked = rankFindings(report([
+      insight('time_outside_requests', 'major', 'Login A is slow.', { section: 'time', focus: 'time-anatomy' }, 'Login A'),
+      insight('time_outside_requests', 'major', 'login-a is slow.', { section: 'time', focus: 'time-anatomy' }, 'login-a'),
+    ]), { findings: [{ id: 'insight-time-outside-requests-login-a-2', title: 'Second copy', severity: 'minor' }] })
+    expect(ranked.map(finding => [finding.id, finding.sentence])).toEqual([
+      ['insight-time-outside-requests-login-a', 'Login A is slow.'],
+      ['insight-time-outside-requests-login-a-2', 'Second copy'],
+    ])
+  })
+
+  it('lets an analyst\'s copy of an insight take its place, and ignores an unknown section', () => {
+    const ranked = rankFindings(report([
+      insight('sut_unobserved', 'info', 'No server-side monitoring was attached.', { section: 'infrastructure', focus: 'monitor-evidence' }),
+      insight('future_rule', 'weird', 'A rule this page does not know.', { section: 'nowhere' }),
+    ]), { findings: [{ id: 'sut_unobserved', title: 'Server not monitored', severity: 'minor' }] })
+    expect(ranked[0]).toMatchObject({ id: 'insight-sut-unobserved', curated: true, severity: 'minor', jump: { section: 'infrastructure', focus: 'monitor-evidence' } })
+    expect(ranked[1]).toEqual({ id: 'insight-future-rule', severity: 'info', sentence: 'A rule this page does not know.' })
   })
 })

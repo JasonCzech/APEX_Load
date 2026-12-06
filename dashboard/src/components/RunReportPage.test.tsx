@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
-import type { RunArchiveAnalysisResponse, RunArchiveReport, TestSummary } from '../types'
+import type { MetricsHistoryPoint, RunArchiveAnalysisResponse, RunArchiveReport, TestSummary } from '../types'
 import RunReportPage from './RunReportPage'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useActiveTopbarContribution, type TopbarContribution } from '../hooks/TopbarContributionProvider'
@@ -14,13 +14,15 @@ import timeAnatomyFixture from './runReport/__fixtures__/timeAnatomyReport.json'
 
 vi.mock('../hooks/apiClient', async (importOriginal) => ({
   ...await importOriginal<typeof import('../hooks/apiClient')>(),
-  request: vi.fn().mockResolvedValue({ revision: 0, annotations: [] }),
+  // Annotations, and the empty candidate and saved lists a mounted comparison workspace asks for.
+  request: vi.fn(async (path: string) => path.includes('/baseline-candidates') ? { runs: [], total: 0 } : path.includes('/baseline-comparisons') ? { comparisons: [] } : { revision: 0, annotations: [] }),
 }))
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const mocks = vi.hoisted(() => ({
   outcomeProps: {} as Record<string, unknown>,
+  summaryHistory: [] as MetricsHistoryPoint[],
   api: {
     getTestReportAnnotations: vi.fn(),
     getTest: vi.fn(),
@@ -38,6 +40,7 @@ const mocks = vi.hoisted(() => ({
     getRootCauseAnalysis: vi.fn(),
     requestRootCauseAnalysis: vi.fn(),
     getTestArchiveExemplars: vi.fn(),
+    getTestArchiveLatencyDistribution: vi.fn(() => new Promise(() => {})),
     getTestArchiveTransactionWaterfall: vi.fn(),
     getTestArchiveIterationWaterfall: vi.fn(),
     getRootCauseCritiques: vi.fn(),
@@ -110,7 +113,8 @@ vi.mock('../hooks/useApi', () => ({ useApi: () => mocks.api }))
 vi.mock('./useExecutionTestPolling', () => ({ useExecutionTestPolling: () => mocks.polling }))
 vi.mock('./useExecutionArchiveModel', () => ({ useExecutionArchiveModel: () => mocks.archiveModel }))
 vi.mock('./useExecutionArchiveSummaryHistory', () => ({
-  useExecutionArchiveSummaryHistory: () => ({ archiveSummaryHistory: [], archiveSummaryError: '', archiveSummariesLoading: false }),
+  // The run's own history only: a baseline (another test, or none) has none.
+  useExecutionArchiveSummaryHistory: (test: { id?: string } | null) => ({ archiveSummaryHistory: test?.id === 'run-1' ? mocks.summaryHistory : [], archiveSummaryError: '', archiveSummariesLoading: false }),
 }))
 vi.mock('./useExecutionArchiveResourceHistory', () => ({
   useExecutionArchiveResourceHistory: () => ({ archiveResourceHistory: [], archiveResourceError: '', archiveResourcesLoading: false }),
@@ -171,7 +175,7 @@ vi.mock('./runReport/SynchronizedTimeline', () => ({
   ),
 }))
 vi.mock('./runReport/TransactionSlaScoreboard', () => ({ default: ({ onSelectAction, reportFocus }: { onSelectAction: (name: string) => void; reportFocus?: string }) => <section data-testid="scoreboard" data-report-focus={reportFocus}><button onClick={() => onSelectAction('Checkout')}>Inspect Checkout SLA</button></section> }))
-vi.mock('./runReport/RunReportDiagnostics', () => ({ default: ({ error }: { error?: string }) => <section data-testid="diagnostics">{error || ''}</section> }))
+vi.mock('./runReport/RunReportDiagnostics', () => ({ default: ({ error, part }: { error?: string; part: string }) => <section data-testid={`diagnostics-${part}`} data-report-focus={part === 'network' ? 'network-diagnostics' : 'load-generators'}>{error || ''}</section> }))
 vi.mock('./runReport/BusinessKeyLookup', () => ({
   default: ({ onReplayIteration, onResultsReset }: { onReplayIteration?: (target: Record<string, unknown>) => void; onResultsReset?: () => void }) => <section data-testid="business-key-lookup">
     <input aria-label="Business key values" defaultValue="" />
@@ -266,16 +270,18 @@ describe('RunReportPage', () => {
     await act(async () => root.unmount())
     container.remove()
     vi.clearAllMocks()
+    mocks.archiveModel.hasArchive = false
+    mocks.summaryHistory = []
   })
 
   it.each([true, false])('keeps terminal live-table reconciliation reachable in Execution with archive=%s', async archive => {
     const binding = { pool_id: '', alias: 'work', access_mode: 'live' as const, selection_strategy: 'manual' as const }
     mocks.polling.test = { ...buildTest('FAILED', archive), project_id: 'project', data_pools: [binding] }
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="execution" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="setup" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(container.querySelector('[role="tabpanel"] [aria-label="Live data tables"]')).not.toBeNull()
     expect(container.textContent).toContain('No live tables yet.')
     mocks.polling.test = { ...mocks.polling.test, data_pools: [{ ...binding, access_mode: 'read_only', selection_strategy: 'sequential' }] }
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="execution" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="setup" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(container.querySelector('[aria-label="Live data tables"]')).toBeNull()
   })
 
@@ -322,7 +328,7 @@ describe('RunReportPage', () => {
     const shell = (onBack: () => void) => (
       <TopbarContributionProvider>
         <TopBar />
-        <RunReportPage testId="run-1" initialSection="summary" onBack={onBack} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+        <RunReportPage testId="run-1" initialSection="verdict" onBack={onBack} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
       </TopbarContributionProvider>
     )
     await act(async () => root.render(shell(backs[0])))
@@ -447,43 +453,44 @@ describe('RunReportPage', () => {
     })
   })
 
-  it('shows the time anatomy after the SLA scoreboard only when the report has one', async () => {
+  it('shows the time anatomy in Where time goes only when the report has one, and not in Performance', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     const base = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } }, sla_rows: { Checkout: { name: 'Checkout', volume: 5, result_kind: 'na' } } }
     mocks.archiveModel.archiveReport = base as unknown as RunArchiveReport
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(container.querySelector('[data-report-focus="time-anatomy"]')).toBeNull()
     mocks.archiveModel.archiveReport = { ...base, ...timeAnatomyFixture } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    const panel = container.querySelector('[data-report-focus="time-anatomy"]')
-    const scoreboard = container.querySelector('[data-testid="scoreboard"]')
-    const actionSummary = container.querySelector('[data-report-focus="action-summary"]')
-    expect(panel).toBeTruthy()
-    expect(scoreboard).toBeTruthy()
-    expect(actionSummary).toBe(scoreboard)
-    if (!panel || !scoreboard) return
-    expect(scoreboard.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(panel.querySelector('h2')?.textContent).toBe('Where the time goes')
+    expect(container.querySelector('[data-testid="scoreboard"]')).toBeTruthy()
+    expect(container.querySelector('[data-report-focus="time-anatomy"]')).toBeNull()
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    // The section opens with the stacked anatomy; the per-transaction detail follows it.
+    const stack = container.querySelector('[data-report-focus="time-anatomy"]')
+    expect(stack?.querySelector('figcaption')?.textContent).toBe('Where the time goes, per transaction')
+    const panel = container.querySelector('section[data-report-focus="time-anatomy"]')
+    expect(panel?.querySelector('h2')?.textContent).toBe('Where the time goes')
+    expect(stack!.compareDocumentPosition(panel!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(container.querySelector('[data-testid="scoreboard"]')).toBeNull()
   })
 
   it('opens the time anatomy from the Summary headline and selects its transaction', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, by_action: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } }, ...timeAnatomyFixture } as unknown as RunArchiveReport
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const finding = container.querySelector<HTMLElement>('[aria-label="Findings"] [data-finding-id="time-anatomy"]')
     expect(finding?.textContent).toContain('Checkout: P95 tail is +440 ms vs median')
     const open = finding ? buttonByText(finding, 'Open time anatomy') : undefined
     expect(open).toBeTruthy()
     if (!open) return
     await act(async () => open.click())
-    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'performance' }))
+    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'time' }))
     expect(mocks.archiveModel.onSelectedArchiveGroupChange).toHaveBeenCalledWith('')
     expect(mocks.archiveModel.onSelectedArchiveActionChange).toHaveBeenCalledWith('Checkout')
-    // The route answers with Performance: the panel's heading takes the focus.
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    // The route answers with Where time goes: the panel's heading takes the focus.
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const population = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.startsWith('Metric population'))
     expect(population?.value).toBe('transaction')
-    expect(document.activeElement?.textContent).toBe('Where the time goes')
+    expect(document.activeElement?.textContent).toContain('Where the time goes, per transaction')
   })
 
   it('shows the iteration replay after the time anatomy and opens a representative\'s iteration there', async () => {
@@ -496,69 +503,50 @@ describe('RunReportPage', () => {
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } }, ...timeAnatomyFixture, iterations } as unknown as RunArchiveReport
     mocks.api.getTestArchiveIterationWaterfall.mockReturnValue(new Promise(() => {}))
     mocks.api.getTestArchiveTransactionWaterfall.mockReturnValue(new Promise(() => {}))
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    const anatomy = container.querySelector('[data-report-focus="time-anatomy"]')
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    const anatomy = container.querySelector('section[data-report-focus="time-anatomy"]')
     const replay = container.querySelector('[data-report-focus="iteration-replay"]')
-    const actionSummary = container.querySelector('[data-report-focus="action-summary"]')
     expect(replay?.querySelector('h2')?.textContent).toBe('Iteration replay')
-    if (!anatomy || !replay || !actionSummary) throw new Error('panels missing')
-    expect(actionSummary.compareDocumentPosition(anatomy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    if (!anatomy || !replay) throw new Error('panels missing')
     expect(anatomy.compareDocumentPosition(replay) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    onNavigateReport.mockClear()
 
     // The anatomy's P95 representative opens its own iteration.
     await act(async () => buttonByText(anatomy as HTMLElement, 'P95')?.click())
     await act(async () => buttonByText(document.body, 'Open iteration')?.click())
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(mocks.api.getTestArchiveIterationWaterfall).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ group: 'g1', vuser_id: 7, vuser_lifetime: '7349851234567890123', iteration: 12 }), expect.anything())
-    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'performance' }))
+    // The replay is beside the anatomy: the reader stays on Where time goes.
+    expect(onNavigateReport).not.toHaveBeenCalledWith(expect.objectContaining({ section: 'performance' }))
     expect(document.activeElement?.textContent).toBe('Iteration replay')
   })
 
-  it('replays a business-key match under the lookup, keeping the lookup and its values', async () => {
+  it('replays a business-key match in the one iteration replay, keeping the lookup and its values', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, iterations: { schema: 'apexload.iteration_index.v1', iterations_total: 1, identities: 1, identity_quality: { lifetime: 1, legacy: 0, none_rows: 0 }, span: { samples: 1, p50_ms: 1, p95_ms: 1, max_ms: 1 }, truncated: false, representatives: [] } } as unknown as RunArchiveReport
     mocks.api.getTestArchiveIterationWaterfall.mockReturnValue(new Promise(() => {}))
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="diagnostics" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const lookup = container.querySelector('[data-testid="business-key-lookup"]')
     const input = lookup?.querySelector('input')
     if (!lookup || !input) throw new Error('lookup missing')
     input.value = 'ORD-1'
     onNavigateReport.mockClear()
     await act(async () => buttonByText(lookup as HTMLElement, 'Replay iteration')?.click())
-    // Still on Diagnostics, the same lookup element with its typed value.
+    // Still on Where time goes, the same lookup element with its typed value.
     expect(onNavigateReport).not.toHaveBeenCalled()
     expect(container.querySelector('[data-testid="business-key-lookup"]')).toBe(lookup)
     expect(input.value).toBe('ORD-1')
-    const replay = container.querySelector('[data-report-focus="iteration-replay"]')
-    expect(replay).toBeTruthy()
-    expect(lookup.compareDocumentPosition(replay!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // One replay in the section, opened on the match.
+    expect(container.querySelectorAll('[data-report-focus="iteration-replay"]')).toHaveLength(1)
     expect(mocks.api.getTestArchiveIterationWaterfall).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ vuser_lifetime: '99', iteration: 3, ordinal: 12 }), expect.anything())
     expect(document.activeElement?.textContent).toBe('Iteration replay')
-    // Clearing or replacing the lookup's results closes the replay of its old match.
-    await act(async () => buttonByText(lookup as HTMLElement, 'Clear')?.click())
-    expect(container.querySelector('[data-report-focus="iteration-replay"]')).toBeNull()
-  })
-
-  it('closes a business-key replay when leaving Diagnostics drops the lookup and its matches', async () => {
-    mocks.polling.test = buildTest('COMPLETE')
-    mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, iterations: { schema: 'apexload.iteration_index.v1', iterations_total: 1, identities: 1, identity_quality: { lifetime: 1, legacy: 0, none_rows: 0 }, span: { samples: 1, p50_ms: 1, p95_ms: 1, max_ms: 1 }, truncated: false, representatives: [] } } as unknown as RunArchiveReport
-    mocks.api.getTestArchiveIterationWaterfall.mockReturnValue(new Promise(() => {}))
-    const page = (section: 'diagnostics' | 'performance') => <RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
-    await act(async () => root.render(page('diagnostics')))
-    const lookup = container.querySelector('[data-testid="business-key-lookup"]')
-    await act(async () => buttonByText(lookup as HTMLElement, 'Replay iteration')?.click())
-    expect(container.querySelector('[data-report-focus="iteration-replay"]')).toBeTruthy()
-    await act(async () => root.render(page('performance')))
-    await act(async () => root.render(page('diagnostics')))
-    expect(container.querySelector('[data-testid="business-key-lookup"]')).toBeTruthy()
-    expect(container.querySelector('[data-report-focus="iteration-replay"]')).toBeNull()
   })
 
   it('clears the SLA group filter when a transaction is picked in the time anatomy', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } }, ...timeAnatomyFixture } as unknown as RunArchiveReport
     mocks.archiveModel.selectedArchiveGroup = 'EU'
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const picker = container.querySelector<HTMLSelectElement>('[data-report-focus="time-anatomy"] select')
     expect(picker).toBeTruthy()
     if (!picker) return
@@ -581,25 +569,26 @@ describe('RunReportPage', () => {
     const anatomy = timeAnatomyFixture.time_anatomy
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, by_action: {}, metric_populations: { action: { transactions: 10 } },
       time_anatomy: { ...anatomy, transactions: anatomy.transactions.map(entry => ({ ...entry, tail: { ...entry.tail, status: 'no_tail', headline: undefined } })) } } as unknown as RunArchiveReport
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(container.querySelector('[data-finding-id="time-anatomy"]')).toBeNull()
     expect(buttonByText(container, 'Open time anatomy')).toBeUndefined()
   })
 
-  it('opens and focuses load impact inside Workload & SLAs for legacy section=load-impact links', async () => {
+  it('opens and focuses load impact inside Performance for legacy section=load-impact links', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 } } } as unknown as RunArchiveReport
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="load-impact" initialFocus="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    // appRouting reads section=load-impact as Performance focused on load impact.
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialFocus="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const loadImpact = container.querySelector<HTMLElement>('[data-report-focus="load-impact"]')!
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Workload & SLAs')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Performance')
     expect(loadImpact.contains(document.activeElement)).toBe(true)
   })
 
-  it('folds Load Impact inside Workload & SLAs for both deep links and bare Performance views', async () => {
+  it('folds Load Impact inside Performance for both deep links and bare Performance views', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 } } } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialFocus="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Workload & SLAs')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Performance')
     expect(container.querySelector('[data-report-focus="load-impact"]')).not.toBeNull()
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(container.querySelector('[data-report-focus="load-impact"]')).not.toBeNull()
@@ -611,7 +600,7 @@ describe('RunReportPage', () => {
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, by_action: {},
       metric_populations: { action: { transactions: 1 }, transaction: { transactions: 1 } },
       group_breakdown: { transaction: { Browse: group('Login') }, action: { Browse: group('GET /') } } } as unknown as RunArchiveReport
-    const render = (population: 'action' | 'transaction') => <RunReportPage testId="run-1" initialSection="summary" initialPopulation={population} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+    const render = (population: 'action' | 'transaction') => <RunReportPage testId="run-1" initialSection="verdict" initialPopulation={population} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
     await act(async () => root.render(render('transaction')))
     const toggle = () => container.querySelector<HTMLButtonElement>('.run-report-group-breakdown-group button')!
     await act(async () => toggle().click())
@@ -621,10 +610,10 @@ describe('RunReportPage', () => {
     expect(container.querySelector('.run-report-group-breakdown-item th')?.textContent).toBe('GET /')
   })
 
-  it('canonicalizes legacy load-impact section links to the Performance tab and panel ARIA pair', async () => {
+  it('pairs the Performance tab and panel ARIA ids', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 } } } as unknown as RunArchiveReport
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const tab = container.querySelector('[role="tab"][aria-selected="true"]')!
     expect(tab.id).toBe('result-tab-performance')
     const panel = container.querySelector('[role="tabpanel"]')!
@@ -640,7 +629,7 @@ describe('RunReportPage', () => {
         Browse: { totals: { transactions: 2, errors: 1, error_pct: 50, avg_response_ms: 200 }, items: { Login: { transactions: 2, errors: 1, error_pct: 50, avg_response_ms: 200 } } },
         Buy: { totals: { transactions: 1, errors: 0, error_pct: 0, avg_response_ms: 50 }, items: { Login: { transactions: 1, errors: 0, error_pct: 0, avg_response_ms: 50 } } },
       } } } as unknown as RunArchiveReport
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const table = container.querySelector('[aria-label="Results by group and transaction"] table')!
     const rows = Array.from(table.querySelectorAll('tbody tr')).map(row => row.querySelector('th')?.textContent?.trim())
     expect(rows[0]).toBe('Whole run')
@@ -663,7 +652,7 @@ describe('RunReportPage', () => {
       group_breakdown: { transaction: { Shop: { totals: { transactions: 43 }, items: { Login: { transactions: 20 }, [auto]: { transactions: 20 }, Pay_GET_z: { transactions: 3 } } } } },
       time_anatomy: { transactions: [{ name: 'Login', decomposition: { avg_requests_per_instance: 1 }, requests: [{ action_name: auto, presence_pct: 100 }] }], truncation: { truncated: false } },
     } as unknown as RunArchiveReport
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const population = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.startsWith('Metric population'))!
     expect(Array.from(population.options).map(option => option.textContent)).toEqual(['Requests (20)', 'Transactions (20)', 'All recorded rows (40)', 'Unclassified legacy records'])
     expect(population.value).toBe('transaction')
@@ -695,7 +684,7 @@ describe('RunReportPage', () => {
     await act(async () => { population.value = 'transaction'; population.dispatchEvent(new Event('change', { bubbles: true })) })
     expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'performance', population: 'transaction' }))
     // Choosing a population keeps the reader on the section they were reading.
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Workload & SLAs')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Performance')
   })
 
   it('opens the root cause from the Summary outcome cell', async () => {
@@ -709,12 +698,12 @@ describe('RunReportPage', () => {
     expect(outcome.rootCauseSummary?.top_hypothesis?.id).toBe('hypothesis-cpu')
     await act(async () => outcome.onRootCause?.('investigate'))
     expect(onNavigateReport).toHaveBeenLastCalledWith({
-      lens: 'executive', compare: undefined, comparisonId: undefined, section: 'diagnostics',
+      lens: 'executive', compare: undefined, comparisonId: undefined, section: 'time',
       analysis: 'rca-1', rev: '2', hypothesis: 'hypothesis-cpu', window: '2026-10-05T12:01:25.000Z~2026-10-05T12:06:55.000Z',
     })
     // With no cause supported the cell opens the run's largest changes.
     await act(async () => outcome.onRootCause?.('review'))
-    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'diagnostics', analysis: 'rca-1', hypothesis: undefined, focus: 'rca-changes' }))
+    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'time', analysis: 'rca-1', hypothesis: undefined, focus: 'rca-changes' }))
   })
 
   it('shows the Summary an analysis started since the report loaded', async () => {
@@ -730,23 +719,23 @@ describe('RunReportPage', () => {
     expect(outcome.rootCauseSummary).toMatchObject({ state: 'running', analysis_id: 'rca-1', latest: { analysis_id: 'rca-3' } })
   })
 
-  it('opens the Diagnostics root cause when the run has no completed analysis', async () => {
+  it('opens the root cause in Where time goes when the run has no completed analysis', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, root_cause_summary: rcaTestSummary({ state: 'none', analysis_id: undefined, outcome: undefined, top_hypothesis: undefined }) } as unknown as RunArchiveReport
     mocks.api.getRootCauseAssessment.mockResolvedValue(rcaTestResponse({ state: 'none', analysis_id: undefined, assessment: undefined }))
     await act(async () => root.render(<RunReportPage testId="run-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     await act(async () => (mocks.outcomeProps as { onRootCause?: (action: string) => void }).onRootCause?.('open'))
-    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'diagnostics', analysis: undefined, focus: 'root-cause' }))
+    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'time', analysis: undefined, focus: 'root-cause' }))
   })
 
-  it('keeps root cause out of Summary and Diagnostics where the project does not present it', async () => {
+  it('keeps root cause out of Verdict and Where time goes where the project does not present it', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     // Unpresented projects carry the v1 summary for exported reports only.
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, root_cause_view: rcaTestReportView({ source: 'v1', summary: 'Release SLA breached.', hypotheses: [] }) } as unknown as RunArchiveReport
     mocks.api.getRootCauseAssessment.mockResolvedValue(rcaTestResponse({ presented: false }))
     await act(async () => root.render(<RunReportPage testId="run-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(container.textContent).not.toContain('Root cause:')
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="diagnostics" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(container.querySelector('[aria-label="Root cause"]')).toBeNull()
   })
 
@@ -754,7 +743,7 @@ describe('RunReportPage', () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {} } as unknown as RunArchiveReport
     mocks.api.getRootCauseAnalysis.mockResolvedValue(rcaTestResponse())
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="diagnostics" initialRootCause={{ analysis: 'rca-1', rev: '2', hypothesis: 'hypothesis-cpu' }}
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" initialRootCause={{ analysis: 'rca-1', rev: '2', hypothesis: 'hypothesis-cpu' }}
       onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(mocks.api.getRootCauseAnalysis).toHaveBeenCalledWith('run-1', 'rca-1', expect.anything())
     expect(mocks.api.getRootCauseAssessment).not.toHaveBeenCalled()
@@ -771,15 +760,16 @@ describe('RunReportPage', () => {
     await act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Retry report')!.click())
     expect(mocks.archiveModel.retryArchiveReport).toHaveBeenCalledOnce()
     await act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'View execution details')!.click())
-    expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'execution' }))
+    expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'setup' }))
   })
 
   it.each(['FAILED', 'COMPLETE', 'ABORTED'] as const)('keeps an unarchived %s run in the shared Results shell', async status => {
     mocks.polling.test = { ...buildTest(status, false), error: status === 'FAILED' ? 'Controller restarted before completion' : undefined }
-    const render = (section: 'summary' | 'performance' | 'execution' | 'evidence') => <RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
-    await act(async () => root.render(render('summary')))
+    const render = (section: 'verdict' | 'performance' | 'setup', focus?: 'telemetry') => <RunReportPage testId="run-1" initialSection={section} initialFocus={focus} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+    await act(async () => root.render(render('verdict')))
     expect(container.querySelector('.run-report-title')?.textContent).toBe('Checkout Run')
-    expect(container.querySelectorAll('.run-report-areas [role="tab"]')).toHaveLength(5)
+    // Verdict, Performance, Where time goes, Errors, Infrastructure, Setup & evidence: no baseline, no Comparison tab.
+    expect(container.querySelectorAll('.run-report-areas [role="tab"]')).toHaveLength(6)
     // The details rail is there, collapsed until something is selected.
     expect(container.querySelector('.settings-right-rail-restore')).not.toBeNull()
     expect(container.textContent).toContain('Saved archive unavailable')
@@ -790,10 +780,10 @@ describe('RunReportPage', () => {
     await act(async () => root.render(render('performance')))
     expect(container.textContent).toContain('No controller metric sample was retained')
     expect(container.querySelector('[data-testid="kpis"]')).toBeNull()
-    await act(async () => root.render(render('execution')))
+    await act(async () => root.render(render('setup')))
     expect(container.textContent).toContain('No interval history was retained')
     expect(container.textContent).toContain('No group configuration was retained')
-    await act(async () => root.render(render('evidence')))
+    await act(async () => root.render(render('setup', 'telemetry')))
     expect(container.textContent).toContain('No lifecycle event history was retained')
     expect(onOpenCommandCenter).not.toHaveBeenCalled()
   })
@@ -896,13 +886,13 @@ describe('RunReportPage', () => {
     await act(async () => root.render(<RunReportPage initialCompare="older" testId="run-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(mocks.api.listTests).not.toHaveBeenCalled()
     expect(mocks.api.getTest).toHaveBeenCalledWith('older')
-    expect(container.querySelector('[aria-label="Active baseline comparison"]')?.textContent).toContain('Comparing with Older archived baseline')
+    expect(container.querySelector('[aria-label="Compare bar"]')?.textContent).toContain('Compare with: Older archived baseline')
   })
 
   it('distinguishes an event retrieval error from an empty retained history and retries', async () => {
     mocks.polling.test = buildTest('FAILED', false)
     mocks.api.getTestManifest.mockRejectedValueOnce(new Error('Manifest service unavailable'))
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="execution" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="setup" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(container.textContent).toContain('Manifest service unavailable')
     expect(container.textContent).not.toContain('No lifecycle event history was retained')
     await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Retry records')!.click() })
@@ -912,7 +902,7 @@ describe('RunReportPage', () => {
 
   it('keeps Setup & evidence selected when a missing archive becomes available', async () => {
     mocks.polling.test = buildTest('FAILED', false)
-    const render = () => <RunReportPage testId="run-1" initialSection="execution" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+    const render = () => <RunReportPage testId="run-1" initialSection="setup" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
     await act(async () => root.render(render()))
     mocks.polling.test = buildTest('FAILED', true)
     await act(async () => root.render(render()))
@@ -921,34 +911,34 @@ describe('RunReportPage', () => {
     expect(container.querySelector('.run-report-title')?.textContent).toBe('Checkout Run')
   })
 
-  it('includes Execution in keyboard navigation without navigating away', async () => {
+  it('includes Setup & evidence in keyboard navigation without navigating away', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     await act(async () => root.render(<RunReportPage testId="run-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    await act(async () => container.querySelector('#result-tab-summary')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
-    expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'execution' }))
-    expect(document.activeElement?.id).toBe('result-tab-execution')
+    await act(async () => container.querySelector('#result-tab-verdict')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
+    expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'setup' }))
+    expect(document.activeElement?.id).toBe('result-tab-setup')
     await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
-    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'summary' }))
+    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'verdict' }))
     expect(onOpenCommandCenter).not.toHaveBeenCalled()
   })
 
   it('offers the Browser area only for runs with browser evidence (BI-4)', async () => {
     mocks.polling.test = buildTest('COMPLETE')
-    await act(async () => { root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>) })
+    await act(async () => { root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>) })
     expect(container.querySelector('#result-tab-browser')).toBeNull()
     // A run that pinned a browser policy offers it even without browser evidence.
     mocks.archiveModel.archiveReport = { manifest: { provenance: { policy_pins: [{ kind: 'telemetry_policy', id: 't' }] } }, overview: {} } as unknown as RunArchiveReport
-    await act(async () => { root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>) })
+    await act(async () => { root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>) })
     expect(container.querySelector('#result-tab-browser')).toBeNull()
     // A journey policy, which any protocol may pin, is not a reason for one.
     mocks.archiveModel.archiveReport = { manifest: { provenance: { policy_pins: [{ kind: 'journey_policy', id: 'j' }] } }, overview: {} } as unknown as RunArchiveReport
-    await act(async () => { root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>) })
+    await act(async () => { root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>) })
     expect(container.querySelector('#result-tab-browser')).toBeNull()
-    // A Browser link to such a run falls back to Summary, a selected tab.
+    // A Browser link to such a run falls back to Verdict, a selected tab.
     await act(async () => { root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="browser" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>) })
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Summary')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Verdict')
     mocks.archiveModel.archiveReport = { manifest: { provenance: { policy_pins: [{ kind: 'browser_policy', id: 'p' }] } }, overview: {} } as unknown as RunArchiveReport
-    await act(async () => { root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>) })
+    await act(async () => { root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>) })
     expect(container.querySelector('#result-tab-browser')).not.toBeNull()
     mocks.archiveModel.archiveReport = null
     mocks.polling.test = { ...buildTest('COMPLETE'), groups: [{ name: 'Shop', script_id: 's', script_name: 'Shop', protocol: 'browser', vusers: 1 }] }
@@ -956,15 +946,15 @@ describe('RunReportPage', () => {
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Browser')
     expect(container.querySelector('[data-testid="browser-intelligence"]')).not.toBeNull()
     await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Open root-cause analysis')!.click() })
-    expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'diagnostics' }))
+    expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'time' }))
   })
 
   it('restores the requested report section when navigation changes', async () => {
     mocks.polling.test = buildTest('COMPLETE')
-    const render = (section: 'diagnostics' | 'evidence') => <NavigationGuardProvider><RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>
-    await act(async () => { root.render(render('diagnostics')) })
-    expect(container.querySelector('.run-report-areas [role="tab"][aria-selected="true"]')?.textContent).toBe('Diagnostics')
-    await act(async () => { root.render(render('evidence')) })
+    const render = (section: 'time' | 'setup') => <NavigationGuardProvider><RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>
+    await act(async () => { root.render(render('time')) })
+    expect(container.querySelector('.run-report-areas [role="tab"][aria-selected="true"]')?.textContent).toBe('Where time goes')
+    await act(async () => { root.render(render('setup')) })
     expect(container.querySelector('.run-report-areas [role="tab"][aria-selected="true"]')?.textContent).toBe('Setup & evidence')
     // The population selector drives analysis sections only.
     expect(container.querySelector('[aria-label="Analysis context"]')).toBeNull()
@@ -972,13 +962,13 @@ describe('RunReportPage', () => {
 
   it('keeps the current section until guarded navigation commits', async () => {
     mocks.polling.test = buildTest('COMPLETE')
-    const render = (section: 'summary' | 'execution') => <NavigationGuardProvider><RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>
-    await act(async () => { root.render(render('summary')) })
-    await act(async () => { (container.querySelector('#result-tab-execution') as HTMLButtonElement).click() })
-    expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'execution' }))
+    const render = (section: 'verdict' | 'setup') => <NavigationGuardProvider><RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>
+    await act(async () => { root.render(render('verdict')) })
+    await act(async () => { (container.querySelector('#result-tab-setup') as HTMLButtonElement).click() })
+    expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'setup' }))
     // A canceled guard leaves the route prop unchanged.
-    expect(container.querySelector('.run-report-areas [role="tab"][aria-selected="true"]')?.textContent).toBe('Summary')
-    await act(async () => { root.render(render('execution')) })
+    expect(container.querySelector('.run-report-areas [role="tab"][aria-selected="true"]')?.textContent).toBe('Verdict')
+    await act(async () => { root.render(render('setup')) })
     expect(container.querySelector('.run-report-areas [role="tab"][aria-selected="true"]')?.textContent).toBe('Setup & evidence')
     // The population selector drives analysis sections only.
     expect(container.querySelector('[aria-label="Analysis context"]')).toBeNull()
@@ -1019,7 +1009,7 @@ describe('RunReportPage', () => {
     expect(onOpenCommandCenter).not.toHaveBeenCalled()
   })
 
-  it('shows active baseline context strip and supports switching to Comparison or clearing baseline', async () => {
+  it('shows the baseline on the Compare bar and opens Details, Settings, or clears it', async () => {
     const current = { ...buildTest('COMPLETE'), comparison_baseline: { source_test_id: 'baseline-1', source_test_name: 'Baseline' } }
     const baseline = { ...buildTest('COMPLETE'), id: 'baseline-1', name: 'Baseline' }
     mocks.polling.test = current
@@ -1038,15 +1028,24 @@ describe('RunReportPage', () => {
     })
     await flush()
 
-    const strip = container.querySelector('[aria-label="Active baseline comparison"]')
-    expect(strip?.textContent).toContain('Comparing with Baseline')
+    const bar = container.querySelector<HTMLElement>('[aria-label="Compare bar"]')!
+    expect(bar.textContent).toContain('Compare with: Baseline')
+    // With a baseline the Baseline comparison tab is offered.
+    expect(container.querySelector('#result-tab-comparison')).not.toBeNull()
 
-    await act(async () => buttonByText(container, 'Change baseline')?.click())
+    await act(async () => buttonByText(bar, 'Details')?.click())
     expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'comparison', compare: 'baseline-1' }))
 
-    await act(async () => buttonByText(container, 'Clear baseline')?.click())
+    // Settings opens a drawer holding the comparison's load alignment, thresholds and mappings.
+    await act(async () => buttonByText(bar, 'Settings')?.click())
+    await flush()
+    const drawer = document.querySelector('[role="dialog"]')
+    expect(drawer?.textContent).toContain('Comparison settings')
+    expect(drawer?.textContent).toContain('Load tolerance %')
+
+    await act(async () => buttonByText(bar, 'Clear')?.click())
     expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ compare: undefined }))
-    expect(container.querySelector('[aria-label="Active baseline comparison"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Compare bar"]')?.textContent).toContain('Compare with: none')
   })
 
   it('disables verdict saving when report annotations cannot be loaded', async () => {
@@ -1151,7 +1150,7 @@ describe('RunReportPage', () => {
     })
     await flush()
     expect(document.body.querySelector('[data-testid="lens"]')?.textContent).toContain('engineer')
-    expect(onNavigateReport).toHaveBeenCalledWith({ lens: 'engineer', compare: undefined, section: 'summary' })
+    expect(onNavigateReport).toHaveBeenCalledWith({ lens: 'engineer', compare: undefined, section: 'verdict' })
   })
 
   it('does not apply an old-lens verdict save after the report lens changes', async () => {
@@ -1277,7 +1276,7 @@ describe('RunReportPage', () => {
     })
     await flush()
 
-    expect(onNavigateReport).toHaveBeenCalledWith({ lens: 'engineer', compare: undefined, section: 'summary' })
+    expect(onNavigateReport).toHaveBeenCalledWith({ lens: 'engineer', compare: undefined, section: 'verdict' })
   })
 
   it('reloads and merges the latest commentary after a verdict revision conflict', async () => {
@@ -1353,7 +1352,7 @@ describe('RunReportPage', () => {
         root.render(
           <RunReportPage
             testId="run-1"
-            initialSection="summary"
+            initialSection="verdict"
             canPublishConfluence
             onOpenCommandCenter={onOpenCommandCenter}
             onNavigateReport={onNavigateReport}
@@ -1375,7 +1374,7 @@ describe('RunReportPage', () => {
         root.render(
           <RunReportPage
             testId="run-1"
-            initialSection="evidence"
+            initialSection="setup" initialFocus="telemetry"
             onOpenCommandCenter={onOpenCommandCenter}
             onNavigateReport={onNavigateReport}
           />,
@@ -1448,7 +1447,7 @@ describe('RunReportPage', () => {
         root.render(
           <RunReportPage
             testId="run-1"
-            initialSection="diagnostics"
+            initialSection="time"
             onOpenCommandCenter={onOpenCommandCenter}
             onNavigateReport={onNavigateReport}
           />,
@@ -1456,17 +1455,12 @@ describe('RunReportPage', () => {
       })
       await flush()
 
-      expect(container.querySelector('[data-testid="diagnostics"]')?.textContent).not.toContain('analysis endpoint unavailable')
-
-      const lookupButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Lookup & forensics')
-      expect(lookupButton).toBeTruthy()
-      await act(async () => { lookupButton?.click() })
-      await flush()
+      expect(container.querySelector('[data-testid="diagnostics-network"]')?.textContent).not.toContain('analysis endpoint unavailable')
 
       expect(container.textContent).toContain('No browser VUsers')
       expect(container.textContent).not.toContain('Browser document lifecycle evidence')
 
-      const pathHeading = Array.from(container.querySelectorAll('h2')).find(h => h.textContent === 'Execution path analysis')
+      const pathHeading = Array.from(container.querySelectorAll('details.run-report-disclosure > summary')).find(s => s.textContent?.includes('Execution path analysis'))
       const browserSummary = Array.from(container.querySelectorAll('details.run-report-disclosure > summary')).find(s => s.textContent?.includes('Browser evidence'))
       expect(pathHeading && browserSummary).toBeTruthy()
       expect(pathHeading!.compareDocumentPosition(browserSummary!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -1503,10 +1497,8 @@ describe('RunReportPage', () => {
       onNavigateReport.mockClear()
       await act(async () => { inspectDepEventsBtn.click() })
       expect(onActionSpy).toHaveBeenCalledWith('CreateOrder_POST')
-      expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'diagnostics', population: 'transaction' }))
+      expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'time', population: 'transaction' }))
 
-      const lookupButtonAgain = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Lookup & forensics')
-      await act(async () => { lookupButtonAgain?.click() })
       const edgeButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="archive-analysis-edges"] tbody .archive-analysis-row-select-btn'))
       const groupEdgeBtn = edgeButtons.find(btn => btn.getAttribute('aria-label')?.startsWith('Group to action:'))!
       await act(async () => { groupEdgeBtn.click() })
@@ -1516,8 +1508,6 @@ describe('RunReportPage', () => {
       expect(onGroupSpy).toHaveBeenCalledWith('CheckoutGroup')
       expect(onActionSpy).toHaveBeenCalledWith('CreateOrder_POST')
 
-      const lookupThird = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Lookup & forensics')
-      await act(async () => { lookupThird?.click() })
       const refreshedNodes = container.querySelectorAll<HTMLButtonElement>('[data-testid="archive-analysis-nodes"] tbody .archive-analysis-row-select-btn')
       await act(async () => { refreshedNodes[2]?.click() })
       const grpRailCard = container.querySelector('[data-testid="run-report-rail-analysis"]')!
@@ -1535,6 +1525,380 @@ describe('RunReportPage', () => {
     }
   })
 
+  describe('sections and the Compare bar', () => {
+    const sectionReport = () => ({
+      manifest: {}, overview: { errors: 7 }, by_action: {},
+      metric_populations: { action: { transactions: 10, errors: 7 }, transaction: { transactions: 5, errors: 3 } },
+      error_patterns: [{ signature: 'HTTP 500', count: 3 }],
+      iterations: { schema: 'apexload.iteration_index.v1', iterations_total: 1, identities: 1, identity_quality: { lifetime: 1, legacy: 0, none_rows: 0 }, span: { samples: 1, p50_ms: 1, p95_ms: 1, max_ms: 1 }, truncated: false, representatives: [] },
+      sla_rows: { Checkout: { name: 'Checkout', volume: 5, p95_ms: 900, sla_ms: 800, has_sla: true, error_pct: 0, result: 'Fail', result_kind: 'fail', limit_pct: 112.5 } },
+      scalability: { points: [2, 4, 6, 8].map((vusers, index) => ({ stage_index: index, vusers, throughput: vusers * 1.5, p95_ms: 400 + index * 100, p95_group: 'g1' })), throughput_basis: 'script_transactions', sla_ms: 800 },
+      soap_payload_timeline: [0, 1, 2].map(minute => ({ timestamp: new Date(Date.UTC(2026, 4, 12, 20, minute)).toISOString(), samples: 10, avg_request_payload_kb: 1.7 + minute, avg_response_payload_kb: 1.01 + minute, avg_envelope_overhead_kb: 0.4 })),
+      by_soap_fault_code: { 'soap:Server': 2 },
+      by_soap_fault_category: { server: 2 },
+      elk_samples: [{ id: 'elk-1', timestamp: '2026-05-12T20:01:00Z', level: 'error', message: 'upstream timeout' }],
+      ...timeAnatomyFixture,
+    }) as unknown as RunArchiveReport
+    const sections = ['verdict', 'performance', 'time', 'errors', 'infrastructure', 'setup'] as const
+    // Each card's marker, and the one section it belongs to.
+    const homes: Record<string, typeof sections[number]> = {
+      '[data-testid="outcome"]': 'verdict',
+      '[aria-label="Results by group and transaction"]': 'verdict',
+      '[data-help-topic="sla-margin"]': 'verdict',
+      '[data-testid="kpis"]': 'performance',
+      '[data-timeline="performance"]': 'performance',
+      '[data-report-focus="scalability"]': 'performance',
+      '[data-testid="scoreboard"]': 'performance',
+      '[data-report-focus="load-impact"]': 'performance',
+      '[data-report-focus="time-anatomy"]': 'time',
+      'section[data-report-focus="time-anatomy"]': 'time',
+      '[data-report-focus="connection-reuse"] section': 'time',
+      '[data-help-topic="payload"] figcaption': 'time',
+      '[data-report-focus="iteration-replay"]': 'time',
+      '[data-testid="diagnostics-network"]': 'time',
+      'section[aria-label="Events"]': 'time',
+      '[data-testid="business-key-lookup"]': 'time',
+      '[data-report-focus="error-patterns"]': 'errors',
+      '[data-timeline="errors"]': 'errors',
+      '[data-testid="diagnostics-generators"]': 'infrastructure',
+      '[data-timeline="infrastructure"]': 'infrastructure',
+      '[data-report-focus="monitor-evidence"]': 'infrastructure',
+      '[data-report-focus="telemetry"], [aria-label="Setup and evidence views"]': 'setup',
+    }
+
+    it('renders each card in exactly one section', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = sectionReport()
+      mocks.api.getTestArchiveIterationWaterfall.mockReturnValue(new Promise(() => {}))
+      const found: Record<string, string[]> = Object.fromEntries(Object.keys(homes).map(selector => [selector, []]))
+      for (const section of sections) {
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection={section} initialFocus={section === 'setup' ? 'telemetry' : undefined} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        const panel = container.querySelector('[role="tabpanel"]')!
+        expect(panel.id).toBe(`result-panel-${section}`)
+        for (const selector of Object.keys(homes)) if (panel.querySelector(selector)) found[selector].push(section)
+      }
+      for (const [selector, home] of Object.entries(homes)) expect(found[selector], selector).toEqual([home])
+    })
+
+    it('moves SOAP faults to Errors and draws the SOAP payload instead of tabling it', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.hasArchive = true
+      mocks.archiveModel.archiveReport = sectionReport()
+      const texts: Record<string, string> = {}
+      for (const section of sections) {
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        texts[section] = container.querySelector('[role="tabpanel"]')!.textContent || ''
+      }
+      expect(sections.filter(section => texts[section].includes('SOAP fault summary'))).toEqual(['errors'])
+      expect(sections.filter(section => texts[section].includes('SOAP payload trend'))).toEqual([])
+      expect(sections.filter(section => texts[section].includes('Message size'))).toEqual(['time'])
+      // Monitor evidence is the Infrastructure section's, not Setup's.
+      expect(sections.filter(section => texts[section].includes('Monitor and observability evidence'))).toEqual(['infrastructure'])
+    })
+
+    it('reduces Errors to one line when nothing broke, and shows the chart and patterns once when something did', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.hasArchive = true
+      mocks.archiveModel.archiveReport = {
+        manifest: {}, overview: { errors: 0 }, by_action: {},
+        metric_populations: { action: { transactions: 31972, errors: 0 }, transaction: { transactions: 31963, errors: 0 } },
+      } as unknown as RunArchiveReport
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="errors" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      const panel = () => container.querySelector<HTMLElement>('[role="tabpanel"]')!
+      expect(panel().querySelector('[data-testid="errors-none"]')?.textContent).toBe(`No errors in ${(31972).toLocaleString()} requests and ${(31963).toLocaleString()} transactions.`)
+      expect(panel().querySelector('[data-timeline="errors"]')).toBeNull()
+      expect(panel().querySelector('[data-report-focus="error-patterns"]')).toBeNull()
+      expect(panel().querySelector('table')).toBeNull()
+      expect(container.querySelector('#result-tab-errors .run-report-tab-count')?.textContent).toBe('0')
+      // Errors in the request population alone make the section present.
+      mocks.archiveModel.archiveReport = {
+        manifest: {}, overview: { errors: 2 }, by_action: {},
+        metric_populations: { action: { transactions: 10, errors: 2 }, transaction: { transactions: 5, errors: 0 } },
+        error_patterns: [{ signature: 'HTTP 500', count: 2, sample: 'HTTP 500 from /checkout' }],
+      } as unknown as RunArchiveReport
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="errors" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      expect(panel().querySelector('[data-testid="errors-none"]')).toBeNull()
+      expect(panel().querySelectorAll('[data-timeline="errors"]')).toHaveLength(1)
+      expect(panel().querySelectorAll('[data-report-focus="error-patterns"]')).toHaveLength(1)
+      expect(panel().textContent).toContain('HTTP 500 from /checkout')
+    })
+
+    it('says the system under test was not observed only when the run has no monitor evidence', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.hasArchive = true
+      const base = { manifest: {}, overview: {}, by_action: {}, metric_populations: { action: { transactions: 10, errors: 0 } } }
+      mocks.archiveModel.archiveReport = base as unknown as RunArchiveReport
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="infrastructure" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const sut = () => container.querySelector<HTMLElement>('[role="tabpanel"] [data-report-focus="monitor-evidence"]')!
+      expect(sut().textContent).toContain('No server-side monitoring was attached. Server resources were not observed in this run.')
+      expect(sut().querySelector('a')?.getAttribute('href')).toContain('#/monitoring')
+      mocks.archiveModel.archiveReport = { ...base, elk_samples: [{ id: 'elk-1', timestamp: '2026-05-12T20:01:00Z', level: 'error', message: 'upstream timeout' }] } as unknown as RunArchiveReport
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="infrastructure" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(sut().textContent).not.toContain('No server-side monitoring was attached')
+      expect(sut().textContent).toContain('upstream timeout')
+      // An observing evidence tier counts too, as it does for the server's insight;
+      // the band draws none of it, so it says where the data is.
+      mocks.archiveModel.archiveReport = { ...base, evidence_tiers: [{ tier: 'external_metrics', label: 'External metrics', status: 'present', count: 3 }] } as unknown as RunArchiveReport
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="infrastructure" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(sut().textContent).not.toContain('No server-side monitoring was attached')
+      expect(sut().querySelector('[data-testid="sut-evidence-elsewhere"]')?.textContent).toContain('External metrics: 3')
+      // A configured source that returned no data is not an observation, and says so.
+      mocks.archiveModel.archiveReport = { ...base, manifest: { monitor_coverage: [{ job_id: 'j', source_id: 'prom', state: 'failed' }] }, evidence_tiers: [{ tier: 'monitor_points', label: 'Monitoring Metrics', status: 'missing', count: 0 }] } as unknown as RunArchiveReport
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="infrastructure" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(sut().textContent).toContain('Server-side monitoring was configured but returned no data.')
+      expect(sut().textContent).not.toContain('Server-side monitoring captured over the run window.')
+      // Nothing is asserted before the report is in.
+      mocks.archiveModel.archiveReport = null
+      mocks.archiveModel.archiveError = 'boom'
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="infrastructure" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(sut().textContent).not.toContain('not observed')
+    })
+
+    it('opens on the worst-failing script transaction, never an automatic request row', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      const stats = (transactions: number, origin: string) => ({ transactions, errors: 0, p95_ms: 500, origin })
+      mocks.archiveModel.archiveReport = {
+        manifest: {}, overview: {}, by_action: {},
+        metric_populations: { action: { transactions: 30 }, transaction: { transactions: 40, script_only: { transactions: 20 } } },
+        by_transaction: { Busy_Pass: stats(15, 'script'), Slow_Fail: stats(5, 'script'), Busy_POST_https_host: stats(20, 'auto_request') },
+        sla_rows: { Busy_Pass: { name: 'Busy_Pass', volume: 15, p95_ms: 500, has_sla: true, error_pct: 0, result: 'Pass', result_kind: 'pass', limit_pct: 60 }, Slow_Fail: { name: 'Slow_Fail', volume: 5, p95_ms: 900, has_sla: true, error_pct: 0, result: 'Fail', result_kind: 'fail', limit_pct: 112 } },
+      } as unknown as RunArchiveReport
+      mocks.archiveModel.selectedArchiveAction = 'Busy_POST_https_host'
+      try {
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" initialPopulation="transaction" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        expect(mocks.archiveModel.onSelectedArchiveActionChange).toHaveBeenCalledWith('Slow_Fail')
+      } finally {
+        mocks.archiveModel.selectedArchiveAction = ''
+      }
+    })
+
+    it('never replaces a transaction the reader chose when the page switches into transactions', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      const stats = (transactions: number, origin: string) => ({ transactions, errors: 0, p95_ms: 500, origin })
+      mocks.archiveModel.archiveReport = {
+        manifest: {}, overview: {}, by_action: {}, by_request: { 'GET /': stats(30, 'script') },
+        metric_populations: { action: { transactions: 30 }, transaction: { transactions: 40, script_only: { transactions: 20 } } },
+        by_transaction: { Checkout: stats(15, 'script'), Slow_Fail: stats(5, 'script'), Busy_POST_https_host: stats(20, 'auto_request') },
+        sla_rows: { Checkout: { name: 'Checkout', volume: 15, p95_ms: 500, has_sla: true, error_pct: 0, result: 'Pass', result_kind: 'pass', limit_pct: 60 }, Slow_Fail: { name: 'Slow_Fail', volume: 5, p95_ms: 900, has_sla: true, error_pct: 0, result: 'Fail', result_kind: 'fail', limit_pct: 112 } },
+      } as unknown as RunArchiveReport
+      mocks.archiveModel.selectedArchiveAction = 'GET /'
+      try {
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        // On Requests the reader picks a transaction; the page moves to the transaction population.
+        await act(async () => buttonByText(container, 'Inspect Checkout SLA')!.click())
+        mocks.archiveModel.selectedArchiveAction = 'Checkout'
+        mocks.archiveModel.onSelectedArchiveActionChange.mockClear()
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="transaction" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        expect(mocks.archiveModel.onSelectedArchiveActionChange).not.toHaveBeenCalledWith('Slow_Fail')
+      } finally {
+        mocks.archiveModel.selectedArchiveAction = ''
+      }
+    })
+
+    it('reads the latency distribution for the timeline\'s transaction scope and names it', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = sectionReport()
+      mocks.archiveModel.selectedArchiveAction = 'Checkout'
+      try {
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        // A row selection is not the scope: the whole run reads all transactions.
+        expect(container.querySelector('[data-testid="distribution-scope"]')?.textContent).toBe('Latency distribution for: All transactions')
+        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.not.objectContaining({ name: expect.anything() }), expect.anything())
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="transaction" viewQuery="tx=Login" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        expect(container.querySelector('[data-testid="distribution-scope"]')?.textContent).toBe('Latency distribution for: Login')
+        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ name: 'Login' }), expect.anything())
+        // Under Requests the transaction scope does not apply: no name is sent, and the line says why.
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="action" viewQuery="tx=Login" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        expect(container.querySelector('[data-testid="distribution-scope"]')?.textContent).toBe("Latency distribution for: All requests (the timeline's transaction scope applies to transactions only)")
+        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.not.objectContaining({ name: expect.anything() }), expect.anything())
+      } finally {
+        mocks.archiveModel.selectedArchiveAction = ''
+      }
+    })
+
+    it('lands every insight link on a real element', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      const insights = [
+        { id: 'connection_reuse_low', severity: 'major', sentence: 'No request reused a connection.', evidence: {}, jump: { section: 'time', focus: 'connection-reuse' } },
+        { id: 'time_outside_requests', severity: 'major', subject: 'Checkout', sentence: 'Checkout fails its limit while its requests pass.', evidence: {}, jump: { section: 'time', focus: 'time-anatomy' } },
+        { id: 'generator_memory_growth', severity: 'minor', sentence: 'Generator memory grew 4x.', evidence: {}, jump: { section: 'infrastructure', focus: 'load-generators' } },
+        { id: 'scalability_knee', severity: 'info', sentence: 'Throughput stopped scaling at 6 VUsers.', evidence: {}, jump: { section: 'performance', focus: 'scalability' } },
+        { id: 'sut_unobserved', severity: 'info', sentence: 'No server-side monitoring was attached.', evidence: {}, jump: { section: 'infrastructure', focus: 'monitor-evidence' } },
+      ]
+      mocks.archiveModel.archiveReport = { ...sectionReport(), insights, insights_not_evaluated: [{ id: 'server_share_high', reason: 'no request phases were recorded' }] } as unknown as RunArchiveReport
+      for (const insight of insights) {
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        const findings = container.querySelector<HTMLElement>('[aria-label="Findings"]')!
+        // Not evaluated rules stay out of the list, behind a small disclosure.
+        expect(findings.querySelector('[data-finding-id^="insight-server"]')).toBeNull()
+        expect(findings.querySelector('details')?.textContent).toContain('no request phases were recorded')
+        const id = insight.subject ? `insight-${insight.id.replace(/_/g, '-')}-checkout` : `insight-${insight.id.replace(/_/g, '-')}`
+        const item = findings.querySelector<HTMLElement>(`[data-finding-id="${id}"]`)
+        expect(item?.textContent, id).toContain(insight.sentence)
+        await act(async () => item!.querySelector('button')!.click())
+        expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: insight.jump.section }))
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection={insight.jump.section as 'time'} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        const target = container.querySelector<HTMLElement>(`[role="tabpanel"] [data-report-focus="${insight.jump.focus}"]`)
+        expect(target, insight.jump.focus).not.toBeNull()
+        expect(target!.contains(document.activeElement), insight.jump.focus).toBe(true)
+      }
+    })
+
+    it('shows the Compare bar on every section and no Comparison tab until a baseline is chosen', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = sectionReport()
+      for (const section of sections) {
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        const bar = container.querySelector<HTMLElement>('[aria-label="Compare bar"]')
+        expect(bar?.textContent, section).toContain('Compare with: none')
+        expect(container.querySelector('#result-tab-comparison'), section).toBeNull()
+      }
+      expect(Array.from(container.querySelectorAll('.run-report-areas [role="tab"]'), tab => tab.id)).toEqual(sections.map(section => `result-tab-${section}`))
+      // Add baseline opens the comparison view, which holds the picker.
+      await act(async () => buttonByText(container.querySelector<HTMLElement>('[aria-label="Compare bar"]')!, 'Add baseline')!.click())
+      expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'comparison' }))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="comparison" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      expect(container.querySelector('[role="tab"][aria-selected="true"]')?.id).toBe('result-tab-comparison')
+    })
+
+    it('labels the new sections and counts errors on the Errors tab', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = sectionReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="errors" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      const labels = Array.from(container.querySelectorAll('.run-report-areas [role="tab"]'), tab => tab.textContent)
+      // Errors spans every population: the badge shows the largest count (7 requests), and the name gives each.
+      expect(labels).toEqual(['Verdict', 'Performance', 'Where time goes', 'Errors7, 7 request errors, 3 transaction errors', 'Infrastructure', 'Setup & evidence'])
+      const badge = container.querySelector('#result-tab-errors .run-report-tab-count')
+      expect(badge?.textContent).toBe('7')
+      expect(badge?.getAttribute('aria-hidden')).toBe('true')
+      // The events behind the errors are the Events card's: every failed event, no selection narrowing them.
+      mocks.archiveModel.onSelectedArchiveActionChange.mockClear()
+      await act(async () => buttonByText(container.querySelector<HTMLElement>('[role="tabpanel"]')!, 'Show failed events')!.click())
+      expect(mocks.archiveModel.onArchiveErrorsOnlyChange).toHaveBeenCalledWith(true)
+      expect(mocks.archiveModel.onSelectedArchiveActionChange).toHaveBeenCalledWith('')
+      expect(mocks.archiveModel.onSelectedArchiveGroupChange).toHaveBeenCalledWith('')
+      const next = onNavigateReport.mock.lastCall![0] as Record<string, unknown>
+      expect('transaction' in next && next.transaction === undefined).toBe(true)
+      expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'time' }))
+    })
+
+    it('names the first target in the header when the run recorded no environment', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      const targets = [{ host: 'csi-perf-t3.test.att.com', port: 38443, protocol: 'https', requests: 10, share_pct: 100 }]
+      mocks.archiveModel.archiveReport = { ...sectionReport(), targets } as unknown as RunArchiveReport
+      await act(async () => root.render(<RunReportPage testId="run-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      const meta = () => container.querySelector('.run-report-meta-line')?.textContent ?? ''
+      expect(meta()).toContain('Target: csi-perf-t3.test.att.com:38443')
+      mocks.archiveModel.archiveReport = { ...sectionReport(), targets, change_attribution: { environment: 'perf-t3', runtime_overrides: false } } as unknown as RunArchiveReport
+      await act(async () => root.render(<RunReportPage testId="run-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      expect(meta()).toContain('Environment: perf-t3')
+      expect(meta()).not.toContain('Target:')
+    })
+
+    it('opens Performance on the window a click on the run-shape strip names', async () => {
+      const startedAt = Date.parse('2026-05-12T20:00:00Z')
+      mocks.polling.test = { ...buildTest('COMPLETE'), started_at: '2026-05-12T20:00:00Z' }
+      mocks.summaryHistory = Array.from({ length: 120 }, (_, index) => ({
+        time: '', timestampMs: startedAt + index * 1000, vusers: 4, tps: 1, avgMs: 300, errorPct: 0, p50: 300, p90: 500, p95: index >= 60 && index < 90 ? 900 : 500, p99: 1000,
+      }) as MetricsHistoryPoint)
+      mocks.archiveModel.archiveReport = { ...sectionReport(), manifest: { provenance: { goal_config: { p95_latency_ms: 800 } } } } as unknown as RunArchiveReport
+      const onViewQueryChange = vi.fn()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onViewQueryChange={onViewQueryChange} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      const breach = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tabpanel"] [aria-label="Breach windows"] button'))
+      expect(breach).toHaveLength(1)
+      await act(async () => breach[0].click())
+      expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'performance' }))
+      // The window is the page's view state at once, and the address's a moment later (PT1.13).
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onViewQueryChange={onViewQueryChange} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      const shown = JSON.parse(container.querySelector('[data-timeline="performance"] [data-testid="timeline"]')!.getAttribute('data-view-state')!)
+      expect(shown.from).toBeGreaterThanOrEqual(59_000)
+      expect(shown.to).toBeLessThanOrEqual(91_000)
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)) })
+      expect(onViewQueryChange).toHaveBeenLastCalledWith('run-1', expect.stringContaining('from='))
+    })
+
+    it('says overlays use the first baseline, warns on a different load plan, and turns overlays off for another project', async () => {
+      const current = { ...buildTest('COMPLETE'), scenario_id: 'scenario-a', project_id: 'p1' }
+      mocks.polling.test = current
+      mocks.archiveModel.archiveReport = sectionReport()
+      mocks.api.getTest.mockImplementation(async (id: string) => ({ ...buildTest('COMPLETE'), id, name: `Run ${id}`, scenario_id: id === 'other-plan' ? 'scenario-b' : 'scenario-a', project_id: id === 'other-project' ? 'p2' : 'p1' }))
+      mocks.api.getTestArchiveReport.mockResolvedValue(sectionReport())
+      await act(async () => root.render(<RunReportPage testId="run-1" initialCompare="base-1,base-2" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const bar = () => container.querySelector<HTMLElement>('[aria-label="Compare bar"]')!
+      expect(bar().textContent).toContain('Compare with: Run base-1')
+      expect(bar().textContent).toContain('Overlays show the first of 2 baselines.')
+      expect(bar().querySelector('[data-testid="compare-qualification"]')?.textContent).not.toContain('Not comparable')
+      // A copied scenario is release over release: compared on aligned windows, overlays on.
+      await act(async () => root.render(<RunReportPage testId="run-1" initialCompare="other-plan" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(bar().querySelector('[data-testid="compare-qualification"]')?.textContent).toBe('Different load plan: compared on aligned windows')
+      await act(async () => root.render(<RunReportPage testId="run-1" initialCompare="other-project" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(bar().querySelector('[data-testid="compare-qualification"]')?.textContent).toBe('Not comparable: overlays off')
+      expect(bar().textContent).not.toContain('Overlays show the first')
+    })
+
+    it('decides nothing while the baseline run is still loading', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = sectionReport()
+      mocks.api.getTest.mockReturnValue(new Promise(() => {}))
+      mocks.api.getTestArchiveReport.mockResolvedValue(sectionReport())
+      await act(async () => root.render(<RunReportPage testId="run-1" initialCompare="base-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const bar = container.querySelector<HTMLElement>('[aria-label="Compare bar"]')!
+      expect(bar.textContent).toContain('loading baseline')
+      expect(bar.querySelector('[data-testid="compare-qualification"]')).toBeNull()
+      mocks.api.getTest.mockReset()
+    })
+
+    it('clears a focus left in the address whenever the page changes section', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = sectionReport()
+      const clearsFocus = (section: string) => {
+        const next = onNavigateReport.mock.lastCall![0] as Record<string, unknown>
+        expect(next.section).toBe(section)
+        expect('focus' in next && next.focus === undefined, `${section} keeps no focus`).toBe(true)
+      }
+      // A lens that lands elsewhere (Audit → Setup) drops section=performance&focus=load-impact's focus.
+      await act(async () => root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="performance" initialFocus="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>))
+      await flush()
+      await act(async () => buttonByText(container.querySelector<HTMLElement>('.run-report-toolbar')!, 'Audit lens')!.click())
+      await flush()
+      clearsFocus('setup')
+      // A transaction jump to another section (the rail's time anatomy, a finding) drops it too.
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" initialFocus="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const open = buttonByText(container.querySelector<HTMLElement>('[data-finding-id="time-anatomy"]')!, 'Open time anatomy')!
+      await act(async () => open.click())
+      clearsFocus('time')
+    })
+
+    it('opens an old execution link on Setup\'s runtime view, and an evidence link on its telemetry view', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = sectionReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="setup" initialFocus="telemetry" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      expect(container.querySelector('[data-report-focus="telemetry"]')).not.toBeNull()
+      // section=execution parses to setup with no focus.
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="setup" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      expect(container.querySelector('[data-report-focus="telemetry"]')).toBeNull()
+      expect(container.querySelector('[role="tabpanel"]')?.id).toBe('result-panel-setup')
+      // Monitor evidence is the system under test's: its links land on Infrastructure.
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="infrastructure" initialFocus="monitor-evidence" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      expect(container.querySelector('[role="tabpanel"]')?.id).toBe('result-panel-infrastructure')
+      expect(container.querySelector('[role="tabpanel"] [data-report-focus="monitor-evidence"]')).not.toBeNull()
+    })
+  })
+
   describe('confidence and audience in the header', () => {
     const coverageReport = () => ({
       manifest: { telemetry_validity_findings: [{ compliant: false, criterion: 'sample_age', summary: 'Sample age exceeded its budget.' }] },
@@ -1545,10 +1909,10 @@ describe('RunReportPage', () => {
     }) as unknown as RunArchiveReport
 
     // The slim rail repeats none of it, so the whole page, rail open, says it once.
-    it('the Summary fixture contains the coverage percentage once', async () => {
+    it('the Verdict fixture contains the coverage percentage once', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = coverageReport()
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       await openRail(container)
       expect(container.querySelector('[data-testid="run-report-right-rail"]')).not.toBeNull()
@@ -1564,7 +1928,7 @@ describe('RunReportPage', () => {
     it('opens Setup & evidence from the Confidence chip', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = coverageReport()
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       const chip = container.querySelector<HTMLElement>('.run-report-confidence')!
       expect(Array.from(chip.querySelectorAll('li'), item => item.textContent)).toEqual([
@@ -1572,7 +1936,11 @@ describe('RunReportPage', () => {
         'TelemetrySample age exceeded its budget.',
       ])
       await act(async () => buttonByText(chip, 'Open Setup & evidence')!.click())
-      expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'evidence' }))
+      expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'setup' }))
+      // The chip opens Setup on its telemetry and archive integrity view.
+      expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Verdict')
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="setup" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      expect(container.querySelector('[data-report-focus="telemetry"]')).not.toBeNull()
     })
 
     it('reads "No evidence" for a run without an archive', async () => {
@@ -1585,13 +1953,13 @@ describe('RunReportPage', () => {
     it('puts the audience switcher in the header; Audit opens on Setup & evidence', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = coverageReport()
-      await act(async () => root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>))
+      await act(async () => root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>))
       await flush()
       const header = container.querySelector<HTMLElement>('.run-report-toolbar')!
       expect(header.querySelector('[data-testid="lens"]')?.textContent).toContain('executive')
       await act(async () => buttonByText(header, 'Audit lens')!.click())
       await flush()
-      expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ lens: 'audit', section: 'evidence' }))
+      expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ lens: 'audit', section: 'setup' }))
       expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Setup & evidence')
       expect(header.querySelector('[data-testid="lens"]')?.textContent).toContain('audit')
     })
@@ -1604,10 +1972,10 @@ describe('RunReportPage', () => {
       expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Setup & evidence')
     })
 
-    it('collapses Diagnostics cards for Executive and expands them for Engineer, with the same content', async () => {
+    it('collapses Where time goes cards for Executive and expands them for Engineer, with the same content', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = coverageReport()
-      const page = (lens: 'executive' | 'engineer') => <RunReportPage testId="run-1" initialSection="diagnostics" initialLens={lens} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+      const page = (lens: 'executive' | 'engineer') => <RunReportPage testId="run-1" initialSection="time" initialLens={lens} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
       await act(async () => root.render(page('executive')))
       await flush()
       const cards = () => Array.from(container.querySelectorAll<HTMLDetailsElement>('[role="tabpanel"] details.run-report-disclosure'))
@@ -1630,7 +1998,7 @@ describe('RunReportPage', () => {
         },
         sections: [],
       })
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       // Named transactions is this report's default population; one request, made once it is known.
       expect(mocks.api.getTestReportAnnotations).toHaveBeenCalledTimes(1)
@@ -1642,7 +2010,7 @@ describe('RunReportPage', () => {
       expect(commentary.textContent).toContain('Checkout held 41.9 TPS.')
       expect(commentary.textContent).toContain('written for Requests / actions')
 
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" initialPopulation="action" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       expect(mocks.api.getTestReportAnnotations).toHaveBeenLastCalledWith('run-1', 'executive', { population: 'action' })
       expect(document.body.querySelector('.run-report-commentary-summary')?.textContent).toContain('Checkout held 41.9 TPS.')
@@ -1652,13 +2020,13 @@ describe('RunReportPage', () => {
     it('makes one annotations request on a population link, and one after a run change', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = coverageReport()
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       expect(mocks.api.getTestReportAnnotations.mock.calls).toEqual([['run-1', 'executive', { population: 'action' }]])
 
       // Another run: the previous run's population choice is not used for it.
       mocks.polling.test = { ...buildTest('COMPLETE'), id: 'run-2' }
-      await act(async () => root.render(<RunReportPage testId="run-2" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-2" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       expect(mocks.api.getTestReportAnnotations.mock.calls.filter(call => call[0] === 'run-2')).toEqual([['run-2', 'executive', { population: 'transaction' }]])
     })
@@ -1668,14 +2036,14 @@ describe('RunReportPage', () => {
       try {
         mocks.polling.test = buildTest('COMPLETE')
         mocks.archiveModel.archiveReport = null
-        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         // The address names a population: no need to wait for the report.
         expect(mocks.api.getTestReportAnnotations.mock.calls).toEqual([['run-1', 'executive', { population: 'action' }]])
 
         mocks.api.getTestReportAnnotations.mockClear()
-        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         mocks.polling.test = { ...buildTest('COMPLETE'), id: 'run-2' }
-        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="summary" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         // None named: the report gets a moment to settle the default, then the server default is used.
         expect(mocks.api.getTestReportAnnotations).not.toHaveBeenCalled()
         await act(async () => { vi.advanceTimersByTime(1600) })
@@ -1698,7 +2066,7 @@ describe('RunReportPage', () => {
         },
         sections: [],
       })
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" initialPopulation="action" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       await openReview(container)
       await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Accepted for release')
@@ -1713,7 +2081,7 @@ describe('RunReportPage', () => {
     it('keeps the contextual help open when only the audience changes', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = coverageReport()
-      const page = (lens: 'executive' | 'engineer') => <RunReportPage testId="run-1" initialSection="summary" initialLens={lens} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+      const page = (lens: 'executive' | 'engineer') => <RunReportPage testId="run-1" initialSection="verdict" initialLens={lens} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
       await act(async () => root.render(page('executive')))
       await flush()
       const topic = 'Switch KPIs, group tables, and SLA scoreboards between named business transactions'
@@ -1766,7 +2134,7 @@ describe('RunReportPage', () => {
         const contribution = useActiveTopbarContribution()
         return <header data-testid="top-bar">{contribution?.secondaryActions?.map(action => <button key={action.id} type="button" onClick={action.onClick}>{action.label}</button>)}</header>
       }
-      await act(async () => root.render(<TopbarContributionProvider><TopBar /><RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></TopbarContributionProvider>))
+      await act(async () => root.render(<TopbarContributionProvider><TopBar /><RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></TopbarContributionProvider>))
       await flush()
       await openRail(container)
       expect(buttonsNamed(document.body, /^Run notes$/)).toHaveLength(1)
@@ -1777,7 +2145,7 @@ describe('RunReportPage', () => {
     it('surfaces failing metric SLAs in the one Findings list, and Review opens the metric SLA scoreboard', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport()
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       const findings = container.querySelector<HTMLElement>('[aria-label="Findings"]')!
       expect(findings.querySelector('h2')?.textContent).toBe('Findings')
@@ -1801,7 +2169,7 @@ describe('RunReportPage', () => {
       mocks.archiveModel.archiveReport = failingReport({
         generated_findings: Array.from({ length: 8 }, (_, index) => ({ id: `F-${index + 1}`, title: `Host check ${index + 1}`, severity: 'minor', observed: 'Out of range.' })),
       })
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       const findings = container.querySelector<HTMLElement>('[aria-label="Findings"]')!
       expect(findings.querySelectorAll('li')).toHaveLength(7)
@@ -1814,7 +2182,7 @@ describe('RunReportPage', () => {
     it('keeps form controls off the Summary; Review & sign-off opens for editors only and asks before dropping unsaved edits', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport()
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       const summary = () => container.querySelector<HTMLElement>('[role="tabpanel"]')!
       expect(summary().querySelectorAll('textarea, select, input')).toHaveLength(0)
@@ -1825,7 +2193,7 @@ describe('RunReportPage', () => {
       expect(buttonByText(container, 'Review & sign-off')).toBeUndefined()
       expect(buttonByText(container, 'Commentary & notes')).toBeTruthy()
 
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       expect(summary().querySelectorAll('textarea, select, input')).toHaveLength(0)
       await openReview(container)
@@ -1862,7 +2230,7 @@ describe('RunReportPage', () => {
       await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       await act(async () => buttonByText(container, 'Inspect Checkout SLA')!.click())
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="diagnostics" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       const cards = container.querySelectorAll('section[aria-label="Events"]')
       expect(cards).toHaveLength(1)
@@ -1879,12 +2247,13 @@ describe('RunReportPage', () => {
         const pad = (value: number) => String(value).padStart(2, '0')
         return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
       }
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="diagnostics" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       const card = container.querySelector<HTMLElement>('section[aria-label="Events"]')!
       expect(card.querySelector('[aria-pressed="true"], [aria-checked="true"]')?.textContent).toBe('All archived events')
       // The manifest counts none (as an old archive does): one request found none.
-      expect(mocks.api.getTestArchiveExemplars).toHaveBeenCalledTimes(1)
+      // (The exemplar scatter makes its own request, slowest first, for its plot.)
+      expect(mocks.api.getTestArchiveExemplars.mock.calls.filter(([, query]) => (query as { limit?: number }).limit !== 1000)).toHaveLength(1)
       expect(card.querySelector('.run-report-events-window')?.textContent).toContain('Timeline time window: 1:00 to 2:00 elapsed.')
       expect(mocks.archiveModel.onArchiveTransactionFilterChange).toHaveBeenCalledWith('timeFrom', local('2026-11-28T15:01:00Z'))
       expect(mocks.archiveModel.onArchiveTransactionFilterChange).toHaveBeenCalledWith('timeTo', local('2026-11-28T15:02:00Z'))
@@ -1899,27 +2268,27 @@ describe('RunReportPage', () => {
       try {
         mocks.polling.test = { ...buildTest('COMPLETE'), started_at: '2026-11-28T15:00:00Z' }
         mocks.archiveModel.archiveReport = failingReport()
-        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="diagnostics" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         await flush()
         expect(filters.timeFrom).not.toBe('')
         expect(filters.timeTo).not.toBe('')
         mocks.polling.test = { ...buildTest('COMPLETE'), id: 'run-2', started_at: '2026-11-28T16:00:00Z' }
-        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="diagnostics" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         await flush()
         expect(filters.timeFrom).toBe('')
         expect(filters.timeTo).toBe('')
         expect(container.querySelector('.run-report-events-window')).toBeNull()
 
         // A time the reader typed is theirs: a later whole-run view leaves it alone.
-        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="diagnostics" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="time" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         await flush()
         filters.timeFrom = '2026-11-28T16:00:30'
-        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="diagnostics" viewQuery="" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="time" viewQuery="" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         await flush()
         expect(filters.timeFrom).toBe('2026-11-28T16:00:30')
         expect(filters.timeTo).toBe('')
         // A one-sided window writes only its side: the typed start stays.
-        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="diagnostics" viewQuery="to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="time" viewQuery="to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         await flush()
         expect(filters.timeFrom).toBe('2026-11-28T16:00:30')
         expect(filters.timeTo).not.toBe('')
@@ -1932,7 +2301,7 @@ describe('RunReportPage', () => {
     it('closes without a prompt after a timeline annotation is added at a time past the start', async () => {
       mocks.polling.test = { ...buildTest('COMPLETE'), started_at: '2026-05-12T20:00:00Z' }
       mocks.archiveModel.archiveReport = failingReport()
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       await openReview(container)
       const drawer = document.body.querySelector<HTMLElement>('[role="dialog"]')!
@@ -1971,7 +2340,7 @@ describe('RunReportPage', () => {
       const { request } = await import('../hooks/apiClient')
       ;(request as Mock).mockResolvedValue({ revision: 1, annotations: [{ id: 'a1', timestamp: '2026-05-12T20:01:00Z', label: 'Deploy', text: 'Version 2 rolled out', created_by: 'ops' }] })
       try {
-        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         await flush()
         const opener = buttonByText(container, 'Commentary & notes')!
         await act(async () => opener.click())

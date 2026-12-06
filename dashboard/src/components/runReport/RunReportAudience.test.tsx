@@ -47,13 +47,13 @@ describe('report audience', () => {
     expect(html).toContain('it appears in every report audience and export')
   })
 
-  it('weights the sections per audience: Executive keeps Summary and Workload & SLAs open, Engineer expands everything, Audit lands on Setup & evidence', () => {
-    const areas: LensArea[] = ['Summary', 'Performance', 'Comparison', 'Diagnostics', 'Browser', 'Setup']
+  it('weights the sections per audience: Executive keeps Verdict and Performance open, Engineer expands everything, Audit lands on Setup & evidence', () => {
+    const areas: LensArea[] = ['Verdict', 'Performance', 'Time', 'Errors', 'Infrastructure', 'Comparison', 'Browser', 'Setup']
     const states = (lens: ReportLens) => Object.fromEntries(areas.map(area => [area, lensCardState(lens, area)]))
-    expect(states('executive')).toEqual({ Summary: 'as-authored', Performance: 'as-authored', Comparison: 'collapsed', Diagnostics: 'collapsed', Browser: 'collapsed', Setup: 'collapsed' })
+    expect(states('executive')).toEqual({ Verdict: 'as-authored', Performance: 'as-authored', Time: 'collapsed', Errors: 'collapsed', Infrastructure: 'collapsed', Comparison: 'collapsed', Browser: 'collapsed', Setup: 'collapsed' })
     expect(states('engineer')).toEqual(Object.fromEntries(areas.map(area => [area, 'expanded'])))
-    expect(states('audit')).toEqual({ Summary: 'as-authored', Performance: 'collapsed', Comparison: 'collapsed', Diagnostics: 'collapsed', Browser: 'collapsed', Setup: 'expanded' })
-    expect(lensLandingSection('audit')).toBe('evidence')
+    expect(states('audit')).toEqual({ Verdict: 'as-authored', Performance: 'collapsed', Time: 'collapsed', Errors: 'collapsed', Infrastructure: 'collapsed', Comparison: 'collapsed', Browser: 'collapsed', Setup: 'expanded' })
+    expect(lensLandingSection('audit')).toBe('setup')
     expect(lensLandingSection('executive')).toBeUndefined()
     expect(lensLandingSection('engineer')).toBeUndefined()
   })
@@ -93,16 +93,16 @@ describe('report audience expansion', () => {
   const settle = () => act(async () => { await Promise.resolve() })
 
   it('lens changes expansion, not content', async () => {
-    await act(async () => root.render(<Section lens="executive" area="Diagnostics" late={false} />))
+    await act(async () => root.render(<Section lens="executive" area="Time" late={false} />))
     await settle()
     expect(cardStates()).toEqual([false, false])
 
     // A card that loads later takes the lens default too.
-    await act(async () => root.render(<Section lens="executive" area="Diagnostics" late />))
+    await act(async () => root.render(<Section lens="executive" area="Time" late />))
     await settle()
     expect(cardStates()).toEqual([false, false, false])
 
-    await act(async () => root.render(<Section lens="engineer" area="Diagnostics" late />))
+    await act(async () => root.render(<Section lens="engineer" area="Time" late />))
     await settle()
     expect(cardStates()).toEqual([true, true, true])
     // Only the section's result cards follow the lens; an authoring form keeps its own state.
@@ -110,15 +110,15 @@ describe('report audience expansion', () => {
     expect(container.querySelector<HTMLDetailsElement>('details.run-annotations-panel')?.open).toBe(false)
 
     // The same cards and words, whichever audience reads them.
-    await act(async () => root.render(<Section lens="executive" area="Diagnostics" late />))
+    await act(async () => root.render(<Section lens="executive" area="Time" late />))
     await settle()
     expect(cardStates()).toEqual([false, false, false])
     const collapsedText = container.textContent
-    await act(async () => root.render(<Section lens="engineer" area="Diagnostics" late />))
+    await act(async () => root.render(<Section lens="engineer" area="Time" late />))
     await settle()
     expect(container.textContent).toBe(collapsedText)
 
-    // Executive shows Summary and Workload & SLAs as authored: their main
+    // Executive shows Verdict and Performance as authored: their main
     // panels open, detail cards as each is written. Returning there from
     // Engineer on the same mounted page restores that, card by card.
     expect(cardStates()).toEqual([true, true, true])
@@ -128,7 +128,7 @@ describe('report audience expansion', () => {
     await act(async () => root.render(<Section lens="engineer" area="Performance" late />))
     await settle()
     expect(cardStates()).toEqual([true, true, true])
-    await act(async () => root.render(<Section lens="audit" area="Summary" late />))
+    await act(async () => root.render(<Section lens="audit" area="Verdict" late />))
     await settle()
     expect(cardStates()).toEqual([false, true, false])
   })
@@ -175,20 +175,20 @@ describe('report audience expansion', () => {
   })
 
   it('keeps a reader toggle until the lens or section changes, and leaves a focused card open', async () => {
-    await act(async () => root.render(<Section lens="executive" area="Diagnostics" late={false} />))
+    await act(async () => root.render(<Section lens="executive" area="Time" late={false} />))
     await settle()
     const [first] = Array.from(container.querySelectorAll<HTMLDetailsElement>('details.run-report-disclosure'))
     first.open = true
-    await act(async () => root.render(<Section lens="executive" area="Diagnostics" late />))
+    await act(async () => root.render(<Section lens="executive" area="Time" late />))
     await settle()
     expect(cardStates()).toEqual([true, false, false])
 
-    await act(async () => root.render(<Section lens="engineer" area="Diagnostics" late />))
+    await act(async () => root.render(<Section lens="engineer" area="Time" late />))
     await settle()
     const summary = container.querySelector<HTMLElement>('details.run-report-disclosure summary')!
     summary.tabIndex = 0
     summary.focus()
-    await act(async () => root.render(<Section lens="executive" area="Diagnostics" late />))
+    await act(async () => root.render(<Section lens="executive" area="Time" late />))
     await settle()
     expect(cardStates()).toEqual([true, false, false])
   })
