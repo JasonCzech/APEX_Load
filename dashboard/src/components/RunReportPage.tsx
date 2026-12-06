@@ -1329,7 +1329,7 @@ export default function RunReportPage({
                 })()}
                 {(perfSubView === 'all' || perfSubView === 'slas') && (
                   <MetricSlaScoreboard
-                    key={testId}
+                    key={`metric-slas-${testId}`}
                     results={metricSlaResults}
                     selectedId={inspectorSelection?.kind === 'metric-sla' ? inspectorSelection.result.sla.id : undefined}
                     onSelect={result => {

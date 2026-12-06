@@ -271,6 +271,19 @@ describe('RunReportPage', () => {
     expect(mocks.archiveModel.onSelectedArchiveGroupChange).toHaveBeenCalledWith('')
   })
 
+  it('gives the timeline and the metric SLA scoreboard distinct keys', async () => {
+    mocks.polling.test = buildTest('COMPLETE')
+    mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } }, sla_rows: { Checkout: { name: 'Checkout', volume: 5, result_kind: 'na' } } } as unknown as RunArchiveReport
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      const duplicateKey = errors.mock.calls.some(call => call.some(part => typeof part === 'string' && part.includes('two children with the same key')))
+      expect(duplicateKey).toBe(false)
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
   it('shows the time anatomy after the SLA scoreboard only when the report has one', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     const base = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } }, sla_rows: { Checkout: { name: 'Checkout', volume: 5, result_kind: 'na' } } }
