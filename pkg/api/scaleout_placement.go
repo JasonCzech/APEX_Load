@@ -172,7 +172,7 @@ func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlaceme
 			ownerID = leaseState.OwnerID
 			gen = leaseState.Generation
 		}
-		target, ownerOK := s.resolveSlotOwner(ctx, slot, false)
+		target, ownerOK := s.resolveSlotOwner(ctx, slot, true)
 		if !ownerOK {
 			continue
 		}

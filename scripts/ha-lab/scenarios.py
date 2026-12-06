@@ -2633,22 +2633,24 @@ def s16_kill_at_grant_boundary(run) -> None:
     else:
         _wait_archive_csv(run, t1_id, timeout=45.0)
 
-    # Phase 2: Wait for a warm standby (worker1 restarted), then kill worker2 between first
-    # 'in_window' commit (INITIALIZING:in_window) and generator dispatch completion (RUNNING).
+    # Phase 2: Wait for a warm standby (worker1 restarted) and accepting slot 1 worker, then kill worker2
+    # between first 'in_window' commit (INITIALIZING:in_window) and generator dispatch completion (RUNNING).
     sb_deadline = time.time() + 45
     while time.time() < sb_deadline:
         st_c, body_c = run.api("GET", "/api/v1/system/controllers", timeout=5)
         ctrls = (body_c.get("controllers") or []) if st_c == 200 and isinstance(body_c, dict) else []
-        if any(isinstance(c, dict) and c.get("execution_slot") is None and c.get("state") == "standby" for c in ctrls):
+        has_standby = any(isinstance(c, dict) and c.get("execution_slot") is None and c.get("state") == "standby" for c in ctrls)
+        has_accepting_worker = any(isinstance(c, dict) and c.get("execution_slot") == 1 and c.get("state") == "accepting" for c in ctrls)
+        if has_standby and has_accepting_worker:
             break
         time.sleep(0.5)
     t2_id = run.create_test("s16-commit-before-dispatch", duration=25, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1, "failover_policy": "continue"})
-    faults.latency(f"{worker2}:all-slot-gen", 1200, 0)
+    faults.latency(f"{worker2}:all-slot-gen", 450, 0)
     res2: dict = {}
     th2 = threading.Thread(target=lambda: res2.update(start=run.start_test(t2_id)))
     th2.start()
     kill2_state = ""
-    poll_deadline2 = time.time() + 10
+    poll_deadline2 = time.time() + 20
     while time.time() < poll_deadline2:
         row_state = halab.psql(f"SELECT status || ':' || COALESCE(placement_state,'') FROM tests WHERE id = '{t2_id}'").strip()
         if row_state.endswith(":in_window") and not row_state.startswith("RUNNING:"):

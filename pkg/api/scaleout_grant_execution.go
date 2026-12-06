@@ -505,6 +505,15 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			return nil, nil, err
 		}
 		ps := managedTestEffectivePlacementState(test)
+		if ps == "granted" {
+			tr.mu.Unlock()
+			if !tr.reconcileStaleRemoteGrantForTest(ctx, id, primaryTerm) && attempt+1 < startAdmissionPhaseAttempts {
+				continue
+			}
+			return nil, nil, &remoteGrantAdmissionUnavailableError{
+				message: fmt.Sprintf("start grant for test %s is still in flight on worker slot; retry shortly", id),
+			}
+		}
 		if ps != "unbound" && ps != "bound_idle" {
 			err := fmt.Errorf("test placement_state %q cannot accept a new grant", ps)
 			tr.mu.Unlock()
@@ -966,6 +975,11 @@ func (tr *TestRunner) startTestViaPrimaryPlacement(id string, opts StartTestOpti
 	}
 
 	resolvedID := tr.resolveTestIDByRef(id)
+	if tr.reconcileStaleRemoteGrantForTest(ctx, resolvedID, primaryTerm) {
+		return &remoteGrantAdmissionUnavailableError{
+			message: fmt.Sprintf("start grant for test %s is still in flight on worker slot; retry shortly", resolvedID),
+		}
+	}
 	var excludedSlots map[int]bool
 	for {
 		selection, err := tr.selectEligibleSlotExcludingForTest(ctx, resolvedID, opts, false, excludedSlots)
@@ -2134,6 +2148,85 @@ func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immed
 			}
 		})
 	}
+}
+
+func (tr *TestRunner) reconcileStaleRemoteGrantForTest(ctx context.Context, testID string, primaryTerm executionLeaseTerm) bool {
+	if tr == nil || !tr.scaleOutEnabled || tr.testStore == nil || strings.TrimSpace(testID) == "" {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tr.refreshTestProjectionFromStore(testID)
+	tr.mu.RLock()
+	test := tr.tests[testID]
+	if test == nil || managedTestEffectivePlacementState(test) != "granted" || test.grantSlot < 1 || test.grantID == "" {
+		tr.mu.RUnlock()
+		return false
+	}
+	grantID := test.grantID
+	grantSlot := test.grantSlot
+	grantOwner := test.grantOwnerID
+	grantGen := test.grantGeneration
+	tr.mu.RUnlock()
+
+	type leaseReader interface {
+		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)
+	}
+	reader, hasReader := tr.testStore.(leaseReader)
+	grantStore, hasGrantStore := tr.testStore.(grantIssuanceStore)
+	if !hasReader || !hasGrantStore {
+		return true
+	}
+	leaseName, err := storage.ExecutionLeaseNameForSlot(grantSlot)
+	if err != nil || leaseName == "" {
+		return true
+	}
+	leaseState, found, readErr := reader.SchedulerLeaseStateContext(ctx, leaseName)
+	if readErr != nil {
+		// Strict No-Void-On-Timeout: never void an uncertain grant read.
+		return true
+	}
+	termChanged := !found || leaseState.OwnerID != grantOwner || leaseState.Generation != grantGen
+	if !termChanged && leaseState.Expired && !leaseState.ExpiresAt.IsZero() {
+		headroom := 2 * time.Second
+		if tr.leadership != nil {
+			headroom = tr.leadership.fenceHeadroom()
+		}
+		if termStore, ok := tr.testStore.(expiredLeaseTerminationStore); ok && !time.Now().UTC().Before(leaseState.ExpiresAt.Add(headroom)) {
+			var terminated bool
+			_ = tr.trackDurableWrite(func() error {
+				var termErr error
+				terminated, termErr = termStore.TerminateExpiredSchedulerLeaseTerm(ctx, leaseName, grantOwner, grantGen, headroom)
+				return termErr
+			})
+			if terminated {
+				termChanged = true
+			}
+		}
+	}
+	if !termChanged {
+		tr.sendBestEffortGrantWake(grantSlot, testID, grantID)
+		return true
+	}
+
+	var held, voided bool
+	_ = tr.trackDurableWrite(func() error {
+		var voidErr error
+		held, voided, voidErr = grantStore.VoidTestStartGrantIfLeaseHeld(ctx, primaryTerm.ownerID, primaryTerm.generation, testID, grantID, false)
+		return voidErr
+	})
+	if !held {
+		return true
+	}
+	if voided {
+		slog.Info("voided stale worker start grant inline on retry", "test_id", testID, "grant_id", grantID, "slot", grantSlot)
+		tr.refreshTestProjectionFromStore(testID)
+	}
+	tr.mu.RLock()
+	stillGranted := managedTestEffectivePlacementState(tr.tests[testID]) == "granted"
+	tr.mu.RUnlock()
+	return stillGranted
 }
 
 func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {

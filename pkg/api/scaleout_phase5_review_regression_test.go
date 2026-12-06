@@ -2203,3 +2203,103 @@ func TestPhase5Round3Domain2To4Fixes(t *testing.T) {
 		}
 	})
 }
+
+func TestPhase5StartTestVoidsStaleWorkerGrantInline(t *testing.T) {
+	store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "wp32-inline-void.db"))
+	keyPath, _, _, primary, _ := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+	worker1 := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+	acquireAndAwaitWP24Slot(t, worker1, 1)
+	if err := worker1.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+		t.Fatalf("register worker1: %v", err)
+	}
+	defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker1.srv.testMirrorCancel)
+
+	okTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okTarget.Close()
+	script := makeWP32LaunchScript(t, primary, worker1, okTarget.URL, "p5-inline-void-script")
+
+	primary.srv.runner.generatorAvailabilityOverride = func() error { return errNoUsableGenerator }
+	seedWP32ControllerInstanceLoad(t, store, primary, 0, 900)
+	seedWP32ControllerInstanceLoad(t, store, worker1, 1, 100)
+
+	testObj, err := primary.srv.runner.CreateTest(CreateTestRequest{
+		Name: "Inline Grant Void Retry", ScriptID: script.ID, VUsers: 2, Duration: "1m",
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+
+	pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatalf("primary term: %v", err)
+	}
+	w1Term, err := worker1.srv.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatalf("worker1 term: %v", err)
+	}
+	now := time.Now().UTC()
+	const staleGrantID = "grant-inline-void-1"
+	held, _, grantErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+		TestID:                   testObj.ID,
+		ProjectID:                testObj.ProjectID,
+		StartTime:                now,
+		TargetSlot:               1,
+		GrantOwnerID:             w1Term.ownerID,
+		GrantGeneration:          w1Term.generation,
+		GrantID:                  staleGrantID,
+		ReservedVUsers:           2,
+		WindowStartAt:            now,
+		GlobalMaxConcurrentTests: 10,
+	})
+	if grantErr != nil || !held {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld = (held=%v, err=%v)", held, grantErr)
+	}
+	primary.srv.runner.mu.Lock()
+	if cur := primary.srv.runner.tests[testObj.ID]; cur != nil {
+		cur.placementState = "granted"
+		cur.intendedSlot = 1
+		cur.grantSlot = 1
+		cur.grantOwnerID = w1Term.ownerID
+		cur.grantGeneration = w1Term.generation
+		cur.grantID = staleGrantID
+	}
+	primary.srv.runner.mu.Unlock()
+
+	// While worker1 still holds its term, retry /start must answer 503 (never 400).
+	stLive, _, rawLive := doWP32JSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/tests/"+testObj.ID+"/start", map[string]any{})
+	if stLive != http.StatusServiceUnavailable {
+		t.Fatalf("POST /start while grant live on slot 1 = %d body=%s, want 503", stLive, string(rawLive))
+	}
+
+	// Rotate slot 1 to worker2 and retry /start immediately before background janitor runs.
+	worker1.srv.leadership.setContendGate(func() bool { return false })
+	worker1.srv.leadership.relinquish()
+	worker2 := startWP24ControllerNode(t, store, "ctrl-worker-2", keyPath)
+	defer cancelBackgroundSlots(&worker2.srv.testMirrorCancel)
+	acquireAndAwaitWP24Slot(t, worker2, 1)
+	if err := worker2.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+		t.Fatalf("register worker2: %v", err)
+	}
+	backend2 := newWP32BlockingBackend()
+	worker2.srv.runner.setExecutionBackend(backend2)
+	worker2.srv.runner.mu.Lock()
+	worker2.srv.runner.scripts[script.ID] = script
+	worker2.srv.runner.mu.Unlock()
+	seedWP32ControllerInstanceLoad(t, store, worker2, 1, 100)
+
+	stRetry, _, rawRetry := doWP32JSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/tests/"+testObj.ID+"/start", map[string]any{})
+	if stRetry != http.StatusOK {
+		t.Fatalf("POST /start after slot 1 rotated to worker2 = %d body=%s, want 200", stRetry, string(rawRetry))
+	}
+	select {
+	case enteredID := <-backend2.entered:
+		if enteredID != testObj.ID {
+			t.Fatalf("worker2 entered %q, want %q", enteredID, testObj.ID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker2 backend did not enter RUNNING after inline grant void")
+	}
+	close(backend2.release)
+}
