@@ -36,6 +36,7 @@ const (
 
 type SystemReadinessResponse struct {
 	Status      string                 `json:"status"`
+	Reason      string                 `json:"reason,omitempty"`
 	GeneratedAt time.Time              `json:"generated_at"`
 	Checks      []SystemReadinessCheck `json:"checks"`
 }
@@ -402,6 +403,18 @@ func schedulerReadinessProjectionForScenarios(scenarios map[string]*StoredScenar
 // they can no longer add together or let the ten-second generator RPC timeout
 // overrun the three-second Kubernetes readinessProbe.
 func (s *Server) systemReadinessWithin(ctx context.Context, timeout time.Duration) SystemReadinessResponse {
+	if s.isRetiringController() {
+		return SystemReadinessResponse{
+			Status:      readinessStatusNotReady,
+			Reason:      "retiring",
+			GeneratedAt: time.Now().UTC(),
+			Checks: []SystemReadinessCheck{{
+				Name:    "controller_lifecycle",
+				Status:  readinessStatusNotReady,
+				Message: "controller instance is retiring for scale-in",
+			}},
+		}
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

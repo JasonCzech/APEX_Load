@@ -64,6 +64,8 @@ type ControllerScalingSettings struct {
 	MaxHostedSessionsPerSlot      int     `json:"max_hosted_sessions_per_slot"`
 	ScaleOutCooldownSeconds       int     `json:"scale_out_cooldown_seconds"`
 	ScaleInCooldownSeconds        int     `json:"scale_in_cooldown_seconds"`
+	MaxSlots                      int     `json:"max_slots,omitempty"`
+	Standbys                      *int    `json:"standbys,omitempty"`
 }
 
 // ScriptImportSettings contains system-admin policy gates for importing
@@ -911,7 +913,16 @@ func cloneSystemSettings(in SystemSettings) SystemSettings {
 	out.ClientApp = in.ClientApp
 	out.ClientDownloads = in.ClientDownloads
 	out.ScriptImports = in.ScriptImports
-	out.ControllerScaling = in.ControllerScaling
+	out.ControllerScaling = cloneControllerScalingSettings(in.ControllerScaling)
+	return out
+}
+
+func cloneControllerScalingSettings(in ControllerScalingSettings) ControllerScalingSettings {
+	out := in
+	if in.Standbys != nil {
+		v := *in.Standbys
+		out.Standbys = &v
+	}
 	return out
 }
 
@@ -999,6 +1010,9 @@ func normalizeControllerScalingSettings(in ControllerScalingSettings, raw string
 	}
 	if out.ScaleInCooldownSeconds == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "scale_in_cooldown_seconds") {
 		out.ScaleInCooldownSeconds = defaults.ScaleInCooldownSeconds
+	}
+	if out.MaxSlots == 0 && rawJSONSectionHasKey(raw, "controller_scaling", "max_slots") {
+		out.MaxSlots = -1
 	}
 	return out
 }
@@ -1199,6 +1213,12 @@ func validateControllerScalingSettings(settings ControllerScalingSettings) error
 	}
 	if settings.ScaleInCooldownSeconds < 0 || settings.ScaleInCooldownSeconds > 86400 {
 		return fmt.Errorf("controller_scaling.scale_in_cooldown_seconds must be between 0 and 86400")
+	}
+	if settings.MaxSlots != 0 && (settings.MaxSlots < 1 || settings.MaxSlots > 64) {
+		return fmt.Errorf("controller_scaling.max_slots must be between 1 and 64")
+	}
+	if settings.Standbys != nil && (*settings.Standbys < 0 || *settings.Standbys > 64) {
+		return fmt.Errorf("controller_scaling.standbys must be between 0 and 64")
 	}
 	return nil
 }

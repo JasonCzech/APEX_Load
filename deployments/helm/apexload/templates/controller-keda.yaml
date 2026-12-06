@@ -1,0 +1,47 @@
+{{- $scaleOut := include "apexload.controllerScaleOut" . | fromJson -}}
+{{- $autoscaling := include "apexload.controllerAutoscaling" . | fromJson -}}
+{{- if and $scaleOut.enabled $autoscaling.enabled }}
+{{- $fleet := include "apexload.fleetID" . -}}
+{{- $serverAddress := "" -}}
+{{- if .Values.keda.azureMonitor.enabled -}}
+{{- $serverAddress = include "apexload.requiredCleanValue" (list "keda.azureMonitor.serverAddress" .Values.keda.azureMonitor.serverAddress) -}}
+{{- else -}}
+{{- $serverAddress = include "apexload.requiredCleanValue" (list "controller.scaleOut.autoscaling.prometheusServerAddress" $autoscaling.prometheusServerAddress) -}}
+{{- end }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: apexload-controller
+  namespace: {{ include "apexload.namespace" . }}
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: controller
+{{ include "apexload.labels" . | indent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: apexload-controller
+  minReplicaCount: {{ int $autoscaling.minReplicaCount }}
+  maxReplicaCount: {{ int $autoscaling.maxReplicaCount }}
+  pollingInterval: {{ int $autoscaling.pollingInterval }}
+  cooldownPeriod: {{ int $autoscaling.cooldownPeriod }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 60
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: {{ $serverAddress }}
+        metricName: apexload_controller_desired_replicas
+        ignoreNullValues: "false"
+        query: max(apexload_controller_autoscaling{fleet="{{ $fleet }}",signal="desired_replicas"} and on(fleet,job,instance) (apexload_controller_autoscaling_valid_until > time())) or clamp_min(sum(apexload_controller_fleet_member{fleet="{{ $fleet }}"}), 1) or vector(1)
+        threshold: "1"
+        activationThreshold: "0"
+{{- if .Values.keda.azureMonitor.enabled }}
+      authenticationRef:
+        name: {{ .Values.keda.azureMonitor.triggerAuthenticationName }}
+{{- end }}
+{{- end }}

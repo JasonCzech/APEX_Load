@@ -1,4 +1,5 @@
 {{- if .Values.pdb.enabled }}
+{{- $scaleOut := include "apexload.controllerScaleOut" . | fromJson }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -9,7 +10,11 @@ metadata:
     app.kubernetes.io/component: controller
 {{ include "apexload.labels" . | indent 4 }}
 spec:
+{{- if $scaleOut.enabled }}
+  maxUnavailable: 1
+{{- else }}
   minAvailable: 1
+{{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: apexload-controller

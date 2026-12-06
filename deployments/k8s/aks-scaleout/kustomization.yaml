@@ -14,6 +14,12 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 3
+      - op: replace
+        path: /spec/strategy/rollingUpdate/maxSurge
+        value: 1
+      - op: replace
+        path: /spec/strategy/rollingUpdate/maxUnavailable
+        value: 1
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
@@ -24,6 +30,11 @@ patches:
         value:
           name: APEXLOAD_CONTROLLER_MAX_SLOTS
           value: "8"
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_STANDBYS
+          value: "1"
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
@@ -160,3 +171,14 @@ patches:
           ports:
             - protocol: TCP
               port: 8080
+  - target:
+      group: policy
+      version: v1
+      kind: PodDisruptionBudget
+      name: apexload-controller
+    patch: |-
+      - op: remove
+        path: /spec/minAvailable
+      - op: add
+        path: /spec/maxUnavailable
+        value: 1

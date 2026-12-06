@@ -1507,13 +1507,14 @@ export default function CommandCenterPrototype({
         setStartShakeoutConflict(null)
         setShakeoutBannerDismissed(false)
         if (response.status === 'pending') {
+          const pendingReason = response.test?.pending_reason || response.message || 'Run is waiting for project capacity.'
           setLiveTest(prev => prev ? {
             ...prev,
             status: 'PENDING',
-            pending_reason: response.message || prev.pending_reason,
+            pending_reason: pendingReason || prev.pending_reason,
             pending_since: prev.pending_since || new Date().toISOString(),
           } : prev)
-          setState(prev => ({ ...prev, feedback: response.message || 'Run is waiting for project capacity.' }))
+          setState(prev => ({ ...prev, feedback: pendingReason }))
           return
         }
         setLiveTest(prev => response.test || (prev ? { ...prev, status: 'INITIALIZING' } : prev))
@@ -1900,6 +1901,7 @@ export default function CommandCenterPrototype({
           {!liveRunOptions.some(run => run.id === testId) && <option value={testId || ''}>{displayTest.name} · {displayTest.ref_key || testId}</option>}
           {liveRunOptions.map(run => <option key={run.id} value={run.id}>{run.name} · {run.ref_key || run.id} · {liveMode && run.id === testId ? runStatus : run.status}</option>)}
         </select></label>
+        {typeof displayTest.execution_slot === 'number' && <span className="pill-badge">{`Slot ${displayTest.execution_slot}${displayTest.owner_controller_id ? ` · ${displayTest.owner_controller_id}` : ''}`}</span>}
         {discoveryError && <span role="alert">Run list is stale. <button type="button" className="btn btn-secondary" onClick={() => setDiscoveryRetry(value => value + 1)}>Retry active runs</button></span>}
       </nav>}
       {liveMode && <CommandLoadObservation test={displayTest} />}

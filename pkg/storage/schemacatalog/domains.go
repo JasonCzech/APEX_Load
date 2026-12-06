@@ -88,7 +88,7 @@ var Domains = []Domain{
 		Tables: []string{"cloud_connections", "cluster_connections", "execution_targets", "domain_deployment_targets",
 			"domain_execution_target_allowlist", "fleet_pools", "fleet_pool_members", "generator_metadata",
 			"reverse_generator_owners", "provisioning_requests", "provisioning_events", "capacity_instance_intents",
-			"pod_capacity_reservations", "fleet_alert_acks", "deployment_leases", "controller_instances"},
+			"pod_capacity_reservations", "fleet_alert_acks", "deployment_leases", "controller_instances", "controller_scale_state"},
 	},
 	{
 		Title:   "Monitoring collection",
