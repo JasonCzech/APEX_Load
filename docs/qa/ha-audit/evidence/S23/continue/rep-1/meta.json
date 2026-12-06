@@ -16,19 +16,19 @@
   "watched_slot": 1
  },
  "extra_tests": [
-  "e7b3d60e-6af3-40cf-bed8-ce83d10f9b8f"
+  "e8e533a8-10d0-4b08-953e-579b14ec7f02"
  ],
- "finished_utc": "2026-12-06T19:33:08.016+00:00",
+ "finished_utc": "2026-12-06T22:05:22.744+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T19:17:19.584695214Z",
-   "id": "sha256:363d57d4265647d476f8602552f658ef4110af1441c20d6a271856084354a3f7",
-   "tag": "apexload-halab-controller:d2187841d"
+   "created": "2026-12-06T21:50:20.374793046Z",
+   "id": "sha256:d8b0a7cb9d8ac02eb46c3adbcee5816b26ca000252ff2c887464308d4347191c",
+   "tag": "apexload-halab-controller:e1bafd119"
   },
   "generator": {
-   "created": "2026-12-06T19:17:55.734124258Z",
-   "id": "sha256:8662bf901ad8e0915a7d91eb9863fff1b6017bbdddb81694a6b55050ad4bf770",
-   "tag": "apexload-halab-generator:d2187841d"
+   "created": "2026-12-06T21:52:52.851180422Z",
+   "id": "sha256:7c0a32d7d47c20ea9bafdef2fc6434347d9d6e3a61151320c7cd65becc265858",
+   "tag": "apexload-halab-generator:e1bafd119"
   }
  },
  "instance": 2,
@@ -41,15 +41,15 @@
  },
  "notes": {
   "combined_archive_fidelity": {
-   "archived": 5229,
-   "received": 5229
+   "archived": 5370,
+   "received": 5370
   },
   "s23_quota_race": {
    "committed_vusers": 30,
    "pool_over_cap_status": 400,
    "results": {
-    "scale1": 200,
-    "scale2": 400,
+    "scale1": 400,
+    "scale2": 200,
     "start3": 200,
     "start4": 200
    },
@@ -63,11 +63,11 @@
  "runner_error": "",
  "scenario": "S23",
  "seed": 20261127,
- "started_utc": "2026-12-06T19:31:34.123+00:00",
- "t0": 1796585510.144759,
- "test_id": "08fad620-6278-46cc-95cb-4e6de7323e8b",
+ "started_utc": "2026-12-06T22:04:06.973+00:00",
+ "t0": 1796594661.5482318,
+ "test_id": "8cbb0ae5-1ec8-400b-97f5-81dd0071fc00",
  "title": "Concurrent scale-ups across two slots + third start: project max_vusers holds strictly",
- "tooling_commit": "d2187841d",
+ "tooling_commit": "e1bafd119",
  "tooling_dirty": false,
- "tooling_sha256": "15c1d27564a0f449"
+ "tooling_sha256": "c2e8a43921237371"
 }

@@ -17,14 +17,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.277,
-    "docker_api_p50": 0.061,
-    "docker_api_p95": 0.227,
+    "docker_api_max": 0.139,
+    "docker_api_p50": 0.042,
+    "docker_api_p95": 0.061,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 26,
-    "worst_clock_offset": 0.007
+    "worst_clock_offset": 0.003
    },
    "status": "PASS",
    "title": "Lab health"
@@ -86,7 +86,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 71,
+    "probes": 72,
     "violations": 0
    },
    "status": "PASS",
@@ -115,7 +115,7 @@
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "2.4387313999999947",
+    "p95_ms": "1.19204025",
     "reports_counted": 1,
     "target_requests": 110
    },

@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.113,
-    "docker_api_p50": 0.052,
-    "docker_api_p95": 0.075,
+    "docker_api_max": 0.098,
+    "docker_api_p50": 0.042,
+    "docker_api_p95": 0.051,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 61,
-    "worst_clock_offset": 0.004
+    "ticks": 56,
+    "worst_clock_offset": 0.008
    },
    "status": "PASS",
    "title": "Lab health"
@@ -90,14 +90,14 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 160,
+    "probes": 151,
     "violations": 0
    },
    "status": "PASS",
    "title": "Internal peer auth enforcement"
   },
   {
-   "detail": "0 zero-load seconds; lowest second was 98% of baseline; longest stretch below the floor 0 s",
+   "detail": "0 zero-load seconds; lowest second was 80% of baseline; longest stretch below the floor 0 s",
    "id": "I4",
    "metrics": {
     "baseline_rps": 40,
@@ -105,14 +105,14 @@
     "longest_dip_seconds": 0,
     "loss_t": null,
     "low_seconds_near_freeze": 0,
-    "min_ratio": 0.975,
+    "min_ratio": 0.8,
     "sources": {
      "10.232.0.21": 11,
      "10.232.0.23": 11,
      "10.232.0.24": 11
     },
     "sources_lost": [],
-    "tail_ratio": 0.998,
+    "tail_ratio": 0.982,
     "unobserved_seconds": 1.0,
     "window_seconds": 11,
     "zero_seconds": 0
@@ -128,15 +128,15 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 1088 requests, the target received 1088 (0.0%); completeness complete 100",
+   "detail": "archive counts 1088 requests, the target received 1088 (0.0%); completeness needs_review 92",
    "id": "I6",
    "metrics": {
     "archive_requests": 1088,
-    "completeness_score": "100",
-    "completeness_status": "complete",
+    "completeness_score": "92",
+    "completeness_status": "needs_review",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.7350475999999995",
+    "p95_ms": "0.7282954999999999",
     "reports_counted": 2,
     "target_requests": 1088
    },
@@ -207,10 +207,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.1,
+    "convergence_seconds": 0.4,
     "leadership_changes_after": 0,
     "lease_terms": 1,
-    "quiet_seconds_watched": 5.0
+    "quiet_seconds_watched": 4.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -219,7 +219,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 12
+    "demand_samples": 11
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -228,7 +228,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 110,
+    "slot_lease_samples": 100,
     "slots_observed": [
      0,
      1
@@ -315,13 +315,13 @@
  "measurements": {
   "baseline_rps": 40,
   "final_status": "COMPLETE",
-  "min_ratio": 0.975,
+  "min_ratio": 0.8,
   "unobserved_seconds": 1.0,
   "zero_seconds": 0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 61,
+ "samples": 56,
  "scenario": "S08"
 }

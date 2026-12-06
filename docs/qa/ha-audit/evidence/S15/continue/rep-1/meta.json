@@ -12,17 +12,17 @@
   ]
  },
  "extra_tests": [],
- "finished_utc": "2026-12-06T18:56:50.418+00:00",
+ "finished_utc": "2026-12-06T21:54:06.090+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T18:29:11.790212627Z",
-   "id": "sha256:887a505d4015ce759044e3aa7fa17f73dd6fd8554da6039354c5745e326c746d",
-   "tag": "apexload-halab-controller:c9f0fd6b1"
+   "created": "2026-12-06T21:50:20.374793046Z",
+   "id": "sha256:d8b0a7cb9d8ac02eb46c3adbcee5816b26ca000252ff2c887464308d4347191c",
+   "tag": "apexload-halab-controller:e1bafd119"
   },
   "generator": {
-   "created": "2026-12-06T18:29:44.738539503Z",
-   "id": "sha256:aa8205d3aa9163469f2cde5c8931abd7afc4488a81aa6cdccfee083a7b739f46",
-   "tag": "apexload-halab-generator:c9f0fd6b1"
+   "created": "2026-12-06T21:52:52.851180422Z",
+   "id": "sha256:7c0a32d7d47c20ea9bafdef2fc6434347d9d6e3a61151320c7cd65becc265858",
+   "tag": "apexload-halab-generator:e1bafd119"
   }
  },
  "instance": 2,
@@ -35,7 +35,7 @@
  },
  "notes": {
   "disable_while_active": {
-   "out": "_scale_out while worker-slot state remains active: live worker slot leases, live worker controller instances\"}\n2026/12/06 18:56:18 internal_logging.go:50: \"msg\"=\"setting text map propagator to its current value. no delegate will be configured\" \"error\"=\"no delegate configured in text map propagator\"\n",
+   "out": "_scale_out while worker-slot state remains active: live worker slot leases, live worker controller instances\"}\n2026/12/06 21:53:33 internal_logging.go:50: \"msg\"=\"setting text map propagator to its current value. no delegate will be configured\" \"error\"=\"no delegate configured in text map propagator\"\n",
    "rc": 1
   },
   "s15_disable_cycle": {
@@ -50,11 +50,11 @@
  "runner_error": "",
  "scenario": "S15",
  "seed": 20261127,
- "started_utc": "2026-12-06T18:56:07.196+00:00",
- "t0": 1796583385.964085,
- "test_id": "ab8d1f79-b9b0-4add-99b7-7bd647081447",
+ "started_utc": "2026-12-06T21:53:17.600+00:00",
+ "t0": 1796594021.575584,
+ "test_id": "5d192322-1fe6-42df-8b4d-8e5326e95203",
  "title": "Scale-out disable refusal while worker slot active; accepted once drained",
- "tooling_commit": "c9f0fd6b1",
+ "tooling_commit": "e1bafd119",
  "tooling_dirty": false,
- "tooling_sha256": "85fbbfd0f73757c0"
+ "tooling_sha256": "c2e8a43921237371"
 }

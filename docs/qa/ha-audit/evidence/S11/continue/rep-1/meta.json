@@ -17,17 +17,17 @@
   "watched_slot": 1
  },
  "extra_tests": [],
- "finished_utc": "2026-12-06T19:36:49.394+00:00",
+ "finished_utc": "2026-12-06T22:00:55.722+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T19:17:19.584695214Z",
-   "id": "sha256:363d57d4265647d476f8602552f658ef4110af1441c20d6a271856084354a3f7",
-   "tag": "apexload-halab-controller:d2187841d"
+   "created": "2026-12-06T21:50:20.374793046Z",
+   "id": "sha256:d8b0a7cb9d8ac02eb46c3adbcee5816b26ca000252ff2c887464308d4347191c",
+   "tag": "apexload-halab-controller:e1bafd119"
   },
   "generator": {
-   "created": "2026-12-06T19:17:55.734124258Z",
-   "id": "sha256:8662bf901ad8e0915a7d91eb9863fff1b6017bbdddb81694a6b55050ad4bf770",
-   "tag": "apexload-halab-generator:d2187841d"
+   "created": "2026-12-06T21:52:52.851180422Z",
+   "id": "sha256:7c0a32d7d47c20ea9bafdef2fc6434347d9d6e3a61151320c7cd65becc265858",
+   "tag": "apexload-halab-generator:e1bafd119"
   }
  },
  "instance": 2,
@@ -47,11 +47,11 @@
  "runner_error": "",
  "scenario": "S11",
  "seed": 20261127,
- "started_utc": "2026-12-06T19:35:42.639+00:00",
- "t0": 1796585754.5363998,
- "test_id": "b26591bc-7451-499c-a6bc-54ef0ab7a415",
+ "started_utc": "2026-12-06T21:59:49.237+00:00",
+ "t0": 1796594400.97025,
+ "test_id": "07678000-8b43-438e-b703-e0f92ecd5dbc",
  "title": "Owner changes while forwarded request is in flight: retryable status, no forwarding loop",
- "tooling_commit": "d2187841d",
+ "tooling_commit": "e1bafd119",
  "tooling_dirty": false,
- "tooling_sha256": "15c1d27564a0f449"
+ "tooling_sha256": "c2e8a43921237371"
 }
