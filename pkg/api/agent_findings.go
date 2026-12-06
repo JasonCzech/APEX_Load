@@ -454,6 +454,19 @@ func agentThroughputFindings(runID string, report *RunArchiveReport) []AgentFind
 			Evidence: evidence,
 		}}
 	}
+	if stages := report.Overview.ThroughputAttainment; stages != nil {
+		if stages.MissedStages == 0 {
+			return nil
+		}
+		return []AgentFinding{{
+			ID: agentFindingID(agentKindThroughputGap, "throughput"), Kind: agentKindThroughputGap, Severity: agentSeverityMinor, Confidence: agentConfidenceHigh,
+			// Group and stage names are the author's text.
+			Title:    agentSafeText("Throughput below its stage-scaled pace in "+throughputAttainmentMissedSummary(stages), agentTitleMaxRunes),
+			Metric:   &AgentFindingMetric{Name: "throughput_gap_pct", Unit: "pct", Observed: agentFloat(throughputAttainmentWorstGapPct(stages))},
+			Sources:  []string{"throughput_attainment"},
+			Evidence: evidence,
+		}}
+	}
 	if report.Overview.ThroughputMissedIntervals == 0 {
 		return nil
 	}

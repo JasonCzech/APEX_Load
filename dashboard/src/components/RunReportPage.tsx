@@ -56,6 +56,7 @@ import { REPORT_LENS_LABELS } from './runReport/reportLensLabels'
 import RunArchiveCoverageNotice from './runReport/RunArchiveCoverageNotice'
 import RunArchiveAvailabilitySummary from './runReport/RunArchiveAvailabilitySummary'
 import RunReportGroupBreakdown from './runReport/RunReportGroupBreakdown'
+import { linkedTransactionCount, parseReportViewState, reportLinkWithViewState, reportViewQuery, type ReportViewState } from './runReport/reportViewState'
 import { stageSummaryKey } from './runReport/groupBreakdownModel'
 import RunReportVerdictBanner from './runReport/RunReportVerdictBanner'
 import SynchronizedTimeline, { type TimelineAnnotation } from './runReport/SynchronizedTimeline'
@@ -121,6 +122,9 @@ function helpAreaKeyFor(area: ReportArea): RunReportAreaKey {
   }
 }
 
+/** How long a view-state change waits before it is written to the address. */
+const VIEW_STATE_WRITE_DELAY_MS = 200
+
 interface Props {
   testId: string
   canManageTests?: boolean
@@ -136,6 +140,14 @@ interface Props {
   /** Content an old archive-tab link named: opened and scrolled to once the report loads. */
   initialFocus?: ReportFocus
   initialRootCause?: RootCauseRouteState
+  /**
+   * The report's view state as the address holds it (appRouting's
+   * reportViewQuery): timeline graphs, transaction scope and zoom window,
+   * scoreboard sort and filter, load-stage view.
+   */
+  viewQuery?: string
+  /** Writes the view state to the address, replacing the current history entry. */
+  onViewQueryChange?: (testId: string, query: string) => void
   statusOverride?: string
   currentHash?: string
   onBack?: () => void
@@ -184,6 +196,8 @@ export default function RunReportPage({
   initialSection,
   initialFocus,
   initialRootCause,
+  viewQuery,
+  onViewQueryChange,
   statusOverride,
   currentHash,
   onBack,
@@ -354,16 +368,25 @@ export default function RunReportPage({
 
   const focusHandledRef = useRef('')
 
+  // The app shell renders again whenever the top bar's content changes, and
+  // hands this page a new onBack each time. A contribution keyed on that
+  // function would register again on every render, which renders the shell
+  // again: a loop that keeps the timeline's deferred window from ever drawing.
+  const onBackRef = useRef(onBack)
+  onBackRef.current = onBack
+  const hasBack = Boolean(onBack)
+  const hasTest = Boolean(test)
+  const testName = test?.name
   const reportTopbarContribution = useMemo(() => ({
     id: 'run-report',
-    title: test?.name || 'Run results',
+    title: testName || 'Run results',
     meta: resolvedStatus ? [{ id: 'run-status', label: resolvedStatus }] : undefined,
     secondaryActions: [
-      ...(onBack ? [{ id: 'back-to-results', label: 'Back to results', onClick: onBack, tone: 'secondary' as const }] : []),
-      ...(test ? [{ id: 'run-notes', label: 'Run notes', onClick: () => setShowNotes(true), tone: 'secondary' as const }] : []),
+      ...(hasBack ? [{ id: 'back-to-results', label: 'Back to results', onClick: () => onBackRef.current?.(), tone: 'secondary' as const }] : []),
+      ...(hasTest ? [{ id: 'run-notes', label: 'Run notes', onClick: () => setShowNotes(true), tone: 'secondary' as const }] : []),
     ],
     priority: 10,
-  }), [onBack, resolvedStatus, test])
+  }), [hasBack, hasTest, resolvedStatus, testName])
   useTopbarContribution(reportTopbarContribution)
 
   useEffect(() => {
@@ -472,12 +495,57 @@ export default function RunReportPage({
   }
   const [linkCopied, setLinkCopied] = useState('')
   const [timelineAnnotations, setTimelineAnnotations] = useState<TimelineAnnotation[]>([])
+
+  // View state is held here so the page answers at once, and written to the
+  // address a moment later: dragging the zoom window would otherwise rewrite
+  // the address, and render this page, on every step. The address wins when
+  // it changes under the page (another run, or an edited link).
+  const routeViewKey = `${testId}\n${reportViewQuery(parseReportViewState(viewQuery))}`
+  const [viewState, setViewState] = useState<ReportViewState>(() => parseReportViewState(viewQuery))
+  const viewStateRef = useRef(viewState)
+  const syncedViewKey = useRef(routeViewKey)
+  const viewWrite = useRef<{ timer?: number }>({})
+  const onViewQueryChangeRef = useRef(onViewQueryChange)
+  onViewQueryChangeRef.current = onViewQueryChange
+  useEffect(() => {
+    if (syncedViewKey.current === routeViewKey) return
+    syncedViewKey.current = routeViewKey
+    window.clearTimeout(viewWrite.current.timer)
+    const next = parseReportViewState(routeViewKey.slice(routeViewKey.indexOf('\n') + 1))
+    viewStateRef.current = next
+    setViewState(next)
+  }, [routeViewKey])
+  useEffect(() => {
+    const pending = viewWrite.current
+    return () => window.clearTimeout(pending.timer)
+  }, [])
+  const changeViewState = useCallback((change: ReportViewState) => {
+    const next: ReportViewState = { ...viewStateRef.current, ...change }
+    for (const key of Object.keys(next) as (keyof ReportViewState)[]) if (next[key] === undefined) delete next[key]
+    const query = reportViewQuery(next)
+    viewStateRef.current = next
+    syncedViewKey.current = `${testId}\n${query}`
+    // The timeline draws its own zoom window; the page takes it up with the address.
+    if (Object.keys(change).some(key => key !== 'from' && key !== 'to')) setViewState(next)
+    window.clearTimeout(viewWrite.current.timer)
+    viewWrite.current.timer = window.setTimeout(() => {
+      setViewState(next)
+      onViewQueryChangeRef.current?.(testId, query)
+    }, VIEW_STATE_WRITE_DELAY_MS)
+  }, [testId])
+
   const copyReportLink = async () => {
+    // The page's own view state, which the address may not have caught up with.
+    const link = reportLinkWithViewState(window.location.href, viewStateRef.current)
+    // An address holds only so many characters of transaction names.
+    const selected = viewStateRef.current.tx?.length ?? 0
+    const linked = linkedTransactionCount(viewStateRef.current.tx)
+    const shortened = linked < selected ? ` It carries the first ${linked} of the ${selected} selected transactions: the names are longer than an address can hold.` : ''
     try {
-      await navigator.clipboard.writeText(window.location.href)
-      setLinkCopied('Link copied. It opens this report, section, and audience for anyone with access to the project.')
+      await navigator.clipboard.writeText(link)
+      setLinkCopied(`Link copied. It opens this report, section, audience, and view for anyone with access to the project.${shortened}`)
     } catch {
-      setLinkCopied(`Copy this link: ${window.location.href}`)
+      setLinkCopied(`Copy this link: ${link}`)
     }
   }
 
@@ -1177,6 +1245,8 @@ export default function RunReportPage({
                     onSelectTransaction={(name, group) => inspectTransaction(name, group, population)}
                     selectedStageKey={inspectorSelection?.kind === 'load-stage' ? stageSummaryKey(inspectorSelection.stage) : undefined}
                     onSelectStage={inspectLoadStage}
+                    viewState={viewState}
+                    onViewStateChange={changeViewState}
                   />
                 )}
                 <section className="run-report-panel run-report-next-steps">
@@ -1302,6 +1372,8 @@ export default function RunReportPage({
                     loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading}
                     error={archiveSummaryError || archiveResourceError}
                     showBaseline={Boolean(primaryCompareId && timelineHistory.some(point => point.baselineTps !== undefined))}
+                    viewState={viewState}
+                    onViewStateChange={changeViewState}
                   />
                 )}
                 {(perfSubView === 'all' || perfSubView === 'slas') && (() => {

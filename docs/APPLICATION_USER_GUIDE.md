@@ -1566,8 +1566,8 @@ than run flat out. The run is judged over the last 10 s: it warns when it is 5% 
 more over or under its target, Command Center shows each group's target, its gap
 ("4.0% under", "12.0% over") and, for a traffic profile, its point in the profile
 and the next change, and states the VUser guardrail once for the whole run. The
-run report's scorecard then shows the TPS delivered against the goal and how many
-10-second windows were within ±10%, over or under it.
+run report's scorecard then shows the throughput delivered against its target and how
+many 10-second windows were within ±10%, over or under it.
 
 When a goal run's consumers find a live table empty, more VUsers cannot raise its
 throughput. If every iteration draws from the table (next, pop or lease), the
@@ -1812,6 +1812,12 @@ A run report gives you:
 - **Root-cause analysis** — the run's validity, where its series changed, and
   the ranked likely causes, generated from the archived evidence; see
   [Root-Cause Analysis](#root-cause-analysis).
+
+The **Workload & SLAs** timeline shows elapsed time from the run start on its axis;
+switch the time axis to clock time to read your local time, while hover and CSV export
+carry elapsed time and the UTC timestamp either way. **Copy link** copies a link that
+reopens the report on the same timeline view: its graphs, time window and transaction
+scope.
 
 ### Interpret The Outcome
 

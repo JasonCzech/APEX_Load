@@ -3261,6 +3261,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -3591,6 +3592,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -3921,6 +3923,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -4251,6 +4254,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -4581,6 +4585,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -4911,6 +4916,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -5243,6 +5249,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -5573,6 +5580,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -5903,6 +5911,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -7485,12 +7494,16 @@ export interface operations {
               "max_response_ms"?: number;
               "messaging"?: (Record<string, unknown>) | null;
               "min_response_ms"?: number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
               "p99_ms"?: number;
               "peak_tps"?: number;
               "percentile_quality"?: string;
+              "script_only"?: ({
+                "average_rate_per_second"?: (number) | null;
+              }) | null;
               "transactions"?: number;
               "websocket"?: ({
                 "abnormal_closes"?: number;
@@ -7848,6 +7861,12 @@ export interface operations {
                 "unscored_intervals"?: number;
                 "websocket_dropped_events"?: number;
                 "websocket_dropped_messages"?: number;
+              }) | null;
+              "throughput_attainment"?: ({
+                "basis"?: string;
+                "missed_stages"?: number;
+                "stages"?: Array<Record<string, unknown>>;
+                "unit"?: string;
               }) | null;
               "throughput_missed_intervals"?: number;
               "transactions"?: number;
@@ -48699,6 +48718,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -50645,6 +50665,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -59479,6 +59500,7 @@ export interface operations {
               "resolved_by"?: string;
               "status"?: string;
             }) | null;
+            "execution_slot"?: (number) | null;
             "folder_id"?: (string) | null;
             "generator_shards"?: Array<{
               "group": string;
@@ -64921,6 +64943,7 @@ export interface operations {
             }) | null;
             "monitor_warnings"?: Array<string>;
             "name": string;
+            "owner_controller_id"?: string;
             "paused_at"?: (string) | null;
             "pending_reason"?: string;
             "pending_since"?: (string) | null;
@@ -72851,6 +72874,62 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleDrainControllerSlot": {
+    parameters: {
+      "path": {
+        "slot": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "desired_replicas": number;
+            "desired_slots": number;
+            "draining_slots": Array<number>;
+            "held_desired_replicas": number;
+            "last_scale_in_at"?: (string) | null;
+            "last_scale_out_at"?: (string) | null;
+            "manual_drain_slots": Array<number>;
+            "max_slots": number;
+            "retired_slots": Array<number>;
+            "retiring_instance_id"?: string;
+            "standbys": number;
+            "updated_at"?: string;
+          }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -94960,6 +95039,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -96906,6 +96986,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -103480,6 +103561,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -103860,6 +103942,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -104240,6 +104323,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -104620,6 +104704,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -105000,6 +105085,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -105380,6 +105466,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -105762,6 +105849,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -106142,6 +106230,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -106522,6 +106611,7 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -106727,9 +106817,11 @@ export interface operations {
             "group_breakdown"?: Record<string, Record<string, {
               "items": Record<string, {
                 "average_rate_per_second"?: (number) | null;
+                "script_only"?: (Record<string, unknown>) | null;
               }>;
               "totals": {
                 "average_rate_per_second"?: (number) | null;
+                "script_only"?: (Record<string, unknown>) | null;
               };
             }>>;
             "group_breakdown_truncated"?: Array<string>;
@@ -109146,12 +109238,316 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
               "p99_ms"?: number;
               "peak_tps"?: number;
               "percentile_quality"?: string;
+              "script_only"?: ({
+                "average_rate_per_second"?: (number) | null;
+                "avg_response_ms": number;
+                "diagnostic_findings"?: Array<Record<string, unknown>>;
+                "error_pct": number;
+                "errors": number;
+                "grpc"?: ({
+                  "call_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "deadline_budget_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "deadline_observed"?: number;
+                  "decode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "encode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "first_message_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "messages_received": number;
+                  "messages_sent": number;
+                  "method"?: string;
+                  "mixed_methods"?: boolean;
+                  "mode"?: string;
+                  "near_deadline"?: number;
+                  "receive_limit_reached": number;
+                  "request_bytes": number;
+                  "response_bytes": number;
+                  "samples": number;
+                  "status_counts": Array<number>;
+                  "unavailable_status": number;
+                }) | null;
+                "java_http"?: ({
+                  "base64_decode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "base64_encode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "base64_per_retained": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "base64_work": {
+                    "base64_ms": number;
+                    "enclosing_ms": number;
+                    "samples": number;
+                  };
+                  "contained_object_footprint"?: ({
+                    "codec_samples": number;
+                    "java_deserialization_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "java_reachable_graph_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "java_serialization_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "java_shallow_object_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "jvm_version"?: string;
+                    "max_depth": number;
+                    "max_nodes": number;
+                    "reachable_graph_fallback_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "reachable_graph_method": string;
+                    "retained_heap_note": string;
+                    "samples": number;
+                    "serialized_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "shallow_available_samples": number;
+                    "shallow_fallback_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "shallow_method": string;
+                    "traversal_exhausted_samples": number;
+                    "unavailable_reason"?: string;
+                    "unavailable_samples": number;
+                    "unique_objects": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                  }) | null;
+                  "decoded_per_encoded": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "enclosing_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "incomplete"?: boolean;
+                  "invalid_samples": number;
+                  "mode": string;
+                  "object_footprint": string;
+                  "population"?: number;
+                  "prepared_per_decoded": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "prepared_request_body": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "request_compression_deflate": number;
+                  "request_compression_gzip": number;
+                  "request_compression_none": number;
+                  "request_decoded": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "request_encoded": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_base64": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_discarded": number;
+                  "response_retained": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_unavailable": number;
+                  "response_window": number;
+                  "sample_limit_reached"?: boolean;
+                  "samples": number;
+                  "version": number;
+                }) | null;
+                "llm"?: (Record<string, unknown>) | null;
+                "max_response_ms": number;
+                "messaging"?: (Record<string, unknown>) | null;
+                "min_response_ms": number;
+                "origin"?: string;
+                "p50_ms"?: number;
+                "p90_ms"?: number;
+                "p95_ms"?: number;
+                "p99_ms"?: number;
+                "peak_tps"?: number;
+                "percentile_quality"?: string;
+                "transactions": number;
+                "websocket"?: ({
+                  "abnormal_closes": number;
+                  "binary_receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "bytes_received": number;
+                  "bytes_sent": number;
+                  "cancellations": number;
+                  "handshake_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "max_pending_writes": number;
+                  "messages_received": number;
+                  "messages_sent": number;
+                  "normal_closes": number;
+                  "ping_rtt_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "reconnect_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "reconnects": number;
+                  "samples": number;
+                  "send_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "text_receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "timeouts": number;
+                  "write_wait_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                }) | null;
+              }) | null;
               "transactions": number;
               "websocket"?: ({
                 "abnormal_closes": number;
@@ -109558,6 +109954,20 @@ export interface operations {
                 "unscored_intervals"?: number;
                 "websocket_dropped_events"?: number;
                 "websocket_dropped_messages"?: number;
+              }) | null;
+              "throughput_attainment"?: ({
+                "basis": string;
+                "missed_stages": number;
+                "stages": Array<{
+                  "achieved": number;
+                  "expected": number;
+                  "group": string;
+                  "intervals": number;
+                  "missed": boolean;
+                  "name"?: string;
+                  "stage_index": number;
+                }>;
+                "unit": string;
               }) | null;
               "throughput_missed_intervals"?: number;
               "transactions": number;
@@ -117888,11 +118298,13 @@ export interface operations {
             "controller_scaling": {
               "max_active_metric_streams_per_slot": number;
               "max_hosted_sessions_per_slot": number;
+              "max_slots"?: number;
               "placement_threshold": number;
               "release_hysteresis": number;
               "scale_in_cooldown_seconds": number;
               "scale_out_cooldown_seconds": number;
               "scale_out_threshold": number;
+              "standbys"?: (number) | null;
             };
             "general": {
               "api_endpoint": string;
@@ -119099,6 +119511,7 @@ export interface operations {
               "resolved_by"?: string;
               "status"?: string;
             }) | null;
+            "execution_slot"?: (number) | null;
             "folder_id"?: (string) | null;
             "generator_shards"?: Array<{
               "group": string;
@@ -124541,6 +124954,7 @@ export interface operations {
             }) | null;
             "monitor_warnings"?: Array<string>;
             "name": string;
+            "owner_controller_id"?: string;
             "paused_at"?: (string) | null;
             "pending_reason"?: string;
             "pending_since"?: (string) | null;
@@ -132761,6 +133175,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -134707,6 +135122,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -137847,6 +138263,7 @@ export interface operations {
                   "evacuation_quarantine"?: (Record<string, unknown>) | null;
                   "execution_plan"?: (Record<string, unknown>) | null;
                   "execution_plan_approval"?: (Record<string, unknown>) | null;
+                  "execution_slot"?: (number) | null;
                   "folder_id"?: (string) | null;
                   "generator_shards"?: Array<Record<string, unknown>>;
                   "goal_config"?: (Record<string, unknown>) | null;
@@ -137861,6 +138278,7 @@ export interface operations {
                   "monitor_bindings"?: (Record<string, unknown>) | null;
                   "monitor_warnings"?: Array<string>;
                   "name": string;
+                  "owner_controller_id"?: string;
                   "paused_at"?: (string) | null;
                   "pending_reason"?: string;
                   "pending_since"?: (string) | null;
@@ -139515,6 +139933,20 @@ export interface operations {
               "wrapping_key_status": string;
             }>;
             "generated_at": string;
+            "scale_state"?: ({
+              "desired_replicas": number;
+              "desired_slots": number;
+              "draining_slots": Array<number>;
+              "held_desired_replicas": number;
+              "last_scale_in_at"?: (string) | null;
+              "last_scale_out_at"?: (string) | null;
+              "manual_drain_slots": Array<number>;
+              "max_slots": number;
+              "retired_slots": Array<number>;
+              "retiring_instance_id"?: string;
+              "standbys": number;
+              "updated_at"?: string;
+            }) | null;
           };
         };
       };
@@ -152326,6 +152758,7 @@ export interface operations {
               "resolved_by"?: string;
               "status"?: string;
             }) | null;
+            "execution_slot"?: (number) | null;
             "folder_id"?: (string) | null;
             "generator_shards"?: Array<{
               "group": string;
@@ -157768,6 +158201,7 @@ export interface operations {
             }) | null;
             "monitor_warnings"?: Array<string>;
             "name": string;
+            "owner_controller_id"?: string;
             "paused_at"?: (string) | null;
             "pending_reason"?: string;
             "pending_since"?: (string) | null;
@@ -175054,6 +175488,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -177000,6 +177435,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -178015,6 +178451,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -179961,6 +180398,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -180976,6 +181414,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -182922,6 +183361,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -183937,6 +184377,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -185883,6 +186324,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -186898,6 +187340,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -188844,6 +189287,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -193648,6 +194092,7 @@ export interface operations {
               "resolved_by"?: string;
               "status"?: string;
             }) | null;
+            "execution_slot"?: (number) | null;
             "folder_id"?: (string) | null;
             "generator_shards"?: Array<{
               "group": string;
@@ -199090,6 +199535,7 @@ export interface operations {
             }) | null;
             "monitor_warnings"?: Array<string>;
             "name": string;
+            "owner_controller_id"?: string;
             "paused_at"?: (string) | null;
             "pending_reason"?: string;
             "pending_since"?: (string) | null;
@@ -200710,6 +201156,62 @@ export interface operations {
         };
       };
       "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleResumeControllerSlot": {
+    parameters: {
+      "path": {
+        "slot": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "desired_replicas": number;
+            "desired_slots": number;
+            "draining_slots": Array<number>;
+            "held_desired_replicas": number;
+            "last_scale_in_at"?: (string) | null;
+            "last_scale_out_at"?: (string) | null;
+            "manual_drain_slots": Array<number>;
+            "max_slots": number;
+            "retired_slots": Array<number>;
+            "retiring_instance_id"?: string;
+            "standbys": number;
+            "updated_at"?: string;
+          }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -235216,6 +235718,7 @@ export interface operations {
               "resolved_by"?: string;
               "status"?: string;
             }) | null;
+            "execution_slot"?: (number) | null;
             "folder_id"?: (string) | null;
             "generator_shards"?: Array<{
               "group": string;
@@ -240658,6 +241161,7 @@ export interface operations {
             }) | null;
             "monitor_warnings"?: Array<string>;
             "name": string;
+            "owner_controller_id"?: string;
             "paused_at"?: (string) | null;
             "pending_reason"?: string;
             "pending_since"?: (string) | null;
@@ -256328,11 +256832,13 @@ export interface operations {
           "controller_scaling"?: {
             "max_active_metric_streams_per_slot"?: number;
             "max_hosted_sessions_per_slot"?: number;
+            "max_slots"?: number;
             "placement_threshold"?: number;
             "release_hysteresis"?: number;
             "scale_in_cooldown_seconds"?: number;
             "scale_out_cooldown_seconds"?: number;
             "scale_out_threshold"?: number;
+            "standbys"?: (number) | null;
           };
           "expected_revision"?: string;
           "general"?: {
@@ -256596,11 +257102,13 @@ export interface operations {
             "controller_scaling": {
               "max_active_metric_streams_per_slot": number;
               "max_hosted_sessions_per_slot": number;
+              "max_slots"?: number;
               "placement_threshold": number;
               "release_hysteresis": number;
               "scale_in_cooldown_seconds": number;
               "scale_out_cooldown_seconds": number;
               "scale_out_threshold": number;
+              "standbys"?: (number) | null;
             };
             "general": {
               "api_endpoint": string;
@@ -264908,6 +265416,12 @@ export interface paths {
   };
   "/api/v1/system/controllers": {
     "get": operations["handleListControllerInstances"];
+  };
+  "/api/v1/system/controllers/slots/{slot}/drain": {
+    "post": operations["handleDrainControllerSlot"];
+  };
+  "/api/v1/system/controllers/slots/{slot}/resume": {
+    "post": operations["handleResumeControllerSlot"];
   };
   "/api/v1/system/database/capabilities": {
     "get": operations["handleGetDatabaseBrowserCapabilities"];

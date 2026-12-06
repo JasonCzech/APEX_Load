@@ -8,7 +8,8 @@ import LoadPlanChart from '../LoadPlanChart'
 import { LOAD_PLAN_COLORS } from '../loadPlanSteps'
 import type { MetricsHistoryPoint, RunArchiveReport, TestRunManifest, TestRunManifestScript, TestSummary } from '../../types'
 import type { useExecutionTestManifest } from '../useExecutionTestManifest'
-import { executionDate, executionFacts, executionLoadPlan, executionLoadPoints, executionObservedLoad, executionPauses, recordedNumber } from './executionPresentation'
+import { executionFacts, executionLoadPlan, executionLoadPoints, executionObservedLoad, executionPauses, recordedNumber, recordedTime } from './executionPresentation'
+import { reportTime, reportTimeZone } from './metricVocabulary'
 import { formatTimeLong } from '../../utils/timeUtils'
 import { copyTextToClipboard } from '../../utils/clipboardUtils'
 import { EffectiveRuntimeSettingsView } from '../runtime-settings/EffectiveRuntimeSettingsView'
@@ -19,6 +20,19 @@ import { formatGroupInitialization } from '../testExecutionScenarioModel'
 import EmptyState from '../ux/EmptyState'
 import LoadingState from '../ux/LoadingState'
 import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../../appRouting'
+
+/** A recorded run time in the viewer's zone. The zone is not repeated here: the card names it once. */
+function runTime(value?: string): string {
+  const time = recordedTime(value)
+  return time === undefined ? 'Not recorded' : reportTime(time, 'cell')
+}
+
+/** Names the zone of a card's run times once, as of the first one recorded. */
+function RunTimeZoneNote({ times, imported = false }: { times: (string | undefined)[]; imported?: boolean }) {
+  const first = times.map(recordedTime).find(time => time !== undefined)
+  if (first === undefined) return null
+  return <p className="run-report-muted">Times are in {reportTimeZone(first)}, your time zone{imported ? ', not the source controller’s' : ''}.</p>
+}
 
 export function RunExecutionFacts({ test, report, manifest }: { test: TestSummary; report: RunArchiveReport | null; manifest?: TestRunManifest | null }) {
   const facts = executionFacts(test, report, manifest)
@@ -35,7 +49,7 @@ export function RetainedRunMetrics({ test }: { test: TestSummary }) {
   const metrics = test.live_metrics
   return <section className="run-report-panel" aria-label="Retained controller sample">
     <h2>Retained controller sample</h2>
-    <p>Captured at {executionDate(metrics?.timestamp)}. The metric population and aggregation window are not established for this retained record. These values are not whole-run result KPIs.</p>
+    <p>Captured at {runTime(metrics?.timestamp)}{recordedTime(metrics?.timestamp) === undefined ? '' : ` ${reportTimeZone(metrics?.timestamp)}`}. The metric population and aggregation window are not established for this retained record. These values are not whole-run result KPIs.</p>
     {metrics ? <>
       <p role="status">Historical sample. VUsers at capture do not indicate currently running VUsers.</p>
       <dl className="run-execution-facts">
@@ -54,10 +68,11 @@ export function RetainedRunDiagnostics({ test }: { test: TestSummary }) {
   return <section className="run-report-panel" aria-label="Retained diagnostics">
     <h2>Retained diagnostics</h2>
     <p>These records describe the last retained sample, not current system health or a successful run outcome.</p>
+    <RunTimeZoneNote times={[sample?.timestamp, telemetry?.generator_published_at, telemetry?.controller_received_at]} />
     <dl className="run-execution-facts">
-      <div><dt>Metric capture</dt><dd>{executionDate(sample?.timestamp)}</dd></div>
-      <div><dt>Generator publish</dt><dd>{executionDate(telemetry?.generator_published_at)}</dd></div>
-      <div><dt>Controller receive</dt><dd>{executionDate(telemetry?.controller_received_at)}</dd></div>
+      <div><dt>Metric capture</dt><dd>{runTime(sample?.timestamp)}</dd></div>
+      <div><dt>Generator publish</dt><dd>{runTime(telemetry?.generator_published_at)}</dd></div>
+      <div><dt>Controller receive</dt><dd>{runTime(telemetry?.controller_received_at)}</dd></div>
     </dl>
     <p>Archived transaction diagnostics are unavailable. Review the recorded execution reason and retained events for the available failure evidence.</p>
   </section>
@@ -67,7 +82,7 @@ export function RetainedRunDiagnostics({ test }: { test: TestSummary }) {
 function scriptRevisionText(script: TestRunManifestScript | undefined): string {
   if (!script?.script_version && !script?.script_saved_at) return 'Not recorded'
   const version = script.script_version ? `Version ${script.script_version}` : 'Unversioned'
-  return script.script_saved_at ? `${version}, saved ${executionDate(script.script_saved_at)}` : version
+  return script.script_saved_at ? `${version}, saved ${runTime(script.script_saved_at)}` : version
 }
 
 interface Props {
@@ -289,6 +304,7 @@ export default function RunExecutionDetails({
           labelled section, by canonical group, rather than a disclosure in a table cell. */}
       {facts.groups.length > 0 && <section className="run-report-panel" aria-label="Group runtime settings" data-testid="run-execution-runtime-settings">
         <h2>Group runtime settings</h2>
+        <RunTimeZoneNote times={(manifest?.scripts || []).map(script => script.script_saved_at)} />
         {scriptValuesRecorded
           ? <p>What each group ran with, by settings group: the run and group overrides, and the script&apos;s own key values. Choose Show all effective settings to list every setting with its value and source.</p>
           : <p>What each group ran with beyond its script: the run, scenario and group overrides, by settings group. Settings not listed run with the script&apos;s own values, or the engine default where the script sets none; choose Show every setting to list the rest.</p>}
@@ -336,16 +352,17 @@ export default function RunExecutionDetails({
     </>}
     <section className="run-report-panel" aria-label="Execution events">
       <h2>Execution events</h2>
+      <RunTimeZoneNote times={[facts.started, test.created_at, facts.ended, ...events.map(event => event.created_at)]} />
       <dl className="run-execution-facts">
-        <div><dt>Created</dt><dd>{executionDate(test.created_at)}</dd></div>
-        <div><dt>Started</dt><dd>{executionDate(facts.started)}</dd></div>
-        <div><dt>Ended</dt><dd>{executionDate(facts.ended)}</dd></div>
+        <div><dt>Created</dt><dd>{runTime(test.created_at)}</dd></div>
+        <div><dt>Started</dt><dd>{runTime(facts.started)}</dd></div>
+        <div><dt>Ended</dt><dd>{runTime(facts.ended)}</dd></div>
       </dl>
       {manifestLoading && <LoadingState what="retained events" inline />}
       {manifestError && <p role="alert">{manifestError} <button type="button" className="btn btn-secondary" onClick={() => void reloadManifest()}>Retry records</button></p>}
       {events.length > 0 ? <>
         <ol className="run-execution-events">{visibleEvents.map(event => <li key={event.id}>
-          <strong>{event.label}</strong><span>{executionDate(event.created_at)}{event.status ? ` · ${event.status}` : ''}</span>
+          <strong>{event.label}</strong><span>{runTime(event.created_at)}{event.status ? ` · ${event.status}` : ''}</span>
         </li>)}</ol>
         {events.length > COLLAPSED_EVENT_LIMIT && (
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAllEvents(prev => !prev)}>
@@ -357,6 +374,7 @@ export default function RunExecutionDetails({
     {test.imported_from && (
       <section className="run-report-panel" aria-label="Import provenance">
         <h2>Import provenance</h2>
+        <RunTimeZoneNote times={[test.imported_from.exported_at, test.imported_from.imported_at]} imported />
         <dl className="run-execution-facts">
           {test.imported_from.source_domain_name && <div><dt>Source domain</dt><dd>{test.imported_from.source_domain_name}</dd></div>}
           {test.imported_from.source_project_name && <div><dt>Source project</dt><dd>{test.imported_from.source_project_name}</dd></div>}
@@ -364,9 +382,9 @@ export default function RunExecutionDetails({
           {test.imported_from.source_release_name && <div><dt>Source release</dt><dd>{test.imported_from.source_release_name}</dd></div>}
           {(test.imported_from.source_ref_key || test.imported_from.source_test_id) && <div><dt>Source run</dt><dd><code className="run-execution-code">{test.imported_from.source_ref_key || test.imported_from.source_test_id}</code></dd></div>}
           {test.imported_from.source_instance_version && <div><dt>Source version</dt><dd><code className="run-execution-code">{test.imported_from.source_instance_version}</code></dd></div>}
-          {test.imported_from.exported_at && <div><dt>Exported at</dt><dd>{executionDate(test.imported_from.exported_at)}</dd></div>}
+          {test.imported_from.exported_at && <div><dt>Exported at</dt><dd>{runTime(test.imported_from.exported_at)}</dd></div>}
           {test.imported_from.imported_by && <div><dt>Imported by</dt><dd>{test.imported_from.imported_by}</dd></div>}
-          <div><dt>Imported at</dt><dd>{executionDate(test.imported_from.imported_at)}</dd></div>
+          <div><dt>Imported at</dt><dd>{runTime(test.imported_from.imported_at)}</dd></div>
           {test.imported_from.format && <div><dt>Dataset format</dt><dd><code className="run-execution-code">{test.imported_from.format}</code></dd></div>}
         </dl>
       </section>
@@ -381,6 +399,7 @@ export default function RunExecutionDetails({
       <summary>Configuration and infrastructure evidence</summary>
       <div className="rr-disclosure-body">
         {manifest && !evidenceOnly && <TelemetryPolicy evidence={manifest.telemetry_policy} compact embedded />}
+        <RunTimeZoneNote times={[manifest?.generated_at]} />
         <dl className="manifest-definition-grid">
           <div className="manifest-definition">
             <dt>Record source</dt>
@@ -388,7 +407,7 @@ export default function RunExecutionDetails({
           </div>
           <div className="manifest-definition">
             <dt>Document generated</dt>
-            <dd>{executionDate(manifest?.generated_at)}</dd>
+            <dd>{runTime(manifest?.generated_at)}</dd>
           </div>
           <div className="manifest-definition">
             <dt>Configuration provenance</dt>

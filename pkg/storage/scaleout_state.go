@@ -18,6 +18,7 @@ type ScaleOutDisableBlockers struct {
 	ActiveWorkerSessions        bool
 	WorkerPoolsOrTargets        bool
 	ActiveWorkerCapacityIntents bool
+	ControllerScaleStateActive  bool
 }
 
 // Any reports whether any worker-slot state remains present.
@@ -28,7 +29,8 @@ func (b ScaleOutDisableBlockers) Any() bool {
 		b.PendingWorkerArchive ||
 		b.ActiveWorkerSessions ||
 		b.WorkerPoolsOrTargets ||
-		b.ActiveWorkerCapacityIntents
+		b.ActiveWorkerCapacityIntents ||
+		b.ControllerScaleStateActive
 }
 
 // Summary returns a human-readable list of active blocker categories.
@@ -54,6 +56,9 @@ func (b ScaleOutDisableBlockers) Summary() string {
 	}
 	if b.ActiveWorkerCapacityIntents {
 		parts = append(parts, "worker-slot provisioning requests or capacity intents")
+	}
+	if b.ControllerScaleStateActive {
+		parts = append(parts, "active multi-controller autoscaling or drain state")
 	}
 	return strings.Join(parts, ", ")
 }
@@ -174,6 +179,24 @@ func (s *SQLiteStore) CheckScaleOutDisableBlockersContext(ctx context.Context) (
 				SELECT 1 FROM capacity_instance_intents WHERE execution_slot > 0 AND state <> ?
 			)`, CapacityIntentTerminated).Scan(&blockers.ActiveWorkerCapacityIntents); err != nil {
 			return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot capacity intents: %w", err)
+		}
+	}
+
+	hasScaleState, err := s.tableHasColumnTx(ctx, tx, "controller_scale_state", "desired_slots")
+	if err != nil {
+		return ScaleOutDisableBlockers{}, fmt.Errorf("inspect controller_scale_state schema: %w", err)
+	}
+	if hasScaleState {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM controller_scale_state
+			WHERE desired_slots > 1
+			   OR held_desired_replicas > 0
+			   OR draining_slots_json <> '[]'
+			   OR manual_drain_slots_json <> '[]'
+			   OR retired_slots_json <> '[]'
+			   OR retiring_instance_id <> ''
+		)`).Scan(&blockers.ControllerScaleStateActive); err != nil {
+			return ScaleOutDisableBlockers{}, fmt.Errorf("check controller scale state: %w", err)
 		}
 	}
 

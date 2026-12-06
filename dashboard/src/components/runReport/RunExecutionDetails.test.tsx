@@ -3,7 +3,7 @@ import { act, StrictMode, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MetricsHistoryPoint, TestSummary } from '../../types'
-import RunExecutionDetails from './RunExecutionDetails'
+import RunExecutionDetails, { RetainedRunDiagnostics, RetainedRunMetrics } from './RunExecutionDetails'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -275,6 +275,74 @@ describe('RunExecutionDetails load timeline', () => {
     expect(section.textContent).toContain('ALPHA-RUN-42')
     expect(section.textContent).toContain('alice@beta.test')
     expect(section.textContent).toContain('apexload.run_dataset')
+  })
+
+  // The report time rule: a card names the viewer's zone once, in its header,
+  // and shows each time as local date and time without it.
+  const zoneAt = (iso: string) => new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(new Date(iso)).find(part => part.type === 'timeZoneName')?.value
+  const localTime = (iso: string) => new Date(iso).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
+  const fact = (section: Element, label: string) => Array.from(section.querySelectorAll('dt')).find(term => term.textContent === label)?.nextElementSibling?.textContent
+  const zoneNotes = (section: Element) => Array.from(section.querySelectorAll('p')).filter(note => note.textContent?.startsWith('Times are in '))
+
+  it('names the zone once per card and shows each run time without it', async () => {
+    const timed: TestSummary = {
+      ...run,
+      created_at: '2026-10-11T21:59:00Z',
+      imported_from: { imported_at: '2026-10-12T08:00:00Z', exported_at: '2026-10-12T07:30:00Z', format: 'apexload.run_dataset' },
+    } as TestSummary
+    const recorded = { ...(manifestModel as object), manifest: {
+      generated_at: '2026-10-11T22:03:00Z',
+      runtime_changes: [{ id: 'e1', label: 'Run paused', created_at: '2026-10-11T22:01:00Z', status: 'applied' }],
+      scripts: [{ group_name: 'Browse', protocol: 'http', script_version: 3, script_saved_at: '2026-10-10T09:15:00Z' }],
+    } } as never
+    await act(async () => root.render(<RunExecutionDetails test={timed} report={null} history={[]} manifestModel={recorded} />))
+
+    const events = container.querySelector('[aria-label="Execution events"]')!
+    expect(zoneNotes(events).map(note => note.textContent)).toEqual([`Times are in ${zoneAt('2026-10-11T22:00:00Z')}, your time zone.`])
+    expect(fact(events, 'Created')).toBe(localTime('2026-10-11T21:59:00Z'))
+    expect(fact(events, 'Started')).toBe(localTime('2026-10-11T22:00:00Z'))
+    expect(fact(events, 'Ended')).toBe(localTime('2026-10-11T22:02:00Z'))
+    expect(events.querySelector('.run-execution-events li span')?.textContent).toBe(`${localTime('2026-10-11T22:01:00Z')} · applied`)
+
+    // An imported run's times are the viewer's too, and the card says so.
+    const provenance = container.querySelector('[aria-label="Import provenance"]')!
+    expect(zoneNotes(provenance).map(note => note.textContent)).toEqual([`Times are in ${zoneAt('2026-10-12T07:30:00Z')}, your time zone, not the source controller’s.`])
+    expect(fact(provenance, 'Exported at')).toBe(localTime('2026-10-12T07:30:00Z'))
+    expect(fact(provenance, 'Imported at')).toBe(localTime('2026-10-12T08:00:00Z'))
+
+    const groups = container.querySelector('[aria-label="Group runtime settings"]')!
+    expect(zoneNotes(groups).map(note => note.textContent)).toEqual([`Times are in ${zoneAt('2026-10-10T09:15:00Z')}, your time zone.`])
+    expect(fact(groups, 'Script revision')).toBe(`Version 3, saved ${localTime('2026-10-10T09:15:00Z')}`)
+
+    const records = container.querySelector('.run-execution-records')!
+    expect(zoneNotes(records)).toHaveLength(1)
+    expect(fact(records, 'Document generated')).toBe(localTime('2026-10-11T22:03:00Z'))
+
+    // No value on the page carries the zone itself.
+    const zone = String(zoneAt('2026-10-11T22:00:00Z'))
+    for (const value of Array.from(container.querySelectorAll('dd, .run-execution-events li span'))) expect(value.textContent, value.textContent || '').not.toContain(zone)
+  })
+
+  it('leaves the zone note out of a card with no recorded time', async () => {
+    const untimed = { ...run, started_at: undefined, ended_at: undefined } as TestSummary
+    await act(async () => root.render(<RunExecutionDetails test={untimed} report={null} history={[]} manifestModel={manifestModel} />))
+    const events = container.querySelector('[aria-label="Execution events"]')!
+    expect(zoneNotes(events)).toHaveLength(0)
+    expect(fact(events, 'Started')).toBe('Not recorded')
+    expect(zoneNotes(container.querySelector('.run-execution-records')!)).toHaveLength(0)
+  })
+
+  it('names the zone once on the retained sample cards', async () => {
+    const sampled = { ...run, live_metrics: { timestamp: '2026-10-11T22:01:30Z', active_vusers: 4, total_transactions: 10, total_errors: 0, telemetry: { generator_published_at: '2026-10-11T22:01:29Z', controller_received_at: '2026-10-11T22:01:30Z' } } } as unknown as TestSummary
+    await act(async () => root.render(<><RetainedRunMetrics test={sampled} /><RetainedRunDiagnostics test={sampled} /></>))
+    const zone = zoneAt('2026-10-11T22:01:30Z')
+    // One time in a sentence carries its zone with it.
+    expect(container.querySelector('[aria-label="Retained controller sample"] p')?.textContent).toContain(`Captured at ${localTime('2026-10-11T22:01:30Z')} ${zone}. `)
+    const diagnostics = container.querySelector('[aria-label="Retained diagnostics"]')!
+    expect(zoneNotes(diagnostics).map(note => note.textContent)).toEqual([`Times are in ${zone}, your time zone.`])
+    expect(fact(diagnostics, 'Metric capture')).toBe(localTime('2026-10-11T22:01:30Z'))
+    expect(fact(diagnostics, 'Generator publish')).toBe(localTime('2026-10-11T22:01:29Z'))
+    expect(fact(diagnostics, 'Controller receive')).toBe(localTime('2026-10-11T22:01:30Z'))
   })
 
   it('surfaces continue-on-error conflicts, collapsible multi-group disclosures, and returnTo links', async () => {

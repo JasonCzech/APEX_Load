@@ -215,6 +215,7 @@ func runController() (runErr error) {
 		KubeRestarter:                  restarter,
 		HAExecutionLeadership:          haLeaderElection,
 		ScaleOutEnabled:                scaleOutConfig.Enabled,
+		ScaleOutAutoscaling:            scaleOutConfig.Autoscaling,
 		ScaleOutMaxSlots:               scaleOutConfig.MaxSlots,
 		ScaleOutStandbys:               scaleOutConfig.Standbys,
 		ScaleOutPeerKeyFile:            scaleOutConfig.PeerKeyFile,
@@ -758,6 +759,10 @@ func (a kubeRestarterAdapter) RolloutRestart(ctx context.Context, kind string, n
 
 func (a kubeRestarterAdapter) ScaleStatefulSet(ctx context.Context, namespace string, name string, replicas int) error {
 	return a.client.ScaleStatefulSet(ctx, namespace, name, replicas)
+}
+
+func (a kubeRestarterAdapter) PatchPodAnnotations(ctx context.Context, namespace string, name string, annotations map[string]*string) error {
+	return a.client.PatchPodAnnotations(ctx, namespace, name, annotations)
 }
 
 func (a kubeRestarterAdapter) PodByIP(ctx context.Context, namespace string, selector string, ip string) (api.KubePodRef, error) {

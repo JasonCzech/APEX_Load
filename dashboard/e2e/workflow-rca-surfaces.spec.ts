@@ -1,6 +1,6 @@
 import { test, expect, seedScript, json, idOf, login } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
-import { pageClock } from './support/dates'
+import { pageClock, pageLocalTimestamp } from './support/dates'
 import { rcaTestReportView, rcaTestResponse, rcaTestSummary } from '../src/components/rca/rcaTestFixture'
 
 // A project administrator turns root-cause analysis on against the real
@@ -118,15 +118,17 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
   await timeline.getByRole('button', { name: 'Apply time range', exact: true }).click()
   await expect(timeline.getByLabel('Timeline window start', { exact: true })).toHaveValue('0')
   await expect(timeline.getByLabel('Start time', { exact: true })).toHaveValue('10s')
+  // Clock time is the browser's local time; an ISO timestamp names the same
+  // instants wherever the suite runs.
   await timeline.getByLabel('Time format', { exact: true }).selectOption('clock')
-  await timeline.getByLabel('Start time', { exact: true }).fill('12:03:00')
-  await timeline.getByLabel('End time', { exact: true }).fill('12:04:00')
+  await timeline.getByLabel('Start time', { exact: true }).fill('2026-10-05T12:03:00Z')
+  await timeline.getByLabel('End time', { exact: true }).fill('2026-10-05T12:04:00Z')
   await timeline.getByRole('button', { name: 'Apply time range', exact: true }).click()
   await expect(timeline.getByLabel('Timeline window start', { exact: true })).toHaveValue('17')
   await expect(timeline.getByLabel('Timeline window end', { exact: true })).toHaveValue('23')
   await timeline.getByRole('button', { name: 'Reset zoom', exact: true }).click()
-  await expect(timeline.getByLabel('Start time', { exact: true })).toHaveValue('2026-10-05T12:00:10.000Z')
-  await expect(timeline.getByLabel('End time', { exact: true })).toHaveValue('2026-10-05T12:10:00.000Z')
+  await expect(timeline.getByLabel('Start time', { exact: true })).toHaveValue(await pageLocalTimestamp(page, '2026-10-05T12:00:10.000Z'))
+  await expect(timeline.getByLabel('End time', { exact: true })).toHaveValue(await pageLocalTimestamp(page, '2026-10-05T12:10:00.000Z'))
   const markers = page.getByRole('list', { name: 'Root-cause markers', exact: true })
   await expect(markers).toContainText(`Symptom: Checkout · p95 latency +300 ms at ${await pageClock(page, '2026-10-05T12:03:20Z')} (#1 Resource pressure)`)
   await markers.screenshot({ path: testInfo.outputPath('performance-root-cause-markers.png') })

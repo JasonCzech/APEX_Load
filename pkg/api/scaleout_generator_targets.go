@@ -161,10 +161,45 @@ func (s *Server) effectiveMaxSlots() int {
 	if s == nil || !s.scaleOutEnabled {
 		return 1
 	}
+	if s.runner != nil {
+		if configured := s.runner.GetSystemSettings().ControllerScaling.MaxSlots; configured >= 1 {
+			if configured > 64 {
+				return 64
+			}
+			return configured
+		}
+	}
 	if s.scaleOutMaxSlots >= 1 {
+		if s.scaleOutMaxSlots > 64 {
+			return 64
+		}
 		return s.scaleOutMaxSlots
 	}
 	return 8
+}
+
+func (s *Server) effectiveStandbys() int {
+	if s == nil || !s.scaleOutEnabled {
+		return 0
+	}
+	if s.runner != nil {
+		if configured := s.runner.GetSystemSettings().ControllerScaling.Standbys; configured != nil {
+			if *configured < 0 {
+				return 0
+			}
+			if *configured > 64 {
+				return 64
+			}
+			return *configured
+		}
+	}
+	if s.scaleOutStandbys > 0 {
+		if s.scaleOutStandbys > 64 {
+			return 64
+		}
+		return s.scaleOutStandbys
+	}
+	return 0
 }
 
 func parseStaticExecutionTargetAddresses(target *storage.ExecutionTarget) []string {

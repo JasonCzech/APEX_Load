@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import type { RunArchiveAnalysisResponse, RunArchiveReport, TestSummary } from '../types'
 import RunReportPage from './RunReportPage'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
+import { useActiveTopbarContribution, type TopbarContribution } from '../hooks/TopbarContributionProvider'
+import { TopbarContributionProvider } from '../hooks/TopbarContributionRoot'
 import { rcaTestReportView, rcaTestResponse, rcaTestSummary } from './rca/rcaTestFixture'
 import timeAnatomyFixture from './runReport/__fixtures__/timeAnatomyReport.json'
 
@@ -151,7 +153,16 @@ vi.mock('./RunOutcomeSummary', () => ({
   RunMetricPopulations: () => <div data-testid="metric-populations" />,
 }))
 vi.mock('./runReport/RunReportKpiScorecard', () => ({ default: () => <section data-testid="kpis" /> }))
-vi.mock('./runReport/SynchronizedTimeline', () => ({ default: () => <section data-testid="timeline" /> }))
+// The timeline shows the view state it was given, and reports a zoom window or a graph choice.
+vi.mock('./runReport/SynchronizedTimeline', () => ({
+  default: ({ viewState, onViewStateChange }: { viewState?: Record<string, unknown>; onViewStateChange?: (change: Record<string, unknown>) => void }) => (
+    <section data-testid="timeline" data-view-state={JSON.stringify(viewState ?? null)}>
+      <button type="button" onClick={() => onViewStateChange?.({ from: 60000, to: 120000 })}>Zoom timeline</button>
+      <button type="button" onClick={() => onViewStateChange?.({ graphs: ['errors'], stage: undefined })}>Choose graphs</button>
+      <button type="button" onClick={() => onViewStateChange?.({ txOnly: true, tx: Array.from({ length: 6 }, (_, index) => `Transaction ${index + 1} ${'x'.repeat(300)}`) })}>Select long transactions</button>
+    </section>
+  ),
+}))
 vi.mock('./runReport/TransactionSlaScoreboard', () => ({ default: ({ onSelectAction, reportFocus }: { onSelectAction: (name: string) => void; reportFocus?: string }) => <section data-testid="scoreboard" data-report-focus={reportFocus}><button onClick={() => onSelectAction('Checkout')}>Inspect Checkout SLA</button></section> }))
 vi.mock('./runReport/RunReportDiagnostics', () => ({ default: ({ error }: { error?: string }) => <section data-testid="diagnostics">{error || ''}</section> }))
 vi.mock('./runReport/BusinessKeyLookup', () => ({
@@ -282,6 +293,149 @@ describe('RunReportPage', () => {
     } finally {
       errors.mockRestore()
     }
+  })
+
+  // The app shell renders again whenever the top bar's content changes, and
+  // hands the page a new onBack each time. A contribution that changed with
+  // onBack registered again on every render, which rendered the shell again:
+  // a loop that kept the timeline's deferred window from ever drawing.
+  it('registers its top-bar contribution once, however often the shell hands it a new onBack', async () => {
+    mocks.polling.test = buildTest('COMPLETE')
+    mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } } } as unknown as RunArchiveReport
+    // Every registration is a new active contribution: the top bar, read as the shell reads it.
+    const active: TopbarContribution[] = []
+    function TopBar() {
+      const contribution = useActiveTopbarContribution()
+      if (contribution && active[active.length - 1] !== contribution) active.push(contribution)
+      return <header data-testid="top-bar">{contribution?.secondaryActions?.map(action => <button key={action.id} type="button" onClick={action.onClick}>{action.label}</button>)}</header>
+    }
+    const backs = Array.from({ length: 6 }, () => vi.fn())
+    const shell = (onBack: () => void) => (
+      <TopbarContributionProvider>
+        <TopBar />
+        <RunReportPage testId="run-1" initialSection="summary" onBack={onBack} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+      </TopbarContributionProvider>
+    )
+    await act(async () => root.render(shell(backs[0])))
+    await act(async () => { await Promise.resolve() })
+    expect(active.length).toBeGreaterThan(0)
+    const registered = active.length
+    const contribution = active[active.length - 1]
+    expect(contribution).toMatchObject({ id: 'run-report', title: 'Checkout Run' })
+
+    for (const onBack of backs.slice(1)) {
+      await act(async () => root.render(shell(onBack)))
+      await act(async () => { await Promise.resolve() })
+    }
+    expect(active).toHaveLength(registered)
+    expect(active[active.length - 1]).toBe(contribution)
+
+    // The one registered action still reaches the onBack the shell handed over last.
+    await act(async () => buttonByText(container.querySelector('[data-testid="top-bar"]')!, 'Back to results')!.click())
+    expect(backs[5]).toHaveBeenCalledTimes(1)
+    for (const earlier of backs.slice(0, 5)) expect(earlier).not.toHaveBeenCalled()
+
+    // What the contribution does show still follows the run.
+    mocks.polling.test = { ...buildTest('COMPLETE'), name: 'Renamed run' }
+    await act(async () => root.render(shell(backs[5])))
+    await act(async () => { await Promise.resolve() })
+    expect(active).toHaveLength(registered + 1)
+    expect(active[active.length - 1]).toMatchObject({ id: 'run-report', title: 'Renamed run' })
+  })
+
+  describe('view state', () => {
+    const report = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } } } as unknown as RunArchiveReport
+    const timelineView = () => JSON.parse(container.querySelector('[data-testid="timeline"]')!.getAttribute('data-view-state')!)
+    // Longer than the page waits before it writes a change to the address.
+    const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 260)) })
+
+    it('opens on the address\'s view state, and writes a change back without navigating', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = report
+      const onViewQueryChange = vi.fn<(testId: string, query: string) => void>()
+      const page = (viewQuery?: string) => <RunReportPage testId="run-1" initialSection="performance" viewQuery={viewQuery} onViewQueryChange={onViewQueryChange} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+      await act(async () => root.render(page('graphs=vusers,p99,not-a-graph&from=1000&to=2000&stage=1&result=maybe')))
+      expect(timelineView()).toEqual({ graphs: ['vusers', 'p99'], from: 1000, to: 2000, stage: true })
+      onNavigateReport.mockClear()
+
+      // The timeline draws its own zoom window: the page takes a step up with
+      // the address, a moment later, rather than rendering for each one.
+      await act(async () => buttonByText(container, 'Zoom timeline')!.click())
+      expect(timelineView()).toEqual({ graphs: ['vusers', 'p99'], from: 1000, to: 2000, stage: true })
+      expect(onViewQueryChange).not.toHaveBeenCalled()
+      await settle()
+      expect(timelineView()).toEqual({ graphs: ['vusers', 'p99'], from: 60000, to: 120000, stage: true })
+      expect(onViewQueryChange).toHaveBeenCalledTimes(1)
+      expect(onViewQueryChange).toHaveBeenCalledWith('run-1', new URLSearchParams({ graphs: 'vusers,p99', from: '60000', to: '120000', stage: '1' }).toString())
+      // Looking at something else is not a navigation: it never asks about unsaved work.
+      expect(onNavigateReport).not.toHaveBeenCalled()
+
+      // Any other choice shows at once, keeps what it did not touch and drops what it cleared.
+      await act(async () => buttonByText(container, 'Choose graphs')!.click())
+      expect(timelineView()).toEqual({ graphs: ['errors'], from: 60000, to: 120000 })
+      expect(onViewQueryChange).toHaveBeenCalledTimes(1)
+      await settle()
+      expect(onViewQueryChange).toHaveBeenCalledTimes(2)
+      expect(onViewQueryChange).toHaveBeenLastCalledWith('run-1', new URLSearchParams({ graphs: 'errors', from: '60000', to: '120000' }).toString())
+
+      // The address answering with what was written changes nothing. An edited one is taken up.
+      await act(async () => root.render(page(onViewQueryChange.mock.calls[1][1])))
+      expect(timelineView()).toEqual({ graphs: ['errors'], from: 60000, to: 120000 })
+      await act(async () => root.render(page('from=5000&to=9000')))
+      expect(timelineView()).toEqual({ from: 5000, to: 9000 })
+      await settle()
+      expect(onViewQueryChange).toHaveBeenCalledTimes(2)
+      expect(onNavigateReport).not.toHaveBeenCalled()
+    })
+
+    it('does not carry one run\'s pending view state to the next run', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = report
+      const onViewQueryChange = vi.fn<(testId: string, query: string) => void>()
+      const page = (testId: string) => <RunReportPage testId={testId} initialSection="performance" onViewQueryChange={onViewQueryChange} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+      await act(async () => root.render(page('run-1')))
+      await act(async () => buttonByText(container, 'Zoom timeline')!.click())
+      await act(async () => buttonByText(container, 'Choose graphs')!.click())
+      expect(timelineView()).toEqual({ graphs: ['errors'], from: 60000, to: 120000 })
+      await act(async () => root.render(page('run-2')))
+      expect(timelineView()).toEqual({})
+      await settle()
+      expect(onViewQueryChange).not.toHaveBeenCalled()
+    })
+
+    it('includes the zoom window in the copied link', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = report
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+      const previousHash = window.location.hash
+      window.location.hash = '#/report/run-1?section=performance&lens=engineer&from=1&to=2'
+      try {
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" viewQuery="stage=1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await act(async () => buttonByText(container, 'Zoom timeline')!.click())
+        // The address has not caught up with the zoom yet; the link already has.
+        expect(window.location.hash).toBe('#/report/run-1?section=performance&lens=engineer&from=1&to=2')
+        await act(async () => buttonByText(container, 'Copy link')!.click())
+        expect(writeText).toHaveBeenCalledTimes(1)
+        expect(writeText).toHaveBeenCalledWith(`${window.location.href.split('#')[0]}#/report/run-1?section=performance&lens=engineer&from=60000&to=120000&stage=1`)
+        expect(container.textContent).toContain('Link copied. It opens this report, section, audience, and view for anyone with access to the project.')
+        expect(container.textContent).not.toContain('It carries the first')
+
+        // Names longer than an address can hold: the link takes the first of them, and says so.
+        await act(async () => buttonByText(container, 'Select long transactions')!.click())
+        expect(timelineView().tx).toHaveLength(6)
+        await act(async () => buttonByText(container, 'Copy link')!.click())
+        const link = new URLSearchParams(String(writeText.mock.lastCall?.[0]).split('?')[1])
+        expect(link.get('tx')?.split(',').map(name => name.slice(0, 14))).toEqual(['Transaction 1 ', 'Transaction 2 ', 'Transaction 3 ', 'Transaction 4 '])
+        expect(link.get('txonly')).toBe('1')
+        expect(container.textContent).toContain('It carries the first 4 of the 6 selected transactions: the names are longer than an address can hold.')
+      } finally {
+        window.location.hash = previousHash
+        if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+        else delete (navigator as { clipboard?: unknown }).clipboard
+      }
+    })
   })
 
   it('shows the time anatomy after the SLA scoreboard only when the report has one', async () => {

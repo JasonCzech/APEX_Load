@@ -9175,6 +9175,8 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          origin:
+                            type: string
                           p50_ms:
                             type: number
                             format: double
@@ -10071,6 +10073,8 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          origin:
+                            type: string
                           p50_ms:
                             type: number
                             format: double
@@ -10967,6 +10971,8 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          origin:
+                            type: string
                           p50_ms:
                             type: number
                             format: double
@@ -11863,6 +11869,8 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          origin:
+                            type: string
                           p50_ms:
                             type: number
                             format: double
@@ -12759,6 +12767,8 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          origin:
+                            type: string
                           p50_ms:
                             type: number
                             format: double
@@ -13655,6 +13665,8 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          origin:
+                            type: string
                           p50_ms:
                             type: number
                             format: double
@@ -14561,6 +14573,8 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          origin:
+                            type: string
                           p50_ms:
                             type: number
                             format: double
@@ -15457,6 +15471,8 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          origin:
+                            type: string
                           p50_ms:
                             type: number
                             format: double
@@ -16353,6 +16369,8 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          origin:
+                            type: string
                           p50_ms:
                             type: number
                             format: double
@@ -20573,6 +20591,8 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          origin:
+                            type: string
                           p50_ms:
                             type: number
                             format: double
@@ -20590,6 +20610,14 @@ paths:
                             format: double
                           percentile_quality:
                             type: string
+                          script_only:
+                            type: object
+                            properties:
+                              average_rate_per_second:
+                                type: number
+                                format: double
+                                nullable: true
+                            nullable: true
                           transactions:
                             type: integer
                             format: int64
@@ -21578,6 +21606,23 @@ paths:
                             websocket_dropped_messages:
                               type: integer
                               format: int64
+                          nullable: true
+                        throughput_attainment:
+                          type: object
+                          properties:
+                            basis:
+                              type: string
+                            missed_stages:
+                              type: integer
+                              format: int64
+                            stages:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: RunArchiveThroughputAttainmentStage'
+                                additionalProperties: true
+                            unit:
+                              type: string
                           nullable: true
                         throughput_missed_intervals:
                           type: integer
@@ -82034,6 +82079,10 @@ paths:
                                   description: 'Go type: RunArchiveExecutionPlanApprovalSnapshot'
                                   additionalProperties: true
                                   nullable: true
+                                execution_slot:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 folder_id:
                                   type: string
                                   nullable: true
@@ -82097,6 +82146,8 @@ paths:
                                   items:
                                     type: string
                                 name:
+                                  type: string
+                                owner_controller_id:
                                   type: string
                                 paused_at:
                                   type: string
@@ -116097,6 +116148,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -122563,6 +122618,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -125395,6 +125452,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -131861,6 +131922,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -134688,6 +134751,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -141154,6 +141221,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -143993,6 +144062,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -150459,6 +150532,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -153298,6 +153373,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -159764,6 +159843,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -162603,6 +162684,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -169069,6 +169154,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -171908,6 +171995,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -178374,6 +178465,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -469840,6 +469933,62 @@ paths:
                   generated_at:
                     type: string
                     format: date-time
+                  scale_state:
+                    type: object
+                    properties:
+                      desired_replicas:
+                        type: integer
+                        format: int64
+                      desired_slots:
+                        type: integer
+                        format: int64
+                      draining_slots:
+                        type: array
+                        items:
+                          type: integer
+                          format: int64
+                      held_desired_replicas:
+                        type: integer
+                        format: int64
+                      last_scale_in_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      last_scale_out_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      manual_drain_slots:
+                        type: array
+                        items:
+                          type: integer
+                          format: int64
+                      max_slots:
+                        type: integer
+                        format: int64
+                      retired_slots:
+                        type: array
+                        items:
+                          type: integer
+                          format: int64
+                      retiring_instance_id:
+                        type: string
+                      standbys:
+                        type: integer
+                        format: int64
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - desired_replicas
+                      - desired_slots
+                      - draining_slots
+                      - held_desired_replicas
+                      - manual_drain_slots
+                      - max_slots
+                      - retired_slots
+                      - standbys
+                    nullable: true
                 required:
                   - controllers
                   - generated_at
@@ -469871,6 +470020,230 @@ paths:
       tags:
         - System
       x-handler: handleListControllerInstances
+  /api/v1/system/controllers/slots/{slot}/drain:
+    post:
+      summary: Drain Controller Slot
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      operationId: handleDrainControllerSlot
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  desired_replicas:
+                    type: integer
+                    format: int64
+                  desired_slots:
+                    type: integer
+                    format: int64
+                  draining_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  held_desired_replicas:
+                    type: integer
+                    format: int64
+                  last_scale_in_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  last_scale_out_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  manual_drain_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  max_slots:
+                    type: integer
+                    format: int64
+                  retired_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  retiring_instance_id:
+                    type: string
+                  standbys:
+                    type: integer
+                    format: int64
+                  updated_at:
+                    type: string
+                    format: date-time
+                required:
+                  - desired_replicas
+                  - desired_slots
+                  - draining_slots
+                  - held_desired_replicas
+                  - manual_drain_slots
+                  - max_slots
+                  - retired_slots
+                  - standbys
+                nullable: true
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      parameters:
+        - name: slot
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - System
+      x-handler: handleDrainControllerSlot
+  /api/v1/system/controllers/slots/{slot}/resume:
+    post:
+      summary: Resume Controller Slot
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      operationId: handleResumeControllerSlot
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  desired_replicas:
+                    type: integer
+                    format: int64
+                  desired_slots:
+                    type: integer
+                    format: int64
+                  draining_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  held_desired_replicas:
+                    type: integer
+                    format: int64
+                  last_scale_in_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  last_scale_out_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  manual_drain_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  max_slots:
+                    type: integer
+                    format: int64
+                  retired_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  retiring_instance_id:
+                    type: string
+                  standbys:
+                    type: integer
+                    format: int64
+                  updated_at:
+                    type: string
+                    format: date-time
+                required:
+                  - desired_replicas
+                  - desired_slots
+                  - draining_slots
+                  - held_desired_replicas
+                  - manual_drain_slots
+                  - max_slots
+                  - retired_slots
+                  - standbys
+                nullable: true
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      parameters:
+        - name: slot
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - System
+      x-handler: handleResumeControllerSlot
   /api/v1/system/database/capabilities:
     get:
       summary: Get Database Browser Capabilities
@@ -475058,6 +475431,9 @@ paths:
                       max_hosted_sessions_per_slot:
                         type: integer
                         format: int64
+                      max_slots:
+                        type: integer
+                        format: int64
                       placement_threshold:
                         type: number
                         format: double
@@ -475073,6 +475449,10 @@ paths:
                       scale_out_threshold:
                         type: number
                         format: double
+                      standbys:
+                        type: integer
+                        format: int64
+                        nullable: true
                     required:
                       - max_active_metric_streams_per_slot
                       - max_hosted_sessions_per_slot
@@ -475770,6 +476150,9 @@ paths:
                     max_hosted_sessions_per_slot:
                       type: integer
                       format: int64
+                    max_slots:
+                      type: integer
+                      format: int64
                     placement_threshold:
                       type: number
                       format: double
@@ -475785,6 +476168,10 @@ paths:
                     scale_out_threshold:
                       type: number
                       format: double
+                    standbys:
+                      type: integer
+                      format: int64
+                      nullable: true
                   additionalProperties: false
                 expected_revision:
                   type: string
@@ -476426,6 +476813,9 @@ paths:
                       max_hosted_sessions_per_slot:
                         type: integer
                         format: int64
+                      max_slots:
+                        type: integer
+                        format: int64
                       placement_threshold:
                         type: number
                         format: double
@@ -476441,6 +476831,10 @@ paths:
                       scale_out_threshold:
                         type: number
                         format: double
+                      standbys:
+                        type: integer
+                        format: int64
+                        nullable: true
                     required:
                       - max_active_metric_streams_per_slot
                       - max_hosted_sessions_per_slot
@@ -486089,6 +486483,10 @@ paths:
                       status:
                         type: string
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
+                    nullable: true
                   folder_id:
                     type: string
                     nullable: true
@@ -504238,6 +504636,8 @@ paths:
                     items:
                       type: string
                   name:
+                    type: string
+                  owner_controller_id:
                     type: string
                   paused_at:
                     type: string
@@ -510034,6 +510434,10 @@ paths:
                       status:
                         type: string
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
+                    nullable: true
                   folder_id:
                     type: string
                     nullable: true
@@ -528183,6 +528587,8 @@ paths:
                     items:
                       type: string
                   name:
+                    type: string
+                  owner_controller_id:
                     type: string
                   paused_at:
                     type: string
@@ -550992,6 +551398,8 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        origin:
+                          type: string
                         p50_ms:
                           type: number
                           format: double
@@ -552297,6 +552705,8 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        origin:
+                          type: string
                         p50_ms:
                           type: number
                           format: double
@@ -553602,6 +554012,8 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        origin:
+                          type: string
                         p50_ms:
                           type: number
                           format: double
@@ -554907,6 +555319,8 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        origin:
+                          type: string
                         p50_ms:
                           type: number
                           format: double
@@ -556212,6 +556626,8 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        origin:
+                          type: string
                         p50_ms:
                           type: number
                           format: double
@@ -557517,6 +557933,8 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        origin:
+                          type: string
                         p50_ms:
                           type: number
                           format: double
@@ -558832,6 +559250,8 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        origin:
+                          type: string
                         p50_ms:
                           type: number
                           format: double
@@ -560137,6 +560557,8 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        origin:
+                          type: string
                         p50_ms:
                           type: number
                           format: double
@@ -561442,6 +561864,8 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        origin:
+                          type: string
                         p50_ms:
                           type: number
                           format: double
@@ -562097,12 +562521,21 @@ paths:
                                   type: number
                                   format: double
                                   nullable: true
+                                script_only:
+                                  type: object
+                                  description: 'Go type: ArchiveScriptOnlyPopulation'
+                                  additionalProperties: true
+                                  nullable: true
                           totals:
                             type: object
                             properties:
                               average_rate_per_second:
                                 type: number
                                 format: double
+                                nullable: true
+                              script_only:
+                                type: object
+                                additionalProperties: true
                                 nullable: true
                         required:
                           - items
@@ -569845,6 +570278,8 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        origin:
+                          type: string
                         p50_ms:
                           type: number
                           format: double
@@ -569862,6 +570297,1085 @@ paths:
                           format: double
                         percentile_quality:
                           type: string
+                        script_only:
+                          type: object
+                          properties:
+                            average_rate_per_second:
+                              type: number
+                              format: double
+                              nullable: true
+                            avg_response_ms:
+                              type: number
+                              format: double
+                            diagnostic_findings:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            error_pct:
+                              type: number
+                              format: double
+                            errors:
+                              type: integer
+                              format: int64
+                            grpc:
+                              type: object
+                              properties:
+                                call_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                deadline_budget_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                deadline_observed:
+                                  type: integer
+                                  format: int64
+                                decode_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                encode_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                first_message_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                messages_received:
+                                  type: integer
+                                  format: int64
+                                messages_sent:
+                                  type: integer
+                                  format: int64
+                                method:
+                                  type: string
+                                mixed_methods:
+                                  type: boolean
+                                mode:
+                                  type: string
+                                near_deadline:
+                                  type: integer
+                                  format: int64
+                                receive_limit_reached:
+                                  type: integer
+                                  format: int64
+                                request_bytes:
+                                  type: integer
+                                  format: int64
+                                response_bytes:
+                                  type: integer
+                                  format: int64
+                                samples:
+                                  type: integer
+                                  format: int64
+                                status_counts:
+                                  type: array
+                                  items:
+                                    type: integer
+                                    format: int64
+                                unavailable_status:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - call_ms
+                                - deadline_budget_ms
+                                - decode_ms
+                                - encode_ms
+                                - first_message_ms
+                                - messages_received
+                                - messages_sent
+                                - receive_limit_reached
+                                - request_bytes
+                                - response_bytes
+                                - samples
+                                - status_counts
+                                - unavailable_status
+                              nullable: true
+                            java_http:
+                              type: object
+                              properties:
+                                base64_decode_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                base64_encode_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                base64_per_retained:
+                                  type: object
+                                  properties:
+                                    denominator_bytes:
+                                      type: integer
+                                      format: int64
+                                    numerator_bytes:
+                                      type: integer
+                                      format: int64
+                                    overflow:
+                                      type: boolean
+                                    samples:
+                                      type: integer
+                                      format: int64
+                                  required:
+                                    - denominator_bytes
+                                    - numerator_bytes
+                                    - samples
+                                base64_work:
+                                  type: object
+                                  properties:
+                                    base64_ms:
+                                      type: number
+                                      format: double
+                                    enclosing_ms:
+                                      type: number
+                                      format: double
+                                    samples:
+                                      type: integer
+                                      format: int64
+                                  required:
+                                    - base64_ms
+                                    - enclosing_ms
+                                    - samples
+                                contained_object_footprint:
+                                  type: object
+                                  properties:
+                                    codec_samples:
+                                      type: integer
+                                      format: int64
+                                    java_deserialization_ms:
+                                      type: object
+                                      properties:
+                                        buckets:
+                                          type: array
+                                          items:
+                                            type: integer
+                                            format: int64
+                                        count:
+                                          type: integer
+                                          format: int64
+                                        max:
+                                          type: number
+                                          format: double
+                                        min:
+                                          type: number
+                                          format: double
+                                        sum:
+                                          type: number
+                                          format: double
+                                      required:
+                                        - buckets
+                                        - count
+                                        - max
+                                        - min
+                                        - sum
+                                    java_reachable_graph_bytes:
+                                      type: object
+                                      properties:
+                                        count:
+                                          type: integer
+                                          format: int64
+                                        max_bytes:
+                                          type: integer
+                                          format: int64
+                                        min_bytes:
+                                          type: integer
+                                          format: int64
+                                        overflow:
+                                          type: boolean
+                                        sum_bytes:
+                                          type: integer
+                                          format: int64
+                                      required:
+                                        - count
+                                        - max_bytes
+                                        - min_bytes
+                                        - sum_bytes
+                                    java_serialization_ms:
+                                      type: object
+                                      properties:
+                                        buckets:
+                                          type: array
+                                          items:
+                                            type: integer
+                                            format: int64
+                                        count:
+                                          type: integer
+                                          format: int64
+                                        max:
+                                          type: number
+                                          format: double
+                                        min:
+                                          type: number
+                                          format: double
+                                        sum:
+                                          type: number
+                                          format: double
+                                      required:
+                                        - buckets
+                                        - count
+                                        - max
+                                        - min
+                                        - sum
+                                    java_shallow_object_bytes:
+                                      type: object
+                                      properties:
+                                        count:
+                                          type: integer
+                                          format: int64
+                                        max_bytes:
+                                          type: integer
+                                          format: int64
+                                        min_bytes:
+                                          type: integer
+                                          format: int64
+                                        overflow:
+                                          type: boolean
+                                        sum_bytes:
+                                          type: integer
+                                          format: int64
+                                      required:
+                                        - count
+                                        - max_bytes
+                                        - min_bytes
+                                        - sum_bytes
+                                    jvm_version:
+                                      type: string
+                                    max_depth:
+                                      type: integer
+                                      format: int64
+                                    max_nodes:
+                                      type: integer
+                                      format: int64
+                                    reachable_graph_fallback_bytes:
+                                      type: object
+                                      properties:
+                                        count:
+                                          type: integer
+                                          format: int64
+                                        max_bytes:
+                                          type: integer
+                                          format: int64
+                                        min_bytes:
+                                          type: integer
+                                          format: int64
+                                        overflow:
+                                          type: boolean
+                                        sum_bytes:
+                                          type: integer
+                                          format: int64
+                                      required:
+                                        - count
+                                        - max_bytes
+                                        - min_bytes
+                                        - sum_bytes
+                                    reachable_graph_method:
+                                      type: string
+                                    retained_heap_note:
+                                      type: string
+                                    samples:
+                                      type: integer
+                                      format: int64
+                                    serialized_bytes:
+                                      type: object
+                                      properties:
+                                        count:
+                                          type: integer
+                                          format: int64
+                                        max_bytes:
+                                          type: integer
+                                          format: int64
+                                        min_bytes:
+                                          type: integer
+                                          format: int64
+                                        overflow:
+                                          type: boolean
+                                        sum_bytes:
+                                          type: integer
+                                          format: int64
+                                      required:
+                                        - count
+                                        - max_bytes
+                                        - min_bytes
+                                        - sum_bytes
+                                    shallow_available_samples:
+                                      type: integer
+                                      format: int64
+                                    shallow_fallback_bytes:
+                                      type: object
+                                      properties:
+                                        count:
+                                          type: integer
+                                          format: int64
+                                        max_bytes:
+                                          type: integer
+                                          format: int64
+                                        min_bytes:
+                                          type: integer
+                                          format: int64
+                                        overflow:
+                                          type: boolean
+                                        sum_bytes:
+                                          type: integer
+                                          format: int64
+                                      required:
+                                        - count
+                                        - max_bytes
+                                        - min_bytes
+                                        - sum_bytes
+                                    shallow_method:
+                                      type: string
+                                    traversal_exhausted_samples:
+                                      type: integer
+                                      format: int64
+                                    unavailable_reason:
+                                      type: string
+                                    unavailable_samples:
+                                      type: integer
+                                      format: int64
+                                    unique_objects:
+                                      type: object
+                                      properties:
+                                        count:
+                                          type: integer
+                                          format: int64
+                                        max_bytes:
+                                          type: integer
+                                          format: int64
+                                        min_bytes:
+                                          type: integer
+                                          format: int64
+                                        overflow:
+                                          type: boolean
+                                        sum_bytes:
+                                          type: integer
+                                          format: int64
+                                      required:
+                                        - count
+                                        - max_bytes
+                                        - min_bytes
+                                        - sum_bytes
+                                  required:
+                                    - codec_samples
+                                    - java_deserialization_ms
+                                    - java_reachable_graph_bytes
+                                    - java_serialization_ms
+                                    - java_shallow_object_bytes
+                                    - max_depth
+                                    - max_nodes
+                                    - reachable_graph_fallback_bytes
+                                    - reachable_graph_method
+                                    - retained_heap_note
+                                    - samples
+                                    - serialized_bytes
+                                    - shallow_available_samples
+                                    - shallow_fallback_bytes
+                                    - shallow_method
+                                    - traversal_exhausted_samples
+                                    - unavailable_samples
+                                    - unique_objects
+                                  nullable: true
+                                decoded_per_encoded:
+                                  type: object
+                                  properties:
+                                    denominator_bytes:
+                                      type: integer
+                                      format: int64
+                                    numerator_bytes:
+                                      type: integer
+                                      format: int64
+                                    overflow:
+                                      type: boolean
+                                    samples:
+                                      type: integer
+                                      format: int64
+                                  required:
+                                    - denominator_bytes
+                                    - numerator_bytes
+                                    - samples
+                                enclosing_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                incomplete:
+                                  type: boolean
+                                invalid_samples:
+                                  type: integer
+                                  format: int64
+                                mode:
+                                  type: string
+                                object_footprint:
+                                  type: string
+                                population:
+                                  type: integer
+                                  format: int64
+                                prepared_per_decoded:
+                                  type: object
+                                  properties:
+                                    denominator_bytes:
+                                      type: integer
+                                      format: int64
+                                    numerator_bytes:
+                                      type: integer
+                                      format: int64
+                                    overflow:
+                                      type: boolean
+                                    samples:
+                                      type: integer
+                                      format: int64
+                                  required:
+                                    - denominator_bytes
+                                    - numerator_bytes
+                                    - samples
+                                prepared_request_body:
+                                  type: object
+                                  properties:
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max_bytes:
+                                      type: integer
+                                      format: int64
+                                    min_bytes:
+                                      type: integer
+                                      format: int64
+                                    overflow:
+                                      type: boolean
+                                    sum_bytes:
+                                      type: integer
+                                      format: int64
+                                  required:
+                                    - count
+                                    - max_bytes
+                                    - min_bytes
+                                    - sum_bytes
+                                request_compression_deflate:
+                                  type: integer
+                                  format: int64
+                                request_compression_gzip:
+                                  type: integer
+                                  format: int64
+                                request_compression_none:
+                                  type: integer
+                                  format: int64
+                                request_decoded:
+                                  type: object
+                                  properties:
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max_bytes:
+                                      type: integer
+                                      format: int64
+                                    min_bytes:
+                                      type: integer
+                                      format: int64
+                                    overflow:
+                                      type: boolean
+                                    sum_bytes:
+                                      type: integer
+                                      format: int64
+                                  required:
+                                    - count
+                                    - max_bytes
+                                    - min_bytes
+                                    - sum_bytes
+                                request_encoded:
+                                  type: object
+                                  properties:
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max_bytes:
+                                      type: integer
+                                      format: int64
+                                    min_bytes:
+                                      type: integer
+                                      format: int64
+                                    overflow:
+                                      type: boolean
+                                    sum_bytes:
+                                      type: integer
+                                      format: int64
+                                  required:
+                                    - count
+                                    - max_bytes
+                                    - min_bytes
+                                    - sum_bytes
+                                response_base64:
+                                  type: object
+                                  properties:
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max_bytes:
+                                      type: integer
+                                      format: int64
+                                    min_bytes:
+                                      type: integer
+                                      format: int64
+                                    overflow:
+                                      type: boolean
+                                    sum_bytes:
+                                      type: integer
+                                      format: int64
+                                  required:
+                                    - count
+                                    - max_bytes
+                                    - min_bytes
+                                    - sum_bytes
+                                response_discarded:
+                                  type: integer
+                                  format: int64
+                                response_retained:
+                                  type: object
+                                  properties:
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max_bytes:
+                                      type: integer
+                                      format: int64
+                                    min_bytes:
+                                      type: integer
+                                      format: int64
+                                    overflow:
+                                      type: boolean
+                                    sum_bytes:
+                                      type: integer
+                                      format: int64
+                                  required:
+                                    - count
+                                    - max_bytes
+                                    - min_bytes
+                                    - sum_bytes
+                                response_unavailable:
+                                  type: integer
+                                  format: int64
+                                response_window:
+                                  type: integer
+                                  format: int64
+                                sample_limit_reached:
+                                  type: boolean
+                                samples:
+                                  type: integer
+                                  format: int64
+                                version:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - base64_decode_ms
+                                - base64_encode_ms
+                                - base64_per_retained
+                                - base64_work
+                                - decoded_per_encoded
+                                - enclosing_ms
+                                - invalid_samples
+                                - mode
+                                - object_footprint
+                                - prepared_per_decoded
+                                - prepared_request_body
+                                - request_compression_deflate
+                                - request_compression_gzip
+                                - request_compression_none
+                                - request_decoded
+                                - request_encoded
+                                - response_base64
+                                - response_discarded
+                                - response_retained
+                                - response_unavailable
+                                - response_window
+                                - samples
+                                - version
+                              nullable: true
+                            llm:
+                              type: object
+                              description: 'Go type: RunArchiveActionLLMStats'
+                              additionalProperties: true
+                              nullable: true
+                            max_response_ms:
+                              type: number
+                              format: double
+                            messaging:
+                              type: object
+                              additionalProperties: true
+                              nullable: true
+                            min_response_ms:
+                              type: number
+                              format: double
+                            origin:
+                              type: string
+                            p50_ms:
+                              type: number
+                              format: double
+                            p90_ms:
+                              type: number
+                              format: double
+                            p95_ms:
+                              type: number
+                              format: double
+                            p99_ms:
+                              type: number
+                              format: double
+                            peak_tps:
+                              type: number
+                              format: double
+                            percentile_quality:
+                              type: string
+                            transactions:
+                              type: integer
+                              format: int64
+                            websocket:
+                              type: object
+                              properties:
+                                abnormal_closes:
+                                  type: integer
+                                  format: int64
+                                binary_receive_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                bytes_received:
+                                  type: integer
+                                  format: int64
+                                bytes_sent:
+                                  type: integer
+                                  format: int64
+                                cancellations:
+                                  type: integer
+                                  format: int64
+                                handshake_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                max_pending_writes:
+                                  type: integer
+                                  format: int64
+                                messages_received:
+                                  type: integer
+                                  format: int64
+                                messages_sent:
+                                  type: integer
+                                  format: int64
+                                normal_closes:
+                                  type: integer
+                                  format: int64
+                                ping_rtt_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                receive_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                reconnect_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                reconnects:
+                                  type: integer
+                                  format: int64
+                                samples:
+                                  type: integer
+                                  format: int64
+                                send_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                text_receive_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                                timeouts:
+                                  type: integer
+                                  format: int64
+                                write_wait_ms:
+                                  type: object
+                                  properties:
+                                    buckets:
+                                      type: array
+                                      items:
+                                        type: integer
+                                        format: int64
+                                    count:
+                                      type: integer
+                                      format: int64
+                                    max:
+                                      type: number
+                                      format: double
+                                    min:
+                                      type: number
+                                      format: double
+                                    sum:
+                                      type: number
+                                      format: double
+                                  required:
+                                    - buckets
+                                    - count
+                                    - max
+                                    - min
+                                    - sum
+                              required:
+                                - abnormal_closes
+                                - binary_receive_ms
+                                - bytes_received
+                                - bytes_sent
+                                - cancellations
+                                - handshake_ms
+                                - max_pending_writes
+                                - messages_received
+                                - messages_sent
+                                - normal_closes
+                                - ping_rtt_ms
+                                - receive_ms
+                                - reconnect_ms
+                                - reconnects
+                                - samples
+                                - send_ms
+                                - text_receive_ms
+                                - timeouts
+                                - write_wait_ms
+                              nullable: true
+                          required:
+                            - avg_response_ms
+                            - error_pct
+                            - errors
+                            - max_response_ms
+                            - min_response_ms
+                            - transactions
+                          nullable: true
                         transactions:
                           type: integer
                           format: int64
@@ -571177,6 +572691,52 @@ paths:
                         required:
                           - samples
                           - status
+                        nullable: true
+                      throughput_attainment:
+                        type: object
+                        properties:
+                          basis:
+                            type: string
+                          missed_stages:
+                            type: integer
+                            format: int64
+                          stages:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                achieved:
+                                  type: number
+                                  format: double
+                                expected:
+                                  type: number
+                                  format: double
+                                group:
+                                  type: string
+                                intervals:
+                                  type: integer
+                                  format: int64
+                                missed:
+                                  type: boolean
+                                name:
+                                  type: string
+                                stage_index:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - achieved
+                                - expected
+                                - group
+                                - intervals
+                                - missed
+                                - stage_index
+                          unit:
+                            type: string
+                        required:
+                          - basis
+                          - missed_stages
+                          - stages
+                          - unit
                         nullable: true
                       throughput_missed_intervals:
                         type: integer
@@ -593479,6 +595039,10 @@ paths:
                       status:
                         type: string
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
+                    nullable: true
                   folder_id:
                     type: string
                     nullable: true
@@ -611628,6 +613192,8 @@ paths:
                     items:
                       type: string
                   name:
+                    type: string
+                  owner_controller_id:
                     type: string
                   paused_at:
                     type: string
@@ -617263,6 +618829,10 @@ paths:
                       status:
                         type: string
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
+                    nullable: true
                   folder_id:
                     type: string
                     nullable: true
@@ -635412,6 +636982,8 @@ paths:
                     items:
                       type: string
                   name:
+                    type: string
+                  owner_controller_id:
                     type: string
                   paused_at:
                     type: string
@@ -650427,6 +651999,10 @@ paths:
                       status:
                         type: string
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
+                    nullable: true
                   folder_id:
                     type: string
                     nullable: true
@@ -668576,6 +670152,8 @@ paths:
                     items:
                       type: string
                   name:
+                    type: string
+                  owner_controller_id:
                     type: string
                   paused_at:
                     type: string
@@ -710063,6 +711641,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -716529,6 +718111,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string

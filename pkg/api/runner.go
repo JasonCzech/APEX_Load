@@ -312,6 +312,7 @@ type TestRunner struct {
 	refusedWorkerGrants       map[string]executeStartGrantResponse
 	inFlightGrants            map[string]struct{}
 	slotCandidateProvider     func(ctx context.Context) ([]slotPlacementCandidate, int, error)
+	scaleOutDemandHook        func(reason string)
 	peerCommandCaller         func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
 	// allowRetainedCredentialTransportEdits mirrors
 	// settings.ScriptImports.AllowRetainedCredentialTransportEdits for writers
@@ -784,6 +785,8 @@ type ManagedTest struct {
 	priorPendingSince                 *time.Time                               `json:"-"`
 	PendingReason                     string                                   `json:"pending_reason,omitempty"`
 	QueuePosition                     int                                      `json:"queue_position,omitempty"`
+	ExecutionSlot                     *int                                     `json:"execution_slot,omitempty"`
+	OwnerControllerID                 string                                   `json:"owner_controller_id,omitempty"`
 	BaselinePinned                    bool                                     `json:"baseline_pinned,omitempty"`
 	BaselinePinnedAt                  *time.Time                               `json:"baseline_pinned_at,omitempty"`
 	StartedAt                         *time.Time                               `json:"started_at,omitempty"`
@@ -2343,6 +2346,25 @@ func WithScaleOut(enabled bool, maxSlots int) TestRunnerOption {
 		tr.scaleOutEnabled = enabled
 		tr.scaleOutMaxSlots = maxSlots
 	}
+}
+
+func (tr *TestRunner) effectiveScaleOutMaxSlots() int {
+	if tr == nil || !tr.scaleOutEnabled {
+		return 1
+	}
+	if configured := tr.GetSystemSettings().ControllerScaling.MaxSlots; configured >= 1 {
+		if configured > 64 {
+			return 64
+		}
+		return configured
+	}
+	if tr.scaleOutMaxSlots >= 1 {
+		if tr.scaleOutMaxSlots > 64 {
+			return 64
+		}
+		return tr.scaleOutMaxSlots
+	}
+	return 8
 }
 
 func WithProjectSecretStore(store secretstore.Store) TestRunnerOption {

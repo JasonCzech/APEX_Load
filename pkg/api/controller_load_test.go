@@ -181,6 +181,12 @@ func TestValidateControllerScalingSettings(t *testing.T) {
 		{name: "max streams zero", mutate: func(s *ControllerScalingSettings) { s.MaxActiveMetricStreamsPerSlot = 0 }, wantErr: true},
 		{name: "max sessions zero", mutate: func(s *ControllerScalingSettings) { s.MaxHostedSessionsPerSlot = 0 }, wantErr: true},
 		{name: "negative cooldown", mutate: func(s *ControllerScalingSettings) { s.ScaleInCooldownSeconds = -1 }, wantErr: true},
+		{name: "max slots invalid zero override", mutate: func(s *ControllerScalingSettings) { s.MaxSlots = -1 }, wantErr: true},
+		{name: "max slots too large", mutate: func(s *ControllerScalingSettings) { s.MaxSlots = 65 }, wantErr: true},
+		{name: "max slots valid", mutate: func(s *ControllerScalingSettings) { s.MaxSlots = 12 }, wantErr: false},
+		{name: "standbys negative", mutate: func(s *ControllerScalingSettings) { v := -1; s.Standbys = &v }, wantErr: true},
+		{name: "standbys too large", mutate: func(s *ControllerScalingSettings) { v := 65; s.Standbys = &v }, wantErr: true},
+		{name: "standbys valid zero", mutate: func(s *ControllerScalingSettings) { v := 0; s.Standbys = &v }, wantErr: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -382,6 +388,10 @@ func TestControllerScalingPartialPUTAndReset(t *testing.T) {
 		`{"controller_scaling":{"max_hosted_sessions_per_slot":0}}`,
 		`{"controller_scaling":{"placement_threshold":0,"scale_out_threshold":0.8}}`,
 		`{"controller_scaling":{"scale_out_threshold":0.5}}`,
+		`{"controller_scaling":{"max_slots":0}}`,
+		`{"controller_scaling":{"max_slots":65}}`,
+		`{"controller_scaling":{"standbys":-1}}`,
+		`{"controller_scaling":{"standbys":65}}`,
 		`{"controller_scaling":{"placement_threshold":0,"scale_out_threshold":0,"release_hysteresis":0,"max_active_metric_streams_per_slot":0,"max_hosted_sessions_per_slot":0,"scale_out_cooldown_seconds":0,"scale_in_cooldown_seconds":0}}`,
 	} {
 		invResp := httptest.NewRecorder()
@@ -389,6 +399,17 @@ func TestControllerScalingPartialPUTAndReset(t *testing.T) {
 		if invResp.Code != http.StatusBadRequest {
 			t.Fatalf("invalid payload %s status = %d, want 400 (body=%s)", invalid, invResp.Code, invResp.Body.String())
 		}
+	}
+
+	validOverride := `{"controller_scaling":{"max_slots":6,"standbys":0}}`
+	ovrResp := httptest.NewRecorder()
+	server.mux.ServeHTTP(ovrResp, withCurrentSystemSettingsIfMatch(httptest.NewRequest(http.MethodPut, "/api/v1/system/settings", bytes.NewBufferString(validOverride)), server))
+	if ovrResp.Code != http.StatusOK {
+		t.Fatalf("valid max_slots/standbys PUT status = %d body=%s", ovrResp.Code, ovrResp.Body.String())
+	}
+	gotScaling := server.runner.GetSystemSettings().ControllerScaling
+	if gotScaling.MaxSlots != 6 || gotScaling.Standbys == nil || *gotScaling.Standbys != 0 {
+		t.Fatalf("unexpected controller_scaling override: %+v", gotScaling)
 	}
 }
 

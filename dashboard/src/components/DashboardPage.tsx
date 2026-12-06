@@ -1437,7 +1437,7 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
             {pendingTests.length > 0 && <section className="dashboard-queue" aria-label="Queued runs" data-help-topic="active-queue">
               <div className="dashboard-summary-heading"><h3>Queued runs ({pendingTests.length})</h3><button type="button" className="btn btn-secondary btn-sm" onClick={() => navigateToPendingRun(pendingTests[0]?.id)}>View queued tests</button></div>
               {pendingTests.map(test => <div className="dashboard-queue-row" key={test.id}>
-                <div><strong>{test.name}</strong><span>{runReference(test)} · {test.queue_position ? `Queue #${test.queue_position}` : test.status}</span><span>{pendingRunDetail(test)}</span></div>
+                <div><strong>{test.name}</strong><span>{runReference(test)} · {test.queue_position ? `Queue #${test.queue_position}` : test.status}{test.execution_slot !== undefined ? ` · Slot ${test.execution_slot}` : ''}{test.owner_controller_id ? ` (${test.owner_controller_id})` : ''}</span><span>{pendingRunDetail(test)}</span></div>
                 <a className="btn btn-secondary btn-sm" aria-label={`Open in Command Center: ${test.name} (${runReference(test)})`} href={scopedDashboardHref(`#/command-center/${encodeURIComponent(test.id)}`)} onClick={primaryLinkClick(() => navigateToPendingRun(test.id))}>Open in Command Center</a>
               </div>)}
             </section>}
@@ -1490,6 +1490,11 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                       <div className="dac-header">
                         <div className="dac-title-wrap">
                           <a className="dac-name-link" aria-label={`Open live test ${test.name}`} title={test.name} href={scopedDashboardHref(`#/command-center/${encodeURIComponent(test.id)}`)} onClick={primaryLinkClick(() => onSelectTest(test.id))}>{test.name}</a>
+                          {test.execution_slot !== undefined && (
+                            <span className="setting-desc" style={{ marginLeft: '0.5rem' }}>
+                              Slot {test.execution_slot}{test.owner_controller_id ? ` · ${test.owner_controller_id}` : ''}
+                            </span>
+                          )}
                         </div>
                         <StatusBadge status={test.status} />
                       </div>

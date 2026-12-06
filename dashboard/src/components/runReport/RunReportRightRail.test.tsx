@@ -210,4 +210,45 @@ describe('RunReportRightRail', () => {
     })
     expect(container.textContent).not.toContain('Metric SLAs')
   })
+
+  it('names an execution path node\'s response times as the rest of the report does', async () => {
+    const node = {
+      id: 'action:IDWOL_Lookup', kind: 'action', label: 'IDWOL_Lookup',
+      runs: [{ run_id: 'run-1', transactions: 48000, errors: 12, error_pct: 0.03, avg_response_ms: 905.4, min_response_ms: 12.25, p95_ms: 1380, p99_ms: 1850, max_response_ms: 4100 }],
+    }
+    const analysis = { test_id: 'run-1', graph: { nodes: [node], edges: [] } }
+    await act(async () => {
+      root.render(
+        <RunReportRightRail
+          test={test}
+          resolvedStatus="COMPLETE"
+          report={report}
+          annotations={null}
+          selection={{ kind: 'analysis-node', node, analysis } as never}
+          onClearSelection={vi.fn()}
+          slaRows={[]}
+          collapsed={false}
+          onToggleCollapsed={vi.fn()}
+          detailsFocusTrigger={1}
+          helpFocusTrigger={0}
+          defaultHelpTopic={getRunReportDefaultHelpTopic('diagnostics')}
+          onClearHelpTopic={vi.fn()}
+          currentHash="#/report/run-1?section=diagnostics"
+          onOpenNotes={vi.fn()}
+          onOpenExport={vi.fn()}
+        />,
+      )
+    })
+    const panel = container.querySelector('[data-testid="run-report-rail-analysis"]')!
+    expect(panel).toBeTruthy()
+    const facts = Object.fromEntries(Array.from(panel.querySelectorAll('dt')).map(term => [term.textContent, term.nextElementSibling?.textContent]))
+    expect(facts).toMatchObject({
+      'Avg response time': '905 ms',
+      'Min response time': '12.3 ms',
+      'P95 response time': '1,380 ms',
+      'P99 response time': '1,850 ms',
+      'Max response time': '4,100 ms',
+    })
+    expect(panel.textContent).not.toMatch(/latency/i)
+  })
 })

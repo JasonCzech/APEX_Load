@@ -140,6 +140,19 @@
           "properties": {
             "enabled": { "type": "boolean" },
             "maxSlots": { "type": "integer", "minimum": 1, "maximum": 64 },
+            "standbys": { "type": "integer", "minimum": 0, "maximum": 64 },
+            "autoscaling": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "pollingInterval": { "type": "integer", "minimum": 1 },
+                "cooldownPeriod": { "type": "integer", "minimum": 0 },
+                "minReplicaCount": { "type": ["integer", "null"], "minimum": 1 },
+                "maxReplicaCount": { "type": ["integer", "null"], "minimum": 1 },
+                "prometheusServerAddress": { "type": "string" }
+              }
+            },
             "peerSecretName": {
               "type": "string",
               "minLength": 1,

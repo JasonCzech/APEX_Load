@@ -543,6 +543,23 @@ test('system administrator views live controller instances in Settings', async (
   await expect(region.getByRole('cell', { name: 'Primary', exact: true })).toBeVisible()
   await region.getByRole('button', { name: 'Refresh controllers', exact: true }).click()
   await expect(region.getByRole('cell', { name: 'Primary', exact: true })).toBeVisible()
+
+  await expect(page.getByRole('heading', { name: 'Controller autoscaling & capacity thresholds', exact: true })).toBeVisible()
+  await region.getByLabel('Max slots', { exact: true }).fill('4')
+  await region.getByLabel('Standbys', { exact: true }).fill('1')
+  await region.getByRole('button', { name: 'Save scaling settings', exact: true }).click()
+  await expect(region.getByRole('status')).toContainText('Controller scaling policy saved.')
+
+  await page.reload()
+  const reloadedRegion = page.getByRole('region', { name: 'Controller instances', exact: true })
+  await expect(reloadedRegion.getByLabel('Max slots', { exact: true })).toHaveValue('4')
+  await expect(reloadedRegion.getByLabel('Standbys', { exact: true })).toHaveValue('1')
+
+  // Reset overrides so other specs keep clean default settings.
+  await reloadedRegion.getByLabel('Max slots', { exact: true }).fill('')
+  await reloadedRegion.getByLabel('Standbys', { exact: true }).fill('')
+  await reloadedRegion.getByRole('button', { name: 'Save scaling settings', exact: true }).click()
+  await expect(reloadedRegion.getByRole('status')).toContainText('Controller scaling policy saved.')
 })
 
 test.describe('Settings › Metric SLAs', () => {
