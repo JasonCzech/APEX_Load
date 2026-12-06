@@ -2579,7 +2579,7 @@ def s16_kill_at_grant_boundary(run) -> None:
     import threading
 
     # Phase 1: Kill worker between Primary grant write ('granted') and worker's first DB commit.
-    t1_id = run.create_test("s16-grant-before-commit", duration=20, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1, "failover_policy": "continue"})
+    t1_id = run.create_test("s16-grant-before-commit", duration=30, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1, "failover_policy": "continue"})
     _set_watched(run, t1_id)
     faults.latency(f"{primary}:peer-{w1_idx}", 1500, 0)
     res1: dict = {}
@@ -2622,7 +2622,7 @@ def s16_kill_at_grant_boundary(run) -> None:
             break
         time.sleep(0.5)
     t2_id = run.create_test("s16-commit-before-dispatch", duration=25, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1, "failover_policy": "continue"})
-    faults.latency(f"{worker2}:all-gen", 900, 0)
+    faults.latency(f"{worker2}:all-slot-gen", 1200, 0)
     res2: dict = {}
     th2 = threading.Thread(target=lambda: res2.update(start=run.start_test(t2_id)))
     th2.start()
@@ -2650,6 +2650,9 @@ def s16_kill_at_grant_boundary(run) -> None:
     if run.test(t2_id).get("status") in ("QUEUED", "PENDING"):
         run.start_test(t2_id)
     final2 = run.wait_terminal(120, t2_id)
+    if final2 in ("COMPLETE", "COMPLETED"):
+        _wait_archive_csv(run, t2_id, timeout=45.0)
+        run.extra_tests.append(t2_id)
     t2_row = run.test(t2_id)
     leaked_res = halab.psql("SELECT COUNT(*) FROM test_quota_reservations").strip()
     run.notes["s16_phase1_res"] = str(res1)[:200]
