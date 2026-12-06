@@ -1,0 +1,100 @@
+.run-report-confidence {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+
+.run-report-confidence-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+  list-style: none;
+}
+
+.run-report-confidence-chip::-webkit-details-marker {
+  display: none;
+}
+
+.run-report-confidence-none .run-report-confidence-chip {
+  cursor: default;
+  color: var(--text-secondary);
+}
+
+.run-report-confidence[data-level='high'] .run-report-confidence-chip {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+}
+
+.run-report-confidence[data-level='review'] .run-report-confidence-chip {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+}
+
+.run-report-confidence[data-level='low'] .run-report-confidence-chip {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+.run-report-confidence-body {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  display: grid;
+  gap: 10px;
+  width: min(440px, calc(100vw - 32px));
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-md, var(--shadow-sm));
+  font-size: 12.5px;
+  justify-items: start;
+}
+
+.run-report-confidence-body p {
+  margin: 0;
+}
+
+.run-report-confidence-items {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-report-confidence-items li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 6px;
+}
+
+.run-report-confidence-penalty {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.run-report-confidence-detail {
+  grid-column: 1 / -1;
+  color: var(--text-secondary);
+  overflow-wrap: break-word;
+}
+
+/* The page header's second line: the Confidence chip beside the audience switcher. */
+.run-report-header-qualifiers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+}

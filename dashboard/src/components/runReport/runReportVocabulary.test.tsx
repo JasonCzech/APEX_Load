@@ -174,7 +174,8 @@ describe('Run Results vocabulary on the page', () => {
       <RunReportGroupBreakdown report={report} population="transaction" kpis={kpis} loadLevels={report.load_level_summaries} />
     </>))
     expect(labels('.run-report-kpi-top p')).toEqual(['Avg response time', 'P95 response time', 'P99 response time', 'Error rate', 'Peak throughput', 'Peak VUsers'])
-    expect(labels('.run-report-group-breakdown-facts dt')).toEqual(['Peak throughput', 'Peak VUsers', 'Evidence coverage'])
+    // Evidence coverage is the header's Confidence chip, not a run fact.
+    expect(labels('.run-report-group-breakdown-facts dt')).toEqual(['Peak throughput', 'Peak VUsers'])
     expect(labels('.run-report-group-breakdown-table th[scope="col"]')).toEqual([
       'Group / transaction', 'Count', 'Errors', 'Error rate (%)', 'Avg response time (ms)', 'P90 (ms)', 'P95 (ms)', 'Max (ms)', 'Run average throughput (/s)',
     ])

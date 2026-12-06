@@ -32,7 +32,6 @@ import type { ReportAnnotations, RunArchiveErrorPattern, RunArchiveLoadLevelSumm
 import type { IterationReplayTarget } from '../types/iterationReplay'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
 import { getErrorMessage } from '../utils/errorUtils'
-import { formatFixed } from '../utils/numberFormat'
 import { isCompletedTestStatus, resolveTestStatus } from '../utils/testStatusUtils'
 import { useExecutionArchiveModel } from './useExecutionArchiveModel'
 import { useExecutionArchiveResourceHistory } from './useExecutionArchiveResourceHistory'
@@ -51,6 +50,10 @@ import { rcaSummaryWithLatest, useRootCauseSummary } from './rca/useRootCauseSum
 import { appendReportFinding, createRunAnnotation, rcaHypothesisAnnotation, rcaHypothesisFinding, rcaHypothesisNoteDraft } from './rca/rcaActions'
 import { settingsHref } from './settingsNavigation'
 import RunReportExportDialog from './runReport/RunReportExportDialog'
+import RunReportLensSwitcher from './runReport/RunReportLensSwitcher'
+import ConfidenceChip from './runReport/ConfidenceChip'
+import { confidenceSummary } from './runReport/confidenceModel'
+import { lensCardState, lensLandingSection, useReportLensExpansion } from './runReport/reportLensExpansion'
 import RunReportKpiScorecard from './runReport/RunReportKpiScorecard'
 import { REPORT_LENS_LABELS } from './runReport/reportLensLabels'
 import RunArchiveCoverageNotice from './runReport/RunArchiveCoverageNotice'
@@ -121,6 +124,9 @@ function helpAreaKeyFor(area: ReportArea): RunReportAreaKey {
 
 /** How long a view-state change waits before it is written to the address. */
 const VIEW_STATE_WRITE_DELAY_MS = 200
+
+/** How long the commentary waits for a report that has not started loading before it is requested without one. */
+const ANNOTATION_REPORT_WAIT_MS = 1500
 
 interface Props {
   testId: string
@@ -330,7 +336,13 @@ export default function RunReportPage({
   }, [testId])
 
   // The population lives in the URL, so a shared link reopens the same view.
-  useEffect(() => { setPopulationChoice(initialPopulation || null) }, [testId, initialPopulation])
+  // populationRunId names the run the population choice was last set for, so
+  // the annotations request waits until the current run's is settled.
+  const [populationRunId, setPopulationRunId] = useState('')
+  useEffect(() => {
+    setPopulationChoice(initialPopulation || null)
+    setPopulationRunId(testId)
+  }, [testId, initialPopulation])
   const appliedAnalysisSelection = useRef('')
   useEffect(() => {
     const stamp = JSON.stringify([testId, initialTransaction, initialPopulation])
@@ -341,9 +353,15 @@ export default function RunReportPage({
     appliedAnalysisSelection.current = stamp
   }, [testId, initialTransaction, initialPopulation, archiveModel])
 
+  const helpSectionKeyRef = useRef('')
   useEffect(() => {
-    const section = initialSection === 'load-impact' ? 'performance' : (initialSection ?? 'summary')
-    setActiveHelpTopicId(null)
+    const section = initialSection === 'load-impact' ? 'performance' : (initialSection ?? lensLandingSection(initialLens && isReportLens(initialLens) ? initialLens : 'executive') ?? 'summary')
+    // Help follows the section and run; a lens change alone keeps it open.
+    const sectionKey = `${testId}\n${initialSection ?? ''}`
+    if (helpSectionKeyRef.current !== sectionKey) {
+      helpSectionKeyRef.current = sectionKey
+      setActiveHelpTopicId(null)
+    }
     if (section === 'evidence') {
       setAreaState('Setup')
       setSetupSubView('telemetry')
@@ -361,7 +379,7 @@ export default function RunReportPage({
       diagnostics: 'Diagnostics',
       browser: 'Browser',
     } as const)[section])
-  }, [testId, initialSection])
+  }, [testId, initialSection, initialLens])
 
   const focusHandledRef = useRef('')
 
@@ -393,13 +411,33 @@ export default function RunReportPage({
     }
   }, [completed, onOpenCommandCenter, test, testId])
 
+  // The commentary is generated for the page's population. Until the report
+  // settles the default population the request waits (null), so it is made once.
+  // A report or test still held from the previous run does not count.
+  const currentReport = archiveModel.archiveReport && (!archiveModel.archiveReport.manifest?.test_id || archiveModel.archiveReport.manifest.test_id === testId) ? archiveModel.archiveReport : null
+  const currentTest = test && test.id === testId ? test : null
+  // A report that is not loading and has not arrived a moment after the run
+  // is known does not hold the commentary back: it is then requested with the
+  // address's population (the server default when none).
+  const [annotationWaitOverFor, setAnnotationWaitOverFor] = useState('')
+  const hasCurrentTest = Boolean(currentTest)
+  useEffect(() => {
+    if (!hasCurrentTest) return
+    const timer = window.setTimeout(() => setAnnotationWaitOverFor(testId), ANNOTATION_REPORT_WAIT_MS)
+    return () => window.clearTimeout(timer)
+  }, [hasCurrentTest, testId])
+  const reportPending = Boolean(currentTest?.archive) && !archiveModel.archiveError && (archiveModel.archiveLoading || annotationWaitOverFor !== testId)
+  const annotationPopulation: MetricPopulation | null | undefined = populationRunId !== testId || !currentTest
+    ? null
+    : populationChoice ?? (currentReport ? defaultReportPopulation(currentReport) : reportPending ? null : undefined)
   useEffect(() => {
     const requestGeneration = ++annotationRequestGenerationRef.current
     let cancelled = false
     setAnnotationsLoading(true)
     setAnnotationsError('')
     setAnnotations(null)
-    api.getTestReportAnnotations(testId, activeLens)
+    if (annotationPopulation === null) return () => { cancelled = true }
+    api.getTestReportAnnotations(testId, activeLens, { population: annotationPopulation })
       .then(response => {
         if (!cancelled && requestGeneration === annotationRequestGenerationRef.current) {
           setAnnotations(response.annotations)
@@ -420,7 +458,7 @@ export default function RunReportPage({
         annotationRequestGenerationRef.current += 1
       }
     }
-  }, [activeLens, api, testId])
+  }, [activeLens, annotationPopulation, api, testId])
 
   useEffect(() => {
     if (!primaryCompareId || primaryCompareId === testId) {
@@ -550,7 +588,12 @@ export default function RunReportPage({
     if (lens === activeLens) return
     runGuarded(() => {
       setActiveLens(lens)
-      onNavigateReport({ section: reportSectionForArea(area, setupSubView), lens, compare: compareId || undefined, comparisonId: initialComparisonId })
+      const landing = lensLandingSection(lens)
+      if (landing) {
+        setAreaState('Setup')
+        setSetupSubView('telemetry')
+      }
+      onNavigateReport({ section: landing ?? reportSectionForArea(area, setupSubView), lens, compare: compareId || undefined, comparisonId: initialComparisonId })
     })
   }
 
@@ -606,11 +649,13 @@ export default function RunReportPage({
               // another audience since this one loaded must not be reverted.
               expected_verdict_updated_at: current.verdict_updated_at,
               findings: latest.findings || [],
+              // Resent as loaded: the narrative keeps the population it was written for.
+              narrative_population: latest.narrative_population,
             })
             break
           } catch (error: unknown) {
             if (httpStatus(error) !== 409 || attempt === 2) throw error
-            latest = (await api.getTestReportAnnotations(requestTestID, requestLens)).annotations
+            latest = (await api.getTestReportAnnotations(requestTestID, requestLens, { population: annotationPopulation ?? undefined })).annotations
           }
         }
         if (!response) return false
@@ -636,7 +681,7 @@ export default function RunReportPage({
       if (activeVerdictSaveRef.current?.promise === savePromise) activeVerdictSaveRef.current = null
     })
     return savePromise
-  }, [activeLens, annotations, api, archiveModel.archiveReport, testId])
+  }, [activeLens, annotationPopulation, annotations, api, archiveModel.archiveReport, testId])
 
   const updateVerdictStatus = useCallback((status: string) => {
     verdictRevisionRef.current += 1
@@ -698,6 +743,7 @@ export default function RunReportPage({
   const [iterationTarget, setIterationTarget] = useState<IterationReplayTarget | null>(null)
   const [lookupIterationTarget, setLookupIterationTarget] = useState<IterationReplayTarget | null>(null)
   const [exemplarFilterName, setExemplarFilterName] = useState('')
+  const [areaPanel, setAreaPanel] = useState<HTMLElement | null>(null)
   const [comparisonDetailRequest, setComparisonDetailRequest] = useState<{ row: ComparisonRow; seq: number } | null>(null)
   useEffect(() => { setIterationTarget(null); setLookupIterationTarget(null); setExemplarFilterName(''); setPerfSubView('all'); setDiagSubView('all'); setComparisonDetailRequest(null) }, [testId])
   useEffect(() => { if (area !== 'Diagnostics') setLookupIterationTarget(null) }, [area])
@@ -723,6 +769,9 @@ export default function RunReportPage({
       setActiveHelpTopicId(null)
     }
   }, [area, browserDecided, browserAvailable])
+
+  // The audience opens or collapses the section's cards; it never hides them.
+  useReportLensExpansion(areaPanel, lensCardState(activeLens, area), `${testId}:${activeLens}:${area}:${setupSubView}`)
 
   if (testError) {
     return <div className="page run-report-page"><p className="run-report-error" role="alert">{testError}</p></div>
@@ -916,7 +965,7 @@ export default function RunReportPage({
   const hypothesisActions: RcaHypothesisActions | undefined = canPublishConfluence ? {
     recordFinding: async (hypothesis, assessment) => {
       const analysisID = rootCause.response?.analysis_id || assessment.analysis_id
-      const saved = await appendReportFinding(testId, activeLens, rcaHypothesisFinding(hypothesis, assessment, analysisID, rootCause.response?.revision))
+      const saved = await appendReportFinding(testId, activeLens, rcaHypothesisFinding(hypothesis, assessment, analysisID, rootCause.response?.revision), annotationPopulation ?? undefined)
       if (activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved)
       return `Added to the ${REPORT_LENS_LABELS[activeLens]} report's findings.`
     },
@@ -987,6 +1036,10 @@ export default function RunReportPage({
                 {' · '}Lifecycle elapsed {facts.lifecycleElapsed}
                 {hasArchive && report && <> · Archived evidence elapsed {facts.elapsed}</>}
               </p>
+              <div className="run-report-header-qualifiers">
+                <ConfidenceChip report={report} hasArchive={hasArchive} onOpenEvidence={() => setArea('Setup', 'telemetry')} />
+                <RunReportLensSwitcher activeLens={activeLens} onLensChange={setLens} hint="Sets which sections open first, and the audience for exports and commentary" />
+              </div>
             </div>
             <div className="run-report-toolbar-actions">
               {!hasTopbarContributionProvider && (
@@ -1118,6 +1171,7 @@ export default function RunReportPage({
 
           <section
             role="tabpanel"
+            ref={setAreaPanel}
             id={activePanelId}
             aria-labelledby={activeTabId}
             className="run-report-area-content"
@@ -1223,7 +1277,7 @@ export default function RunReportPage({
 
             {area === 'Summary' && hasArchive && !archiveModel.archiveError && (
               <>
-                {report && <RunOutcomeSummary report={report} showPopulations={false} rootCauseSummary={liveRootCause} onRootCause={openRootCause} />}
+                {report && <RunOutcomeSummary report={report} showPopulations={false} rootCauseSummary={liveRootCause} onRootCause={openRootCause} confidenceLevel={confidenceSummary(report).level} />}
                 <ReleaseReadinessSummary report={report} findings={annotations?.findings} showCoverage={false} />
                 {report && (
                   <RunReportGroupBreakdown
@@ -1261,14 +1315,6 @@ export default function RunReportPage({
                   ) : (
                     <p>{report ? 'No recurring error patterns were captured across all populations.' : 'Findings will appear when the report loads.'}</p>
                   )}
-                  {report?.completeness && report.completeness.score_pct < 100 && (
-                    <p>
-                      Evidence coverage is {formatFixed(report.completeness.score_pct, 0)}%.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Setup', 'telemetry')}>
-                        Review evidence gaps
-                      </button>
-                    </p>
-                  )}
                   {telemetryFailed && (
                     <p>
                       Telemetry stage health reported budget breaches during capture.{' '}
@@ -1295,7 +1341,12 @@ export default function RunReportPage({
                   )}
                   {annotations?.executive_narrative?.trim() && (
                     <div className="run-report-commentary-summary">
-                      <strong>{REPORT_LENS_LABELS[activeLens]} commentary:</strong> <p>{annotations.executive_narrative}</p>
+                      <strong>{REPORT_LENS_LABELS[activeLens]} commentary:</strong>
+                      {/* A saved narrative keeps the population it was written for. */}
+                      {annotations.narrative_population && annotations.narrative_population !== population && (
+                        <> <span className="ux-type-chip">written for {populationLabels[annotations.narrative_population as MetricPopulation] ?? annotations.narrative_population}</span></>
+                      )}
+                      {' '}<p>{annotations.executive_narrative}</p>
                     </div>
                   )}
                   <div className="run-report-commentary-actions">

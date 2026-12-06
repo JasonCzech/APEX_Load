@@ -1726,6 +1726,7 @@ switch the time axis to clock time to read your local time, while hover and CSV 
 carry elapsed time and the UTC timestamp either way. **Copy link** copies a link that
 reopens the report on the same timeline view: its graphs, time window and transaction
 scope.
+The **Confidence** chip in the report header (High, Review or Low) states evidence coverage, telemetry warnings and run validity once, and opening it lists each coverage finding with the points it cost, the telemetry findings and the run validity, with a link to Setup & evidence.
 
 ### Interpret The Outcome
 
@@ -1762,6 +1763,7 @@ run report's **Report audience** control (Executive, Engineer, Audit) chooses
 the audience for the page and for every export from it, including a baseline
 comparison's exports; the page opens on Executive. API and `apexctl` requests
 that name no profile get the Engineer report (`profile=engineer`).
+The control sits in the page header as well as the export dialog, and on the page it only re-weights what opens first (Executive collapses the cards outside Summary and Workload & SLAs, Engineer expands every card, Audit opens on Setup & evidence) and never hides data.
 
 | Audience | Contains | Export formats |
 | --- | --- | --- |

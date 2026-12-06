@@ -13,6 +13,14 @@ import { formatMs } from './runReportModel'
 
 const PAGE_LIMIT = 50
 
+/** The orders the exemplar route serves: slowest first across the whole run (errors first when any exist), or file time order. */
+export type ExemplarSort = 'duration_desc' | 'time'
+
+/** Why the archive kept an exemplar; the route filters on these with `reason=`. */
+const EXEMPLAR_REASONS = ['error', 'slowest_success', 'near_median'] as const
+
+const reasonLabel = (reason: string) => reason.replace(/_/g, ' ')
+
 interface Props {
   testId: string
   report: RunArchiveReport | null
@@ -32,7 +40,8 @@ export default function ArchiveExemplarBrowser({
 }: Props) {
   const { getTestArchiveExemplars } = useApi()
   const [nameFilter, setNameFilter] = useState(initialName)
-  const [reasonFilter, setReasonFilter] = useState<string>('all')
+  const [reasonFilter, setReasonFilter] = useState<string>('')
+  const [sort, setSort] = useState<ExemplarSort>('duration_desc')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [copiedTrace, setCopiedTrace] = useState('')
@@ -51,7 +60,7 @@ export default function ArchiveExemplarBrowser({
   }, [report])
 
   const queryPopulation = population === 'unknown' ? undefined : population
-  const scopeKey = `${testId}\u0000${nameFilter}\u0000${queryPopulation ?? ''}`
+  const scopeKey = `${testId}\u0000${nameFilter}\u0000${queryPopulation ?? ''}\u0000${reasonFilter}\u0000${sort}`
 
   const [offsetState, setOffsetState] = useState<{ scopeKey: string; value: number }>({ scopeKey, value: 0 })
   const offset = offsetState.scopeKey === scopeKey ? offsetState.value : 0
@@ -72,6 +81,8 @@ export default function ArchiveExemplarBrowser({
         {
           name: nameFilter || undefined,
           population: queryPopulation,
+          reason: reasonFilter || undefined,
+          sort,
           limit: PAGE_LIMIT,
           offset,
         },
@@ -93,7 +104,7 @@ export default function ArchiveExemplarBrowser({
           return {
             scopeKey,
             items: merged,
-            total: result.total,
+            total: result.total ?? null,
             captureTruncated: Boolean(result.capture_truncated),
           }
         })
@@ -110,21 +121,17 @@ export default function ArchiveExemplarBrowser({
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [getTestArchiveExemplars, nameFilter, offset, queryPopulation, scopeKey, testId])
+  }, [getTestArchiveExemplars, nameFilter, offset, queryPopulation, reasonFilter, scopeKey, sort, testId])
 
   const items = useMemo(() => (itemsState.scopeKey === scopeKey ? itemsState.items : []), [itemsState, scopeKey])
-  const reasons = useMemo(
-    () => Array.from(new Set(items.map(item => item.reason).filter(Boolean))).sort(),
-    [items],
-  )
-  const filtered = useMemo(
-    () => (reasonFilter === 'all' ? items : items.filter(item => item.reason === reasonFilter)),
-    [items, reasonFilter],
-  )
 
-  const totalCount = (itemsState.scopeKey === scopeKey ? itemsState.total : null) ?? report?.manifest?.exemplar_count ?? 0
+  // The route's total counts the exemplars matching every filter, across all pages.
+  // Until it is known for the current filters no total is shown: the
+  // manifest's count covers every exemplar, not the filtered set.
+  const totalCount = itemsState.scopeKey === scopeKey ? itemsState.total : null
+  const capturedCount = report?.manifest?.exemplar_count
   const captureTruncated = (itemsState.scopeKey === scopeKey ? itemsState.captureTruncated : false) || Boolean(report?.manifest?.exemplars_truncated)
-  const hasMore = items.length < totalCount
+  const hasMore = totalCount !== null && items.length < totalCount
 
   const handleLoadMore = useCallback(() => {
     if (!hasMore || loading) return
@@ -159,17 +166,23 @@ export default function ArchiveExemplarBrowser({
           <div className="field-label-with-help">
             <h2>Captured trace exemplars</h2>
             <FieldHelpTip label="About captured trace exemplars">
-              Representative W3C traceparent samples retained per interval for slowest successes, latency spikes, and failures. Click any row to inspect full trace metadata and APM links in Details.
+              Representative W3C traceparent samples retained per interval for slowest successes, latency spikes, and failures. Slowest first ranks the whole run and lists errors before successes when there are any. Click any row to inspect full trace metadata and APM links in Details.
             </FieldHelpTip>
           </div>
-          <p className="run-report-muted">
-            {items.length < totalCount
-              ? `${items.length.toLocaleString()} of ${totalCount.toLocaleString()} exemplars loaded`
-              : `${totalCount.toLocaleString()} ${totalCount === 1 ? 'exemplar' : 'exemplars'} retained`}
-            {captureTruncated ? ' (bounded archive cap reached)' : ''}
-            {/* The zone is named once here, not beside every timestamp. */}
-            {items.length > 0 && ` · Times in ${reportTimeZone(items[0].timestamp)}, your time zone`}
-          </p>
+          {totalCount !== null && (
+            <p className="run-report-muted run-report-exemplar-count">
+              {`${items.length.toLocaleString()} of ${totalCount.toLocaleString()} ${totalCount === 1 ? 'exemplar' : 'exemplars'}`}
+              {/* The zone is named once here, not beside every timestamp. */}
+              {items.length > 0 && ` · Times in ${reportTimeZone(items[0].timestamp)}, your time zone`}
+            </p>
+          )}
+          {captureTruncated && (
+            <p className="run-report-muted run-report-exemplar-cap">
+              {capturedCount
+                ? `Capture cap reached: the archive kept ${capturedCount.toLocaleString()} exemplars and dropped the rest.`
+                : 'Capture cap reached: the archive dropped exemplars beyond its cap.'}
+            </p>
+          )}
         </div>
         <div className="run-report-table-controls">
           <select
@@ -177,7 +190,7 @@ export default function ArchiveExemplarBrowser({
             value={nameFilter}
             onChange={event => {
               const nextName = event.currentTarget.value
-              const nextScopeKey = `${testId}\u0000${nextName}\u0000${queryPopulation ?? ''}`
+              const nextScopeKey = `${testId}\u0000${nextName}\u0000${queryPopulation ?? ''}\u0000${reasonFilter}\u0000${sort}`
               setNameFilter(nextName)
               setOffsetState({ scopeKey: nextScopeKey, value: 0 })
             }}
@@ -187,33 +200,39 @@ export default function ArchiveExemplarBrowser({
               <option key={name} value={name}>{name}</option>
             ))}
           </select>
-          {reasons.length > 1 && (
-            <select
-              aria-label="Filter exemplars by selection reason"
-              value={reasonFilter}
-              onChange={event => setReasonFilter(event.currentTarget.value)}
-            >
-              <option value="all">All reasons</option>
-              {reasons.map(reason => (
-                <option key={reason} value={reason}>{reason.replace(/_/g, ' ')}</option>
-              ))}
-            </select>
-          )}
+          <select
+            aria-label="Filter exemplars by selection reason"
+            value={reasonFilter}
+            onChange={event => setReasonFilter(event.currentTarget.value)}
+          >
+            <option value="">All reasons</option>
+            {EXEMPLAR_REASONS.map(reason => (
+              <option key={reason} value={reason}>{reasonLabel(reason)}</option>
+            ))}
+          </select>
+          <select
+            aria-label="Order exemplars"
+            value={sort}
+            onChange={event => setSort(event.currentTarget.value === 'time' ? 'time' : 'duration_desc')}
+          >
+            <option value="duration_desc">Slowest first</option>
+            <option value="time">In time order</option>
+          </select>
         </div>
       </div>
 
       {loading && items.length === 0 && <LoadingState what="captured exemplars" inline />}
       {error && <p className="run-report-error" role="alert">{error}</p>}
 
-      {!loading && !error && filtered.length === 0 && !hasMore && (
+      {!loading && !error && items.length === 0 && (
         <EmptyState
           compact
           title="No trace exemplars matched this filter."
-          hint={nameFilter ? 'Clear the transaction filter or switch metric population to view other captured exemplars.' : 'Trace exemplars are recorded when W3C traceparent propagation is active.'}
+          hint={nameFilter || reasonFilter ? 'Clear the transaction or reason filter, or switch metric population, to view other captured exemplars.' : 'Trace exemplars are recorded when W3C traceparent propagation is active.'}
         />
       )}
 
-      {!error && (filtered.length > 0 || (items.length > 0 && hasMore)) && (
+      {!error && items.length > 0 && (
         <>
           <div ref={scrollRef} onScroll={handleScroll} className="run-report-table-wrap">
             <table data-table-pagination="off" className="run-report-table">
@@ -229,68 +248,60 @@ export default function ArchiveExemplarBrowser({
                 </tr>
               </thead>
               <tbody>
-                {filtered.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="run-report-muted">
-                      No loaded exemplars match "{reasonFilter.replace(/_/g, ' ')}" yet ({items.length.toLocaleString()} of {totalCount.toLocaleString()} loaded). Scroll to load more.
-                    </td>
-                  </tr>
-                ) : (
-                  filtered.map((item, idx) => {
-                    const isSelected = Boolean(selectedTraceId && selectedTraceId === item.trace_id)
-                    return (
-                      <tr
-                        key={`${item.trace_id}:${item.span_id || ''}:${item.timestamp}:${idx}`}
-                        className={isSelected ? 'selected' : ''}
-                      >
-                        <td>{reportTime(item.timestamp, 'cell', { fallback: item.timestamp || MISSING_VALUE })}</td>
-                        <td className="tx-name">
-                          {onInspectExemplar ? (
-                            <button
-                              type="button"
-                              className="transaction-sla-select"
-                              aria-pressed={isSelected}
-                              onClick={() => onInspectExemplar(item)}
-                            >
-                              {item.name}
-                            </button>
-                          ) : (
-                            item.name
-                          )}
-                        </td>
-                        <td>{item.group || MISSING_VALUE}</td>
-                        <td>{formatMs(item.duration_ms)}</td>
-                        <td>
-                          <span className={`run-report-sla-pill run-report-sla-${item.success ? 'pass' : 'fail'}`}>
-                            {item.success ? (item.status_code ? `${item.status_code}` : 'OK') : (item.error_class || item.status_code || 'Error')}
-                          </span>
-                        </td>
-                        <td><span className="ux-type-chip">{item.reason.replace(/_/g, ' ')}</span></td>
-                        <td>
-                          <code>{item.trace_id.slice(0, 12)}…</code>{' '}
+                {items.map((item, idx) => {
+                  const isSelected = Boolean(selectedTraceId && selectedTraceId === item.trace_id)
+                  return (
+                    <tr
+                      key={`${item.trace_id}:${item.span_id || ''}:${item.timestamp}:${idx}`}
+                      className={isSelected ? 'selected' : ''}
+                    >
+                      <td>{reportTime(item.timestamp, 'cell', { fallback: item.timestamp || MISSING_VALUE })}</td>
+                      <td className="tx-name">
+                        {onInspectExemplar ? (
                           <button
                             type="button"
-                            className="btn btn-sm btn-ghost"
-                            onClick={() => { void copyTrace(item.trace_id) }}
+                            className="transaction-sla-select"
+                            aria-pressed={isSelected}
+                            onClick={() => onInspectExemplar(item)}
                           >
-                            {copiedTrace === item.trace_id ? 'Copied' : 'Copy'}
+                            {item.name}
                           </button>
-                          {item.links?.map(link => (
-                            <a
-                              key={`${link.connection_id}:${link.provider}`}
-                              className="btn btn-sm btn-ghost"
-                              href={link.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              {link.provider}
-                            </a>
-                          ))}
-                        </td>
-                      </tr>
-                    )
-                  })
-                )}
+                        ) : (
+                          item.name
+                        )}
+                      </td>
+                      <td>{item.group || MISSING_VALUE}</td>
+                      <td>{formatMs(item.duration_ms)}</td>
+                      <td>
+                        <span className={`run-report-sla-pill run-report-sla-${item.success ? 'pass' : 'fail'}`}>
+                          {item.success ? (item.status_code ? `${item.status_code}` : 'OK') : (item.error_class || item.status_code || 'Error')}
+                        </span>
+                      </td>
+                      <td><span className="ux-type-chip">{reasonLabel(item.reason)}</span></td>
+                      <td>
+                        <code>{item.trace_id.slice(0, 12)}…</code>{' '}
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => { void copyTrace(item.trace_id) }}
+                        >
+                          {copiedTrace === item.trace_id ? 'Copied' : 'Copy'}
+                        </button>
+                        {item.links?.map(link => (
+                          <a
+                            key={`${link.connection_id}:${link.provider}`}
+                            className="btn btn-sm btn-ghost"
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {link.provider}
+                          </a>
+                        ))}
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>

@@ -6,7 +6,7 @@ import PercentileQualityMark from '../PercentileQualityMark'
 import SegmentedControl from '../ux/SegmentedControl'
 import { groupBreakdown, groupBreakdownLabel, stageSummaryKey, type GroupBreakdownStats } from './groupBreakdownModel'
 import { formatMetric, metricLabel } from './metricVocabulary'
-import { MISSING_VALUE, populationLabels, type MetricPopulation } from './reportPresentation'
+import { populationLabels, type MetricPopulation } from './reportPresentation'
 import type { ReportViewState } from './reportViewState'
 import { formatMsValue, formatNumber, type ReportKpi } from './runReportModel'
 
@@ -77,17 +77,8 @@ export default function RunReportGroupBreakdown({
   const itemNoun = population === 'action' ? 'Request' : population === 'transaction' ? 'Transaction' : 'Record'
   type BreakdownFact = { id: string; label: string; value: string; tone: ReportKpi['tone']; percentileQuality?: ReportKpi['percentileQuality']; delta?: string; deltaTone?: ReportKpi['deltaTone'] }
   const deltas = Object.fromEntries(kpis.filter(kpi => TABLE_KPIS.has(kpi.id)).map(kpi => [kpi.id, kpi]))
-  const facts: BreakdownFact[] = showFacts
-    ? [
-        ...kpis.filter(kpi => !TABLE_KPIS.has(kpi.id)),
-        {
-          id: 'completeness',
-          label: 'Evidence coverage',
-          value: report.completeness ? `${formatNumber(report.completeness.score_pct, 0)}%` : MISSING_VALUE,
-          tone: report.completeness && report.completeness.score_pct >= 95 ? 'good' : report.completeness && report.completeness.score_pct >= 75 ? 'warn' : 'danger',
-        },
-      ]
-    : []
+  // Evidence coverage is the header's Confidence chip, not a run fact here.
+  const facts: BreakdownFact[] = showFacts ? kpis.filter(kpi => !TABLE_KPIS.has(kpi.id)) : []
   const toggle = (name: string) => setCollapsed(current => {
     const next = new Set(current)
     if (next.has(name)) next.delete(name)
