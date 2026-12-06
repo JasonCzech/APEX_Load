@@ -533,6 +533,11 @@ const mib = (value) => value * 1024 * 1024
 // Raised to 12.85 MiB raw (about 21 KiB of headroom) and 3.78 MiB gzip (about
 // 14 KiB) with the owner's approval. Every route budget is unchanged; Test
 // execution measures 480.83 KiB of 520.
+// 2026-12-06 Run Results PT1 slice 3 (slim rail, Findings list, sign-off
+// drawer, Events card) with main merged: CSS totals 245.99 KiB gzip after
+// removing unused report-page rules, about 10 bytes under the 246 KiB limit.
+// CSS gzip total raised to 300 KiB with the owner's approval; the CSS raw
+// total, per-asset CSS limits, JS limits and route budgets are unchanged.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
@@ -546,7 +551,7 @@ export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
     maxTotalBytes: kib(1296),
-    maxTotalGzipBytes: kib(246),
+    maxTotalGzipBytes: kib(300),
   }),
 })
 
