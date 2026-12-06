@@ -938,27 +938,46 @@ func (tr *TestRunner) startTestViaPrimaryPlacement(id string, opts StartTestOpti
 	}
 
 	resolvedID := tr.resolveTestIDByRef(id)
-	selection, err := tr.selectEligibleSlotForTest(ctx, resolvedID, opts, false)
-	if err != nil {
-		return err
-	}
-	if selection.ControllerCapacityWait || selection.Candidate == nil {
-		return tr.markTestWaitingForControllerCapacity(resolvedID, selection.IntendedSlot, expectedTerm)
-	}
-	if selection.Candidate.Slot == 0 {
-		if err := tr.startGeneratorAvailabilityErrorFor(resolvedID); err != nil {
-			tr.setTestIntendedSlotBestEffort(ctx, resolvedID, 0, primaryTerm)
+	var excludedSlots map[int]bool
+	for {
+		selection, err := tr.selectEligibleSlotExcludingForTest(ctx, resolvedID, opts, false, excludedSlots)
+		if err != nil {
 			return err
 		}
-		return tr.startTestWithOptionsAndExpectedTermCore(resolvedID, opts, expectedTerm)
-	}
+		if selection.ControllerCapacityWait || selection.Candidate == nil {
+			return tr.markTestWaitingForControllerCapacity(resolvedID, selection.IntendedSlot, expectedTerm)
+		}
+		if selection.Candidate.Slot == 0 {
+			localPodBlocked := false
+			tr.mu.RLock()
+			if cur := tr.tests[resolvedID]; cur != nil {
+				localPodBlocked, _ = tr.evaluateLocalPodPlacementBlockLocked(cur)
+			}
+			tr.mu.RUnlock()
+			availErr := tr.startGeneratorAvailabilityErrorFor(resolvedID)
+			if availErr != nil || localPodBlocked {
+				if excludedSlots == nil {
+					excludedSlots = make(map[int]bool)
+				}
+				excludedSlots[0] = true
+				if retrySel, retryErr := tr.selectEligibleSlotExcludingForTest(ctx, resolvedID, opts, false, excludedSlots); retryErr == nil && retrySel.Candidate != nil {
+					continue
+				}
+				if availErr != nil {
+					tr.setTestIntendedSlotBestEffort(ctx, resolvedID, 0, primaryTerm)
+					return availErr
+				}
+			}
+			return tr.startTestWithOptionsAndExpectedTermCore(resolvedID, opts, expectedTerm)
+		}
 
-	// Target slot >= 1: issue grant on Primary and execute synchronously on Worker k.
-	grantReq, _, err := tr.issueGrantForRemoteSlot(ctx, resolvedID, *selection.Candidate, opts, primaryTerm)
-	if err != nil || grantReq == nil {
-		return err
+		// Target slot >= 1: issue grant on Primary and execute synchronously on Worker k.
+		grantReq, _, err := tr.issueGrantForRemoteSlot(ctx, resolvedID, *selection.Candidate, opts, primaryTerm)
+		if err != nil || grantReq == nil {
+			return err
+		}
+		return tr.dispatchRemoteStartGrantAndHandleVerdict(ctx, grantReq, primaryTerm)
 	}
-	return tr.dispatchRemoteStartGrantAndHandleVerdict(ctx, grantReq, primaryTerm)
 }
 
 func (tr *TestRunner) trackInFlightGrantStart(testID string) func() {

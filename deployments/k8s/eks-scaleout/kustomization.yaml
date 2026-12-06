@@ -7,6 +7,7 @@ resources:
   - ../eks-ha
   - slot-controller-endpoints.yaml
   - slot-generators.yaml
+  - slot-generator-pdbs.yaml
   - slot-keda-scaledobjects.yaml
 patches:
   - target:

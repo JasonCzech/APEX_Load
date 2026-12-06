@@ -282,6 +282,12 @@ func managedTestCapacityVUsers(test *ManagedTest) int {
 	if peak <= 0 {
 		peak = test.TotalVUsers
 	}
+	if test.TrafficProfile == nil && test.GoalConfig != nil && test.GoalConfig.MaxVUsers != nil && *test.GoalConfig.MaxVUsers > 0 {
+		goalPeak := saturatingAddNonNegative(*test.GoalConfig.MaxVUsers, separateObserverPeakVUsers(stagePeakGroupsForPlacement(test.Groups, "vuser_driven"), test.Duration))
+		if goalPeak > peak {
+			peak = goalPeak
+		}
+	}
 	return saturatingAddNonNegative(peak, recoverySpareVUsers(test))
 }
 

@@ -165,16 +165,20 @@ func runController() (runErr error) {
 		AllowForce:           k8sRestartConfig.AllowForce,
 	}
 	var restarter api.KubeRestarter
-	if k8sRestartConfig.Enabled {
+	if k8sRestartConfig.Enabled || (scaleOutConfig.Enabled && scaleOutConfig.Autoscaling) {
 		client, err := kubeops.NewInClusterClient(kubeops.Config{
 			Namespace:         k8sRestartConfig.Namespace,
 			GeneratorSelector: k8sRestartConfig.GeneratorSelector,
 		})
 		if err != nil {
-			slog.Warn("Kubernetes restart controls requested but unavailable", "err", err)
+			slog.Warn("Kubernetes controller pod client requested but unavailable", "err", err)
 		} else {
 			restarter = kubeRestarterAdapter{client: client}
-			slog.Info("Kubernetes restart controls enabled", "namespace", k8sRestartConfig.Namespace, "generator_selector", k8sRestartConfig.GeneratorSelector)
+			if k8sRestartConfig.Enabled {
+				slog.Info("Kubernetes restart controls enabled", "namespace", k8sRestartConfig.Namespace, "generator_selector", k8sRestartConfig.GeneratorSelector)
+			} else {
+				slog.Info("Kubernetes Q2 scale-out pod inspection enabled", "namespace", k8sRestartConfig.Namespace)
+			}
 		}
 	}
 	haLeaderElection := envIsTruthy(os.Getenv("APEXLOAD_CONTROLLER_HA"))

@@ -194,6 +194,8 @@ func (s *Server) handleCompileJavaSource(w http.ResponseWriter, r *http.Request)
 		err = os.WriteFile(stored+javaCompileProvenanceSuffix, []byte(manifest.Digest), 0o600)
 		if err != nil {
 			_ = os.Remove(stored)
+		} else if repErr := s.replicateJavaClasspathCapability(r.Context(), projectID, stored, result.Jar, manifest.Digest); repErr != nil {
+			slog.Warn("failed to replicate compiled Java jar to shared archive storage", "project_id", projectID, "error", repErr)
 		}
 	}
 	if err != nil {

@@ -1,6 +1,7 @@
 import { settingsDestination, settingsOwner } from './components/settingsNavigation'
 import { isSharedAssetsSection } from './components/sharedAssetsNavigation'
 import { describe, expect, it } from 'vitest'
+import { contextualHelpHash } from './contextualHelp'
 import { articleBlocks, articleForSection, helpArticles, helpArticleHash, helpSectionID, isBlockedHelpLink, loadHelpSource, resolveHelpLink, searchHelp } from './helpContent'
 import { parseMarkdown } from './components/repositoryGuideMarkdown'
 import { apiGuideHashForToggle, apiGuideToggleOptions, helpAreaForPage } from './apiGuideNavigation'
@@ -359,5 +360,23 @@ describe('Help catalogue and content contracts', () => {
     const freshMatch = searchHelp([{ article: customArticle, source: v2 }], 'har_finalization_budget_exhausted')
     expect(freshMatch).toHaveLength(1)
     expect(freshMatch[0].section).toBe('replacement-section')
+  })
+
+  it('routes Settings -> Controllers contextual help and scale-out runbook cross-links to platform', () => {
+    expect(contextualHelpHash({ page: 'settings', setting: 'controllers' })).toBe(
+      '#/docs?guide=admin-guide&article=platform&section=multi-controller-horizontal-scale-out',
+    )
+    const clustersArticle = helpArticles.find(article => article.id === 'clusters')!
+    expect(clustersArticle).toBeDefined()
+    for (const [section, canonical] of [
+      ['multi-controller-horizontal-scale-out', 'multi-controller-horizontal-scale-out'],
+      ['controller-sizing--capacity-calibration', 'controller-sizing-capacity-calibration'],
+      ['controller-sizing-capacity-calibration', 'controller-sizing-capacity-calibration'],
+      ['rolling-upgrades-and-disabling-scale-out', 'rolling-upgrades-and-disabling-scale-out'],
+    ] as const) {
+      expect(resolveHelpLink(`ENTERPRISE_PLATFORM_RUNBOOK.md#${section}`, clustersArticle, ''), section).toBe(
+        `#/docs?guide=admin-guide&article=platform&section=${canonical}`,
+      )
+    }
   })
 })

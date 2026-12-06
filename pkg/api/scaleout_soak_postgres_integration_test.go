@@ -290,6 +290,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		// 3. Create and start D5 concurrent tests (64 by default), steering runs
 		// across slots 0..7 by incrementing each slot's synthetic load score cleanly.
 		runIDs := make([]string, 0, cfg.Runs)
+		runPolicies := make(map[string]string, cfg.Runs)
 		runsPerSlot := make(map[int]int, cfg.MaxSlots)
 		slotLoads := make([]int64, cfg.MaxSlots)
 		for s := 0; s < cfg.MaxSlots; s++ {
@@ -311,12 +312,16 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 				}
 			}
 
+			policy := "fail"
+			if (i/cfg.MaxSlots)%2 == 1 {
+				policy = "continue"
+			}
 			created, cErr := primary.srv.runner.CreateTest(CreateTestRequest{
 				Name:      fmt.Sprintf("D5 Soak Run c%d-%03d", cycle, i),
 				ProjectID: storage.DefaultProjectID,
 				Duration:  "5m",
 				Assignment: &GeneratorAssignmentSettings{
-					FailoverPolicy: "fail",
+					FailoverPolicy: policy,
 				},
 				Groups: []CreateGroupEntry{{
 					Name:     "load",
@@ -333,7 +338,16 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 				t.Fatalf("POST /tests/%s/start via %s = %d body=%s", created.ID, entrypoint.srv.controllerID, startCode, string(startRaw))
 			}
 			runIDs = append(runIDs, created.ID)
+			runPolicies[created.ID] = policy
 			runsPerSlot[targetSlot]++
+		}
+
+		// Exercise real sampleControllerLoad() on every active slot controller.
+		for s := 0; s < cfg.MaxSlots; s++ {
+			snap := nodes[s].srv.sampleControllerLoad()
+			if snap.Score < 0 || snap.Score > 1 {
+				t.Fatalf("cycle %d slot %d sampleControllerLoad out of range: %+v", cycle, s, snap)
+			}
 		}
 
 		// Wait until all 64 runs have entered the execution backend cleanly.
@@ -381,15 +395,29 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		standby = oldWorker3
 		upsertLoad(standby, nil, "standby", 10)
 
-		// Verify runs on other slots remain RUNNING!
+		// Verify EVERY slot including failed-over slot 3 (fail-closed without live
+		// distributed generators, while all non-failed-over slots stay RUNNING).
+		failDeadline := time.Now().Add(15 * time.Second)
 		for _, id := range runIDs {
 			slot := enteredByID[id]
+			var rec *storage.TestRecord
+			var gErr error
 			if slot == 3 {
+				for time.Now().Before(failDeadline) {
+					rec, gErr = primary.srv.store.GetTest(id)
+					if gErr == nil && rec != nil && rec.Status == "FAILED" {
+						break
+					}
+					time.Sleep(15 * time.Millisecond)
+				}
+				if gErr != nil || rec == nil || rec.Status != "FAILED" || rec.ExecutionSlot != 3 {
+					t.Fatalf("slot 3 run %s (policy=%s) after worker failover = (%+v, err=%v), want FAILED on slot 3", id, runPolicies[id], rec, gErr)
+				}
 				continue
 			}
-			rec, gErr := primary.srv.store.GetTest(id)
+			rec, gErr = primary.srv.store.GetTest(id)
 			if gErr != nil || rec == nil || rec.Status != "RUNNING" || rec.ExecutionSlot != slot {
-				t.Fatalf("worker failover disturbed run %s on slot %d: rec=%+v err=%v", id, slot, rec, gErr)
+				t.Fatalf("worker failover disturbed run %s (policy=%s) on slot %d: rec=%+v err=%v", id, runPolicies[id], slot, rec, gErr)
 			}
 		}
 
@@ -406,15 +434,27 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		standby = oldPrimary
 		upsertLoad(standby, nil, "standby", 10)
 
-		// Verify worker slots 1..MaxSlots-1 except slot 3 still remain RUNNING while primary failed over!
+		// Verify ALL worker and primary slots including failed-over slot 0 and slot 3!
 		for _, id := range runIDs {
 			slot := enteredByID[id]
+			var rec *storage.TestRecord
+			var gErr error
 			if slot == 0 || slot == 3 {
+				for time.Now().Before(failDeadline) {
+					rec, gErr = primary.srv.store.GetTest(id)
+					if gErr == nil && rec != nil && rec.Status == "FAILED" {
+						break
+					}
+					time.Sleep(15 * time.Millisecond)
+				}
+				if gErr != nil || rec == nil || rec.Status != "FAILED" || rec.ExecutionSlot != slot {
+					t.Fatalf("slot %d run %s (policy=%s) after failover = (%+v, err=%v), want FAILED", slot, id, runPolicies[id], rec, gErr)
+				}
 				continue
 			}
-			rec, gErr := primary.srv.store.GetTest(id)
-			if gErr != nil || rec == nil || rec.Status != "RUNNING" {
-				t.Fatalf("primary failover disturbed worker run %s on slot %d: rec=%+v err=%v", id, slot, rec, gErr)
+			rec, gErr = primary.srv.store.GetTest(id)
+			if gErr != nil || rec == nil || rec.Status != "RUNNING" || rec.ExecutionSlot != slot {
+				t.Fatalf("primary failover disturbed run %s (policy=%s) on slot %d: rec=%+v err=%v", id, runPolicies[id], slot, rec, gErr)
 			}
 		}
 

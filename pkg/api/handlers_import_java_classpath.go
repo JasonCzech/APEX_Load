@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -193,6 +194,11 @@ func (s *Server) handleUploadJavaClasspathJar(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	if storedBytes, readErr := os.ReadFile(storedPath); readErr == nil {
+		if repErr := s.replicateJavaClasspathCapability(r.Context(), projectID, storedPath, storedBytes, ""); repErr != nil {
+			slog.Warn("failed to replicate uploaded Java classpath jar to shared archive storage", "project_id", projectID, "error", repErr)
+		}
+	}
 	storageRef := (&url.URL{Scheme: "file", Path: storedPath}).String()
 	writeJSON(w, http.StatusCreated, javaClasspathAssetUploadResponse{
 		ImportID:    safeImportAssetSegment(firstNonEmpty(r.PathValue("id"), "import")),

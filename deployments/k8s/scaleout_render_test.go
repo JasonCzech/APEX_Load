@@ -4,12 +4,24 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
+
+type scaleOutEnv struct {
+	Name      string `yaml:"name"`
+	Value     string `yaml:"value"`
+	ValueFrom *struct {
+		FieldRef *struct {
+			FieldPath string `yaml:"fieldPath"`
+		} `yaml:"fieldRef"`
+	} `yaml:"valueFrom"`
+}
 
 type scaleOutDoc struct {
 	Kind     string `yaml:"kind"`
@@ -20,6 +32,7 @@ type scaleOutDoc struct {
 	Rules []struct {
 		Resources     []string `yaml:"resources"`
 		ResourceNames []string `yaml:"resourceNames"`
+		Verbs         []string `yaml:"verbs"`
 	} `yaml:"rules"`
 	Spec struct {
 		Replicas    *int `yaml:"replicas"`
@@ -51,11 +64,24 @@ type scaleOutDoc struct {
 				Port     int    `yaml:"port"`
 			} `yaml:"ports"`
 		} `yaml:"ingress"`
+		Egress []struct {
+			To []struct {
+				PodSelector *struct {
+					MatchLabels map[string]string `yaml:"matchLabels"`
+				} `yaml:"podSelector"`
+			} `yaml:"to"`
+			Ports []struct {
+				Protocol string `yaml:"protocol"`
+				Port     int    `yaml:"port"`
+			} `yaml:"ports"`
+		} `yaml:"egress"`
 		Template struct {
 			Spec struct {
-				Containers []struct {
+				TerminationGracePeriodSeconds *int  `yaml:"terminationGracePeriodSeconds"`
+				AutomountServiceAccountToken  *bool `yaml:"automountServiceAccountToken"`
+				Containers                    []struct {
 					Name         string        `yaml:"name"`
-					Env          []workloadEnv `yaml:"env"`
+					Env          []scaleOutEnv `yaml:"env"`
 					EnvFrom      []any         `yaml:"envFrom"`
 					VolumeMounts []struct {
 						Name      string `yaml:"name"`
@@ -100,6 +126,7 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 	t.Helper()
 	var (
 		sawController         bool
+		sawControllerPDB      bool
 		sawActiveService      bool
 		sawEndpointSlice      bool
 		sawIngress            bool
@@ -113,6 +140,7 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 	slotCtrlSlices := make(map[string]bool)
 	slotGenSvcs := make(map[string]bool)
 	slotGenSts := make(map[string]bool)
+	slotGenPDBs := make(map[string]bool)
 	for _, doc := range docs {
 		switch {
 		case doc.Kind == "ConfigMap" && doc.Metadata.Name == "apexload-data-platform":
@@ -134,6 +162,9 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			}
 		case doc.Kind == "Deployment" && doc.Metadata.Name == "apexload-controller":
 			sawController = true
+			if doc.Spec.Template.Spec.TerminationGracePeriodSeconds == nil || *doc.Spec.Template.Spec.TerminationGracePeriodSeconds != 90 {
+				t.Fatalf("controller terminationGracePeriodSeconds = %v, want 90", doc.Spec.Template.Spec.TerminationGracePeriodSeconds)
+			}
 			if wantReplicas >= 0 {
 				if doc.Spec.Replicas == nil || *doc.Spec.Replicas != wantReplicas {
 					t.Fatalf("controller replicas = %v, want %d", doc.Spec.Replicas, wantReplicas)
@@ -145,7 +176,7 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 				t.Fatal("controller Deployment has no containers")
 			}
 			c := doc.Spec.Template.Spec.Containers[0]
-			envs := make(map[string]workloadEnv, len(c.Env))
+			envs := make(map[string]scaleOutEnv, len(c.Env))
 			for _, e := range c.Env {
 				envs[e.Name] = e
 			}
@@ -213,6 +244,10 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			slotCtrlSlices[doc.Metadata.Name] = true
 		case doc.Kind == "Service" && strings.HasPrefix(doc.Metadata.Name, "apexload-generator-slot-"):
 			slotGenSvcs[doc.Metadata.Name] = true
+		case doc.Kind == "PodDisruptionBudget" && doc.Metadata.Name == "apexload-controller":
+			sawControllerPDB = true
+		case doc.Kind == "PodDisruptionBudget" && strings.HasPrefix(doc.Metadata.Name, "apexload-generator-slot-"):
+			slotGenPDBs[doc.Metadata.Name] = true
 		case doc.Kind == "StatefulSet" && strings.HasPrefix(doc.Metadata.Name, "apexload-generator-slot-"):
 			if doc.Spec.Replicas == nil || *doc.Spec.Replicas != 0 {
 				t.Fatalf("worker generator %s replicas = %v, want 0", doc.Metadata.Name, doc.Spec.Replicas)
@@ -294,6 +329,9 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			sawSlotGeneratorsNetp, sawSlotConfigMap, sawEndpointRole,
 			len(slotCtrlSvcs), len(slotCtrlSlices), len(slotGenSvcs), len(slotGenSts))
 	}
+	if sawControllerPDB && len(slotGenPDBs) != 7 {
+		t.Fatalf("missing per-slot generator PDBs: got %d (%v), want 7", len(slotGenPDBs), slotGenPDBs)
+	}
 }
 
 func stringFromEnvFrom(items []any) string {
@@ -336,6 +374,53 @@ func TestKustomizeScaleOutOverlaysRenderAndKeepHABaselineIntact(t *testing.T) {
 			}
 		})
 	}
+	t.Run("onprem egress-policies.example.yaml covers worker generators and controller peers", func(t *testing.T) {
+		raw, err := os.ReadFile("onprem/egress-policies.example.yaml")
+		if err != nil {
+			t.Fatalf("read onprem/egress-policies.example.yaml: %v", err)
+		}
+		var (
+			sawGenEgress     bool
+			sawCtrlToGen9090 bool
+			sawCtrlPeer8080  bool
+		)
+		for _, doc := range decodeScaleOutDocs(t, raw) {
+			if doc.Kind != "NetworkPolicy" {
+				continue
+			}
+			switch doc.Metadata.Name {
+			case "apexload-generator-egress":
+				if doc.Spec.PodSelector != nil && doc.Spec.PodSelector.MatchLabels["app.kubernetes.io/component"] == "generator" {
+					sawGenEgress = true
+				}
+			case "apexload-controller-egress":
+				for _, rule := range doc.Spec.Egress {
+					for _, to := range rule.To {
+						if to.PodSelector == nil {
+							continue
+						}
+						if to.PodSelector.MatchLabels["app.kubernetes.io/component"] == "generator" {
+							for _, p := range rule.Ports {
+								if p.Protocol == "TCP" && p.Port == 9090 {
+									sawCtrlToGen9090 = true
+								}
+							}
+						}
+						if to.PodSelector.MatchLabels["app.kubernetes.io/name"] == "apexload-controller" {
+							for _, p := range rule.Ports {
+								if p.Protocol == "TCP" && p.Port == 8080 {
+									sawCtrlPeer8080 = true
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		if !sawGenEgress || !sawCtrlToGen9090 || !sawCtrlPeer8080 {
+			t.Fatalf("unexpected onprem egress policies: genEgress=%v ctrlToGen9090=%v ctrlPeer8080=%v", sawGenEgress, sawCtrlToGen9090, sawCtrlPeer8080)
+		}
+	})
 }
 
 func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
@@ -454,6 +539,84 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		raw := string(out)
 		if !strings.Contains(raw, "kind: TriggerAuthentication") || !strings.Contains(raw, "kind: ScaledObject") {
 			t.Fatalf("expected both TriggerAuthentication and controller ScaledObject:\n%s", raw)
+		}
+	})
+
+	t.Run("autoscaling with restartControls disabled renders Q2 pod RBAC and namespace env", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs(
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.autoscaling.enabled=true",
+			"--set", "restartControls.enabled=false",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		docs := decodeScaleOutDocs(t, out)
+		var (
+			sawQ2Role    bool
+			sawQ2Binding bool
+			sawRestart   bool
+			sawCtrlOK    bool
+		)
+		for _, doc := range docs {
+			switch {
+			case doc.Kind == "Role" && doc.Metadata.Name == "apexload-restart-controls":
+				sawRestart = true
+			case doc.Kind == "Role" && doc.Metadata.Name == "apexload-scaleout-q2-pods":
+				for _, rule := range doc.Rules {
+					if slices.Contains(rule.Resources, "pods") &&
+						slices.Contains(rule.Verbs, "get") &&
+						slices.Contains(rule.Verbs, "list") &&
+						slices.Contains(rule.Verbs, "patch") {
+						sawQ2Role = true
+					}
+				}
+			case doc.Kind == "RoleBinding" && doc.Metadata.Name == "apexload-scaleout-q2-pods":
+				sawQ2Binding = true
+			case doc.Kind == "Deployment" && doc.Metadata.Name == "apexload-controller":
+				if doc.Spec.Template.Spec.AutomountServiceAccountToken == nil || !*doc.Spec.Template.Spec.AutomountServiceAccountToken {
+					t.Fatal("expected controller automountServiceAccountToken=true when scaleOut.autoscaling.enabled=true")
+				}
+				c := doc.Spec.Template.Spec.Containers[0]
+				envs := make(map[string]scaleOutEnv, len(c.Env))
+				for _, e := range c.Env {
+					envs[e.Name] = e
+				}
+				nsEnv, ok := envs["APEXLOAD_K8S_NAMESPACE"]
+				if !ok || nsEnv.ValueFrom == nil || nsEnv.ValueFrom.FieldRef == nil || nsEnv.ValueFrom.FieldRef.FieldPath != "metadata.namespace" {
+					t.Fatalf("missing APEXLOAD_K8S_NAMESPACE downward API env: %+v", nsEnv)
+				}
+				sawCtrlOK = true
+			}
+		}
+		if sawRestart || !sawQ2Role || !sawQ2Binding || !sawCtrlOK {
+			t.Fatalf("unexpected Q2 RBAC render state: sawRestart=%v q2Role=%v q2Binding=%v ctrlOK=%v", sawRestart, sawQ2Role, sawQ2Binding, sawCtrlOK)
+		}
+	})
+
+	t.Run("custom controllerDeployment sets explicit APEXLOAD_K8S_CONTROLLER_SELECTOR", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs(
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.autoscaling.enabled=true",
+			"--set", "restartControls.controllerDeployment=custom-controller",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		var sawSelector bool
+		for _, doc := range decodeScaleOutDocs(t, out) {
+			if doc.Kind == "Deployment" && doc.Metadata.Name == "apexload-controller" {
+				for _, e := range doc.Spec.Template.Spec.Containers[0].Env {
+					if e.Name == "APEXLOAD_K8S_CONTROLLER_SELECTOR" && e.Value == "app.kubernetes.io/name=apexload-controller,app.kubernetes.io/component=controller" {
+						sawSelector = true
+					}
+				}
+			}
+		}
+		if !sawSelector {
+			t.Fatal("expected APEXLOAD_K8S_CONTROLLER_SELECTOR env when restartControls.controllerDeployment is overridden")
 		}
 	})
 

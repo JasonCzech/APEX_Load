@@ -440,7 +440,22 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 }
 
 func (s *Server) clearBoundSlotGeneratorTargets() {
-	if s == nil || s.runner == nil || !s.scaleOutEnabled {
+	if s == nil {
+		return
+	}
+	if s.reverseGenerators != nil {
+		s.reverseGenerators.DisconnectAll()
+	}
+	s.reverseTargetMu.Lock()
+	s.reverseTargetSessions = make(map[string]map[string]struct{})
+	s.reverseTargetMu.Unlock()
+	if s.runner == nil {
+		return
+	}
+	if !s.scaleOutEnabled {
+		if backend, ok := s.runner.getExecutionBackend().(*distributedExecutionBackend); ok && backend != nil {
+			backend.ClearEnrolledTargets()
+		}
 		return
 	}
 	if s.generatorDiscovery != nil {
@@ -680,6 +695,33 @@ func (s *Server) dropTargetsFromOldSlotAfterRebind(ctx context.Context, poolID s
 	}
 	if newSlot == 0 {
 		_ = s.bindAndValidateSlotGeneratorTargets(0)
+	} else if newSlot >= 1 {
+		target := s.resolveTargetForSlot(ctx, newSlot, false, false, true)
+		if !target.Unavailable && !target.Local && strings.TrimSpace(target.PeerAddr) != "" {
+			wakeReq := dropPoolTargetsRequest{PoolID: poolID}
+			status, peerErr := s.postInternalPeerCommand(ctx, newSlot, "drop-pool-targets", wakeReq, nil, internalCommandMaxBodyBytes)
+			if peerErr != nil || status >= http.StatusBadRequest {
+				if s.runner != nil {
+					retryKey := "wake-pool-targets:" + poolID + ":" + strconv.Itoa(newSlot)
+					s.runner.enqueueTerminalRetry(retryKey, "refresh rebound pool targets on destination slot", func() error {
+						latest := s.resolveTargetForSlot(context.Background(), newSlot, false, false, true)
+						if latest.Unavailable || latest.Local || strings.TrimSpace(latest.PeerAddr) == "" {
+							return nil
+						}
+						rCtx, cancel := context.WithTimeout(context.Background(), forwardedPeerWriteMinWindow)
+						defer cancel()
+						rStatus, rErr := s.postInternalPeerCommand(rCtx, newSlot, "drop-pool-targets", wakeReq, nil, internalCommandMaxBodyBytes)
+						if rErr != nil {
+							return rErr
+						}
+						if rStatus >= http.StatusBadRequest {
+							return fmt.Errorf("refresh rebound pool targets slot %d returned status %d", newSlot, rStatus)
+						}
+						return nil
+					})
+				}
+			}
+		}
 	}
 }
 
@@ -748,8 +790,26 @@ func (s *Server) resolveGeneratorOwnerSlot(ctx context.Context, r *http.Request)
 			idOrTarget = strings.TrimSpace(r.PathValue("id"))
 		}
 	}
-	slot, _ := s.lookupGeneratorSlot(ctx, idOrTarget)
-	return slot
+	if slot, found := s.lookupGeneratorSlot(ctx, idOrTarget); found {
+		return slot
+	}
+	if r != nil && s.store != nil {
+		if poolID, ok := peekedPoolIDFromContext(r.Context()); ok && poolID != "" {
+			if pool, err := s.store.GetFleetPool(poolID); err == nil && pool != nil {
+				if pool.ExecutionSlot == 0 {
+					return 0
+				}
+				if _, ownerOK := s.resolveSlotOwner(ctx, pool.ExecutionSlot, false); ownerOK {
+					return pool.ExecutionSlot
+				}
+				if r.Method == http.MethodPatch {
+					return 0
+				}
+				return pool.ExecutionSlot
+			}
+		}
+	}
+	return 0
 }
 
 func (s *Server) lookupGeneratorSlot(ctx context.Context, idOrTarget string) (int, bool) {
@@ -757,7 +817,14 @@ func (s *Server) lookupGeneratorSlot(ctx context.Context, idOrTarget string) (in
 	if id == "" || s == nil {
 		return 0, false
 	}
-	for slot := 0; slot < s.effectiveMaxSlots(); slot++ {
+	maxSlots := s.effectiveMaxSlots()
+	scanSlots := maxSlots
+	s.scaleOutStateMu.RLock()
+	if s.maxObservedScaleOutSlots > scanSlots {
+		scanSlots = s.maxObservedScaleOutSlots
+	}
+	s.scaleOutStateMu.RUnlock()
+	for slot := 0; slot < scanSlots; slot++ {
 		if sts := s.generatorStatefulSetForSlot(slot); sts != "" && sts == id {
 			return slot, true
 		}
@@ -779,8 +846,7 @@ func (s *Server) lookupGeneratorSlot(ctx context.Context, idOrTarget string) (in
 		}
 	}
 	if slotCache, ok := s.cache.(slotGeneratorInventoryStore); ok && slotCache != nil {
-		maxSlots := s.effectiveMaxSlots()
-		for slot := 0; slot < maxSlots; slot++ {
+		for slot := 0; slot < scanSlots; slot++ {
 			entries, err := slotCache.GetSlotGeneratorInventory(ctx, slot)
 			if err != nil {
 				continue
@@ -838,15 +904,14 @@ func (s *Server) lookupGeneratorSlot(ctx context.Context, idOrTarget string) (in
 			}
 		}
 	}
-	maxSlots := s.effectiveMaxSlots()
-	for candidateSlot := 0; candidateSlot < maxSlots; candidateSlot++ {
+	for candidateSlot := 0; candidateSlot < scanSlots; candidateSlot++ {
 		for _, entry := range resolveGeneratorTargetsForSlot(s.rawGeneratorTargets, candidateSlot) {
 			if matchKey(entry) {
 				return candidateSlot, true
 			}
 		}
 	}
-	if slot, ok := parseSlotFromGeneratorTargetName(id); ok {
+	if slot, ok := parseSlotFromGeneratorTargetName(id); ok && slot >= 0 && slot < maxSlots {
 		return slot, true
 	}
 	return 0, false
@@ -893,6 +958,22 @@ func (s *Server) requireGeneratorExecutionSlot(w http.ResponseWriter, r *http.Re
 		return true
 	}
 	slot, found := s.lookupGeneratorSlot(r.Context(), idOrTarget)
+	if !found && r != nil && s.store != nil {
+		if poolID, ok := peekedPoolIDFromContext(r.Context()); ok && poolID != "" {
+			if pool, err := s.store.GetFleetPool(poolID); err == nil && pool != nil {
+				if pool.ExecutionSlot == ownSlot {
+					return true
+				}
+				if ownSlot == 0 && pool.ExecutionSlot >= 1 && r.Method == http.MethodPatch {
+					if _, ownerOK := s.resolveSlotOwner(r.Context(), pool.ExecutionSlot, false); !ownerOK {
+						return true
+					}
+				}
+				writeOwnerSlotMismatchConflict(w, fmt.Sprintf("fleet pool %q belongs to execution slot %d (this controller holds slot %d)", poolID, pool.ExecutionSlot, ownSlot))
+				return false
+			}
+		}
+	}
 	if (!found && ownSlot != 0) || (found && slot != ownSlot) {
 		writeOwnerSlotMismatchConflict(w, fmt.Sprintf("generator %q belongs to execution slot %d (this controller holds slot %d)", strings.TrimSpace(idOrTarget), slot, ownSlot))
 		return false

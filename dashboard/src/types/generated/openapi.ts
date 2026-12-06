@@ -77428,12 +77428,21 @@ export interface operations {
     };
   };
   "handleExecutionReadiness": {
-    parameters?: never;
+    parameters: {
+      "query"?: {
+        "slot"?: string;
+      };
+    };
     requestBody?: never;
     responses: {
       "2XX": {
         content: {
           "application/json": unknown;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "default": {
@@ -147696,7 +147705,18 @@ export interface operations {
     responses: {
       "200": {
         content: {
-          "application/json": unknown;
+          "application/json": ({
+            "cordoned"?: boolean;
+            "created_at": string;
+            "fleet_pool_id"?: (string) | null;
+            "generator_id": string;
+            "provider_id"?: string;
+            "provider_status"?: string;
+            "region"?: string;
+            "tags"?: Record<string, string>;
+            "target"?: string;
+            "updated_at": string;
+          }) | null;
         };
       };
       "400": {

@@ -349,7 +349,7 @@ func (s *Server) controllerPodNameHint() string {
 }
 
 func (s *Server) reconcileRetiringPodDeletionCost(ctx context.Context, retiring bool) {
-	if s == nil || !s.k8sRestart.Enabled || s.kubeRestarter == nil || strings.TrimSpace(s.k8sRestart.Namespace) == "" {
+	if s == nil || (!s.k8sRestart.Enabled && !s.scaleOutAutoscaling) || s.kubeRestarter == nil || strings.TrimSpace(s.k8sRestart.Namespace) == "" {
 		return
 	}
 	annotator, ok := s.kubeRestarter.(kubePodAnnotator)
@@ -393,6 +393,9 @@ func (s *Server) reconcileRetiringPodDeletionCost(ctx context.Context, retiring 
 }
 
 func (s *Server) controllerPodSelector() string {
+	if sel := strings.TrimSpace(os.Getenv("APEXLOAD_K8S_CONTROLLER_SELECTOR")); sel != "" {
+		return sel
+	}
 	if dep := strings.TrimSpace(s.k8sRestart.ControllerDeployment); dep != "" && dep != "apexload-controller" {
 		return fmt.Sprintf("app.kubernetes.io/name=%s,app.kubernetes.io/component=controller", dep)
 	}
@@ -595,9 +598,31 @@ func (s *Server) reconcileFixedModeManualDrains(ctx context.Context) (storage.Co
 			state.RetiredSlots = append(state.RetiredSlots, slot)
 		}
 	}
+	remainingDraining := make([]int, 0, len(state.DrainingSlots))
+	for _, slot := range state.DrainingSlots {
+		if slot < 1 {
+			continue
+		}
+		if maxSlots >= 1 && slot < maxSlots && !slices.Contains(state.ManualDrainSlots, slot) {
+			state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, slot)
+			continue
+		}
+		emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+		if checkErr == nil && emptiness.WorkEmpty() {
+			if !slices.Contains(state.RetiredSlots, slot) {
+				state.RetiredSlots = append(state.RetiredSlots, slot)
+			}
+			continue
+		}
+		remainingDraining = append(remainingDraining, slot)
+	}
+	state.DrainingSlots = remainingDraining
 	remainingRetired := make([]int, 0, len(state.RetiredSlots))
 	for _, slot := range state.RetiredSlots {
 		if slot < 1 {
+			continue
+		}
+		if maxSlots >= 1 && slot < maxSlots && !slices.Contains(state.ManualDrainSlots, slot) {
 			continue
 		}
 		if slot >= maxSlots || !slices.Contains(state.ManualDrainSlots, slot) {
@@ -840,10 +865,22 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	scaleInCooldownElapsed := (state.LastScaleInAt == nil || now.Sub(*state.LastScaleInAt) >= time.Duration(settings.ScaleInCooldownSeconds)*time.Second) &&
 		(state.LastScaleOutAt == nil || now.Sub(*state.LastScaleOutAt) >= time.Duration(settings.ScaleInCooldownSeconds)*time.Second)
 
+	pinnedTargetSlot := s.highestPinnedPendingWorkerSlot(maxSlots, state.ManualDrainSlots)
+	pinnedNeedsAutoCancel := false
+	pinnedNeedsNextSlot := false
+	if pinnedTargetSlot >= 1 && pinnedTargetSlot < maxSlots {
+		if slices.Contains(state.DrainingSlots, pinnedTargetSlot) && !slices.Contains(state.ManualDrainSlots, pinnedTargetSlot) {
+			pinnedNeedsAutoCancel = true
+		} else if pinnedTargetSlot >= state.DesiredSlots && !slices.Contains(state.ManualDrainSlots, state.DesiredSlots) {
+			pinnedNeedsNextSlot = true
+		}
+	}
+
 	demandNeedsScaleOut := sustainedHighLoad ||
 		((hasDueUnboundQueuedRun || recentPlacementDemand || recentSessionRefusal) && allOpenAbovePlacement)
 
-	// 2. Scale-out: cancel auto-drain first if active below maxSlots, else increment desired_slots up to maxSlots.
+	// 2. Scale-out: cancel auto-drain first if active below maxSlots (or needed by pinned run),
+	// else increment desired_slots up to maxSlots.
 	restorableDraining := false
 	for _, d := range state.DrainingSlots {
 		if d >= 1 && d < maxSlots && !slices.Contains(state.ManualDrainSlots, d) {
@@ -852,8 +889,15 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		}
 	}
 	canOpenNextSlot := state.DesiredSlots < maxSlots && !slices.Contains(state.ManualDrainSlots, state.DesiredSlots)
-	if demandNeedsScaleOut && (restorableDraining || (canOpenNextSlot && scaleOutCooldownElapsed)) {
-		if restorableDraining {
+	if (demandNeedsScaleOut && (restorableDraining || (canOpenNextSlot && scaleOutCooldownElapsed))) ||
+		(pinnedNeedsAutoCancel && restorableDraining) ||
+		(pinnedNeedsNextSlot && canOpenNextSlot && scaleOutCooldownElapsed) {
+		if pinnedNeedsAutoCancel {
+			state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, pinnedTargetSlot)
+			state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, pinnedTargetSlot)
+			t := now.UTC()
+			state.LastScaleOutAt = &t
+		} else if demandNeedsScaleOut && restorableDraining {
 			slices.Sort(state.DrainingSlots)
 			restored := -1
 			for i := len(state.DrainingSlots) - 1; i >= 0; i-- {
@@ -869,10 +913,15 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 				state.LastScaleOutAt = &t
 			}
 		} else if canOpenNextSlot {
-			newSlot := state.DesiredSlots
-			state.DesiredSlots++
-			state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, newSlot)
-			state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, newSlot)
+			for state.DesiredSlots < maxSlots && !slices.Contains(state.ManualDrainSlots, state.DesiredSlots) {
+				newSlot := state.DesiredSlots
+				state.DesiredSlots++
+				state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, newSlot)
+				state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, newSlot)
+				if !pinnedNeedsNextSlot || newSlot >= pinnedTargetSlot {
+					break
+				}
+			}
 			t := now.UTC()
 			state.LastScaleOutAt = &t
 		}
@@ -915,14 +964,22 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	var kubePods []KubePodRef
 	var k8sEnabled bool
 	var k8sErr error
+	runningObservedPods := liveCount
 	if liveCount > requiredReplicas || hasActiveDrain || state.RetiringInstanceID != "" {
 		kubePods, k8sEnabled, k8sErr = s.listControllerKubePodsForQ2(ctx)
 		if k8sEnabled && k8sErr == nil {
 			activeKubePods := 0
+			runningKubePods := 0
 			for i := range kubePods {
 				if !kubePods[i].Terminating {
 					activeKubePods++
+					if !strings.EqualFold(strings.TrimSpace(kubePods[i].Phase), "Pending") {
+						runningKubePods++
+					}
 				}
+			}
+			if runningKubePods > runningObservedPods {
+				runningObservedPods = runningKubePods
 			}
 			if activeKubePods > observedPods {
 				observedPods = activeKubePods
@@ -932,13 +989,13 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 
 	if state.RetiringInstanceID != "" {
 		retiringInst, found := findControllerInstanceByID(instances, state.RetiringInstanceID)
-		if !found || retiringInst.ExecutionSlot != nil || observedPods <= requiredReplicas {
+		if !found || retiringInst.ExecutionSlot != nil || hasActiveDrain || observedPods <= requiredReplicas {
 			state.RetiringInstanceID = ""
 		}
 	}
 
 	if observedPods > requiredReplicas && !hasActiveDrain {
-		if state.RetiringInstanceID == "" {
+		if state.RetiringInstanceID == "" && liveCount > requiredReplicas && runningObservedPods > requiredReplicas {
 			if candidate := selectRetiringStandbyCandidate(instances, s.controllerID); candidate != "" {
 				state.RetiringInstanceID = candidate
 			}
@@ -995,7 +1052,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 }
 
 func (s *Server) listControllerKubePodsForQ2(ctx context.Context) ([]KubePodRef, bool, error) {
-	if s == nil || !s.k8sRestart.Enabled || s.kubeRestarter == nil || strings.TrimSpace(s.k8sRestart.Namespace) == "" {
+	if s == nil || (!s.k8sRestart.Enabled && !s.scaleOutAutoscaling) || s.kubeRestarter == nil || strings.TrimSpace(s.k8sRestart.Namespace) == "" {
 		return nil, false, nil
 	}
 	pods, err := s.kubeRestarter.ListPods(ctx, s.k8sRestart.Namespace, s.controllerPodSelector())
@@ -1089,6 +1146,47 @@ func removeIntFromSlice(values []int, target int) []int {
 		}
 	}
 	return out
+}
+
+func (s *Server) highestPinnedPendingWorkerSlot(maxSlots int, manualDrain []int) int {
+	if s == nil || s.runner == nil || maxSlots <= 1 {
+		return 0
+	}
+	s.runner.mu.RLock()
+	var ids []string
+	intended := make(map[string]int)
+	for _, test := range s.runner.tests {
+		if test == nil {
+			continue
+		}
+		status := strings.ToUpper(strings.TrimSpace(test.Status))
+		if status != "PENDING" && status != "RESERVED" && status != "SCHEDULED" {
+			continue
+		}
+		ps := managedTestEffectivePlacementState(test)
+		if ps != "" && ps != "unbound" {
+			continue
+		}
+		ids = append(ids, test.ID)
+		if test.intendedSlot >= 1 {
+			intended[test.ID] = test.intendedSlot
+		}
+	}
+	s.runner.mu.RUnlock()
+
+	highest := 0
+	for _, id := range ids {
+		slot := 0
+		if pinned, err := s.runner.resolveTestSlotConstraint(id); err == nil && pinned != nil {
+			slot = *pinned
+		} else if hint := intended[id]; hint >= 1 {
+			slot = hint
+		}
+		if slot >= 1 && slot < maxSlots && !slices.Contains(manualDrain, slot) && slot > highest {
+			highest = slot
+		}
+	}
+	return highest
 }
 
 func (s *Server) hasDueUnboundQueuedRun(now time.Time) bool {

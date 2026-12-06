@@ -4819,7 +4819,7 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 	projectID := normalizeProjectID(test.ProjectID)
 	tr.mu.Unlock()
 	if hasPrevRampAdj && floorAfter < curReserved && !opts.deferQuotaRelease {
-		_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), prevRampAdj, floorAfter, false)
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(prevRampAdj, floorAfter, false)
 	}
 	releaseQuotaLock()
 
@@ -4866,7 +4866,7 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 				if hasPrevRampAdj && releaseAdj.previousReserved > floor {
 					releaseAdj.previousReserved = floor
 				}
-				_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), releaseAdj, floor, false)
+				tr.releaseRuntimeQuotaAdjustmentBestEffort(releaseAdj, floor, false)
 				unlockRelQuota()
 			}
 		}
@@ -4895,7 +4895,7 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 		}
 		tr.mu.RUnlock()
 		if needShrink {
-			_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), runtimeQuotaAdjustment{
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(runtimeQuotaAdjustment{
 				applied:          true,
 				testID:           id,
 				previousReserved: shrinkFloor,
@@ -5290,7 +5290,7 @@ func (tr *TestRunner) finishVUserScaleRamp(id string, groupName string, ramp *vu
 	}
 	tr.mu.Unlock()
 	if needShrink {
-		_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), adj, floor, false)
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(adj, floor, false)
 	}
 }
 
@@ -6036,7 +6036,11 @@ func (tr *TestRunner) ResumeTest(id string) error {
 
 	tr.mu.Lock()
 	if !tr.isExecutionLeader() {
+		floor := activeAndRampFloorVUsersLocked(test)
 		tr.mu.Unlock()
+		if quotaAdj.applied {
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+		}
 		if rollbackErr := tr.applyPause(test, multiEngine, backend); rollbackErr != nil {
 			controlErr := errors.Join(errNotExecutionLeader, fmt.Errorf("pause backend after leadership loss: %w", rollbackErr))
 			return tr.failClosedUncertainPauseControl(test, "PAUSED", backend, controlErr)
@@ -6083,7 +6087,7 @@ func (tr *TestRunner) ResumeTest(id string) error {
 			cur.Groups = previousGroups
 		}
 		tr.mu.Unlock()
-		tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floorAfter)
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floorAfter, true)
 		if rollbackErr := tr.applyPause(test, multiEngine, backend); rollbackErr != nil {
 			controlErr := errors.Join(fmt.Errorf("persist resumed test state: %w", err), fmt.Errorf("pause backend after persistence failure: %w", rollbackErr))
 			return tr.failClosedUncertainPauseControl(test, "PAUSED", backend, controlErr)
@@ -7244,6 +7248,13 @@ func (tr *TestRunner) runPendingPromotionRetry(term executionLeaseTerm) {
 			return
 		}
 		backoff = min(backoff*2, pendingPromotionRetryMaxBackoff)
+		if rem, ok := tr.earliestSlotGeneratorWaitBackoffRemaining(time.Now().UTC()); ok && rem > backoff {
+			wait := rem + 10*time.Millisecond
+			if wait > generatorWaitBackoffDuration+10*time.Millisecond {
+				wait = generatorWaitBackoffDuration + 10*time.Millisecond
+			}
+			backoff = wait
+		}
 	}
 }
 
@@ -7263,6 +7274,7 @@ func (tr *TestRunner) finishPendingPromotionRetry(term executionLeaseTerm) {
 // same process reacquires a newer generation.
 func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) error {
 	deferredPending := make(map[string]struct{})
+	deferredRetryable := false
 	for {
 		if !tr.executionLeaseTermLocallyCurrent(leaseTerm) {
 			return errNotExecutionLeader
@@ -7343,7 +7355,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		if pending == nil {
 			awaitingSecretRepair := tr.pendingSecretRepairAwaitedLocked()
 			tr.mu.Unlock()
-			if awaitingSecretRepair {
+			if awaitingSecretRepair || deferredRetryable {
 				return errStartAdmissionEvidenceStale
 			}
 			return nil
@@ -7376,7 +7388,9 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			continue
 		}
 		if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 {
-			selection, selErr := tr.selectEligibleSlotForTest(context.Background(), pendingID, StartTestOptions{}, true)
+			var excludedSlots map[int]bool
+		retrySlotSelection:
+			selection, selErr := tr.selectEligibleSlotExcludingForTest(context.Background(), pendingID, StartTestOptions{}, true, excludedSlots)
 			if selErr != nil {
 				if errors.Is(selErr, errSlotPlacementConflict) {
 					if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, selErr.Error(), leaseTerm); terminalErr != nil {
@@ -7388,6 +7402,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			}
 			if selection.AllCandidatesInBackoff {
 				deferredPending[pendingID] = struct{}{}
+				deferredRetryable = true
 				tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 				continue
 			}
@@ -7400,11 +7415,30 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				continue
 			}
 			if selection.Candidate.Slot == 0 {
-				if gateErr := tr.startGeneratorAvailabilityErrorFor(pendingID); gateErr != nil {
-					tr.setSlotGeneratorWaitBackoff(0)
-					deferredPending[pendingID] = struct{}{}
-					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
-					continue
+				localPodBlocked := false
+				tr.mu.RLock()
+				if cur := tr.tests[pendingID]; cur != nil {
+					localPodBlocked, _ = tr.evaluateLocalPodPlacementBlockLocked(cur)
+				}
+				tr.mu.RUnlock()
+				gateErr := tr.startGeneratorAvailabilityErrorFor(pendingID)
+				if gateErr != nil || localPodBlocked {
+					if excludedSlots == nil || !excludedSlots[0] {
+						if excludedSlots == nil {
+							excludedSlots = make(map[int]bool)
+						}
+						excludedSlots[0] = true
+						if altSel, altErr := tr.selectEligibleSlotExcludingForTest(context.Background(), pendingID, StartTestOptions{}, true, excludedSlots); altErr == nil && altSel.Candidate != nil {
+							goto retrySlotSelection
+						}
+					}
+					if gateErr != nil {
+						tr.setSlotGeneratorWaitBackoff(0)
+						deferredPending[pendingID] = struct{}{}
+						deferredRetryable = true
+						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+						continue
+					}
 				}
 			} else {
 				if _, err := tr.validateScriptShakeoutPassForStart(pendingID, StartTestOptions{}, &leaseTerm); err != nil {
@@ -7456,6 +7490,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						return deferErr
 					}
 					deferredPending[pendingID] = struct{}{}
+					deferredRetryable = true
 					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 					continue
 				}
@@ -7471,6 +7506,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				}
 				if startAdmissionTemporarilyUnavailable(verdictErr) {
 					deferredPending[pendingID] = struct{}{}
+					deferredRetryable = true
 					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 					continue
 				}
@@ -8068,7 +8104,8 @@ func (tr *TestRunner) nextPromotablePendingTestExcludingWithTimeslotsLocked(excl
 		projectQuota, quotaOK := projectQuotas[test].quotaFor(test)
 		blocked := !quotaOK
 		if quotaOK {
-			blocked, _ = tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test, "", now, activeSlots, reservationErr, projectQuota)
+			includeLocalPodPlacement := !(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0)
+			blocked, _ = tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacementLocked(test, "", now, activeSlots, reservationErr, projectQuota, includeLocalPodPlacement)
 		}
 		if !seenProjectHead[projID] {
 			seenProjectHead[projID] = true

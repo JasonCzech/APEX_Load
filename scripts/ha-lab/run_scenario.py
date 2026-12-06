@@ -260,6 +260,8 @@ class Run:
         raw = self.raw
         leaders = lab.admitted_leaders()
         via = leaders[0] if leaders else "edge"
+        bases = [halab.controller_url(via) if via != "edge" else f"http://127.0.0.1:{halab.port('edge')}"]
+        bases += [halab.controller_url(name) for name in halab.active_controllers() if halab.controller_url(name) not in bases]
         if self.test_id:
             final = self.test(via=via)
             for other in halab.active_controllers():  # reads are served by every replica; take any that answers
@@ -267,8 +269,6 @@ class Run:
                     break
                 final = self.test(via=other)
             (raw / "final_test.json").write_text(json.dumps(final, indent=1, sort_keys=True), encoding="utf-8")
-            bases = [halab.controller_url(via) if via != "edge" else f"http://127.0.0.1:{halab.port('edge')}"]
-            bases += [halab.controller_url(name) for name in halab.active_controllers() if halab.controller_url(name) not in bases]
             for name, path in (("report.csv", "archive/report?profile=engineer&format=csv"), ("report.html", "report?profile=engineer")):
                 status, body = 0, b""
                 for base in bases:  # every replica reads the shared archive; take the first that has it
@@ -277,7 +277,14 @@ class Run:
                         break
                 (raw / name).write_bytes(body if status == 200 else f"HTTP {status}\n".encode() + body[:2000])
         for extra in self.extra_tests:
-            (raw / f"test-{extra}.json").write_text(json.dumps(self.test(extra, via=via), indent=1, sort_keys=True), encoding="utf-8")
+            extra_rec = self.test(extra, via=via)
+            (raw / f"test-{extra}.json").write_text(json.dumps(extra_rec, indent=1, sort_keys=True), encoding="utf-8")
+            if extra_rec.get("status") in ("COMPLETE", "COMPLETED"):
+                for base in bases:
+                    status, _, body = halab.http("GET", f"{base}/api/v1/tests/{extra}/archive/report?profile=engineer&format=csv", timeout=30 * self.profile.get("archive_patience", 1))
+                    if status == 200 and body:
+                        (raw / f"report-{extra}.csv").write_bytes(body)
+                        break
         status, body = halab.http_json("GET", f"http://127.0.0.1:{halab.port('target')}/__stats?since={int(self.t0 or time.time()) - 30}", timeout=10)
         (raw / "target.json").write_text(json.dumps(body if status == 200 else {"http": status}), encoding="utf-8")
         status, body = halab.http_json("GET", f"http://127.0.0.1:{halab.port('sinks')}/__calls", timeout=10)

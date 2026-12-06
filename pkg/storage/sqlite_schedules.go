@@ -1743,7 +1743,13 @@ func (db *storeDB) markLeaseCallGivenUp(name string) {
 // updated_at less it is how long the statement waited, mostly for the row
 // lock (SchedulerLease.LockWait).
 const postgresSchedulerLeaseUpsert = `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
-SELECT ?, ?, 1, lease_clock.now, lease_clock.now + CAST(? AS BIGINT) * INTERVAL '1 microsecond', lease_clock.now
+SELECT ?, ?,
+	CASE
+		WHEN CAST(? AS TEXT) LIKE 'controller-execution-slot-%'
+			THEN GREATEST(1, COALESCE((SELECT MAX(generation) FROM scheduler_leases WHERE name = 'controller-execution-leader' OR name LIKE 'controller-execution-slot-%'), 0) + 1)
+		ELSE 1
+	END,
+	lease_clock.now, lease_clock.now + CAST(? AS BIGINT) * INTERVAL '1 microsecond', lease_clock.now
 FROM (SELECT clock_timestamp() AS now) AS lease_clock
 WHERE set_config('apexload.slot_aware', '1', true) = '1'
 	AND set_config('lock_timeout', (
@@ -1799,7 +1805,7 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 	var statementReceivedAt time.Time
 	upsert := func(lockTimeoutMillis int64) error {
 		return s.db.leasePoolFor(name).QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
-			name, ownerID, ttlMicros,
+			name, ownerID, name, ttlMicros,
 			lockTimeoutMillis, lockTimeoutMillis, strconv.FormatInt(lockTimeoutMillis, 10),
 			ttlMicros, maxLeaseGeneration, previousOwner).
 			Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt, &statementReceivedAt)
@@ -1903,8 +1909,18 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermSQLite(ctx context.Context, na
 		return false, nil, err
 	}
 	expiresAt := now.Add(ttl)
+	initialGeneration := int64(1)
+	if strings.HasPrefix(name, "controller-execution-slot-") {
+		var clusterMaxGen int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(generation), 0) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'`, ExecutionLeaseName).Scan(&clusterMaxGen); err != nil {
+			return false, nil, err
+		}
+		if clusterMaxGen >= 1 {
+			initialGeneration = clusterMaxGen + 1
+		}
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
-		VALUES (?, ?, 1, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
 		owner_id=excluded.owner_id,
 		generation=CASE WHEN scheduler_leases.owner_id = excluded.owner_id THEN scheduler_leases.generation ELSE scheduler_leases.generation + 1 END,
@@ -1915,7 +1931,7 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermSQLite(ctx context.Context, na
 		WHERE (scheduler_leases.expires_at <= ? OR scheduler_leases.owner_id = ?)
 		AND scheduler_leases.generation > 0
 		AND (scheduler_leases.owner_id = ? OR scheduler_leases.generation < ?)`,
-		name, ownerID, now, expiresAt, now, true, true, now, ownerID, ownerID, maxLeaseGeneration)
+		name, ownerID, initialGeneration, now, expiresAt, now, true, true, now, ownerID, ownerID, maxLeaseGeneration)
 	if err != nil {
 		return false, nil, err
 	}
@@ -2022,6 +2038,25 @@ func (s *SQLiteStore) GetSchedulerLease(name string) (*SchedulerLease, error) {
 	}
 	lease.SlotAware = sqlBool(slotAware)
 	return &lease, nil
+}
+
+// MaxExecutionLeaseGenerationContext returns the highest persisted execution
+// lease generation across Primary and all worker slots.
+func (s *SQLiteStore) MaxExecutionLeaseGenerationContext(ctx context.Context) (uint64, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("storage is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var maxGen int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(generation), 0) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'`, ExecutionLeaseName).Scan(&maxGen); err != nil {
+		return 0, err
+	}
+	if maxGen <= 0 {
+		return 0, nil
+	}
+	return uint64(maxGen), nil
 }
 
 func scanScenarioSchedule(row scanner) (*ScenarioSchedule, error) {

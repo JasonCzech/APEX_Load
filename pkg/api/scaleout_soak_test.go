@@ -255,7 +255,16 @@ func (b *scaleOutSoakBackend) Run(tr *TestRunner, test *ManagedTest) {
 		b.mu.Unlock()
 		tr.mu.RLock()
 		stopping := test.Status == "STOPPING"
+		failPolicy := ""
+		if test.Assignment != nil {
+			failPolicy = test.Assignment.FailoverPolicy
+		}
 		tr.mu.RUnlock()
+		if !stopping && failPolicy == "continue" {
+			// Voluntary lease step-down detaches continue-policy runs without
+			// failing them so the successor slot holder keeps them RUNNING.
+			return
+		}
 		finalStatus := "FAILED"
 		if stopping {
 			finalStatus = "COMPLETE"

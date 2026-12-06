@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -10,12 +11,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/config"
 	"github.com/jasonczech/apexload/pkg/convert/enterprisearchive"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/fileasset"
 	"github.com/jasonczech/apexload/pkg/javarunner"
+	"gocloud.dev/blob"
 )
 
 const maxJavaClasspathReviewTotalBytes int64 = 512 << 20
@@ -107,13 +110,15 @@ func (s *Server) validateAuthoringJavaClasspathAssets(script *dsl.Script, classp
 	seen := make(map[string]bool)
 	var total int64
 	manifestDigest := scriptJavaSourceManifestDigest(script)
-	for _, asset := range script.Config.JavaVuser.ClasspathAssets {
+	for i := range script.Config.JavaVuser.ClasspathAssets {
+		asset := &script.Config.JavaVuser.ClasspathAssets[i]
 		if !entries[asset.Entry] || seen[asset.Entry] || asset.StagedAsset != "" || asset.SizeBytes < 4 || asset.SizeBytes > fileasset.MaxJarBytes || asset.SizeBytes > maxJavaClasspathReviewTotalBytes-total {
 			return fmt.Errorf("Java classpath attachment does not match an exact declared entry or exceeds its limits")
 		}
 		seen[asset.Entry] = true
 		total += asset.SizeBytes
-		if err := s.verifyAuthoringJavaClasspathCapability(script.ProjectID, asset); err != nil {
+		s.materializeJavaClasspathCapabilityIfMissing(script.ProjectID, asset)
+		if err := s.verifyAuthoringJavaClasspathCapability(script.ProjectID, *asset); err != nil {
 			return err
 		}
 		if asset.CompiledFrom == "" {
@@ -124,10 +129,178 @@ func (s *Server) validateAuthoringJavaClasspathAssets(script *dsl.Script, classp
 		if asset.Entry != enterprisearchive.JavaVuserScriptClassesEntry || manifestDigest != "" && asset.CompiledFrom != manifestDigest {
 			return fmt.Errorf("Java classpath attachment was compiled from different source than this script's")
 		}
-		if err := verifyJavaCompiledProvenance(asset); err != nil {
+		if err := verifyJavaCompiledProvenance(*asset); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+func (s *Server) replicateJavaClasspathCapability(ctx context.Context, projectID, storedPath string, jarBytes []byte, compiledFrom string) error {
+	if s == nil || len(jarBytes) == 0 || strings.TrimSpace(storedPath) == "" {
+		return nil
+	}
+	projectDir, err := fileasset.ProjectAssetDir(s.importAssetDir, normalizeProjectID(projectID))
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(projectDir, filepath.Clean(storedPath))
+	if err != nil || filepath.IsAbs(rel) || strings.HasPrefix(rel, "..") {
+		return fmt.Errorf("invalid java classpath asset path")
+	}
+	relSlash := filepath.ToSlash(rel)
+	namespace, err := fileasset.ProjectAssetNamespace(normalizeProjectID(projectID))
+	if err != nil {
+		return err
+	}
+	backend := currentArchiveBackend()
+	if backend.Backend != archiveBackendFilesystem {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		bucket, err := backend.openBucket(opCtx)
+		if err != nil {
+			return err
+		}
+		defer bucket.Close()
+		jarKey := joinArchiveURI(backend.Prefix, "import-assets", "v1", namespace, "java-classpath", relSlash)
+		if err := bucket.WriteAll(opCtx, jarKey, jarBytes, &blob.WriterOptions{ContentType: "application/java-archive"}); err != nil {
+			return err
+		}
+		if compiledFrom != "" {
+			if err := bucket.WriteAll(opCtx, jarKey+javaCompileProvenanceSuffix, []byte(compiledFrom), &blob.WriterOptions{ContentType: "text/plain; charset=utf-8"}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if strings.TrimSpace(backend.LocalRoot) == "" {
+		return nil
+	}
+	mirrorPath := filepath.Join(backend.LocalRoot, "_import_java_classpath", namespace, filepath.FromSlash(relSlash))
+	if err := writeAtomicFileBytes(mirrorPath, jarBytes, 0o600); err != nil {
+		return err
+	}
+	if compiledFrom != "" {
+		if err := writeAtomicFileBytes(mirrorPath+javaCompileProvenanceSuffix, []byte(compiledFrom), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) materializeJavaClasspathCapabilityIfMissing(projectID string, asset *dsl.JavaClasspathAsset) {
+	if s == nil || asset == nil {
+		return
+	}
+	ref, err := url.Parse(strings.TrimSpace(asset.StorageRef))
+	if err != nil || ref.Scheme != "file" || !filepath.IsAbs(ref.Path) {
+		return
+	}
+	projectDir, err := fileasset.ProjectAssetDir(s.importAssetDir, normalizeProjectID(projectID))
+	if err != nil {
+		return
+	}
+	cleanedRefPath := filepath.Clean(ref.Path)
+	if rel, relErr := filepath.Rel(projectDir, cleanedRefPath); relErr == nil && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, "..") {
+		if _, statErr := os.Stat(cleanedRefPath); statErr == nil {
+			return
+		}
+	}
+	namespace, err := fileasset.ProjectAssetNamespace(normalizeProjectID(projectID))
+	if err != nil {
+		return
+	}
+	slashPath := filepath.ToSlash(cleanedRefPath)
+	marker := "/" + namespace + "/"
+	idx := strings.LastIndex(slashPath, marker)
+	if idx < 0 {
+		return
+	}
+	relSlash := strings.TrimPrefix(slashPath[idx+len(marker):], "/")
+	parts := strings.Split(relSlash, "/")
+	if len(parts) != 4 || safeImportAssetSegment(parts[0]) != parts[0] || len(asset.SHA256) < 2 || parts[1] != asset.SHA256[:2] || parts[3] != asset.SHA256 {
+		return
+	}
+	if capBytes, hexErr := hex.DecodeString(parts[2]); hexErr != nil || len(capBytes) != 32 {
+		return
+	}
+	var (
+		jarBytes     []byte
+		compiledFrom []byte
+	)
+	backend := currentArchiveBackend()
+	if backend.Backend != archiveBackendFilesystem {
+		opCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		bucket, openErr := backend.openBucket(opCtx)
+		if openErr != nil {
+			return
+		}
+		defer bucket.Close()
+		jarKey := joinArchiveURI(backend.Prefix, "import-assets", "v1", namespace, "java-classpath", relSlash)
+		jarBytes, err = bucket.ReadAll(opCtx, jarKey)
+		if err != nil {
+			return
+		}
+		if asset.CompiledFrom != "" {
+			compiledFrom, _ = bucket.ReadAll(opCtx, jarKey+javaCompileProvenanceSuffix)
+		}
+	} else if strings.TrimSpace(backend.LocalRoot) != "" {
+		mirrorPath := filepath.Join(backend.LocalRoot, "_import_java_classpath", namespace, filepath.FromSlash(relSlash))
+		jarBytes, err = os.ReadFile(mirrorPath)
+		if err != nil {
+			return
+		}
+		if asset.CompiledFrom != "" {
+			compiledFrom, _ = os.ReadFile(mirrorPath + javaCompileProvenanceSuffix)
+		}
+	} else {
+		return
+	}
+	_ = fileasset.RegisterProjectRoot(s.importAssetDir)
+	localPath := filepath.Join(projectDir, filepath.FromSlash(relSlash))
+	if err := writeAtomicFileBytes(localPath, jarBytes, 0o600); err != nil {
+		return
+	}
+	if len(compiledFrom) > 0 {
+		_ = writeAtomicFileBytes(localPath+javaCompileProvenanceSuffix, compiledFrom, 0o600)
+	}
+	asset.StorageRef = (&url.URL{Scheme: "file", Path: localPath}).String()
+}
+
+func writeAtomicFileBytes(path string, data []byte, perm os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".java-asset-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
 	return nil
 }
 

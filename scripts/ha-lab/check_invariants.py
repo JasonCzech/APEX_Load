@@ -79,6 +79,14 @@ class Evidence:
         self.sinks = sinks.get("calls", []) if self.sinks_collected else []
         self.database = read_json(raw / "database.json", {}) or {}
         self.report_csv = (raw / "report.csv").read_text(encoding="utf-8", errors="replace") if (raw / "report.csv").exists() else ""
+        self.extra_tests = [
+            data for p in sorted(raw.glob("test-*.json"))
+            if isinstance((data := read_json(p, None)), dict)
+        ]
+        self.extra_reports = {
+            p.stem[len("report-"):]: p.read_text(encoding="utf-8", errors="replace")
+            for p in sorted(raw.glob("report-*.csv"))
+        }
         self.logs = raw / "logs"
         self.expect = dict(self.meta.get("expect") or {})
         self.t0 = float(self.meta.get("t0") or 0)
@@ -545,25 +553,44 @@ def parse_report(text: str) -> dict[tuple[str, str, str], str]:
 def i6_result_fidelity(ev: Evidence) -> dict:
     if not ev.expect.get("terminal") or "I6" in ev.expect.get("skip", []):
         return verdict("I6", "Result fidelity", "NA", "no archive expected")
-    report = parse_report(ev.report_csv)
-    if not report:
+    reports: list[tuple[str, dict[tuple[str, str, str], str]]] = []
+    if primary_report := parse_report(ev.report_csv):
+        reports.append(("watched", primary_report))
+    for tid, csv_text in sorted(ev.extra_reports.items()):
+        if parsed := parse_report(csv_text):
+            reports.append((tid[:8], parsed))
+    if not reports:
         return verdict("I6", "Result fidelity", "INCONCLUSIVE" if ev.final_status() in ("COMPLETE", "COMPLETED") else "NA",
                        "no archive report was available")
     series = ev.target_series()
     received = sum(sum(c.values()) for c in series.values())
-    try:
-        archived = int(float(report.get(("metric_populations", "action", "count"), "nan")))
-    except ValueError:
-        return verdict("I6", "Result fidelity", "INCONCLUSIVE", "archive report has no action count")
+    archived = 0
+    bad_completeness: list[str] = []
+    completeness = ""
+    score = ""
+    first_report = reports[0][1]
+    for label, report in reports:
+        try:
+            archived += int(float(report.get(("metric_populations", "action", "count"), "nan")))
+        except ValueError:
+            return verdict("I6", "Result fidelity", "INCONCLUSIVE", f"archive report ({label}) has no action count")
+        comp = report.get(("overview", "", "completeness_status"), "")
+        if not completeness:
+            completeness = comp
+            score = report.get(("overview", "", "completeness_score_pct"), "")
+        if comp not in ("complete", "needs_review"):
+            bad_completeness.append(f"{label}={comp or 'unstated'}")
     delta = round(100.0 * (archived - received) / received, 3) if received else None
-    completeness = report.get(("overview", "", "completeness_status"), "")
-    score = report.get(("overview", "", "completeness_score_pct"), "")
-    ok = delta is not None and abs(delta) <= ARCHIVE_TOLERANCE_PCT
+    ok = delta is not None and abs(delta) <= ARCHIVE_TOLERANCE_PCT and not bad_completeness
+    detail = f"archive counts {archived} requests, the target received {received} ({delta}%); completeness {completeness or 'unstated'} {score}"
+    if bad_completeness:
+        detail += "; invalid completeness_status: " + ", ".join(bad_completeness)
     return verdict("I6", "Result fidelity", "PASS" if ok else "FAIL",
-                   f"archive counts {archived} requests, the target received {received} ({delta}%); completeness {completeness or 'unstated'} {score}",
+                   detail,
                    archive_requests=archived, target_requests=received, delta_pct=delta, completeness_status=completeness,
-                   completeness_score=score, p95_ms=report.get(("metric_populations", "action", "p95_ms")),
-                   errors=report.get(("metric_populations", "action", "errors")))
+                   completeness_score=score, reports_counted=len(reports),
+                   p95_ms=first_report.get(("metric_populations", "action", "p95_ms")),
+                   errors=first_report.get(("metric_populations", "action", "errors")))
 
 
 def observed_takeover(ev: Evidence) -> dict:
@@ -575,21 +602,49 @@ def observed_takeover(ev: Evidence) -> dict:
     loss = ev.mark_time("leader_loss")
     if loss is None:
         return {}
-    lost = (ev.marks("leader_loss")[0]).get("controller")
+    mark0 = ev.marks("leader_loss")[0]
+    lost = mark0.get("controller")
+    watched_slot = ev.expect.get("watched_slot")
+    if not isinstance(watched_slot, int):
+        watched_slot = mark0.get("slot")
     out: dict = {"lost_leader": lost}
+    worker_slot = bool(ev.expect.get("scaleout") and isinstance(watched_slot, int) and watched_slot >= 1)
     for sample in ev.timeline:
         if sample["t"] < loss:
             continue
-        lease = sample.get("lease") or {}
-        if ("lease_takeover_seconds" not in out and lease.get("present") and lease.get("holder") != lost
-                and not ev.expect.get("identity_shared")):
-            out["lease_takeover_seconds"] = round(lease.get("at", sample["t"]) - loss, 1)
-            out["successor"] = lease.get("holder")
-        others = [name for name in admitted(sample) if name != lost]
-        if others and "takeover_seconds" not in out:
-            at = (sample["controllers"][others[0]].get("execution_at")) or sample["t"]
-            out["takeover_seconds"] = round(at - loss, 1)
-            out["admitted_successor"] = others[0]
+        if worker_slot:
+            so = sample.get("scaleout") or {}
+            snap_at = float(so.get("at") or sample["t"])
+            for row in _scaleout_slot_leases(sample):
+                if (isinstance(row, dict) and row.get("slot") == watched_slot and float(row.get("expires_in") or 0) > 0
+                        and "lease_takeover_seconds" not in out and row.get("holder") != lost
+                        and not ev.expect.get("identity_shared") and snap_at >= loss):
+                    out["lease_takeover_seconds"] = max(0.0, round(snap_at - loss, 1))
+                    out["successor"] = row.get("holder")
+                    break
+            if "takeover_seconds" not in out:
+                for inst in (so.get("instances") or []):
+                    if not isinstance(inst, dict) or inst.get("slot") != watched_slot:
+                        continue
+                    inst_id = str(inst.get("id") or "")
+                    holder = inst_id.split("/", 1)[0]
+                    if holder and holder != lost and inst.get("state") in ("accepting", "saturated"):
+                        out["takeover_seconds"] = max(0.0, round(sample["t"] - loss, 1))
+                        out["admitted_successor"] = holder
+                        break
+        else:
+            lease = sample.get("lease") or {}
+            lease_at = float(lease.get("at") or sample["t"])
+            if ("lease_takeover_seconds" not in out and lease.get("present") and lease.get("holder") != lost
+                    and not ev.expect.get("identity_shared") and lease_at >= loss):
+                out["lease_takeover_seconds"] = max(0.0, round(lease_at - loss, 1))
+                out["successor"] = lease.get("holder")
+            others = [name for name in admitted(sample) if name != lost]
+            if others and "takeover_seconds" not in out:
+                at = (sample["controllers"][others[0]].get("execution_at")) or sample["t"]
+                if at >= loss:
+                    out["takeover_seconds"] = max(0.0, round(at - loss, 1))
+                    out["admitted_successor"] = others[0]
         if "takeover_seconds" in out and ("lease_takeover_seconds" in out or ev.expect.get("identity_shared")
                                           or sample["t"] - loss > out["takeover_seconds"] + 5):
             break
@@ -597,7 +652,7 @@ def observed_takeover(ev: Evidence) -> dict:
 
 
 def i7_report_truth(ev: Evidence) -> dict:
-    if not ev.expect.get("leader_loss") or ev.expect.get("load") != "continuous":
+    if not ev.expect.get("leader_loss") or (ev.expect.get("load") != "continuous" and not ev.expect.get("expect_failover_report")):
         return verdict("I7", "Report truthfulness", "NA", "no adopted failover expected")
     if not ev.final_test.get("status"):
         return verdict("I7", "Report truthfulness", "INCONCLUSIVE", "no controller returned the run's record at collection")
@@ -633,10 +688,27 @@ def i7_report_truth(ev: Evidence) -> dict:
     if len(failovers) == 1 and unobserved is not None:
         if not isinstance(gap, (int, float)) or not last.get("last_observed_at"):
             problems.append(f"record gives no unobserved gap, observers saw {unobserved:.0f} s without progress")
-        elif abs(gap - unobserved) > 10:
+        elif (ev.mark_time("leader_loss") or 0) >= ev.t0 + 10 and abs(gap - unobserved) > 10:
             problems.append(f"record says a {gap:.0f} s gap, observers saw {unobserved:.0f} s without progress")
     if report and not section:
         problems.append("archive report has no controller-failover section")
+    failover_slots = ev.expect.get("failover_slots")
+    if isinstance(failover_slots, list):
+        all_recs = [ev.final_test, *ev.extra_tests]
+        for expected_slot in failover_slots:
+            matched = [rec for rec in all_recs if isinstance(rec, dict) and rec.get("execution_slot") == expected_slot]
+            if not matched:
+                problems.append(f"missing test record for failover slot {expected_slot}")
+                continue
+            for rec in matched:
+                rec_failovers = ((rec.get("continuity") or {}).get("failovers")) or []
+                if not rec_failovers:
+                    problems.append(f"slot {expected_slot} test {str(rec.get('id',''))[:8]} recorded zero failovers")
+                tid = str(rec.get("id") or "")
+                if tid and tid in ev.extra_reports:
+                    extra_rep = parse_report(ev.extra_reports[tid])
+                    if extra_rep and not [k for k in extra_rep if "failover" in k[0].lower()]:
+                        problems.append(f"slot {expected_slot} archive report missing controller-failover section")
     return verdict("I7", "Report truthfulness", "FAIL" if problems else "PASS", "; ".join(problems),
                    failovers=failovers, observed_unobserved_seconds=unobserved, final_lease_generation=final_generation,
                    report_failover_rows=len(section))
@@ -1055,7 +1127,7 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
     s3 = verdict("S3", "Single-slot generator lineage", "FAIL" if s3_problems else "PASS",
                  "; ".join(s3_problems[:5]), generator_slots=gen_slot_seen)
 
-    # S4: Quota reservations cleaned up cleanly
+    # S4: Quota reservations cleaned up cleanly + concurrent race checks
     s4_problems: list[str] = []
     qr_rows = ev.database.get("test_quota_reservations")
     qr_count = None
@@ -1066,12 +1138,60 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
             pass
     if qr_count is not None and qr_count != 0 and not ev.expect.get("allow_quota_reservations"):
         s4_problems.append(f"test_quota_reservations leaked {qr_count} rows")
+    s23_note = (ev.meta.get("notes") or {}).get("s23_quota_race")
+    if isinstance(s23_note, dict):
+        s23_results = s23_note.get("results") or {}
+        if any(s23_results.get(k) == 409 for k in ("scale0", "scale1")):
+            s4_problems.append(f"S23 scale-up hit 409 ErrInitialRampInProgress: {s23_results}")
+        committed_v = s23_note.get("committed_vusers")
+        if isinstance(committed_v, (int, float)) and committed_v > 30:
+            s4_problems.append(f"S23 committed_vusers={committed_v} exceeded max_vusers=30")
     s4 = verdict("S4", "Primary-only quota reservations", "FAIL" if s4_problems else "PASS",
                  "; ".join(s4_problems[:5]), quota_reservations_at_end=qr_count)
 
-    # S5 & S6: Covered via S1, S2, I2, I4/I5, and scenario failures recorded during execution
-    s5 = verdict("S5", "Slot-fenced row isolation", "FAIL" if s2_problems else "PASS", "; ".join(s2_problems[:5]))
-    s6 = verdict("S6", "Loss isolation across primary/workers/deps", "PASS")
+    # S5: Slot-fenced row isolation & monotonic execution_generation per test
+    s5_problems = list(s2_problems)
+    gen_by_test: dict[str, int] = {}
+    for sample in ev.timeline:
+        so = sample.get("scaleout") or {}
+        for row in (so.get("tests") or []):
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            tid = str(row["id"])
+            eg = int(row.get("execution_generation") or 0)
+            if eg > 0:
+                if tid in gen_by_test and eg < gen_by_test[tid]:
+                    s5_problems.append(f"{sample['utc']}: test {tid[:8]} execution_generation regressed {gen_by_test[tid]} -> {eg}")
+                gen_by_test[tid] = eg
+    for row in (ev.database.get("tests_scaleout") or []):
+        if isinstance(row, list) and len(row) >= 9:
+            tid = str(row[0])
+            if row[8].isdigit():
+                eg = int(row[8])
+                if eg > 0 and tid in gen_by_test and eg < gen_by_test[tid]:
+                    s5_problems.append(f"db end: test {tid[:8]} execution_generation regressed {gen_by_test[tid]} -> {eg}")
+    s5 = verdict("S5", "Slot-fenced row isolation", "FAIL" if s5_problems else "PASS", "; ".join(s5_problems[:5]))
+
+    # S6: Fault isolation across primary/workers/deps
+    s6_problems: list[str] = []
+    if ev.expect.get("leader_loss") and not ev.expect.get("dual_loss") and isinstance(wanted_slot, int):
+        slot_gens_seen: dict[int, set[int]] = {}
+        for sample in ev.timeline:
+            for row in _scaleout_slot_leases(sample):
+                if isinstance(row, dict) and row.get("slot") is not None and isinstance(row.get("generation"), int) and row.get("generation") > 0:
+                    slot_gens_seen.setdefault(int(row["slot"]), set()).add(int(row["generation"]))
+        if wanted_slot >= 1 and len(slot_gens_seen.get(0, set())) > 1:
+            s6_problems.append(f"worker slot {wanted_slot} loss unexpectedly rotated slot 0 lease generation: {sorted(slot_gens_seen[0])}")
+        for extra_rec in ev.extra_tests:
+            ex_slot = extra_rec.get("execution_slot")
+            if isinstance(ex_slot, int) and ex_slot != wanted_slot:
+                ex_status = extra_rec.get("status")
+                if ex_status not in ("COMPLETE", "COMPLETED"):
+                    s6_problems.append(f"healthy slot {ex_slot} test {str(extra_rec.get('id',''))[:8]} disturbed: status={ex_status}")
+                ex_failovers = ((extra_rec.get("continuity") or {}).get("failovers")) or []
+                if len(slot_gens_seen.get(ex_slot, set())) <= 1 and ex_failovers:
+                    s6_problems.append(f"healthy slot {ex_slot} test {str(extra_rec.get('id',''))[:8]} recorded spurious failover")
+    s6 = verdict("S6", "Loss isolation across primary/workers/deps", "FAIL" if s6_problems else "PASS", "; ".join(s6_problems[:5]))
 
     # S7: Safe scale-in: retired slots & retiring controllers never host active/bound work or hold slots
     s7_problems: list[str] = []
@@ -1080,13 +1200,18 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
         st = so.get("scale_state") or {}
         retired = set(_parse_slot_list(st.get("retired_slots")))
         retiring_id = str(st.get("retiring_instance_id") or "")
+        retiring_holder = retiring_id.split("/", 1)[0] if retiring_id else ""
         if retired:
             for row in (so.get("tests") or []):
                 if isinstance(row, dict) and int(row.get("slot") or 0) in retired:
                     s7_problems.append(f"{sample['utc']}: retired slot {row.get('slot')} still holds open test {str(row.get('id'))[:8]}")
         if retiring_id:
             for row in _scaleout_slot_leases(sample):
-                if isinstance(row, dict) and row.get("holder") == retiring_id and float(row.get("expires_in") or 0) > 0:
+                if not isinstance(row, dict) or float(row.get("expires_in") or 0) <= 0:
+                    continue
+                row_owner = str(row.get("owner_id") or row.get("owner") or "")
+                row_holder = str(row.get("holder") or row_owner.split("/", 1)[0])
+                if row_owner == retiring_id or (retiring_holder and row_holder == retiring_holder):
                     s7_problems.append(f"{sample['utc']}: retiring controller {retiring_id} still holds slot {row.get('slot')}")
     s7 = verdict("S7", "Safe scale-in emptiness gate", "FAIL" if s7_problems else "PASS", "; ".join(s7_problems[:5]))
 
@@ -1095,8 +1220,20 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
     s8 = verdict("S8", "One-hop forwarding & authenticated internal commands",
                  "PASS" if i3_so["status"] in ("PASS", "NA") else i3_so["status"], i3_so["detail"])
 
-    # S9 & S10: Baseline / mixed-version assertions recorded by S15 / S12
-    s9 = verdict("S9", "Baseline equivalence when scale-out disabled", "PASS")
+    # S9 & S10: Baseline equivalence & mixed-version trigger assertions
+    s9_problems: list[str] = []
+    if s1_problems:
+        s9_problems.extend(s1_problems[:2])
+    if ev.expect.get("s9_baseline_verified"):
+        s15_note = (ev.meta.get("notes") or {}).get("s15_disable_cycle")
+        if not isinstance(s15_note, dict):
+            s9_problems.append("missing s15_disable_cycle note verifying clean disable & baseline run")
+        else:
+            if not s15_note.get("refused_rc"):
+                s9_problems.append(f"scale-out disable while active was not refused cleanly: {s15_note}")
+            if s15_note.get("baseline_final") not in ("COMPLETE", "COMPLETED"):
+                s9_problems.append(f"post-disable baseline test failed: {s15_note}")
+    s9 = verdict("S9", "Baseline equivalence when scale-out disabled", "FAIL" if s9_problems else "PASS", "; ".join(s9_problems[:5]))
     s10_problems: list[str] = []
     excluded_slot0 = ev.expect.get("forbidden_slot0_controller")
     if excluded_slot0:
@@ -1106,6 +1243,14 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
                     # Only disallowed while worker slots/tests exist (checked after migration/worker start)
                     if any(int(r.get("slot") or 0) >= 1 for r in _scaleout_slot_leases(sample) if isinstance(r, dict) and r.get("slot") is not None):
                         s10_problems.append(f"{sample['utc']}: legacy controller {excluded_slot0} acquired slot 0 while worker slot was active")
+        legacy_row0 = (ev.meta.get("notes") or {}).get("slot0_lease_with_legacy_running")
+        if isinstance(legacy_row0, dict):
+            expires_in = float(legacy_row0.get("expires_in", 1) or 0)
+            legacy_holder = str(legacy_row0.get("holder") or str(legacy_row0.get("owner") or "").split("/", 1)[0])
+            if expires_in > 0:
+                s10_problems.append(f"S12 checked slot-0 lease before TTL expiry (expires_in={expires_in})")
+            if legacy_holder == excluded_slot0:
+                s10_problems.append(f"legacy controller {excluded_slot0} held slot-0 lease at expiry probe")
     s10 = verdict("S10", "Mixed-version non-slot-aware DB trigger guard", "FAIL" if s10_problems else "PASS", "; ".join(s10_problems[:5]))
 
     return [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10]

@@ -5,6 +5,7 @@ resources:
   - ../onprem-ha
   - slot-controller-endpoints.yaml
   - slot-generators.yaml
+  - slot-generator-pdbs.yaml
 patches:
   - target:
       kind: Deployment

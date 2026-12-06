@@ -270,15 +270,9 @@ func TestWP24InternalCommandsAndPeerEnvelopeSecurity(t *testing.T) {
 	}
 
 	prevReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
-	prevTS := strconv.FormatInt(time.Now().UTC().Unix(), 10)
-	canonical := peerCanonicalMessage(http.MethodPost, "/internal/v1/commands/ping", "1", prevTS, peerKeyIDPrevious, "ctrl-standby", "10.0.0.9", "http")
-	prevReq.Header.Set(peerHopHeader, "1")
-	prevReq.Header.Set(peerTimestampHeader, prevTS)
-	prevReq.Header.Set(peerKeyIDHeader, peerKeyIDPrevious)
-	prevReq.Header.Set(peerSourceControllerHeader, "ctrl-standby")
-	prevReq.Header.Set(peerOrigRemoteAddrHeader, "10.0.0.9")
-	prevReq.Header.Set(peerOrigProtoHeader, "http")
-	prevReq.Header.Set(peerSignatureHeader, signPeerCanonicalMessage(key1, canonical))
+	if err := standby.srv.signPeerRequestWithKey(prevReq, key1, peerKeyIDPrevious, "10.0.0.9", "http", time.Now().UTC()); err != nil {
+		t.Fatalf("sign previous-key ping: %v", err)
+	}
 	prevResp, err := http.DefaultClient.Do(prevReq)
 	if err != nil {
 		t.Fatalf("previous-key ping error: %v", err)

@@ -952,12 +952,14 @@ func (s *Server) activatePendingReplaySessionID(executionCtx context.Context, se
 			return fail(errReplaySessionLeaseUnavailable)
 		}
 		executionSlot := 0
-		if s.runner != nil {
+		executionLeaseOwner := ""
+		if s.leadership != nil {
+			executionSlot, _, executionLeaseOwner, _ = s.leadership.executionLeaseSlotAndTermWithName()
+		} else if s.runner != nil {
 			executionSlot = s.runner.runnerExecutionSlot()
 		}
-		executionLeaseOwner := ""
-		if s.haExecution && s.leadership != nil {
-			_, executionLeaseOwner, _ = s.leadership.executionLeaseTermWithName()
+		if !s.haExecution {
+			executionLeaseOwner = ""
 		}
 		ctx, cancel := context.WithTimeout(leadershipCtx, replaySessionLeaseOperationTimeout(ttl))
 		var (

@@ -76853,7 +76853,38 @@ paths:
           content:
             application/json:
               schema:
-                description: Operation-specific JSON response.
+                type: object
+                properties:
+                  cordoned:
+                    type: boolean
+                  created_at:
+                    type: string
+                    format: date-time
+                  fleet_pool_id:
+                    type: string
+                    nullable: true
+                  generator_id:
+                    type: string
+                  provider_id:
+                    type: string
+                  provider_status:
+                    type: string
+                  region:
+                    type: string
+                  tags:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  target:
+                    type: string
+                  updated_at:
+                    type: string
+                    format: date-time
+                required:
+                  - created_at
+                  - generator_id
+                  - updated_at
+                nullable: true
         "400":
           description: Bad Request
           content:
@@ -469799,10 +469830,23 @@ paths:
             application/json:
               schema:
                 description: Operation-specific JSON response.
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: Public (no authentication required)
       security: []
+      parameters:
+        - name: slot
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
       tags:
         - System
       x-handler: handleExecutionReadiness

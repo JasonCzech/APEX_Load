@@ -118,6 +118,7 @@ type Client struct {
 	// testProjectID is the project a test stream was authorized for. An event
 	// that names another project is a different run reusing the ID.
 	testProjectID   string
+	fanoutBacked    bool
 	authorized      func() bool
 	debugAuthorized func(context.Context, string) bool
 	deliveryAuth    func(context.Context) bool
@@ -259,6 +260,31 @@ func (h *Hub) Stop() {
 		close(h.done)
 		h.fanoutWG.Wait()
 	})
+}
+
+// CloseFanoutBackedClients closes WebSocket connections served via remote
+// fanout (non-owner direct fanout streams) when live fanout subscription drops
+// so clients immediately reconnect and route to the owner controller.
+func (h *Hub) CloseFanoutBackedClients() int {
+	if h == nil {
+		return 0
+	}
+	h.clientsMu.RLock()
+	targets := make([]*Client, 0)
+	for c := range h.clients {
+		if c != nil && c.fanoutBacked {
+			targets = append(targets, c)
+		}
+	}
+	h.clientsMu.RUnlock()
+	for _, c := range targets {
+		c.authCancel()
+		if c.conn != nil {
+			_ = c.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseServiceRestart, "live fanout disconnected; reconnect"), time.Now().Add(time.Second))
+			_ = c.conn.Close()
+		}
+	}
+	return len(targets)
 }
 
 func (h *Hub) Broadcast(msg []byte) {
@@ -525,19 +551,31 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request, testID string, pro
 }
 
 func (h *Hub) serveProjectWS(w http.ResponseWriter, r *http.Request, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWS(w, r, "", projectID, "", "", debugAuthorized, deliveryAuth, authorized)
+	h.serveScopedWSWithOptions(w, r, "", projectID, "", "", false, debugAuthorized, deliveryAuth, authorized)
+}
+
+func (h *Hub) serveProjectWSWithFanout(w http.ResponseWriter, r *http.Request, projectID string, fanoutBacked bool, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
+	h.serveScopedWSWithOptions(w, r, "", projectID, "", "", fanoutBacked, debugAuthorized, deliveryAuth, authorized)
 }
 
 // serveTestWS binds a test stream to the project it was authorized for.
 func (h *Hub) serveTestWS(w http.ResponseWriter, r *http.Request, testID, testProjectID string, authorized func() bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWS(w, r, testID, "", testProjectID, "", nil, deliveryAuth, authorized)
+	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", false, nil, deliveryAuth, authorized)
+}
+
+func (h *Hub) serveTestWSWithFanout(w http.ResponseWriter, r *http.Request, testID, testProjectID string, fanoutBacked bool, authorized func() bool, deliveryAuth func(context.Context) bool) {
+	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", fanoutBacked, nil, deliveryAuth, authorized)
 }
 
 func (h *Hub) serveDebugSessionWS(w http.ResponseWriter, r *http.Request, debugSessionID, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWS(w, r, "", projectID, "", strings.TrimSpace(debugSessionID), debugAuthorized, deliveryAuth, authorized)
+	h.serveScopedWSWithOptions(w, r, "", projectID, "", strings.TrimSpace(debugSessionID), false, debugAuthorized, deliveryAuth, authorized)
 }
 
 func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID, debugSessionID string, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool, authorized ...func() bool) {
+	h.serveScopedWSWithOptions(w, r, testID, projectID, testProjectID, debugSessionID, false, debugAuthorized, deliveryAuth, authorized...)
+}
+
+func (h *Hub) serveScopedWSWithOptions(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID, debugSessionID string, fanoutBacked bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool, authorized ...func() bool) {
 	select {
 	case <-h.done:
 		http.Error(w, "websocket hub is shutting down", http.StatusServiceUnavailable)
@@ -568,6 +606,7 @@ func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, proj
 		debugSessionID:  strings.TrimSpace(debugSessionID),
 		projectID:       projectID,
 		testProjectID:   strings.TrimSpace(testProjectID),
+		fanoutBacked:    fanoutBacked,
 		debugAuthorized: debugAuthorized,
 		deliveryAuth:    deliveryAuth,
 		authContext:     authContext,

@@ -2475,14 +2475,13 @@ func writeSystemSettingsResponse(w http.ResponseWriter, status int, settings Sys
 	writeJSON(w, status, response)
 }
 
-func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+func (s *Server) prepareScopedWSAuth(w http.ResponseWriter, r *http.Request, projectID string) (func(context.Context, string, bool, bool) bool, bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), defaultCacheWriteTimeout)
 	defer cancel()
 	release, err := s.acquireDebugWSAuth(ctx)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "websocket authorization unavailable")
-		return
+		return nil, false
 	}
 	bounded := s.websocketSupportsBoundedAuth()
 	var authorize func(context.Context, string, bool, bool) bool
@@ -2501,7 +2500,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case authorize = <-result:
 		case <-ctx.Done():
 			writeError(w, http.StatusServiceUnavailable, "websocket authorization unavailable")
-			return
+			return nil, false
 		}
 	}
 	// Refuse the upgrade if the provider or project grant changed since the
@@ -2512,13 +2511,23 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	if ctx.Err() != nil {
 		writeError(w, http.StatusServiceUnavailable, "websocket authorization unavailable")
-		return
+		return nil, false
 	}
 	if !allowed {
 		writeError(w, http.StatusForbidden, "websocket authorization changed")
+		return nil, false
+	}
+	return authorize, true
+}
+
+func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	authorize, ok := s.prepareScopedWSAuth(w, r, projectID)
+	if !ok {
 		return
 	}
-	s.hub.serveProjectWS(w, r, projectID, func() bool { return authorize(context.Background(), projectID, false, false) }, nil, s.websocketDeliveryAuthorizer(r, projectID, authorize))
+	fanoutBacked := s.scaleOutEnabled || (s.haExecution && !s.runner.holdsExecutionLeadership())
+	s.hub.serveProjectWSWithFanout(w, r, projectID, fanoutBacked, func() bool { return authorize(context.Background(), projectID, false, false) }, nil, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }
 
 func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
@@ -2529,8 +2538,13 @@ func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := normalizeProjectID(test.ProjectID)
-	authorize := s.websocketBoundedScopedAuthorizer(r)
-	s.hub.serveTestWS(w, r, id, projectID, func() bool {
+	authorize, ok := s.prepareScopedWSAuth(w, r, projectID)
+	if !ok {
+		return
+	}
+	fanoutBacked := (s.scaleOutEnabled && (!s.runner.holdsExecutionLeadership() || managedTestEffectiveOwnerSlot(test) != s.runner.runnerExecutionSlot())) ||
+		(s.haExecution && !s.runner.holdsExecutionLeadership())
+	s.hub.serveTestWSWithFanout(w, r, test.ID, projectID, fanoutBacked, func() bool {
 		return authorize(context.Background(), projectID, false, false)
 	}, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }

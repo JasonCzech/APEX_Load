@@ -19,6 +19,8 @@ type ScaleOutDisableBlockers struct {
 	WorkerPoolsOrTargets        bool
 	ActiveWorkerCapacityIntents bool
 	ControllerScaleStateActive  bool
+	WorkerQuotaReservations     bool
+	OpenWorkerLiveTables        bool
 }
 
 // Any reports whether any worker-slot state remains present.
@@ -30,7 +32,9 @@ func (b ScaleOutDisableBlockers) Any() bool {
 		b.ActiveWorkerSessions ||
 		b.WorkerPoolsOrTargets ||
 		b.ActiveWorkerCapacityIntents ||
-		b.ControllerScaleStateActive
+		b.ControllerScaleStateActive ||
+		b.WorkerQuotaReservations ||
+		b.OpenWorkerLiveTables
 }
 
 // Summary returns a human-readable list of active blocker categories.
@@ -59,6 +63,12 @@ func (b ScaleOutDisableBlockers) Summary() string {
 	}
 	if b.ControllerScaleStateActive {
 		parts = append(parts, "active multi-controller autoscaling or drain state")
+	}
+	if b.WorkerQuotaReservations {
+		parts = append(parts, "worker-slot quota reservations")
+	}
+	if b.OpenWorkerLiveTables {
+		parts = append(parts, "open worker-slot live tables")
 	}
 	return strings.Join(parts, ", ")
 }
@@ -197,6 +207,33 @@ func (s *SQLiteStore) CheckScaleOutDisableBlockersContext(ctx context.Context) (
 			   OR retiring_instance_id <> ''
 		)`).Scan(&blockers.ControllerScaleStateActive); err != nil {
 			return ScaleOutDisableBlockers{}, fmt.Errorf("check controller scale state: %w", err)
+		}
+	}
+
+	hasQuotaSlotCol, err := s.tableHasColumnTx(ctx, tx, "test_quota_reservations", "execution_slot")
+	if err != nil {
+		return ScaleOutDisableBlockers{}, fmt.Errorf("inspect test_quota_reservations schema: %w", err)
+	}
+	if hasQuotaSlotCol {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM test_quota_reservations
+			WHERE execution_slot >= 1
+		)`).Scan(&blockers.WorkerQuotaReservations); err != nil {
+			return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot quota reservations: %w", err)
+		}
+	}
+
+	hasLiveTableOwnerCol, err := s.tableHasColumnTx(ctx, tx, "live_tables", "owner_lease_name")
+	if err != nil {
+		return ScaleOutDisableBlockers{}, fmt.Errorf("inspect live_tables schema: %w", err)
+	}
+	if hasLiveTableOwnerCol {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM live_tables
+			WHERE owner_lease_name LIKE 'controller-execution-slot-%'
+			  AND state <> 'closed'
+		)`).Scan(&blockers.OpenWorkerLiveTables); err != nil {
+			return ScaleOutDisableBlockers{}, fmt.Errorf("check worker-slot live tables: %w", err)
 		}
 	}
 

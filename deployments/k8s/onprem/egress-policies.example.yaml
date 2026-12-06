@@ -22,7 +22,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: apexload-generator
+      app.kubernetes.io/component: generator
   policyTypes:
     - Egress
   egress:
@@ -87,10 +87,18 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: apexload-generator
+              app.kubernetes.io/component: generator
       ports:
         - protocol: TCP
           port: 9090
+    # Controller peers (1-hop forwarding & internal commands).
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: apexload-controller
+      ports:
+        - protocol: TCP
+          port: 8080
     # Data platform: PostgreSQL, Redis/Valkey, object storage. Tighten the
     # ipBlocks/ports to your endpoints.
     - to:

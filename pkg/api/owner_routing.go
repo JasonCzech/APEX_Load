@@ -891,7 +891,11 @@ func (s *Server) handleSessionHostLost(w http.ResponseWriter, r *http.Request, m
 	}
 	switch {
 	case strings.HasPrefix(path, "/api/v1/script-debug/sessions/") || strings.HasPrefix(path, "/api/v1/replay/sessions/"):
-		h := s.specializedProjectScopedAuth("scriptDebugSessionViewAuth", lookup, "", withDebugAuthSettings(s.debugHTTPAuthSettings))(lostHandler)
+		profile := "scriptDebugSessionEditAuth"
+		if method == http.MethodGet {
+			profile = "scriptDebugSessionViewAuth"
+		}
+		h := s.specializedProjectScopedAuth(profile, lookup, "", withDebugAuthSettings(s.debugHTTPAuthSettings))(lostHandler)
 		if method == http.MethodGet && strings.HasSuffix(path, "/export") {
 			h = hideHARAccessDenials(h)
 		}
@@ -1098,38 +1102,82 @@ func extendForwardedPeerDeadlines(w http.ResponseWriter, r *http.Request) {
 	_ = http.NewResponseController(w).SetWriteDeadline(writeDeadline)
 }
 
+type peerDialError struct {
+	err error
+}
+
+func (e *peerDialError) Error() string { return e.err.Error() }
+func (e *peerDialError) Unwrap() error { return e.err }
+
+func isPeerDialError(err error) bool {
+	var target *peerDialError
+	return errors.As(err, &target)
+}
+
+func isLongForwardedSyncRoute(path string) bool {
+	switch path {
+	case "/api/v1/scripts/replay",
+		"/api/v1/scripts/{id}/replay",
+		"/api/v1/scripts/import/recorder/replay",
+		"/api/v1/scripts/{id}/diagnose-replay",
+		"/api/v1/scripts/browser-to-http/preview":
+		return true
+	}
+	return strings.HasPrefix(path, "/api/v1/scripts/") && (strings.HasSuffix(path, "/replay") || strings.HasSuffix(path, "/diagnose-replay"))
+}
+
+func (s *Server) buildPeerHTTPTransport(headerTimeout time.Duration) (*http.Transport, error) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns = 256
+	tr.MaxIdleConnsPerHost = 64
+	tr.IdleConnTimeout = 90 * time.Second
+	dialTimeout := peerDialTimeoutFromEnv()
+	baseDialer := (&net.Dialer{
+		Timeout:   dialTimeout,
+		KeepAlive: 30 * time.Second,
+	}).DialContext
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := baseDialer(ctx, network, addr)
+		if err != nil {
+			return nil, &peerDialError{err: err}
+		}
+		return conn, nil
+	}
+	tr.TLSHandshakeTimeout = dialTimeout
+	tr.ResponseHeaderTimeout = headerTimeout
+	if caPath := strings.TrimSpace(s.scaleOutPeerCAFile); caPath != "" {
+		pemBytes, err := os.ReadFile(caPath)
+		if err != nil {
+			return nil, fmt.Errorf("read peer CA file %q: %w", caPath, err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pemBytes) {
+			return nil, fmt.Errorf("parse certificates from peer CA file %q", caPath)
+		}
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	return tr, nil
+}
+
 func (s *Server) getPeerHTTPTransport() (*http.Transport, error) {
 	s.peerTransportOnce.Do(func() {
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.MaxIdleConns = 256
-		tr.MaxIdleConnsPerHost = 64
-		tr.IdleConnTimeout = 90 * time.Second
-		dialTimeout := peerDialTimeoutFromEnv()
-		tr.DialContext = (&net.Dialer{
-			Timeout:   dialTimeout,
-			KeepAlive: 30 * time.Second,
-		}).DialContext
-		tr.TLSHandshakeTimeout = dialTimeout
-		tr.ResponseHeaderTimeout = peerHeaderTimeoutFromEnv()
-		if caPath := strings.TrimSpace(s.scaleOutPeerCAFile); caPath != "" {
-			pemBytes, err := os.ReadFile(caPath)
-			if err != nil {
-				s.peerTransportErr = fmt.Errorf("read peer CA file %q: %w", caPath, err)
-				return
-			}
-			pool, err := x509.SystemCertPool()
-			if err != nil || pool == nil {
-				pool = x509.NewCertPool()
-			}
-			if !pool.AppendCertsFromPEM(pemBytes) {
-				s.peerTransportErr = fmt.Errorf("parse certificates from peer CA file %q", caPath)
-				return
-			}
-			tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-		}
-		s.peerTransport = tr
+		s.peerTransport, s.peerTransportErr = s.buildPeerHTTPTransport(peerHeaderTimeoutFromEnv())
 	})
 	return s.peerTransport, s.peerTransportErr
+}
+
+func (s *Server) getPeerLongHTTPTransport() (*http.Transport, error) {
+	s.peerLongTransportOnce.Do(func() {
+		timeout := peerHeaderTimeoutFromEnv()
+		if forwardedPeerWriteMinWindow > timeout {
+			timeout = forwardedPeerWriteMinWindow
+		}
+		s.peerLongTransport, s.peerLongTransportErr = s.buildPeerHTTPTransport(timeout)
+	})
+	return s.peerLongTransport, s.peerLongTransportErr
 }
 
 var forwardedSingleValueResponseHeaders = []string{
@@ -1202,7 +1250,23 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 	if ringErr != nil || len(ring.Active) == 0 {
 		return false, false, fmt.Errorf("active peer key unavailable: %w", ringErr)
 	}
-	tr, trErr := s.getPeerHTTPTransport()
+	var (
+		tr    *http.Transport
+		trErr error
+	)
+	routeKey := ""
+	if r != nil {
+		if _, p, ok := splitMethodPath(r.Pattern); ok {
+			routeKey = p
+		} else if r.URL != nil {
+			routeKey = r.URL.Path
+		}
+	}
+	if isLongForwardedSyncRoute(routeKey) {
+		tr, trErr = s.getPeerLongHTTPTransport()
+	} else {
+		tr, trErr = s.getPeerHTTPTransport()
+	}
 	if trErr != nil {
 		return false, false, trErr
 	}
@@ -1261,10 +1325,12 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 				return
 			}
 			transportErr = err
-			if req == nil || req.Context().Err() == nil {
+			var netErr net.Error
+			isPostDialTimeout := errors.As(err, &netErr) && netErr.Timeout() && !isPeerDialError(err)
+			if (req == nil || req.Context().Err() == nil) && !isPostDialTimeout {
 				s.markPeerUnreachable(target.ControllerID, target.PeerAddr)
+				s.evictSlotPeerIfController(target.Slot, target.ControllerID)
 			}
-			s.evictSlotPeerIfController(target.Slot, target.ControllerID)
 		},
 	}
 
@@ -1537,6 +1603,7 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				writeScaleOutUnavailable(w, target.PrimaryScope, "controller_routing_loop", 1, "controller forwarding hop limit reached; retry request")
 				return
 			}
+			extendForwardedPeerDeadlines(w, r)
 			next.ServeHTTP(w, r)
 			return
 		}

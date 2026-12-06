@@ -1059,12 +1059,6 @@ func (s *Server) associateDynamicGenerator(generatorID, target, poolID, provider
 	if s == nil || s.store == nil || strings.TrimSpace(generatorID) == "" || strings.TrimSpace(poolID) == "" {
 		return errors.New("generator identity and fleet pool are required for dynamic capacity membership")
 	}
-	patcher, ok := s.store.(interface {
-		PatchGeneratorMetadata(string, storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error)
-	})
-	if !ok {
-		return errors.New("storage backend does not support atomic generator membership updates")
-	}
 	poolID = strings.TrimSpace(poolID)
 	target = strings.TrimSpace(target)
 	providerID = strings.TrimSpace(providerID)
@@ -1082,7 +1076,7 @@ func (s *Server) associateDynamicGenerator(generatorID, target, poolID, provider
 	if len(owners) > 0 {
 		return owners[0].patchGeneratorMetadata(strings.TrimSpace(generatorID), patch)
 	}
-	_, err := patcher.PatchGeneratorMetadata(strings.TrimSpace(generatorID), patch)
+	_, err := s.patchGeneratorMetadataFenced(strings.TrimSpace(generatorID), patch)
 	return err
 }
 
@@ -1091,9 +1085,6 @@ func (s *Server) markCapacityIntentsTerminated(intents []*storage.CapacityInstan
 	if !ok {
 		return
 	}
-	patcher, _ := s.store.(interface {
-		PatchGeneratorMetadata(string, storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error)
-	})
 	for _, intent := range intents {
 		if intent == nil || (len(owners) > 0 && strings.TrimSpace(intent.ProviderID) == "") {
 			continue
@@ -1108,14 +1099,14 @@ func (s *Server) markCapacityIntentsTerminated(intents []*storage.CapacityInstan
 		if len(owners) > 0 && !owners[0].current() {
 			return
 		}
-		if patcher != nil && strings.TrimSpace(intent.GeneratorID) != "" {
+		if strings.TrimSpace(intent.GeneratorID) != "" {
 			status := "terminated"
 			patch := storage.GeneratorMetadataPatch{FleetPoolIDSet: true, FleetPoolID: nil, ProviderStatus: &status}
 			var err error
 			if len(owners) > 0 {
 				err = owners[0].patchGeneratorMetadata(intent.GeneratorID, patch)
 			} else {
-				_, err = patcher.PatchGeneratorMetadata(intent.GeneratorID, patch)
+				_, err = s.patchGeneratorMetadataFenced(intent.GeneratorID, patch)
 			}
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				slog.Warn("detach terminated dynamic generator", "generator_id", intent.GeneratorID, "error", err)

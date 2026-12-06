@@ -64,6 +64,7 @@ SCALEOUT_SQL = (
     "'name', name, "
     "'slot', CASE WHEN name = 'controller-execution-leader' THEN 0 ELSE split_part(name, '-', 4)::int END, "
     "'owner', owner_id, "
+    "'owner_id', owner_id, "
     "'holder', split_part(owner_id, '/', 1), "
     "'generation', generation, "
     "'expires_in', round((extract(epoch from expires_at - clock_timestamp()))::numeric, 3), "

@@ -269,4 +269,144 @@ describe('ControllersPage', () => {
       }),
     )
   })
+
+  it('rejects empty or invalid thresholds, edits stream/session limits, syncs saved values, and distinguishes auto-drain', async () => {
+    getControllerInstancesMock.mockResolvedValue({
+      generated_at: '2026-12-03T18:00:00Z',
+      scale_state: {
+        desired_slots: 2,
+        desired_replicas: 3,
+        held_desired_replicas: 0,
+        standbys: 1,
+        max_slots: 8,
+        draining_slots: [2],
+        manual_drain_slots: [1],
+        retired_slots: [],
+      },
+      controllers: [
+        {
+          id: 'ctrl-worker-1',
+          internal_addr: '10.0.0.11:8080',
+          build_version: '2.5.0',
+          build_commit: 'abcdef1',
+          execution_slot: 1,
+          state: 'draining',
+          wrapping_key_status: 'healthy',
+          load_score: 0.25,
+          started_at: '2026-12-03T17:00:00Z',
+          heartbeat_at: '2026-12-03T17:59:58Z',
+          expires_at: '2026-12-03T18:00:18Z',
+        },
+        {
+          id: 'ctrl-worker-2',
+          internal_addr: '10.0.0.12:8080',
+          build_version: '2.5.0',
+          build_commit: 'abcdef1',
+          execution_slot: 2,
+          state: 'draining',
+          wrapping_key_status: 'healthy',
+          load_score: 0.10,
+          started_at: '2026-12-03T17:00:00Z',
+          heartbeat_at: '2026-12-03T17:59:58Z',
+          expires_at: '2026-12-03T18:00:18Z',
+        },
+      ],
+    })
+    getSystemSettingsMock
+      .mockResolvedValueOnce({
+        revision: 'rev-1',
+        controller_scaling: {
+          placement_threshold: 0.75,
+          scale_out_threshold: 0.80,
+          release_hysteresis: 0.10,
+          max_active_metric_streams_per_slot: 64,
+          max_hosted_sessions_per_slot: 32,
+          scale_out_cooldown_seconds: 60,
+          scale_in_cooldown_seconds: 300,
+          max_slots: 4,
+          standbys: 1,
+        },
+      })
+      .mockRejectedValueOnce(new Error('settings refresh unavailable'))
+    updateSystemSettingsMock.mockResolvedValue({
+      revision: 'rev-2',
+      controller_scaling: {
+        placement_threshold: 0.75,
+        scale_out_threshold: 0.80,
+        release_hysteresis: 0.10,
+        max_active_metric_streams_per_slot: 96,
+        max_hosted_sessions_per_slot: 48,
+        scale_out_cooldown_seconds: 60,
+        scale_in_cooldown_seconds: 300,
+        max_slots: 6,
+        standbys: 2,
+      },
+    })
+
+    act(() => {
+      root.render(<ControllersPage canManage />)
+    })
+    await flushEffects()
+
+    // Manual drain gets a Resume button; auto-drain displays Auto-draining and never calls resume.
+    expect(container.textContent).toContain('Resume slot 1')
+    expect(container.textContent).toContain('Auto-draining')
+    expect(container.textContent).not.toContain('Resume slot 2')
+
+    const findInput = (labelText: string): HTMLInputElement => {
+      const label = Array.from(container.querySelectorAll('label.setting-field')).find(el =>
+        (el.textContent ?? '').includes(labelText),
+      )
+      const input = label?.querySelector('input')
+      if (!input) throw new Error(`missing input for ${labelText}`)
+      return input as HTMLInputElement
+    }
+    const setInputValue = (input: HTMLInputElement, value: string) => {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+      descriptor?.set?.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+
+    // Clearing placement threshold fails validation client-side instead of sending 0.
+    const placementInput = findInput('Placement threshold')
+    act(() => {
+      setInputValue(placementInput, '')
+    })
+    const form = container.querySelector('form')!
+    act(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushEffects()
+    expect(updateSystemSettingsMock).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/Placement threshold/i)
+
+    // Restore valid thresholds and update capacity + slot/standby limits.
+    act(() => {
+      setInputValue(placementInput, '0.75')
+      setInputValue(findInput('Max metric streams / slot'), '96')
+      setInputValue(findInput('Max hosted sessions / slot'), '48')
+      setInputValue(findInput('Max slots'), '5')
+      setInputValue(findInput('Standbys'), '2')
+    })
+    act(() => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushEffects()
+
+    expect(updateSystemSettingsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        controller_scaling: expect.objectContaining({
+          max_active_metric_streams_per_slot: 96,
+          max_hosted_sessions_per_slot: 48,
+          max_slots: 5,
+          standbys: 2,
+        }),
+      }),
+    )
+    // Synced directly from saved.controller_scaling even though follow-up getSystemSettings rejected,
+    // and the refresh error is surfaced instead of swallowed.
+    expect(findInput('Max slots').value).toBe('6')
+    expect(container.textContent).toContain('Could not load controller scaling settings: settings refresh unavailable')
+  })
 })

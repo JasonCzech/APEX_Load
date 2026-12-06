@@ -211,9 +211,15 @@ func main() {
 	if connectivityMode == "reverse" || connectivityMode == "both" {
 		reverseListener = generatorrpc.NewConnListener(nil)
 		defer reverseListener.Close()
+		executionSlot, slotErr := parseReverseExecutionSlotEnv(os.Getenv(executionSlotEnv))
+		if slotErr != nil {
+			slog.Error("invalid reverse generator execution slot", "err", slotErr)
+			_ = closeJavaHosts()
+			os.Exit(1)
+		}
 		connector := reverseConnectorConfig{
 			URL: os.Getenv(controllerURLEnv), GeneratorID: generatorID,
-			ExecutionTargetID: os.Getenv(executionTargetIDEnv), EnrollmentToken: os.Getenv(gatewayTokenEnv),
+			ExecutionTargetID: os.Getenv(executionTargetIDEnv), ExecutionSlot: executionSlot, EnrollmentToken: os.Getenv(gatewayTokenEnv),
 			Lifecycle: os.Getenv(generatorLifecycleEnv), LaunchNonce: os.Getenv(generatorLaunchNonceEnv),
 			Production: strings.EqualFold(strings.TrimSpace(appEnv), "production") || strings.EqualFold(strings.TrimSpace(appEnv), "prod"),
 		}

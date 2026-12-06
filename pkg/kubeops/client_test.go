@@ -103,7 +103,7 @@ func TestClientPatchPodAnnotations(t *testing.T) {
 	}))
 	defer cleanup()
 
-	cost := "-1000"
+	cost := "-2147483647"
 	if err := client.PatchPodAnnotations(context.Background(), "apex", "apexload-controller-abc", map[string]*string{
 		"controller.kubernetes.io/pod-deletion-cost": &cost,
 	}); err != nil {
@@ -117,8 +117,8 @@ func TestClientPatchPodAnnotations(t *testing.T) {
 	if len(seenPatches) != 2 {
 		t.Fatalf("seenPatches = %d, want 2", len(seenPatches))
 	}
-	if got := nestedString(seenPatches[0], "metadata", "annotations", "controller.kubernetes.io/pod-deletion-cost"); got != "-1000" {
-		t.Fatalf("first patch annotation = %q, want -1000", got)
+	if got := nestedString(seenPatches[0], "metadata", "annotations", "controller.kubernetes.io/pod-deletion-cost"); got != "-2147483647" {
+		t.Fatalf("first patch annotation = %q, want -2147483647", got)
 	}
 	meta := seenPatches[1]["metadata"].(map[string]any)
 	ann := meta["annotations"].(map[string]any)

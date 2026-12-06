@@ -1,0 +1,98 @@
+# Voluntary-disruption PDBs for scale-out worker generator StatefulSets (slots 1..7).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: apexload-generator-slot-1
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-1
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "1"
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-1
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: apexload-generator-slot-2
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-2
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "2"
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-2
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: apexload-generator-slot-3
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-3
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "3"
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-3
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: apexload-generator-slot-4
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-4
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "4"
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-4
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: apexload-generator-slot-5
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-5
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "5"
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-5
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: apexload-generator-slot-6
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-6
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "6"
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-6
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: apexload-generator-slot-7
+  labels:
+    app.kubernetes.io/name: apexload-generator-slot-7
+    app.kubernetes.io/component: generator
+    apexload.io/execution-slot: "7"
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apexload-generator-slot-7

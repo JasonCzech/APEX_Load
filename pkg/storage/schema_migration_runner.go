@@ -114,6 +114,7 @@ var schemaMigrations = []schemaMigration{
 	fleetPoolsAndTargetsExecutionSlotMigration(),
 	capacityIntentsExecutionSlotMigration(),
 	controllerScaleStateMigration(),
+	scaleoutPhase5HardeningMigration(),
 }
 
 // retireScenarioDataPoolBindingsMigration (107) deletes every scenario data

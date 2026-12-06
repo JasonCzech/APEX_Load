@@ -893,6 +893,98 @@ class CheckerTest(unittest.TestCase):
         verdicts_fail, _ = self.verdicts(timeline=failed_after)
         self.assertEqual(verdicts_fail["I11"]["status"], "FAIL")
 
+    def test_phase5_retiring_uuid_s12_s23_s5_s6_s9_and_worker_takeover(self):
+        # Rev4-H3: retiring_instance_id with <pod>/<uuid> suffix still matches PostgreSQL holder/owner.
+        timeline_h3 = [
+            self.scaleout_sample(
+                T0 + s,
+                scale_state={"desired_slots": 1, "draining_slots": "[]", "retired_slots": "[]",
+                             "retiring_instance_id": f"{OWNER[2]}"},
+            )
+            for s in range(0, 5)
+        ]
+        verdicts_h3, _ = self.verdicts(timeline=timeline_h3, expect={"scaleout": True})
+        self.assertEqual(verdicts_h3["S7"]["status"], "FAIL")
+
+        # Rev4-C1: S12 slot0_lease_with_legacy_running must have expires_in <= 0.
+        self.dir = self.dir.with_name("rep-s12-unexpired")
+        rep_c1 = write_rep(
+            self.dir,
+            timeline=[self.scaleout_sample(T0 + s) for s in range(0, 5)],
+            expect={"scaleout": True, "forbidden_slot0_controller": "controller-3"},
+        )
+        meta_c1 = json.loads((rep_c1 / "meta.json").read_text())
+        meta_c1["notes"] = {"slot0_lease_with_legacy_running": {"owner": OWNER[1], "expires_in": 6.5}}
+        (rep_c1 / "meta.json").write_text(json.dumps(meta_c1))
+        verdicts_c1 = {v["id"]: v for v in ci.check_rep(rep_c1)["invariants"]}
+        self.assertEqual(verdicts_c1["S10"]["status"], "FAIL")
+
+        meta_c1["notes"] = {"slot0_lease_with_legacy_running": {"owner": OWNER[1], "expires_in": -2.5}}
+        (rep_c1 / "meta.json").write_text(json.dumps(meta_c1))
+        verdicts_c1_ok = {v["id"]: v for v in ci.check_rep(rep_c1)["invariants"]}
+        self.assertEqual(verdicts_c1_ok["S10"]["status"], "PASS")
+
+        # Rev4-C2: S23 scale* returning 409 fails S4; valid concurrent resolution passes S4.
+        self.dir = self.dir.with_name("rep-s23-409")
+        rep_c2 = write_rep(self.dir, timeline=[self.scaleout_sample(T0 + s) for s in range(0, 5)], expect={"scaleout": True})
+        meta_c2 = json.loads((rep_c2 / "meta.json").read_text())
+        meta_c2["notes"] = {"s23_quota_race": {"results": {"scale0": 409, "scale1": 409, "start2": 200}, "committed_vusers": 20}}
+        (rep_c2 / "meta.json").write_text(json.dumps(meta_c2))
+        verdicts_c2 = {v["id"]: v for v in ci.check_rep(rep_c2)["invariants"]}
+        self.assertEqual(verdicts_c2["S4"]["status"], "FAIL")
+
+        meta_c2["notes"] = {"s23_quota_race": {"results": {"scale0": 200, "scale1": 400, "start2": 200}, "committed_vusers": 30}}
+        (rep_c2 / "meta.json").write_text(json.dumps(meta_c2))
+        verdicts_c2_ok = {v["id"]: v for v in ci.check_rep(rep_c2)["invariants"]}
+        self.assertEqual(verdicts_c2_ok["S4"]["status"], "PASS")
+
+        # Rev4-H4: S5 detects execution_generation regression; S6 detects disturbed healthy-slot extra test; S9 checks S15 disable cycle.
+        self.dir = self.dir.with_name("rep-s5-s6-s9")
+        tl_h4 = [
+            self.scaleout_sample(T0 + 0, tests=[{"id": "run-1", "slot": 1, "placement_state": "in_window", "execution_generation": 4}]),
+            self.scaleout_sample(T0 + 1, tests=[{"id": "run-1", "slot": 1, "placement_state": "in_window", "execution_generation": 2}]),
+        ]
+        rep_h4 = write_rep(
+            self.dir,
+            timeline=tl_h4,
+            expect={"scaleout": True, "leader_loss": True, "watched_slot": 1, "s9_baseline_verified": True},
+        )
+        (rep_h4 / "raw" / "test-healthy-0.json").write_text(json.dumps({"id": "healthy-0", "execution_slot": 0, "status": "FAILED"}))
+        verdicts_h4 = {v["id"]: v for v in ci.check_rep(rep_h4)["invariants"]}
+        self.assertEqual(verdicts_h4["S5"]["status"], "FAIL")
+        self.assertEqual(verdicts_h4["S6"]["status"], "FAIL")
+        self.assertEqual(verdicts_h4["S9"]["status"], "FAIL")
+
+        # Rev4-M11 & M12: worker observed_takeover is non-negative and multi-test I6 sums report + report-<extra>.
+        self.dir = self.dir.with_name("rep-m11-m12")
+        tl_m11 = [self.scaleout_sample(T0 + s, slot1_leader=2, slot1_gen=1) for s in range(0, 12)] + [
+            self.scaleout_sample(T0 + 12 + s, slot1_leader=3, slot1_gen=2) for s in range(0, 18)
+        ]
+        for s in range(12, 30):
+            tl_m11[s]["scaleout"]["instances"] = [{"id": OWNER[3], "slot": 1, "state": "accepting"}]
+        rep_m = write_rep(
+            self.dir,
+            timeline=tl_m11,
+            events=[{"kind": "mark", "name": "leader_loss", "t": T0 + 10.0, "controller": "controller-2", "slot": 1}],
+            expect={"scaleout": True, "terminal": ["COMPLETE"], "load": "continuous", "leader_loss": True,
+                    "watched_slot": 1, "failover_slots": [0, 1]},
+            target=load_series(80, 0, 30),
+            final_test={"id": "watched-1", "status": "COMPLETE", "execution_slot": 1,
+                        "continuity": {"failovers": [{"generation": 2, "gap_seconds": 2.0, "last_observed_at": "2026-04-20T00:00:10Z"}]}},
+            report=self.REPORT.format(count=1200, extra="controller_failover,0,generation,2\n"),
+        )
+        (rep_m / "raw" / "test-extra-0.json").write_text(json.dumps({
+            "id": "extra-0", "execution_slot": 0, "status": "COMPLETE", "continuity": {"failovers": []},
+        }))
+        (rep_m / "raw" / "report-extra-0.csv").write_text(self.REPORT.format(count=1200, extra=""))
+        res_m = ci.check_rep(rep_m)
+        verdicts_m = {v["id"]: v for v in res_m["invariants"]}
+        self.assertGreaterEqual(res_m["measurements"]["lease_takeover_seconds"], 0.0)
+        self.assertGreaterEqual(res_m["measurements"]["takeover_seconds"], 0.0)
+        self.assertEqual(res_m["measurements"]["successor"], "controller-3")
+        self.assertEqual(verdicts_m["I6"]["status"], "PASS")
+        self.assertEqual(verdicts_m["I7"]["status"], "FAIL")  # extra-0 missing failover despite failover_slots=[0,1]
+
 
 if __name__ == "__main__":
     unittest.main()

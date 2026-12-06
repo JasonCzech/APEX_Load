@@ -45,6 +45,9 @@ more than a second late. A shorter freeze does not invalidate and changes no
 verdict. When the load-continuity check fails and some of its low seconds lie
 within 2 s of such a freeze, the failure stands and its text says so: run the
 repetition again before holding the dip against the product.
+
+| Suite | Coverage |
+|---|---|
 | Generator-side HA | `H1`–`H3` (direct) + reverse generator reconnection / crash during run |
 | Multi-controller scale-out | `S01`–`S24` (`S1`–`S10`: slot lease monotonicity, immutable slot affinity, generator slot lineage, quota reservations, slot-fenced isolation, failure isolation, Q2/Q7 safe scale-in, 1-hop peer forwarding/auth, disable gate, mixed-version DB trigger guard) |
 

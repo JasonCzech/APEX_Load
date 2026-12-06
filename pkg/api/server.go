@@ -450,6 +450,11 @@ type Server struct {
 	peerTransportOnce        sync.Once
 	peerTransport            *http.Transport
 	peerTransportErr         error
+	peerLongTransportOnce    sync.Once
+	peerLongTransport        *http.Transport
+	peerLongTransportErr     error
+	peerNonceMu              sync.Mutex
+	peerSeenNonces           map[string]time.Time
 	scaleOutStateMu          sync.RWMutex
 	scaleOutState            storage.ControllerScaleState
 	scaleOutStateLoaded      bool
@@ -960,6 +965,7 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.scaleOutMaxSlots = cfg.ScaleOutMaxSlots
 	runner.slotCandidateProvider = s.listSlotPlacementCandidates
 	runner.scaleOutDemandHook = s.noteScaleOutDemand
+	runner.rawGeneratorTargetsFn = func() []string { return append([]string(nil), s.rawGeneratorTargets...) }
 	runner.peerCommandCaller = s.postInternalPeerCommand
 	s.wrappingKey.configErr = wrappingConfigErr
 	s.configureReplaySessionReservations()
@@ -3097,6 +3103,9 @@ func (s *Server) runCacheFanout(ctx context.Context, channel string, policy cach
 		}
 		if err != nil {
 			s.fanoutSubscribed.Store(false)
+			if s.hub != nil {
+				s.hub.CloseFanoutBackedClients()
+			}
 			failures++
 			warn("redis fanout subscription unavailable; retrying", "attempt", failures, "err", err)
 		} else {
@@ -3110,6 +3119,9 @@ func (s *Server) runCacheFanout(ctx context.Context, channel string, policy cach
 			started := time.Now()
 			continued := s.relayCacheFanout(ctx, sub)
 			s.fanoutSubscribed.Store(false)
+			if s.hub != nil {
+				s.hub.CloseFanoutBackedClients()
+			}
 			if !continued {
 				return
 			}

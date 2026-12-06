@@ -10,6 +10,7 @@ const SETTINGS_HELP_BY_ID: Record<string, HelpTarget> = Object.assign(
   Object.create(null) as Record<string, HelpTarget>,
   {
     clusters: adminGuide('clusters'),
+    controllers: adminGuide('platform', 'multi-controller-horizontal-scale-out'),
     database: adminGuide('data-model'),
     analysis: userGuide('root-cause'),
     'prometheus-capture': userGuide('prometheus-monitoring'),

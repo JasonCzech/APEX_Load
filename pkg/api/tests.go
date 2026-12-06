@@ -1948,7 +1948,8 @@ func (tr *TestRunner) checkTestDeletionAllowedBeforeExternalSync(test *ManagedTe
 	if managedTestDeletionBlocked(test) {
 		return nil
 	}
-	if tr.leadership != nil && ((ownSlot == 0 && (test.executionSlot > 0 || managedTestEffectivePlacementState(test) == "in_window")) || (ownSlot > 0 && test.executionSlot == ownSlot)) {
+	ps := managedTestEffectivePlacementState(test)
+	if tr.leadership != nil && ((ownSlot == 0 && (test.executionSlot > 0 || test.grantSlot > 0 || ps == "in_window" || ps == "granted" || (tr.scaleOutEnabled && test.Status == "QUEUED"))) || (ownSlot > 0 && test.executionSlot == ownSlot)) {
 		if checker, ok := tr.testStore.(testSlotDeletePreflightStore); ok && checker != nil {
 			var res storage.LeaseFencedDeleteResult
 			err := tr.trackDurableWrite(func() error {
@@ -2037,6 +2038,9 @@ func managedTestDeletionBlocked(test *ManagedTest) bool {
 	// storage write is in flight. Deletion must not remove that incarnation in
 	// the gap, even when its public status is otherwise deletable.
 	if strings.TrimSpace(test.passiveOperationToken) != "" {
+		return true
+	}
+	if managedTestEffectivePlacementState(test) == "granted" || test.grantSlot > 0 {
 		return true
 	}
 	switch strings.ToUpper(strings.TrimSpace(test.Status)) {

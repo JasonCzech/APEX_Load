@@ -2458,19 +2458,19 @@ func (s *SQLiteStore) DeleteTestIfLeaseHeld(id, leaseName, leaseOwnerID string) 
 		}
 	}
 
-	query := `SELECT project_id, COALESCE(status, ''), execution_slot, COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
+	query := `SELECT project_id, COALESCE(status, ''), execution_slot, COALESCE(placement_state, 'unbound'), COALESCE(grant_slot, 0) FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
 	var projectID, testStatus, placementState string
-	var currentSlot int
-	if err := tx.QueryRow(query, id).Scan(&projectID, &testStatus, &currentSlot, &placementState); err != nil {
+	var currentSlot, grantSlot int
+	if err := tx.QueryRow(query, id).Scan(&projectID, &testStatus, &currentSlot, &placementState, &grantSlot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return LeaseFencedDeleteMissing, nil
 		}
 		return LeaseFencedDeleteFenced, err
 	}
-	result, err := evaluateTestDeletionAllowedWithPlacementTx(tx, s.db.dialect, id, slot, currentSlot, testStatus, placementState)
+	result, err := evaluateTestDeletionAllowedWithPlacementTx(tx, s.db.dialect, id, slot, currentSlot, grantSlot, testStatus, placementState)
 	if err != nil || result != LeaseFencedDeleteDeleted {
 		return result, err
 	}
@@ -2494,25 +2494,26 @@ func (s *SQLiteStore) CheckTestDeletionAllowedForSlot(id string, slot int) (Leas
 	defer tx.Rollback()
 
 	var testStatus, placementState string
-	var currentSlot int
-	if err := tx.QueryRow(`SELECT COALESCE(status, ''), execution_slot, COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`, id).Scan(&testStatus, &currentSlot, &placementState); err != nil {
+	var currentSlot, grantSlot int
+	if err := tx.QueryRow(`SELECT COALESCE(status, ''), execution_slot, COALESCE(placement_state, 'unbound'), COALESCE(grant_slot, 0) FROM tests WHERE id = ?`, id).Scan(&testStatus, &currentSlot, &placementState, &grantSlot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return LeaseFencedDeleteMissing, nil
 		}
 		return LeaseFencedDeleteFenced, err
 	}
-	return evaluateTestDeletionAllowedWithPlacementTx(tx, s.db.dialect, id, slot, currentSlot, testStatus, placementState)
+	return evaluateTestDeletionAllowedWithPlacementTx(tx, s.db.dialect, id, slot, currentSlot, grantSlot, testStatus, placementState)
 }
 
 func evaluateTestDeletionAllowedTx(tx *storeTx, dialect storeDialect, id string, expectedSlot, currentSlot int, testStatus string) (LeaseFencedDeleteResult, error) {
 	var placementState string
-	if err := tx.QueryRow(`SELECT COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`, id).Scan(&placementState); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var grantSlot int
+	if err := tx.QueryRow(`SELECT COALESCE(placement_state, 'unbound'), COALESCE(grant_slot, 0) FROM tests WHERE id = ?`, id).Scan(&placementState, &grantSlot); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return LeaseFencedDeleteFenced, err
 	}
-	return evaluateTestDeletionAllowedWithPlacementTx(tx, dialect, id, expectedSlot, currentSlot, testStatus, placementState)
+	return evaluateTestDeletionAllowedWithPlacementTx(tx, dialect, id, expectedSlot, currentSlot, grantSlot, testStatus, placementState)
 }
 
-func evaluateTestDeletionAllowedWithPlacementTx(tx *storeTx, dialect storeDialect, id string, expectedSlot, currentSlot int, testStatus, placementState string) (LeaseFencedDeleteResult, error) {
+func evaluateTestDeletionAllowedWithPlacementTx(tx *storeTx, dialect storeDialect, id string, expectedSlot, currentSlot, grantSlot int, testStatus, placementState string) (LeaseFencedDeleteResult, error) {
 	if expectedSlot != 0 {
 		if currentSlot != expectedSlot {
 			return LeaseFencedDeleteFenced, nil
@@ -2527,7 +2528,7 @@ func evaluateTestDeletionAllowedWithPlacementTx(tx *storeTx, dialect storeDialec
 	}
 
 	// expectedSlot == 0 (Primary):
-	if activeTestStatusForDeletion(testStatus) {
+	if activeTestStatusForDeletion(testStatus) || strings.TrimSpace(placementState) == "granted" || grantSlot > 0 {
 		return LeaseFencedDeleteActive, nil
 	}
 	if currentSlot >= 1 {

@@ -243,7 +243,11 @@ func (tr *TestRunner) evaluateLocalPodPlacementBlockLocked(test *ManagedTest) (b
 }
 
 func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test *ManagedTest, excludeTestID string, now time.Time, activeSlots []*storage.CapacityReservation, reservationErr error, quota projectQuotaSnapshot) (bool, string) {
-	includeLocalPodPlacement := !tr.scaleOutEnabled || managedTestEffectiveOwnerSlot(test) == tr.runnerExecutionSlot()
+	ownSlot := tr.runnerExecutionSlot()
+	ps := managedTestEffectivePlacementState(test)
+	includeLocalPodPlacement := !tr.scaleOutEnabled ||
+		(ownSlot > 0 && managedTestEffectiveOwnerSlot(test) == ownSlot) ||
+		(ownSlot == 0 && ps == "in_window" && managedTestEffectiveOwnerSlot(test) == 0)
 	return tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacementLocked(test, excludeTestID, now, activeSlots, reservationErr, quota, includeLocalPodPlacement)
 }
 
@@ -294,11 +298,18 @@ func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacement
 }
 
 func (tr *TestRunner) evaluateQuotaBlockWithLaunchEvidenceLocked(test *ManagedTest, excludeTestID string, now time.Time, evidence launchWindowEvidence) (bool, string) {
+	return tr.evaluateQuotaBlockWithLaunchEvidenceForPlacementLocked(test, excludeTestID, now, evidence, !tr.scaleOutEnabled || tr.runnerExecutionSlot() == 0)
+}
+
+func (tr *TestRunner) evaluateQuotaBlockWithLaunchEvidenceForPlacementLocked(test *ManagedTest, excludeTestID string, now time.Time, evidence launchWindowEvidence, includeLocalPodPlacement bool) (bool, string) {
 	quota, ok := evidence.projectQuota.quotaFor(test)
 	if !ok {
 		return true, "waiting for project quota evidence to be refreshed"
 	}
 	activeSlots, reservationErr := boundTimeslotsActiveAtFromEvidence(evidence, now)
+	if includeLocalPodPlacement {
+		return tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacementLocked(test, excludeTestID, now, activeSlots, reservationErr, quota, true)
+	}
 	return tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test, excludeTestID, now, activeSlots, reservationErr, quota)
 }
 

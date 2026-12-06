@@ -566,8 +566,9 @@ func (b *distributedExecutionBackend) BindSlotTargets(slot int, targets []string
 	b.SetTargets(targets)
 }
 
-// ClearSlotTargets clears static/discovered targets when stepping down to
-// standby so a non-owning instance never dials or claims any generator.
+// ClearSlotTargets clears static/discovered and enrolled reverse targets when
+// stepping down to standby so a non-owning instance never dials or claims any
+// generator across slot boundaries.
 func (b *distributedExecutionBackend) ClearSlotTargets() {
 	if b == nil {
 		return
@@ -575,8 +576,37 @@ func (b *distributedExecutionBackend) ClearSlotTargets() {
 	b.targetsMu.Lock()
 	b.slotTargetsBound = false
 	b.boundSlot = -1
+	b.enrolledTargets = make(map[string]generatorTargetSpec)
 	b.targetsMu.Unlock()
 	b.SetTargets(nil)
+}
+
+// ClearEnrolledTargets drops all reverse-enrolled generator targets without
+// disturbing static discovery targets (used on HA standby transitions when
+// multi-controller scale-out is disabled).
+func (b *distributedExecutionBackend) ClearEnrolledTargets() {
+	if b == nil {
+		return
+	}
+	b.targetsMu.Lock()
+	b.enrolledTargets = make(map[string]generatorTargetSpec)
+	b.rebuildTargetsLocked()
+	configured := make(map[string]struct{}, len(b.targets))
+	for _, spec := range b.targets {
+		configured[spec.Address] = struct{}{}
+	}
+	b.targetsMu.Unlock()
+
+	b.identityMu.Lock()
+	for target, id := range b.targetIDs {
+		if _, ok := configured[target]; !ok {
+			delete(b.targetIDs, target)
+			if b.idTargets[id] == target {
+				delete(b.idTargets, id)
+			}
+		}
+	}
+	b.identityMu.Unlock()
 }
 
 func (b *distributedExecutionBackend) hasBoundSlotTargets(slot int) bool {
@@ -585,7 +615,7 @@ func (b *distributedExecutionBackend) hasBoundSlotTargets(slot int) bool {
 	}
 	b.targetsMu.RLock()
 	defer b.targetsMu.RUnlock()
-	return len(b.targets) > 0 && (!b.slotTargetsBound || b.boundSlot == slot)
+	return len(b.targets) > 0 && b.slotTargetsBound && b.boundSlot == slot
 }
 
 func (b *distributedExecutionBackend) AddTarget(target string) {

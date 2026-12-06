@@ -86,6 +86,109 @@ func (tr *TestRunner) recoverExpiredGeneratorEpoch(ctx context.Context, generati
 	})
 }
 
+type maxExecutionLeaseGenerationReader interface {
+	MaxExecutionLeaseGenerationContext(ctx context.Context) (uint64, error)
+}
+
+type executionLeaseTermAtLeastRotationStore interface {
+	RotateSchedulerLeaseTermAtLeast(ctx context.Context, name, owner string, generation uint64, newOwner string, ttl time.Duration, permittedActiveTestIDs []string, minNewGeneration uint64) (bool, *storage.SchedulerLease, error)
+}
+
+func aheadGeneratorEpochRejections(err error, generation uint64) (targets map[string]struct{}, highestCurrent uint64) {
+	targets = make(map[string]struct{})
+	var walk func(string, error)
+	walk = func(currentTarget string, cur error) {
+		for cur != nil {
+			if targetErr, ok := cur.(*generatorEpochTargetError); ok {
+				walk(targetErr.target, targetErr.err)
+				return
+			}
+			if rejection, ok := cur.(*generatorExecutionEpochRejection); ok {
+				if rejection.generation == generation && rejection.currentGeneration > generation {
+					if currentTarget != "" {
+						targets[currentTarget] = struct{}{}
+					}
+					if rejection.currentGeneration > highestCurrent {
+						highestCurrent = rejection.currentGeneration
+					}
+				}
+				return
+			}
+			switch unwrappable := cur.(type) {
+			case interface{ Unwrap() error }:
+				cur = unwrappable.Unwrap()
+			case interface{ Unwrap() []error }:
+				for _, branch := range unwrappable.Unwrap() {
+					walk(currentTarget, branch)
+				}
+				return
+			default:
+				return
+			}
+		}
+	}
+	walk("", err)
+	return targets, highestCurrent
+}
+
+// recoverAheadGeneratorEpoch fast-forwards the active slot's execution
+// generation when a bound generator already persisted a higher valid cluster
+// generation (<= clusterMaxGen), e.g., after a static target or pool moved onto
+// an already-active slot or primary slot 0.
+func (tr *TestRunner) recoverAheadGeneratorEpoch(ctx context.Context, generation uint64, owner string, renewalErr error) bool {
+	if tr == nil || tr.leadership == nil || !tr.durableExecutionFence || ctx.Err() != nil {
+		return false
+	}
+	aheadTargets, highestCurrent := aheadGeneratorEpochRejections(renewalErr, generation)
+	if highestCurrent <= generation || len(aheadTargets) == 0 {
+		return false
+	}
+	reader, ok := tr.leadership.store.(maxExecutionLeaseGenerationReader)
+	if !ok || reader == nil {
+		return false
+	}
+	clusterMaxGen, err := reader.MaxExecutionLeaseGenerationContext(ctx)
+	if err != nil || clusterMaxGen == 0 || highestCurrent > clusterMaxGen {
+		return false
+	}
+	targetMinGen := highestCurrent + 1
+	return tr.withLapsedEpochRecoveryLocks(ctx, func() bool {
+		handoff, permitted, _, prepared, _, ok := tr.termRotationRunsWithPreparedLocked(generation, aheadTargets)
+		if !ok {
+			return false
+		}
+		if len(prepared) > 0 {
+			if claimGeneration, claimOwner, _, err := tr.generatorExecutionClaim(); err != nil || claimGeneration != generation || claimOwner != owner || !tr.leadership.termRotatable(generation, owner) {
+				return false
+			}
+			for _, test := range prepared {
+				if test.preparedWaitAbort == "" {
+					test.preparedWaitAbort = fmt.Sprintf("prepared run cannot start: execution generation %d trails generator generation %d and the execution term rotates", generation, highestCurrent)
+				}
+			}
+			return false
+		}
+		slot := tr.runnerExecutionSlot()
+		previous := make(map[*ManagedTest]bool, len(tr.tests))
+		for _, test := range tr.tests {
+			if test != nil && test.executionSlot == slot {
+				previous[test] = test.continuityHandoff
+				test.continuityHandoff = false
+			}
+		}
+		for _, test := range handoff {
+			test.continuityHandoff = true
+		}
+		if tr.leadership.rotateExecutionTermAtLeast(ctx, generation, owner, permitted, targetMinGen) {
+			return true
+		}
+		for test, marked := range previous {
+			test.continuityHandoff = marked
+		}
+		return false
+	})
+}
+
 // rebindLapsedExecutionTerm rotates the term after a generator reported that
 // generation lapsed for a continue-policy run (rebindFencedContinuityStream).
 // It never releases the lease.
@@ -434,9 +537,28 @@ func (tr *TestRunner) rotateLapsedExecutionTermLocked(ctx context.Context, gener
 // It reports whether the old term ended. A store error ends it too (stepping
 // down), because the rotation may have committed.
 func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generation uint64, owner string, permitted []string) bool {
-	store, ok := l.store.(executionLeaseTermRotationStore)
-	if !ok {
-		return false
+	return l.rotateExecutionTermAtLeast(ctx, generation, owner, permitted, generation+1)
+}
+
+func (l *executionLeadership) rotateExecutionTermAtLeast(ctx context.Context, generation uint64, owner string, permitted []string, minNewGeneration uint64) bool {
+	if minNewGeneration <= generation {
+		minNewGeneration = generation + 1
+	}
+	var (
+		store        executionLeaseTermRotationStore
+		atLeastStore executionLeaseTermAtLeastRotationStore
+		ok           bool
+	)
+	if minNewGeneration > generation+1 {
+		atLeastStore, ok = l.store.(executionLeaseTermAtLeastRotationStore)
+		if !ok {
+			return false
+		}
+	} else {
+		store, ok = l.store.(executionLeaseTermRotationStore)
+		if !ok {
+			return false
+		}
 	}
 	// Serialize against renewal: no tick may renew the old token while it is
 	// being rotated, nor observe the new one before it is installed.
@@ -469,7 +591,16 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 		// gives the term a fresh deadline (the caller retries).
 		return false
 	}
-	rotated, lease, err := store.RotateSchedulerLeaseTerm(rotationCtx, l.effectiveLeaseName(), owner, generation, newOwner, l.ttl, permitted)
+	var (
+		rotated bool
+		lease   *storage.SchedulerLease
+		err     error
+	)
+	if minNewGeneration > generation+1 {
+		rotated, lease, err = atLeastStore.RotateSchedulerLeaseTermAtLeast(rotationCtx, l.effectiveLeaseName(), owner, generation, newOwner, l.ttl, permitted, minNewGeneration)
+	} else {
+		rotated, lease, err = store.RotateSchedulerLeaseTerm(rotationCtx, l.effectiveLeaseName(), owner, generation, newOwner, l.ttl, permitted)
+	}
 	cancel()
 	if errors.Is(err, storage.ErrLeaseTermChangeNotCommitted) {
 		// Rolled back before the commit: the old term is intact and stays in
@@ -508,7 +639,7 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 	localLeaseDeadline := requestStartedAt.Add(l.ttl)
 	l.mu.Lock()
 	sameTerm := l.leader.Load() && l.pendingLoss == 0 && l.durableGeneration == generation && l.leaseOwnerID == owner
-	valid := lease != nil && lease.OwnerID == newOwner && lease.Generation == generation+1 && !lease.ExpiresAt.IsZero() && l.clock().Before(localLeaseDeadline)
+	valid := lease != nil && lease.OwnerID == newOwner && lease.Generation >= minNewGeneration && !lease.ExpiresAt.IsZero() && l.clock().Before(localLeaseDeadline)
 	if !sameTerm || !valid {
 		// The watchdog stepped down meanwhile, or the answer came too late to
 		// trust: never use the rotated term. Release its exact token.

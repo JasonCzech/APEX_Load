@@ -670,6 +670,14 @@ func (s *SQLiteStore) ResizeTestQuotaReservationIfLeaseHeld(ctx context.Context,
 // quota overhead down to max(targetReservedVUsers, floorVUsers) without ever
 // dropping below an active/ramping ceiling or increasing an existing ceiling.
 func (s *SQLiteStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *TestQuotaReservation, error) {
+	return s.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, 0, 0, targetReservedVUsers, floorVUsers, restoredWindowEndAt, updateWindowEnd)
+}
+
+// ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld is like
+// ReleaseTestQuotaReservationFloorIfLeaseHeld, additionally fencing against stale
+// worker execution generations/slots so delayed worker release/rollback RPCs
+// cannot clobber a successor term's reserved_vusers or window_end_at.
+func (s *SQLiteStore) ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *TestQuotaReservation, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -698,14 +706,16 @@ func (s *SQLiteStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 		return true, nil, err
 	}
 
-	testQuery := `SELECT COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
+	testQuery := `SELECT COALESCE(placement_state, 'unbound'), COALESCE(execution_slot, 0), COALESCE(execution_generation, 0) FROM tests WHERE id = ?`
 	resQuery := testQuotaReservationSelect + ` WHERE test_id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 		resQuery += ` FOR UPDATE`
 	}
 	var placementState string
-	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&placementState); err != nil {
+	var currentSlot int
+	var currentGeneration int64
+	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&placementState, &currentSlot, &currentGeneration); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil, fmt.Errorf("%w: test %q", ErrTestQuotaReservationNotFound, testID)
 		}
@@ -720,6 +730,9 @@ func (s *SQLiteStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 	}
 	if placementState != "granted" && placementState != "in_window" {
 		return true, nil, fmt.Errorf("%w: test %q has placement_state %q", ErrTestQuotaReservationConflict, testID, placementState)
+	}
+	if workerGeneration > 0 && (currentSlot != workerSlot || currentGeneration <= 0 || uint64(currentGeneration) != workerGeneration) {
+		return true, res, nil
 	}
 
 	effective := min(res.ReservedVUsers, max(0, max(targetReservedVUsers, floorVUsers)))

@@ -309,6 +309,7 @@ type TestRunner struct {
 	inFlightGrants            map[string]struct{}
 	slotCandidateProvider     func(ctx context.Context) ([]slotPlacementCandidate, int, error)
 	scaleOutDemandHook        func(reason string)
+	rawGeneratorTargetsFn     func() []string
 	peerCommandCaller         func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
 	// allowRetainedCredentialTransportEdits mirrors
 	// settings.ScriptImports.AllowRetainedCredentialTransportEdits for writers

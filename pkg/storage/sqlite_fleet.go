@@ -746,22 +746,38 @@ func (s *SQLiteStore) SaveGeneratorMetadata(metadata *GeneratorMetadata) error {
 // Concurrent PATCH requests therefore merge instead of restoring one another's
 // fields from stale read-modify-write snapshots.
 func (s *SQLiteStore) PatchGeneratorMetadata(generatorID string, patch GeneratorMetadataPatch) (*GeneratorMetadata, error) {
-	return s.patchGeneratorMetadata(generatorID, patch, nil)
+	_, meta, err := s.patchGeneratorMetadata(context.Background(), generatorID, patch, nil, nil)
+	return meta, err
+}
+
+// PatchGeneratorMetadataIfLeaseTermHeld applies a generator metadata patch
+// while fenced by the given execution lease term. Returns held=false cleanly
+// if the lease term is no longer active.
+func (s *SQLiteStore) PatchGeneratorMetadataIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, generatorID string, patch GeneratorMetadataPatch) (bool, *GeneratorMetadata, error) {
+	return s.patchGeneratorMetadata(ctx, generatorID, patch, func(tx *storeTx) (bool, error) {
+		if strings.TrimSpace(leaseName) == "" {
+			return false, errors.New("execution lease name is required")
+		}
+		return schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, leaseName, strings.TrimSpace(ownerID), generation)
+	}, nil)
 }
 
 // PatchGeneratorMetadataIfCapacityAttemptHeld keeps membership changes in the
 // same transaction as the original attempt and execution-term ownership check.
+// Lock order: Rank 1/2 (scheduler_leases) -> Rank 4a (fleet_pools) -> Rank 4c (provisioning_requests).
 func (s *SQLiteStore) PatchGeneratorMetadataIfCapacityAttemptHeld(generatorID string, patch GeneratorMetadataPatch, requestID, attemptToken, leaseName, leaseOwnerID string, leaseGeneration uint64) (*GeneratorMetadata, error) {
-	return s.patchGeneratorMetadata(generatorID, patch, func(tx *storeTx) error {
+	held, meta, err := s.patchGeneratorMetadata(context.Background(), generatorID, patch, func(tx *storeTx) (bool, error) {
 		if leaseName != "" {
-			held, err := schedulerLeaseTermHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwnerID, leaseGeneration)
+			ok, err := schedulerLeaseTermHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwnerID, leaseGeneration)
 			if err != nil {
-				return err
+				return false, err
 			}
-			if !held {
-				return errors.New("capacity execution term changed")
+			if !ok {
+				return false, errors.New("capacity execution term changed")
 			}
 		}
+		return true, nil
+	}, func(tx *storeTx) error {
 		held, err := capacityAttemptHeldInTransaction(tx, s.db.dialect, requestID, attemptToken)
 		if err != nil {
 			return err
@@ -771,12 +787,22 @@ func (s *SQLiteStore) PatchGeneratorMetadataIfCapacityAttemptHeld(generatorID st
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if !held {
+		return nil, errors.New("capacity execution term changed")
+	}
+	return meta, nil
 }
 
-func (s *SQLiteStore) patchGeneratorMetadata(generatorID string, patch GeneratorMetadataPatch, checkOwner func(*storeTx) error) (*GeneratorMetadata, error) {
+func (s *SQLiteStore) patchGeneratorMetadata(ctx context.Context, generatorID string, patch GeneratorMetadataPatch, checkLease func(*storeTx) (bool, error), checkAttempt func(*storeTx) error) (bool, *GeneratorMetadata, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	generatorID = strings.TrimSpace(generatorID)
 	if generatorID == "" {
-		return nil, errors.New("generator id is required")
+		return false, nil, errors.New("generator id is required")
 	}
 	now := time.Now()
 	flag := func(value bool) int {
@@ -800,46 +826,62 @@ func (s *SQLiteStore) patchGeneratorMetadata(generatorID string, patch Generator
 		cordoned = 1
 	}
 	tagsJSON := marshalTags(patch.Tags)
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return false, nil, err
 	}
 	defer tx.Rollback()
-	if checkOwner != nil {
-		if err := checkOwner(tx); err != nil {
-			return nil, err
+	if checkLease != nil {
+		held, err := checkLease(tx)
+		if err != nil || !held {
+			return false, nil, err
 		}
 	}
-	var lockedPoolID string
+	var existingPoolID string
+	if scanErr := tx.QueryRowContext(ctx, `SELECT COALESCE(
+		NULLIF(TRIM((SELECT fleet_pool_id FROM generator_metadata WHERE generator_id = ?)), ''),
+		COALESCE((SELECT pool_id FROM fleet_pool_members WHERE generator_id = ? LIMIT 1), '')
+	)`, generatorID, generatorID).Scan(&existingPoolID); scanErr != nil && !errors.Is(scanErr, sql.ErrNoRows) {
+		return true, nil, scanErr
+	}
+	existingPoolID = strings.TrimSpace(existingPoolID)
+	targetPoolID := ""
 	if patch.FleetPoolIDSet && patch.FleetPoolID != nil {
-		// Take the pool row's write lock in the same transaction as the metadata
-		// upsert. A concurrent pool deletion or slot rebind will therefore serialize
-		// with this patch and preserve cross-slot static target checks under READ COMMITTED.
-		lockedPoolID = strings.TrimSpace(*patch.FleetPoolID)
-		result, err := tx.Exec(`UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, lockedPoolID)
+		targetPoolID = strings.TrimSpace(*patch.FleetPoolID)
+	}
+	// Lock Rank 4a (fleet_pools) in deterministic lexical order BEFORE any Rank 4c
+	// (provisioning_requests) lock in checkAttempt to prevent 4c -> 4a deadlocks.
+	poolsToLock := make([]string, 0, 2)
+	if existingPoolID != "" {
+		poolsToLock = append(poolsToLock, existingPoolID)
+	}
+	if targetPoolID != "" && targetPoolID != existingPoolID {
+		poolsToLock = append(poolsToLock, targetPoolID)
+	}
+	sort.Strings(poolsToLock)
+	lockedPools := make(map[string]struct{}, len(poolsToLock))
+	for _, pid := range poolsToLock {
+		result, err := tx.ExecContext(ctx, `UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, pid)
 		if err != nil {
-			return nil, err
+			return true, nil, err
 		}
 		affected, err := result.RowsAffected()
 		if err != nil {
-			return nil, err
+			return true, nil, err
 		}
-		if affected != 1 {
-			return nil, sql.ErrNoRows
+		if pid == targetPoolID && affected != 1 {
+			return true, nil, sql.ErrNoRows
 		}
-	} else if !patch.FleetPoolIDSet {
-		var existingPoolID string
-		if scanErr := tx.QueryRow(`SELECT COALESCE(
-			NULLIF(TRIM((SELECT fleet_pool_id FROM generator_metadata WHERE generator_id = ?)), ''),
-			COALESCE((SELECT pool_id FROM fleet_pool_members WHERE generator_id = ? LIMIT 1), '')
-		)`, generatorID, generatorID).Scan(&existingPoolID); scanErr == nil && strings.TrimSpace(existingPoolID) != "" {
-			lockedPoolID = strings.TrimSpace(existingPoolID)
-			if _, lockErr := tx.Exec(`UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, lockedPoolID); lockErr != nil {
-				return nil, lockErr
-			}
+		if affected == 1 {
+			lockedPools[pid] = struct{}{}
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO generator_metadata (
+	if checkAttempt != nil {
+		if err := checkAttempt(tx); err != nil {
+			return true, nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO generator_metadata (
 		generator_id, target, fleet_pool_id, region, provider_id, provider_status, cordoned, tags_json, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(generator_id) DO UPDATE SET
@@ -853,7 +895,7 @@ func (s *SQLiteStore) patchGeneratorMetadata(generatorID string, patch Generator
 			updated_at=excluded.updated_at`,
 		generatorID, value(patch.Target), fleetPoolID, value(patch.Region), value(patch.ProviderID), value(patch.ProviderStatus), cordoned, tagsJSON, now, now,
 		flag(patch.Target != nil), flag(patch.FleetPoolIDSet), flag(patch.Region != nil), flag(patch.ProviderID != nil), flag(patch.ProviderStatus != nil), flag(patch.Cordoned != nil), flag(patch.TagsSet)); err != nil {
-		return nil, err
+		return true, nil, err
 	}
 	// fleet_pool_members is the authoritative membership record, so a pool
 	// change made through generator metadata has to land there too. Without
@@ -861,23 +903,25 @@ func (s *SQLiteStore) patchGeneratorMetadata(generatorID string, patch Generator
 	// sees the binding.
 	if patch.FleetPoolIDSet {
 		if err := syncGeneratorPoolMembershipTx(tx, generatorID, patch.FleetPoolID); err != nil {
-			return nil, err
+			return true, nil, err
 		}
 	}
 	var metaTarget, memberTarget, effectivePoolID string
 	var effectiveSlot int
-	if scanErr := tx.QueryRow(`SELECT COALESCE(g.target, ''), COALESCE(m.target, ''), p.id, COALESCE(p.execution_slot, 0)
+	if scanErr := tx.QueryRowContext(ctx, `SELECT COALESCE(g.target, ''), COALESCE(m.target, ''), p.id, COALESCE(p.execution_slot, 0)
 		FROM generator_metadata g
 		LEFT JOIN fleet_pool_members m ON m.generator_id = g.generator_id
 		JOIN fleet_pools p ON p.id = COALESCE(NULLIF(TRIM(g.fleet_pool_id), ''), m.pool_id)
 		WHERE g.generator_id = ?
 		LIMIT 1`, generatorID).Scan(&metaTarget, &memberTarget, &effectivePoolID, &effectiveSlot); scanErr == nil {
-		if effectivePoolID != "" && effectivePoolID != lockedPoolID {
-			if _, lockErr := tx.Exec(`UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, effectivePoolID); lockErr != nil {
-				return nil, lockErr
-			}
-			if slotErr := tx.QueryRow(`SELECT COALESCE(execution_slot, 0) FROM fleet_pools WHERE id = ?`, effectivePoolID).Scan(&effectiveSlot); slotErr != nil {
-				return nil, slotErr
+		if effectivePoolID != "" {
+			if _, alreadyLocked := lockedPools[effectivePoolID]; !alreadyLocked {
+				if _, lockErr := tx.ExecContext(ctx, `UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, effectivePoolID); lockErr != nil {
+					return true, nil, lockErr
+				}
+				if slotErr := tx.QueryRowContext(ctx, `SELECT COALESCE(execution_slot, 0) FROM fleet_pools WHERE id = ?`, effectivePoolID).Scan(&effectiveSlot); slotErr != nil {
+					return true, nil, slotErr
+				}
 			}
 		}
 		var candidates []string
@@ -887,17 +931,18 @@ func (s *SQLiteStore) patchGeneratorMetadata(generatorID string, patch Generator
 			}
 		}
 		if len(candidates) > 0 {
-			if err := validateCrossSlotStaticTargetsTx(context.Background(), tx, s.db.dialect, effectiveSlot, effectivePoolID, "", candidates); err != nil {
-				return nil, err
+			if err := validateCrossSlotStaticTargetsTx(ctx, tx, s.db.dialect, effectiveSlot, effectivePoolID, "", candidates); err != nil {
+				return true, nil, err
 			}
 		}
 	} else if !errors.Is(scanErr, sql.ErrNoRows) {
-		return nil, scanErr
+		return true, nil, scanErr
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return false, nil, err
 	}
-	return s.GetGeneratorMetadata(generatorID)
+	meta, getErr := s.GetGeneratorMetadata(generatorID)
+	return true, meta, getErr
 }
 
 // syncGeneratorPoolMembershipTx mirrors a generator's metadata pool pointer into
@@ -1017,6 +1062,33 @@ func (s *SQLiteStore) DeleteGeneratorMetadata(generatorID string) error {
 	return err
 }
 
+// DeleteGeneratorMetadataIfLeaseTermHeld removes generator metadata while
+// fenced by the given execution lease term.
+func (s *SQLiteStore) DeleteGeneratorMetadataIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, generatorID string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.TrimSpace(leaseName) == "" {
+		return false, errors.New("execution lease name is required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, leaseName, strings.TrimSpace(ownerID), generation)
+	if err != nil || !held {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM generator_metadata WHERE generator_id = ?`, generatorID); err != nil {
+		return true, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // ---- provisioning requests + events --------------------------------------
 
 func (s *SQLiteStore) SaveProvisioningRequest(req *ProvisioningRequest) error {
@@ -1066,11 +1138,29 @@ func (s *SQLiteStore) SaveProvisioningRequest(req *ProvisioningRequest) error {
 }
 
 func (s *SQLiteStore) CreateProvisioningRequestIfAbsent(req *ProvisioningRequest) (bool, error) {
+	_, created, err := s.createProvisioningRequestIfAbsentInternal(context.Background(), "", "", 0, req, false)
+	return created, err
+}
+
+// CreateProvisioningRequestIfAbsentIfLeaseTermHeld atomically verifies the
+// active execution lease term inside the transaction before locking
+// fleet_pools and inserting a new provisioning request row.
+func (s *SQLiteStore) CreateProvisioningRequestIfAbsentIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, req *ProvisioningRequest) (bool, bool, error) {
+	return s.createProvisioningRequestIfAbsentInternal(ctx, leaseName, ownerID, generation, req, true)
+}
+
+func (s *SQLiteStore) createProvisioningRequestIfAbsentInternal(ctx context.Context, leaseName, ownerID string, generation uint64, req *ProvisioningRequest, fenceLease bool) (bool, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if req == nil || strings.TrimSpace(req.ID) == "" {
-		return false, fmt.Errorf("provisioning request id is required")
+		return false, false, fmt.Errorf("provisioning request id is required")
 	}
 	if strings.TrimSpace(req.FleetPoolID) == "" {
-		return false, fmt.Errorf("provisioning request fleet pool id is required")
+		return false, false, fmt.Errorf("provisioning request fleet pool id is required")
+	}
+	if fenceLease && strings.TrimSpace(leaseName) == "" {
+		return false, false, errors.New("execution lease name is required")
 	}
 	if req.Status == "" {
 		req.Status = "pending"
@@ -1083,53 +1173,59 @@ func (s *SQLiteStore) CreateProvisioningRequestIfAbsent(req *ProvisioningRequest
 		req.CreatedAt = now
 	}
 	req.UpdatedAt = now
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback()
+	if fenceLease {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, leaseName, strings.TrimSpace(ownerID), generation)
+		if err != nil || !held {
+			return false, false, err
+		}
+	}
 	// The no-op write is a portable row lock for both SQLite's serialized writer
 	// and PostgreSQL. It closes the handler's preflight race with pool suspension
 	// or deletion before the durable request becomes visible.
-	lockResult, err := tx.Exec(`UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, req.FleetPoolID)
+	lockResult, err := tx.ExecContext(ctx, `UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, req.FleetPoolID)
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	locked, err := lockResult.RowsAffected()
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	if locked != 1 {
-		return false, sql.ErrNoRows
+		return true, false, sql.ErrNoRows
 	}
 	var poolStatus, executionTargetID string
 	var poolSlot int
-	if err := tx.QueryRow(`SELECT COALESCE(status, 'active'), COALESCE(execution_target_id, ''), COALESCE(execution_slot, 0) FROM fleet_pools WHERE id = ?`, req.FleetPoolID).Scan(&poolStatus, &executionTargetID, &poolSlot); err != nil {
-		return false, err
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(status, 'active'), COALESCE(execution_target_id, ''), COALESCE(execution_slot, 0) FROM fleet_pools WHERE id = ?`, req.FleetPoolID).Scan(&poolStatus, &executionTargetID, &poolSlot); err != nil {
+		return true, false, err
 	}
 	if status := strings.ToLower(strings.TrimSpace(poolStatus)); status != "" && status != "active" {
-		return false, ErrFleetPoolNotActive
+		return true, false, ErrFleetPoolNotActive
 	}
 	if requestTargetID := strings.TrimSpace(req.ExecutionTargetID); requestTargetID != "" && requestTargetID != strings.TrimSpace(executionTargetID) {
-		return false, ErrFleetPoolPlacementChanged
+		return true, false, ErrFleetPoolPlacementChanged
 	}
 	if req.ExecutionSlot == 0 {
 		req.ExecutionSlot = poolSlot
 	} else if req.ExecutionSlot != poolSlot {
-		return false, ErrFleetPoolPlacementChanged
+		return true, false, ErrFleetPoolPlacementChanged
 	}
 	// Provider mutations for a pool are serialized. Without this durable guard,
 	// two leaders/requests can race UpdateService or an ARM scale patch and one
 	// cancellation can roll back the other's successful desired count.
 	var activeRequests int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM provisioning_requests
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM provisioning_requests
 		WHERE fleet_pool_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+provisioningRequestFinishedIn, joinArgs([]any{req.FleetPoolID}, provisioningRequestFinishedArgs)...).Scan(&activeRequests); err != nil {
-		return false, err
+		return true, false, err
 	}
 	if activeRequests > 0 {
-		return false, ErrFleetPoolHasActiveProvisioning
+		return true, false, ErrFleetPoolHasActiveProvisioning
 	}
-	result, err := tx.Exec(`INSERT INTO provisioning_requests (id, revision, attempt_token, fleet_pool_id, project_id, status, desired_count,
+	result, err := tx.ExecContext(ctx, `INSERT INTO provisioning_requests (id, revision, attempt_token, fleet_pool_id, project_id, status, desired_count,
 		execution_target_id, execution_slot, provider_operation_id, idempotency_key, observed_count, ready_count, pending_count,
 		draining_count, failed_count, deadline_at, last_error, reason, requested_by_subject, created_at, updated_at, completed_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
@@ -1138,19 +1234,19 @@ func (s *SQLiteStore) CreateProvisioningRequestIfAbsent(req *ProvisioningRequest
 		req.PendingCount, req.DrainingCount, req.FailedCount, req.DeadlineAt, req.LastError, req.Reason,
 		req.RequestedBySubject, req.CreatedAt, req.UpdatedAt, req.CompletedAt)
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	if affected != 1 {
-		return false, nil
+		return true, false, nil
 	}
 	if err := tx.Commit(); err != nil {
-		return false, err
+		return false, false, err
 	}
-	return true, nil
+	return true, true, nil
 }
 
 func (s *SQLiteStore) TransitionProvisioningRequest(req *ProvisioningRequest, expectedRevision int, expectedAttemptToken string) (bool, error) {
@@ -1967,7 +2063,11 @@ func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolI
 			return true, false, err
 		}
 	}
-	if targetSlot >= 1 {
+	if targetSlot != oldSlot {
+		if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, targetSlot, targetSlot >= 1); err != nil {
+			return true, false, err
+		}
+	} else if targetSlot >= 1 {
 		if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, targetSlot, true); err != nil {
 			return true, false, err
 		}

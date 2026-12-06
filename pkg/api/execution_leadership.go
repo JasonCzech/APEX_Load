@@ -850,9 +850,6 @@ func (l *executionLeadership) mayContinueContendScan(now time.Time) bool {
 
 func (l *executionLeadership) tickSlot(targetSlot int, wasLeader bool, requestStartedAt time.Time) (termAcquired, stopScan, retrySoon bool) {
 	l.mu.Lock()
-	if !wasLeader && l.maxSlots > 1 && l.pendingLoss == 0 && l.pendingReleases == 0 {
-		l.setTargetSlotLocked(targetSlot)
-	}
 	// bootstrapToken: a token minted while leading, which continues no term
 	// of its own (renewalFollowsAnotherTermLocked does not apply).
 	bootstrapToken := false
@@ -864,10 +861,18 @@ func (l *executionLeadership) tickSlot(targetSlot int, wasLeader bool, requestSt
 		l.nextLeaseOwnerIDLocked()
 		bootstrapToken = true
 	}
+	wasLeader = l.leader.Load()
 	leaseName := l.effectiveLeaseNameLocked()
+	if !wasLeader {
+		var err error
+		leaseName, err = storage.ExecutionLeaseNameForSlot(targetSlot)
+		if err != nil {
+			leaseName = executionLeaseName
+			targetSlot = 0
+		}
+	}
 	leaseOwnerID := l.leaseOwnerID
 	transitionGeneration := l.generation
-	wasLeader = l.leader.Load()
 	callTimeout := l.leaseCallTimeoutLocked(wasLeader, requestStartedAt)
 	connectTimeout := l.leaseConnectTimeoutLocked(wasLeader)
 	l.mu.Unlock()
@@ -1077,6 +1082,9 @@ func (l *executionLeadership) tickSlot(targetSlot int, wasLeader bool, requestSt
 		}
 		slog.Warn("execution lease acquired while this replica may no longer contend; released it", "lease", leaseName, "owner", leaseOwnerID)
 		return false, true, false
+	}
+	if !wasLeader && l.maxSlots > 1 {
+		l.setTargetSlotLocked(targetSlot)
 	}
 	acquiredLeadership := l.installLeaseTermLocked(leaseOwnerID, leaseTerm, localLeaseDeadline)
 	l.mu.Unlock()
@@ -1707,6 +1715,27 @@ func (l *executionLeadership) executionFenceToken() string {
 func (l *executionLeadership) executionLeaseTerm() (string, uint64) {
 	_, ownerID, gen := l.executionLeaseTermWithName()
 	return ownerID, gen
+}
+
+func (l *executionLeadership) executionLeaseSlotAndTermWithName() (int, string, string, uint64) {
+	if l == nil {
+		return 0, "", "", 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.leader.Load() || l.pendingLoss > 0 || l.leaseOwnerID == "" {
+		return 0, "", "", 0
+	}
+	if l.leaseExpiredLocked(l.clock()) {
+		l.transitionToFollowerLocked()
+		return 0, "", "", 0
+	}
+	leaseName := l.effectiveLeaseNameLocked()
+	slot, ok := storage.ExecutionSlotForLeaseName(leaseName)
+	if !ok {
+		slot = 0
+	}
+	return slot, leaseName, l.leaseOwnerID, l.durableGeneration
 }
 
 func (l *executionLeadership) executionLeaseTermWithName() (string, string, uint64) {

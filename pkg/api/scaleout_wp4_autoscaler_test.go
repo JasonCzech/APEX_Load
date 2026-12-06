@@ -151,7 +151,7 @@ func TestWP4RetiringReadiness503AndPodDeletionCostAnnotation(t *testing.T) {
 		t.Fatalf("unexpected readiness response: %+v", resp)
 	}
 
-	// Annotation patch sets pod-deletion-cost = -1000 when retiring, then clears when un-retired.
+	// Annotation patch sets pod-deletion-cost = -2147483647 when retiring, then clears when un-retired.
 	srv.reconcileRetiringPodDeletionCost(context.Background(), true)
 	srv.setCachedScaleOutState(storage.ControllerScaleState{DesiredSlots: 2})
 	srv.reconcileRetiringPodDeletionCost(context.Background(), false)

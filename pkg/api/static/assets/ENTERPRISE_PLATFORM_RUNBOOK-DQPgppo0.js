@@ -1,0 +1,2015 @@
+var e=`# Enterprise Platform Runbook
+
+Runbooks and reference procedures for enterprise data services, platform operations, architecture, and database migration.
+
+
+## Enterprise Data Platform Operations Runbook
+
+This runbook covers the production data platform split used by HA APEX Load deployments:
+
+- PostgreSQL is the authoritative metadata store.
+- Redis or Valkey is ephemeral live state, idempotency, rate-limit, and websocket fanout coordination.
+- Object storage owns immutable run archive evidence.
+- Prometheus-compatible remote-write owns long-term operational metrics.
+
+SQLite, filesystem archives, and in-memory cache remain supported for local development and single-controller evaluations.
+
+### Readiness Gate
+
+Use \`GET /api/v1/system/readiness\` before adding a controller pod to service. The endpoint runs all ten probes concurrently under a shared response deadline:
+
+| Check | Expected production state |
+| --- | --- |
+| \`kubernetes_api\` | \`ready\` when Kubernetes restart/pod-watch integration is disabled, or when enabled with valid namespace and pod-list RBAC (\`degraded\` on advisory RBAC or API timeout) |
+| \`metadata_store\` | \`ready\`, \`store_type=postgres\`, migration version present, \`lease_capability=true\` |
+| \`archive_writer\` | \`ready\`, object backend configured, local staging directory writable |
+| \`cache_backend\` | \`ready\`, \`cache_backend=redis\`, Redis/Valkey URL configured, fanout channel visible (\`degraded\` while Redis/Valkey is unreachable; \`not_ready\` when the cache configuration is invalid or Redis/Valkey refuses the credentials or TLS settings of a controller that has not reached it since it started, including TLS against a server that does not speak TLS) |
+| \`generator_rpc\` | \`ready\`, or \`degraded\` only when a subset of configured load generators is temporarily unreachable |
+| \`telemetry_fanout\` | \`ready\`, WebSocket hub initialized and positive \`metrics_interval_seconds\` |
+| \`auth_mode\` | \`ready\` (\`trusted_headers\` or \`oidc\` in production; \`dev\` bypass or \`local\` test login reports \`degraded\`) |
+| \`platform_integrations\` | \`ready\`, reporting \`grpc_transport\`, \`secret_resolver\`, \`object_archive\`, \`prometheus_scaling_source\`, \`azure_identity\`, \`aws_identity\`, \`wrapping_key\` (\`conflict=false\`), and \`dashboard_static_assets\` (\`status=ready\`, \`index_html=true\`, \`asset_count > 0\`; missing static assets or conflicting KMS/Key Vault wrapping keys report \`degraded\`) |
+| \`github_enterprise\` | \`ready\` when disabled or when enabled with configured authentication and token encryption (\`not_ready\` if enabled without auth or token encryption; \`degraded\` if Checks lack a GitHub App or a configured webhook secret env var is empty) |
+| \`scheduler_state\` | \`ready\`, or \`degraded\` when enabled schedules carry previous execution errors |
+
+A Redis/Valkey that cannot be reached or answers too slowly (\`reason\` \`probe_failed\`, \`probe_timeout\`, or \`probe_canceled\`) makes \`cache_backend\` \`degraded\`, and readiness still answers 200. The HA manifests use this route as the Kubernetes readiness probe, and the execution lease and every durable record are in PostgreSQL, so a Redis outage alone must not take every controller out of the Service at once. A PostgreSQL failure still makes \`metadata_store\` \`not_ready\` and readiness 503, with or without Redis. A broken cache setup is \`not_ready\`, so a bad rollout stops at its first replica: an invalid configuration (\`reason\` \`configuration_invalid\`), and, on a controller that has not reached Redis/Valkey since it started (no successful readiness probe or fan-out subscription yet), a refusal of its credentials (\`authentication_failed\`: a wrong password, \`NOAUTH\`, \`NOPERM\`) or of its TLS settings (\`tls_failed\`: an untrusted or mismatched certificate, a client certificate the server requires, or TLS enabled on the controller against a server that does not speak TLS). A refusal that starts after the controller had reached the cache (a key regenerated or a certificate expired on the Redis side, which every replica sees at once) reads as \`degraded\` with the same reason, so it does not take every controller out of the Service; fix the setting and restart the controllers. A wrong host or port, and a Redis/Valkey that requires TLS while the controller sends plain text, usually cannot be told from an outage and read as \`degraded\` (\`probe_failed\` or \`probe_timeout\`), so after a rollout check that \`cache_backend\` is \`ready\`, not only that readiness answers 200. A rollout done while Redis/Valkey is unreachable is not gated by the cache at all: its controllers go ready while the cache reads \`degraded\`, and if Redis/Valkey then refuses their settings when it returns, they all go \`not_ready\` together. Do not roll out while \`cache_backend\` is \`degraded\`, and confirm it is \`ready\` before finishing a rollout. What a controller loses while Redis is down is listed in [Redis Or Valkey Loss](#redis-or-valkey-loss).
+
+### PostgreSQL Backup And Restore
+
+Use managed PostgreSQL point-in-time recovery where possible. At minimum:
+
+1. Enable continuous WAL archiving and daily logical dumps.
+2. Retain backups longer than the longest audit and reporting retention policy.
+3. Test restore into an isolated database before each major release.
+4. Validate counts after restore for domains, repositories, categories, projects, releases, scripts, scenarios, tests, schedules, schedule occurrences, approvals, audit events, service accounts, usage snapshots, and archive metadata.
+
+PostgreSQL is the only source of truth for scheduler leases and schedule occurrence reconciliation. Do not use Redis locks as a substitute for database leases.
+
+### Object Archive Recovery
+
+Run archives are immutable evidence. Configure bucket/container versioning and lifecycle rules outside APEX Load:
+
+- Keep \`manifest.json\`, transaction CSV/JSONL, resource samples, summaries, reports, browser evidence, and Parquet artifacts under the same run prefix.
+- Use retention apply events from APEX Load as the audit trail for prune/delete decisions.
+- For accidental object deletion, restore the complete run prefix before serving archive downloads.
+- If only local staging data is lost, APEX Load can materialize missing local files from object storage when archive metadata includes object URIs.
+
+### Redis Or Valkey Loss
+
+Redis/Valkey stores ephemeral state only. A cache restart may lose:
+
+- active run snapshots used by dashboards,
+- generator inventory cache entries,
+- idempotency reservations,
+- service-account rate-limit counters,
+- websocket fanout messages in flight.
+
+While Redis/Valkey is unreachable, every controller stays in service (\`cache_backend\` is \`degraded\`, readiness answers 200), the execution lease holds, and runs go on. What still depends on Redis/Valkey:
+
+| Path | During the outage |
+| --- | --- |
+| Test stop and abort (\`POST /api/v1/tests/{id}/stop\`, \`/abort\`), CI abort (\`POST /api/v1/ci/runs/{id}/abort\`), linked remote run stop and abort, execution-plan run stop (\`POST /api/v1/execution-plans/{id}/runs/{runId}/stop\`) | Served, with or without an \`Idempotency-Key\`. They never reserve the key: a stop or abort is idempotent on its run, so a repeated one, during the outage or after it with the same key, answers 200 with the run's status instead of \`409\`. A repeated execution-plan run stop answers 200 while any of the plan run's tests is still ending, and \`409\` (\`this plan run has already finished\`) once all have ended. A service-account API key's rate limit is metered by each controller on its own for them while the store is down: each controller allows the full \`APEXLOAD_API_KEY_RATE_LIMIT_PER_MINUTE\`, so across a fleet of N controllers one key can send up to N times the limit until Redis/Valkey returns, when the shared count takes over again. |
+| Other mutations sent with an \`Idempotency-Key\` | \`503\`. Send the request without the key, or retry after Redis/Valkey returns. Requests without a key, and the creates with their own stored idempotency (tests, CI runs, scripts, scenarios), are not affected. The dashboard's **Prepare** always sends a key (\`POST /api/v1/tests/{id}/preparation\`), so it is refused until Redis/Valkey returns. |
+| Requests with a service-account API key while \`APEXLOAD_API_KEY_RATE_LIMIT_PER_MINUTE\` is set | \`503\` (\`service account rate-limit store unavailable\`), except the run stops above. |
+| Reverse generator connections (\`/api/v1/generator-gateway/connect\`), OIDC sign-in, local sign-in | Served. Their rate limits are metered by each controller on its own until Redis/Valkey returns, so across the fleet a caller gets the limit once per controller. |
+| GitHub Actions OIDC token exchange (\`POST /api/v1/auth/ci/github/exchange\`) | \`503\`. Its rate limit and its token-replay protection need the shared store, so no CI token is issued; CI tokens already issued keep working (their requests do not use Redis/Valkey), and a job retried after the outage succeeds. |
+| Live updates in the dashboard | A WebSocket client sees only the events of the controller it is connected to: events from other controllers are not relayed, and those published during the outage are lost. A controller started while Redis/Valkey is down keeps retrying its fan-out subscription (capped exponential backoff with jitter, up to 30 s apart; the first failure is logged at WARN, later ones at most every 5 minutes) and relays again once it subscribes. A live subscription reconnects and resubscribes on its own. |
+| Entra directory search, client error reports, support-request throttling | \`503\` while their rate limit store is down. |
+
+Two readiness trade-offs follow from judging a cache refusal by whether this controller process has reached Redis/Valkey since it started (see [Readiness Gate](#readiness-gate)):
+
+- A controller that starts while Redis/Valkey refuses its credentials or TLS settings reads \`not_ready\`, even when the refusal began on the Redis side after the fleet had been running (a regenerated password, a rotated or expired server certificate). The controllers already running read \`degraded\` and stay in the Service, but every one that restarts during the change (a crash, a node drain, a reschedule, a rollout) stays out of the Service until Redis/Valkey accepts its settings again, so the Service shrinks with each restart. Fix the Redis side, or update \`APEXLOAD_REDIS_URL\` / \`APEXLOAD_REDIS_TLS\` to match it, before restarting controllers; do not restart them to "clear" the refusal.
+- A wrong Redis/Valkey host or port, or a server that requires TLS from a controller sending plain text, usually cannot be told from an outage, so it reads \`degraded\`, readiness answers 200, and a rollout carrying such a typo is not halted at its first replica. Every replica of that rollout then runs without the shared cache. After every rollout, confirm \`cache_backend\` is \`ready\`.
+
+Expected recovery:
+
+1. Controllers reconnect and readiness returns to \`ready\`.
+2. Fresh live metrics repopulate active run snapshots.
+3. Generator inventory cache repopulates on the next inventory/readiness pass.
+4. Duplicate idempotency protection starts from an empty window after cache loss.
+5. Durable run state, schedules, approvals, and archives remain intact in PostgreSQL/object storage.
+
+For HA production, run Redis/Valkey as a managed service or use a replicated operator. The checked-in \`deployments/k8s/ha/redis-valkey.example.yaml\` is a reference baseline, not a complete managed-cache replacement.
+
+### Metrics Retention
+
+APEX Load exposes compact runtime metrics and writes typed summaries to SQL/archive evidence. Long-term high-cardinality operational analysis belongs in the Prometheus-compatible backend.
+
+Recommended retention boundaries:
+
+- Live dashboard: seconds to minutes, websocket/cache backed.
+- SQL interval summaries: release comparison and report queries.
+- Prometheus remote-write: fleet, controller, and generator operations over weeks/months.
+- Object archives: immutable run evidence according to compliance class.
+
+#### Interval-row retention
+
+Each run stores up to 3,600 interval rows in \`test_interval_summaries\` (and,
+for metrics the typed table cannot hold, \`test_history\`). Once a finished
+run's archive is complete, the archive's interval file holds the same
+intervals. Interval-row retention deletes the database copy of older runs.
+It is off by default.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| \`APEXLOAD_INTERVAL_ROW_RETENTION_DAYS\` | \`0\` (off) | Delete the interval rows of finished runs whose archive completed at least this many days ago. \`0\`, a negative value or a value that is not a whole number turns retention off. |
+| \`APEXLOAD_INTERVAL_ROW_RETENTION_INTERVAL\` | \`1h\` | How often the pass runs. |
+| \`APEXLOAD_ARCHIVE_RETENTION_INCLUDE_PRUNED_HISTORY\` | unset | Set to \`1\` to let archive retention delete the archives of runs whose interval rows were pruned. |
+
+How it behaves:
+
+- Only the execution leader runs the pass, and it stops when the controller
+  loses the execution lease. Each pass handles at most 25 runs, oldest
+  archive first.
+- A run is pruned only when it is finished and its archive is complete. The
+  run is skipped while its archive has a finalization job (pending or
+  failing), a refresh job, a recorded archive failure, a replica hold, an
+  unresolved collection intent or a cleanup job.
+- Before a run is pruned, the controller opens its archive and checks it:
+  - the manifest matches the checksum the catalog records;
+  - the interval file holds exactly the number of intervals the manifest
+    counts, and no fewer than the database holds;
+  - every generator source was collected;
+  - the interval-distribution sidecar is present, and so is the
+    joint-interval sidecar when the run has a joint evidence projection.
+    Both are copied from the database rows and cannot be rebuilt afterwards.
+
+  A run that fails any check keeps its rows, and the reason is logged.
+- The pass first records \`tests.interval_rows_pruned_at\`, then deletes the
+  rows in chunks of 5,000, one statement each. A pass that stops part way is
+  finished by a later pass; the delete that finds nothing left records
+  \`tests.interval_rows_deleted_at\`, and no later pass reads that run again.
+  Neither stamp is ever cleared.
+- From the stamp on, run metrics, the history window, dependency evidence
+  and byte series are read from the archive's interval and transaction files.
+  A live-mode native evidence query is answered from the archive with a
+  warning (see [Native Analytics](NATIVE_ANALYTICS.md)). The archive's
+  interval rows hold no native evidence and no latency probe, so those fields
+  are absent from a pruned run's history points.
+- If a pruned run's archive cannot be read, those routes answer \`503\` with
+  \`interval history unavailable\` and a \`ref\` to the logged detail. They never
+  answer with an empty history.
+- If a sidecar was never written for a pruned run, an adjunct refresh logs
+  \`interval rows of this run were removed by retention\` and leaves it absent.
+  The pass does not prune such runs.
+- Archive retention keeps the archive of a pruned run, because it is the
+  only copy of the run's interval history. The plan and apply responses list
+  it under \`kept\` with the reason \`kept: interval rows pruned\`. Set
+  \`APEXLOAD_ARCHIVE_RETENTION_INCLUDE_PRUNED_HISTORY=1\` to delete these
+  archives with the rest; their interval history is then gone.
+- With TimescaleDB, \`test_interval_summaries\` is a hypertable. Each chunk
+  delete names one run and selects its oldest rows by \`(test_id, timestamp)\`,
+  so it uses each hypertable chunk's index and never drops chunks.
+
+### HA Controller Notes
+
+Use at least two controller replicas with:
+
+- shared PostgreSQL,
+- shared Redis/Valkey,
+- shared object archive backend,
+- readiness probe on \`/api/v1/system/readiness\`,
+- pod anti-affinity across nodes,
+- durable scheduler leases in PostgreSQL.
+
+The example HA deployment is in \`deployments/k8s/ha/controller-ha-deployment.example.yaml\`.
+
+Script debugger sessions and their live WebSocket events stay on the controller
+that started the session; their raw evidence is not sent through Redis/Valkey
+fanout. Configure the ingress or load balancer to route both the debugger's API
+requests and its WebSocket connection to that controller for the session's
+lifetime. The example deployment does not configure this affinity. A controller
+failure ends its local debugger sessions.
+
+#### Starts while no load generator accepts the execution term
+
+Generators accept work only for the leader's current execution term. If they
+let that term lapse, the leader refuses new starts before any admission work
+until a generator accepts its term again. This happens, for example, after a
+network cut between the leader and its generators, or a database outage that
+ends too late for the leader to renew its lease before the generators' term
+runs out. (A leader whose renewal fails with an error retries every 2 seconds
+instead of waiting for the next 10-second renewal, so a database outage that
+refuses connections, spans two renewals and ends a few seconds before the
+lease would expire usually leaves the term in place. A renewal attempt that
+hangs instead, for example on a pooled connection left dead by a PostgreSQL
+failover whose old address now drops packets, is given up after 5 seconds
+(longer on a database link whose recent renewals were slow), its connection
+is closed, and the retry 2 seconds later gets the rest of the lease (13
+seconds). The retry runs on the lease pool's other connection if one is open
+and it answers a check within the connection bound below (5 seconds); one
+that does not answer, because the failover left it dead too, is closed at
+that bound and the retry opens a new connection. So a database that answers
+new connections keeps the lease. A database that suddenly becomes slow keeps
+it too when the retry can run on the pool's other connection and one renewal
+takes less than about 13 seconds; that connection is open only while lease
+calls have recently overlapped, though, so usually the retry has to open a
+new connection, and then it keeps the lease only if the connection opens
+within its bound and the renewal still fits in what is left (see below).
+Once a slow renewal has completed, later renewals are given at least four
+times as long (all the time their lease has left, on a link slower than about
+4 seconds). Two hung attempts in a row lose the lease, since the retry is the
+last attempt; a second dead pooled connection does not cause that, because
+the check gives it up within the bound. Opening a connection for a renewal is bounded on its
+own: the host name lookup, which is made afresh for every connection, by 5
+seconds (or four times the slowest recent completed renewal on a slow link;
+a renewal that was given up does not raise it in practice, since it ran only
+as long as its own bound), and the connection to each address it finds by the
+same again. A leader whose pool holds only one lease connection (the usual
+case) therefore loses the lease after one renewal is given up if the database
+then takes longer than that bound to open a new connection, or refuses one
+because it is at \`max_connections\`: this is a known limit. So
+a retry whose new connection hangs after a failover, because a DNS answer
+still names the old address (cluster DNS such as CoreDNS can cache it for up
+to 30 seconds) or a virtual IP or Service endpoint has not moved yet, fails
+after 5 seconds instead of holding the rest of the lease, and the renewal is
+tried again on another new connection while the lease lasts (with the
+defaults and a database host name with one address, after a renewal 10
+seconds into a 30-second lease hangs, new connections are tried at about 17,
+22 and 29 seconds). A database that answers new connections at the new address
+within that time keeps the lease; keep the DNS TTL of the database host name
+short. The bound applies to each address a new connection tries: with a
+database URL that lists several hosts (\`host=a,b\` with
+\`target_session_attrs=read-write\`) or a host name that resolves to several
+addresses, an address that drops the connection attempt is given up after
+the bound and the next one is tried in the same connection attempt, so a
+standby promoted to primary is reached even while the old primary's address
+black-holes traffic (each address tried adds up to 5 seconds when every one
+hangs). Every new connection tries the addresses in order, though, so while
+the first one black-holes, each reaches the next only 5 seconds in, and the
+times above no longer hold: with the defaults and two addresses of which the
+first hangs, the second is first tried about 22 seconds into the lease, again
+at about 27 seconds only if that try failed at once, and not by the retry at
+29 seconds, whose last second goes to the first address: about one try at
+the new primary per lease. A \`connect_timeout\` in the database URL longer than the bound is
+lowered to it for the lease connections; a shorter one is kept. A database
+that suddenly becomes so slow that opening a connection takes more than 5
+seconds loses the lease after a renewal is given up unless the retry can run
+on the pool's other connection; so do a database at \`max_connections\`, which
+refuses every new connection, and a renewal whose new
+connection's host name lookup needs the DNS client's second try (5 seconds
+each), for example after a dropped DNS packet with Kubernetes' \`ndots:5\`
+search list; the next renewal tries again. A controller that does not lead
+gives the lookup and each address of a lease connection 15 seconds instead,
+which leaves room for that second try, lowered for the addresses when they
+would not otherwise all fit, with one to spare, within its 30-second
+acquisition call (10 seconds each for two addresses), and the controller's
+startup check of the lease
+connections 30 seconds. Lease connections opened outside a renewal or
+acquisition (a release, the holder check, a connection the pool opens in the
+background) use the bound of the controller's last renewal or acquisition. The attempt that cannot be followed by another before the last 3
+seconds of the lease waits for the rest of it, so a renewal queued behind the
+lease row's lock still lands; the time a renewal waited for that lock is not
+counted as link latency. A renewal given up can still reach the database
+later, after the link heals: the driver sends a cancel request when it gives
+up, but that cannot stop statement bytes already on their way. If the leader
+had already lost the lease, such a late renewal keeps the lease row under
+the old leader's ended term for up to one TTL (30 seconds by default), even
+after the old leader released it, and other controllers wait that long to
+take over. The old leader does not lead under it and refuses that term's
+token itself, so no fenced write of the ended term goes through, and the late
+renewal never takes a lease row that names another controller. If the
+database answers no renewal before the leader's local lease deadline, the
+leader loses the lease rather than rotating its term: it stops
+its fail-policy and local runs, leaves armed continue-policy runs to their
+generators, and the next acquisition, by any controller, is one generation
+higher. See [HA Controller Behavior](#ha-controller-behavior).) A leader that kept
+its lease rebinds the generators' term itself, usually within a few seconds.
+
+A run held as interrupted (\`STOPPING\` while it waits for its generators to
+confirm the stop, or for the attestation at
+\`POST /api/v1/tests/{id}/interrupted-stop/resolve\`), and a run whose hold is
+still being written, do not keep the leader from rebinding the term: the
+leader has no load of theirs to command. They stay held under the new term.
+The new term's settle loop proves the stop under the new generation, and a
+continue-policy run held this way is taken over again as a stopping run and
+ends with the outcome already recorded for it. The attestation works under the
+new term as before. Only a run with load the leader still commands on a
+generator that did not lapse makes the leader wait, as it always has.
+
+Until the term is rebound, a start answers \`503\` with code \`load_generators_unavailable\`
+and \`Retry-After: 5\`. The test is unchanged and can be started again; it is not
+recorded as failed.
+
+Start paths and what each does with that answer:
+
+- A start through the API or CLI (\`POST /api/v1/tests/{id}/start\`) returns
+  the 503 to the caller, who retries after \`Retry-After\`.
+- A scheduled start is retried by the controller. The occurrence stays
+  \`queued\` with reason \`start_retrying\` until a generator accepts the term.
+- A CI run start returns the 503 to the CI caller and is also retried in the
+  background by the queued-CI recovery.
+- An execution plan entry keeps its test \`QUEUED\` and is started later. A
+  sequential plan's entry stays \`running\`. A parallel plan's entry shows
+  "waiting to be admitted" until it starts. While a sequential entry waits,
+  the leader re-checks its plan runs with backoff. Those checks leave alone a
+  parallel plan the leader is creating at that moment, so a plan started
+  during the outage is created normally. Only a parallel plan run that an
+  earlier leader term or a stopped controller left unfinished is closed by
+  recovery.
+- Preparing a run (\`POST /api/v1/tests/{id}/preparation\`) returns the 503, as
+  it does \`start_admission_temporarily_unavailable\` (\`Retry-After: 1\`) for a
+  start refused because admission state changed. A
+  preparation the refusal left behind is discarded, so a retry with the same
+  \`Idempotency-Key\` creates a fresh one. That also holds after a term change,
+  because the old term's preparation is discarded on the retry. Only a discard
+  that fails while the term is current (for example on a database error)
+  leaves the preparation marked \`failed\`, and the retry then needs a new
+  \`Idempotency-Key\`.
+- Starting a ready preparation whose run had to give way to the term rotation
+  answers \`409\` with code \`preparation_aborted_term_rotation\` and no
+  \`Retry-After\`. That preparation has failed; create a new one.
+
+#### PostgreSQL role privileges for lease takeover
+
+A controller that froze or lost its network while inside a fenced write can
+keep the execution lease's row locked after its lease expired, which would
+block the successor. The successor therefore ends that controller's database
+session when it takes over:
+
+- Each fenced transaction marks its session, for the rest of the transaction
+  only, with an \`application_name\` of the form
+  \`apexload-fence/<lease>/<owner>/<deadline>\`. \`<lease>\` identifies this
+  installation's lease table and lease, so installations that share a
+  database in different schemas never match each other.
+- The mark carries the transaction's deadline, so its value changes with every
+  fenced transaction, and the session's own name (default
+  \`apexload-controller\`) returns when the transaction ends. Tools that group or
+  filter by \`application_name\` therefore see one distinct value per fenced
+  transaction. Examples are RDS Performance Insights, Datadog Database
+  Monitoring's \`app\` tag, and \`log_line_prefix\` with \`%a\`. Filters that select
+  controller sessions should also match the \`apexload-fence/\` prefix.
+  \`application_name\` is the only \`pg_stat_activity\` column every role can
+  read, which is why the mark lives there, and a mark that also kept the
+  session's own name would not fit its 63 bytes.
+- The deadline is the controller's own local lease deadline when its store
+  knows it; past that, the controller refuses to commit, so nothing it could
+  still commit is lost. Otherwise the deadline is the lease's expiry. In that
+  case a write that was slow but still alive is rolled back, and the
+  controller sees a failed write, as for any lost database session.
+- A takeover that cannot lock the lease row within one second calls
+  \`pg_terminate_backend\` on sessions so marked. It does so only when all of
+  these hold: the mark names the same lease and another owner, the mark's
+  deadline has passed by the database clock, and the lease row is expired.
+- Renewals, other acquisitions and every other session carry no mark and are
+  never ended. A takeover that ends nothing keeps waiting for the lock, as
+  before.
+
+Required privileges:
+
+- Finding the session needs none: \`application_name\` is visible in
+  \`pg_stat_activity\` to every role.
+- Ending it needs either that every controller replica connects as the same
+  database role (the default), or \`GRANT pg_signal_backend TO <role>\` for each
+  controller role when replicas use different roles. \`pg_signal_backend\` cannot
+  end superuser sessions, so the controllers must not connect as a superuser.
+- Without the privilege, the controller logs once
+  (\`cannot terminate an expired scheduler lease holder ...\`, naming the grant)
+  and waits for the frozen session to end on its own. The fenced transaction's
+  idle limit ends it on the server: the time left until its deadline plus half
+  a second, counted from its last statement. That is up to about as long
+  again as the time the frozen controller had left. On PostgreSQL 17 and
+  later, \`transaction_timeout\` ends a fenced transaction with a known local
+  deadline at that deadline.
+
+## Enterprise Platform Architecture Runbook
+
+This runbook defines the production reference architecture for APEX Load as a shared enterprise performance testing platform.
+
+### Reference Architecture
+
+| Component | Primary responsibility | Durable state ownership |
+| --- | --- | --- |
+| Controller API | REST API, WebSocket streams, Auth/RBAC, scheduling, orchestration, capacity advice, archive/report APIs | Metadata records, run state, settings, audit events |
+| Scenario scheduler | Materializes due scenario schedules into queued runs | Schedule records and materialized run records |
+| Load generators | Execute protocol load, stream metrics, produce per-run artifacts | Durable execution-generation high-water and retained run artifacts; no metadata intent ownership |
+| Dashboard | Static React SPA served by the controller | No server-side state |
+| Metadata store | Projects, applications, releases, scripts, scenarios, schedules, settings, service accounts, tests, audit events | System of record |
+| Archive store | Immutable run bundles, manifests, JSONL/Parquet exports, reports, browser diagnostics | Evidence and reporting artifacts |
+| Telemetry pipeline | Hot-path live metrics, Prometheus scrape output, WebSocket fan-out | Transient live state and downstream metrics |
+
+Generators are replaceable workers. The controller and metadata store own intent, governance, scheduling decisions, and run history. Archive artifacts are immutable evidence once a run completes.
+
+### State Ownership
+
+| State family | Owner | Scope | Restart contract |
+| --- | --- | --- | --- |
+| System settings | Controller API and metadata store | Global | Reload from metadata on startup |
+| Projects and folders | Controller API and metadata store | Project | Persisted and audit-scoped |
+| Applications and releases | Controller API and metadata store | Project/application | Persisted; releases can be archived when no associated results block removal |
+| Scripts | Controller API and metadata store | Project/folder | Persisted JSON DSL plus import metadata |
+| Scenarios and schedules | Controller API, scheduler, metadata store | Project/scenario | Schedules reload and resume next due evaluation |
+| Test runs | Controller API and metadata store | Project/release/scenario | Queued and terminal runs reload; pending work is reconciled |
+| Generator inventory | Distributed execution backend | Controller runtime | Re-probed; not durable control-plane state |
+| Live metrics | Controller runtime and WebSocket hub | Test run | Best-effort transient stream; archived summaries provide post-run evidence |
+| Run archives | Archive writer/store | Test run | Immutable once finalized; metadata points to manifest path |
+| Audit events | Controller API and metadata store | Global/project | Persisted with actor, action, target, and outcome |
+
+### HA Controller Behavior
+
+APEX Load can run multiple controller API replicas when they share PostgreSQL,
+Redis/Valkey, and the configured archive backend. Execution is intentionally
+single-owner even though read/API traffic is multi-replica. With
+\`APEXLOAD_CONTROLLER_HA=true\`, a durable lease records an acquisition-specific
+owner token, expiry, and monotonic generation. Execution-state writes verify the
+owner/generation in the same database transaction; a newly elected replica stays
+unadmitted until durable recovery finishes, and leadership loss synchronously
+closes admission. A renewal continues the leader's term only while the lease
+row still names its token: if the lease expired in the database before the
+controller's own deadline and another controller held it meanwhile, the
+renewal does not carry the term on under a later generation; the controller
+steps down (ordinary loss handling), releases the lease, and contends afresh.
+Its writes fenced by the lease owner alone are refused from that step-down on,
+although the row names its token until the release.
+Local runs and default \`fail\` policy distributed runs stop; armed \`continue\`
+policy distributed runs can be handed off to a successor within the bounded
+adoption grace.
+
+The hand-off is the same on every way a term ends: a graceful shutdown, a
+step-down because the lease could not be renewed before the controller's
+local deadline (the watchdog, or renewals failing with an error), a renewal
+refused because another controller holds the lease, a failed acquire-time
+recovery (a panic included), a wrapping-key refusal, and an in-place term
+rotation. The old leader detaches every run whose adoption checkpoint is
+armed for the term that ended, without sending its generators a stop, and the
+generators keep the load running under their orphan grace for the next
+leader's adoption claim (this controller's own next term, if no other takes
+the lease first). It logs \`execution leadership ended; continue-policy runs
+left to their generators for the next leader's adoption, without a stop\` with
+the number of runs. Every other run is stopped as before: fail-policy and
+local runs, and a continue-policy run that is stopping, finalizing, under an
+evacuation journal, or whose checkpoint is not armed for that term yet (an
+adoption still in progress), because a successor could not prove the token its
+generators hold. A stop that the generators refuse because their execution
+term already lapsed is still logged as an error for those runs.
+
+#### Requests that reach a follower
+
+A request only the execution leader serves (starting, stopping, aborting,
+creating or deleting runs, execution-plan and schedule changes, capacity
+bindings and allocations, reverse generator connections, and the other
+execution mutations) that reaches a replica that is not the admitted leader
+(a follower, or a new leader still recovering) answers \`503\` with
+\`Retry-After: 1\` and the body
+\`{"error": "...", "code": "not_execution_leader"}\` (a start, a CI run start,
+a run's telemetry policy change and an interrupted-run resolution also name
+the \`test_id\`). A request that passed the leader check but finds the replica
+no longer leading part-way (a CI run abort, a dataset import, a telemetry
+policy change) gives the same answer. Retry it, against the active controller
+if another one leads; the request changed nothing. The replica's access log records each such refusal
+at \`INFO\` (\`http request\` with \`status=503\` and \`code=not_execution_leader\`),
+never at \`ERROR\` or as an internal server error; every other \`5xx\` is still
+logged at \`ERROR\`. Reads are served by every replica.
+
+#### Multi-controller horizontal scale-out
+
+When \`APEXLOAD_CONTROLLER_SCALE_OUT=true\` is enabled on top of HA (\`APEXLOAD_CONTROLLER_HA=true\`), PostgreSQL, and Redis/Valkey, controller execution scales horizontally across numbered execution slots (\`0\` through \`APEXLOAD_CONTROLLER_MAX_SLOTS - 1\`) plus warm standbys (\`APEXLOAD_CONTROLLER_STANDBYS\`, or dynamic slot opening/scale-in up to \`max_slots\` when \`APEXLOAD_CONTROLLER_AUTOSCALING=true\`):
+
+- **Primary (slot \`0\`)** owns system settings, scenarios, scripts, projects, quota admissions (\`max_vusers\` / \`max_concurrent_tests\`), pool/target mutations, and autoscaling state (\`controller_scale_state\`). Only the slot \`0\` primary answers \`200\` on \`/api/v1/system/execution-readiness\` (workers and standbys answer \`503\`), so Kubernetes active-leader Services route primary traffic to slot \`0\`.
+- **Workers (slots \`1..N-1\`)** hold independent per-slot leases (\`controller-execution-slot-<slot>\`) with disjoint generator fleets and execute runs and interactive replay/recorder sessions placed on their slot.
+- **1-hop peer forwarding and authentication:** Non-owner controllers forward slot-scoped mutations 1 hop to the slot holder's \`APEXLOAD_CONTROLLER_INTERNAL_ADDR\` using HMAC-signed internal headers backed by \`APEXLOAD_CONTROLLER_PEER_KEY_FILE\` (and optional \`APEXLOAD_CONTROLLER_PEER_SCHEME\`, default \`http\`). Client requests still answer retryable \`503\` when no admitted owner exists or an in-flight handoff is underway.
+- **Operator inspection and manual slot drain/resume:** Query live slot holders, load scores, and \`scale_state\` via \`GET /api/v1/system/controllers\`. Drain a worker slot (\`slot >= 1\`) with \`POST /api/v1/system/controllers/slots/{slot}/drain\` (new placements stop immediately while in-flight runs finish to durable archive cleanup before retirement) and re-open it with \`POST /api/v1/system/controllers/slots/{slot}/resume\`.
+
+#### Execution-plan runs that lose their lease part-way
+
+Running an execution plan (\`POST /api/v1/execution-plans/{id}/runs\`, or a plan
+schedule) writes the plan run's record before it creates any test. If the
+leader's term ends, or the controller cannot read the execution lease, after
+that record exists, the answer still says what happens to the run. An error
+means none of the run's tests runs. A run that will execute is answered with
+the run (\`200\`, status \`running\` while it is still being finished), never
+with an error, so retrying cannot start the plan twice.
+
+The controller answers with an error only after it has made that answer hold
+durably. Before it answers, it re-reads the execution lease (with a backoff of
+up to about 1.5 s when a read fails) and, with its term confirmed, writes one
+of these:
+
+- a mark on the run record that makes every controller roll the run back;
+- for a sequential run that has not launched an entry, the run closed;
+- if the record's create failed and never landed, a closed record in its place.
+
+If the lease stays unreadable, the term has ended, or that write fails,
+recovery will continue the run. The caller then gets the run, still \`running\`,
+not an error. That needs a run that may exist: when the record's create failed
+and the record cannot be read, the run goes on only on PostgreSQL, where the
+create may have committed although its reply was lost. On SQLite a create that
+failed (disk full, read-only database, busy timeout) wrote nothing, so the
+caller gets the error, and a scheduled occurrence stays \`materializing\` and is
+started again, under the same run id, by a later scheduler sweep.
+
+- **Sequential plan.** Once its record exists, the run is answered with:
+  recovery (the same leader's, once the lease can be read again, or the next
+  leader's) launches it. An error answer means the controller failed or
+  closed the run. Only if the term ends before that failure is written can
+  the next leader still resume the run. This includes a record whose create
+  committed although its reply, and the reads that reconcile it, were lost.
+- **Parallel plan, materialization cannot go on** (its last write refused or
+  lost to another write, a staged test that cannot be ended, the lease
+  unreadable for a moment). With the abandonment mark written, the controller
+  rolls the run back. Every test it created ends \`FAILED\`, no further test
+  is created and nothing is started. Every entry fails with
+  \`materialization rolled back: the request that started this run failed\`,
+  and the approval is not consumed. The caller gets an error (usually \`503\`),
+  and a scheduled occurrence is recorded failed. Any controller that recovers
+  the run later finishes the rollback.
+- **Parallel plan, term ended, lease unreadable for the whole backoff, or the
+  reply to its last write lost.** The controller cannot make an error answer
+  hold. The next leader's recovery (or this controller's, once the lease can
+  be read, or its own retry of the lost write) finishes the run and starts its
+  tests. The caller gets the run, not an error. The retry of a lost last write
+  keeps going while the lease cannot be read and stops only once the term is
+  known to have ended: if that write did commit, the run already reads
+  \`completed\`, recovery passes over it, and only the retry starts its tests.
+  If the term ends before the retry gets through, those tests stay \`QUEUED\`
+  and must be started or deleted by an operator.
+
+The run a start answers with is the run as it stood when the answer was made.
+A run still being finished reads \`running\`, with its entries \`pending\` and
+none counted in \`created\`. Read the run again
+(\`GET /api/v1/execution-plans/{id}/runs/{runId}\`) for its entries' outcomes.
+An entry the answer did not report as created may still be created and run.
+
+When the start that a plan approval funded is rolled back, the approval stays
+\`approved\`, claimed by the rolled-back run, and is not consumed. It cannot fund
+another run, so starting the plan again needs a new approval (the start
+answers \`blocked\` with a new pending approval).
+
+When recovery finishes an interrupted parallel run, a test a user stopped
+before it started fails its entry with that stop, and the run's other entries
+start; the run ends \`failed\`, and a scheduled occurrence for it is recorded
+materialized. **Stop plan** on an interrupted parallel run (its record still
+\`running\`) first records the stop on the run, then closes it: every staged
+test ends \`ABORTED\`, no test is created or started, every open entry is
+skipped with the stop, and the run ends \`halted\` (shown as stopped). If the
+close does not complete, any controller that recovers the run later
+finishes it as stopped. A staged test that was deleted, not stopped, cannot
+be told from one that was never created, and recovery creates it again.
+
+**Rolling upgrades.** Controllers older than this release do not know the
+abandonment mark (\`parallel-materialization-abandoned\`) or the stop recorded on
+a running parallel run. If one of them becomes leader during a rolling
+upgrade, it continues such a run as an interrupted one and starts its tests,
+although the caller got an error or the plan was stopped. Upgrade every
+controller replica before relying on these answers, or stop plan runs while
+replicas of mixed versions run.
+
+The execution owner gates scenario and execution-plan materialization, queued-run
+promotion/reconciliation, provisioning recovery, usage-accounting cadence,
+archive finalization recovery, and retention mutations. Scenario occurrence and
+plan-run uniqueness/CAS fences remain in place as a second layer. Observational
+work such as read serving and generator inventory probes may run per replica.
+In Kubernetes, execution/CI mutations and reverse-connect load generators use the
+selectorless active Service; its EndpointSlice publisher is fenced by the same
+durable owner and generation when \`APEXLOAD_ACTIVE_ENDPOINT_SLICE\` is set
+(requires \`APEXLOAD_CONTROLLER_HA=true\` alongside \`APEXLOAD_POD_NAMESPACE\`,
+\`APEXLOAD_POD_NAME\`, and \`APEXLOAD_POD_IP\`). Optional active-endpoint overrides
+are \`APEXLOAD_ACTIVE_ENDPOINT_SERVICE\` (defaults to the \`APEXLOAD_ACTIVE_ENDPOINT_SLICE\`
+name), \`APEXLOAD_ACTIVE_ENDPOINT_TOKEN_FILE\`, and \`APEXLOAD_ACTIVE_ENDPOINT_CA_FILE\`.
+
+This implementation does not by itself certify an AKS deployment. Keep one
+controller by default. Before enabling multiple production replicas, pass a real
+pod-termination/network-disruption exercise with PostgreSQL, Redis, the object
+archive backend, and generators. The deterministic repository soak is described
+in the AKS README [Integration readiness](../deployments/k8s/aks/README.md#integration-readiness) section and is a process-loss simulation, not that
+production evidence.
+
+#### Follower run refresh and run-write throughput
+
+Followers no longer list every run on each refresh. Triggers on \`tests\` append a
+\`run_change_log\` row for every run insert, delete and change (telemetry
+checkpoints excepted), stamped with the \`run_change_revision\` counter, and a
+follower reads only the runs logged since its cursor. An idle follower refresh is
+one statement (two while a run it had to skip, because a local runtime or an
+in-flight operation owned it, waits to be read again). A follower reloads every
+run when its cursor falls behind the 24-hour log horizon, when more than 5,000
+entries are pending, when it gains or loses leadership, and every 5 minutes as a
+reconcile. The leader prunes log rows older than 24 hours every 10 minutes.
+
+On PostgreSQL this has a cost the operator should know:
+
+- **Tracked run writes serialize.** Each committing transaction that changes a run
+  takes the \`run_change_revision\` row lock at commit, and, just before it, the
+  \`scheduler_content_revision\` and \`start_admission_revision\` rows. Measured on
+  a shared development container with 16 concurrent writers, the ceiling was
+  about 1,500 to 2,800 run writes per second, and about 6,300 on an otherwise idle
+  one, against about 22,000 for untracked writes (telemetry checkpoint writes are
+  untracked and not affected).
+- **Run writes wait behind run starts and editor commits.** A run start holds the
+  scheduler and admission rows from its admission check until it commits, and a
+  script, scenario or schedule save holds the scheduler row while it commits;
+  a run write committing meanwhile waits for them.
+- **Why the extra locks.** Deferred triggers take their counter rows at commit in
+  the order the transaction wrote its tables. A transaction that writes a run
+  before an admission-tracked table (for example a capacity binding: \`tests\` then
+  \`capacity_reservations\`) would otherwise take \`run_change_revision\` before
+  \`start_admission_revision\` while a run start takes them the other way round,
+  and the two deadlock. Taking the two other counters first keeps
+  \`run_change_revision\` last in every transaction.
+
+- **A VUser rescale can briefly stall the leader.** A VUser scale save (each ramp
+  step and each goal-controller adjustment) is written while the controller holds
+  its runner lock, so the scale's durable state and the in-memory run cannot
+  diverge. When it commits behind a run start or an editor commit holding the
+  scheduler or admission counter, every request that needs the runner lock waits
+  with it. The wait is typically milliseconds; as an upper illustration, a run
+  write waited 303 ms behind a counter held for 300 ms in a test.
+- **Deletes take the counters in order.** Run, project, scenario and schedule
+  deletes lock the scheduler counter, then the admission counter, just before
+  they commit, so a delete cannot take them in the opposite order to a run start
+  or a run write.
+
+All reconciler loops must be idempotent:
+
+- Schedule materialization uses a uniqueness key of \`(schedule_id, planned_fire_time)\` before creating a run.
+- Queued-run reconciliation reads current status before mutating and only transitions from valid predecessor states.
+- Generator inventory reconciliation replaces observations rather than accumulating stale capacity.
+- Archive retention never rewrites completed manifests; it only updates retention metadata or removes eligible artifacts after policy checks.
+
+### Controller Sizing & Capacity Calibration
+
+The Helm chart's default controller pod limits are \`2\` vCPU (\`requests: 500m\`), \`4 GiB\` memory (\`requests: 1Gi\`), and \`GOMEMLIMIT\` derived at 90% (\`3,865,470,566\` bytes). Under multi-controller scale-out (design target: \`50–100\` concurrent runs across \`4–8\` execution slots and \`~100\` concurrent interactive users), each controller exports normalized load signals and a \`controller_load_score\` (max across CPU, heap, active metric streams, excess distributed fan-out lag above the 1,000 ms publish gate, WebSocket clients, hosted debug/replay/recording sessions, and DB pool wait/utilization).
+
+Recorded \`go run ./cmd/apexbench controller -profile shipped\` calibration measurements (\`GOMAXPROCS=2\`, \`GOMEMLIMIT=3865470566\` bytes, 2 groups/generators per distributed run at a 1s metrics cadence, PostgreSQL primary pool \`max_open=20\`):
+
+| Tier | Concurrent Runs | Active Metric Streams | Hosted Debug Sessions | WebSocket Clients | Heap Inuse (MiB) | DB Pool InUse / Max | Excess Fan-Out Lag Component | Fan-Out Rate (msg/s / KiB/s) | Streams Component | Sessions Component |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| \`idle\` | 0 | 0 | 0 | 10 | 32.04 | 0/20 | 0.000 | 0.00 / 0.00 | 0.000 | 0.000 |
+| \`moderate\` | 4 | 8 | 4 | 25 | 50.34 | 0/20 | 0.000 | 6.80 / 23.74 | 0.125 | 0.125 |
+| \`target_slot\` | 16 | 32 | 12 | 50 | 115.60 | 1/20 | 0.053 | 32.00 / 151.61 | 0.500 | 0.375 |
+| \`heavy_slot\` | 25 | 50 | 20 | 100 | 176.08 | 0/20 | 0.090 | 48.40 / 283.06 | 0.781 | 0.625 |
+| \`stress_slot\` | 32 | 64 | 32 | 150 | 335.45 | 5/20 | 0.136 | 44.83 / 377.92 | 1.000 | 1.000 |
+
+Note on CPU and heap interpretation: \`apexbench controller\` runs the loopback HTTP target, 2 gRPC generator servers, VUser goroutines, and WebSocket client drains inside the same \`GOMAXPROCS=2\` / \`3.6 GiB\` process as the controller, so CPU utilization saturates at \`~0.94–1.00\` by \`moderate\`/\`target_slot\` due to co-located load-generation work. In production clusters where generators run in dedicated pods, isolated controller memory headroom remains large (\`335 MiB\` heap inuse at \`32\` runs / \`64\` streams / \`32\` sessions / \`150\` WebSocket clients against a \`3.6 GiB\` \`GOMEMLIMIT\`), while PostgreSQL pool utilization reaches \`25%\` (\`5/20\`) and excess distributed fan-out lag remains at \`13.6%\` of the \`500 ms\` budget (\`1067.89 ms\` total across the \`1000 ms\` coalescing interval).
+
+SQLite comparison (single-connection pool \`MaxOpen=1\`): at \`32\` runs / \`64\` streams / \`32\` sessions / \`150\` WS clients, SQLite reached \`290.30 MiB\` heap inuse, \`394.73 KiB/s\` fan-out (\`46.79 msg/s\`), and cumulative DB wait \`11.29 s\` (\`2.64 s\` at \`25\` runs). Multi-controller scale-out requires PostgreSQL.
+
+Derived defaults (\`controller_scaling\` in \`GET\`/\`PUT /api/v1/system/settings\`):
+
+- \`placement_threshold = 0.75\`, \`scale_out_threshold = 0.80\`, \`release_hysteresis = 0.10\` (\`accepting\` restores at \`<= 0.65\`)
+- \`max_active_metric_streams_per_slot = 64\` (starts steering/scaling out around \`48–52\` metric streams, matching \`~24–26\` 2-generator runs per controller slot)
+- \`max_hosted_sessions_per_slot = 32\` (starts steering/scaling out around \`24–26\` hosted debug/replay/recording sessions per slot)
+- \`scale_out_cooldown_seconds = 60\`, \`scale_in_cooldown_seconds = 300\`
+
+Shared-dependency sizing and WP3.7 assessment:
+
+- **PostgreSQL connection budget:** size \`max_connections\` above \`(APEXLOAD_DATABASE_MAX_OPEN_CONNS + 2) * (controller_max_slots + standby_replicas) + headroom\` (for the dedicated 2-connection execution lease pool alongside the primary pool; e.g., at default \`APEXLOAD_DATABASE_MAX_OPEN_CONNS=20\`, \`8\` active slots + \`1\` standby reserve up to \`22 * 9 = 198\` connections).
+- **Redis/Valkey single-channel fan-out (WP3.7 decision):** measured peak publish volume at \`25–32\` active runs per slot is \`~283–378 KiB/s\` (\`~45–48 msg/s\`), projecting \`1,181 KiB/s\` (\`~1.15 MiB/s\`, \`1,233.53 KiB/s\` on SQLite) across \`100\` concurrent runs (\`~1%\` of 1 Gbps pod networking, with fan-out lag well under budget). The single shared fan-out channel remains adequate through \`50–100\` concurrent runs across \`4–8\` slots; per-test Redis channels (WP3.7) are not needed.
+
+To re-run controller capacity calibration on updated hardware or target limits:
+
+\`\`\`bash
+go run ./cmd/apexbench controller -profile shipped -postgres-url "$APEXLOAD_TEST_POSTGRES_URL" -format markdown
+\`\`\`
+
+### Operating run continuity
+
+\`assignment.failover_policy\` defaults to \`fail\`. Opt-in \`continue\` requires a
+distributed run, HA execution fencing backed by shared PostgreSQL, and a key
+wrapper that every successor can use to open the persisted adoption credential.
+Check launch warnings and the run's public \`continuity.armed\` state; selecting
+\`continue\` alone does not establish recoverability. Local VUsers stop with their
+controller. Generator adoption capability and the exact persisted run lineage
+must be accepted by the successor.
+
+During bounded orphan grace, surviving generators continue load and retain local
+artifacts. A higher-generation claim adopts the existing work and rotates its
+supervision token; it does not replay the start. Expired grace or rejected
+adoption follows fail-closed cleanup. Preserve generator epoch high-water state,
+controller checkpoints, wrapping keys and retained archive sources across
+restarts; never erase a fence to make adoption succeed. A replacement pod cannot
+restore the old goroutines or protocol sessions from a volume.
+
+A generator that is still draining a fenced run of an older term (for example a
+\`fail\` policy run it had to stop) applies an adoption claim but answers that the
+term is not accepted yet, with \`execution generation changed or fencing did not
+complete\`. The new leader sends the same claim again, within its 15-second claim
+budget, until the generator accepts it. The repeated claim confirms the adoption
+the generator already made, so the run is not failed for this answer. If the
+generator still has not accepted when the budget ends, the run stays
+\`STOPPING\` with a \`FAILED\` outcome until that generator confirms it stopped the
+run.
+
+While the new leader adopts a run, reads of the run and reloads of stored runs
+never replace the leader's in-memory copy of it. Afterwards, a stored row read
+before the new term was recorded never replaces that copy either. If an adopted run still cannot be bound to the new term, the leader
+logs \`adopted run changed before its handles were installed\` and holds the run
+as interrupted with a \`FAILED\` outcome. The settle loop then replays that
+adoption, stops whatever the generators still run, and fails the run. An
+administrator's attestation also ends it. Such a run is never left \`RUNNING\`
+with no owner.
+
+Every controller of an HA installation must use a wrapping key the installation
+knows. The installation keeps a set of key canaries in the metadata store, one
+per accepted key, each a random value sealed under that key; canaries are only
+added, never rewrapped or replaced (except by a rebind, below), and the set
+holds at most 32. A controller contends for execution leadership only when its
+active key opens one of them. A controller whose key is refused does not
+contend, logs \`refusing execution leadership: wrapping key mismatch\` with the
+remediation, and reports the \`metadata_store\` readiness check \`not_ready\`
+(\`reason: wrapping_key_mismatch\`); a wrapping key that is configured but cannot
+be built (a malformed key, or more than one previous key) does the same with
+\`reason: wrapping_key_configuration_invalid\`. Fix its key configuration and
+restart it. The \`wrapping_key\` readiness details name the active and previous
+key providers, never key material.
+
+The key service may also refuse a controller's active key for good (Azure Key
+Vault 403 or 404; AWS KMS \`AccessDeniedException\`, \`DisabledException\`,
+\`KMSInvalidStateException\` or \`NotFoundException\`): the key is disabled, deleted
+or pending deletion, or the controller's identity may not use it. That is not a
+mismatch: it says nothing about which key the installation knows. The rules:
+
+- Two checks keep a controller that is not leading from contending while its
+  active key is refused: the start-up check, and the background recheck (which
+  runs while a start-up check could not complete, or a previous key's canary
+  is not recorded yet). The controller logs \`refusing execution leadership: the
+  key service refuses the active wrapping key\` (at start-up) or \`the
+  installation refuses this controller's wrapping key\` (in the recheck), reports
+  \`not_ready\` (\`reason: wrapping_key_refused\`), and rechecks from every 30
+  seconds backing off to every 4 minutes. It contends once a check succeeds. A
+  refusal does not use up a requested rebind. (A refusal the recheck sees
+  between two terms of the controller's own counts as one seen while leading,
+  below.)
+- A leading controller whose active key becomes refused keeps leading: the
+  periodic check (below) or the background recheck reports \`degraded\` (\`reason:
+  wrapping_key_refused\`), no mismatch is recorded, and no run is handed off. A
+  takeover by that controller would hold the continue-policy runs. Such a
+  refusal, seen by the background recheck while the controller leads (or
+  after it ended a term of its own, while it knows of no other controller
+  holding the lease since), blocks contention once another controller has held
+  the lease. The controller decides that whenever it contends without leading,
+  from the lease row's last owner: the database reports the owner the row
+  named before an acquisition, in the same transaction, and after an attempt
+  refused because the lease is held the controller reads the holder, within
+  that attempt's time (also before any refusal is recorded, while the row's
+  last known owner is the controller's own, so that a holder of its own, such
+  as an ended term of its own whose release failed, keeps a refusal seen next
+  a leading one). If the last owner is another controller (an earlier run of
+  the same controller counts as one; after a restart no refusal is remembered
+  and the start-up check decides), or an attempt of the controller's own
+  whose predecessor it could not learn (a database error lost the answer of an
+  attempt made while not leading; a lost answer to a leading controller's
+  renewal is not counted), the refusal becomes the block above, and a lease
+  just acquired is released unused. A leading controller's renewal that the
+  database answers by taking the row over from another controller (its expiry
+  in the database passed before the controller's local deadline) ends the term
+  and counts as another controller's too, also when that answer is too late to
+  use or the term ended meanwhile, and when a later renewal finds the row's
+  generation moved on after an earlier renewal's answer was lost. Known
+  limitation: when such a takeover's answer is lost and the term then ends
+  without another successful renewal (for example a renewal outage past the
+  local deadline), the takeover is not detected and the refusal stays a
+  leading one, because a lost renewal answer cannot be told from an ordinary
+  renewal outage, which is no loss. If the last owner is the controller's own
+  term, it contends and leads again, readiness still degraded: ending a term of its own (releasing an idle term to recover load
+  generators whose execution epoch lapsed, or an in-place term rotation that
+  steps down because the database's answer to its commit was an error or came
+  too late), a renewal outage past its local deadline, a failed recovery and
+  the like are no loss while no other controller took the lease, however long
+  ago the term ended and however many of its attempts failed since. An
+  attempt that fails with a database error, or a holder read that fails or
+  runs out of time, decides nothing; the next attempt, one renewal interval
+  later (10 seconds by default), does.
+- The periodic check never blocks contention: a follower whose active key
+  becomes refused after it was verified keeps contending (blocking it could
+  leave no leader if every controller's key were refused) and reports
+  \`degraded\` (\`reason: wrapping_key_refused\`).
+- A key the installation does not know (a mismatch) is different: a leading
+  controller steps down, as described below.
+
+Fix the key's state or the controller identity's permission to encrypt and
+decrypt with it.
+
+The first controller to start records the first canary, after trying its keys
+on what the installation already sealed: what stored runs sealed (active runs'
+adoption tokens first, at most 16 items), up to two wrapped data keys of each
+other store the same key seals (at most 16 in all: encrypted project and
+application secrets, unexpired protected-source sessions, business keys, run
+and project live tables, and cluster and cloud connection credentials), and the
+authoring receipt key. Each store is sampled from two windows of its rows, each
+read through an index, never from a scan of the whole table, so the cost does
+not grow with the installation: the last 64 rows in primary-key order (for
+project secrets, the 64 most recently updated secrets of the last projects by
+ID), and a walking window of the next 1024 rows in primary-key order, which
+starts at the beginning of the store and, at every recheck by the same
+controller, resumes after the last row the previous check read, starting over
+once it reaches the end. Run live tables read their last 4 rows, and a walking
+window of 256 rows on PostgreSQL or 16 on SQLite (of each row the database
+keeps only the first 4 KiB of the seed metadata; on SQLite that still loads
+each row's whole seed metadata, about 1 MiB at most, one row at a time), and
+sessions only the 64 expiring last. Of the rows read, the newest that hold a
+wrapped key are tried (by when the key was sealed: a secret's or connection's
+last update, a business key's or live table's creation); a store whose windows
+hold no wrapped key contributes nothing to that check. The sample is
+deterministic: the same rows give the same sample at the same recheck, and a
+controller's restart starts each walk over. Each store's read is bounded to 5
+seconds. A check that fails (for example a key service outage while the
+sampled keys are opened) does not move the walking windows on: the next check
+samples the same rows. Only the wrapped data keys
+are opened, never the values they seal, and the whole probe is bounded to a
+minute (a probe that runs out of time is retried like a key service that cannot
+be reached). Import artifacts
+(files under the protected import root) and the AI agent and administrator
+support credentials are not sampled. What a
+run sealed is its adoption token, its sealed pinned secrets' key, and the tokens
+and pinned-secret keys an evacuation journal in its record nests. It records
+nothing and refuses to lead when every configured key refuses an active run's
+token, or when none of the sealed data opens and something a run or a store
+sealed (an active or ended run, a stored secret, session, business key, live
+table or connection credential) refuses the keys, or an active run's token
+cannot be opened by any of them for a reason of its own (the previous key that
+sealed it is refused by its key service, or it lacks its KMS encryption context)
+(\`reason: wrapping_key_unverified_sealed_data\`); any other item of that kind is
+skipped. An installation that upgrades with only fail-policy run history (no
+sealed adoption tokens) is therefore still judged by its stored secrets and
+credentials: a replica with the wrong key that checks first is refused instead
+of defining the installation's key. Either this controller has the
+wrong key, or the data tried was sealed under a key the installation no longer
+configures. The second happens without anything being wrong when an
+installation with no canary yet rotated its key earlier and then dropped the old
+key: items sealed once and never sealed again (a project's business key, a
+cluster or cloud connection credential not edited since, a secret not changed
+since) still need the old key, and if a check's sample holds only such items
+nothing opens. Once a check has first found such data, the controller takes the
+rest of the walk in progress at the walk's pace (the next step 50 milliseconds
+later, each step with the walking windows further on), so when items sealed
+under its key exist anywhere in a sampled store (a secret or connection
+credential written since the rotation, a project, live table or session created
+since), the walk reaches them and the key is accepted in minutes even in a large
+store (1024 rows per store per step; for run live tables 256 on PostgreSQL, 16
+on SQLite). Once that walk has read every store to its end without opening
+anything, the controller rechecks every 30 seconds, one step per recheck (a
+controller contending unverified, below, backs off from every 30 seconds to
+every 4 minutes). A restart starts the walk over.
+
+A key that opens nothing records the first canary only once the controller has
+read every store to its end, since it started, with nothing sealed found: a
+check whose windows happen to hold no sealed item proves nothing. Until then the
+controller does not contend and reports \`not_ready\` (\`reason:
+wrapping_key_checking_sealed_data\`; see the rolling-update note below), taking
+the next step of the walk 50
+milliseconds later (each step is one bounded read per store, so a store of N
+rows takes about N/1024 steps; run live tables N/256 on PostgreSQL, N/16 on
+SQLite). An installation with nothing sealed is read in one step, and its first
+controller records its key at once. Once a check of a controller has found
+sealed data, that controller records the first canary only with a key that
+opens some of it: a later recheck whose windows happen to hold no sealed item
+does not let a key that opened nothing through. It forgets that evidence only
+when a later walk of every store finds none (for example after the unreadable
+items were removed); a restart forgets it too, and walks again from the
+beginning. What stored runs sealed and the authoring receipt key are tried at
+the first step of a walk and at the step that completes it, not at the steps
+between. A stored item whose opening fails the same way at three checks in a
+row (an error of the key service other than a refused key or a failed
+authentication, for example an Azure Key Vault \`400\` for that one envelope) is
+skipped, with a warning, so the walk moves on; it counts as neither opened nor
+evidence, and a walk that skipped one and opened nothing does not record the
+canary: the check reports it as not verified and is treated like a key service
+that cannot be reached (after 30 seconds the controller contends unverified,
+\`reason: wrapping_key_unverified\`, and keeps checking in the background, without
+recording the canary until a check opens something or a whole walk skips
+nothing). A walk reads each store once in primary-key order, so a row sealed
+while a walk goes on, behind the walk's position in its store, is found only by
+a later walk; that needs a keyed controller sealing data without a canary,
+which only a controller contending unverified does. When everything sealed
+predates the rotation, no recheck opens anything: that data is already
+unreadable with the configured keys; the check only reports it. If the old key
+still exists, configure it as the previous key
+(\`APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY\`,
+\`APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID\` or
+\`APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID\`): the data opens again and the check
+passes. If it is gone, a rebind (below) records the configured key as the
+installation's key; it opens, re-seals and deletes nothing, so the old items stay
+unreadable until they are re-entered (secrets, connection credentials) or
+recreated. When some of the data opens, an
+ended run's token, a stored item or any other item that refuses the key only
+logs a warning.
+Only an active run's own adoption token refuses a key on its own: it is sealed
+again by every arm. Pinned secrets carried from an earlier arm and what an
+evacuation journal nests (copies of an earlier arm's) are not, so they may predate a deliberate
+key change and count like an ended run's token. A run that ends keeps no adoption
+token (its continuity record is retired), only its sealed pinned secrets, so an
+ended run is evidence through its token only in records written by a release
+that did not retire them; such records are not rewritten on upgrade, nor by a
+later edit of the finished run (a rename, a tag, a baseline pin: only a write of
+a run's status retires its record), so a first check made after upgrading to a
+release that retires them still finds those tokens. A run that ended on such a release (for example while a controller
+contended unverified, before a first check completed) counts through its sealed
+pinned secrets, and one that pinned no secrets counts for nothing. The authoring receipt
+key alone never refuses a key, it only logs a warning: it is sealed once and
+never again, so it predates any key change made since. With no sealed data at
+all, the first controller's key defines the installation. The check proves that
+a controller's key is one the installation accepted, not that it opens every
+sealed item: data sealed under a key no controller has configured any more stays
+unreadable.
+
+A controller of an HA installation with no wrapping key configured opens nothing
+sealed. It does not contend for execution leadership while the installation has
+a key canary or, with none, sealed data (what a stored run sealed, or a wrapped
+data key of a store above): it logs \`refusing execution leadership: this
+controller has no wrapping key\` with the remediation and reports \`not_ready\`
+(\`reason: wrapping_key_missing\`), rechecking every 30 seconds. Configure the
+installation's key on it. With no canary, it walks every store before it
+contends: each step reads the same windows as a keyed controller's check (the
+last 64 rows of each store and the next 1024 in primary-key order; for run live
+tables the last 4 and the next 256 on PostgreSQL or 16 on SQLite; for sessions
+the 64 expiring last), the next step resuming where the previous one stopped,
+and it contends only once every store has been read to its end with nothing
+sealed found. The steps follow one another 50 milliseconds apart, each a
+bounded read through an index, so an installation with large stores takes
+longer to conclude (a store of N rows takes about N/1024 steps; run live tables
+N/256 on PostgreSQL, N/16 on SQLite); meanwhile the controller reports
+\`not_ready\` (\`reason: wrapping_key_requirement_checking\`). Nothing records the
+conclusion: every start of a controller without a key walks again (a recorded
+conclusion would hide sealed data written after it). What stored runs
+sealed is counted at the first step and at the step that completes the walk.
+One sealed item is enough, so a step stops at the first store whose windows
+hold one; the controller then refuses, and its next check, 30 seconds later,
+walks from the beginning again. A step that fails leaves the walk where it was.
+A walk reads each store once in primary-key order, so a row sealed while it
+goes on, behind its position in the store that ends last, is not found by it;
+that needs a keyed controller sealing data with no canary recorded, which only
+one contending unverified does, and its canary, once recorded, stops the
+keyless controller (below). Configure the key on every controller of an installation that uses
+one rather than relying on this check. Each step is bounded by the time each
+store's read may take (5 seconds each, 45 seconds with the canary reads), so a
+slow but working database completes it. When a step cannot complete (the database
+does not answer in time) the controller does not contend: it fails closed,
+retrying with a backoff of up to 10 seconds, and after 30 seconds of failures
+logs \`refusing execution leadership: this controller has no wrapping key and
+could not check whether this installation uses one\` and reports \`not_ready\`
+(\`reason: wrapping_key_requirement_unknown\`) until a check completes. An
+installation that never used a key is otherwise unaffected: its controllers
+contend once their walk concludes, which takes one step when the stores are
+small. So is a single-active controller (no \`APEXLOAD_CONTROLLER_HA\`), which makes no
+wrapping key check at all. A controller without a key that contends keeps
+checking every 30 seconds: once a keyed controller records a canary, it stops
+contending (a leading one steps down). To run an HA installation without a key
+on purpose (no controller without the key can open what the key sealed; the
+rebind changes no sealed data), stop the other controllers and start one
+without a key once with
+\`APEXLOAD_WRAPPING_KEY_REBIND=1\`: the canaries are replaced by a keyless marker
+that lets controllers without a key contend, until a keyed controller's first
+check records a canary over it.
+
+To rotate the wrapping key, roll out twice, on every controller:
+
+1. Keep the old key active and set the new key as the previous key, in one of
+   \`APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY\`,
+   \`APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID\` (for example the next version of
+   a versioned Key Vault key) or \`APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID\`. At most
+   one previous key may be configured: setting more than one is a configuration
+   error (\`reason: wrapping_key_configuration_invalid\`). Each controller can then
+   open what either key seals, and tries to record the new key's canary. Before
+   step 2, check that the \`metadata_store\` readiness check of every controller is
+   \`ready\`. While it is \`degraded\` the new key's canary may not be recorded:
+   - \`reason: wrapping_key_previous_unrecorded\`: the new key could not seal it
+     (for example a key-service permission not granted yet, or the store
+     failed). The controller retries it, from every 30 seconds backing off to
+     every 4 minutes; fix the cause and wait for the reason to clear.
+   - \`reason: wrapping_key_unverified\`: the key service could not be reached
+     when the controller started, so it contends without the check (below) and
+     completes it, recording the canary, once the key service answers.
+   - \`reason: wrapping_key_canary_set_full\`: the set is full. Reset it with a
+     rebind (below) while the old key is active and the new key previous.
+   - \`reason: wrapping_key_rebind_set\`: unset \`APEXLOAD_WRAPPING_KEY_REBIND\`
+     first; the message names any other condition that also applies.
+2. Make the new key active and set the old key as the previous key. New data is
+   sealed with the new key; what the old key sealed still opens.
+
+A controller still on the old key that restarts during the rollout is accepted.
+A mistyped new key opens no canary in step 2 and is refused, while correctly
+configured controllers are never locked out; a mistyped previous key in step 1
+only adds a canary no key uses (one of the 32). There is no rewrap tool: keep the
+old key configured as the previous key for as long as data it sealed exists.
+
+A rebind replaces the canaries with one for the active key (and one for the
+previous key, if configured): use it to clear a full set, or when the
+installation's key was replaced on purpose and the old key is gone. A rebind
+records keys only: it opens, re-seals and deletes no sealed data. What only a
+key that is no longer configured opens was unreadable before the rebind and
+stays so after it; keep the old key as the previous key instead if you still
+have it. Stop the other controllers and start one with
+\`APEXLOAD_WRAPPING_KEY_REBIND=1\`: the first check of that process that completes
+applies it (a check that cannot reach the key service does not use it up).
+Unset the variable afterwards; while it is set the controller warns and the
+\`metadata_store\` readiness check is \`degraded\` (\`reason:
+wrapping_key_rebind_set\`). A key service that cannot be reached is retried; after
+30 seconds of such failures in a row the controller contends without the check,
+but never once its key was refused. It then reports \`degraded\` (\`reason:
+wrapping_key_unverified\`) and completes the check in the background. A rebind
+requested for that start (\`APEXLOAD_WRAPPING_KEY_REBIND=1\`) that no check could
+use yet is applied by the background check once the key service answers. A key
+the installation does not know is then reported \`not_ready\` (\`reason:
+wrapping_key_mismatch\`) and logged with the remediation (each distinct condition
+is logged once); a controller that leads
+at that moment steps down (at the next check if it acquired the term while the
+refusal was being recorded) and does not contend again until a later background
+check accepts its key. It marks its adoptable runs for hand-off, but that rarely
+saves them: their key material (the runs it started, and the rotated tokens of
+runs it adopted) is sealed with the refused key, which a successor can open only
+if it has that key configured, for example as a previous key it could not record
+a canary for because the set is full. Otherwise the successor holds them, and
+they end \`FAILED\`, or \`ABORTED\` for an operator stop, once their generators
+confirm they stopped.
+
+The \`metadata_store\` check reports one reason. \`not_ready\` reasons, in order:
+\`wrapping_key_configuration_invalid\`, \`wrapping_key_unverified_sealed_data\`,
+\`wrapping_key_refused\`, \`wrapping_key_missing\`, \`wrapping_key_requirement_unknown\`,
+\`wrapping_key_mismatch\`, then \`wrapping_key_checking_sealed_data\` or
+\`wrapping_key_requirement_checking\` (a walk of the stores before contending, by
+a controller with or without a key); while
+\`APEXLOAD_WRAPPING_KEY_REBIND\` is set their message says so as well. \`degraded\`
+reasons, in order: \`wrapping_key_rebind_set\`,
+\`wrapping_key_unverified\`,
+\`wrapping_key_refused\` (a refusal seen while contending or leading) or else
+\`wrapping_key_unreachable\`, \`wrapping_key_canary_set_full\`,
+\`wrapping_key_previous_unrecorded\`; the first that applies is the reason, and the
+message names every one that applies. \`wrapping_key_refused\` is therefore
+\`not_ready\` for a controller the start-up check or the background recheck keeps
+from contending, and \`degraded\` for one that contends or leads (the periodic
+check, or a recheck while leading).
+
+**Rolling updates and the walk.** A \`not_ready\` answer is HTTP 503 on
+\`/api/v1/system/readiness\`, the controllers' Kubernetes readiness probe in the
+shipped manifests and Helm chart (liveness and the Helm startup probe use
+\`/api/v1/system/health\`, which the walk does not affect). A controller that is
+still walking the stores (\`wrapping_key_checking_sealed_data\` or
+\`wrapping_key_requirement_checking\`) is therefore not Ready, and a rolling
+update does not terminate the old controllers, the leader among them, until a
+new one has finished its walk and contends. Every start of a controller without
+a key walks again, and so does a keyed controller's first start on an
+installation with no canary (for example when a key is first added to an
+installation that ran without one), so on an installation with large stores a
+rollout step can take minutes: raise the Deployment's \`progressDeadlineSeconds\`
+(and any \`helm --wait\` timeout) above the walk's duration if a rollout is
+reported as stalled. If every controller restarts at once, none is Ready, and
+none leads, until the first walk completes.
+
+Once a controller contends, it seals and opens a random value with its active key
+every 5 minutes (two key-service calls). While that fails (the key service
+stopped answering, a permission was removed, the key was disabled after
+start-up), the check is repeated from every 30 seconds backing off to every 5
+minutes and \`metadata_store\` is \`degraded\` (\`reason: wrapping_key_refused\` for a
+refusal, \`wrapping_key_unreachable\` otherwise): a takeover by that controller
+now would hold the continue-policy runs. It affects neither leadership nor
+contention. The check sees only the active key; a previous key that stopped
+working is not noticed until a takeover needs it.
+
+During a takeover the new leader prepares every orphaned run (opens its key
+material and records its adoption intent), one run per worker, up to 64 at a
+time, within one 10-second preparation window, before it claims the generators;
+the claims then have their own 15 seconds. Both fit, with the acquisition and a
+margin, inside the generators' default 45-second adoption grace. Preparing a run
+takes, one after another, one key-service call for its prior token, one per
+pending adoption intent, one for its pinned-secret snapshot if it has one, one
+per durable live table, and one to seal its successor token; on a key ring whose
+active key does not open what a previous key sealed, each of those opens tries
+both keys. With \`c\` calls a run at \`l\` seconds a call, and a key-service request
+quota of \`q\` calls a second for the key (see your provider's documented
+quotas: Azure Key Vault limits key operations per vault, AWS KMS limits
+cryptographic requests per account and Region), a takeover prepares about
+min(64 x floor(10 / (c x l)), 10 x q / c) runs; the others are held. Calls
+beyond the quota are throttled; a throttle is retried, but the runs not
+prepared by the end of the window are held all the same. What happens to each
+run:
+
+- A key-service call that fails transiently is retried for that run, waiting
+  from 0.2 up to 1 second between attempts, until the window ends: a service
+  that cannot be reached or does not answer (a black-holed egress hangs until
+  the window ends), a throttle (HTTP 429, \`ThrottlingException\`), a server error
+  (5xx), and a credential the service rejects or that cannot be obtained (an
+  expired token or bad signature, Azure Key Vault 401, a missing workload
+  identity). A metadata-store error while the run's live tables or rendezvous
+  are listed, claimed or read, its project tables attached, or the project's
+  live table policy or the run initiator's permission to write those tables
+  read (a store restarting or failing over, a statement or connect timeout), is
+  retried the same way and holds the run if it lasts the window; the store's
+  answer about that state itself (missing, claimed by another term, closed,
+  corrupt, over its recovery limit, changed under the restore, its project
+  gone, live tables disabled for the domain, or the initiator no longer active
+  or allowed) ends the run as before. A live table this controller cannot
+  restore yet for a reason that ends on its own is retried the same way: a
+  project table still served by this process's actor of an ended term (a term
+  rotation in the same process; the calls waiting in that actor end at once,
+  so it drains within a retry), being checkpointed for an idle release, or with
+  an operation still in flight, and live table memory held for the moment by
+  another in-flight recovery reservation (another run being prepared, or a
+  project table, or a retained instance of one, being created or loaded, by an
+  ordinary API call or the maintenance sweep as well as by another run's
+  restore) or by a project table being released (checkpointed for an idle
+  release), when the run's tables fit once those end. Memory held
+  by this controller's running runs' live tables and its other loaded project
+  tables is not freed within the window: a run whose tables do not fit beside
+  them, even once the reservations and releases end, ends as before.
+- A failure that retrying cannot change holds the run at once: its key material
+  was sealed by another key (its key id names a key that is not configured, or
+  the key rejects it), the ciphertext lacks its KMS encryption context, or the
+  key service refuses the key, either the active key or a previous key that
+  sealed the run (Azure Key Vault 403 or 404; AWS KMS \`DisabledException\`,
+  \`KMSInvalidStateException\`, \`AccessDeniedException\` or \`NotFoundException\`).
+- A run still not prepared when the window ends, including one whose turn never
+  came, is held.
+- A held run is offered to no generator, so the claims fence it, and it stays
+  \`STOPPING\` until its generators confirm its work stopped (or an administrator
+  attests it); it then ends \`FAILED\`, or \`ABORTED\` for an operator stop. When the
+  hold itself cannot be written (the metadata store failed), it is retried in
+  the background while that leader's term lasts and until shutdown; meanwhile
+  the run shows \`RUNNING\` with no runtime, and a later takeover pass of the same
+  term leaves it to that hold (the hold is never written over a run that has a
+  runtime). An operator stop or CI abort of such a run writes the hold at once,
+  as a stopping run, with the stop's actor. An operator stop then ends it
+  \`ABORTED\`, except that a run whose outcome was already decided \`FAILED\` keeps
+  \`FAILED\`; a CI abort records its reason and ends it \`ABORTED\`. A run still
+  under its evacuation journal is held as an interrupted evacuation instead: a
+  stop or CI abort writes that hold at once with the stop's actor and, as for an
+  already-held run, changes nothing else (the hold's reason is kept, a CI
+  abort's reason is not recorded, and the attestation or the generators' proof
+  decides the outcome). If that write fails too, or another write of the hold
+  is in progress at that moment (any of them: the takeover pass's first write
+  as well as a background retry), the stop answers \`503\` with \`Retry-After\`;
+  the stop's actor is written with the hold either way, by the write in
+  progress or by the background retry (once the store answers), and retrying
+  the stop is safe. A stop that arrives
+  once the retry can no longer write the hold (its term ended, or the
+  controller is shutting down) takes the ordinary stop path.
+- A stop, abort or CI abort of a run that is already held (as interrupted, or
+  as an interrupted evacuation) answers successfully and changes nothing but
+  who stopped it, if no one was recorded yet: no stop reaches the generators,
+  and the held reason, with its decided outcome, is kept. If recording who
+  stopped it fails, the request answers \`503\` with \`Retry-After\`; nothing else
+  changed. These \`503\` answers carry the code \`run_stop_record_retry\` and a
+  \`ref\`; the store's error is in the controller log under that ref, not in the
+  answer. A stop or abort that reaches a replica that is not the execution
+  leader answers \`503\` with code \`not_execution_leader\` and \`Retry-After: 1\`;
+  retry it against the leader. A CI abort that fails for
+  any other reason answers \`409\`.
+
+The runs that were prepared are claimed, and recovery completes: a key-service
+fault never keeps admission closed, and the takeover is neither retried nor
+handed to another controller for runs that could not be prepared.
+
+Known limitation: a key-service fault on the new leader holds every
+continue-policy run it affects, and those runs end \`FAILED\` (or \`ABORTED\` for an
+operator stop), even when the fault is only that controller's (a missing
+workload identity, a black-holed egress, a key permission granted to the other
+controllers' identity but not to this one), or when the key service is merely
+slower than the capacity above allows. Another controller does not take them
+over automatically. A controller whose identity alone may not use a previous key
+is still accepted (its active key opens a canary), reports \`metadata_store\`
+\`degraded\` with \`reason: wrapping_key_previous_unrecorded\` because it cannot
+check that key, and holds the runs sealed under it at a takeover. Before
+failovers and rollouts, make sure every controller can reach and use the
+wrapping keys, and that no controller's \`metadata_store\` readiness check reports
+a \`wrapping_key_*\` reason. Readiness covers the active key continuously (the
+periodic check above) and a previous key only at start-up and while its canary
+is being recorded; the key-service latency is not checked.
+
+Inspect \`/api/v1/system/execution-readiness\` for recovery/admission state and the
+run's continuity history for adopted generations and observation gaps. Every
+replica's answer also names the lease as the lease store records it, under
+\`execution_lease\`: \`state\` (\`held\`; \`expired\` once the last holder's term
+ended or lapsed and no controller holds it yet; \`absent\` when no controller
+ever held it; \`unavailable\` when the lease store could not be read),
+\`generation\` (the term) and \`observed_at\` for every caller; and, for an
+authenticated caller only, \`holder\` (the controller identity:
+\`APEXLOAD_CONTROLLER_ID\`, or the host name and an instance ID; never the owner
+token that fences its writes), \`holder_is_self\`, \`acquired_at\` and
+\`expires_at\`. Give every replica its own \`APEXLOAD_CONTROLLER_ID\`, or leave it
+unset, so the holder names one controller. The route itself stays
+unauthenticated, as the ingress, load-balancer and EndpointSlice checks need:
+an anonymous caller, or one whose credential (API key, session or
+trusted-proxy identity) does not authenticate, gets the same status and the
+lease's \`state\` and \`generation\` but no controller identity or term times;
+send the credentials you use for the API (for example
+\`Authorization: Bearer <api key>\`) to see the holder. With authentication off
+(\`dev\` or \`disabled\` mode) every caller counts as authenticated, as on every
+other route. \`execution_leader\` is computed live for each answer, while
+\`execution_lease\` comes from the shared read below and can be up to a second
+old: for about a second after a takeover or a step-down the two can disagree
+(a new leader can answer \`execution_leader: true\` with \`state\` \`expired\` and
+the previous holder's identity and generation, and a replica that just stepped
+down can answer \`false\` while \`execution_lease\` still shows itself holding).
+Read the pair again after a second before acting on a mismatch. The lease row is read at most once a second,
+with a 500 ms bound, and the read never changes the readiness status: a
+follower answering while the leader recovers, or while the lease store is
+unreachable, answers exactly as before with \`state\` \`unavailable\` in the
+second case. The same values are exported as \`apexload_execution_leader\`,
+\`apexload_execution_lease_observed\`, \`apexload_execution_lease_generation\` and
+\`apexload_execution_lease_holder\` (see [Observability integrations](OBSERVABILITY_INTEGRATIONS.md)),
+whose \`holder\` label names the controller identity to any scraper:
+\`GET /metrics\` is not behind the API's authentication, so protect it with
+\`APEXLOAD_METRICS_TOKEN\` and/or a dedicated \`APEXLOAD_METRICS_ADDR\` listener
+restricted by NetworkPolicy. Missing
+observations remain gaps, not zero load. Autonomous generator-driven phases
+(\`ramp_up\`, \`target_duration\`, \`ramp_down\`, pre/post resource baselines, and
+duration completion) continue through the orphan gap, whereas controller-driven
+shapes (stage schedules, traffic profiles, goal-oriented TPS, and sustained-P99
+auto-stop) hold their last target during the gap and jump to the current schedule
+position upon adoption (or finalize \`COMPLETE\` if the run duration elapsed during
+the gap). Verify terminal archive completeness; partial or missing generator
+evidence cannot become a complete result merely because execution reached a
+terminal status.
+
+Each failover record's unobserved gap (\`last_observed_at\` to \`adopted_at\`,
+\`gap_seconds\`) starts at the latest moment a controller is known, from the
+store, to have observed the run: normally the newest live-metrics sample the
+lost leader persisted, so the gap is at most one metrics tick longer than the
+outage. When the store has no newer observation it starts at the previous
+failover's adoption (a leader lost before its first sample), then at the run's
+start. The successor reads the history within the adoption pass, for at most
+2 s; when the read fails or times out, the gap starts at the latest of the
+previous failover's adoption and the checkpoint's arming time instead, an
+estimate the controller logs ("its failover gap is an estimate"). A leader lost after the load finished (while it collected archives) has
+its last sample at the end of the load, so the gap includes the archive
+collection time. Both ends are read from different controllers' clocks: a
+lost leader whose clock ran ahead records a gap of \`0.0 s\`, never a negative
+one. Every adoption records a gap; a record with none (\`n/a\` in the report,
+"Not recorded" in the dashboard) was written by an older release.
+
+A run that ends keeps, in \`tests.continuity_checkpoint_json\`, only what a
+finished run still needs: its failover history (report, API, comparisons),
+its participant targets (an archive collection retry still pending reads
+them), and the sealed pinned secrets (a support bundle's redaction opens
+them). The sealed run-supervision token, the adoption intents and the
+per-generator stop proofs are dropped in the transaction that writes the
+run's terminal status, whichever write it is (a status transition or a full
+save, such as a run aborted while it was still initializing); its telemetry
+recovery checkpoint is dropped there too. A failed-closed evacuation journal
+left in the column keeps its topology, fenced source and failover history;
+the checkpoints it nests lose their sealed tokens, adoption intents and stop
+proofs. Rows of runs that ended before this release are not rewritten.
+
+A run aborted by a controller, for example a fail-policy run that a
+gracefully stopped leader stops on a rolling restart, sends a \`test_aborted\`
+notification. Subscribe webhooks to \`test_aborted\` (Settings → Integrations →
+Notifications) to be told; its \`aborted_by\` condition is \`user\`,
+\`controller_shutdown\`, \`controller_failover\` or \`controller\`. Webhooks with
+no event filter already receive it. The origin is held in the memory of the
+controller that ends the run: a lost leader's shutdown stop that a successor
+finishes is reported as \`controller_failover\`, and a stop recorded with an
+operator (\`stopped_by\`) as \`user\` on any controller. A run a plan's Stop
+plan ends before it started is reported as \`user\` when a user stopped the
+plan, \`controller\` otherwise. When a shutting-down controller closes its
+notification dispatcher, it admits no new deliveries but waits for the ones
+already admitted (such as the \`test_aborted\` of a run its stop pass ended),
+retries included, for up to 10 seconds of its 30-second shutdown deadline
+(inside the Deployments' 45-second \`terminationGracePeriodSeconds\`), keeping 2
+seconds for the rest of the teardown. A delivery still in flight then is
+cancelled; the controller logs \`notification deliveries cancelled at the
+shutdown deadline\` with the number cancelled.
+
+\`scripts/ha-failover-harness.sh\` waits on \`/api/v1/system/health\` for each
+controller before it starts the run.
+
+The archived HA design record (\`docs/archive/plans/HA_RUN_CONTINUITY_2026-10-19.md\`)
+preserves historical decisions, protocol details, and measured controller-failover
+results. Follow the [node storage recovery procedure](ARCHIVE_SOURCE_RETENTION.md#node-storage-recovery)
+for worker and volume state restoration. Combined controller/generator loss and
+production multi-node qualification remain tracked in the
+[node-failure readiness ledger](NODE_FAILURE_READINESS_PLAN.md); controller-only
+adoption and same-host trials do not close external cloud node-loss gates.
+
+### Resolving an unproven generator evacuation
+
+A canceled evacuation can stay \`STOPPING\` when a restarted replacement rejects
+the old generation and cannot acknowledge an exact-generation stop. For the
+current controller's canceled run with a durable evacuation journal, automatic
+cleanup makes one initial round and at most five retry rounds. Each participant
+RPC retains its existing bounded timeout and retry count. Exhaustion records
+\`automatic evacuation stop retries exhausted\` durably before the worker retires.
+A failed diagnostic write remains retryable without sending more stop rounds.
+
+Three opt-in controller flags extend successor reconciliation across earlier
+evacuation journal phases (verified in local in-process and fault-harness tests;
+not yet qualified on a multi-node cloud cluster):
+
+- \`APEXLOAD_EVACUATION_ROLLBACK_RECOVERY=true\`: enables version 4 evacuation journals so a successor controller rolls back an interrupted \`prepared\` or \`staged\` evacuation to its prior topology and releases pending replacement capacity. The rolled-back replacement also leaves the run's archive collection sources, so the run's archive does not require it (as for a clean rollback by the evacuating controller; see [rolled-back evacuation candidates](ARCHIVE_SOURCE_RETENTION.md#rolled-back-evacuation-candidates)). If the evacuating controller cannot write that retraction, it keeps the \`prepared\` or \`staged\` journal instead of restoring it, so a successor can roll back again; until a later evacuation retries the retraction and restores it, the run starts no new evacuation. A run whose archive stage still could not retract a candidate fails with an error naming rolled-back evacuation candidates that are still required archive sources.
+- \`APEXLOAD_EVACUATION_ROLLFORWARD_RECOVERY=true\` (with rollback recovery enabled): enables version 5 journals recording the replacement's staged duration and a \`replacement_committing\` mark before \`CommitWork\`, allowing a successor to adopt surviving shards plus a committed replacement, commit replacement capacity, and then clear the journal (holding the run \`STOPPING\` if commit proof is absent).
+- \`APEXLOAD_EVACUATION_REPLACEMENT_RESTART=true\` (with rollback and roll-forward enabled): enables version 6 journals so that when a source was fenced for an eligible stateless-HTTP workload whose replacement never committed (or was not adopted) and the old replacement's acknowledged epoch claim proves it runs nothing of the run, the successor restarts the moved share on another eligible load generator bounded by its journaled duration.
+
+The run remains \`STOPPING\`; its possible participants and capacity stay held.
+The run error preserves the original cause, unresolved stop errors and the
+resolution action. A canceled controller context, expired lease, missing
+heartbeat, Kubernetes \`NotReady\` state or reused pod name is not proof that a
+process stopped. Do not erase epochs or change the global owner generation to
+force cleanup.
+
+A system administrator may use
+\`POST /api/v1/tests/{id}/interrupted-stop/resolve\` only after independently
+establishing that **every generator process that could execute the run is stopped
+or fenced**, including staged replacements and old process incarnations. Send
+\`{"attestation":"all-generator-processes-stopped","note":"<operator evidence>"}\`.
+The route is audited. A missing attestation is rejected; an active runtime or an
+already resolved run is ineligible. Transient persistence/ownership failure
+returns an error and must not be treated as successful resolution.
+
+A successful resolution first persists \`FAILED\` and the explicit proof while
+preserving the cause. Cleanup then closes retained transports and reconciles
+archive failure and capacity. Missing archive evidence stays incomplete;
+capacity that lacks its own safe-release proof stays quarantined. The operation
+does not create a successful result, advance the execution epoch or delete
+retained source evidence. Successor recovery continues to use its existing
+all-participant process-fence protocol. Terminal/stale-runtime cleanup and runs
+without an eligible evacuation journal retain their existing cleanup contracts.
+
+The same-leader intervention review records the local failure, persistence and
+authorization regressions. Deployed
+multi-host failure qualification remains pending. Historical successor proof
+wording remains readable. Older controllers do not recognize the new same-leader
+proof for post-terminal cleanup; retain the record and upgrade the cleanup owner
+instead of erasing its journal or inventing another acknowledgement.
+
+### Restart Contracts
+
+| Condition | Expected behavior |
+| --- | --- |
+| Controller restarts with queued tests | Reload queued tests and continue capacity/start reconciliation |
+| Controller restarts during local run | The successor claims the new execution term and marks an unresolved in-process run failed; a committed terminal manifest can be recovered through the archive outbox |
+| Controller restarts during distributed run | Default \`fail\` policy stops stale work and fails unresolved runs without replaying the start. An armed \`continue\` run can be adopted within its grace; failed adoption must reconcile stopped work. Retained terminal artifacts remain eligible for archive recovery |
+| Scheduler restarts | Evaluate persisted \`next_run_at\` values and materialize due schedules once |
+| Archive writer restarts mid-run | Preserve partial files for diagnosis; final manifest is written only after successful finalize |
+| Dashboard static assets missing | API remains available; \`platform_integrations.dashboard_static_assets\` reports \`degraded\` on \`GET /api/v1/system/readiness\` |
+
+### Production Readiness Surface
+
+\`GET /api/v1/system/readiness\` returns a machine-readable readiness response (see [Readiness Gate](#readiness-gate) for the expected production check states). Overall status is \`ready\`, \`degraded\`, or \`not_ready\`; \`not_ready\` returns HTTP 503 so Kubernetes readiness probes can hold traffic away from an unsafe controller.
+
+The dashboard renders this payload in **Monitoring** (\`#/monitoring?category=overview\`), including the aggregate state, per-check state, messages, and detail fields. Use this surface before release windows or controller maintenance to confirm the backend readiness probe matches what platform users will see.
+
+### Upgrade And Migration Policy
+
+SQLite remains suitable for local development and single-node evaluation. PostgreSQL is the production target for shared enterprise deployments because controller replicas and singleton leases need shared transactional coordination.
+
+Archive bundles carry schema versions in both metadata and manifest files. Readers should preserve backwards compatibility for supported archive schema versions and expose report-completeness warnings for missing optional files.
+
+Dashboard static assets are versioned with the controller binary. Production rollout should build the dashboard before packaging the controller and verify that root SPA routing serves \`index.html\`.
+
+Metadata schema (fresh baseline): this release starts from a new database
+schema, recorded as version 100 (\`baseline\`) in \`schema_migrations\` with a
+per-dialect fingerprint. It creates its schema only in an empty database and
+does not upgrade a database an earlier build created. Building the baseline
+in an empty PostgreSQL schema is one transaction of about 930 statements, one
+round trip each: on a high-latency database the first start can take
+minutes. A liveness kill part way rolls the build back, and the next start
+begins it again, so the pod could crash-loop: the Helm chart's controller
+therefore has a startup probe (\`controller.startupProbe\`, 10 s × 180 = 30
+minutes by default) that holds liveness off until the first answer; raise
+\`failureThreshold\` for a slower database. At startup,
+before any DDL, the controller decides:
+
+- **Empty database** (no tables with names APEX Load uses, and no object of
+  another application with a name the baseline gives one of its own indexes,
+  triggers, sequences, types or functions; on PostgreSQL, in the schema the
+  first entry of \`search_path\` names): it builds the whole schema in one
+  transaction, creating every object without \`IF NOT EXISTS\`, checks every
+  named index and trigger is on its table, and records the baseline row. A
+  failure leaves the database empty. Replicas starting together build it once.
+- **At the baseline** (the version 100 row is present, its fingerprint
+  matches this build and every baseline table exists): no DDL runs, except
+  the opt-in TimescaleDB setup (\`APEXLOAD_TIMESCALEDB\`). Tracking triggers
+  that are missing, disabled or set to fire only on replicas, named indexes
+  and triggers missing or on another table, and scripts without a content
+  revision are logged as warnings (\`the database schema differs from this
+  build's schema\`, then one \`schema drift\` line per difference) and listed as
+  \`drift\` in the schema status and on the database page, and so is an
+  \`insert_seq\` column dropped by hand, left without its default, or whose
+  sequence was dropped (none is re-added; see **Schema drift and repair
+  mode** below for what \`APEXLOAD_SCHEMA_REPAIR=1\` re-creates); they never
+  stop the start. On PostgreSQL the trigger functions
+  are checked too: one whose body or \`search_path\` is not the baseline's for
+  this schema is refused (\`trigger_functions_changed\`, below), because
+  writes would then bump no counter, or another schema's. Repairs of rows the
+  start makes on every start are skipped with a warning when the database or
+  the login may only read, so a read-only SQLite file or a read-only
+  login still opens; a login that may not read every baseline table (SELECT on
+  the table, or on each of its columns) fails the start (\`may not read N
+  tables\`), and so does a login that may insert into \`audit_events\` or
+  \`object_activity_events\` (INSERT on the table or any of its columns,
+  directly, through a role or through PUBLIC) but has neither USAGE nor
+  UPDATE on that table's sequence (\`audit_events_insert_seq\`,
+  \`object_activity_events_insert_seq\`), without which every such insert
+  fails (\`has no USAGE on the sequence ...\`, naming each one missing). A
+  login that is not the schema's owner needs USAGE on the schema; SELECT,
+  INSERT, UPDATE and DELETE on every table (SELECT alone for a read-only
+  controller); and USAGE (or UPDATE) on both sequences, for example \`GRANT USAGE ON SCHEMA apexload TO app;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA apexload TO
+  app; GRANT USAGE ON SEQUENCE apexload.audit_events_insert_seq,
+  apexload.object_activity_events_insert_seq TO app;\`.
+- **Anything else is refused** and nothing in the database is changed. The
+  start fails with \`database refused (<cause>): <where> cannot be opened by
+  this build: <what was found>. <what was left unchanged> <what to do>\`, for
+  example \`database refused (pre_baseline): this SQLite database cannot be
+  opened by this build: ...\`. What was left unchanged reads \`Nothing in it
+  was changed.\` for PostgreSQL; for a SQLite database in WAL mode \`Nothing
+  in it was changed: the database file and its -wal are left unchanged; a
+  -shm index file may be created.\`; and for one in a rollback journal mode
+  \`Nothing in it was changed: the database file and its -journal are left
+  unchanged.\` The controller and the desktop app log \`database refused\` with
+  the \`cause\`, \`where\`, \`detail\`, \`remedy\` and \`start_fresh\` fields. The
+  message never suggests deleting the old database.
+
+A SQLite file is inspected in place before the store's own pragmas run,
+through the target of a symbolic link, by a read-only connection. A
+rollback-journal file is read read-only, creating no file: the database file
+and its -journal are left unchanged. For a WAL file, the database file and
+its -wal are left unchanged; a -shm index file may be created. A WAL file with a \`-wal\`
+(it was not closed cleanly, or another process has it open) is read with
+\`mode=ro\` and its real \`-shm\`, which SQLite may create or update and the
+controller never removes; a WAL file without a \`-wal\` is read with
+\`immutable=1\`, which creates no sidecar. In a directory the controller may
+not write, a WAL file without a \`-wal\` (closed cleanly) is inspected and, at
+the baseline, opened read-only that way, whether the file itself is writable
+or not and whether a \`-shm\` is left over or not; one with a \`-wal\` is refused
+as \`cannot_inspect\` (\`read-only directory\`, with SQLite's own error). A busy
+read (another connection holds a lock it needs) is retried for up to 10
+seconds. A page that does not parse is read again only while another process
+shows signs of writing the database (the database file or its \`-wal\` changed
+size or modification time, or, checked on Unix, another process holds a
+writer's lock: the \`-shm\`'s WRITE or CHECKPOINT byte in WAL mode, the
+database file's RESERVED or PENDING byte in a rollback journal mode), within
+the same 10 seconds; otherwise the file is damaged and is refused at once as
+\`corrupt\`. A process that only has the database open (an idle \`sqlite3\`
+shell, a backup tool, another controller) is no such sign, so a damaged
+database it holds open is still refused as \`corrupt\` at once. A database that stays busy or
+keeps changing past the deadline fails the start with SQLite's error and
+\`start again\`, which is not a refusal and offers no Start fresh. A refusal
+is confirmed by a second inspection before it is reported. A damaged
+rollback-journal file is refused as \`corrupt\` too, and so is a file that
+starts with the SQLite header but whose header is damaged (a page size or
+payload fractions SQLite rejects: \`file is not a database\`); a file without
+the SQLite header keeps the driver's own error. A header naming a file
+format version above 2 is \`corrupt\` too (no SQLite release writes one; a
+future format would change the header string), and so is a schema format
+number above 4 (header bytes 44 to 47); with a \`-journal\` beside a
+rollback-journal file the header is judged after the hot-journal decision
+(SQLite rolls a hot journal back before it reads the header, so a page 1
+torn mid-write is judged on the rolled-back copy). The file is inspected as
+a WAL database when the header's read version (byte 19) says WAL or a
+\`-wal\` exists (SQLite opens one that exists, and creates a \`-shm\` for it).
+Whenever a \`schema_migrations\` table can be read, a version newer than this
+build's decides first: \`newer_build\`, whatever else a newer build changed (a
+table it turned into a view, a view under a retired table name). A schema SQLite
+cannot parse (\`malformed database schema\`, whatever follows: a syntax error,
+an unknown table option, datatype, function or collation, a statement naming
+a missing table or column, an invalid root page) is read again, still
+read-only, with the statements that do not parse skipped, and its ledger
+decides (that read drops the \`_pragma\` parameters of \`APEXLOAD_DB\` but
+\`busy_timeout\`: the driver runs them in sorted order, and one that needs the
+schema, such as \`cache_size\`, would run before it): newer than this build is
+\`newer_build\` (no Start fresh: open it with the build that wrote it); a ledger this build knows (its own baseline, a
+pre-baseline one, a different draft of the baseline, a baseline missing
+tables) is \`corrupt\`, with Start fresh and the backup advice (at the baseline
+the detail says the database holds an object this build cannot parse: damage,
+or an index or view a newer SQLite added); no APEX Load tables at all is
+\`foreign_objects\`; and only when the ledger cannot be read either (that read
+fails, or the ledger table's own statement does not parse: never a foreign
+ledger) is it \`corrupt\` when that read fails on a damaged page, for an
+invalid root page or an orphan index, or when the ledger table's stored
+statement is plainly damaged (not \`CREATE ... TABLE schema_migrations\`), and
+\`cannot_inspect\` (\`unparsable_schema\`) otherwise, with no Start fresh: a
+newer build most likely wrote it; open it with that build, or restore a
+backup. A
+rollback-journal file with a hot journal is refused as \`hot_journal\` when it
+is read-only, or when \`APEXLOAD_DB\` opens it read-only (\`mode=ro\`; when
+both hold, the refusal names the read-only file and mentions \`mode=ro\`); a
+writable one is decided on a copy of it and its \`-journal\` in
+a private \`.apexload-inspect-*\` directory beside it, and opened normally
+(which rolls the journal back) unless it would be refused anyway. The start
+holds that directory's \`owner.lock\` while it copies and checks (an exclusive
+lock on Unix, an open handle on Windows) and removes the directory when it
+is done. Before the copy, inspection directories a stopped start left (no
+start holds their \`owner.lock\` and it is more than 10 seconds old, or dated
+more than a minute in the future; or, without an owner file, the directory
+is older than a minute or dated more than an hour in the future) are
+removed, and the free space beside the
+database is checked (the database plus twice its \`-journal\`: the copies,
+and the copy's rollback, which can write the journal's pages back past the
+end of the copied file): when there is too little the start is refused as
+\`hot_journal\` with \`not enough free space beside the database to check it
+safely (needs N bytes, M free)\`, and when the copy cannot be made for
+another reason (a read-only folder, say) with \`a copy to check it safely
+could not be made beside it\` and the copy's error; a copy that was made but
+could not be read is refused with SQLite's error. The database file and its
+\`-journal\` are stamped before and after the copy (size, modification time,
+the file's identity: inode and device on Unix, volume and file index on
+Windows, and on Unix the change time): a \`-journal\` that disappears while it
+is copied, or either file changing or being replaced, even with the same
+size within one timestamp tick (another program rolled the journal back and
+wrote meanwhile), makes the start check the database again, up to three
+times. A refusal decided on a copy is reported only when a second,
+independent copy gives the same cause; otherwise the check starts again.
+\`mode=ro\` in \`APEXLOAD_DB\` opens the database read-only.
+
+| Cause | What was found | What to do |
+| --- | --- | --- |
+| \`pre_baseline\` | A ledger from a build before the new schema (versions up to 98) | Start this build on a new, empty database or PostgreSQL schema. Keep the old database and the old build if you need its data |
+| \`tables_without_ledger\` | Tables with names APEX Load uses, but no \`schema_migrations\` | Use a new, empty database or schema |
+| \`foreign_objects\` | A view, index or other non-table object with a name APEX Load uses for a table, or, in a database with none of its tables, an index, trigger, sequence, type or function of another application with a name the baseline gives its own (tables renamed aside in the same schema leave their indexes behind under those names) | Use a new, empty database or schema |
+| \`foreign_ledger\` | A \`schema_migrations\` table another tool created, or one recording versions no APEX Load build wrote (such as 0 or 99) or this build does not know | Use a database or schema of its own |
+| \`incomplete_baseline\` | The ledger records the baseline, but baseline tables are missing | Restore the database from a backup, or start on a new, empty database |
+| \`hot_journal\` | SQLite only: a rollback-journal file whose \`-journal\` holds a transaction the program that last wrote it did not finish, when the file is read-only, \`APEXLOAD_DB\` opens it read-only (\`mode=ro\`), there is not enough free space beside it for the copy that checks it, or that copy cannot be made or read (a writable one is otherwise rolled back unless it would be refused for another cause) | For a read-only file: make it writable. For \`mode=ro\`: remove it for one start. For free space: free the space the message names. For a copy that could not be made: make the folder writable. Or let that program recover it, or open it with the \`sqlite3\` shell as a user who may write it, which rolls the journal back; keep the \`-journal\` file next to the database |
+| \`cannot_inspect\` | SQLite only: a WAL file with a \`-wal\` in a directory the controller may not write (\`read-only directory\`: SQLite cannot create or use the \`-shm\` it needs to read the \`-wal\`), or one SQLite could not read read-only for another reason (\`could not read it read-only\`, with SQLite's error), or a schema this build cannot parse whose ledger cannot be read either (\`unparsable_schema\`) | Make the directory writable, or open the database once with the program that wrote it (or \`sqlite3\`) so it closes cleanly; for SQLite's own error, fix what it names; then start again. For \`unparsable_schema\`: a newer build most likely wrote it; open it with that build, or restore a backup (reopening it changes nothing) |
+| \`corrupt\` | SQLite only: a page of the database file does not parse and no other process was changing it (\`the database file is damaged\`, with SQLite's error) | Restore it from a backup, or keep the file for SQLite's \`.recover\` command (\`sqlite3 <file> .recover\`), and start on a new, empty database; in the desktop app Start fresh moves it aside |
+| \`fingerprint_mismatch\` | A baseline row from a different draft of the baseline (a development or pre-release build from before the baseline was sealed), or an applied migration from a different draft of that migration | Start on a new, empty database |
+| \`newer_build\` | A ledger version above this build's | Run the build that created it, or a newer one |
+| \`missing_schema\` | PostgreSQL only: the first schema \`search_path\` names does not exist (a \`"$user"\` entry without such a schema is skipped, as PostgreSQL does), or it names none | Create the schema, or fix \`search_path\` in \`APEXLOAD_DATABASE_URL\` |
+| \`schema_not_usable\` | PostgreSQL only: that schema exists, but the login has no \`USAGE\` privilege on it; or the first entry is a system schema (\`pg_catalog\`, any \`pg_*\`, \`information_schema\`) | Grant \`USAGE\` (and \`CREATE\` for the first start), or fix \`search_path\` |
+| \`trigger_functions_changed\` | PostgreSQL only: a revision-tracking function's body or \`search_path\` is not the baseline's for this schema (the schema was renamed after its build, or a function replaced or repointed), or the function is missing | After a rename, run the statements the message prints, exactly as printed: \`ALTER FUNCTION "<schema>".<function>() SET search_path = "<schema>", pg_temp;\` for each function, the schema quoted as an identifier; a replaced body needs a restore or a new schema; a missing function: start once with \`APEXLOAD_SCHEMA_REPAIR=1\` |
+| \`pending_migrations_read_only\` | The database is this build's baseline with schema migrations still to apply, but the controller may not change it: a read-only file or folder, \`mode=ro\` in \`APEXLOAD_DB\`, a PostgreSQL login that may only read, a read-only session or a standby. Nothing was applied (a login that writes rows but does not own the schema gets an error naming the missing privilege instead) | Start once where the controller may write (a login that owns the schema, on the primary); later starts may be read-only again. No Start fresh |
+
+**Schema migrations after the baseline.** The baseline is sealed: it never changes again, and
+every later schema change ships as a numbered migration (version 101 onwards), so a release
+upgrades a database at the baseline, or at an earlier release's migrations, in place. A database
+whose ledger is the baseline (version 100) followed by some of this build's migrations, in order
+and with no gap, is migrated on start, never refused: each pending migration runs in a
+transaction of its own under the database's write lock (its statements, as written, then its
+data step, then its ledger row), on PostgreSQL under the initialization lock, so replicas that
+start together migrate once. A migration that fails is rolled back, the ledger is left as it was,
+and the start fails naming the migration and the failing statement. A store that may not write
+(a read-only SQLite file or open, a PostgreSQL standby, read-only session or a login that may
+only read) is refused as \`pending_migrations_read_only\` before anything is tried; a login that
+writes rows but may not change the schema (not the owner) fails the start naming the missing
+privilege. Any other ledger (a newer version, an applied migration whose name differs, a gap,
+rows without a name or fingerprint, another tool's ledger) is refused as above; an applied
+migration whose fingerprint differs (another draft of it) is \`fingerprint_mismatch\`. Hardening
+for changing an installed database (SQLite table rebuilds, retiring objects, statement-level
+validation, migration-declared triggers, functions and online indexes) is added with the first
+real migration.
+
+**Schema drift and repair mode.** Every start compares the live schema with this build's golden
+catalog (\`pkg/storage/testdata/schema-head.<dialect>.json\`) and runs the revision-tracking
+checks; differences are logged and listed as \`drift\` in the schema status and on the database
+page, with the time this controller checked (each replica checks at its own start), and never
+stop the start. \`APEXLOAD_SCHEMA_REPAIR=1\` makes one start re-create the missing indexes (on
+PostgreSQL through the online builder), triggers and PostgreSQL trigger functions of the
+baseline, each on its own so one that cannot be made does not undo the others; everything else is reported only. Repair checks
+each object exists where it is declared afterwards (an \`IF NOT EXISTS\` statement does nothing
+when the name is taken elsewhere): one that does not is reported with the reason, not as
+re-created. An index the online builder fails to build stays in the drift with the error. An object this
+controller may not create (a read-only database, a standby or read-only session, no \`CREATE\` on
+the schema, a table the login does not own or may not add triggers to) is reported with the
+reason and is not marked repairable. A PostgreSQL revision-tracking function that is missing is
+refused (\`trigger_functions_changed\`) unless the start runs in repair mode and re-creates it
+with all its triggers; if repair mode cannot, the start is refused after all, except for a login
+that may not write rows. The schema status lists as pending indexes only the builder's work:
+indexes it was given (repair mode), builds in progress
+(any role's \`CREATE INDEX\` or \`REINDEX\`, from \`pg_stat_progress_create_index\` and the lock it
+holds on the table; ordinary readers, \`ANALYZE\` and autovacuum are not builds) and non-unique
+declared indexes left invalid by a failed build. A missing index nothing will build, and an invalid \`UNIQUE\` index (never dropped
+and rebuilt automatically: fix the duplicates, then \`REINDEX INDEX CONCURRENTLY\` it), are drift.
+Column collations, PostgreSQL full column types, foreign key \`ON UPDATE\`, deferral and validity,
+index access methods and operator classes, and \`UNLOGGED\` tables are compared; on a TimescaleDB
+hypertable (found from \`timescaledb_information.dimensions\` whatever \`APEXLOAD_TIMESCALEDB\` says,
+which also covers TimescaleDB 2.23 and later, which add no \`ts_insert_blocker\` trigger) only
+TimescaleDB's own time and space indexes, its trigger, and the \`NOT NULL\` it sets on the time
+column are excused. The online builder changes an index on such a hypertable without
+\`CONCURRENTLY\`.
+
+On PostgreSQL the start logs the schema it selected (\`PostgreSQL schema
+selected\`). It reads \`search_path\` as PostgreSQL does (unquoted names have
+their ASCII letters folded to lower case, names are truncated to 63 bytes, a
+\`"$user"\` entry without a usable schema is skipped). PostgreSQL itself skips
+any entry that does not exist or that the login may not use, and would
+resolve names in the next one; the start refuses instead, so it never builds
+in, or reads, a schema the operator did not name first. The build keeps the
+configured path after the target schema (event triggers and extension
+functions of other applications resolve as before), and pins each trigger
+function's \`search_path\` to exactly its own schema, then \`pg_temp\`, so a
+write to a schema's tables from a session of another schema advances that
+schema's own counters. A fresh build also checks every index name it made
+against the baseline's (an index of another application named like one
+PostgreSQL derives for a baseline unique constraint is refused before the
+build).
+
+A PostgreSQL schema whose revision-tracking functions are only
+missing (nothing renamed or replaced) is refused with repair mode as the
+whole remedy.
+
+In the desktop app the startup screen explains the refusal and offers
+**Start fresh** only for the private SQLite database in the app data folder,
+when it is a regular file, and the cause is one a new database answers. There
+is no button, and the message says why or what to do instead, for
+\`newer_build\`, \`pending_migrations_read_only\` (saying which updates wait and
+what to make writable, or, on PostgreSQL, which login to start once with),
+\`hot_journal\` (saying whether a read-only file, a read-only
+open, free space, or a copy that could not be made or read stopped the
+check), \`cannot_inspect\` (saying whether the folder is read-only, SQLite
+could not read the file read-only, or a newer build most likely wrote a
+schema this build cannot parse, \`unparsable_schema\`), the PostgreSQL causes (\`missing_schema\`, \`schema_not_usable\`,
+\`trigger_functions_changed\`), a database outside the app data folder
+(\`APEXLOAD_DB\`), a PostgreSQL store (the screen then speaks of the schema
+and \`APEXLOAD_DATABASE_URL\`, never of a local file, with advice for the
+cause: a new, empty schema, keeping the old one for the build that created
+it; one of APEX Load's own when another application's objects are there,
+when its \`schema_migrations\` ledger is another tool's, or when it holds APEX
+Load tables without a ledger (a partial or older APEX Load schema); or a
+restore from a backup), and a database path
+that is a symbolic link. Start fresh is offered for the
+other SQLite causes, \`corrupt\` included (it only moves the files aside). Only
+on that click it renames
+\`apexload.db\` and its \`-wal\`, \`-shm\` and \`-journal\` files to
+\`apexload.pre-baseline-<UTC date-time>.db\` with the same suffixes (a name
+is used only when none of the four exists under it; a hot \`-journal\` moves
+with its database, so the moved file can still be rolled back and the new
+database inherits nothing; never overwriting a file, never
+deleting one; on a file system without hard links, a rename after checking
+the new name is free), starts on a new, empty database and shows where the old
+file went, and why if the engine then did not start. If a move fails and
+moving back what had moved fails too, Start fresh does not start, its error
+names every file still under its new name, to be moved back by hand, and the
+button is turned off; a move that gave a file its new name but could remove
+neither name leaves that file under both, and is recorded the same way. A
+database file (or \`-wal\`, \`-shm\`, \`-journal\`) that is read-only on Windows, or
+locked on macOS or a BSD (Finder's Locked, an immutable or append-only flag),
+or immutable or append-only on Linux (\`chattr +i\`, \`+a\`), is refused before
+anything moves, with the step that clears the flag actually set (\`chflags
+nouchg\`, \`nouappnd\`; a system flag needs an administrator, on macOS from
+Recovery; \`chattr -i\`, \`-a\`); so is a folder that refuses the record of the
+moves, with the same advice for the folder. Before its first move Start fresh records the planned
+moves, and once every move succeeded (or the undo put everything back) it
+removes the record; a failed undo rewrites it with the files left under
+their new names. Each database has a record of its own beside it,
+\`.apexload-start-fresh-<key>.json\`, where the key is the first 16 hex digits
+of the SHA-256 of the database file name, NFC-normalised and lower-cased
+(for \`apexload.db\`, \`.apexload-start-fresh-439ad753df9942d1.json\`): every
+spelling of the same file on a case-insensitive file system has one record,
+and no database name is too long for its record's. The record holds the
+database file name, its state and its files, with names relative to the
+folder (so a moved app data folder keeps them); names compare as the file
+system does (NFC-normalised and case-folded on macOS and Windows, exactly
+elsewhere). One database's Start fresh never touches another's record: a
+record that names another database, or whose every entry is ignored, blocks
+and names itself, to be inspected, and is never removed. It is written atomically and owner-only (a temporary file, flushed
+and renamed over it; stale temporary files older than a minute are removed
+on the next start), and removed with a few retries, the folder flushed
+after; if it still cannot be removed, the Start fresh screen says so. A
+crash part way through the moves leaves the planned moves: the files
+already moved block. Once the last move succeeds the record is rewritten as
+finished (\`moved\`) before it is removed, and so is a leftover record of
+planned moves a later start reads as finished: one that then cannot be
+removed blocks nothing, whatever the original names hold later. The record of
+planned moves also holds the database file's identity (device and inode, or
+volume and file index; only the inode or file index is compared, the folder
+fixing the volume, since device numbers change across mounts on btrfs, NFS,
+ZFS or overlay file systems) and its size and modification time (which
+decide where no identity can be read). Only that file found under its
+planned new name proves the move: the database file moves last, so every
+move happened, the record is finished whatever the original names hold (the
+new database's files), it lists nothing, and the old sidecars or database
+are never sent beside the new database. A different file at the database's
+name with no such proof (a new database after the kept one was renamed, or
+a copy of the never-moved database restored there), or an unproven file
+under the planned new name, blocks without listing anything to move, and
+says not to move any of the files beside this database: delete the record
+once the old database and its sidecars are found together. A record of
+planned moves whose sidecars are all under their new names and whose
+database file is proven moved is removed and blocks nothing. The same file under both names (the move linked the new name but
+did not remove the old one) is still one move short and blocks, with the
+advice to remove the extra name; a file whose original name now holds a
+different file blocks with the advice to compare the two, never to move one
+over the other, and then to keep the one needed: moving the listed file out
+of the folder (or deleting it), or renaming the file at the original name
+aside and moving the listed file back, ends that entry's block. (A record an unreleased draft wrote, the shared
+\`.apexload-start-fresh-stuck.json\` or one named after the database file,
+blocks only a database it names, or every database of its folder when it
+cannot be read.) While
+one of them is still under its new name the desktop app does not open the
+local database at all (a \`-wal\` stuck under another name would make it read
+as an older or emptier database, and the baseline could be built inside the
+old file), offers no Start fresh, and lists each file and the name to move
+it back to (or the extra name to remove, or the two files to compare), then
+asks to quit and reopen APEX Load; once none is, the
+record is removed and the next start goes on as usual. A record that exists
+but cannot be read or parsed blocks the same way and names itself: inspect
+it, or delete it once the files are back. Entries naming a file outside the
+folder, another database's files, or the database itself, are flagged and ignored; nothing is ever
+moved or deleted because of a record entry; ignored entries are logged. If
+the list of stuck files cannot be written, the record of the planned moves
+still holds the block; only when neither is left does the block last just
+this session, and the screen and the error then say so: move the files back
+before quitting (a later start without a record offers Start fresh again). A \`.pre-baseline-\` sidecar without that
+record (a kept database deleted later, say) never turns it off. The diagnostics bundle (Export diagnostics)
+carries a \`startup_refusal\` section: the cause, the reason, the scrubbed
+detail and remedy, whether Start fresh was offered, and the stuck files and
+the record's path; its \`startup_error\` is the screen's current text.
+
+A write that names a scenario (a draft, an execution plan, a timeslot, an
+external result import, a scenario schedule and its approval) while that
+scenario is being deleted with a scripts-only run's last run (its unedited
+auto scenario) fails with HTTP 409 \`the scenario was deleted while saving;
+reload and retry\` (body code \`scenario_deleted\`; the dashboard then keeps
+the draft it was saving and saves it again without the scenario), instead
+of saving a row that names a deleted scenario. A
+scenario draft also needs its scenario to exist when it is saved, so a save
+that arrives after the delete (from a replica whose scenario list has not
+caught up yet) gets the same 409. Execution plans may name scenarios that do
+not exist (yet), and keep doing so.
+
+PostgreSQL lock table: the baseline is built in one transaction that holds
+about 2,600 locks at once (measured on PostgreSQL 16, about four in five of
+them relation locks; the count grows a little with each schema change).
+PostgreSQL's shared lock table has \`max_locks_per_transaction * (max_connections
++ autovacuum_max_workers + 1 + max_worker_processes + max_wal_senders +
+max_prepared_transactions)\` slots shared by every session; the defaults hold
+the build. A
+server with a smaller table, or one busy enough that fewer than about 2,600
+slots are free, fails the first start with SQLSTATE 53200 (\`out of shared
+memory\`); the controller reports \`PostgreSQL ran out of lock table space\`,
+names the current settings and a \`max_locks_per_transaction\` to set (at least
+128), and leaves the database empty. Raise the setting, restart PostgreSQL and
+start the controller again. Later starts at the baseline take no such locks.
+
+PostgreSQL integer width: every schema \`INTEGER\` column is created as
+\`BIGINT\`. The one-time \`int4\` widening of earlier releases is gone with the
+other upgrade steps, because no earlier database is upgraded.
+
+Upgrades and HA:
+
+- **Databases at the baseline are upgraded in place.** The baseline is
+  sealed: from this release on, a later release changes the schema only
+  through numbered migrations, which run once at startup on a database this
+  release (or a later one) created; no database needs to be recreated for a
+  schema change.
+- **A database created before the new schema cannot be upgraded.** A
+  database an earlier build created (ledger versions 1 to 98, or APEX Load
+  tables without a ledger) is refused and left unchanged; its data is not
+  carried over. Start the new build on a new, empty database, or a new
+  PostgreSQL schema. Keep the old database, and the earlier build, for as long
+  as you need its data.
+- **All replicas move together.** Every controller replica of a deployment
+  moves to this release at once, on the same new database. A rolling upgrade
+  from an earlier build is not possible: the new build refuses the old
+  database, and an earlier build refuses the new one (\`database schema version
+  100 is newer than supported version 98\`) before it changes anything.
+- **No rollback across a schema version without a restore.** A build refuses
+  a database whose schema version is above its own, so going back to an
+  earlier release means its own earlier database or a restored backup.
+- **Back up before upgrading.** Nothing is backed up automatically, not
+  before the baseline is built and not before a later release's migrations
+  run (see [PostgreSQL Backup And Restore](#postgresql-backup-and-restore);
+  for SQLite, stop the controller and copy the database file with its \`-wal\`
+  file, if there is one).
+
+Later releases add numbered migrations after the sealed baseline that run
+once at startup, each in its own transaction (see **Schema migrations after
+the baseline** above). Support for changing an installed database beyond running
+a migration's own statements (SQLite table rebuilds, retiring objects,
+statement-level validation, migration-declared triggers, functions and online
+indexes, and checks that make a rolling upgrade across a migration safe) is
+added with the first migration that needs it.
+
+The controller also refuses to start with \`APEXLOAD_CONTROLLER_HA=true\` unless
+\`APEXLOAD_STORE=postgres\`. The store backend is selected by \`APEXLOAD_STORE\`,
+not by the presence of \`APEXLOAD_DATABASE_URL\`, which is ignored (with a
+warning) on the SQLite store.
+
+Partial runtime override rows: the dashboard, apexctl and the API store
+scenario, group, run and plan entry runtime settings as partial rows, which
+list the paths they override in \`override_fields\` (see the
+[runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows)).
+A client can check the controller first: \`GET /api/v1/dsl/config-catalog\`
+lists \`runtime_overrides_partial\` in \`capabilities\` on a controller that
+applies partial rows path by path.
+
+A stored runtime settings row this controller cannot use, because it cannot
+decode it or its \`override_fields\` names a path this build does not know (a
+row written by a newer replica, or a field a later release renamed), marks
+only its own scenario: the scenario still loads and reloads with the rest of
+the library, its \`runtime_settings_issues\` (on the scenario read and on the
+\`view=authoring\` document, where the row reads as no runtime settings) lists
+each unusable row, the dashboard flags it "Runtime settings need repair", and
+runs and "Apply to groups" from it are refused with the reason until its
+runtime settings are saved again. Rewriting the scenario for another reason keeps each unusable
+row exactly as stored, values this build does not know included: the
+controller's own rewrites (the reference-key backfill), a save or authoring
+save that sends no runtime row for it (an undecodable row reads as none, so
+sending back what was read keeps it), a copy that sends none, and a library
+import rollback. A save
+that sends a row of its own replaces the stored one, which is how a row is
+repaired (an empty object \`{}\` clears it); a save that sends back a row naming
+a path this build does not know is refused with the path. In the scenario
+editor, "Discard stored runtime settings" on a row that needs repair (after a
+confirmation naming the row) makes the next save send \`{}\` for that row. A
+library export (and a push to a remote library, a remote diff, and a remote
+run, which pushes the scenario first) of a scenario with an
+unusable row is refused with 409 naming the scenario and each row, because
+the bundle could carry only what this build can read; repair the scenario
+before exporting it. The runtime settings editor lists the paths it does not
+recognize and removes each one. A run row whose runtime settings cannot be decoded is
+logged and cannot be restored for execution.
+
+Mixed-version generators: a generator built before the script-sourced
+redaction drop note leaves \`AssignmentAck.script_sourced_redaction_dropped_groups\`
+(field 10) empty, so a run it serves shows no live note for groups whose
+script credential values exceed the redaction matcher limit, although those
+values are still not redacted from that generator's evidence. Upgrade the
+generator fleet before relying on the note.
+
+Release note, execution plan entries: a stored plan entry row without
+\`override_fields\` (a v1 row) now layers over the scenario's runtime defaults.
+It replaces only the sections it carries, each section whole as before; the
+sections it does not carry come from the scenario's runtime settings instead
+of being dropped. Before this release such a row replaced the scenario's
+whole runtime settings root, so a plan entry that set only pacing ran without
+the scenario's environment values, redaction rules and other sections. Check
+plan entries that relied on that, and add the sections to clear to the entry.
+
+Release note, strict runtime settings decoding: every write of a runtime
+settings row (scenario create and save, run create, estimate and preflight,
+remote run create, the Command Center group edit and execution plan entries)
+and every debug, replay and browser replay start now decode the row strictly.
+A key no runtime setting reads is refused with 400 naming its JSON path
+(\`unknown runtime settings key ...\`, or \`invalid runtime_overrides: ...\` on a
+debug or replay start) instead of being dropped. Stored rows are still read
+leniently. Check automation that sends runtime settings for misspelled or
+retired keys before upgrading; see "Unknown keys are refused" in
+[RUNTIME_SETTINGS_PARITY.md](RUNTIME_SETTINGS_PARITY.md#unknown-keys-are-refused).
+
+Release note, listed env keys need a value: the same writes now refuse a row
+whose \`override_fields\` lists \`env.KEY\` with no \`env\` entry for \`KEY\` (400
+naming where the row is), as debug and replay starts already did. Send \`""\`
+to clear a variable on purpose. Rows stored before still run as they did
+(the run blanks the value), a plan update may send such a stored entry row
+back unchanged, and the dashboard saves them with an explicit empty value.
+apexctl refuses such \`--runtime-overrides\` before uploading (exit 2) instead
+of warning.
+
+Run manifests record \`script_content_revision\` beside \`script_version\` and
+\`script_saved_at\` for each group: the durable content revision (\`scr-v1-...\`)
+of the saved script the run compiled, when the controller could read it. Runs
+created before this release carry no revision.
+
+Retained replay reports: with \`config.log.redact_run_evidence\` off (the default),
+a replay session that finishes on this release is retained with an
+\`authored_request_retained\` marker on its event snapshots and on its
+script-request network entries. The retained report decoder deliberately fails
+closed on a field it does not know, so a controller built before this release
+(after a rollback, or an older replica during a rolling upgrade) answers
+\`retained native replay evidence is unavailable\` for those reports. Nothing is
+lost: the reports stay in the artifact store and read normally again once every
+controller runs this release, and reports written before it read normally on
+it. Upgrade every replica before relying on retained replay results, as for
+partial runtime override rows above.
+
+#### Rolling upgrades and disabling scale-out
+
+When rolling multi-controller scale-out replicas (\`APEXLOAD_CONTROLLER_SCALE_OUT=true\`):
+
+- **Replica headroom & graceful termination:** Run \`desired_slots + APEXLOAD_CONTROLLER_STANDBYS\` controller replicas so at least one warm standby is ready to adopt each worker or primary slot while pods rotate. Keep \`terminationGracePeriodSeconds: 90\` on controller pods so a terminating slot holder releases its lease and detaches armed \`continue\`-policy runs cleanly for standby adoption.
+- **Mixed-version DB trigger guard:** While worker execution slots \`>= 1\` or non-zero-slot runtime state are active, PostgreSQL triggers refuse \`controller-execution-leader\` (slot \`0\`) acquisition by legacy non-slot-aware builds, preventing an older replica from taking slot \`0\` and corrupting multi-slot ownership during a mixed-version rollout.
+- **Standby retirement (\`Q2\`):** Excess idle standbys targeted for scale-in enter \`retiring\` state—answering \`503\` (\`reason: "retiring"\`) on \`/api/v1/system/readiness\` and receiving \`controller.kubernetes.io/pod-deletion-cost: "-2147483647"\`—before desired replica count drops.
+- **Disabling scale-out cleanly:** Before rolling controllers with \`APEXLOAD_CONTROLLER_SCALE_OUT=false\`, manually drain all worker slots (\`POST /api/v1/system/controllers/slots/{slot}/drain\` for \`slot >= 1\`), confirm via \`GET /api/v1/system/controllers\` that \`scale_state.desired_slots == 1\` with empty \`draining_slots\`, \`retired_slots\`, and zero active worker runs/sessions/targets, and then disable scale-out. Controller startup refuses \`APEXLOAD_CONTROLLER_SCALE_OUT=false\` while worker-slot state remains active in PostgreSQL.
+
+Rollback expectations:
+
+- A database this release created cannot be opened by an earlier build: it
+  refuses it at startup (\`database schema version 100 is newer than supported
+  version 98\`) without changing it. Rolling back means starting the earlier
+  build on its own pre-upgrade database, or restoring the pre-upgrade backup;
+  data written since the upgrade stays only in the new database.
+- No release can be rolled back across a schema version without a restore.
+  Back up before upgrading; nothing is backed up automatically.
+- All replicas move together, forward and back.
+- Older binaries may ignore newer optional archive fields. Retained replay reports are the exception: an older binary refuses one a newer build wrote (see "Retained replay reports" above) until the controller is rolled forward.
+
+### Failure Modes And Recovery
+
+| Failure | Detection | Recovery |
+| --- | --- | --- |
+| Metadata store unavailable | \`metadata_store=not_ready\`, API mutation errors | Restore database connectivity, then restart or let controller retry |
+| Redis/Valkey unreachable | \`cache_backend=degraded\` (readiness still 200), \`redis fanout subscription unavailable\` or rate-limit warnings in the controller log | Restore Redis/Valkey; controllers recover on their own. Until then, see [Redis Or Valkey Loss](#redis-or-valkey-loss) for what is refused |
+| Redis/Valkey refuses the controller | \`cache_backend\` with \`reason\` \`authentication_failed\` or \`tls_failed\`: \`not_ready\` (readiness 503) on a controller that has not reached the cache since it started (so all of them, when they were rolled out during a Redis/Valkey outage), \`degraded\` on one that had | Fix the password in \`APEXLOAD_REDIS_URL\` or the TLS setting (\`APEXLOAD_REDIS_TLS\`, \`rediss://\`), then restart the controllers |
+| Archive root unwritable | \`archive_writer=not_ready\`, run finalize failures | Fix permissions or storage mount, then rerun affected tests if evidence is incomplete |
+| All distributed generators unreachable | \`generator_rpc=not_ready\`, placement failures | Restore generator pods/services or switch to local execution only for small diagnostics |
+| Some generators unreachable | \`generator_rpc=degraded\` | Drain or replace failing generators; capacity advice reflects available inventory |
+| Auth bypass in production | \`auth_mode=degraded\` | Configure trusted headers or OIDC before exposing shared environments |
+| Scheduler has prior errors | \`scheduler_state=degraded\` | Inspect schedule \`last_error\`, scenario references, release references, and capacity policy |
+| Controller restart during run | Default: run ends \`FAILED\` ("controller restarted before the run completed"). With \`assignment.failover_policy=continue\` on HA: the run stays \`RUNNING\`, \`continuity.failovers\` records the adoption, and the report gains a *Controller Failover* section | Default: review audit events, generator logs, and archive completeness before promoting results. Continue-policy runs: results are complete; check the failover section's unobserved gap and whether controller-driven shapes (stages, profiles, goals) moved during it. Adoption failures end \`FAILED\` with a per-generator reason (e.g. \`generator predates run adoption\`) |
+
+### Operator Checklist
+
+Before promoting an environment:
+
+1. Configure a production metadata store.
+2. Configure a durable archive root or object-store mounted path.
+3. Set production Auth/RBAC mode.
+4. Confirm \`/api/v1/system/readiness\` is \`ready\` or only intentionally \`degraded\`.
+5. Confirm \`/api/v1/system/inventory\` reports expected generator regions and capacities.
+6. Run a smoke scenario and verify live metrics, archive manifest, and report download.
+7. Keep one controller replica unless HA prerequisites are configured. For HA,
+   verify the shared PostgreSQL/Redis/archive backends, active EndpointSlice,
+   durable generator state, and failover evidence in
+   the AKS README [Integration readiness](../deployments/k8s/aks/README.md#integration-readiness) section.
+
+
+## SQLite To PostgreSQL Migration Guide
+
+APEX Load supports SQLite for local development and PostgreSQL for shared enterprise deployments. Use this guide when promoting an existing SQLite-backed controller to PostgreSQL.
+
+### Preconditions
+
+- Stop all controllers that write to the SQLite database.
+- Back up the SQLite file and archive directory.
+- Provision PostgreSQL 16 or newer.
+- Set object archive storage before migrating production evidence when possible.
+- Run the target controller once against an empty PostgreSQL database in a staging environment to confirm it builds the schema.
+
+### Export
+
+The source must be a SQLite database this release created or opened: one at
+the baseline (schema version 100, see [Upgrade And Migration
+Policy](#upgrade-and-migration-policy)). A database an earlier build created
+cannot be migrated to PostgreSQL with this release, because this release
+neither upgrades it nor reads it; it would also refuse a PostgreSQL database
+copied from it. Start this build once against the SQLite file
+(\`APEXLOAD_STORE=sqlite\`, \`APEXLOAD_DB\` pointing at it) to confirm it is at the
+baseline: a start that is refused names the cause, and nothing in the file is
+changed. Use exactly the build you are migrating to on both sides, so source
+and target have the same baseline.
+
+Create a consistent SQLite export:
+
+\`\`\`bash
+sqlite3 "$APEXLOAD_DB" ".backup apexload-migration.sqlite"
+sqlite3 apexload-migration.sqlite ".dump" > apexload-migration.sql
+\`\`\`
+
+For large databases, prefer a small migration utility that copies table-by-table with typed inserts instead of replaying raw SQLite DDL. The SQL dialects differ; the important artifact is the data, not the SQLite schema syntax.
+
+### Import Strategy
+
+1. Start with an empty PostgreSQL database.
+2. Run the APEX Load controller once with:
+
+\`\`\`bash
+APEXLOAD_STORE=postgres
+APEXLOAD_DATABASE_URL=postgres://apexload:***@postgresql:5432/apexload?sslmode=require
+\`\`\`
+
+3. Stop the controller after schema initialization succeeds.
+4. Copy data in dependency order:
+
+| Order | Data |
+| --- | --- |
+| 1 | domains, application repositories, repository categories |
+| 2 | projects, applications compatibility rows, releases, folders |
+| 3 | scripts, authoring sessions, data pools |
+| 4 | scenarios, scenario scripts, schedules |
+| 5 | schedule occurrences, approvals, scheduler leases |
+| 6 | tests/runs, interval summaries, usage snapshots |
+| 7 | run archive records, retention events, audit events |
+| 8 | service accounts, service-account roles, settings |
+
+5. Preserve IDs exactly. Existing scripts, scenarios, runs, archive metadata, RBAC grants, and dashboard links depend on stable IDs.
+6. Do not copy \`schema_migrations\`; the target already holds its own baseline row. Step 2 built the target with the same seed rows the source has (the default domain, project, legacy application and release); copy over them by ID instead of inserting duplicates.
+7. Start the controller normally. It finds the target at the baseline and runs no DDL. No repair mode or backfill step is needed: both sides have the same schema, and the steps this release runs on every start (release groups for new projects, generator pool pointers, Kubernetes execution targets) cover the copied rows.
+
+### Validation Counts
+
+After import, compare source and target counts for:
+
+- domains
+- application repositories
+- repository categories
+- projects
+- releases
+- folders
+- scripts
+- authoring sessions
+- data pools and rows
+- scenarios and scenario scripts
+- schedules, occurrences, and approvals
+- tests/runs
+- interval summaries
+- run archive records and retention events
+- audit events
+- service accounts and role mappings
+- usage snapshots
+- settings
+
+Then call:
+
+\`\`\`bash
+curl -fsS "$APEXLOAD_URL/api/v1/system/readiness"
+curl -fsS "$APEXLOAD_URL/api/v1/system/inventory"
+\`\`\`
+
+Expected production values include \`metadata_store=postgres\`, a reachable archive backend, and \`cache_backend=redis\` for HA.
+
+### Cutover
+
+1. Configure all controllers with the same PostgreSQL URL, shared object archive backend, Redis/Valkey URL, production auth mode, and \`APEXLOAD_CONTROLLER_HA=true\`. Do not add replicas until PostgreSQL, shared archives, Redis/Valkey coordination, and the execution lease are healthy.
+2. Start one controller and verify readiness.
+3. Start additional controller replicas with \`APEXLOAD_CONTROLLER_HA=true\` and identical shared-service settings. See [HA Controller Behavior](ENTERPRISE_PLATFORM_RUNBOOK.md#ha-controller-behavior) for the execution-leader lease contract.
+4. Verify scripts, scenarios, schedules, recent runs, reports, archive downloads, service accounts, and audit queries.
+5. Keep the SQLite backup until at least one full reporting and retention cycle completes.
+
+### Rollback
+
+Rollback is a service-level decision:
+
+- Stop PostgreSQL-backed controllers.
+- Restore the original SQLite file and filesystem archives.
+- Start a single SQLite-backed controller.
+- Do not run SQLite and PostgreSQL controllers against the same production traffic at the same time.
+`;export{e as default};

@@ -57,6 +57,12 @@ func commitLeaseTermChange(tx *storeTx) error {
 // the transaction rolled back and the old term is intact. Only an error from
 // the commit itself is ambiguous.
 func (s *SQLiteStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner string, generation uint64, newOwner string, ttl time.Duration, permittedActiveTestIDs []string) (bool, *SchedulerLease, error) {
+	return s.RotateSchedulerLeaseTermAtLeast(ctx, name, owner, generation, newOwner, ttl, permittedActiveTestIDs, generation+1)
+}
+
+// RotateSchedulerLeaseTermAtLeast rotates this controller's unexpired term to
+// newOwner with generation >= max(generation+1, minNewGeneration, clusterMax+1).
+func (s *SQLiteStore) RotateSchedulerLeaseTermAtLeast(ctx context.Context, name, owner string, generation uint64, newOwner string, ttl time.Duration, permittedActiveTestIDs []string, minNewGeneration uint64) (bool, *SchedulerLease, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -73,6 +79,13 @@ func (s *SQLiteStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner 
 	}
 	const maxLeaseGeneration = int64(^uint64(0) >> 1)
 	if generation >= uint64(maxLeaseGeneration) {
+		return false, nil, nil
+	}
+	targetGeneration := generation + 1
+	if minNewGeneration > targetGeneration {
+		targetGeneration = minNewGeneration
+	}
+	if targetGeneration > uint64(maxLeaseGeneration) {
 		return false, nil, nil
 	}
 	tx, err := s.beginExecutionLeaseTermTransactionContext(ctx, name, owner, generation)
@@ -125,9 +138,21 @@ func (s *SQLiteStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner 
 	if err != nil {
 		return false, nil, leaseTermChangeNotCommitted(fmt.Errorf("read scheduler database clock: %w", err))
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE scheduler_leases SET owner_id = ?, generation = generation + 1, acquired_at = ?, expires_at = ?, updated_at = ?, slot_aware = ?
+	if targetGeneration > generation+1 {
+		var clusterMaxGen int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(generation), 0) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'`, ExecutionLeaseName).Scan(&clusterMaxGen); err != nil {
+			return false, nil, leaseTermChangeNotCommitted(err)
+		}
+		if clusterMaxGen >= 0 && uint64(clusterMaxGen)+1 > targetGeneration {
+			targetGeneration = uint64(clusterMaxGen) + 1
+		}
+		if targetGeneration > uint64(maxLeaseGeneration) {
+			return false, nil, nil
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE scheduler_leases SET owner_id = ?, generation = ?, acquired_at = ?, expires_at = ?, updated_at = ?, slot_aware = ?
 		WHERE name = ? AND owner_id = ? AND generation = ? AND expires_at > ? AND generation < ?`,
-		newOwner, now, now.Add(ttl), now, true, name, owner, int64(generation), now, maxLeaseGeneration)
+		newOwner, int64(targetGeneration), now, now.Add(ttl), now, true, name, owner, int64(generation), now, maxLeaseGeneration)
 	if err != nil {
 		return false, nil, leaseTermChangeNotCommitted(err)
 	}
@@ -145,7 +170,7 @@ func (s *SQLiteStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner 
 		Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt, &slotAware); err != nil {
 		return false, nil, leaseTermChangeNotCommitted(err)
 	}
-	if storedGeneration <= 0 || uint64(storedGeneration) != generation+1 {
+	if storedGeneration <= 0 || uint64(storedGeneration) != targetGeneration {
 		return false, nil, leaseTermChangeNotCommitted(fmt.Errorf("scheduler lease %q rotated to unexpected generation %d", name, storedGeneration))
 	}
 	lease.Generation = uint64(storedGeneration)

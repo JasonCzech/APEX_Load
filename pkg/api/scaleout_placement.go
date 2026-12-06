@@ -67,6 +67,31 @@ func (tr *TestRunner) isSlotInGeneratorWaitBackoff(slot int, now time.Time) bool
 	return true
 }
 
+func (tr *TestRunner) earliestSlotGeneratorWaitBackoffRemaining(now time.Time) (time.Duration, bool) {
+	if tr == nil {
+		return 0, false
+	}
+	tr.slotPlacementMu.Lock()
+	defer tr.slotPlacementMu.Unlock()
+	if len(tr.generatorWaitBackoffUntil) == 0 {
+		return 0, false
+	}
+	var earliest time.Duration
+	found := false
+	for slot, until := range tr.generatorWaitBackoffUntil {
+		if !now.Before(until) {
+			delete(tr.generatorWaitBackoffUntil, slot)
+			continue
+		}
+		rem := until.Sub(now)
+		if !found || rem < earliest {
+			earliest = rem
+			found = true
+		}
+	}
+	return earliest, found
+}
+
 func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlacementCandidate, int, error) {
 	if s == nil || s.runner == nil {
 		return nil, 0, nil
@@ -204,6 +229,10 @@ type slotSelectionResult struct {
 }
 
 func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID string, opts StartTestOptions, skipBackoffSlots bool) (slotSelectionResult, error) {
+	return tr.selectEligibleSlotExcludingForTest(ctx, testID, opts, skipBackoffSlots, nil)
+}
+
+func (tr *TestRunner) selectEligibleSlotExcludingForTest(ctx context.Context, testID string, opts StartTestOptions, skipBackoffSlots bool, excludedSlots map[int]bool) (slotSelectionResult, error) {
 	if tr == nil || !tr.scaleOutEnabled {
 		c := slotPlacementCandidate{Slot: 0}
 		if term, err := tr.captureExecutionLeaseTerm(); err == nil {
@@ -243,9 +272,6 @@ func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID stri
 	if maxSlots < 1 {
 		maxSlots = 1
 	}
-	if tr.scaleOutEnabled && len(candidates) == 0 && tr.scaleOutDemandHook != nil {
-		tr.scaleOutDemandHook("test_placement")
-	}
 	defaultIntended := maxOccupiedSlot + 1
 	if defaultIntended >= maxSlots {
 		defaultIntended = maxSlots - 1
@@ -261,6 +287,9 @@ func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID stri
 	sawMatchingWithoutBackoff := false
 	for i := range candidates {
 		c := candidates[i]
+		if excludedSlots[c.Slot] {
+			continue
+		}
 		if pinnedSlot != nil && c.Slot != *pinnedSlot {
 			continue
 		}
@@ -281,6 +310,9 @@ func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID stri
 			IntendedSlot:           defaultIntended,
 			AllCandidatesInBackoff: true,
 		}, nil
+	}
+	if tr.scaleOutEnabled && tr.scaleOutDemandHook != nil {
+		tr.scaleOutDemandHook("test_placement")
 	}
 	return slotSelectionResult{
 		PinnedSlot:             pinnedSlot,
@@ -464,6 +496,27 @@ func (tr *TestRunner) resolveSpecificHostsSlotConstraint(targets []string) (int,
 				if key := canonicalGeneratorTargetKey(addr); key != "" {
 					if _, exists := targetSlotsByKey[key]; !exists {
 						targetSlotsByKey[key] = tr.runnerExecutionSlot()
+					}
+				}
+			}
+		}
+	}
+	if tr.scaleOutEnabled && tr.rawGeneratorTargetsFn != nil {
+		if rawTargets := tr.rawGeneratorTargetsFn(); len(rawTargets) > 0 {
+			maxSlots := tr.effectiveScaleOutMaxSlots()
+			for candidateSlot := 0; candidateSlot < maxSlots; candidateSlot++ {
+				for _, entry := range resolveGeneratorTargetsForSlot(rawTargets, candidateSlot) {
+					trimmedEntry := strings.TrimSpace(entry)
+					if trimmedEntry == "" {
+						continue
+					}
+					if _, exists := targetSlotsByKey[trimmedEntry]; !exists {
+						targetSlotsByKey[trimmedEntry] = candidateSlot
+					}
+					if key := canonicalGeneratorTargetKey(trimmedEntry); key != "" {
+						if _, exists := targetSlotsByKey[key]; !exists {
+							targetSlotsByKey[key] = candidateSlot
+						}
 					}
 				}
 			}

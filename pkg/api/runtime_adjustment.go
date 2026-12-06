@@ -489,7 +489,7 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 						return tr.persistPreparedManagedTestRecordSave(restoreSnap)
 					})
 				}
-				_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), quotaAdj, floor, windowExtended)
+				tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
 				unlockRelQuota()
 			}
 			return nil, err
@@ -599,7 +599,7 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	}
 	if curReservedAfterCommit > floorAfterCommit || cancelledRampQuota.applied {
 		usedPrimaryRPC := quotaAdj.usedPrimaryRPC || cancelledRampQuota.usedPrimaryRPC || (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1)
-		_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), runtimeQuotaAdjustment{
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(runtimeQuotaAdjustment{
 			applied:          true,
 			testID:           preview.TestID,
 			previousReserved: floorAfterCommit,

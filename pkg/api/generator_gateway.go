@@ -186,7 +186,7 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 	if target.ExecutionSlot != ownSlot {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot"}`+"\n", targetID, target.ExecutionSlot, ownSlot)))
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot","execution_slot":%d}`+"\n", targetID, target.ExecutionSlot, ownSlot, target.ExecutionSlot)))
 		return
 	}
 	intentBound, validIntent, err := s.validateGeneratorCapacityEnrollment(targetID, generatorID, r.Header.Get(generatorGatewayLaunchHeader))
@@ -213,7 +213,7 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 		if pool, poolErr := s.store.GetFleetPool(poolID); poolErr == nil && pool != nil && pool.ExecutionSlot != ownSlot {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"fleet pool %s for execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot"}`+"\n", poolID, targetID, pool.ExecutionSlot, ownSlot)))
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"fleet pool %s for execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot","execution_slot":%d}`+"\n", poolID, targetID, pool.ExecutionSlot, ownSlot, pool.ExecutionSlot)))
 			return
 		}
 	}
