@@ -555,7 +555,8 @@ func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
 	fakeStore.mu.Lock()
 	fakeStore.scaleState = storage.ControllerScaleState{
 		DesiredSlots:     4,
-		DrainingSlots:    []int{1, 2, 3},
+		DrainingSlots:    []int{1, 3},
+		RetiredSlots:     []int{2},
 		ManualDrainSlots: []int{2},
 	}
 	fakeStore.slotEmptiness = map[int]storage.WorkerSlotEmptiness{
@@ -566,11 +567,14 @@ func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
 	_ = slot3
 	fakeStore.mu.Unlock()
 	srv.setCachedScaleOutState(fakeStore.scaleState)
-	// Round 2 Medium #1: allow manual resume for stale ManualDrainSlots >= maxSlots while busy/held.
+	// Round 2/3 Medium #1 & Low #1: allow manual resume for stale ManualDrainSlots >= maxSlots while preserving RetiredSlots/DrainingSlots >= maxSlots.
 	recResumeAbove := httptest.NewRecorder()
 	srv.mux.ServeHTTP(recResumeAbove, httptest.NewRequest(http.MethodPost, "/api/v1/system/controllers/slots/2/resume", nil))
 	if recResumeAbove.Code != http.StatusOK {
 		t.Fatalf("resume stale ManualDrainSlots=2 >= maxSlots=1 status = %d body=%s", recResumeAbove.Code, recResumeAbove.Body.String())
+	}
+	if !slicesContainAll(fakeStore.scaleState.RetiredSlots, 2) || len(fakeStore.scaleState.ManualDrainSlots) != 0 {
+		t.Fatalf("resume >= maxSlots must preserve RetiredSlots=[2] and clear ManualDrainSlots, got %+v", fakeStore.scaleState)
 	}
 	// Re-seed ManualDrainSlots=[2] and verify automatic pruning once slot 2 is clean/leased-released and slot 3 finishes.
 	fakeStore.mu.Lock()

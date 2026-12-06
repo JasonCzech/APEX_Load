@@ -1158,9 +1158,11 @@ func (s *Server) handleManualSlotDrainTransition(w http.ResponseWriter, r *http.
 		}
 	} else {
 		state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
-		state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, slot)
-		if slot < state.DesiredSlots || !s.scaleOutAutoscaling {
-			state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, slot)
+		if slot < maxSlots {
+			state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, slot)
+			if slot < state.DesiredSlots || !s.scaleOutAutoscaling {
+				state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, slot)
+			}
 		}
 	}
 	held, saved, saveErr := writer.SaveControllerScaleStateIfPrimaryLeaseHeld(r.Context(), term.ownerID, term.generation, state)
