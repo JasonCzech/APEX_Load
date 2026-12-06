@@ -11,28 +11,25 @@
   "leader_stable": true,
   "load": "continuous",
   "scaleout": true,
-  "skip": [
-   "I6"
-  ],
   "terminal": [
    "COMPLETE",
    "COMPLETED"
   ]
  },
  "extra_tests": [
-  "95483709-68fc-493d-8e86-40ba6a437310"
+  "4dc1f461-f352-457c-9028-0093ca68dbc7"
  ],
- "finished_utc": "2026-12-06T07:10:02.320+00:00",
+ "finished_utc": "2026-12-06T13:09:08.070+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T07:01:28.074432875Z",
-   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
-   "tag": "apexload-halab-controller:72316c149"
+   "created": "2026-12-06T12:52:02.28473575Z",
+   "id": "sha256:a3c41d6ed51fbf0b8006ef22caf969db24ce84960ca1081539a4790a94ea738c",
+   "tag": "apexload-halab-controller:cab6d2fe4"
   },
   "generator": {
-   "created": "2026-12-06T06:05:18.303373718Z",
-   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
-   "tag": "apexload-halab-generator:72316c149"
+   "created": "2026-12-06T12:52:35.419878127Z",
+   "id": "sha256:6a64151c2cc7f088edd818096c37d5dfd03a8def19a7f46c382214213224d8e3",
+   "tag": "apexload-halab-generator:cab6d2fe4"
   }
  },
  "instance": 2,
@@ -45,8 +42,8 @@
  },
  "notes": {
   "combined_archive_fidelity": {
-   "archived": 2748,
-   "received": 2748
+   "archived": 2750,
+   "received": 2750
   },
   "forwarded_during_peer_cut": {
    "body": "{'code': 'owner_controller_unavailable', 'error': 'owning controller is temporarily unavailable; retry shortly'}",
@@ -54,7 +51,7 @@
   },
   "session_during_peer_cut": {
    "http": 200,
-   "session_id": "ec9c173f-41a9-4d12-8052-2c4db8c17230"
+   "session_id": "550ef2b8-61c6-451b-9eed-d4f97902e622"
   }
  },
  "policy": "continue",
@@ -63,11 +60,11 @@
  "runner_error": "",
  "scenario": "S05",
  "seed": 20261127,
- "started_utc": "2026-12-06T07:08:47.876+00:00",
- "t0": 1796540939.651745,
- "test_id": "128e830c-8fef-4ccb-81e6-67849828f643",
+ "started_utc": "2026-12-06T13:07:53.143+00:00",
+ "t0": 1796562485.170568,
+ "test_id": "48787bf9-da72-49f7-a6b8-daaa13b565a2",
  "title": "Cut peer link between primary and worker: forwarding returns 503, runs continue, placement avoids unreachable worker",
- "tooling_commit": "72316c149",
- "tooling_dirty": true,
- "tooling_sha256": "6db5a2e33472fd9b"
+ "tooling_commit": "cab6d2fe4",
+ "tooling_dirty": false,
+ "tooling_sha256": "c3bf0509312232a2"
 }

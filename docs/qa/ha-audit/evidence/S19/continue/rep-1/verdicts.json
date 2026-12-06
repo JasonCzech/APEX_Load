@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.095,
-    "docker_api_p50": 0.042,
-    "docker_api_p95": 0.061,
+    "docker_api_max": 0.114,
+    "docker_api_p50": 0.048,
+    "docker_api_p95": 0.078,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 60,
-    "worst_clock_offset": 0.003
+    "worst_clock_offset": 0.007
    },
    "status": "PASS",
    "title": "Lab health"
@@ -72,8 +72,8 @@
     "generator_generations": {
      "generator-1": 1,
      "generator-2": 1,
-     "generator-3": 1,
-     "generator-4": 1
+     "generator-3": 2,
+     "generator-4": 2
     },
     "inferred_slots": {
      "generator-1": 0,
@@ -81,7 +81,7 @@
      "generator-3": 1,
      "generator-4": 1
     },
-    "max_generator_generation": 1
+    "max_generator_generation": 2
    },
    "status": "PASS",
    "title": "Stale-generation rejection"
@@ -97,7 +97,7 @@
    "title": "Internal peer auth enforcement"
   },
   {
-   "detail": "0 zero-load seconds; lowest second was 84% of baseline; longest stretch below the floor 0 s",
+   "detail": "0 zero-load seconds; lowest second was 75% of baseline; longest stretch below the floor 0 s",
    "id": "I4",
    "metrics": {
     "baseline_rps": 32,
@@ -105,13 +105,13 @@
     "longest_dip_seconds": 0,
     "loss_t": null,
     "low_seconds_near_freeze": 0,
-    "min_ratio": 0.844,
+    "min_ratio": 0.75,
     "sources": {
      "10.232.0.23": 26,
      "10.232.0.24": 26
     },
     "sources_lost": [],
-    "tail_ratio": 0.988,
+    "tail_ratio": 1.0,
     "unobserved_seconds": 1.0,
     "window_seconds": 26,
     "zero_seconds": 0
@@ -127,16 +127,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 1216 requests, the target received 1216 (0.0%); completeness needs_review 92",
+   "detail": "archive counts 1212 requests, the target received 1212 (0.0%); completeness complete 100",
    "id": "I6",
    "metrics": {
-    "archive_requests": 1216,
-    "completeness_score": "92",
-    "completeness_status": "needs_review",
+    "archive_requests": 1212,
+    "completeness_score": "100",
+    "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.6767607499999997",
-    "target_requests": 1216
+    "p95_ms": "1.5782062499999994",
+    "reports_counted": 1,
+    "target_requests": 1212
    },
    "status": "PASS",
    "title": "Result fidelity"
@@ -312,7 +313,7 @@
  "measurements": {
   "baseline_rps": 32,
   "final_status": "COMPLETE",
-  "min_ratio": 0.844,
+  "min_ratio": 0.75,
   "unobserved_seconds": 1.0,
   "zero_seconds": 0
  },

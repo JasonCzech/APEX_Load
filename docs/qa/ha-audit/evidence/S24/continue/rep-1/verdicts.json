@@ -12,14 +12,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.116,
-    "docker_api_p50": 0.043,
-    "docker_api_p95": 0.056,
+    "docker_api_max": 0.098,
+    "docker_api_p50": 0.049,
+    "docker_api_p95": 0.079,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 30,
-    "worst_clock_offset": 0.004
+    "ticks": 27,
+    "worst_clock_offset": 0.002
    },
    "status": "PASS",
    "title": "Lab health"
@@ -60,8 +60,8 @@
     "generator_generations": {
      "generator-1": 1,
      "generator-2": 1,
-     "generator-3": 1,
-     "generator-4": 1
+     "generator-3": 2,
+     "generator-4": 2
     },
     "inferred_slots": {
      "generator-1": 0,
@@ -69,7 +69,7 @@
      "generator-3": 1,
      "generator-4": 1
     },
-    "max_generator_generation": 1
+    "max_generator_generation": 2
    },
    "status": "NA",
    "title": "Stale-generation rejection"
@@ -78,7 +78,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 81,
+    "probes": 72,
     "violations": 0
    },
    "status": "PASS",
@@ -166,10 +166,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.2,
+    "convergence_seconds": 0.0,
     "leadership_changes_after": 0,
     "lease_terms": 1,
-    "quiet_seconds_watched": 4.0
+    "quiet_seconds_watched": 5.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -187,7 +187,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 58,
+    "slot_lease_samples": 52,
     "slots_observed": [
      0,
      1
@@ -277,6 +277,6 @@
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 30,
+ "samples": 27,
  "scenario": "S24"
 }

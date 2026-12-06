@@ -6,8 +6,7 @@
   "load": "any",
   "scaleout": true,
   "skip": [
-   "I2",
-   "I6"
+   "I2"
   ],
   "terminal": [
    "COMPLETE",
@@ -20,14 +19,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.176,
-    "docker_api_p50": 0.043,
-    "docker_api_p95": 0.073,
+    "docker_api_max": 0.117,
+    "docker_api_p50": 0.05,
+    "docker_api_p95": 0.079,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 48,
-    "worst_clock_offset": 0.012
+    "ticks": 44,
+    "worst_clock_offset": 0.005
    },
    "status": "PASS",
    "title": "Lab health"
@@ -87,7 +86,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 127,
+    "probes": 115,
     "violations": 0
    },
    "status": "PASS",
@@ -108,10 +107,19 @@
    "title": "Load stop"
   },
   {
-   "detail": "no archive expected",
+   "detail": "archive counts 1640 requests, the target received 1640 (0.0%); completeness needs_review 92",
    "id": "I6",
-   "metrics": {},
-   "status": "NA",
+   "metrics": {
+    "archive_requests": 1640,
+    "completeness_score": "92",
+    "completeness_status": "needs_review",
+    "delta_pct": 0.0,
+    "errors": "0",
+    "p95_ms": "1.5706003499999996",
+    "reports_counted": 2,
+    "target_requests": 1640
+   },
+   "status": "PASS",
    "title": "Result fidelity"
   },
   {
@@ -168,7 +176,9 @@
      "controller-2": 0,
      "controller-3": 0
     },
-    "longest_unhealthy_seconds": {},
+    "longest_unhealthy_seconds": {
+     "controller-3": 1.0
+    },
     "readiness_during_outage": {}
    },
    "status": "PASS",
@@ -178,7 +188,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.3,
+    "convergence_seconds": 0.5,
     "leadership_changes_after": 0,
     "lease_terms": 1,
     "quiet_seconds_watched": 4.0
@@ -190,7 +200,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 9
+    "demand_samples": 8
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -199,7 +209,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 84,
+    "slot_lease_samples": 76,
     "slots_observed": [
      0,
      1
@@ -286,13 +296,13 @@
  "measurements": {
   "baseline_rps": 64,
   "final_status": "COMPLETE",
-  "min_ratio": 0.5,
-  "unobserved_seconds": 1.0,
+  "min_ratio": 0.75,
+  "unobserved_seconds": 2.0,
   "zero_seconds": 0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 48,
+ "samples": 44,
  "scenario": "S07"
 }

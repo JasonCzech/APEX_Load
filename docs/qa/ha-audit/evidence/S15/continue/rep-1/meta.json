@@ -1,38 +1,47 @@
 {
  "expect": {
   "convergence_bound": 90,
+  "docker_heavy": true,
   "leader_loss": false,
+  "load": "any",
+  "s9_baseline_verified": true,
   "scaleout": true,
-  "skip": [
-   "I2"
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
   ]
  },
  "extra_tests": [],
- "finished_utc": "2026-12-06T07:45:34.720+00:00",
+ "finished_utc": "2026-12-06T13:20:54.199+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T07:01:28.074432875Z",
-   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
-   "tag": "apexload-halab-controller:72316c149"
+   "created": "2026-12-06T12:52:02.28473575Z",
+   "id": "sha256:a3c41d6ed51fbf0b8006ef22caf969db24ce84960ca1081539a4790a94ea738c",
+   "tag": "apexload-halab-controller:cab6d2fe4"
   },
   "generator": {
-   "created": "2026-12-06T06:05:18.303373718Z",
-   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
-   "tag": "apexload-halab-generator:72316c149"
+   "created": "2026-12-06T12:52:35.419878127Z",
+   "id": "sha256:6a64151c2cc7f088edd818096c37d5dfd03a8def19a7f46c382214213224d8e3",
+   "tag": "apexload-halab-generator:cab6d2fe4"
   }
  },
  "instance": 2,
  "load": {
-  "duration": 120,
-  "fault_at": 30,
+  "duration": 15,
+  "fault_at": 5,
   "groups": 4,
-  "quiet": 45,
+  "quiet": 5,
   "vusers": 5
  },
  "notes": {
   "disable_while_active": {
-   "out": "_scale_out while worker-slot state remains active: live worker slot leases, live worker controller instances\"}\n2026/12/06 07:45:28 internal_logging.go:50: \"msg\"=\"setting text map propagator to its current value. no delegate will be configured\" \"error\"=\"no delegate configured in text map propagator\"\n",
+   "out": "_scale_out while worker-slot state remains active: live worker slot leases, live worker controller instances\"}\n2026/12/06 13:20:24 internal_logging.go:50: \"msg\"=\"setting text map propagator to its current value. no delegate will be configured\" \"error\"=\"no delegate configured in text map propagator\"\n",
    "rc": 1
+  },
+  "s15_disable_cycle": {
+   "baseline_final": "COMPLETE",
+   "post_drain_desired_slots": 1,
+   "refused_rc": 1
   }
  },
  "policy": "continue",
@@ -41,11 +50,11 @@
  "runner_error": "",
  "scenario": "S15",
  "seed": 20261127,
- "started_utc": "2026-12-06T07:45:17.052+00:00",
- "t0": 1796543128.084568,
- "test_id": "",
- "title": "Scale-out disable refusal while worker slot is active",
- "tooling_commit": "72316c149",
- "tooling_dirty": true,
- "tooling_sha256": "d773b5783a20f987"
+ "started_utc": "2026-12-06T13:20:12.431+00:00",
+ "t0": 1796563229.919051,
+ "test_id": "44767caf-d8ca-48a8-9b60-1f0c266935f0",
+ "title": "Scale-out disable refusal while worker slot active; accepted once drained",
+ "tooling_commit": "cab6d2fe4",
+ "tooling_dirty": false,
+ "tooling_sha256": "c3bf0509312232a2"
 }

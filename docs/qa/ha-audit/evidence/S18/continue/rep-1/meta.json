@@ -5,8 +5,7 @@
   "load": "any",
   "scaleout": true,
   "skip": [
-   "I2",
-   "I6"
+   "I2"
   ],
   "terminal": [
    "COMPLETE",
@@ -14,17 +13,17 @@
   ]
  },
  "extra_tests": [],
- "finished_utc": "2026-12-06T07:48:17.975+00:00",
+ "finished_utc": "2026-12-06T12:53:57.906+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T07:01:28.074432875Z",
-   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
-   "tag": "apexload-halab-controller:72316c149"
+   "created": "2026-12-06T12:52:02.28473575Z",
+   "id": "sha256:a3c41d6ed51fbf0b8006ef22caf969db24ce84960ca1081539a4790a94ea738c",
+   "tag": "apexload-halab-controller:cab6d2fe4"
   },
   "generator": {
-   "created": "2026-12-06T06:05:18.303373718Z",
-   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
-   "tag": "apexload-halab-generator:72316c149"
+   "created": "2026-12-06T12:52:35.419878127Z",
+   "id": "sha256:6a64151c2cc7f088edd818096c37d5dfd03a8def19a7f46c382214213224d8e3",
+   "tag": "apexload-halab-generator:cab6d2fe4"
   }
  },
  "instance": 2,
@@ -38,8 +37,8 @@
  "notes": {
   "s18_idempotency": {
    "db_rows": "1",
-   "id1": "c2550391-ff4b-58e7-b09c-2fc75275b143",
-   "id2": "c2550391-ff4b-58e7-b09c-2fc75275b143",
+   "id1": "cc710dac-3cd2-509c-94df-99ea6b0a5c7b",
+   "id2": "cc710dac-3cd2-509c-94df-99ea6b0a5c7b",
    "st1": 201,
    "st2": 201
   }
@@ -50,11 +49,11 @@
  "runner_error": "",
  "scenario": "S18",
  "seed": 20261127,
- "started_utc": "2026-12-06T07:47:42.437+00:00",
- "t0": 1796543273.5829802,
- "test_id": "c2550391-ff4b-58e7-b09c-2fc75275b143",
+ "started_utc": "2026-12-06T12:53:21.891+00:00",
+ "t0": 1796561613.595099,
+ "test_id": "cc710dac-3cd2-509c-94df-99ea6b0a5c7b",
  "title": "Create request with Idempotency-Key via non-owner + retry: exactly one resource",
- "tooling_commit": "72316c149",
- "tooling_dirty": true,
- "tooling_sha256": "d773b5783a20f987"
+ "tooling_commit": "cab6d2fe4",
+ "tooling_dirty": false,
+ "tooling_sha256": "c3bf0509312232a2"
 }

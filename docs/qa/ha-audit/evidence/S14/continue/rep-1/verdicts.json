@@ -1,6 +1,7 @@
 {
  "expect": {
   "convergence_bound": 90,
+  "dual_loss": true,
   "generator_slots": {
    "generator-1": 0,
    "generator-2": 0,
@@ -11,7 +12,6 @@
   "load": "continuous",
   "scaleout": true,
   "skip": [
-   "I6",
    "I7"
   ],
   "terminal": [
@@ -25,14 +25,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.118,
+    "docker_api_max": 0.091,
     "docker_api_p50": 0.048,
-    "docker_api_p95": 0.059,
+    "docker_api_p95": 0.065,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 105,
-    "worst_clock_offset": 0.002
+    "ticks": 106,
+    "worst_clock_offset": 0.006
    },
    "status": "PASS",
    "title": "Lab health"
@@ -77,8 +77,8 @@
     "generator_generations": {
      "generator-1": 2,
      "generator-2": 2,
-     "generator-3": 2,
-     "generator-4": 2
+     "generator-3": 3,
+     "generator-4": 3
     },
     "inferred_slots": {
      "generator-1": 0,
@@ -86,7 +86,7 @@
      "generator-3": 1,
      "generator-4": 1
     },
-    "max_generator_generation": 2
+    "max_generator_generation": 3
    },
    "status": "PASS",
    "title": "Stale-generation rejection"
@@ -95,7 +95,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 306,
+    "probes": 309,
     "violations": 0
    },
    "status": "PASS",
@@ -108,7 +108,7 @@
     "baseline_rps": 64,
     "dip_seconds": 0,
     "longest_dip_seconds": 0,
-    "loss_t": 1796543023.373,
+    "loss_t": 1796561973.158,
     "low_seconds_near_freeze": 0,
     "min_ratio": 0.875,
     "sources": {
@@ -118,7 +118,7 @@
      "10.232.0.24": 71
     },
     "sources_lost": [],
-    "stop_delay": 75.6,
+    "stop_delay": 75.8,
     "tail_ratio": 0.992,
     "unobserved_seconds": 46.0,
     "window_seconds": 71,
@@ -135,10 +135,19 @@
    "title": "Load stop"
   },
   {
-   "detail": "no archive expected",
+   "detail": "archive counts 5288 requests, the target received 5288 (0.0%); completeness needs_review 92",
    "id": "I6",
-   "metrics": {},
-   "status": "NA",
+   "metrics": {
+    "archive_requests": 5288,
+    "completeness_score": "92",
+    "completeness_status": "needs_review",
+    "delta_pct": 0.0,
+    "errors": "0",
+    "p95_ms": "1.2556687999999996",
+    "reports_counted": 2,
+    "target_requests": 5288
+   },
+   "status": "PASS",
    "title": "Result fidelity"
   },
   {
@@ -147,15 +156,15 @@
    "metrics": {
     "failovers": [
      {
-      "adopted_at": "2026-12-06T07:44:28.631121375Z",
+      "adopted_at": "2026-12-06T13:00:18.35241255Z",
       "adopted_generators": 2,
-      "gap_seconds": 46.283121375,
-      "generation": 2,
-      "last_observed_at": "2026-12-06T07:43:42.348Z",
-      "prior_generation": 1
+      "gap_seconds": 45.21841255,
+      "generation": 3,
+      "last_observed_at": "2026-12-06T12:59:33.134Z",
+      "prior_generation": 2
      }
     ],
-    "final_lease_generation": 2,
+    "final_lease_generation": 3,
     "observed_unobserved_seconds": 46.0,
     "report_failover_rows": 8
    },
@@ -225,10 +234,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.2,
+    "convergence_seconds": 0.1,
     "leadership_changes_after": 0,
     "lease_terms": 2,
-    "quiet_seconds_watched": 12.0
+    "quiet_seconds_watched": 13.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -237,7 +246,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 11
+    "demand_samples": 12
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -246,7 +255,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 140,
+    "slot_lease_samples": 142,
     "slots_observed": [
      0,
      1
@@ -334,13 +343,13 @@
   "baseline_rps": 64,
   "final_status": "COMPLETE",
   "min_ratio": 0.875,
-  "stop_delay": 75.6,
+  "stop_delay": 75.8,
   "unobserved_seconds": 46.0,
   "zero_seconds": 0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 105,
+ "samples": 106,
  "scenario": "S14"
 }

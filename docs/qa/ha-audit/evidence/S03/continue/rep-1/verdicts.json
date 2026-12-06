@@ -1,6 +1,7 @@
 {
  "expect": {
   "convergence_bound": 90,
+  "dual_loss": true,
   "generator_slots": {
    "generator-1": 0,
    "generator-2": 0,
@@ -10,9 +11,6 @@
   "leader_loss": true,
   "load": "continuous",
   "scaleout": true,
-  "skip": [
-   "I6"
-  ],
   "terminal": [
    "COMPLETE",
    "COMPLETED"
@@ -24,14 +22,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.169,
-    "docker_api_p50": 0.044,
-    "docker_api_p95": 0.061,
+    "docker_api_max": 0.096,
+    "docker_api_p50": 0.049,
+    "docker_api_p95": 0.063,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 96,
-    "worst_clock_offset": 0.005
+    "ticks": 95,
+    "worst_clock_offset": 0.003
    },
    "status": "PASS",
    "title": "Lab health"
@@ -76,8 +74,8 @@
     "generator_generations": {
      "generator-1": 2,
      "generator-2": 2,
-     "generator-3": 2,
-     "generator-4": 2
+     "generator-3": 3,
+     "generator-4": 3
     },
     "inferred_slots": {
      "generator-1": 0,
@@ -85,7 +83,7 @@
      "generator-3": 1,
      "generator-4": 1
     },
-    "max_generator_generation": 2
+    "max_generator_generation": 3
    },
    "status": "PASS",
    "title": "Stale-generation rejection"
@@ -94,22 +92,22 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 173,
+    "probes": 171,
     "violations": 0
    },
    "status": "PASS",
    "title": "Internal peer auth enforcement"
   },
   {
-   "detail": "0 zero-load seconds; lowest second was 88% of baseline; longest stretch below the floor 0 s",
+   "detail": "0 zero-load seconds; lowest second was 89% of baseline; longest stretch below the floor 0 s",
    "id": "I4",
    "metrics": {
-    "baseline_rps": 64,
+    "baseline_rps": 63,
     "dip_seconds": 0,
     "longest_dip_seconds": 0,
-    "loss_t": 1796540559.714,
+    "loss_t": 1796562286.695,
     "low_seconds_near_freeze": 0,
-    "min_ratio": 0.875,
+    "min_ratio": 0.889,
     "sources": {
      "10.232.0.21": 61,
      "10.232.0.22": 61,
@@ -118,7 +116,7 @@
     },
     "sources_lost": [],
     "stop_delay": 65.3,
-    "tail_ratio": 0.992,
+    "tail_ratio": 1.016,
     "unobserved_seconds": 26.0,
     "window_seconds": 61,
     "zero_seconds": 0
@@ -134,10 +132,19 @@
    "title": "Load stop"
   },
   {
-   "detail": "no archive expected",
+   "detail": "archive counts 4648 requests, the target received 4648 (0.0%); completeness needs_review 85",
    "id": "I6",
-   "metrics": {},
-   "status": "NA",
+   "metrics": {
+    "archive_requests": 4648,
+    "completeness_score": "85",
+    "completeness_status": "needs_review",
+    "delta_pct": 0.0,
+    "errors": "0",
+    "p95_ms": "1.3901561999999998",
+    "reports_counted": 2,
+    "target_requests": 4648
+   },
+   "status": "PASS",
    "title": "Result fidelity"
   },
   {
@@ -146,11 +153,11 @@
    "metrics": {
     "failovers": [
      {
-      "adopted_at": "2026-12-06T07:03:05.400482503Z",
+      "adopted_at": "2026-12-06T13:05:12.164318713Z",
       "adopted_generators": 2,
-      "gap_seconds": 25.934482503,
+      "gap_seconds": 26.728318713,
       "generation": 2,
-      "last_observed_at": "2026-12-06T07:02:39.466Z",
+      "last_observed_at": "2026-12-06T13:04:45.436Z",
       "prior_generation": 1
      }
     ],
@@ -194,7 +201,7 @@
    "detail": "",
    "id": "I10",
    "metrics": {
-    "slowest_follow_seconds": 0.0
+    "slowest_follow_seconds": 1.0
    },
    "status": "PASS",
    "title": "Routing"
@@ -218,10 +225,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.1,
+    "convergence_seconds": 0.4,
     "leadership_changes_after": 0,
     "lease_terms": 2,
-    "quiet_seconds_watched": 13.0
+    "quiet_seconds_watched": 12.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -239,7 +246,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 190,
+    "slot_lease_samples": 188,
     "slots_observed": [
      0,
      1
@@ -324,21 +331,21 @@
   }
  ],
  "measurements": {
-  "admitted_successor": "controller-3",
-  "baseline_rps": 64,
+  "admitted_successor": "controller-1",
+  "baseline_rps": 63,
   "final_status": "COMPLETE",
-  "lease_takeover_seconds": 26.6,
-  "lost_leader": "controller-2",
-  "min_ratio": 0.875,
+  "lease_takeover_seconds": 25.6,
+  "lost_leader": "controller-3",
+  "min_ratio": 0.889,
   "stop_delay": 65.3,
-  "successor": "controller-3",
-  "takeover_seconds": 26.7,
+  "successor": "controller-1",
+  "takeover_seconds": 25.7,
   "unobserved_seconds": 26.0,
   "zero_seconds": 0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 96,
+ "samples": 95,
  "scenario": "S03"
 }

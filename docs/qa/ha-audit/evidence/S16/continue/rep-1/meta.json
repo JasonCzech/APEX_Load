@@ -1,10 +1,7 @@
 {
  "expect": {
-  "allowed_open_statuses": [
-   "QUEUED",
-   "PENDING"
-  ],
   "convergence_bound": 90,
+  "expect_failover_report": true,
   "generator_slots": {
    "generator-1": 0,
    "generator-2": 0,
@@ -14,37 +11,29 @@
   "leader_loss": true,
   "load": "any",
   "scaleout": true,
-  "skip": [
-   "I2",
-   "I6",
-   "I7"
-  ],
   "terminal": [
    "COMPLETE",
-   "COMPLETED",
-   "QUEUED",
-   "PENDING",
-   "FAILED"
+   "COMPLETED"
   ],
   "watched_slot": 1
  },
  "extra_tests": [],
- "finished_utc": "2026-12-06T07:47:19.053+00:00",
+ "finished_utc": "2026-12-06T13:22:02.758+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T07:01:28.074432875Z",
-   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
-   "tag": "apexload-halab-controller:72316c149"
+   "created": "2026-12-06T12:52:02.28473575Z",
+   "id": "sha256:a3c41d6ed51fbf0b8006ef22caf969db24ce84960ca1081539a4790a94ea738c",
+   "tag": "apexload-halab-controller:cab6d2fe4"
   },
   "generator": {
-   "created": "2026-12-06T06:05:18.303373718Z",
-   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
-   "tag": "apexload-halab-generator:72316c149"
+   "created": "2026-12-06T12:52:35.419878127Z",
+   "id": "sha256:6a64151c2cc7f088edd818096c37d5dfd03a8def19a7f46c382214213224d8e3",
+   "tag": "apexload-halab-generator:cab6d2fe4"
   }
  },
  "instance": 2,
  "load": {
-  "duration": 30,
+  "duration": 45,
   "fault_at": 1,
   "groups": 4,
   "quiet": 5,
@@ -52,7 +41,8 @@
  },
  "notes": {
   "s16_final": "COMPLETE",
-  "s16_start_res": "{'start': (200, {'status': 'started', 'test': {'id': 'c4c4174b-2559-4f17-9f1c-f63450ee6eaf', 'ref_key': 'DOC-RUN-20261206-001', 'name': 's16-grant-race', 'status': 'RUNNING', 'application_id': 'legacy"
+  "s16_kill_state": "RUNNING:in_window",
+  "s16_start_res": "{'start': (200, {'status': 'started', 'test': {'id': '9e48c67e-e40d-4b71-80f5-324faa525bff', 'ref_key': 'DOC-RUN-20261206-001', 'name': 's16-grant-race', 'status': 'RUNNING', 'application_id': 'legacy"
  },
  "policy": "continue",
  "profile": "reduced",
@@ -60,11 +50,11 @@
  "runner_error": "",
  "scenario": "S16",
  "seed": 20261127,
- "started_utc": "2026-12-06T07:46:28.481+00:00",
- "t0": 1796543199.272563,
- "test_id": "c4c4174b-2559-4f17-9f1c-f63450ee6eaf",
+ "started_utc": "2026-12-06T13:20:56.161+00:00",
+ "t0": 1796563267.544926,
+ "test_id": "9e48c67e-e40d-4b71-80f5-324faa525bff",
  "title": "Worker SIGKILL around start grant: single start execution, no duplicate run",
- "tooling_commit": "72316c149",
- "tooling_dirty": true,
- "tooling_sha256": "d773b5783a20f987"
+ "tooling_commit": "cab6d2fe4",
+ "tooling_dirty": false,
+ "tooling_sha256": "c3bf0509312232a2"
 }

@@ -1,10 +1,19 @@
 {
  "expect": {
   "convergence_bound": 90,
+  "dual_loss": true,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
   "leader_loss": false,
+  "load": "any",
   "scaleout": true,
-  "skip": [
-   "I2"
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
   ]
  },
  "invariants": [
@@ -12,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.115,
-    "docker_api_p50": 0.053,
-    "docker_api_p95": 0.095,
+    "docker_api_max": 0.131,
+    "docker_api_p50": 0.05,
+    "docker_api_p95": 0.077,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 41,
-    "worst_clock_offset": 0.004
+    "ticks": 77,
+    "worst_clock_offset": 0.006
    },
    "status": "PASS",
    "title": "Lab health"
@@ -28,16 +37,19 @@
    "detail": "",
    "id": "FLT",
    "metrics": {
-    "faults": 2
+    "faults": 4
    },
    "status": "PASS",
    "title": "Faults took effect"
   },
   {
-   "detail": "scenario has no run outcome expectation",
+   "detail": "final status COMPLETE; expected one of ['COMPLETE', 'COMPLETED']",
    "id": "OUT",
-   "metrics": {},
-   "status": "NA",
+   "metrics": {
+    "error": "",
+    "final_status": "COMPLETE"
+   },
+   "status": "PASS",
    "title": "Run outcome"
   },
   {
@@ -47,21 +59,22 @@
     "double_admitted_samples": 0,
     "durable_problems": 0,
     "generations_seen": [
-     1
+     1,
+     2
     ]
    },
    "status": "PASS",
    "title": "Single leader"
   },
   {
-   "detail": "skipped by the scenario (PASS: )",
+   "detail": "",
    "id": "I2",
    "metrics": {
     "generator_generations": {
-     "generator-1": 1,
-     "generator-2": 1,
-     "generator-3": 2,
-     "generator-4": 2
+     "generator-1": 2,
+     "generator-2": 2,
+     "generator-3": 3,
+     "generator-4": 3
     },
     "inferred_slots": {
      "generator-1": 0,
@@ -69,16 +82,16 @@
      "generator-3": 1,
      "generator-4": 1
     },
-    "max_generator_generation": 2
+    "max_generator_generation": 3
    },
-   "status": "NA",
+   "status": "PASS",
    "title": "Stale-generation rejection"
   },
   {
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 79,
+    "probes": 151,
     "violations": 0
    },
    "status": "PASS",
@@ -99,10 +112,19 @@
    "title": "Load stop"
   },
   {
-   "detail": "no archive expected",
+   "detail": "archive counts 508 requests, the target received 509 (-0.196%); completeness complete 95",
    "id": "I6",
-   "metrics": {},
-   "status": "NA",
+   "metrics": {
+    "archive_requests": 508,
+    "completeness_score": "95",
+    "completeness_status": "complete",
+    "delta_pct": -0.196,
+    "errors": "0",
+    "p95_ms": "1.1184119499999996",
+    "reports_counted": 1,
+    "target_requests": 509
+   },
+   "status": "PASS",
    "title": "Result fidelity"
   },
   {
@@ -168,10 +190,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.8,
+    "convergence_seconds": 0.1,
     "leadership_changes_after": 0,
-    "lease_terms": 1,
-    "quiet_seconds_watched": 4.0
+    "lease_terms": 2,
+    "quiet_seconds_watched": 5.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -180,7 +202,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 8
+    "demand_samples": 14
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -189,7 +211,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 80,
+    "slot_lease_samples": 152,
     "slots_observed": [
      0,
      1
@@ -275,12 +297,14 @@
  ],
  "measurements": {
   "baseline_rps": 8,
-  "min_ratio": 0.0,
-  "zero_seconds": 84
+  "final_status": "COMPLETE",
+  "min_ratio": 0.75,
+  "unobserved_seconds": 1.0,
+  "zero_seconds": 0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 41,
+ "samples": 77,
  "scenario": "S10"
 }

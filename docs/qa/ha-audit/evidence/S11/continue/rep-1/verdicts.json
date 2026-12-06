@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.155,
-    "docker_api_p50": 0.05,
-    "docker_api_p95": 0.075,
+    "docker_api_max": 0.282,
+    "docker_api_p50": 0.048,
+    "docker_api_p95": 0.08,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 57,
-    "worst_clock_offset": 0.003
+    "worst_clock_offset": 0.005
    },
    "status": "PASS",
    "title": "Lab health"
@@ -72,8 +72,8 @@
     "generator_generations": {
      "generator-1": 1,
      "generator-2": 1,
-     "generator-3": 2,
-     "generator-4": 2
+     "generator-3": 3,
+     "generator-4": 3
     },
     "inferred_slots": {
      "generator-1": 0,
@@ -81,7 +81,7 @@
      "generator-3": 1,
      "generator-4": 1
     },
-    "max_generator_generation": 2
+    "max_generator_generation": 3
    },
    "status": "PASS",
    "title": "Stale-generation rejection"
@@ -127,16 +127,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 1372 requests, the target received 1372 (0.0%); completeness complete 100",
+   "detail": "archive counts 1375 requests, the target received 1375 (0.0%); completeness complete 100",
    "id": "I6",
    "metrics": {
-    "archive_requests": 1372,
+    "archive_requests": 1375,
     "completeness_score": "100",
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.7139149499999997",
-    "target_requests": 1372
+    "p95_ms": "1.3879124999999997",
+    "reports_counted": 1,
+    "target_requests": 1375
    },
    "status": "PASS",
    "title": "Result fidelity"
@@ -204,10 +205,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.1,
+    "convergence_seconds": 0.8,
     "leadership_changes_after": 0,
     "lease_terms": 1,
-    "quiet_seconds_watched": 5.0
+    "quiet_seconds_watched": 4.0
    },
    "status": "PASS",
    "title": "Convergence"

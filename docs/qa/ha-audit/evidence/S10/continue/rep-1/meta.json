@@ -1,52 +1,75 @@
 {
  "expect": {
   "convergence_bound": 90,
+  "dual_loss": true,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
   "leader_loss": false,
+  "load": "any",
   "scaleout": true,
-  "skip": [
-   "I2"
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
   ]
  },
- "extra_tests": [
-  "43b8f225-20e3-4464-99de-d9ffb2dde6a1"
- ],
- "finished_utc": "2026-12-06T07:37:50.680+00:00",
+ "extra_tests": [],
+ "finished_utc": "2026-12-06T13:15:33.686+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T07:01:28.074432875Z",
-   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
-   "tag": "apexload-halab-controller:72316c149"
+   "created": "2026-12-06T12:52:02.28473575Z",
+   "id": "sha256:a3c41d6ed51fbf0b8006ef22caf969db24ce84960ca1081539a4790a94ea738c",
+   "tag": "apexload-halab-controller:cab6d2fe4"
   },
   "generator": {
-   "created": "2026-12-06T06:05:18.303373718Z",
-   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
-   "tag": "apexload-halab-generator:72316c149"
+   "created": "2026-12-06T12:52:35.419878127Z",
+   "id": "sha256:6a64151c2cc7f088edd818096c37d5dfd03a8def19a7f46c382214213224d8e3",
+   "tag": "apexload-halab-generator:cab6d2fe4"
   }
  },
  "instance": 2,
  "load": {
-  "duration": 120,
-  "fault_at": 30,
+  "duration": 65,
+  "fault_at": 10,
   "groups": 4,
-  "quiet": 45,
+  "quiet": 8,
   "vusers": 5
  },
  "notes": {
   "created_sessions": [
    [
-    "e55ec441-9fdc-46bb-a523-1e0b6db4283a",
+    "replay",
+    "25e0ecf0-a8d8-4ead-8b88-74adb828fe2d",
     1
    ],
    [
-    "4af5d476-cfb1-46ff-8469-5065f1d19c66",
+    "replay",
+    "c6ca6dfc-bb06-4a32-a9b7-ffdd6abad8aa",
     1
    ],
    [
-    "6ae58706-7420-4cfb-acf5-da908201240e",
+    "debug",
+    "048648fc-8362-440c-ae3a-8e23a22e7491",
+    1
+   ],
+   [
+    "debug",
+    "82020e17-3203-494a-ad2f-b3da1a61439a",
     1
    ]
   ],
-  "replay_session_leases_after": "0"
+  "replay_session_leases_after": "0",
+  "s10_debug_after_primary_failover": {
+   "get": 200,
+   "step": 200
+  },
+  "s10_debug_after_worker_kill": {
+   "body": "{'error': 'script debug session not found'}",
+   "http": 404
+  }
  },
  "policy": "continue",
  "profile": "reduced",
@@ -54,11 +77,11 @@
  "runner_error": "",
  "scenario": "S10",
  "seed": 20261127,
- "started_utc": "2026-12-06T07:37:00.485+00:00",
- "t0": 1796542631.520586,
- "test_id": "",
+ "started_utc": "2026-12-06T13:14:07.695+00:00",
+ "t0": 1796562859.1835,
+ "test_id": "623d4689-3c42-45dd-aa45-8e3c7aec94a5",
  "title": "Kill worker hosting replay/debug sessions: leases swept and freed cleanly",
- "tooling_commit": "72316c149",
- "tooling_dirty": true,
- "tooling_sha256": "aec2274fa3e8acf2"
+ "tooling_commit": "cab6d2fe4",
+ "tooling_dirty": false,
+ "tooling_sha256": "c3bf0509312232a2"
 }

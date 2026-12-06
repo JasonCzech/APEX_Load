@@ -12,14 +12,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.077,
-    "docker_api_p50": 0.063,
-    "docker_api_p95": 0.067,
+    "docker_api_max": 0.11,
+    "docker_api_p50": 0.054,
+    "docker_api_p95": 0.1,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 10,
-    "worst_clock_offset": 0.005
+    "worst_clock_offset": 0.007
    },
    "status": "PASS",
    "title": "Lab health"
@@ -60,8 +60,8 @@
     "generator_generations": {
      "generator-1": 1,
      "generator-2": 1,
-     "generator-3": 1,
-     "generator-4": 1
+     "generator-3": 2,
+     "generator-4": 2
     },
     "inferred_slots": {
      "generator-1": 0,
@@ -69,7 +69,7 @@
      "generator-3": 1,
      "generator-4": 1
     },
-    "max_generator_generation": 1
+    "max_generator_generation": 2
    },
    "status": "NA",
    "title": "Stale-generation rejection"

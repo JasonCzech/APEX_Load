@@ -1,10 +1,7 @@
 {
  "expect": {
-  "allowed_open_statuses": [
-   "QUEUED",
-   "PENDING"
-  ],
   "convergence_bound": 90,
+  "expect_failover_report": true,
   "generator_slots": {
    "generator-1": 0,
    "generator-2": 0,
@@ -14,17 +11,9 @@
   "leader_loss": true,
   "load": "any",
   "scaleout": true,
-  "skip": [
-   "I2",
-   "I6",
-   "I7"
-  ],
   "terminal": [
    "COMPLETE",
-   "COMPLETED",
-   "QUEUED",
-   "PENDING",
-   "FAILED"
+   "COMPLETED"
   ],
   "watched_slot": 1
  },
@@ -33,14 +22,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.107,
-    "docker_api_p50": 0.049,
-    "docker_api_p95": 0.077,
+    "docker_api_max": 0.078,
+    "docker_api_p50": 0.047,
+    "docker_api_p95": 0.06,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 41,
-    "worst_clock_offset": 0.004
+    "ticks": 57,
+    "worst_clock_offset": 0.003
    },
    "status": "PASS",
    "title": "Lab health"
@@ -55,7 +44,7 @@
    "title": "Faults took effect"
   },
   {
-   "detail": "final status COMPLETE; expected one of ['COMPLETE', 'COMPLETED', 'QUEUED', 'PENDING', 'FAILED']",
+   "detail": "final status COMPLETE; expected one of ['COMPLETE', 'COMPLETED']",
    "id": "OUT",
    "metrics": {
     "error": "",
@@ -78,14 +67,14 @@
    "title": "Single leader"
   },
   {
-   "detail": "skipped by the scenario (PASS: )",
+   "detail": "",
    "id": "I2",
    "metrics": {
     "generator_generations": {
      "generator-1": 1,
      "generator-2": 1,
-     "generator-3": 2,
-     "generator-4": 2
+     "generator-3": 3,
+     "generator-4": 3
     },
     "inferred_slots": {
      "generator-1": 0,
@@ -93,16 +82,16 @@
      "generator-3": 1,
      "generator-4": 1
     },
-    "max_generator_generation": 2
+    "max_generator_generation": 3
    },
-   "status": "NA",
+   "status": "PASS",
    "title": "Stale-generation rejection"
   },
   {
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 77,
+    "probes": 109,
     "violations": 0
    },
    "status": "PASS",
@@ -123,17 +112,40 @@
    "title": "Load stop"
   },
   {
-   "detail": "no archive expected",
+   "detail": "archive counts 1372 requests, the target received 1372 (0.0%); completeness complete 95",
    "id": "I6",
-   "metrics": {},
-   "status": "NA",
+   "metrics": {
+    "archive_requests": 1372,
+    "completeness_score": "95",
+    "completeness_status": "complete",
+    "delta_pct": 0.0,
+    "errors": "0",
+    "p95_ms": "1.59556615",
+    "reports_counted": 1,
+    "target_requests": 1372
+   },
+   "status": "PASS",
    "title": "Result fidelity"
   },
   {
-   "detail": "no adopted failover expected",
+   "detail": "",
    "id": "I7",
-   "metrics": {},
-   "status": "NA",
+   "metrics": {
+    "failovers": [
+     {
+      "adopted_at": "2026-12-06T13:21:34.866025043Z",
+      "adopted_generators": 2,
+      "gap_seconds": 24.644872043,
+      "generation": 3,
+      "last_observed_at": "2026-12-06T13:21:10.221153Z",
+      "prior_generation": 2
+     }
+    ],
+    "final_lease_generation": 3,
+    "observed_unobserved_seconds": 1.0,
+    "report_failover_rows": 8
+   },
+   "status": "PASS",
    "title": "Report truthfulness"
   },
   {
@@ -192,7 +204,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.2,
+    "convergence_seconds": 0.6,
     "leadership_changes_after": 0,
     "lease_terms": 1,
     "quiet_seconds_watched": 4.0
@@ -204,7 +216,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 8
+    "demand_samples": 11
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -213,7 +225,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 80,
+    "slot_lease_samples": 112,
     "slots_observed": [
      0,
      1
@@ -298,21 +310,21 @@
   }
  ],
  "measurements": {
-  "admitted_successor": "controller-3",
+  "admitted_successor": "controller-2",
   "baseline_rps": 32,
   "final_status": "COMPLETE",
-  "lease_takeover_seconds": -0.2,
+  "lease_takeover_seconds": 27.7,
   "lost_leader": "controller-1",
   "min_ratio": 0.812,
-  "stop_delay": 32.6,
-  "successor": "controller-3",
-  "takeover_seconds": -0.2,
+  "stop_delay": 48.2,
+  "successor": "controller-2",
+  "takeover_seconds": 28.6,
   "unobserved_seconds": 1.0,
   "zero_seconds": 0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 41,
+ "samples": 57,
  "scenario": "S16"
 }

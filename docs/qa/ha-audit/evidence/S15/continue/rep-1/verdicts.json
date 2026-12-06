@@ -1,10 +1,14 @@
 {
  "expect": {
   "convergence_bound": 90,
+  "docker_heavy": true,
   "leader_loss": false,
+  "load": "any",
+  "s9_baseline_verified": true,
   "scaleout": true,
-  "skip": [
-   "I2"
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
   ]
  },
  "invariants": [
@@ -12,14 +16,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.096,
-    "docker_api_p50": 0.056,
-    "docker_api_p95": 0.078,
+    "docker_api_max": 0.094,
+    "docker_api_p50": 0.046,
+    "docker_api_p95": 0.081,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 8,
-    "worst_clock_offset": 0.009
+    "ticks": 32,
+    "worst_clock_offset": 0.004
    },
    "status": "PASS",
    "title": "Lab health"
@@ -34,10 +38,13 @@
    "title": "Faults took effect"
   },
   {
-   "detail": "scenario has no run outcome expectation",
+   "detail": "final status COMPLETE; expected one of ['COMPLETE', 'COMPLETED']",
    "id": "OUT",
-   "metrics": {},
-   "status": "NA",
+   "metrics": {
+    "error": "",
+    "final_status": "COMPLETE"
+   },
+   "status": "PASS",
    "title": "Run outcome"
   },
   {
@@ -47,21 +54,22 @@
     "double_admitted_samples": 0,
     "durable_problems": 0,
     "generations_seen": [
-     1
+     1,
+     2
     ]
    },
    "status": "PASS",
    "title": "Single leader"
   },
   {
-   "detail": "skipped by the scenario (PASS: )",
+   "detail": "",
    "id": "I2",
    "metrics": {
     "generator_generations": {
-     "generator-1": 1,
-     "generator-2": 1,
-     "generator-3": 1,
-     "generator-4": 1
+     "generator-1": 2,
+     "generator-2": 2,
+     "generator-3": 2,
+     "generator-4": 2
     },
     "inferred_slots": {
      "generator-1": 0,
@@ -69,16 +77,16 @@
      "generator-3": 1,
      "generator-4": 1
     },
-    "max_generator_generation": 1
+    "max_generator_generation": 2
    },
-   "status": "NA",
+   "status": "PASS",
    "title": "Stale-generation rejection"
   },
   {
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 15,
+    "probes": 79,
     "violations": 0
    },
    "status": "PASS",
@@ -99,10 +107,19 @@
    "title": "Load stop"
   },
   {
-   "detail": "no archive expected",
+   "detail": "archive counts 220 requests, the target received 220 (0.0%); completeness complete 100",
    "id": "I6",
-   "metrics": {},
-   "status": "NA",
+   "metrics": {
+    "archive_requests": 220,
+    "completeness_score": "100",
+    "completeness_status": "complete",
+    "delta_pct": 0.0,
+    "errors": "0",
+    "p95_ms": "1.3313205499999998",
+    "reports_counted": 1,
+    "target_requests": 220
+   },
+   "status": "PASS",
    "title": "Result fidelity"
   },
   {
@@ -132,8 +149,10 @@
      "replay_session_leases": 0,
      "test_quota_reservations": 0
     },
-    "terminal_runs_holding_a_checkpoint": 0,
-    "test_statuses": []
+    "terminal_runs_holding_a_checkpoint": 1,
+    "test_statuses": [
+     "COMPLETE"
+    ]
    },
    "status": "PASS",
    "title": "Resource hygiene"
@@ -156,7 +175,11 @@
      "controller-2": 0,
      "controller-3": 0
     },
-    "longest_unhealthy_seconds": {},
+    "longest_unhealthy_seconds": {
+     "controller-1": 3.003000020980835,
+     "controller-2": 3.003000020980835,
+     "controller-3": 2.008999824523926
+    },
     "readiness_during_outage": {}
    },
    "status": "PASS",
@@ -166,9 +189,9 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.4,
+    "convergence_seconds": 0.5,
     "leadership_changes_after": 0,
-    "lease_terms": 1,
+    "lease_terms": 2,
     "quiet_seconds_watched": 4.0
    },
    "status": "PASS",
@@ -187,7 +210,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 14,
+    "slot_lease_samples": 62,
     "slots_observed": [
      0,
      1
@@ -200,7 +223,7 @@
    "detail": "",
    "id": "S2",
    "metrics": {
-    "tracked_tests": 0
+    "tracked_tests": 1
    },
    "status": "PASS",
    "title": "Immutable test-to-slot affinity"
@@ -271,10 +294,14 @@
    "title": "Mixed-version non-slot-aware DB trigger guard"
   }
  ],
- "measurements": {},
+ "measurements": {
+  "baseline_rps": 0,
+  "final_status": "COMPLETE",
+  "unobserved_seconds": 1.0
+ },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 8,
+ "samples": 32,
  "scenario": "S15"
 }

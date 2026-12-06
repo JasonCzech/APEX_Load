@@ -1,6 +1,12 @@
 {
  "expect": {
   "convergence_bound": 90,
+  "dual_loss": true,
+  "failover_slots": [
+   0,
+   1,
+   2
+  ],
   "generator_slots": {
    "generator-1": 0,
    "generator-2": 1,
@@ -9,9 +15,6 @@
   "leader_loss": true,
   "load": "continuous",
   "scaleout": true,
-  "skip": [
-   "I6"
-  ],
   "terminal": [
    "COMPLETE",
    "COMPLETED"
@@ -19,20 +22,20 @@
   "watched_slot": 0
  },
  "extra_tests": [
-  "85edb147-98f0-42b6-b8ad-3e6a317dccec",
-  "c6f5003e-05f9-4e56-a9f6-c06bb5c4a936"
+  "de7f4bbd-9dc5-486f-be74-6e2bc17cb8f5",
+  "d169b201-8076-4896-8bc4-1f6302afcebd"
  ],
- "finished_utc": "2026-12-06T07:34:06.712+00:00",
+ "finished_utc": "2026-12-06T13:14:05.228+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T07:01:28.074432875Z",
-   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
-   "tag": "apexload-halab-controller:72316c149"
+   "created": "2026-12-06T12:52:02.28473575Z",
+   "id": "sha256:a3c41d6ed51fbf0b8006ef22caf969db24ce84960ca1081539a4790a94ea738c",
+   "tag": "apexload-halab-controller:cab6d2fe4"
   },
   "generator": {
-   "created": "2026-12-06T06:05:18.303373718Z",
-   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
-   "tag": "apexload-halab-generator:72316c149"
+   "created": "2026-12-06T12:52:35.419878127Z",
+   "id": "sha256:6a64151c2cc7f088edd818096c37d5dfd03a8def19a7f46c382214213224d8e3",
+   "tag": "apexload-halab-generator:cab6d2fe4"
   }
  },
  "instance": 2,
@@ -45,8 +48,13 @@
  },
  "notes": {
   "combined_archive_fidelity": {
-   "archived": 3972,
-   "received": 3972
+   "archived": 3971,
+   "received": 3971
+  },
+  "s09_slot_tests": {
+   "0": "fc030b2a-0733-43f5-916d-128e5cc987d9",
+   "1": "de7f4bbd-9dc5-486f-be74-6e2bc17cb8f5",
+   "2": "d169b201-8076-4896-8bc4-1f6302afcebd"
   }
  },
  "policy": "continue",
@@ -55,11 +63,11 @@
  "runner_error": "",
  "scenario": "S09",
  "seed": 20261127,
- "started_utc": "2026-12-06T07:32:11.729+00:00",
- "t0": 1796542343.952944,
- "test_id": "e9a86f7e-0bb3-4869-8889-b34cd014592a",
+ "started_utc": "2026-12-06T13:12:09.786+00:00",
+ "t0": 1796562742.043115,
+ "test_id": "fc030b2a-0733-43f5-916d-128e5cc987d9",
  "title": "Rolling restart across 3 active slots + 1 standby with continue-policy runs",
- "tooling_commit": "72316c149",
- "tooling_dirty": true,
- "tooling_sha256": "05a760631c53457b"
+ "tooling_commit": "cab6d2fe4",
+ "tooling_dirty": false,
+ "tooling_sha256": "c3bf0509312232a2"
 }
