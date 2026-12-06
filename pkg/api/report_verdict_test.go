@@ -167,8 +167,8 @@ func TestBuildSLAComplianceRowsNoSLAConfigured(t *testing.T) {
 	if rows[0].HasSLA {
 		t.Fatalf("HasSLA should be false with no goal config, got %#v", rows[0])
 	}
-	if rows[0].ResultKind != "na" || rows[0].Result != "—" {
-		t.Fatalf("expected na/— result with no SLA, got %q/%q", rows[0].ResultKind, rows[0].Result)
+	if rows[0].ResultKind != "no_sla" || rows[0].Result != "No SLA" || rows[0].LimitPct != nil {
+		t.Fatalf("expected no_sla/No SLA result with no SLA, got %q/%q", rows[0].ResultKind, rows[0].Result)
 	}
 }
 

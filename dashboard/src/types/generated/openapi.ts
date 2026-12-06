@@ -8147,6 +8147,7 @@ export interface operations {
             "sla_rows"?: Record<string, {
               "error_pct"?: number;
               "has_sla"?: boolean;
+              "limit_pct"?: (number) | null;
               "max_ms"?: number;
               "min_ms"?: number;
               "name"?: string;
@@ -8537,6 +8538,16 @@ export interface operations {
               "conditional"?: boolean;
               "explanation"?: string;
               "failed"?: boolean;
+              "note"?: string;
+              "reasons"?: Array<{
+                "criterion"?: string;
+                "evaluated"?: number;
+                "failed"?: number;
+                "kind"?: string;
+                "limit"?: number;
+                "unit"?: string;
+                "worst"?: (Record<string, unknown>) | null;
+              }>;
               "status"?: string;
             }) | null;
             "web2_migration"?: ({
@@ -110311,6 +110322,7 @@ export interface operations {
             "sla_rows"?: Record<string, {
               "error_pct": number;
               "has_sla": boolean;
+              "limit_pct"?: (number) | null;
               "max_ms"?: number;
               "min_ms"?: number;
               "name": string;
@@ -110749,6 +110761,20 @@ export interface operations {
               "conditional": boolean;
               "explanation": string;
               "failed": boolean;
+              "note"?: string;
+              "reasons"?: Array<{
+                "criterion": string;
+                "evaluated": number;
+                "failed": number;
+                "kind": string;
+                "limit": number;
+                "unit": string;
+                "worst"?: ({
+                  "name": string;
+                  "over_pct"?: (number) | null;
+                  "value": number;
+                }) | null;
+              }>;
               "status": string;
             }) | null;
             "web2_migration"?: ({

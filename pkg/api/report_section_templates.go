@@ -100,6 +100,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     .verdict-body { padding: 14px 20px; font-size: 13.5px; background: var(--good-bg); flex: 1; border-left: 3px solid var(--good); line-height: 1.5; }
     .verdict-body.conditional { background: var(--warn-bg); border-left-color: var(--warn); }
     .verdict-body.fail { background: var(--bad-bg); border-left-color: var(--bad); }
+    .verdict-note { margin: 6px 0 14px; color: var(--slate); font-size: 12.5px; }
     .outcome-pill { display: inline-block; padding: 4px 10px; border-radius: 999px; background: var(--good-bg); color: var(--good); font-weight: 700; }
     .outcome-pill.fail { background: var(--bad-bg); color: var(--bad); }
     .outcome-pill.conditional { background: var(--warn-bg); color: var(--warn); }
@@ -124,7 +125,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     .pill.pass, .pill.good { background: var(--good-bg); color: var(--good); }
     .pill.warn { background: var(--warn-bg); color: var(--warn); }
     .pill.fail, .pill.bad { background: var(--bad-bg); color: var(--bad); }
-    .pill.info, .pill.na { background: var(--info-bg); color: var(--info); }
+    .pill.info, .pill.na, .pill.not_observed, .pill.no_sla { background: var(--info-bg); color: var(--info); }
     .analyst { margin: 6px 0 14px; }
     .analyst p { margin: 0 0 8px; white-space: pre-wrap; }
     .muted, .section-copy { color: var(--slate); }
@@ -218,6 +219,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
   <h2 id="review-summary-heading">Review summary</h2>
   <div class="review-summary-status {{if .Data.Verdict.Failed}}fail{{else if .Data.Verdict.Conditional}}conditional{{end}}">{{.Data.Verdict.Status}}</div>
   <p>{{.Data.Verdict.Explanation}}</p>
+  {{with .Data.Verdict.Note}}<p class="verdict-note">{{.}}</p>{{end}}
   <div class="review-summary-grid">
     <div><b>Run</b><span>{{reportRunName .Data.Report}}</span></div>
     <div><b>Environment</b><span>{{reportEnvironment .Data.Report}}</span></div>
@@ -271,12 +273,14 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <div class="verdict-badge {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Status}}</div>
   <div class="verdict-body {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Explanation}}</div>
 </div>
+{{with .Verdict.Note}}<p class="verdict-note">{{.}}</p>{{end}}
 {{if .AnalystAssessmentInVerdict}}<p class="analyst-assessment">Analyst assessment: {{.Annotations.VerdictOverride}}{{with .Annotations.VerdictExplanation}} — {{.}}{{end}}. Assessment author: {{with .Annotations.VerdictAuthor}}{{.}}{{else}}Not provided{{end}}.</p>{{end}}
 {{end}}
 
 {{define "official_outcome"}}
 <h2>{{sectionTitle "official_outcome"}}</h2>
 <p><span class="outcome-pill {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Status}}</span> {{.Verdict.Explanation}}</p>
+{{with .Verdict.Note}}<p class="verdict-note">{{.}}</p>{{end}}
 {{end}}
 
 {{define "executive_overview"}}

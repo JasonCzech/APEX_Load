@@ -391,6 +391,7 @@ func csvSLARows(write reportCSVWriteFunc, section string, rows []SLAComplianceRo
 			{"sla_ms", sla},
 			{"error_pct", formatCSVFloat(row.ErrorPct)},
 			{"result", row.Result},
+			{"result_kind", row.ResultKind},
 		}
 		for _, entry := range entries {
 			if err := write(section, row.Name, entry[0], entry[1]); err != nil {
@@ -648,6 +649,9 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("verdict"))
 			*lines = append(*lines, fmt.Sprintf("%s - %s", d.Verdict.Status, d.Verdict.Explanation))
+			if d.Verdict.Note != "" {
+				*lines = append(*lines, "Note: "+d.Verdict.Note)
+			}
 			if d.AnalystAssessmentInVerdict() {
 				*lines = append(*lines, "Analyst assessment: "+d.Annotations.VerdictOverride+" - "+reportProvidedValue(d.Annotations.VerdictExplanation), "Assessment author: "+reportProvidedValue(d.Annotations.VerdictAuthor()))
 			}
@@ -657,18 +661,34 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if err := write("verdict", "", "status", d.Verdict.Status); err != nil {
 				return err
 			}
-			return write("verdict", "", "explanation", d.Verdict.Explanation)
+			if err := write("verdict", "", "explanation", d.Verdict.Explanation); err != nil {
+				return err
+			}
+			if d.Verdict.Note == "" {
+				return nil
+			}
+			return write("verdict", "", "note", d.Verdict.Note)
 		}})
 	add(reportSectionRenderer{ID: "official_outcome", Label: "Official Outcome",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("official_outcome"))
-			*lines = append(*lines, fmt.Sprintf("%s - %s", d.Verdict.Status, d.Verdict.Explanation), "")
+			*lines = append(*lines, fmt.Sprintf("%s - %s", d.Verdict.Status, d.Verdict.Explanation))
+			if d.Verdict.Note != "" {
+				*lines = append(*lines, "Note: "+d.Verdict.Note)
+			}
+			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
 			if err := write("official_outcome", "", "status", d.Verdict.Status); err != nil {
 				return err
 			}
-			return write("official_outcome", "", "explanation", d.Verdict.Explanation)
+			if err := write("official_outcome", "", "explanation", d.Verdict.Explanation); err != nil {
+				return err
+			}
+			if d.Verdict.Note == "" {
+				return nil
+			}
+			return write("official_outcome", "", "note", d.Verdict.Note)
 		}})
 
 	// --- Overviews ---------------------------------------------------------
