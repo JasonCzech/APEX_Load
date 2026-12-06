@@ -134,11 +134,13 @@ For a run-window aggregate, supply an administrator-approved terminal expression
 
 Enable **Require known target sample freshness** on a pinned SLA when unknown or aged source samples must make it unevaluable. Conclusive failures fail acceptance. Missing evidence for a fail-severity rule, or incomplete required monitoring, produces an **Inconclusive** report. Optional capture problems without fail criteria are warnings. Criteria are evaluated after collection finishes and never participate in load control or early stopping.
 
+Metric SLAs on a Prometheus query come from two places: the deployment's system defaults ([Settings → Metric SLAs](#/settings?setting=metric-slas)), which apply to every run whose attached queries report the metric in the default's unit, and the scenario's own. A default that no attached query reports is not applicable and is ignored. Each series the query returns is judged separately, and one breaching series breaches the SLA; filters select series by label, and a series matches when it carries every filter. A query's terminal whole-run value is never judged as a series; use a provider-pinned SLA with `exact_window` for a terminal value. While the run is active, the run's pages show a provisional status and draw the limit on the monitor timeline. See [Metric SLAs](APPLICATION_USER_GUIDE.md#building-a-scenario) for the model and the verdict rules.
+
 CI remains pending during reconciliation (`monitoring_pending`). Missing required evidence closes the check as `monitoring_incomplete` with an evidence explanation; it cannot produce a passing check. The performance report retains its Inconclusive verdict.
 
 ## CLI, MCP and API
 
-Controller-managed runs use the normal test and preparation APIs with `monitor_bindings` and `goal.monitor_rules`. Standalone engine-only `apexctl run` does not launch target-query capture.
+Controller-managed runs use the normal test and preparation APIs with `monitor_bindings`, `goal_config.metric_slas` and, for provider-pinned SLAs, `goal_config.monitor_rules` (`goals.metric_slas` and `goals.monitor_rules` on a CI run). Standalone engine-only `apexctl run` does not launch target-query capture.
 
 ```bash
 apexctl prometheus create --project PROJECT --file disabled-connection.json

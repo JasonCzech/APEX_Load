@@ -52,6 +52,33 @@ archive includes hashed `monitor_evidence.v1.jsonl` evidence and coverage
 metadata. The execution page overlays selected monitor measurements with run
 latency. Missing/stale evidence is not plotted as zero.
 
+Monitor evidence is also what monitored-metric SLAs are judged on. A
+[metric SLA](APPLICATION_USER_GUIDE.md#building-a-scenario) on a monitored metric matches the
+archived evidence by metric name and unit, by source when it is pinned to one, by
+pack when it names one, and by its dimension filters (a series matches when it
+carries every filter). Collector samples are judged per source, host and dimension
+set; provider series (Prometheus, Dynatrace, Elastic) per series. The Linux host,
+SSH/Linux and Go runtime packs have a fixed metric list with known units, which the
+editor offers as suggestions; the other packs (JMX, JDBC, Prometheus text, OTLP, the
+cloud and messaging packs) report whatever names the target exposes, so type the
+metric name and its unit as reported. A metric SLA is
+judged once, after collection finishes, over the part of the load window from its
+start offset to its end offset, both counted in seconds from the start of load
+(without an end offset the window runs to the end of the run). It needs samples in
+at least its minimum coverage (95% by default) of that window. A source pinned by the
+SLA whose collection was incomplete, any source cut off by the archive evidence
+budget, or a Prometheus query that did not complete over the window leaves its series
+not evaluated; otherwise series are judged on the samples that arrived, subject to
+minimum coverage. An SLA is also not evaluated when it matches more than 256 series
+(2,000 across the run's SLAs, 200,000 provider points), when a collector series is a
+counter, histogram or summary, or when it has no unit and the series comes from a
+provider. Not evaluated is Inconclusive for a fail-severity SLA.
+A system default that no attached source declares or reports is not applicable and is
+ignored. A scenario's own monitored-metric SLA needs run monitoring: a run cannot
+start with one while monitoring is off for the project, or while the source it is
+pinned to is not attached. While the run is active the same evidence gives a
+provisional status only; nothing here alerts or stops a run.
+
 The collector supports fixed SSH/Linux, bounded OTLP/HTTP JSON, and restricted
 JMX/JDBC packs in addition to Linux/runtime/Prometheus. CloudWatch and Azure
 Monitor are opt-in preview adapters with bounded identity-scoped queries; see

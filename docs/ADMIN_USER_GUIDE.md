@@ -186,12 +186,60 @@ Use the task navigation and destination search in [Settings](#/settings). System
 writes require the relevant administrative capability. Common destinations include:
 
 - [Controller & runtime](#/settings?setting=platform), [Edition & deployment limits](#/settings?setting=entitlements), and the [Database browser](#/settings?setting=database).
-- [Alert & stop policies](#/settings?setting=thresholds), [Schedule defaults](#/settings?setting=scheduling), [Notification routes](#/settings?setting=notifications), and [Admin support channel](#/settings?setting=admin-support).
+- [Alert & stop policies](#/settings?setting=thresholds), [Metric SLAs](#/settings?setting=metric-slas), [Schedule defaults](#/settings?setting=scheduling), [Notification routes](#/settings?setting=notifications), and [Admin support channel](#/settings?setting=admin-support).
 - [Kubernetes clusters](#/settings?setting=clusters), [Generator pools](#/settings?setting=pools), and [Standing allocations](#/settings?setting=allocations).
 - [Domains & placement defaults](#/settings?setting=domains), [Projects](#/settings?setting=projects), and [Applications & releases](#/settings?setting=applications).
 - [Project limits & quotas](#/settings?setting=limits) and [Archive & HAR retention](#/settings?setting=retention).
 - [Access → Authentication](#/access?setting=authentication), [Import credential policy](#/access?setting=imports), and [Project redaction rules](#/access?setting=redaction); project and application secrets are in [Shared assets → Secrets](#/shared-assets?section=secrets).
 - [Shared assets → Test data](#/shared-assets?section=test-data) for reusable input rows (data pools) and, in the same list, [project live tables](#/shared-assets?section=test-data&kind=live) for rows runs share and change.
+
+### Metric SLA defaults
+
+[Settings → Metric SLAs](#/settings?setting=metric-slas) holds the deployment's default
+metric SLAs: pass/fail limits on route latency and monitored metrics that are judged
+when a run ends and shown in its report. They never alert or stop a run; that is what
+[Alert & stop policies](#/settings?setting=thresholds) are for. The user guide's
+[Metric SLAs](APPLICATION_USER_GUIDE.md#building-a-scenario) section covers what scenario
+authors see.
+
+Defaults are deployment-wide. Before adding or tightening one, keep in mind:
+
+- **Every project is judged.** A default applies to any run, in any project, where
+  the metric is reported in the default's unit. A run where no attached monitor
+  declares or reports it is unaffected: the default is not applicable there. A run
+  whose monitor declares the metric but reports nothing is not: see the next point.
+- **Thin evidence makes runs Inconclusive.** A default set to **Fail the run** that a
+  run declares or reports but cannot judge (too little coverage, a declared metric
+  that stayed silent, a monitor cut off by the archive evidence budget) makes that run
+  Inconclusive. So does a default that matches too much: more than 256 series for one
+  SLA, 2,000 series across a run's SLAs or 200,000 provider points leaves it not
+  evaluated, so give a default on a high-cardinality metric a filter. A pipeline gate
+  on an Inconclusive run fails: `apexctl ci run` exits 3 (`monitoring_incomplete`);
+  `apexctl run --api`, `wait` and `status` exit 1. Start a
+  new default as **Warning only**, read a few run reports, then raise it to fail.
+  A scenario's Metric SLAs editor also shows, before any run, whether each default
+  applies to that scenario.
+- **Pipelines are judged too.** A default can fail a CI run that supplied no
+  thresholds of its own, but a default alone never satisfies a pipeline's
+  `require_sla`.
+- **A saved default's family, metric and unit are locked.** To judge a different
+  metric, add a new SLA and remove the old one. Its statistic, comparison, limit,
+  severity, filters and window can still change.
+- **Reusing an id re-attaches old overrides.** Scenarios store their **Override** and
+  **Off** choices by the default's id. Removing a default leaves those choices behind
+  as "Default removed" rows, which are harmless. A default later created under the
+  same id picks them up again. The controller gives a new default a fresh id, so
+  this happens only when an API client writes a default with an id it chose.
+- **Running and finished runs do not change.** A run's metric SLAs are fixed when it
+  starts. An edit here affects runs started afterwards, re-runs included.
+- **Route latency SLAs do not apply to distributed runs** until generators probe
+  routes themselves; only the controller probes today.
+
+Up to 64 defaults can be stored. The section saves with the page's Save, and
+**Reset All Settings to Defaults** clears it along with every other system setting. A change is recorded
+in the `system.settings.update` audit event with the ids added, changed and removed.
+Any project viewer can read the defaults (the scenario editor shows them); changing
+them is a system-level settings write.
 
 ### Authentication
 
