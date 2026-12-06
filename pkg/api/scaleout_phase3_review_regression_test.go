@@ -1461,13 +1461,33 @@ func TestScaleOutPhase3Round4Regressions(t *testing.T) {
 	t.Run("Finding7_WorkloadRestartSlotMatchingAndScoping", func(t *testing.T) {
 		entries := []GeneratorInventoryEntry{
 			{Target: "10.0.0.1:9090", GeneratorID: "apexload-generator-0", Status: "connected", ActiveVUsers: 9, ExecutionSlot: 0},
-			{Target: "10.0.1.1:9090", GeneratorID: "apexload-generator-slot-1-0", Status: "connected", ActiveVUsers: 0, ExecutionSlot: 1},
 		}
-		server, _, restarter, _ := newRestartServer(t, entries)
+		server, _, restarter, spyStore := newRestartServer(t, entries)
 		server.scaleOutEnabled = true
 		server.scaleOutMaxSlots = 4
 		server.runner.scaleOutEnabled = true
 		server.runner.scaleOutMaxSlots = 4
+		slot1 := 1
+		server.store = &r4RestartLiveInstanceStore{
+			metricsStoreSpy: spyStore,
+			instances: []storage.ControllerInstanceRecord{
+				{ID: "ctrl-slot-1", ExecutionSlot: &slot1, State: "active"},
+			},
+		}
+		server.runner.peerCommandCaller = func(_ context.Context, targetSlot int, command string, _ any, out any, _ int64) (int, error) {
+			if targetSlot == 1 && command == "slot-inventory" {
+				if resp, ok := out.(*slotInventoryResponse); ok && resp != nil {
+					*resp = slotInventoryResponse{
+						ExecutionSlot: 1,
+						Inventory: []GeneratorInventoryEntry{
+							{Target: "10.0.1.1:9090", GeneratorID: "apexload-generator-slot-1-0", Status: "connected", ActiveVUsers: 0, ExecutionSlot: 1},
+						},
+					}
+				}
+				return http.StatusOK, nil
+			}
+			return http.StatusNotFound, errors.New("unexpected peer command")
+		}
 		server.runner.mu.Lock()
 		server.runner.tests["r4-slot0-busy"] = &ManagedTest{
 			ID: "r4-slot0-busy", Status: "RUNNING", executionSlot: 0, intendedSlot: 0, placementState: "in_window",
@@ -2379,4 +2399,13 @@ func (d *r7DeadlineDomainTargetStore) UpsertDomainDeploymentTargetIfUnchangedIfL
 
 func (d *r7DeadlineDomainTargetStore) DeleteDomainDeploymentTargetIfLeaseHeld(context.Context, string, uint64, string) (bool, error) {
 	return false, storage.ErrSchedulerLeaseLocalDeadline
+}
+
+type r4RestartLiveInstanceStore struct {
+	*metricsStoreSpy
+	instances []storage.ControllerInstanceRecord
+}
+
+func (s *r4RestartLiveInstanceStore) ListLiveControllerInstancesContext(context.Context) ([]storage.ControllerInstanceRecord, error) {
+	return s.instances, nil
 }
