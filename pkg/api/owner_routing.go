@@ -28,9 +28,10 @@ import (
 const (
 	ownerMismatchHeader = "X-APEXLoad-Owner-Mismatch"
 
-	slotPeerCacheTTL            = time.Second
-	forwardedPeerWriteMinWindow = 5*time.Minute + 15*time.Second
-	internalCommandMaxBodyBytes = 64 << 10
+	slotPeerCacheTTL                  = time.Second
+	forwardedPeerWriteMinWindow       = 5*time.Minute + 15*time.Second
+	internalCommandMaxBodyBytes       = 64 << 10
+	executeStartGrantMaxResponseBytes = 4 << 20
 )
 
 var (
@@ -54,21 +55,82 @@ type slotOwnerTarget struct {
 	SessionProjectID string
 }
 
-type peekedReplaySessionIDKey struct{}
+type (
+	peekedReplaySessionIDKey  struct{}
+	peekedPoolIDKey           struct{}
+	peekedGeneratorTargetKey  struct{}
+	ownerRouteAttemptStateKey struct{}
+)
 
-func withPeekedReplaySessionID(r *http.Request, sessionID string) *http.Request {
+type ownerRouteAttemptState struct {
+	rateLimitChecked bool
+	rateLimitHeader  string
+	rateRemainHeader string
+	mismatchCaught   bool
+}
+
+func withOwnerRouteAttemptState(r *http.Request, state *ownerRouteAttemptState) *http.Request {
+	if r == nil || state == nil {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), ownerRouteAttemptStateKey{}, state))
+}
+
+func ownerRouteAttemptStateFromContext(ctx context.Context) *ownerRouteAttemptState {
+	if ctx == nil {
+		return nil
+	}
+	state, _ := ctx.Value(ownerRouteAttemptStateKey{}).(*ownerRouteAttemptState)
+	return state
+}
+
+func applyOwnerRouteRateLimitHeaders(dst http.Header, state *ownerRouteAttemptState) {
+	if dst == nil || state == nil || !state.rateLimitChecked || state.rateLimitHeader == "" {
+		return
+	}
+	dst.Set("X-RateLimit-Limit", state.rateLimitHeader)
+	if state.rateRemainHeader != "" {
+		dst.Set("X-RateLimit-Remaining", state.rateRemainHeader)
+	}
+}
+
+func withPeekedContextValue(r *http.Request, key any, val string) *http.Request {
 	if r == nil {
 		return nil
 	}
-	return r.WithContext(context.WithValue(r.Context(), peekedReplaySessionIDKey{}, strings.TrimSpace(sessionID)))
+	return r.WithContext(context.WithValue(r.Context(), key, strings.TrimSpace(val)))
 }
 
-func peekedReplaySessionIDFromContext(ctx context.Context) (string, bool) {
+func peekedContextString(ctx context.Context, key any) (string, bool) {
 	if ctx == nil {
 		return "", false
 	}
-	v, ok := ctx.Value(peekedReplaySessionIDKey{}).(string)
+	v, ok := ctx.Value(key).(string)
 	return v, ok
+}
+
+func withPeekedReplaySessionID(r *http.Request, sessionID string) *http.Request {
+	return withPeekedContextValue(r, peekedReplaySessionIDKey{}, sessionID)
+}
+
+func peekedReplaySessionIDFromContext(ctx context.Context) (string, bool) {
+	return peekedContextString(ctx, peekedReplaySessionIDKey{})
+}
+
+func withPeekedPoolID(r *http.Request, poolID string) *http.Request {
+	return withPeekedContextValue(r, peekedPoolIDKey{}, poolID)
+}
+
+func peekedPoolIDFromContext(ctx context.Context) (string, bool) {
+	return peekedContextString(ctx, peekedPoolIDKey{})
+}
+
+func withPeekedGeneratorTarget(r *http.Request, target string) *http.Request {
+	return withPeekedContextValue(r, peekedGeneratorTargetKey{}, target)
+}
+
+func peekedGeneratorTargetFromContext(ctx context.Context) (string, bool) {
+	return peekedContextString(ctx, peekedGeneratorTargetKey{})
 }
 
 func writeOwnerSlotMismatchConflict(w http.ResponseWriter, message string) {
@@ -87,6 +149,8 @@ func writeControlSlotOrLeaderErrorForTest(w http.ResponseWriter, tr *TestRunner,
 	switch {
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
+	case errors.Is(err, errPrimaryControllerUnavailable):
+		writeScaleOutUnavailable(w, true, "", 0, err.Error())
 	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):
 		if slotMismatchShouldStampHeader(tr, testStatus) {
 			writeOwnerSlotMismatchConflict(w, err.Error())
@@ -341,20 +405,26 @@ func (s *Server) lookupTestRoutingInfo(ctx context.Context, idOrRefKey string) (
 	if reader, ok := s.store.(testContextReader); ok {
 		if rec, err := reader.GetTestContext(ctx, idOrRefKey); err == nil && rec != nil {
 			return storage.TestRoutingInfo{
-				ID:            rec.ID,
-				ExecutionSlot: rec.ExecutionSlot,
-				Status:        rec.Status,
-				Exists:        true,
+				ID:             rec.ID,
+				ExecutionSlot:  rec.ExecutionSlot,
+				Status:         rec.Status,
+				PlacementState: rec.PlacementState,
+				GrantSlot:      rec.GrantSlot,
+				IntendedSlot:   rec.IntendedSlot,
+				Exists:         true,
 			}, nil
 		}
 		return storage.TestRoutingInfo{}, nil
 	}
 	if rec, err := s.store.GetTest(idOrRefKey); err == nil && rec != nil {
 		return storage.TestRoutingInfo{
-			ID:            rec.ID,
-			ExecutionSlot: rec.ExecutionSlot,
-			Status:        rec.Status,
-			Exists:        true,
+			ID:             rec.ID,
+			ExecutionSlot:  rec.ExecutionSlot,
+			Status:         rec.Status,
+			PlacementState: rec.PlacementState,
+			GrantSlot:      rec.GrantSlot,
+			IntendedSlot:   rec.IntendedSlot,
+			Exists:         true,
 		}, nil
 	}
 	return storage.TestRoutingInfo{}, nil
@@ -388,6 +458,12 @@ func (s *Server) resolveRouteOwnerTarget(ctx context.Context, r *http.Request, s
 		return s.pickSessionCreateTarget(ctx, isPeer, forceFresh)
 	case routeClassSessionOwner:
 		return s.resolveSessionOwnerTarget(ctx, r, spec, forceFresh)
+	case routeClassGeneratorOwner:
+		slot := s.resolveGeneratorOwnerSlot(ctx, r)
+		return s.resolveTargetForSlot(ctx, slot, false, false, forceFresh)
+	case routeClassPoolOwner:
+		slot := s.resolvePoolOwnerSlot(ctx, r)
+		return s.resolveTargetForSlot(ctx, slot, false, false, forceFresh)
 	case routeClassTestOwner:
 		idOrRef := ""
 		if r != nil {
@@ -397,7 +473,11 @@ func (s *Server) resolveRouteOwnerTarget(ctx context.Context, r *http.Request, s
 		if err != nil || !info.Exists {
 			return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
 		}
+		ps := effectivePlacementState(info.PlacementState, info.Status, info.ExecutionSlot)
 		if !isTerminalTestStatus(info.Status) {
+			if ps != "in_window" {
+				return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
+			}
 			if spec.DirectFanoutIfHealthy && s.isFanoutHealthy() {
 				return slotOwnerTarget{Local: true, ControllerID: s.controllerID, Slot: info.ExecutionSlot}
 			}
@@ -414,7 +494,10 @@ func (s *Server) resolveRouteOwnerTarget(ctx context.Context, r *http.Request, s
 		case terminalTestPreferSlotFallbackPrimary:
 			return s.resolveTargetForSlot(ctx, info.ExecutionSlot, true, false, forceFresh)
 		default:
-			return s.resolveTargetForSlot(ctx, info.ExecutionSlot, true, false, forceFresh)
+			if ps == "in_window" {
+				return s.resolveTargetForSlot(ctx, info.ExecutionSlot, false, false, forceFresh)
+			}
+			return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
 		}
 	default:
 		return slotOwnerTarget{Local: true, ControllerID: s.controllerID}
@@ -756,43 +839,80 @@ func (s *Server) preflightAuthenticateForForward(w http.ResponseWriter, r *http.
 	if isAuthBypassMode(current.Mode) {
 		return true
 	}
-	if _, err := resolveRequestAuthPreflight(r, current, s.store, opts.localAuthGeneration()); err != nil {
+	resolution, err := resolveRequestAuthPreflight(r, current, s.store, opts.localAuthGeneration())
+	if err != nil {
 		s.recordAuthDenial(r, authResolution{}, http.StatusUnauthorized, err.Error())
 		writeError(w, http.StatusUnauthorized, err.Error())
+		return false
+	}
+	if !enforceServiceAccountRateLimit(w, r, s.cache, resolution.ServiceAccount, s.allowLocalRateLimit) {
 		return false
 	}
 	return true
 }
 
-func peekReplaySessionIDFromBody(w http.ResponseWriter, r *http.Request) (string, bool) {
+func readAndRewindJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	if r == nil || r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
-		return "", true
+		return nil, true
 	}
 	limit := requestMaxBodyBytes(r)
 	if limit > 0 && r.ContentLength > limit {
 		writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds size limit")
-		return "", false
+		return nil, false
 	}
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds size limit")
-			return "", false
+			return nil, false
 		}
 		writeError(w, http.StatusBadRequest, "failed to read request body")
-		return "", false
+		return nil, false
 	}
 	_ = r.Body.Close()
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	r.GetBody = func() (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(raw)), nil
 	}
+	return raw, true
+}
+
+func peekReplaySessionIDFromBody(w http.ResponseWriter, r *http.Request) (string, bool) {
+	raw, ok := readAndRewindJSONBody(w, r)
+	if !ok || len(raw) == 0 {
+		return "", ok
+	}
 	var payload struct {
 		ReplaySessionID string `json:"replay_session_id"`
 	}
 	_ = json.Unmarshal(raw, &payload)
 	return strings.TrimSpace(payload.ReplaySessionID), true
+}
+
+func peekPoolIDFromBody(w http.ResponseWriter, r *http.Request) (string, bool) {
+	raw, ok := readAndRewindJSONBody(w, r)
+	if !ok || len(raw) == 0 {
+		return "", ok
+	}
+	var payload struct {
+		FleetPoolID string `json:"fleet_pool_id"`
+	}
+	_ = json.Unmarshal(raw, &payload)
+	return strings.TrimSpace(payload.FleetPoolID), true
+}
+
+func peekGeneratorTargetFromBody(w http.ResponseWriter, r *http.Request) (string, bool) {
+	raw, ok := readAndRewindJSONBody(w, r)
+	if !ok || len(raw) == 0 {
+		return "", ok
+	}
+	var payload struct {
+		GeneratorID string `json:"generator_id"`
+		Target      string `json:"target"`
+	}
+	_ = json.Unmarshal(raw, &payload)
+	return firstNonEmpty(strings.TrimSpace(payload.GeneratorID), strings.TrimSpace(payload.Target)), true
 }
 
 func isWebSocketUpgradeRequest(r *http.Request) bool {
@@ -990,6 +1110,7 @@ type ownerRoutingResponseWriter struct {
 	intercepted     bool
 	hijacked        bool
 	stripHeaderOnly bool
+	state           *ownerRouteAttemptState
 }
 
 func (rw *ownerRoutingResponseWriter) Header() http.Header {
@@ -1003,6 +1124,9 @@ func (rw *ownerRoutingResponseWriter) WriteHeader(code int) {
 	if !rw.stripHeaderOnly && code == http.StatusConflict && rw.w.Header().Get(ownerMismatchHeader) == "1" {
 		rw.suppressing = true
 		rw.intercepted = true
+		if rw.state != nil {
+			rw.state.mismatchCaught = true
+		}
 		return
 	}
 	rw.w.Header().Del(ownerMismatchHeader)
@@ -1061,6 +1185,75 @@ func restoreHeaderMap(dst, snapshot http.Header) {
 		copy(copied, vals)
 		dst[k] = copied
 	}
+}
+
+func isRewindableBoundedOwnerRouteBody(r *http.Request) bool {
+	if r == nil || r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+		return false
+	}
+	if isMultipartFormDataContentType(r.Header.Get("Content-Type")) {
+		return false
+	}
+	limit := requestMaxBodyBytes(r)
+	return limit > 0 && limit <= defaultMaxRequestBodyBytes
+}
+
+type localOwnerMismatchCaptureBody struct {
+	inner    io.ReadCloser
+	limit    int64
+	buf      bytes.Buffer
+	overflow bool
+}
+
+func newLocalOwnerMismatchCaptureBody(body io.ReadCloser, limit int64) *localOwnerMismatchCaptureBody {
+	return &localOwnerMismatchCaptureBody{inner: body, limit: limit}
+}
+
+func (c *localOwnerMismatchCaptureBody) Read(p []byte) (int, error) {
+	n, err := c.inner.Read(p)
+	if n > 0 && !c.overflow {
+		if c.limit > 0 && int64(c.buf.Len()+n) > c.limit {
+			c.overflow = true
+			c.buf.Reset()
+		} else {
+			_, _ = c.buf.Write(p[:n])
+		}
+	}
+	return n, err
+}
+
+func (c *localOwnerMismatchCaptureBody) Close() error {
+	return c.inner.Close()
+}
+
+func (c *localOwnerMismatchCaptureBody) populateGetBodyAfterInterceptedMismatch(r *http.Request) bool {
+	if c == nil || r == nil || c.overflow {
+		return false
+	}
+	if c.limit > 0 {
+		remaining := c.limit - int64(c.buf.Len())
+		if remaining < 0 {
+			c.overflow = true
+			c.buf.Reset()
+			return false
+		}
+		tail, err := io.ReadAll(io.LimitReader(c.inner, remaining+1))
+		if err != nil || int64(len(tail)) > remaining {
+			c.overflow = true
+			c.buf.Reset()
+			return false
+		}
+		if len(tail) > 0 {
+			_, _ = c.buf.Write(tail)
+		}
+	}
+	_ = c.inner.Close()
+	raw := c.buf.Bytes()
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	r.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(raw)), nil
+	}
+	return true
 }
 
 func canRetryAfterOwnerMismatch(r *http.Request) bool {
@@ -1145,6 +1338,20 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				}
 				r = withPeekedReplaySessionID(r, sessionID)
 			}
+			if spec.PeeksPoolID {
+				poolID, ok := peekPoolIDFromBody(w, r)
+				if !ok {
+					return
+				}
+				r = withPeekedPoolID(r, poolID)
+			}
+			if spec.PeeksGeneratorTarget {
+				genTarget, ok := peekGeneratorTargetFromBody(w, r)
+				if !ok {
+					return
+				}
+				r = withPeekedGeneratorTarget(r, genTarget)
+			}
 			target := s.resolveRouteOwnerTarget(r.Context(), r, spec, true)
 			if target.SessionHostLost {
 				s.handleSessionHostLost(w, r, method, path, spec, target.SessionProjectID, next)
@@ -1167,6 +1374,8 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 			writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds size limit")
 			return
 		}
+		attemptState := &ownerRouteAttemptState{}
+		r = withOwnerRouteAttemptState(r, attemptState)
 		if spec.PeeksReplaySessionID {
 			if !s.preflightAuthenticateForForward(w, r, spec) {
 				return
@@ -1176,6 +1385,26 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				return
 			}
 			r = withPeekedReplaySessionID(r, sessionID)
+		}
+		if spec.PeeksPoolID {
+			if !s.preflightAuthenticateForForward(w, r, spec) {
+				return
+			}
+			poolID, ok := peekPoolIDFromBody(w, r)
+			if !ok {
+				return
+			}
+			r = withPeekedPoolID(r, poolID)
+		}
+		if spec.PeeksGeneratorTarget {
+			if !s.preflightAuthenticateForForward(w, r, spec) {
+				return
+			}
+			genTarget, ok := peekGeneratorTargetFromBody(w, r)
+			if !ok {
+				return
+			}
+			r = withPeekedGeneratorTarget(r, genTarget)
 		}
 
 		preAttemptHeaders := w.Header().Clone()
@@ -1189,9 +1418,17 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				return false, true
 			}
 			if target.Local || forceLocalDirect {
-				wrapped := &ownerRoutingResponseWriter{w: w}
+				wrapped := &ownerRoutingResponseWriter{w: w, state: attemptState}
+				var capture *localOwnerMismatchCaptureBody
+				if !forceLocalDirect && r.GetBody == nil && isRewindableBoundedOwnerRouteBody(r) {
+					capture = newLocalOwnerMismatchCaptureBody(r.Body, requestMaxBodyBytes(r))
+					r.Body = capture
+				}
 				next.ServeHTTP(wrapped, r)
 				if wrapped.intercepted {
+					if capture != nil {
+						capture.populateGetBodyAfterInterceptedMismatch(r)
+					}
 					return true, false
 				}
 				return false, true
@@ -1202,6 +1439,11 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 			}
 			if !s.preflightAuthenticateForForward(w, r, spec) {
 				return false, true
+			}
+			if r.GetBody == nil && isRewindableBoundedOwnerRouteBody(r) {
+				if _, ok := readAndRewindJSONBody(w, r); !ok {
+					return false, true
+				}
 			}
 			extendForwardedPeerDeadlines(w, r)
 			peerMismatch, maxExceeded, transportErr := s.forwardRequestToPeer(w, r, target)
@@ -1227,6 +1469,8 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 		// Discarded 409 X-APEXLoad-Owner-Mismatch: restore pre-attempt headers,
 		// invalidate caches, re-resolve fresh, and retry at most once if changed.
 		restoreHeaderMap(w.Header(), preAttemptHeaders)
+		applyOwnerRouteRateLimitHeaders(w.Header(), attemptState)
+		attemptState.mismatchCaught = false
 		s.invalidateSlotPeerCache(target1.Slot)
 		if target1.Slot > 0 {
 			s.invalidateSlotPeerCache(0)
@@ -1249,6 +1493,7 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 		mismatch2, done2 := resolveAndExecute(target2, false)
 		if !done2 && mismatch2 {
 			restoreHeaderMap(w.Header(), preAttemptHeaders)
+			applyOwnerRouteRateLimitHeaders(w.Header(), attemptState)
 			writeScaleOutUnavailable(w, target2.PrimaryScope, "", 0, "")
 		}
 	})
@@ -1279,7 +1524,115 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 			"slot":          activeSlotPtr,
 			"role":          s.controllerInstanceRole(),
 		})
+	case "mirror-wake":
+		if s.runner != nil {
+			s.runner.haTestRefresh.expire()
+		}
+		s.wakeTestMirror()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":            true,
+			"controller_id": s.controllerID,
+		})
+	case "reserve-run-quota":
+		s.handleInternalReserveRunQuota(w, r)
+	case "release-run-quota":
+		s.handleInternalReleaseRunQuota(w, r)
+	case "promotion-wake":
+		s.handleInternalPromotionWake(w, r)
+	case "stop-test":
+		s.handleInternalStopTest(w, r)
+	case "execute-start-grant":
+		s.handleInternalExecuteStartGrant(w, r)
+	case "grant-wake":
+		s.handleInternalGrantWake(w, r)
+	case "void-refused-grant":
+		s.handleInternalVoidRefusedGrant(w, r)
+	case "slot-inventory":
+		s.handleInternalSlotInventory(w, r)
+	case "drop-pool-targets":
+		s.handleInternalDropPoolTargets(w, r)
+	case "set-generator-drain-state":
+		s.handleInternalSetGeneratorDrainState(w, r)
+	case "record-clock-observation":
+		s.handleInternalRecordClockObservation(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "unknown internal peer command")
 	}
+}
+
+func (s *Server) postInternalPeerCommand(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error) {
+	if s == nil || !s.scaleOutEnabled {
+		return http.StatusServiceUnavailable, errors.New("scale-out routing unavailable")
+	}
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return http.StatusBadRequest, errors.New("internal peer command is required")
+	}
+	target := s.resolveTargetForSlot(ctx, targetSlot, false, false, true)
+	if target.Unavailable || target.Local || strings.TrimSpace(target.PeerAddr) == "" {
+		return http.StatusServiceUnavailable, fmt.Errorf("slot %d peer unavailable", targetSlot)
+	}
+	if s.peerKeyRing == nil {
+		return http.StatusServiceUnavailable, errors.New("peer key ring unavailable")
+	}
+	ring, ringErr := s.peerKeyRing.currentRing()
+	if ringErr != nil || len(ring.Active) == 0 {
+		return http.StatusServiceUnavailable, fmt.Errorf("active peer key unavailable: %w", ringErr)
+	}
+	tr, trErr := s.getPeerHTTPTransport()
+	if trErr != nil {
+		return http.StatusServiceUnavailable, trErr
+	}
+	var bodyBytes []byte
+	if reqBody != nil {
+		var err error
+		bodyBytes, err = json.Marshal(reqBody)
+		if err != nil {
+			return http.StatusBadRequest, fmt.Errorf("marshal internal peer command %s: %w", command, err)
+		}
+	}
+	targetURL := &url.URL{
+		Scheme: s.effectivePeerScheme(),
+		Host:   target.PeerAddr,
+		Path:   "/internal/v1/commands/" + url.PathEscape(command),
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL.String(), bytes.NewReader(bodyBytes))
+	if err != nil {
+		return http.StatusInternalServerError, err
+	}
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(bodyBytes)), nil
+	}
+	if len(bodyBytes) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	origRemote := strings.TrimSpace(s.controllerInternalAddress())
+	if origRemote == "" {
+		origRemote = "127.0.0.1"
+	}
+	_ = s.signPeerRequestWithActiveKey(req, ring.Active, origRemote, s.effectivePeerScheme(), time.Now().UTC())
+	client := &http.Client{Transport: tr}
+	res, err := client.Do(req)
+	if err != nil {
+		s.evictSlotPeerIfController(target.Slot, target.ControllerID)
+		return http.StatusServiceUnavailable, err
+	}
+	defer res.Body.Close()
+	if maxRespBytes <= 0 {
+		maxRespBytes = internalCommandMaxBodyBytes
+	}
+	limited := io.LimitReader(res.Body, maxRespBytes+1)
+	rawResp, readErr := io.ReadAll(limited)
+	if readErr != nil {
+		return res.StatusCode, readErr
+	}
+	if int64(len(rawResp)) > maxRespBytes {
+		return http.StatusBadGateway, fmt.Errorf("internal peer command %s response exceeded %d bytes", command, maxRespBytes)
+	}
+	if respOut != nil && len(bytes.TrimSpace(rawResp)) > 0 {
+		if err := json.Unmarshal(rawResp, respOut); err != nil {
+			return res.StatusCode, fmt.Errorf("decode internal peer command %s response: %w", command, err)
+		}
+	}
+	return res.StatusCode, nil
 }

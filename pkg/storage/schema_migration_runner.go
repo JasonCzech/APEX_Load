@@ -109,6 +109,10 @@ var schemaMigrations = []schemaMigration{
 	slotAwareOwnershipGuardsMigration(),
 	replaySessionLeasesExecutionSlotMigration(),
 	retireScenarioDataPoolBindingsMigration(),
+	testsPlacementAndGrantMigration(),
+	testQuotaReservationsMigration(),
+	fleetPoolsAndTargetsExecutionSlotMigration(),
+	capacityIntentsExecutionSlotMigration(),
 }
 
 // retireScenarioDataPoolBindingsMigration (107) deletes every scenario data

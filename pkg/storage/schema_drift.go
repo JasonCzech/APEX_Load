@@ -165,6 +165,20 @@ func postgresExpectedTriggersUpTo(maxVersion int) map[string][2]string {
 	if hasRegisteredSchemaMigration(replaySessionLeasesExecutionSlotMigrationName, maxVersion) {
 		expected[postgresReplaySessionSlotGuardTriggerName] = [2]string{"replay_session_leases", postgresReplaySessionSlotGuardFunctionName}
 	}
+	if hasRegisteredSchemaMigration(testsPlacementAndGrantMigrationName, maxVersion) {
+		expected[postgresRunChangePlacementTriggerName] = [2]string{"tests", postgresRunChangePlacementFunctionName}
+	}
+	if hasRegisteredSchemaMigration(testQuotaReservationsMigrationName, maxVersion) {
+		expected[postgresTestQuotaReservationsSlotGuardTriggerName] = [2]string{"test_quota_reservations", postgresTestQuotaReservationsSlotGuardFunctionName}
+	}
+	if hasRegisteredSchemaMigration(fleetPoolsAndTargetsExecutionSlotMigrationName, maxVersion) {
+		expected[postgresFleetPoolsSlotGuardTriggerName] = [2]string{"fleet_pools", postgresFleetPoolsSlotGuardFunctionName}
+		expected[postgresExecutionTargetsSlotGuardTriggerName] = [2]string{"execution_targets", postgresExecutionTargetsSlotGuardFunctionName}
+	}
+	if hasRegisteredSchemaMigration(capacityIntentsExecutionSlotMigrationName, maxVersion) {
+		expected[postgresProvisioningRequestsSlotGuardTriggerName] = [2]string{"provisioning_requests", postgresProvisioningRequestsSlotGuardFunctionName}
+		expected[postgresCapacityInstanceIntentsSlotGuardTriggerName] = [2]string{"capacity_instance_intents", postgresCapacityInstanceIntentsSlotGuardFunctionName}
+	}
 	return expected
 }
 

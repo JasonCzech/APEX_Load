@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jasonczech/apexload/pkg/storage"
+	"gocloud.dev/blob"
 )
 
 // usageArchiveBytesCache memoizes per-archive WalkDir byte totals. It is bounded
@@ -488,38 +491,96 @@ func usageDurationSeconds(duration time.Duration) int64 {
 }
 
 func usageArchiveBytes(test *ManagedTest) int64 {
-	if test == nil || test.Archive == nil || strings.TrimSpace(test.Archive.ArchivePath) == "" {
+	if test == nil || test.Archive == nil {
+		return 0
+	}
+	backendName := archiveRecordBackend(test.Archive)
+	isObject := backendName != "" && backendName != archiveBackendFilesystem
+	archivePath := strings.TrimSpace(test.Archive.ArchivePath)
+	if !isObject && archivePath == "" {
 		return 0
 	}
 	cacheKey := usageArchiveBytesCacheKey(test.Archive)
 	if cacheKey != "" {
 		if cached, ok := usageArchiveBytesCache.Load(cacheKey); ok {
+			if isObject {
+				return cached.(int64)
+			}
 			// Serve the cached total only if the archive still exists on disk;
 			// retention prune / test deletion removes ArchivePath without
 			// touching this cache, so a stale hit would report freed space as
 			// still occupied until process restart.
-			if _, statErr := os.Stat(test.Archive.ArchivePath); statErr == nil {
+			if _, statErr := os.Stat(archivePath); statErr == nil {
 				return cached.(int64)
 			}
 			usageArchiveBytesCache.Delete(cacheKey)
 		}
 	}
 	var total int64
-	_ = filepath.WalkDir(test.Archive.ArchivePath, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry == nil || entry.IsDir() {
-			return nil //nolint:nilerr // a best-effort size total skips entries it cannot read
+	ok := true
+	if archivePath != "" {
+		if _, statErr := os.Stat(archivePath); statErr == nil {
+			_ = filepath.WalkDir(archivePath, func(path string, entry os.DirEntry, err error) error {
+				if err != nil || entry == nil || entry.IsDir() {
+					return nil //nolint:nilerr // a best-effort size total skips entries it cannot read
+				}
+				info, statErr := entry.Info()
+				if statErr != nil {
+					return nil //nolint:nilerr // a best-effort size total skips entries it cannot read
+				}
+				total += info.Size()
+				return nil
+			})
+			if cacheKey != "" {
+				usageArchiveBytesCache.Store(cacheKey, total)
+			}
+			return total
 		}
-		info, statErr := entry.Info()
-		if statErr != nil {
-			return nil //nolint:nilerr // a best-effort size total skips entries it cannot read
-		}
-		total += info.Size()
-		return nil
-	})
-	if cacheKey != "" {
+	}
+	if isObject {
+		total, ok = usageObjectArchiveBytes(test.Archive)
+	}
+	if ok && cacheKey != "" {
 		usageArchiveBytesCache.Store(cacheKey, total)
 	}
 	return total
+}
+
+var openUsageObjectArchiveBucket = func(ctx context.Context, record *storage.RunArchiveRecord) (*blob.Bucket, string, error) {
+	backend, err := archiveMaterializationRuntime(currentArchiveBackend(), record)
+	if err != nil {
+		return nil, "", err
+	}
+	bucket, err := backend.openBucket(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	return bucket, strings.TrimSuffix(backend.Prefix, "/") + "/", nil
+}
+
+func usageObjectArchiveBytes(record *storage.RunArchiveRecord) (int64, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	bucket, prefix, err := openUsageObjectArchiveBucket(ctx, record)
+	if err != nil || bucket == nil {
+		return 0, false
+	}
+	defer func() { _ = bucket.Close() }()
+	iterator := bucket.List(&blob.ListOptions{Prefix: prefix})
+	var total int64
+	for {
+		object, iterErr := iterator.Next(ctx)
+		if iterErr == io.EOF {
+			return total, true
+		}
+		if iterErr != nil {
+			return 0, false
+		}
+		if object == nil || object.IsDir || !strings.HasPrefix(object.Key, prefix) {
+			continue
+		}
+		total += object.Size
+	}
 }
 
 func usageArchiveBytesCacheKey(record *storage.RunArchiveRecord) string {
@@ -529,6 +590,7 @@ func usageArchiveBytesCacheKey(record *storage.RunArchiveRecord) string {
 	return strings.Join([]string{
 		strings.TrimSpace(record.TestID),
 		strings.TrimSpace(record.ArchivePath),
+		strings.TrimSpace(record.ArchiveURI),
 		strings.TrimSpace(record.ManifestSHA256),
 		strconv.FormatInt(record.CompletedAt.UnixNano(), 10),
 		strconv.FormatInt(record.TransactionCount, 10),

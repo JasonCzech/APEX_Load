@@ -1001,7 +1001,7 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 			return tr.failRecoveredSequentialEntry(action, "recovered test could not be materialized: "+err.Error())
 		}
 		action.test = test
-		action.start = testexec.IsStartableTestStatus(test.Status)
+		action.start = isExecutionPlanTestStartableAndUngranted(test)
 	}
 	switch action.test.Status {
 	case "COMPLETE", "FAILED", "ABORTED":
@@ -1033,6 +1033,17 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 		return nil
 	}
 	switch action.test.Status {
+	case "QUEUED":
+		ps := managedTestEffectivePlacementState(action.test)
+		if ps == "granted" || ps == "in_window" {
+			if ps == "granted" && action.test.grantSlot >= 1 && action.test.grantID != "" {
+				tr.sendBestEffortGrantWake(action.test.grantSlot, action.test.ID, action.test.grantID)
+			}
+			return &remoteGrantAdmissionUnavailableError{
+				message: fmt.Sprintf("recovered test %s has in-flight placement %s; awaiting worker verdict", action.test.ID, ps),
+			}
+		}
+		return tr.failRecoveredSequentialEntry(action, "recovered test stayed QUEUED without active placement")
 	case "INITIALIZING", "RUNNING", "PAUSED", "PENDING", "RESERVED", "SCHEDULED", "SHAKEOUT", "SHAKEOUT_REVIEW", "STOPPING":
 		return nil
 	default:
@@ -1122,20 +1133,28 @@ func (tr *TestRunner) dropSequentialPlanTestMappingWithTerm(runID, testID string
 	}
 }
 
+func isExecutionPlanTestStartableAndUngranted(test *ManagedTest) bool {
+	if test == nil || !testexec.IsStartableTestStatus(test.Status) {
+		return false
+	}
+	ps := managedTestEffectivePlacementState(test)
+	return ps != "granted" && ps != "in_window"
+}
+
 func (tr *TestRunner) populateSequentialRecoveryTest(action *sequentialPlanRecoveryAction) {
 	if action == nil || action.testID == "" {
 		return
 	}
 	tr.mu.RLock()
 	action.test = tr.tests[action.testID]
-	tr.mu.RUnlock()
 	if action.test != nil && strings.TrimSpace(action.snapshot.MaterializationKey) != "" &&
 		strings.TrimSpace(action.test.MaterializationKey) != strings.TrimSpace(action.snapshot.MaterializationKey) {
 		// Never attach a deterministic execution-plan claim to an unrelated test
 		// that later reused/squatted the same UUID.
 		action.test = nil
 	}
-	action.start = action.test != nil && testexec.IsStartableTestStatus(action.test.Status)
+	action.start = isExecutionPlanTestStartableAndUngranted(action.test)
+	tr.mu.RUnlock()
 }
 
 // sequentialRecoveryRetryOwnedLocked reports whether an existing recovery

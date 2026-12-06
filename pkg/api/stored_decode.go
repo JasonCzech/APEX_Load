@@ -359,6 +359,10 @@ func cloneQueuedStartAuthorization(authorization *QueuedStartAuthorization) *Que
 		pass := *authorization.ScriptShakeoutPass
 		cloned.ScriptShakeoutPass = &pass
 	}
+	if authorization.GrantStartOptions != nil {
+		grantOpts := *authorization.GrantStartOptions
+		cloned.GrantStartOptions = &grantOpts
+	}
 	return &cloned
 }
 

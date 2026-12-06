@@ -65,6 +65,55 @@ func elasticCleanupReadyPredicate(alias string) string {
 // Cleanup cursors remain private and recoverable after cancellation or a drain
 // deadline. The next cursor includes every examined row, including other packs,
 // so a bounded cleanup sweep cannot starve behind unrelated terminal jobs.
+// ListElasticContinuationCleanupJobsForSlot scopes Elastic continuation
+// cleanup to the given controller execution slot (worker slots handle their own
+// 'in_window' runs; Primary slot 0 handles slot-0 and post-window 'completed' runs).
+func (s *SQLiteStore) ListElasticContinuationCleanupJobsForSlot(project, run, after string, limit, slot int) ([]RunMonitorJob, string, error) {
+	if limit < 1 || limit > 256 || len(after) > 768 || slot < 0 {
+		return nil, "", errors.New("invalid cleanup page or slot")
+	}
+	var (
+		slotPred string
+		args     []any
+	)
+	if slot == 0 {
+		slotPred = ` AND (t.id IS NULL OR COALESCE(t.execution_slot, 0) = 0 OR COALESCE(t.placement_state, 'unbound') = 'completed')`
+		args = joinArgs(monitorJobReferenceHoldingArgs, []any{project, project, run, run, after, limit})
+	} else {
+		slotPred = ` AND t.execution_slot = ? AND COALESCE(t.placement_state, 'unbound') = 'in_window'`
+		args = joinArgs(monitorJobReferenceHoldingArgs, []any{project, project, run, run, after, slot, limit})
+	}
+	rows, err := s.db.Query(`SELECT j.payload, j.state, j.next_sequence
+		FROM run_monitor_jobs j
+		LEFT JOIN tests t ON t.id = j.test_id AND t.project_id = j.project_id
+		WHERE j.state IN `+monitorJobReferenceHoldingIn+` AND (?='' OR j.project_id=?) AND (?='' OR j.test_id=?) AND j.id>?`+slotPred+`
+		ORDER BY j.id LIMIT ?`, args...)
+	if err != nil {
+		return nil, "", err
+	}
+	jobs, err := readRunMonitorJobs(rows)
+	if err != nil {
+		return nil, "", err
+	}
+	result := []RunMonitorJob{}
+	next := after
+	for _, job := range jobs {
+		next = job.ID
+		if job.Source.Pack == "elastic" {
+			if len(job.ElasticRetiredContinuations) > 0 {
+				job.ElasticContinuation = job.ElasticRetiredContinuations[0]
+				result = append(result, job)
+			} else if (job.State == "stopped" || job.State == "incomplete") && job.ElasticContinuation != nil {
+				result = append(result, job)
+			}
+		}
+	}
+	if len(jobs) < limit {
+		next = ""
+	}
+	return result, next, nil
+}
+
 func (s *SQLiteStore) ListElasticContinuationCleanupJobs(project, run, after string, limit int) ([]RunMonitorJob, string, error) {
 	if limit < 1 || limit > 256 || len(after) > 768 {
 		return nil, "", errors.New("invalid cleanup page")

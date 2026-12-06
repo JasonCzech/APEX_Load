@@ -136,6 +136,8 @@ var (
 	scenarioMonitorAuthoredColumns = slices.Clone(baselineScenarioMonitorAuthoredColumns[:])
 	// runChangeTrackedColumns and runChangeIgnoredColumns classify every
 	// tests column at head (TestRunChangeTrackedColumnsCoverTests).
+	// Migration 108 moved execution_slot and the 7 placement/grant columns
+	// into additive placementRunChangeTrackedColumns.
 	runChangeTrackedColumns = slices.Clone(baselineRunChangeTrackedColumns[:])
-	runChangeIgnoredColumns = append(slices.Clone(baselineRunChangeIgnoredColumns[:]), "execution_slot")
+	runChangeIgnoredColumns = slices.Clone(baselineRunChangeIgnoredColumns[:])
 )

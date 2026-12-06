@@ -757,6 +757,8 @@ func (tr *TestRunner) StopExecutionPlanRun(planID, runID string, actor testCreat
 		run = stopped
 		pendingSkipped = true
 	}
+	tr.haTestRefresh.expire()
+	tr.refreshTestsForHARead()
 	states := tr.executionPlanTestStates([]*storage.ExecutionPlanRun{run})
 	for _, entry := range run.Entries {
 		id := strings.TrimSpace(entry.TestID)

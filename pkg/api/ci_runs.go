@@ -677,7 +677,14 @@ func (s *Server) ciRunSecretResolver(req ciRunCreateRequest) (engine.SecretResol
 }
 
 func ciRunNeedsStart(test *ManagedTest) bool {
-	return test != nil && strings.EqualFold(strings.TrimSpace(test.Status), "QUEUED") && test.StartedAt == nil
+	if test == nil {
+		return false
+	}
+	ps := managedTestEffectivePlacementState(test)
+	if ps == "granted" || ps == "in_window" {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(test.Status), "QUEUED") && test.StartedAt == nil
 }
 
 func retryableCIRunStartError(err error) bool {
@@ -685,6 +692,8 @@ func retryableCIRunStartError(err error) bool {
 		errors.Is(err, errRunnerShuttingDown) ||
 		errors.Is(err, errStartAdmissionEvidenceStale) ||
 		errors.Is(err, errNoUsableGenerator) ||
+		errors.Is(err, errPrimaryControllerUnavailable) ||
+		startAdmissionTemporarilyUnavailable(err) ||
 		retryableStartSecretRequirement(err)
 }
 
@@ -692,7 +701,7 @@ func ciRunStartStateAdoptable(test *ManagedTest) bool {
 	if test == nil {
 		return false
 	}
-	if test.StartedAt != nil {
+	if test.StartedAt != nil || managedTestEffectivePlacementState(test) == "granted" {
 		return true
 	}
 	switch strings.ToUpper(strings.TrimSpace(test.Status)) {
@@ -709,10 +718,23 @@ func (s *Server) ciRunShakeoutActivelyOwned(id string) bool {
 		return false
 	}
 	s.runner.mu.RLock()
-	defer s.runner.mu.RUnlock()
 	test := s.runner.tests[id]
-	return test != nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") &&
+	localOwned := test != nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") &&
 		test.pendingScriptShakeoutOutcome == nil && test.executionCtx != nil && test.executionCtx.Err() == nil
+	remoteSlot := 0
+	if !localOwned && s.scaleOutEnabled && test != nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") &&
+		managedTestEffectivePlacementState(test) == "in_window" && test.executionSlot >= 1 &&
+		test.executionSlot != s.runner.runnerExecutionSlot() {
+		remoteSlot = test.executionSlot
+	}
+	s.runner.mu.RUnlock()
+	if localOwned {
+		return true
+	}
+	if remoteSlot >= 1 {
+		return s.runner.isRemoteWorkerInWindowLeaseActive(context.Background(), remoteSlot)
+	}
+	return false
 }
 
 // startOrAdoptCIRun makes every exact-retry path idempotent across the final
@@ -874,7 +896,7 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "CI run not found")
 		return
 	}
-	exemptSlotZeroTerminal := s.runner.runnerExecutionSlot() == 0 && ciRunTerminal(test.Status)
+	exemptSlotZeroTerminal := s.runner.runnerExecutionSlot() == 0 && (ciRunTerminal(test.Status) || s.runner.scaleOutEnabled)
 	if !exemptSlotZeroTerminal {
 		if err := s.runner.checkTestExecutionSlot(test.ID); err != nil {
 			writeOwnerSlotMismatchConflict(w, err.Error())

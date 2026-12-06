@@ -1,0 +1,225 @@
+# Selectorless Services and managed EndpointSlices for worker controller slots (1..7).
+# Only the admitted leader holding slot N may patch apexload-controller-slot-N.
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-controller-slot-1
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: active-controller
+    apexload.io/execution-slot: "1"
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: apexload-controller-slot-1
+  labels:
+    kubernetes.io/service-name: apexload-controller-slot-1
+    endpointslice.kubernetes.io/managed-by: apexload-controller
+    apexload.io/execution-slot: "1"
+  annotations:
+    apexload.io/execution-lease-owner: ""
+    apexload.io/execution-lease-generation: "0"
+addressType: IPv4
+ports:
+  - name: http
+    protocol: TCP
+    port: 8080
+endpoints: []
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-controller-slot-2
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: active-controller
+    apexload.io/execution-slot: "2"
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: apexload-controller-slot-2
+  labels:
+    kubernetes.io/service-name: apexload-controller-slot-2
+    endpointslice.kubernetes.io/managed-by: apexload-controller
+    apexload.io/execution-slot: "2"
+  annotations:
+    apexload.io/execution-lease-owner: ""
+    apexload.io/execution-lease-generation: "0"
+addressType: IPv4
+ports:
+  - name: http
+    protocol: TCP
+    port: 8080
+endpoints: []
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-controller-slot-3
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: active-controller
+    apexload.io/execution-slot: "3"
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: apexload-controller-slot-3
+  labels:
+    kubernetes.io/service-name: apexload-controller-slot-3
+    endpointslice.kubernetes.io/managed-by: apexload-controller
+    apexload.io/execution-slot: "3"
+  annotations:
+    apexload.io/execution-lease-owner: ""
+    apexload.io/execution-lease-generation: "0"
+addressType: IPv4
+ports:
+  - name: http
+    protocol: TCP
+    port: 8080
+endpoints: []
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-controller-slot-4
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: active-controller
+    apexload.io/execution-slot: "4"
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: apexload-controller-slot-4
+  labels:
+    kubernetes.io/service-name: apexload-controller-slot-4
+    endpointslice.kubernetes.io/managed-by: apexload-controller
+    apexload.io/execution-slot: "4"
+  annotations:
+    apexload.io/execution-lease-owner: ""
+    apexload.io/execution-lease-generation: "0"
+addressType: IPv4
+ports:
+  - name: http
+    protocol: TCP
+    port: 8080
+endpoints: []
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-controller-slot-5
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: active-controller
+    apexload.io/execution-slot: "5"
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: apexload-controller-slot-5
+  labels:
+    kubernetes.io/service-name: apexload-controller-slot-5
+    endpointslice.kubernetes.io/managed-by: apexload-controller
+    apexload.io/execution-slot: "5"
+  annotations:
+    apexload.io/execution-lease-owner: ""
+    apexload.io/execution-lease-generation: "0"
+addressType: IPv4
+ports:
+  - name: http
+    protocol: TCP
+    port: 8080
+endpoints: []
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-controller-slot-6
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: active-controller
+    apexload.io/execution-slot: "6"
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: apexload-controller-slot-6
+  labels:
+    kubernetes.io/service-name: apexload-controller-slot-6
+    endpointslice.kubernetes.io/managed-by: apexload-controller
+    apexload.io/execution-slot: "6"
+  annotations:
+    apexload.io/execution-lease-owner: ""
+    apexload.io/execution-lease-generation: "0"
+addressType: IPv4
+ports:
+  - name: http
+    protocol: TCP
+    port: 8080
+endpoints: []
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-controller-slot-7
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: active-controller
+    apexload.io/execution-slot: "7"
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: apexload-controller-slot-7
+  labels:
+    kubernetes.io/service-name: apexload-controller-slot-7
+    endpointslice.kubernetes.io/managed-by: apexload-controller
+    apexload.io/execution-slot: "7"
+  annotations:
+    apexload.io/execution-lease-owner: ""
+    apexload.io/execution-lease-generation: "0"
+addressType: IPv4
+ports:
+  - name: http
+    protocol: TCP
+    port: 8080
+endpoints: []

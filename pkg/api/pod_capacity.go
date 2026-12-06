@@ -178,8 +178,8 @@ func podPlacementShortage(group TestGroup, loads map[string]generatorLoadSnapsho
 // execution exists, so the initializing ownership can become a passive queue row.
 func (tr *TestRunner) requeueBeforePodWork(test *ManagedTest, reason string, generation uint64, owner string) error {
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
 	if tr.tests[test.ID] != test || test.Status != "INITIALIZING" || len(test.remoteClientsByTarget) > 0 {
+		tr.mu.Unlock()
 		return fmt.Errorf("test changed before capacity queue transition")
 	}
 	if test.cancel != nil {
@@ -194,7 +194,12 @@ func (tr *TestRunner) requeueBeforePodWork(test *ManagedTest, reason string, gen
 		test.PendingSince = cloneTimePtr(test.priorPendingSince)
 		test.priorPendingSince = nil
 	}
-	return tr.markTestPendingLockedWithExpectedTerm(test, reason, &executionLeaseTerm{ownerID: owner, generation: generation})
+	err := tr.markTestPendingLockedWithExpectedTerm(test, reason, &executionLeaseTerm{ownerID: owner, generation: generation})
+	tr.mu.Unlock()
+	if err == nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
+		tr.notifyPrimaryPromotionWake(test.ID, "requeue_before_pod_work")
+	}
+	return err
 }
 
 func podGroupDemand(group TestGroup) protocol.CapacityVector {

@@ -428,6 +428,20 @@ func (s *Server) pruneRunArchiveUnderFence(ctx context.Context, record *storage.
 	if err := s.refuseArchiveDeleteOfPrunedHistory(ctx, record.TestID); err != nil {
 		return err
 	}
+	if s.runner != nil && s.runner.leadership != nil {
+		if !s.runner.isPrimaryExecutionLeader() {
+			return errNotExecutionLeader
+		}
+		if checker, ok := s.store.(testSlotDeletePreflightStore); ok && checker != nil {
+			res, checkErr := checker.CheckTestDeletionAllowedForSlot(record.TestID, 0)
+			if checkErr != nil {
+				return fmt.Errorf("verify test slot readiness before archive prune: %w", checkErr)
+			}
+			if res == storage.LeaseFencedDeleteActive || res == storage.LeaseFencedDeleteFenced {
+				return fmt.Errorf("archive %s is owned by an active worker slot", record.TestID)
+			}
+		}
+	}
 	if err := s.ensureArchiveCleanupIntent(record); err != nil {
 		return err
 	}
@@ -443,7 +457,33 @@ func (s *Server) pruneRunArchiveUnderFence(ctx context.Context, record *storage.
 		// still owns this local source. Delete its intent while holding the same
 		// fence before removing objects or the catalog pointer.
 		if outbox := s.runner.archiveFinalizationOutbox(); outbox != nil {
-			if err := outbox.DeleteArchiveFinalizationJob(record.TestID); err != nil {
+			if s.runner.durableExecutionFence {
+				if fencedOutbox, ok := outbox.(interface {
+					DeleteArchiveFinalizationJobIfLeaseHeld(string, string, string, string) (bool, error)
+				}); ok {
+					leaseOwner, leaseErr := s.runner.requireCurrentExecutionFenceToken()
+					if leaseErr != nil {
+						return leaseErr
+					}
+					deleted, err := fencedOutbox.DeleteArchiveFinalizationJobIfLeaseHeld(record.TestID, "", s.runner.executionLeaseName(), leaseOwner)
+					if err != nil {
+						return fmt.Errorf("cancel archive finalization before prune: %w", err)
+					}
+					if !deleted {
+						if !s.runner.isPrimaryExecutionLeader() {
+							return errNotExecutionLeader
+						}
+						if pending, getErr := outbox.GetArchiveFinalizationJob(record.TestID); getErr == nil && pending != nil {
+							_ = s.completeArchiveCleanupIntent(record.TestID)
+							return fmt.Errorf("archive finalization job %s is fenced by an active worker slot", record.TestID)
+						} else if getErr != nil && !errors.Is(getErr, sql.ErrNoRows) {
+							return fmt.Errorf("check archive finalization job before prune: %w", getErr)
+						}
+					}
+				} else if err := outbox.DeleteArchiveFinalizationJob(record.TestID); err != nil {
+					return fmt.Errorf("cancel archive finalization before prune: %w", err)
+				}
+			} else if err := outbox.DeleteArchiveFinalizationJob(record.TestID); err != nil {
 				return fmt.Errorf("cancel archive finalization before prune: %w", err)
 			}
 		}

@@ -256,46 +256,59 @@ type TestRunner struct {
 	retiredRuntimeSecrets retiredRuntimeSecretLog
 	// secretReferenceMutations is shared with Server so every durable script
 	// mutation path fences the usage snapshots used by secret create/rotation.
-	secretReferenceMutations *projectMutationCoordinator
-	shuttingDown             bool
-	mu                       sync.RWMutex
-	scriptMutationMu         contentmutation.Coordinator
-	scenarioMutationMu       contentmutation.Coordinator
-	compatCreateMu           sync.Mutex
-	reservedLaunchCreateMu   sync.Mutex
-	podCapacityMutationMu    sync.Mutex
-	archiveSourceIntentMu    sync.Mutex // serializes a run's archive source read-modify-writes; see extendRunArchiveSources
-	contentRevision          uint64
-	contentReloadMu          sync.Mutex
-	scriptReloadInstalls     uint64 // full script snapshot installs, guarded by mu; see reloadStoredScriptsApplied
-	scenarioReloadInstalls   uint64 // full scenario snapshot installs, guarded by mu
-	haScriptRefresh          haRefreshCoalescer
-	haScriptContent          haContentToken
-	testReloadMu             sync.Mutex
-	runChangeSync            runChangeCursor // follower's run change log position; guarded by testReloadMu
-	haTestRefresh            haRefreshCoalescer
-	capacityBindingRefresh   haRefreshCoalescer
-	haScenarioRefreshMu      sync.Mutex
-	haScenarioRefreshAt      time.Time
-	haScenarioContent        haContentToken
-	schedulerContentMu       sync.Mutex
-	schedulerContentToken    string
-	schedulerContentKnown    bool
-	schedulerContentStale    atomic.Bool // set under mu when the cache diverged from the sweep's token; see invalidateScenarioContentTokensLocked
-	activeStopMu             sync.Mutex
-	runtimeAdjustmentMu      sync.Mutex
-	remoteControlMu          sync.Mutex
-	remoteControlGates       map[string]*distributedControlGate
-	hub                      *Hub
-	maxTests                 int
-	defaultMaxTests          int
-	settings                 SystemSettings
-	settingsRefreshMu        sync.Mutex
-	settingsWriteMu          sync.Mutex
-	settingsAuthRefreshAt    time.Time
-	settingsRefreshInFlight  chan struct{}
-	systemSettingsRaw        string
-	settingsRevision         uint64
+	secretReferenceMutations  *projectMutationCoordinator
+	shuttingDown              bool
+	mu                        sync.RWMutex
+	scriptMutationMu          contentmutation.Coordinator
+	scenarioMutationMu        contentmutation.Coordinator
+	compatCreateMu            sync.Mutex
+	reservedLaunchCreateMu    sync.Mutex
+	podCapacityMutationMu     sync.Mutex
+	archiveSourceIntentMu     sync.Mutex // serializes a run's archive source read-modify-writes; see extendRunArchiveSources
+	contentRevision           uint64
+	contentReloadMu           sync.Mutex
+	scriptReloadInstalls      uint64 // full script snapshot installs, guarded by mu; see reloadStoredScriptsApplied
+	scenarioReloadInstalls    uint64 // full scenario snapshot installs, guarded by mu
+	haScriptRefresh           haRefreshCoalescer
+	haScriptContent           haContentToken
+	testReloadMu              sync.Mutex
+	runChangeSync             runChangeCursor // follower's run change log position; guarded by testReloadMu
+	haTestRefresh             haRefreshCoalescer
+	capacityBindingRefresh    haRefreshCoalescer
+	haScenarioRefreshMu       sync.Mutex
+	haScenarioRefreshAt       time.Time
+	haScenarioContent         haContentToken
+	schedulerContentMu        sync.Mutex
+	schedulerContentToken     string
+	schedulerContentKnown     bool
+	schedulerContentStale     atomic.Bool // set under mu when the cache diverged from the sweep's token; see invalidateScenarioContentTokensLocked
+	activeStopMu              sync.Mutex
+	runtimeAdjustmentGatesMu  sync.Mutex
+	runtimeAdjustmentGates    map[string]*runtimeAdjustmentGate
+	scaleQuotaLocksMu         sync.Mutex
+	scaleQuotaLocks           map[string]*scaleQuotaLockGate
+	remoteControlMu           sync.Mutex
+	remoteControlGates        map[string]*distributedControlGate
+	hub                       *Hub
+	maxTests                  int
+	defaultMaxTests           int
+	settings                  SystemSettings
+	settingsRefreshMu         sync.Mutex
+	settingsWriteMu           sync.Mutex
+	settingsAuthRefreshAt     time.Time
+	settingsRefreshInFlight   chan struct{}
+	systemSettingsRaw         string
+	settingsRevision          uint64
+	scaleOutEnabled           bool
+	scaleOutMaxSlots          int
+	slotPlacementMu           sync.Mutex
+	generatorWaitBackoffUntil map[int]time.Time
+	grantFirstSeenAt          map[string]time.Time
+	wokenGrantIDs             map[string]struct{}
+	refusedWorkerGrants       map[string]executeStartGrantResponse
+	inFlightGrants            map[string]struct{}
+	slotCandidateProvider     func(ctx context.Context) ([]slotPlacementCandidate, int, error)
+	peerCommandCaller         func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
 	// allowRetainedCredentialTransportEdits mirrors
 	// settings.ScriptImports.AllowRetainedCredentialTransportEdits for writers
 	// that already hold mu, where reading the settings snapshot would deadlock.
@@ -817,10 +830,21 @@ type ManagedTest struct {
 	ScriptID   string `json:"script_id,omitempty"`
 	ScriptName string `json:"script_name,omitempty"`
 
-	multiEngine         *engine.MultiGroupEngine
-	executionCtx        context.Context
-	executionGeneration uint64
-	executionSlot       int
+	multiEngine                    *engine.MultiGroupEngine
+	executionCtx                   context.Context
+	executionGeneration            uint64
+	executionSlot                  int
+	placementState                 string
+	intendedSlot                   int
+	grantSlot                      int
+	grantOwnerID                   string
+	grantGeneration                uint64
+	grantID                        string
+	reservedVUsers                 int
+	inFlightGrantReservationVUsers int
+	pendingGrantAcceptance         *storage.TestStartGrantAcceptance
+	pendingInlineShakeoutLaunch    *storage.TestStartInlineShakeoutLaunch
+	pendingRemoteGrant             *executeStartGrantRequest
 	// durableExecutionGeneration identifies archived/read evidence, including on
 	// passive replicas. It never grants process-local execution ownership.
 	durableExecutionGeneration uint64
@@ -831,6 +855,9 @@ type ManagedTest struct {
 	// follows admission (run_adoption.go).
 	continuityCheckpoint      string
 	continuityArmedGeneration uint64
+	// interruptedProofGate serializes concurrent automatic interrupted-run proof attempts
+	// (settle loop vs terminal retry) without blocking operator attestation.
+	interruptedProofGate chan struct{}
 	// rolledBackArchiveSources are evacuation replacement candidates whose
 	// staging this process saw positively rolled back before any CommitWork,
 	// still waiting to leave the run's archive collection intent because the
@@ -1096,7 +1123,10 @@ type TestSparklinePoint struct {
 }
 
 type ScaleVUsersOptions struct {
-	RampDuration time.Duration
+	RampDuration      time.Duration
+	inheritedQuota    *runtimeQuotaAdjustment
+	deferQuotaRelease bool
+	rampQuotaSink     *runtimeQuotaAdjustment
 }
 
 type GoalTargetUpdate struct {
@@ -1109,9 +1139,18 @@ type GoalTargetUpdate struct {
 }
 
 type vuserScaleRamp struct {
-	cancel context.CancelFunc
-	status VUserRampStatus
-	done   chan error
+	cancel        context.CancelFunc
+	status        VUserRampStatus
+	done          chan error
+	quotaAdj      runtimeQuotaAdjustment
+	quotaReleased atomic.Bool
+}
+
+func (r *vuserScaleRamp) takeQuotaAdj() (runtimeQuotaAdjustment, bool) {
+	if r == nil || !r.quotaAdj.applied || r.quotaReleased.Swap(true) {
+		return runtimeQuotaAdjustment{}, false
+	}
+	return r.quotaAdj, true
 }
 
 type VUserRampStatus struct {
@@ -2293,6 +2332,15 @@ func WithExecutionBackend(backend testExecutionBackend) TestRunnerOption {
 	}
 }
 
+// WithScaleOut configures horizontal scale-out mode and slot limit on the
+// TestRunner before startup initialization reads durable state.
+func WithScaleOut(enabled bool, maxSlots int) TestRunnerOption {
+	return func(tr *TestRunner) {
+		tr.scaleOutEnabled = enabled
+		tr.scaleOutMaxSlots = maxSlots
+	}
+}
+
 func WithProjectSecretStore(store secretstore.Store) TestRunnerOption {
 	return func(tr *TestRunner) {
 		tr.projectSecretStore = store
@@ -2459,6 +2507,7 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 		seqPlanRetrying:              make(map[string]struct{}),
 		ciRecoveryRetrying:           make(map[string]queuedCIRecoveryRetryState),
 		ciRecoveryRetryWake:          make(chan struct{}, 1),
+		scaleQuotaLocks:              make(map[string]*scaleQuotaLockGate),
 		dynatraceOAuthTokens:         make(map[string]dynatraceOAuthToken),
 		scriptShakeoutFingerprintKey: newScriptShakeoutFingerprintKey(),
 		terminalRetrying:             make(map[string]struct{}),
@@ -2498,7 +2547,7 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 	if attemptStore, ok := any(store).(storage.RuntimeSecretProvisioningAttemptStore); ok {
 		tr.secretAttemptStore = attemptStore
 	}
-	if !tr.durableExecutionFence || tr.holdsExecutionLeadership() {
+	if tr.runnerExecutionSlot() == 0 && (!tr.durableExecutionFence || tr.holdsExecutionLeadership()) {
 		if err := tr.repairCapacityReservationBindings(); err != nil {
 			slog.Warn("capacity timeslot binding repair failed during startup", "error", err)
 		}
@@ -2511,15 +2560,15 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 	}
 	tr.loadStoredTests()
 	tr.initRefKeys()
-	if tr.holdsExecutionLeadership() {
+	if tr.runnerExecutionSlot() == 0 && tr.holdsExecutionLeadership() {
 		if err := tr.cleanupLeakedCIScriptSnapshots(); err != nil {
 			slog.Warn("leaked CI script snapshot cleanup failed during startup", "error", err)
 		}
+		if err := tr.recoverQueuedCIRuns(); err != nil && !errors.Is(err, errNotExecutionLeader) {
+			slog.Warn("queued CI run recovery failed during startup", "error", err)
+		}
+		tr.ReconcilePendingTests()
 	}
-	if err := tr.recoverQueuedCIRuns(); err != nil && !errors.Is(err, errNotExecutionLeader) {
-		slog.Warn("queued CI run recovery failed during startup", "error", err)
-	}
-	tr.ReconcilePendingTests()
 	tr.mu.Lock()
 	tr.resetSchedulerReadinessLocked(time.Now().UTC())
 	tr.mu.Unlock()
@@ -2659,6 +2708,10 @@ func (tr *TestRunner) runnerExecutionSlot() int {
 	return 0
 }
 
+func (tr *TestRunner) runnerArchiveRoot() string {
+	return resolveSlottedArchiveRoot(tr.runnerExecutionSlot())
+}
+
 // executionOperationContext combines caller cancellation with the current
 // leadership epoch and its immutable durable lease term. Single-controller
 // deployments retain ordinary caller cancellation semantics.
@@ -2679,14 +2732,283 @@ func (tr *TestRunner) currentExecutionFenceToken() string {
 	return tr.leadership.executionFenceToken()
 }
 
+func normalizeTestPlacementState(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "bound_idle":
+		return "bound_idle"
+	case "granted":
+		return "granted"
+	case "in_window":
+		return "in_window"
+	case "completed":
+		return "completed"
+	default:
+		return "unbound"
+	}
+}
+
+func effectivePlacementState(placementState, status string, executionSlot int) string {
+	if runcontract.LoadGeneratingRunStatuses.Contains(status) {
+		return "in_window"
+	}
+	if strings.TrimSpace(placementState) != "" {
+		norm := normalizeTestPlacementState(placementState)
+		if norm == "unbound" && isTerminalTestStatus(status) {
+			return "completed"
+		}
+		if norm == "unbound" && executionSlot != 0 {
+			return "bound_idle"
+		}
+		return norm
+	}
+	if isTerminalTestStatus(status) {
+		return "completed"
+	}
+	if executionSlot != 0 {
+		return "bound_idle"
+	}
+	return "unbound"
+}
+
+func (tr *TestRunner) durableExecutionLeaseStillHeld(leaseName, expectedOwnerID string) bool {
+	if tr == nil || !tr.holdsExecutionLeadership() {
+		return false
+	}
+	expectedOwnerID = strings.TrimSpace(expectedOwnerID)
+	leaseName = strings.TrimSpace(leaseName)
+	if expectedOwnerID == "" || leaseName == "" {
+		return false
+	}
+	type schedulerLeaseReader interface {
+		GetSchedulerLease(name string) (*storage.SchedulerLease, error)
+	}
+	var reader schedulerLeaseReader
+	if tr.leadership != nil {
+		reader, _ = tr.leadership.store.(schedulerLeaseReader)
+	}
+	if reader == nil {
+		reader, _ = tr.testStore.(schedulerLeaseReader)
+	}
+	if reader == nil {
+		return true
+	}
+	lease, err := reader.GetSchedulerLease(leaseName)
+	if err != nil || lease == nil {
+		return false
+	}
+	return strings.TrimSpace(lease.OwnerID) == expectedOwnerID && lease.ExpiresAt.After(time.Now().UTC())
+}
+
+func effectiveOwnerSlotForPlacement(placementState, status string, executionSlot int) int {
+	if effectivePlacementState(placementState, status, executionSlot) == "in_window" {
+		return executionSlot
+	}
+	return 0
+}
+
+func managedTestEffectivePlacementState(test *ManagedTest) string {
+	if test == nil {
+		return "unbound"
+	}
+	return effectivePlacementState(test.placementState, test.Status, test.executionSlot)
+}
+
+func recordEffectivePlacementState(record *storage.TestRecord) string {
+	if record == nil {
+		return "unbound"
+	}
+	return effectivePlacementState(record.PlacementState, record.Status, record.ExecutionSlot)
+}
+
+func managedTestEffectiveOwnerSlot(test *ManagedTest) int {
+	if test == nil {
+		return 0
+	}
+	return effectiveOwnerSlotForPlacement(test.placementState, test.Status, test.executionSlot)
+}
+
+func recordEffectiveOwnerSlot(record *storage.TestRecord) int {
+	if record == nil {
+		return 0
+	}
+	return effectiveOwnerSlotForPlacement(record.PlacementState, record.Status, record.ExecutionSlot)
+}
+
+func managedTestExclusivelyOwnedBySlot(test *ManagedTest, ownSlot int) bool {
+	if test == nil || isTerminalTestStatus(test.Status) {
+		return false
+	}
+	if managedTestEffectiveOwnerSlot(test) != ownSlot {
+		return false
+	}
+	if ownSlot == 0 && managedTestEffectivePlacementState(test) == "granted" && test.grantSlot != 0 {
+		return false
+	}
+	return true
+}
+
+func recordExclusivelyOwnedBySlot(record *storage.TestRecord, ownSlot int) bool {
+	if record == nil || isTerminalTestStatus(record.Status) {
+		return false
+	}
+	if recordEffectiveOwnerSlot(record) != ownSlot {
+		return false
+	}
+	if ownSlot == 0 && recordEffectivePlacementState(record) == "granted" && record.GrantSlot != 0 {
+		return false
+	}
+	return true
+}
+
 func (tr *TestRunner) requireTestExecutionSlotLocked(test *ManagedTest) error {
 	if tr == nil || test == nil || tr.leadership == nil {
 		return nil
 	}
-	if test.executionSlot != tr.runnerExecutionSlot() {
-		return fmt.Errorf("%w: test %s is assigned to execution slot %d (this controller holds slot %d)", errWrongExecutionSlot, test.ID, test.executionSlot, tr.runnerExecutionSlot())
+	ownerSlot := managedTestEffectiveOwnerSlot(test)
+	if ownerSlot != tr.runnerExecutionSlot() {
+		return fmt.Errorf("%w: test %s is owned by execution slot %d (this controller holds slot %d)", errWrongExecutionSlot, test.ID, ownerSlot, tr.runnerExecutionSlot())
 	}
 	return nil
+}
+
+type runtimeAdjustmentGate struct {
+	mu   sync.RWMutex
+	refs int
+}
+
+func (tr *TestRunner) lockTestRuntimeAdjustment(id string, exclusive bool) func() {
+	if tr == nil {
+		return func() {}
+	}
+	tr.mu.RLock()
+	resolvedID := tr.resolveRefKeyLocked(id)
+	tr.mu.RUnlock()
+	if strings.TrimSpace(resolvedID) == "" {
+		return func() {}
+	}
+	tr.runtimeAdjustmentGatesMu.Lock()
+	if tr.runtimeAdjustmentGates == nil {
+		tr.runtimeAdjustmentGates = make(map[string]*runtimeAdjustmentGate)
+	}
+	gate := tr.runtimeAdjustmentGates[resolvedID]
+	if gate == nil {
+		gate = &runtimeAdjustmentGate{}
+		tr.runtimeAdjustmentGates[resolvedID] = gate
+	}
+	gate.refs++
+	tr.runtimeAdjustmentGatesMu.Unlock()
+
+	if exclusive {
+		gate.mu.Lock()
+	} else {
+		gate.mu.RLock()
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			if exclusive {
+				gate.mu.Unlock()
+			} else {
+				gate.mu.RUnlock()
+			}
+			tr.runtimeAdjustmentGatesMu.Lock()
+			gate.refs--
+			if gate.refs <= 0 && tr.runtimeAdjustmentGates[resolvedID] == gate {
+				delete(tr.runtimeAdjustmentGates, resolvedID)
+			}
+			tr.runtimeAdjustmentGatesMu.Unlock()
+		})
+	}
+}
+
+func (tr *TestRunner) lockTestRuntimeAdjustmentExclusive(id string) func() {
+	return tr.lockTestRuntimeAdjustment(id, true)
+}
+
+func (tr *TestRunner) lockTestRuntimeAdjustmentShared(id string) func() {
+	return tr.lockTestRuntimeAdjustment(id, false)
+}
+
+type scaleQuotaLockGate struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (tr *TestRunner) lockTestScaleQuota(id string) func() {
+	if tr == nil {
+		return func() {}
+	}
+	tr.mu.RLock()
+	resolvedID := tr.resolveRefKeyLocked(id)
+	tr.mu.RUnlock()
+	if strings.TrimSpace(resolvedID) == "" {
+		return func() {}
+	}
+	tr.scaleQuotaLocksMu.Lock()
+	if tr.scaleQuotaLocks == nil {
+		tr.scaleQuotaLocks = make(map[string]*scaleQuotaLockGate)
+	}
+	gate := tr.scaleQuotaLocks[resolvedID]
+	if gate == nil {
+		gate = &scaleQuotaLockGate{}
+		tr.scaleQuotaLocks[resolvedID] = gate
+	}
+	gate.refs++
+	tr.scaleQuotaLocksMu.Unlock()
+
+	gate.mu.Lock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			gate.mu.Unlock()
+			tr.scaleQuotaLocksMu.Lock()
+			gate.refs--
+			if gate.refs <= 0 && tr.scaleQuotaLocks[resolvedID] == gate {
+				delete(tr.scaleQuotaLocks, resolvedID)
+			}
+			tr.scaleQuotaLocksMu.Unlock()
+		})
+	}
+}
+
+func activeAndRampFloorVUsersLocked(test *ManagedTest) int {
+	if test == nil {
+		return 0
+	}
+	floor := admissionVUserCeiling(test)
+	if len(test.VUserRamps) == 0 || len(test.Groups) == 0 {
+		return floor
+	}
+	proposal := *test
+	proposal.Groups = append([]TestGroup(nil), test.Groups...)
+	changed := false
+	for groupName, ramp := range test.VUserRamps {
+		if ramp.TargetVUsers <= 0 {
+			continue
+		}
+		for i := range proposal.Groups {
+			if proposal.Groups[i].Name != groupName {
+				continue
+			}
+			if proposal.Groups[i].stageDriven {
+				if ramp.TargetVUsers > proposal.Groups[i].currentVUsers {
+					proposal.Groups[i].currentVUsers = ramp.TargetVUsers
+					changed = true
+				}
+			} else if ramp.TargetVUsers > proposal.Groups[i].VUsers {
+				proposal.Groups[i].VUsers = ramp.TargetVUsers
+				changed = true
+			}
+			break
+		}
+	}
+	if changed {
+		proposal.TotalVUsers = capacityVUsersForGroups(proposal.Groups)
+		if candidate := admissionVUserCeiling(&proposal); candidate > floor {
+			floor = candidate
+		}
+	}
+	return floor
 }
 
 func (tr *TestRunner) checkTestExecutionSlot(id string) error {
@@ -2698,18 +3020,21 @@ func (tr *TestRunner) checkTestExecutionSlot(id string) error {
 	resolvedID := tr.resolveRefKeyLocked(id)
 	test := tr.tests[resolvedID]
 	if test != nil {
-		slot := test.executionSlot
+		slot := managedTestEffectiveOwnerSlot(test)
 		testID := test.ID
 		tr.mu.RUnlock()
 		if slot != ownSlot {
-			return fmt.Errorf("%w: test %s is assigned to execution slot %d (this controller holds slot %d)", errWrongExecutionSlot, testID, slot, ownSlot)
+			return fmt.Errorf("%w: test %s is owned by execution slot %d (this controller holds slot %d)", errWrongExecutionSlot, testID, slot, ownSlot)
 		}
 		return nil
 	}
 	tr.mu.RUnlock()
 	if tr.testStore != nil {
-		if record, err := tr.testStore.GetTest(resolvedID); err == nil && record != nil && record.ExecutionSlot != ownSlot {
-			return fmt.Errorf("%w: test %s is assigned to execution slot %d (this controller holds slot %d)", errWrongExecutionSlot, record.ID, record.ExecutionSlot, ownSlot)
+		if record, err := tr.testStore.GetTest(resolvedID); err == nil && record != nil {
+			slot := recordEffectiveOwnerSlot(record)
+			if slot != ownSlot {
+				return fmt.Errorf("%w: test %s is owned by execution slot %d (this controller holds slot %d)", errWrongExecutionSlot, record.ID, slot, ownSlot)
+			}
 		}
 	}
 	return nil
@@ -3166,10 +3491,18 @@ type shakeoutAdmissionReservation struct {
 // approval is bounded to the workload/shortfall the operator actually reviewed;
 // a worse advisory requires a new explicit override instead of inheriting a
 // stale boolean forever.
+type GrantStartOptionsSnapshot struct {
+	GrantID                     string `json:"grant_id,omitempty"`
+	OverrideCapacityShortfall   bool   `json:"override_capacity_shortfall,omitempty"`
+	OverrideScriptShakeoutError bool   `json:"override_script_shakeout_error,omitempty"`
+	SkipLaunchWindowPreflight   bool   `json:"skip_launch_window_preflight,omitempty"`
+}
+
 type QueuedStartAuthorization struct {
 	CapacityShortfall  *CapacityShortfallStartAuthorization `json:"capacity_shortfall,omitempty"`
 	ScriptShakeout     *ScriptShakeoutStartAuthorization    `json:"script_shakeout,omitempty"`
 	ScriptShakeoutPass *ScriptShakeoutPassEvidence          `json:"script_shakeout_pass,omitempty"`
+	GrantStartOptions  *GrantStartOptionsSnapshot           `json:"grant_start_options,omitempty"`
 }
 
 type CapacityShortfallStartAuthorization struct {

@@ -1,0 +1,866 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+const (
+	generatorSlotToken       = "{slot}"
+	generatorSlotSuffixToken = "-slot-{slot}"
+)
+
+// resolveGeneratorTargetsForSlot resolves an APEXLOAD_GENERATORS list for the
+// given controller execution slot. Entries without {slot} belong exclusively to
+// slot 0 so un-templated deployments never leak generators onto worker slots.
+// Entries containing "-slot-{slot}" collapse to "" on slot 0 and "-slot-<N>" on
+// slot N >= 1 (matching apexload-generator vs apexload-generator-slot-1).
+// Other entries containing "{slot}" expand "{slot}" to "<slot>".
+func resolveGeneratorTargetsForSlot(rawTargets []string, slot int) []string {
+	if len(rawTargets) == 0 {
+		return nil
+	}
+	if slot < 0 {
+		return nil
+	}
+	resolved := make([]string, 0, len(rawTargets))
+	seen := make(map[string]struct{}, len(rawTargets))
+	for _, entry := range rawTargets {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		var out string
+		switch {
+		case strings.Contains(trimmed, generatorSlotSuffixToken):
+			if slot == 0 {
+				out = strings.ReplaceAll(trimmed, generatorSlotSuffixToken, "")
+			} else {
+				out = strings.ReplaceAll(trimmed, generatorSlotToken, strconv.Itoa(slot))
+			}
+		case strings.Contains(trimmed, generatorSlotToken):
+			out = strings.ReplaceAll(trimmed, generatorSlotToken, strconv.Itoa(slot))
+		default:
+			if slot != 0 {
+				continue
+			}
+			out = trimmed
+		}
+		if out == "" {
+			continue
+		}
+		key := canonicalGeneratorTargetKey(out)
+		if key == "" {
+			key = out
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		resolved = append(resolved, out)
+	}
+	return resolved
+}
+
+func canonicalGeneratorTargetKey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	addr := strings.TrimSpace(strings.SplitN(trimmed, "|", 2)[0])
+	if addr == "" {
+		return ""
+	}
+	lower := strings.ToLower(addr)
+	if strings.HasPrefix(lower, generatorDiscoverySchemePrefix) {
+		rest := addr[len(generatorDiscoverySchemePrefix):]
+		host, port, err := net.SplitHostPort(rest)
+		if err == nil && host != "" && port != "" {
+			return generatorDiscoverySchemePrefix + net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), port)
+		}
+		return lower
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err == nil && host != "" && port != "" {
+		return net.JoinHostPort(strings.ToLower(host), port)
+	}
+	return lower
+}
+
+func controllerSlotEndpointName(baseName string, slot int) string {
+	base := strings.TrimSpace(baseName)
+	if base == "" {
+		base = "apexload-controller-active"
+	}
+	if slot <= 0 {
+		return base
+	}
+	stem := strings.TrimSuffix(base, "-active")
+	if stem == "" {
+		stem = base
+	}
+	return fmt.Sprintf("%s-slot-%d", stem, slot)
+}
+
+func (s *Server) generatorSelectorForSlot(slot int) string {
+	base := ""
+	if s != nil {
+		base = strings.TrimSpace(s.k8sRestart.GeneratorSelector)
+	}
+	if slot <= 0 || base == "" {
+		return base
+	}
+	const labelPrefix = "app.kubernetes.io/name="
+	if strings.HasPrefix(base, labelPrefix) && !strings.Contains(base, ",") {
+		name := strings.TrimSpace(strings.TrimPrefix(base, labelPrefix))
+		if name != "" {
+			return fmt.Sprintf("%s%s-slot-%d", labelPrefix, name, slot)
+		}
+	}
+	if idx := strings.Index(base, labelPrefix); idx >= 0 {
+		rest := base[idx+len(labelPrefix):]
+		end := strings.IndexByte(rest, ',')
+		name := rest
+		suffix := ""
+		if end >= 0 {
+			name = rest[:end]
+			suffix = rest[end:]
+		}
+		name = strings.TrimSpace(name)
+		if name != "" {
+			return base[:idx] + labelPrefix + name + fmt.Sprintf("-slot-%d", slot) + suffix
+		}
+	}
+	return base
+}
+
+func (s *Server) generatorStatefulSetForSlot(slot int) string {
+	base := ""
+	if s != nil {
+		base = strings.TrimSpace(s.k8sRestart.GeneratorStatefulSet)
+	}
+	if slot <= 0 || base == "" {
+		return base
+	}
+	if strings.Contains(base, fmt.Sprintf("-slot-%d", slot)) {
+		return base
+	}
+	return fmt.Sprintf("%s-slot-%d", base, slot)
+}
+
+func (s *Server) effectiveMaxSlots() int {
+	if s == nil || !s.scaleOutEnabled {
+		return 1
+	}
+	if s.scaleOutMaxSlots >= 1 {
+		return s.scaleOutMaxSlots
+	}
+	return 8
+}
+
+func parseStaticExecutionTargetAddresses(target *storage.ExecutionTarget) []string {
+	if target == nil || target.Static == nil {
+		return nil
+	}
+	out := make([]string, 0, len(target.Static.Targets))
+	seen := make(map[string]struct{}, len(target.Static.Targets))
+	for _, raw := range target.Static.Targets {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if _, dup := seen[trimmed]; dup {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func executionTargetIsEnabled(target *storage.ExecutionTarget) bool {
+	if target == nil {
+		return false
+	}
+	return !strings.EqualFold(strings.TrimSpace(target.Status), "disabled")
+}
+
+type slotTargetPartition struct {
+	staticTargets      []string
+	discoverySpecs     []generatorDiscoverySpec
+	otherSlotAddresses map[string]struct{}
+	conflicts          []string
+}
+
+func (s *Server) computeSlotTargetPartition(slot int) (*slotTargetPartition, error) {
+	if s == nil {
+		return &slotTargetPartition{otherSlotAddresses: map[string]struct{}{}}, nil
+	}
+	maxSlots := 1
+	if s.scaleOutEnabled {
+		maxSlots = s.effectiveMaxSlots()
+	}
+	// Resolve env targets per slot first.
+	envStaticBySlot := make(map[int][]string, maxSlots)
+	envDiscoveryBySlot := make(map[int][]generatorDiscoverySpec, maxSlots)
+	envKeySlots := make(map[string]map[int]struct{})
+	for candidateSlot := 0; candidateSlot < maxSlots; candidateSlot++ {
+		resolved := resolveGeneratorTargetsForSlot(s.rawGeneratorTargets, candidateSlot)
+		st, ds := splitGeneratorTargets(resolved)
+		envStaticBySlot[candidateSlot] = st
+		envDiscoveryBySlot[candidateSlot] = ds
+		for _, entry := range st {
+			key := canonicalGeneratorTargetKey(entry)
+			if key == "" {
+				continue
+			}
+			if envKeySlots[key] == nil {
+				envKeySlots[key] = make(map[int]struct{})
+			}
+			envKeySlots[key][candidateSlot] = struct{}{}
+		}
+		for _, spec := range ds {
+			key := canonicalGeneratorTargetKey(generatorDiscoverySchemePrefix + net.JoinHostPort(spec.Host, spec.Port))
+			if key == "" {
+				continue
+			}
+			if envKeySlots[key] == nil {
+				envKeySlots[key] = make(map[int]struct{})
+			}
+			envKeySlots[key][candidateSlot] = struct{}{}
+		}
+	}
+
+	// Collect pool and static execution target ownership across slots.
+	dbKeySlots := make(map[string]map[int]struct{})
+	dbStaticBySlot := make(map[int][]string)
+	if s.store != nil {
+		metadata, _ := s.store.ListGeneratorMetadata(0, 0)
+		pools, err := s.store.ListFleetPools(0, 0)
+		if err != nil {
+			return nil, fmt.Errorf("list fleet pools for slot %d target partition: %w", slot, err)
+		}
+		for _, pool := range pools {
+			if pool == nil {
+				continue
+			}
+			poolCopy := *pool
+			if members, mErr := s.store.ListFleetPoolMembers(pool.ID); mErr == nil {
+				poolCopy.Members = members
+			}
+			for _, addr := range fleetPoolTargets(&poolCopy, metadata) {
+				trimmed := strings.TrimSpace(addr)
+				if trimmed == "" || strings.HasPrefix(trimmed, "reverse://") {
+					continue
+				}
+				key := canonicalGeneratorTargetKey(trimmed)
+				if key == "" {
+					continue
+				}
+				if dbKeySlots[key] == nil {
+					dbKeySlots[key] = make(map[int]struct{})
+				}
+				dbKeySlots[key][pool.ExecutionSlot] = struct{}{}
+				dbStaticBySlot[pool.ExecutionSlot] = append(dbStaticBySlot[pool.ExecutionSlot], trimmed)
+			}
+		}
+	}
+	if s.executionTargetStore != nil {
+		execTargets, err := s.executionTargetStore.ListExecutionTargets()
+		if err != nil {
+			return nil, fmt.Errorf("list execution targets for slot %d target partition: %w", slot, err)
+		}
+		for _, et := range execTargets {
+			if et == nil || !executionTargetIsEnabled(et) || !strings.EqualFold(strings.TrimSpace(et.Kind), "static") {
+				continue
+			}
+			for _, addr := range parseStaticExecutionTargetAddresses(et) {
+				key := canonicalGeneratorTargetKey(addr)
+				if key == "" {
+					continue
+				}
+				if dbKeySlots[key] == nil {
+					dbKeySlots[key] = make(map[int]struct{})
+				}
+				dbKeySlots[key][et.ExecutionSlot] = struct{}{}
+				dbStaticBySlot[et.ExecutionSlot] = append(dbStaticBySlot[et.ExecutionSlot], addr)
+			}
+		}
+	}
+
+	otherSlotAddresses := make(map[string]struct{})
+	conflictSet := make(map[string]struct{})
+	recordConflict := func(key string, msg string) {
+		conflictSet[msg] = struct{}{}
+	}
+
+	// Build combined target set for `slot` and check disjointness against all other slots.
+	ownKeys := make(map[string]struct{})
+	ownStatic := make([]string, 0, len(envStaticBySlot[slot])+len(dbStaticBySlot[slot]))
+	appendOwnStatic := func(raw string) {
+		key := canonicalGeneratorTargetKey(raw)
+		if key == "" {
+			return
+		}
+		if _, dup := ownKeys[key]; dup {
+			return
+		}
+		ownKeys[key] = struct{}{}
+		ownStatic = append(ownStatic, raw)
+	}
+	for _, entry := range envStaticBySlot[slot] {
+		appendOwnStatic(entry)
+	}
+	for _, entry := range dbStaticBySlot[slot] {
+		appendOwnStatic(entry)
+	}
+
+	// Add discovery keys for `slot` to ownKeys.
+	for _, spec := range envDiscoveryBySlot[slot] {
+		key := canonicalGeneratorTargetKey(generatorDiscoverySchemePrefix + net.JoinHostPort(spec.Host, spec.Port))
+		if key != "" {
+			ownKeys[key] = struct{}{}
+		}
+	}
+
+	// Check env overlaps across distinct slots.
+	for key, slots := range envKeySlots {
+		if _, inOwn := slots[slot]; !inOwn {
+			otherSlotAddresses[key] = struct{}{}
+			continue
+		}
+		for other := range slots {
+			if other != slot {
+				recordConflict(key, fmt.Sprintf("generator target %s is configured for both slot %d and slot %d", key, slot, other))
+			}
+		}
+	}
+
+	// Check DB pool/execution target overlaps across distinct slots and against any other slot's env targets.
+	for key, slots := range dbKeySlots {
+		if _, inOwn := slots[slot]; !inOwn {
+			otherSlotAddresses[key] = struct{}{}
+		} else {
+			for other := range slots {
+				if other != slot {
+					recordConflict(key, fmt.Sprintf("generator target %s is bound in database pools/execution targets to both slot %d and slot %d", key, slot, other))
+				}
+			}
+		}
+		if envSlots := envKeySlots[key]; len(envSlots) > 0 {
+			for envSlot := range envSlots {
+				for dbSlot := range slots {
+					if envSlot != dbSlot && (envSlot == slot || dbSlot == slot) {
+						recordConflict(key, fmt.Sprintf("generator target %s is configured for slot %d in APEXLOAD_GENERATORS and slot %d in pools/targets", key, envSlot, dbSlot))
+					}
+				}
+			}
+		}
+	}
+
+	var conflicts []string
+	if len(conflictSet) > 0 {
+		conflicts = make([]string, 0, len(conflictSet))
+		for msg := range conflictSet {
+			conflicts = append(conflicts, msg)
+		}
+		sort.Strings(conflicts)
+	}
+	return &slotTargetPartition{
+		staticTargets:      ownStatic,
+		discoverySpecs:     envDiscoveryBySlot[slot],
+		otherSlotAddresses: otherSlotAddresses,
+		conflicts:          conflicts,
+	}, nil
+}
+
+func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
+	if s == nil || s.runner == nil || !s.scaleOutEnabled {
+		return nil
+	}
+	partition, err := s.computeSlotTargetPartition(slot)
+	if err != nil {
+		return err
+	}
+	if len(partition.conflicts) > 0 {
+		return fmt.Errorf("slot %d generator target configuration conflict: %s", slot, strings.Join(partition.conflicts, "; "))
+	}
+	if backend, ok := s.runner.getExecutionBackend().(*distributedExecutionBackend); ok && backend != nil {
+		backend.BindSlotTargets(slot, partition.staticTargets)
+	}
+	if s.generatorDiscovery != nil {
+		s.generatorDiscovery.reconfigureForSlot(partition.staticTargets, partition.discoverySpecs, partition.otherSlotAddresses)
+		s.generatorDiscovery.trigger()
+	}
+	return nil
+}
+
+func (s *Server) clearBoundSlotGeneratorTargets() {
+	if s == nil || s.runner == nil || !s.scaleOutEnabled {
+		return
+	}
+	if s.generatorDiscovery != nil {
+		s.generatorDiscovery.clearForStandby()
+	}
+	if backend, ok := s.runner.getExecutionBackend().(*distributedExecutionBackend); ok && backend != nil {
+		backend.ClearSlotTargets()
+	}
+}
+
+// validateCandidateSlotTargetDisjointness checks that static targets proposed
+// for targetSlot in a fleet pool or execution target do not collide with any
+// other slot's bound pools, execution targets, or APEXLOAD_GENERATORS entries.
+func (s *Server) validateCandidateSlotTargetDisjointness(targetSlot int, candidateAddrs []string, excludePoolID, excludeTargetID string) error {
+	if s == nil || !s.scaleOutEnabled || len(candidateAddrs) == 0 {
+		return nil
+	}
+	maxSlots := s.effectiveMaxSlots()
+	if targetSlot < 0 || targetSlot >= maxSlots {
+		return fmt.Errorf("execution_slot %d is outside configured range [0, %d)", targetSlot, maxSlots)
+	}
+	wanted := make(map[string]string)
+	for _, raw := range candidateAddrs {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || strings.HasPrefix(trimmed, "reverse://") {
+			continue
+		}
+		if key := canonicalGeneratorTargetKey(trimmed); key != "" {
+			wanted[key] = trimmed
+		}
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+	// Check all other slots' APEXLOAD_GENERATORS entries for static overlap.
+	for other := 0; other < maxSlots; other++ {
+		if other == targetSlot {
+			continue
+		}
+		for _, entry := range resolveGeneratorTargetsForSlot(s.rawGeneratorTargets, other) {
+			key := canonicalGeneratorTargetKey(entry)
+			if raw, overlap := wanted[key]; overlap {
+				return fmt.Errorf("generator target %q is already assigned to slot %d via APEXLOAD_GENERATORS", raw, other)
+			}
+		}
+	}
+	if s.store != nil {
+		metadata, _ := s.store.ListGeneratorMetadata(0, 0)
+		if pools, err := s.store.ListFleetPools(0, 0); err == nil {
+			for _, pool := range pools {
+				if pool == nil || pool.ID == excludePoolID || pool.ExecutionSlot == targetSlot {
+					continue
+				}
+				poolCopy := *pool
+				if members, mErr := s.store.ListFleetPoolMembers(pool.ID); mErr == nil {
+					poolCopy.Members = members
+				}
+				for _, addr := range fleetPoolTargets(&poolCopy, metadata) {
+					key := canonicalGeneratorTargetKey(addr)
+					if raw, overlap := wanted[key]; overlap {
+						return fmt.Errorf("generator target %q is already bound to fleet pool %q on slot %d", raw, pool.ID, pool.ExecutionSlot)
+					}
+				}
+			}
+		}
+	}
+	if s.executionTargetStore != nil {
+		if execTargets, err := s.executionTargetStore.ListExecutionTargets(); err == nil {
+			for _, et := range execTargets {
+				if et == nil || !executionTargetIsEnabled(et) || et.ID == excludeTargetID || et.ExecutionSlot == targetSlot || !strings.EqualFold(strings.TrimSpace(et.Kind), "static") {
+					continue
+				}
+				for _, addr := range parseStaticExecutionTargetAddresses(et) {
+					key := canonicalGeneratorTargetKey(addr)
+					if raw, overlap := wanted[key]; overlap {
+						return fmt.Errorf("generator target %q is already bound to execution target %q on slot %d", raw, et.ID, et.ExecutionSlot)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+type dropPoolTargetsRequest struct {
+	PoolID            string `json:"pool_id"`
+	ExecutionTargetID string `json:"execution_target_id,omitempty"`
+}
+
+func (s *Server) rebindIdleFleetPoolSlot(r *http.Request, poolID string, oldSlot int, oldTargetID string, newSlot int) (int, error) {
+	if s == nil || s.runner == nil || s.store == nil {
+		return http.StatusServiceUnavailable, errors.New("controller storage unavailable")
+	}
+	if !s.scaleOutEnabled {
+		return http.StatusBadRequest, errors.New("rebound fleet pool slot requires controller scale-out mode")
+	}
+	rebindStore, ok := s.store.(interface {
+		RebindIdleFleetPoolSlotIfLeaseHeld(ctx context.Context, poolID string, targetSlot int, hasProjectLiveTables func(projectID string) (bool, error), primaryOwnerID string, primaryGeneration uint64) (bool, error)
+	})
+	if !ok || rebindStore == nil {
+		return http.StatusNotImplemented, errors.New("fleet pool slot rebinding is not supported by this storage backend")
+	}
+	if newSlot >= 1 {
+		target := s.resolveTargetForSlot(r.Context(), newSlot, false, false, true)
+		if !target.Unavailable && !target.Local && strings.TrimSpace(target.PeerAddr) != "" {
+			var inv slotInventoryResponse
+			status, peerErr := s.postInternalPeerCommand(r.Context(), newSlot, "slot-inventory", struct{}{}, &inv, internalCommandMaxBodyBytes)
+			if peerErr == nil && status == http.StatusOK && inv.CapacitySweepActive {
+				return http.StatusConflict, fmt.Errorf("target slot %d has an active capacity takeover sweep; retry after sweep finishes", newSlot)
+			}
+		}
+	}
+	term, termErr := s.runner.captureExecutionLeaseTerm()
+	if termErr != nil {
+		return 0, termErr
+	}
+	var held bool
+	err := s.runner.trackDurableWrite(func() error {
+		var rebindErr error
+		held, rebindErr = rebindStore.RebindIdleFleetPoolSlotIfLeaseHeld(r.Context(), poolID, newSlot, nil, term.ownerID, term.generation)
+		return rebindErr
+	})
+	if err != nil {
+		return classifyFleetPoolRebindError(err)
+	}
+	if !held {
+		return 0, errNotExecutionLeader
+	}
+	s.dropTargetsFromOldSlotAfterRebind(r.Context(), poolID, oldSlot, oldTargetID, newSlot)
+	return http.StatusOK, nil
+}
+
+func (s *Server) updateAndRebindIdleFleetPoolSlot(r *http.Request, pool *storage.FleetPool, expectedUpdatedAt time.Time, oldSlot int, oldTargetID string, replaceMembers bool, members []*storage.FleetPoolMember) (int, error) {
+	if s == nil || s.runner == nil || s.store == nil {
+		return http.StatusServiceUnavailable, errors.New("controller storage unavailable")
+	}
+	if !s.scaleOutEnabled {
+		return http.StatusBadRequest, errors.New("rebound fleet pool slot requires controller scale-out mode")
+	}
+	rebindStore, ok := s.store.(interface {
+		UpdateFleetPoolAndRebindSlotIfLeaseHeld(ctx context.Context, targetSlot int, pool *storage.FleetPool, members []*storage.FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time, hasProjectLiveTables func(projectID string) (bool, error), primaryOwnerID string, primaryGeneration uint64) (bool, bool, error)
+	})
+	if !ok || rebindStore == nil {
+		return http.StatusNotImplemented, errors.New("atomic fleet pool slot rebinding is not supported by this storage backend")
+	}
+	if pool.ExecutionSlot >= 1 {
+		target := s.resolveTargetForSlot(r.Context(), pool.ExecutionSlot, false, false, true)
+		if !target.Unavailable && !target.Local && strings.TrimSpace(target.PeerAddr) != "" {
+			var inv slotInventoryResponse
+			status, peerErr := s.postInternalPeerCommand(r.Context(), pool.ExecutionSlot, "slot-inventory", struct{}{}, &inv, internalCommandMaxBodyBytes)
+			if peerErr == nil && status == http.StatusOK && inv.CapacitySweepActive {
+				return http.StatusConflict, fmt.Errorf("target slot %d has an active capacity takeover sweep; retry after sweep finishes", pool.ExecutionSlot)
+			}
+		}
+	}
+	term, termErr := s.runner.captureExecutionLeaseTerm()
+	if termErr != nil {
+		return 0, termErr
+	}
+	var (
+		held    bool
+		updated bool
+	)
+	err := s.runner.trackDurableWrite(func() error {
+		var rebindErr error
+		held, updated, rebindErr = rebindStore.UpdateFleetPoolAndRebindSlotIfLeaseHeld(
+			r.Context(), pool.ExecutionSlot, pool, members, replaceMembers, expectedUpdatedAt, nil, term.ownerID, term.generation,
+		)
+		return rebindErr
+	})
+	if err != nil {
+		return classifyFleetPoolRebindError(err)
+	}
+	if !held {
+		return 0, errNotExecutionLeader
+	}
+	if !updated {
+		return http.StatusConflict, errors.New("fleet pool changed while the update was in flight; reload and retry")
+	}
+	s.dropTargetsFromOldSlotAfterRebind(r.Context(), pool.ID, oldSlot, oldTargetID, pool.ExecutionSlot)
+	return http.StatusOK, nil
+}
+
+func classifyFleetPoolRebindError(err error) (int, error) {
+	switch {
+	case errors.Is(err, errNotExecutionLeader),
+		errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline):
+		return http.StatusServiceUnavailable, err
+	case errors.Is(err, storage.ErrFleetPoolRebindTargetSlotActive),
+		errors.Is(err, storage.ErrFleetPoolRebindPoolBusy),
+		errors.Is(err, storage.ErrFleetPoolRebindLiveTablesRequirePrimary):
+		return http.StatusConflict, err
+	case errors.Is(err, storage.ErrGeneratorAlreadyInPool),
+		errors.Is(err, storage.ErrFleetPoolHasActiveProvisioning),
+		errors.Is(err, storage.ErrFleetPoolPlacementChanged),
+		errors.Is(err, storage.ErrFleetPoolHasLiveCapacity),
+		errors.Is(err, storage.ErrCrossSlotGeneratorTargetOverlap):
+		return http.StatusConflict, err
+	default:
+		return http.StatusInternalServerError, err
+	}
+}
+
+func (s *Server) dropTargetsFromOldSlotAfterRebind(ctx context.Context, poolID string, oldSlot int, oldTargetID string, newSlot int) {
+	if s == nil {
+		return
+	}
+	dropReq := dropPoolTargetsRequest{PoolID: poolID, ExecutionTargetID: oldTargetID}
+	if oldSlot == 0 {
+		s.dropPoolTargetsForCurrentSlot(dropReq)
+	} else if oldSlot >= 1 {
+		target := s.resolveTargetForSlot(ctx, oldSlot, false, false, true)
+		if !target.Unavailable && !target.Local && strings.TrimSpace(target.PeerAddr) != "" {
+			status, peerErr := s.postInternalPeerCommand(ctx, oldSlot, "drop-pool-targets", dropReq, nil, internalCommandMaxBodyBytes)
+			if peerErr != nil || status >= http.StatusBadRequest {
+				if s.runner != nil {
+					retryKey := "drop-pool-targets:" + poolID + ":" + oldTargetID + ":" + strconv.Itoa(oldSlot)
+					s.runner.enqueueTerminalRetry(retryKey, "drop rebound pool targets on source slot", func() error {
+						latest := s.resolveTargetForSlot(context.Background(), oldSlot, false, false, true)
+						if latest.Unavailable || latest.Local || strings.TrimSpace(latest.PeerAddr) == "" {
+							return nil
+						}
+						rCtx, cancel := context.WithTimeout(context.Background(), forwardedPeerWriteMinWindow)
+						defer cancel()
+						rStatus, rErr := s.postInternalPeerCommand(rCtx, oldSlot, "drop-pool-targets", dropReq, nil, internalCommandMaxBodyBytes)
+						if rErr != nil {
+							return rErr
+						}
+						if rStatus >= http.StatusBadRequest {
+							return fmt.Errorf("drop-pool-targets slot %d returned status %d", oldSlot, rStatus)
+						}
+						return nil
+					})
+				}
+			}
+		}
+	}
+	if newSlot == 0 {
+		_ = s.bindAndValidateSlotGeneratorTargets(0)
+	}
+}
+
+type setGeneratorDrainStateRequest struct {
+	Target     string `json:"target"`
+	DrainState string `json:"drain_state"`
+}
+
+func (s *Server) handleInternalSetGeneratorDrainState(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil || !s.runner.holdsExecutionLeadership() {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	var req setGeneratorDrainStateRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	req.Target = strings.TrimSpace(req.Target)
+	req.DrainState = strings.TrimSpace(req.DrainState)
+	if req.Target == "" {
+		writeError(w, http.StatusBadRequest, "target is required")
+		return
+	}
+	if req.DrainState == "" {
+		req.DrainState = "draining"
+	}
+	s.bestEffortDrainGeneratorState(req.Target, req.DrainState)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) dropPoolTargetsForCurrentSlot(req dropPoolTargetsRequest) {
+	if s == nil || s.runner == nil || !s.runner.holdsExecutionLeadership() {
+		return
+	}
+	if strings.TrimSpace(req.ExecutionTargetID) != "" {
+		s.dropReverseTargetsForExecutionTarget(strings.TrimSpace(req.ExecutionTargetID))
+	}
+	_ = s.bindAndValidateSlotGeneratorTargets(s.runner.runnerExecutionSlot())
+}
+
+func (s *Server) handleInternalDropPoolTargets(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil || !s.runner.holdsExecutionLeadership() {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	var req dropPoolTargetsRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if !decodeJSONBody(w, r, &req) {
+			return
+		}
+	}
+	s.dropPoolTargetsForCurrentSlot(req)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"execution_slot": s.runner.runnerExecutionSlot(),
+	})
+}
+
+func (s *Server) resolveGeneratorOwnerSlot(ctx context.Context, r *http.Request) int {
+	idOrTarget := ""
+	if r != nil {
+		if peeked, ok := peekedGeneratorTargetFromContext(r.Context()); ok && peeked != "" {
+			idOrTarget = peeked
+		}
+		if idOrTarget == "" {
+			idOrTarget = strings.TrimSpace(r.PathValue("id"))
+		}
+	}
+	slot, _ := s.lookupGeneratorSlot(ctx, idOrTarget)
+	return slot
+}
+
+func (s *Server) lookupGeneratorSlot(ctx context.Context, idOrTarget string) (int, bool) {
+	id := strings.TrimSpace(idOrTarget)
+	if id == "" || s == nil {
+		return 0, false
+	}
+	for slot := 0; slot < s.effectiveMaxSlots(); slot++ {
+		if sts := s.generatorStatefulSetForSlot(slot); sts != "" && sts == id {
+			return slot, true
+		}
+	}
+	key := canonicalGeneratorTargetKey(id)
+	matchKey := func(candidate string) bool {
+		c := strings.TrimSpace(candidate)
+		if c == "" {
+			return false
+		}
+		return c == id || (key != "" && canonicalGeneratorTargetKey(c) == key)
+	}
+	if s.runner != nil {
+		ownEntries, _ := s.runner.cachedGeneratorInventorySnapshot()
+		for _, entry := range ownEntries {
+			if matchKey(entry.GeneratorID) || matchKey(entry.Target) || matchKey(entry.PodName) {
+				return s.runner.runnerExecutionSlot(), true
+			}
+		}
+	}
+	if slotCache, ok := s.cache.(slotGeneratorInventoryStore); ok && slotCache != nil {
+		maxSlots := s.effectiveMaxSlots()
+		for slot := 0; slot < maxSlots; slot++ {
+			entries, err := slotCache.GetSlotGeneratorInventory(ctx, slot)
+			if err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if matchKey(entry.GeneratorID) || matchKey(entry.Target) || matchKey(entry.PodName) {
+					return slot, true
+				}
+			}
+		}
+	}
+	if s.store != nil {
+		poolSlot := make(map[string]int)
+		if pools, err := s.store.ListFleetPools(0, 0); err == nil {
+			for _, p := range pools {
+				if p == nil {
+					continue
+				}
+				poolSlot[p.ID] = p.ExecutionSlot
+				if members, mErr := s.store.ListFleetPoolMembers(p.ID); mErr == nil {
+					for _, m := range members {
+						if m != nil && (matchKey(m.GeneratorID) || matchKey(m.Target)) {
+							return p.ExecutionSlot, true
+						}
+					}
+				}
+			}
+		}
+		if metadata, err := s.store.ListGeneratorMetadata(0, 0); err == nil {
+			for _, m := range metadata {
+				if m == nil {
+					continue
+				}
+				if matchKey(m.GeneratorID) || matchKey(m.Target) {
+					if m.FleetPoolID != nil {
+						if slot, ok := poolSlot[strings.TrimSpace(*m.FleetPoolID)]; ok {
+							return slot, true
+						}
+					}
+				}
+			}
+		}
+	}
+	if s.executionTargetStore != nil {
+		if targets, err := s.executionTargetStore.ListExecutionTargets(); err == nil {
+			for _, et := range targets {
+				if et == nil || !strings.EqualFold(strings.TrimSpace(et.Kind), "static") {
+					continue
+				}
+				for _, addr := range parseStaticExecutionTargetAddresses(et) {
+					if matchKey(addr) {
+						return et.ExecutionSlot, true
+					}
+				}
+			}
+		}
+	}
+	maxSlots := s.effectiveMaxSlots()
+	for candidateSlot := 0; candidateSlot < maxSlots; candidateSlot++ {
+		for _, entry := range resolveGeneratorTargetsForSlot(s.rawGeneratorTargets, candidateSlot) {
+			if matchKey(entry) {
+				return candidateSlot, true
+			}
+		}
+	}
+	if slot, ok := parseSlotFromGeneratorTargetName(id); ok {
+		return slot, true
+	}
+	return 0, false
+}
+
+func (s *Server) resolvePoolOwnerSlot(ctx context.Context, r *http.Request) int {
+	if s == nil || s.store == nil || r == nil {
+		return 0
+	}
+	if poolID, ok := peekedPoolIDFromContext(r.Context()); ok && poolID != "" {
+		if pool, err := s.store.GetFleetPool(poolID); err == nil && pool != nil {
+			return pool.ExecutionSlot
+		}
+		return 0
+	}
+	reqID := strings.TrimSpace(r.PathValue("id"))
+	if reqID == "" {
+		return 0
+	}
+	if req, err := s.store.GetProvisioningRequest(reqID); err == nil && req != nil {
+		if strings.TrimSpace(req.FleetPoolID) != "" {
+			if pool, pErr := s.store.GetFleetPool(req.FleetPoolID); pErr == nil && pool != nil {
+				return pool.ExecutionSlot
+			}
+		}
+		return req.ExecutionSlot
+	}
+	return 0
+}
+
+func (s *Server) requireGeneratorExecutionSlot(w http.ResponseWriter, r *http.Request, idOrTarget string) bool {
+	if !s.requireExecutionLeader(w) {
+		return false
+	}
+	if s == nil || s.runner == nil {
+		return true
+	}
+	ownSlot := s.runner.runnerExecutionSlot()
+	if !s.scaleOutEnabled {
+		if ownSlot != 0 {
+			writeError(w, http.StatusConflict, errPrimarySlotRequired.Error())
+			return false
+		}
+		return true
+	}
+	slot, found := s.lookupGeneratorSlot(r.Context(), idOrTarget)
+	if (!found && ownSlot != 0) || (found && slot != ownSlot) {
+		writeOwnerSlotMismatchConflict(w, fmt.Sprintf("generator %q belongs to execution slot %d (this controller holds slot %d)", strings.TrimSpace(idOrTarget), slot, ownSlot))
+		return false
+	}
+	return true
+}

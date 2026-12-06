@@ -43416,6 +43416,16 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -43508,6 +43518,16 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -45127,6 +45147,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "aws_ecs_fargate";
           "labels"?: Record<string, string>;
@@ -45164,6 +45185,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "azure_container_apps";
           "labels"?: Record<string, string>;
@@ -45201,6 +45223,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "azure_container_instances";
           "labels"?: Record<string, string>;
@@ -45231,6 +45254,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "kubernetes";
           "labels"?: Record<string, string>;
@@ -45261,6 +45285,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "static";
           "labels"?: Record<string, string>;
@@ -45334,6 +45359,7 @@ export interface operations {
             "enrollment_token"?: string;
             "enrollment_token_configured": boolean;
             "enrollment_token_expires_at"?: (string) | null;
+            "execution_slot": number;
             "id": string;
             "kind": string;
             "labels"?: Record<string, string>;
@@ -45375,6 +45401,16 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -45487,6 +45523,7 @@ export interface operations {
           "description"?: string;
           "desired_size"?: number;
           "domain_id"?: string;
+          "execution_slot"?: (number) | null;
           "execution_target_id"?: string;
           "id"?: string;
           "idle_grace_seconds"?: number;
@@ -46372,6 +46409,7 @@ export interface operations {
             "request_id"?: string;
             "timestamp"?: string;
           }) | null>;
+          "execution_slot"?: number;
           "execution_target_id"?: string;
           "failed_count"?: number;
           "fleet_pool_id"?: string;
@@ -50764,6 +50802,12 @@ export interface operations {
                   "recommended_generators": number;
                   "shortfall_generators": number;
                   "total_vusers": number;
+                }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -65099,6 +65143,12 @@ export interface operations {
                 "shortfall_generators": number;
                 "total_vusers": number;
               }) | null;
+              "grant_start_options"?: ({
+                "grant_id"?: string;
+                "override_capacity_shortfall"?: boolean;
+                "override_script_shakeout_error"?: boolean;
+                "skip_launch_window_preflight"?: boolean;
+              }) | null;
               "script_shakeout"?: ({
                 "approved_at": string;
                 "approved_by_display_name"?: string;
@@ -65383,6 +65433,11 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -65997,6 +66052,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -66029,6 +66089,16 @@ export interface operations {
         };
       };
       "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -66358,7 +66428,17 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -66706,6 +66786,11 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -67725,6 +67810,11 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -79268,20 +79358,60 @@ export interface operations {
     responses: {
       "101": {
         content: {
-          "application/json": {
-            "execution_target_id": string;
-            "generator_id": string;
-            "transport": string;
-          };
+          "application/json": string;
         };
       };
       "2XX": {
         content: {
-          "application/json": {
-            "execution_target_id": string;
-            "generator_id": string;
-            "transport": string;
-          };
+          "application/json": string;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGeneratorGatewaySlotConnect": {
+    parameters: {
+      "path": {
+        "slot": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "101": {
+        content: {
+          "application/json": string;
+        };
+      };
+      "2XX": {
+        content: {
+          "application/json": string;
         };
       };
       "400": {
@@ -85699,6 +85829,7 @@ export interface operations {
             "enrollment_token"?: string;
             "enrollment_token_configured": boolean;
             "enrollment_token_expires_at"?: (string) | null;
+            "execution_slot": number;
             "id": string;
             "kind": string;
             "labels"?: Record<string, string>;
@@ -86016,6 +86147,7 @@ export interface operations {
             "description"?: string;
             "desired_size"?: number;
             "domain_id"?: string;
+            "execution_slot": number;
             "execution_target_id"?: string;
             "id": string;
             "idle_grace_seconds"?: number;
@@ -96714,6 +96846,12 @@ export interface operations {
                   "shortfall_generators": number;
                   "total_vusers": number;
                 }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
+                }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -98611,6 +98749,7 @@ export interface operations {
                 "cpu_user_pct"?: number;
                 "disk_io_time_pct"?: number;
                 "drain_state": string;
+                "execution_slot"?: number;
                 "fleet_pool_id"?: string;
                 "gc_count_delta"?: number;
                 "gc_pause_ms"?: number;
@@ -99862,6 +100001,7 @@ export interface operations {
                 "cpu_user_pct"?: number;
                 "disk_io_time_pct"?: number;
                 "drain_state": string;
+                "execution_slot"?: number;
                 "fleet_pool_id"?: string;
                 "gc_count_delta"?: number;
                 "gc_pause_ms"?: number;
@@ -106890,6 +107030,7 @@ export interface operations {
                   "cpu_user_pct"?: number;
                   "disk_io_time_pct"?: number;
                   "drain_state": string;
+                  "execution_slot"?: number;
                   "fleet_pool_id"?: string;
                   "gc_count_delta"?: number;
                   "gc_pause_ms"?: number;
@@ -107463,6 +107604,7 @@ export interface operations {
                   "cpu_user_pct"?: number;
                   "disk_io_time_pct"?: number;
                   "drain_state": string;
+                  "execution_slot"?: number;
                   "fleet_pool_id"?: string;
                   "gc_count_delta"?: number;
                   "gc_pause_ms"?: number;
@@ -117057,6 +117199,7 @@ export interface operations {
               "cpu_user_pct"?: number;
               "disk_io_time_pct"?: number;
               "drain_state": string;
+              "execution_slot"?: number;
               "fleet_pool_id"?: string;
               "gc_count_delta"?: number;
               "gc_pause_ms"?: number;
@@ -124576,6 +124719,12 @@ export interface operations {
                 "shortfall_generators": number;
                 "total_vusers": number;
               }) | null;
+              "grant_start_options"?: ({
+                "grant_id"?: string;
+                "override_capacity_shortfall"?: boolean;
+                "override_script_shakeout_error"?: boolean;
+                "skip_launch_window_preflight"?: boolean;
+              }) | null;
               "script_shakeout"?: ({
                 "approved_at": string;
                 "approved_by_display_name"?: string;
@@ -128695,6 +128844,7 @@ export interface operations {
                 "cpu_user_pct"?: number;
                 "disk_io_time_pct"?: number;
                 "drain_state": string;
+                "execution_slot"?: number;
                 "fleet_pool_id"?: string;
                 "gc_count_delta"?: number;
                 "gc_pause_ms"?: number;
@@ -134442,6 +134592,12 @@ export interface operations {
                   "recommended_generators": number;
                   "shortfall_generators": number;
                   "total_vusers": number;
+                }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -157641,6 +157797,12 @@ export interface operations {
                 "shortfall_generators": number;
                 "total_vusers": number;
               }) | null;
+              "grant_start_options"?: ({
+                "grant_id"?: string;
+                "override_capacity_shortfall"?: boolean;
+                "override_script_shakeout_error"?: boolean;
+                "skip_launch_window_preflight"?: boolean;
+              }) | null;
               "script_shakeout"?: ({
                 "approved_at": string;
                 "approved_by_display_name"?: string;
@@ -157842,6 +158004,16 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -176595,6 +176767,12 @@ export interface operations {
                   "shortfall_generators": number;
                   "total_vusers": number;
                 }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
+                }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -179545,6 +179723,12 @@ export interface operations {
                   "recommended_generators": number;
                   "shortfall_generators": number;
                   "total_vusers": number;
+                }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -182497,6 +182681,12 @@ export interface operations {
                   "shortfall_generators": number;
                   "total_vusers": number;
                 }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
+                }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -185448,6 +185638,12 @@ export interface operations {
                   "shortfall_generators": number;
                   "total_vusers": number;
                 }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
+                }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -188398,6 +188594,12 @@ export interface operations {
                   "recommended_generators": number;
                   "shortfall_generators": number;
                   "total_vusers": number;
+                }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -198781,6 +198983,12 @@ export interface operations {
                 "recommended_generators": number;
                 "shortfall_generators": number;
                 "total_vusers": number;
+              }) | null;
+              "grant_start_options"?: ({
+                "grant_id"?: string;
+                "override_capacity_shortfall"?: boolean;
+                "override_script_shakeout_error"?: boolean;
+                "skip_launch_window_preflight"?: boolean;
               }) | null;
               "script_shakeout"?: ({
                 "approved_at": string;
@@ -232544,6 +232752,26 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -232584,7 +232812,27 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -232895,6 +233143,26 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -240178,6 +240446,12 @@ export interface operations {
                 "shortfall_generators": number;
                 "total_vusers": number;
               }) | null;
+              "grant_start_options"?: ({
+                "grant_id"?: string;
+                "override_capacity_shortfall"?: boolean;
+                "override_script_shakeout_error"?: boolean;
+                "skip_launch_window_preflight"?: boolean;
+              }) | null;
               "script_shakeout"?: ({
                 "approved_at": string;
                 "approved_by_display_name"?: string;
@@ -240379,6 +240653,16 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -242664,6 +242948,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -242765,6 +243054,11 @@ export interface operations {
         };
       };
       "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -243922,6 +244216,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "aws_ecs_fargate";
           "labels"?: Record<string, string>;
@@ -243959,6 +244254,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "azure_container_apps";
           "labels"?: Record<string, string>;
@@ -243996,6 +244292,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "azure_container_instances";
           "labels"?: Record<string, string>;
@@ -244026,6 +244323,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "kubernetes";
           "labels"?: Record<string, string>;
@@ -244056,6 +244354,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "static";
           "labels"?: Record<string, string>;
@@ -244129,6 +244428,7 @@ export interface operations {
             "enrollment_token"?: string;
             "enrollment_token_configured": boolean;
             "enrollment_token_expires_at"?: (string) | null;
+            "execution_slot": number;
             "id": string;
             "kind": string;
             "labels"?: Record<string, string>;
@@ -244179,6 +244479,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -244216,6 +244521,7 @@ export interface operations {
           "description"?: string;
           "desired_size"?: number;
           "domain_id"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "execution_target_id"?: (string) | null;
           "id"?: string;
           "idle_grace_seconds"?: (number) | null;
@@ -262581,6 +262887,9 @@ export interface paths {
   };
   "/api/v1/generator-gateway/connect": {
     "get": operations["handleGeneratorGatewayConnect"];
+  };
+  "/api/v1/generator-gateway/slots/{slot}/connect": {
+    "get": operations["handleGeneratorGatewaySlotConnect"];
   };
   "/api/v1/integrations/admin-support/credentials": {
     "put": operations["handlePutAdminSupportCredentials"];

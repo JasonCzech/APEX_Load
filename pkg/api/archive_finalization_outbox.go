@@ -83,7 +83,7 @@ func (tr *TestRunner) finalizeRunArchiveDurablyUnderFence(ctx context.Context, t
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	releaseSource, err := lockArchivePublicationSource(ctx, test.ID)
+	releaseSource, err := lockArchivePublicationSourceInRoot(ctx, tr.runnerArchiveRoot(), test.ID)
 	if err != nil {
 		return err
 	}
@@ -211,7 +211,11 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderFence(ctx context.Contex
 	if job == nil {
 		return nil
 	}
-	release, err := lockArchivePublicationSource(ctx, job.TestID)
+	sourceRoot := tr.runnerArchiveRoot()
+	if strings.TrimSpace(job.ArchiveRecord.ArchivePath) != "" {
+		sourceRoot = archiveSlotRootForPath(job.ArchiveRecord.ArchivePath)
+	}
+	release, err := lockArchivePublicationSourceInRoot(ctx, sourceRoot, job.TestID)
 	if err != nil {
 		return err
 	}
@@ -269,7 +273,13 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		if normalizeProjectID(durableTest.ProjectID) != normalizeProjectID(job.ProjectID) {
 			return fmt.Errorf("archive finalization project %q does not match test project %q", job.ProjectID, durableTest.ProjectID)
 		}
-		if durableTest.ExecutionSlot != tr.runnerExecutionSlot() {
+		ownSlot := tr.runnerExecutionSlot()
+		ps := recordEffectivePlacementState(durableTest)
+		if ownSlot == 0 {
+			if durableTest.ExecutionSlot != 0 && (ps != "completed" || strings.TrimSpace(job.RefreshToken) == "") {
+				return nil
+			}
+		} else if durableTest.ExecutionSlot != ownSlot || ps != "in_window" || strings.TrimSpace(job.RefreshToken) != "" {
 			return nil
 		}
 		if !isTerminalTestStatus(durableTest.Status) {
@@ -355,7 +365,7 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 				}
 				materializationLease = lease
 				defer materializationLease.Release()
-				stagedRoot, stagedManifest, err := stageMaterializedArchiveForPublication(ctx, catalogRecord, job.IntentToken)
+				stagedRoot, stagedManifest, err := stageMaterializedArchiveForPublicationInRoot(ctx, tr.runnerArchiveRoot(), catalogRecord, job.IntentToken)
 				// The private copy owns its files; enrichment must not pin a reader slot.
 				materializationLease.Release()
 				if err != nil {
@@ -509,7 +519,12 @@ func (tr *TestRunner) processArchiveRefreshJob(ctx context.Context, snapshot *st
 		if normalizeProjectID(durableTest.ProjectID) != normalizeProjectID(current.ProjectID) {
 			return fmt.Errorf("archive refresh project %q does not match test project %q", current.ProjectID, durableTest.ProjectID)
 		}
-		if durableTest.ExecutionSlot != tr.runnerExecutionSlot() {
+		ownSlot := tr.runnerExecutionSlot()
+		if ownSlot != 0 {
+			return nil
+		}
+		ps := recordEffectivePlacementState(durableTest)
+		if durableTest.ExecutionSlot != 0 && ps != "completed" {
 			return nil
 		}
 	} else if tr.runnerExecutionSlot() != 0 {
@@ -581,6 +596,24 @@ func (tr *TestRunner) cancelArchiveFinalizationJob(testID string) error {
 	outbox := tr.archiveFinalizationOutbox()
 	if outbox == nil {
 		return nil
+	}
+	if tr != nil && tr.durableExecutionFence {
+		if fencedOutbox, ok := outbox.(interface {
+			DeleteArchiveFinalizationJobIfLeaseHeld(string, string, string, string) (bool, error)
+		}); ok {
+			leaseOwner, leaseErr := tr.requireCurrentExecutionFenceToken()
+			if leaseErr != nil {
+				return leaseErr
+			}
+			deleted, err := fencedOutbox.DeleteArchiveFinalizationJobIfLeaseHeld(testID, "", tr.executionLeaseName(), leaseOwner)
+			if err != nil {
+				return fmt.Errorf("cancel archive finalization for deleted test: %w", err)
+			}
+			if !deleted && !tr.holdsExecutionLeadership() {
+				return errNotExecutionLeader
+			}
+			return nil
+		}
 	}
 	if err := outbox.DeleteArchiveFinalizationJob(testID); err != nil {
 		return fmt.Errorf("cancel archive finalization for deleted test: %w", err)
@@ -716,6 +749,10 @@ func archivePublicationArtifactNames(ctx context.Context, record *storage.RunArc
 // have concurrent readers; an adjunct refresh must never edit that shared cache
 // in place.
 func stageMaterializedArchiveForPublication(ctx context.Context, source *storage.RunArchiveRecord, intentToken string) (string, string, error) {
+	return stageMaterializedArchiveForPublicationInRoot(ctx, resolveArchiveRoot(), source, intentToken)
+}
+
+func stageMaterializedArchiveForPublicationInRoot(ctx context.Context, archiveRoot string, source *storage.RunArchiveRecord, intentToken string) (string, string, error) {
 	if source == nil {
 		return "", "", fmt.Errorf("source archive record is required")
 	}
@@ -728,7 +765,10 @@ func stageMaterializedArchiveForPublication(ctx context.Context, source *storage
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	outputBudget, err := newArchivePublicationBudget(resolveArchiveRoot())
+	if strings.TrimSpace(archiveRoot) == "" {
+		archiveRoot = resolveArchiveRoot()
+	}
+	outputBudget, err := newArchivePublicationBudget(archiveRoot)
 	if err != nil {
 		return "", "", err
 	}
@@ -738,7 +778,7 @@ func stageMaterializedArchiveForPublication(ctx context.Context, source *storage
 	if err != nil {
 		return "", "", err
 	}
-	publicationRoot := filepath.Join(resolveArchiveRoot(), "_publication", intentToken, source.TestID)
+	publicationRoot := filepath.Join(archiveRoot, "_publication", intentToken, source.TestID)
 	targetRoot, err := resolveArchiveDirectoryRoot(publicationRoot, true)
 	if err != nil {
 		return "", "", fmt.Errorf("prepare private publication directory: %w", err)
@@ -1009,7 +1049,7 @@ func (s *Server) startArchiveFinalizationRetry() {
 			ticker := time.NewTicker(archiveFinalizationRetryInterval)
 			defer ticker.Stop()
 			recoverOrphans := func() {
-				if !s.isPrimaryExecutionLeader() {
+				if !s.isExecutionLeader() {
 					s.runner.closeOrphanArchiveScanner()
 					return
 				}
@@ -1044,7 +1084,7 @@ func (s *Server) startArchiveFinalizationRetry() {
 			if sourceErr != nil && ctx.Err() == nil {
 				slog.Warn("archive source retirement incomplete", "error", sourceErr)
 			}
-			if !s.isPrimaryExecutionLeader() {
+			if !s.isExecutionLeader() {
 				return
 			}
 			sweepCtx, sweepCancel := context.WithTimeout(ctx, archiveFinalizationAttemptTimeout)

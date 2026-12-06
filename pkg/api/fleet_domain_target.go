@@ -92,6 +92,9 @@ func (s *Server) validatePoolExecutionTarget(pool *storage.FleetPool) (int, erro
 	if (pool.LifecycleMode == storage.FleetLifecycleOnDemand || pool.LifecycleMode == storage.FleetLifecycleWarmBurst) && !target.Capabilities.CanLaunch {
 		return http.StatusConflict, fmt.Errorf("execution target %q does not support burst launches", target.Name)
 	}
+	if pool.ExecutionSlot != target.ExecutionSlot {
+		return http.StatusConflict, fmt.Errorf("fleet pool execution_slot %d does not match execution target %q execution_slot %d", pool.ExecutionSlot, target.Name, target.ExecutionSlot)
+	}
 	return http.StatusOK, nil
 }
 

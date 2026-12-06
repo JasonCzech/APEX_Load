@@ -156,10 +156,11 @@ func TestRunChangeTrackedColumnsCoverTests(t *testing.T) {
 		columns = append(columns, column.Name)
 	}
 	classified := append(append([]string(nil), runChangeTrackedColumns...), runChangeIgnoredColumns...)
+	classified = append(classified, placementRunChangeTrackedColumns...)
 	sort.Strings(columns)
 	sort.Strings(classified)
 	if !slices.Equal(columns, classified) {
-		t.Fatalf("tests columns %v\nclassified %v\na tests column a migration adds goes in runChangeIgnoredColumns until migration-declared triggers exist (see this test's comment)", columns, classified)
+		t.Fatalf("tests columns %v\nclassified %v\na tests column a migration adds goes in runChangeIgnoredColumns or placementRunChangeTrackedColumns", columns, classified)
 	}
 	if !slices.Equal(runChangeTrackedColumns, baselineRunChangeTrackedColumns[:]) {
 		t.Fatalf("runChangeTrackedColumns %v differs from the sealed baseline's %v: the run change triggers track only the baseline's columns, "+
