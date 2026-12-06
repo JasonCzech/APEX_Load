@@ -8,9 +8,8 @@ import { ImportGuidedRepair, type RepairResult } from './ImportGuidedRepair'
 import ImportSaveConfirmation from './ImportSaveConfirmation'
 import { importScenarioName, useImportScenario } from './useImportScenario'
 import { type ImportSaveDestination } from './useImportSaveOutcome'
-import { usePublishReviewedImportScript } from './importRightRailState'
+import { type ImportCoverageData, type ImportCoverageSubgroup, type ImportCoverageTone, usePublishImportCoverage, usePublishReviewedImportScript } from './importRightRailState'
 import { ImportReviewTabList } from './ImportReviewTabs'
-import DialogLayer from './ux/DialogLayer'
 import { useCallback, useEffect, useMemo, useState, useRef, type CSSProperties } from 'react'
 import { useApi } from '../hooks/useApi'
 import { ApiError } from '../hooks/apiClient'
@@ -24,13 +23,11 @@ import { isJavaClasspathUploadEnabled } from '../utils/featureFlags'
 import DropIngestOverlay from './DropIngestOverlay'
 import { describeAccepted, describeReading, describeWorking, useDropIngestFeedback } from './dropIngestFeedback'
 import { readDroppedImportSources } from './droppedImportSources'
-import ImportCoverageButton from './ImportCoverageButton'
 import { JAVA_SCRIPT_CLASSES_ENTRY, JavaClasspathResolver } from './JavaClasspathResolver'
 import { JavaDependencyInventory } from './JavaDependencyInventory'
 import { javaDependencyInventory } from './javaDependencyInventoryModel'
 import { bindJavaClasspathAssets, javaClasspathReviewKey } from './javaClasspathBindings'
 import { getErrorMessage } from '../utils/errorUtils'
-import { useModalDialog } from '../hooks/useModalDialog'
 import { buildReplayStartPayload, createReplaySessionId, isDefiniteReplayStartRejection, summarizeInlineData } from './scriptEditorUtils'
 import { getImportSummary } from './scriptEditorImportModel'
 import { getImportedRuntimeSectionId } from './scriptEditorRuntimeSettingsModel'
@@ -1184,9 +1181,6 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
   const [javaHTTPIdiomMatrix, setJavaHTTPIdiomMatrix] = useState<EnterpriseArchiveJavaSupportEntry[]>([])
   const [javaJMSIdiomMatrix, setJavaJMSIdiomMatrix] = useState<EnterpriseArchiveJavaSupportEntry[]>([])
   const [javaJDBCIdiomMatrix, setJavaJDBCIdiomMatrix] = useState<EnterpriseArchiveJavaSupportEntry[]>([])
-  const [runtimeCoverageOpen, setRuntimeCoverageOpen] = useState(false)
-  const runtimeCoverageDialogRef = useRef<HTMLDivElement | null>(null)
-  const runtimeCoverageCloseButtonRef = useRef<HTMLButtonElement | null>(null)
   const [reviewArtifactSaving, setReviewArtifactSaving] = useState(false)
   const [reviewArtifactPersistenceInProgress, setReviewArtifactPersistenceInProgress] = useState(false)
   const [savedReviewSessions, setSavedReviewSessions] = useState<Record<string, number>>({})
@@ -1981,20 +1975,120 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     selectReviewSection('overview')
   }
   const tlsRepairIssue = allTabIssues.find(issue => issue.findings.some(finding => finding.code === 'legacy_tls_replacement'))
-  const supportMatrixSections = summarizeEnterpriseArchiveSupportMatrix(supportMatrix)
-  const hasRuntimeCoverage = supportMatrix.length > 0
-  useModalDialog({
-    dialogRef: runtimeCoverageDialogRef,
-    enabled: runtimeCoverageOpen && hasRuntimeCoverage,
-    initialFocusRef: runtimeCoverageCloseButtonRef,
-    onClose: () => setRuntimeCoverageOpen(false),
-  })
-  const protocolCoverageSections = summarizeEnterpriseArchiveProtocolSupport(protocolSupportMatrix)
-  const javaIdiomSections = [
-    { key: 'http', title: 'HTTP Idioms', items: javaHTTPIdiomMatrix },
-    { key: 'jms', title: 'JMS Idioms', items: javaJMSIdiomMatrix },
-    { key: 'jdbc', title: 'JDBC Idioms', items: javaJDBCIdiomMatrix },
-  ].filter(section => section.items.length > 0)
+  const importCoverageData = useMemo<ImportCoverageData | null>(() => {
+    const supportMatrixSections = summarizeEnterpriseArchiveSupportMatrix(supportMatrix)
+    const hasRuntimeCoverage = supportMatrix.length > 0
+    const protocolCoverageSections = summarizeEnterpriseArchiveProtocolSupport(protocolSupportMatrix)
+    const javaIdiomSections = [
+      { key: 'http', title: 'HTTP Idioms', items: javaHTTPIdiomMatrix },
+      { key: 'jms', title: 'JMS Idioms', items: javaJMSIdiomMatrix },
+      { key: 'jdbc', title: 'JDBC Idioms', items: javaJDBCIdiomMatrix },
+    ].filter(section => section.items.length > 0)
+    const toneForProtocolMode = (mode: string): ImportCoverageTone => {
+      switch (mode) {
+        case 'executable':
+          return 'success'
+        case 'review_only':
+          return 'warning'
+        case 'external_runner_required':
+          return 'danger'
+        default:
+          return 'neutral'
+      }
+    }
+    const toneForRuntimeStatus = (status: string): ImportCoverageTone => {
+      switch (status) {
+        case 'executed':
+          return 'success'
+        case 'partial':
+          return 'warning'
+        case 'compatibility_only':
+          return 'info'
+        default:
+          return 'neutral'
+      }
+    }
+    const subgroups: ImportCoverageSubgroup[] = []
+    if (javaImportSurfaceMatrix.length > 0) {
+      subgroups.push({
+        id: 'java_vuser',
+        title: 'Java Vuser Import Coverage',
+        ariaLabel: 'java vuser import coverage',
+        description: 'Recognized Java idioms are source-review evidence only. HTTP, JDBC, JMS, SOAP, and custom Java remain together in one source-order-preserving draft. Launch requires a governed JVM runner advertising java_vuser_persistent_lifecycle_v1 and java_vuser_session_frame_token_v1; each VUser keeps one JVM and Actions instance across init, action iterations, and end.',
+        items: javaImportSurfaceMatrix.map(entry => ({
+          id: entry.id,
+          label: `${entry.area}: ${entry.construct}`,
+          meta: formatJavaCoverageStatus(entry),
+          detail: entry.notes,
+        })),
+        sections: javaIdiomSections.map(section => ({
+          key: `java_${section.key}`,
+          tone: 'info',
+          title: section.title,
+          unitSingular: 'idiom',
+          unitPlural: 'idioms',
+          items: section.items.map(entry => ({
+            id: entry.id,
+            label: entry.construct,
+            meta: entry.fields?.length ? entry.fields.join(', ') : undefined,
+            detail: [formatJavaCoverageStatus(entry), entry.notes].filter(Boolean).join('. '),
+          })),
+        })),
+      })
+    }
+    if (hasRuntimeCoverage) {
+      subgroups.push({
+        id: 'runtime_settings',
+        title: 'Runtime settings coverage',
+        ariaLabel: 'runtime settings coverage',
+        description: 'Code-owned runtime compatibility support matrix.',
+        sections: supportMatrixSections
+          .filter(section => section.items.length > 0)
+          .map(section => ({
+            key: `runtime_${section.key}`,
+            tone: toneForRuntimeStatus(section.key),
+            title: section.title,
+            unitSingular: 'setting',
+            unitPlural: 'settings',
+            items: section.items.map(entry => ({
+              id: entry.id,
+              label: `${entry.area}: ${entry.concept}`,
+            })),
+          })),
+        examples: supportMatrixExamples,
+        notes: supportMatrixNotes,
+      })
+    }
+    if (protocolCoverageSections.length === 0 && subgroups.length === 0) return null
+    return {
+      subtitle: 'Executable, review-only, external-runner, and unsupported protocols',
+      sections: protocolCoverageSections.map(section => ({
+        key: section.key,
+        tone: toneForProtocolMode(section.key),
+        title: section.title,
+        unitSingular: 'protocol',
+        unitPlural: 'protocols',
+        preview: section.preview,
+        hint: section.hint,
+        items: section.items.map(item => ({
+          id: item.id,
+          label: enterpriseArchiveProtocolName(item),
+          detail: enterpriseArchiveProtocolSupportDetail(item),
+        })),
+      })),
+      subgroups,
+    }
+  }, [
+    javaHTTPIdiomMatrix,
+    javaImportSurfaceMatrix,
+    javaJDBCIdiomMatrix,
+    javaJMSIdiomMatrix,
+    protocolSupportMatrix,
+    supportMatrix,
+    supportMatrixExamples,
+    supportMatrixNotes,
+  ])
+  usePublishImportCoverage(importCoverageData)
   const migrationReadiness: EnterpriseArchiveMigrationReadiness | null = reviewSummary?.migration_readiness || null
   const reviewedMigrationPolicy = migrationReadiness?.policy?.block_statuses
     ? buildMigrationPolicyOptions(migrationReadiness.policy.block_statuses)
@@ -5435,11 +5529,6 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         <div className="lr-options" id="migration-block-policy-options">
           <div className="lr-options-header">
             <h2 className="lr-section-title">Conversion Options</h2>
-            {hasRuntimeCoverage && (
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRuntimeCoverageOpen(true)}>
-                Runtime settings coverage
-              </button>
-            )}
           </div>
           <div className="lr-options-grid">
             <label data-help-topic="import.script_name"><span>Script Name (optional)</span>
@@ -5625,139 +5714,9 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         </div>
       )}
 
-      {runtimeCoverageOpen && hasRuntimeCoverage && (
-        <DialogLayer><div
-          className="lr-modal-backdrop"
-          role="presentation"
-          onPointerDown={event => {
-            if (event.target === event.currentTarget) setRuntimeCoverageOpen(false)
-          }}
-        >
-          <div
-            ref={runtimeCoverageDialogRef}
-            className="lr-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="lr-runtime-coverage-title"
-          >
-            <div className="lr-modal-header">
-              <div>
-                <h2 id="lr-runtime-coverage-title">Runtime settings coverage</h2>
-                <p>Code-owned runtime compatibility support matrix</p>
-              </div>
-              <button ref={runtimeCoverageCloseButtonRef} type="button" className="btn btn-ghost" onClick={() => setRuntimeCoverageOpen(false)}>Close</button>
-            </div>
-            <div className="lr-modal-body">
-              <div className="lr-warnings">
-                <h3>Coverage Details</h3>
-                {supportMatrixSections.map(section => (
-                  <details key={section.key}>
-                    <summary>{section.title} ({section.items.length})</summary>
-                    <ul>
-                      {section.items.map(entry => (
-                        <li key={entry.id}>{entry.area}: {entry.concept}</li>
-                      ))}
-                    </ul>
-                  </details>
-                ))}
-              </div>
-
-              {supportMatrixExamples.length > 0 && (
-                <div className="lr-warnings">
-                  <h4>Tested Examples</h4>
-                  {supportMatrixExamples.map(example => (
-                    <div key={example.test} className="lr-review-section">
-                      <div className="lr-review-section-header">
-                        <strong>{example.title}</strong>
-                        <span>tested</span>
-                      </div>
-                      <p>{example.coverage}</p>
-                      <ul><li>{example.test}</li></ul>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {supportMatrixNotes.length > 0 && (
-                <div className="lr-warnings">
-                  <h4>Known Caveats</h4>
-                  <ul>{supportMatrixNotes.map((note, index) => <li key={index}>{note}</li>)}</ul>
-                </div>
-              )}
-            </div>
-          </div>
-        </div></DialogLayer>
-      )}
-
       {!result && <div className="settings-notice">
         <p>Protocol-aware detection uses .usr metadata plus source signatures. Conflicting evidence is gated for review instead of being saved as an executable script.</p>
       </div>}
-
-      {protocolCoverageSections.length > 0 && workingMode === null && reviewMode === null && (
-        <ImportCoverageButton
-          title="Import Coverage"
-          subtitle="Executable, review-only, external-runner, and unsupported protocols"
-          triggerAriaLabel="enterprise protocol import coverage"
-        >
-          <div className="lr-preserved-grid">
-            {protocolCoverageSections.map(section => (
-              <div className={`lr-preserved-card coverage-${section.key}`} key={section.key}>
-                <span className="lr-preserved-label">{section.title}</span>
-                <strong>{section.items.length} {section.items.length === 1 ? 'protocol' : 'protocols'}</strong>
-                <small>{section.preview}</small>
-              </div>
-            ))}
-          </div>
-          <div className="lr-warnings">
-            <h4>Coverage Details</h4>
-            {protocolCoverageSections.map(section => (
-              <details key={section.key} data-coverage={section.key}>
-                <summary>{section.title} ({section.items.length})</summary>
-                <p className="coverage-hint">{section.hint}</p>
-                <ul>
-                  {section.items.map(item => {
-                    const detail = enterpriseArchiveProtocolSupportDetail(item)
-                    return (
-                      <li key={item.id}>
-                        <strong>{enterpriseArchiveProtocolName(item)}</strong>
-                        {detail ? <> — {detail}</> : null}
-                      </li>
-                    )
-                  })}
-                </ul>
-              </details>
-            ))}
-          </div>
-          {javaImportSurfaceMatrix.length > 0 && (
-            <div className="lr-warnings" aria-label="java vuser import coverage">
-              <h4>Java Vuser Import Coverage</h4>
-              <p className="coverage-hint">Recognized Java idioms are source-review evidence only. HTTP, JDBC, JMS, SOAP, and custom Java remain together in one source-order-preserving draft. Launch requires a governed JVM runner advertising java_vuser_persistent_lifecycle_v1 and java_vuser_session_frame_token_v1; each VUser keeps one JVM and Actions instance across init, action iterations, and end.</p>
-              <ul>
-                {javaImportSurfaceMatrix.map(entry => (
-                  <li key={entry.id}>
-                    <strong>{entry.area}</strong>: {entry.construct} — {formatJavaCoverageStatus(entry)}
-                    {entry.notes ? <>. {entry.notes}</> : null}
-                  </li>
-                ))}
-              </ul>
-              {javaIdiomSections.map(section => (
-                <details key={section.key} data-coverage={`java_${section.key}`}>
-                  <summary>{section.title} ({section.items.length})</summary>
-                  <ul>
-                    {section.items.map(entry => (
-                      <li key={entry.id}>
-                        <strong>{entry.construct}</strong> — {formatJavaCoverageStatus(entry)}
-                        {entry.fields?.length ? <> ({entry.fields.join(', ')})</> : null}
-                        {entry.notes ? <>. {entry.notes}</> : null}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              ))}
-            </div>
-          )}
-        </ImportCoverageButton>
-      )}
 
       {failedImportMessage && <div className="lr-error" role="alert">{failedImportMessage}</div>}
       {displayError && <div className="lr-error" role="alert">{displayError}</div>}

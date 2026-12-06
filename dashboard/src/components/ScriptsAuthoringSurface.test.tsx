@@ -838,7 +838,7 @@ describe('ScriptsAuthoringSurface Bruno destination integration', () => {
     })
 
     const coverageBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.settings-right-rail-tabs button'))
-      .find(btn => btn.textContent?.includes('Coverage'))!
+      .find(btn => btn.textContent?.toLowerCase().includes('coverage'))!
     await act(async () => { coverageBtn.click() })
     expect(textarea.value).toBe('curl https://example.test/edited')
 
@@ -930,7 +930,7 @@ describe('ScriptsAuthoringSurface Bruno destination integration', () => {
     expect(rail()?.textContent).toContain('Bruno Collection')
     expect(rail()?.textContent).toContain('64.0 MB')
 
-    await clickLabel('Coverage & limits')
+    await clickLabel('Import coverage')
     expect(rail()?.textContent).toContain('64.0 MB')
 
     await clickLabel('Back from Bruno')

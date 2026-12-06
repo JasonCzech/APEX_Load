@@ -858,7 +858,7 @@ describe('ScriptsPage', () => {
     // A sample is an import source, not an editor.
     await clickButton('Import')
 
-    const sampleButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Request / Response Sample'))
+    const sampleButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Request / Response Sample'))
     expect(sampleButton).toBeTruthy()
     if (!sampleButton) {
       return
@@ -1047,7 +1047,7 @@ describe('ScriptsPage', () => {
     expect(container.textContent).not.toContain('Salesforce HAR')
 
     const countImportOption = (label: string) =>
-      Array.from(container.querySelectorAll('.script-create-option :is(h3, h4)')).filter(heading => heading.textContent === label).length
+      Array.from(container.querySelectorAll('.script-create-import-table tbody tr .script-import-row-title')).filter(title => title.textContent === label).length
 
     expect(countImportOption('OpenAPI / Swagger')).toBe(1)
     expect(countImportOption('Postman Collection')).toBe(1)
@@ -1065,7 +1065,7 @@ describe('ScriptsPage', () => {
     expect(countImportOption('Event Hubs Capture')).toBe(1)
     expect(countImportOption('Broker Config')).toBe(1)
     expect(countImportOption('Oracle E-Business / Siebel Review')).toBe(1)
-    expect(container.querySelectorAll('.script-create-import-groups .script-create-option')).toHaveLength(16)
+    expect(container.querySelectorAll('.script-create-import-table tbody tr')).toHaveLength(16)
     expect(countImportOption('Import SOAP Assets')).toBe(0)
   })
 
@@ -1086,7 +1086,7 @@ describe('ScriptsPage', () => {
     expect(container.textContent).toContain('Contracts & collections')
     expect(container.textContent).toContain('Traffic & samples')
     expect(container.textContent).toContain('Messaging & cloud artifacts')
-    expect(container.querySelectorAll('.script-create-import-groups .script-create-option')).toHaveLength(17)
+    expect(container.querySelectorAll('.script-create-import-table tbody tr')).toHaveLength(17)
     expect(container.textContent).toContain('HAR Traffic')
     expect(container.textContent).toContain('Oracle E-Business / Siebel Review')
     expect(container.textContent).not.toContain('No import sources are available from this controller.')
@@ -1378,9 +1378,11 @@ describe('ScriptsPage', () => {
     })
     await flushPromises()
     await clickButton('Import')
-    const reviews = Array.from(container.querySelectorAll('.script-create-import-group')).find(group => group.querySelector('h3, h4')?.textContent === 'Reviews')
-    expect(reviews?.textContent).toContain('Oracle E-Business / Siebel Review')
-    expect(reviews?.querySelector('.script-create-group-note')?.textContent).toContain('they do not create a script')
+    const reviewsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.script-create-category-tabs [role="tab"]')).find(tab => tab.textContent?.includes('Reviews'))
+    expect(reviewsTab).toBeTruthy()
+    await act(async () => { reviewsTab?.click() })
+    expect(container.querySelector('.script-create-import-table')?.textContent).toContain('Oracle E-Business / Siebel Review')
+    expect(container.querySelector('.script-create-group-note')?.textContent).toContain('they do not create a script')
   })
 
   it('consolidates template and manual choices under Create a script', async () => {
@@ -2230,7 +2232,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import JMeter'))
+    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import JMeter'))
     expect(jmeterButton).toBeTruthy()
     if (!jmeterButton) {
       return
@@ -2266,7 +2268,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import JMeter'))
+    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import JMeter'))
     expect(jmeterButton).toBeTruthy()
     if (!jmeterButton) {
       return
@@ -2305,7 +2307,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import Loadrunner Script Archive'))
+    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import Loadrunner Script Archive'))
     expect(enterpriseArchiveButton).toBeTruthy()
     if (!enterpriseArchiveButton) {
       return
@@ -2468,7 +2470,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import Loadrunner Script Archive'))
+    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import Loadrunner Script Archive'))
     expect(enterpriseArchiveButton).toBeTruthy()
     if (!enterpriseArchiveButton) {
       return
@@ -2506,7 +2508,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import Loadrunner Script Archive'))
+    const enterpriseArchiveButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import Loadrunner Script Archive'))
     expect(enterpriseArchiveButton).toBeTruthy()
     if (!enterpriseArchiveButton) {
       return
@@ -2702,7 +2704,7 @@ describe('ScriptsPage', () => {
 
     await clickButton('Import')
 
-    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import JMeter'))
+    const jmeterButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import JMeter'))
     expect(jmeterButton).toBeTruthy()
     if (!jmeterButton) {
       return
@@ -3247,7 +3249,7 @@ describe('ScriptsPage', () => {
     await clickButton('Import')
     await flushPromises()
 
-    const sampleImportButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Request / Response Sample'))
+    const sampleImportButton = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Request / Response Sample'))
     expect(sampleImportButton).toBeTruthy()
     if (!sampleImportButton) {
       return
@@ -3711,7 +3713,7 @@ describe('ScriptsPage', () => {
     await flushPromises()
     await clickButton('Import')
 
-    const jmeterBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Import JMeter'))!
+    const jmeterBtn = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Import JMeter'))!
     await act(async () => { jmeterBtn.click() })
     await flushPromises()
     expect(container.querySelector('[data-testid="jmeter-import"]')).not.toBeNull()
@@ -3732,7 +3734,7 @@ describe('ScriptsPage', () => {
     await flushPromises()
     await clickButton('Import')
 
-    const sampleBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Request / Response Sample'))!
+    const sampleBtn = Array.from(container.querySelectorAll('button')).find(button => (button.getAttribute('aria-label') || button.textContent || '').includes('Request / Response Sample'))!
     await act(async () => { sampleBtn.click() })
     await flushPromises()
     expect(container.querySelector('[data-testid="sample-import"]')).not.toBeNull()
@@ -4281,7 +4283,7 @@ function setSelectValue(select: HTMLSelectElement, value: string) {
 }
 
 async function clickButton(label: string) {
-  const button = Array.from(document.querySelectorAll('button')).find(element => (['Create','Import','Record','Copy'].includes(label) ? element.querySelector('strong')?.textContent === label : element.textContent?.includes(label)))
+  const button = Array.from(document.querySelectorAll('button')).find(element => (['Create', 'Import', 'Record', 'Copy'].includes(label) ? element.querySelector('strong')?.textContent === label : element.getAttribute('aria-label') === label || element.textContent?.includes(label) || element.getAttribute('aria-label')?.includes(label)))
   expect(button).toBeTruthy()
   if (!button) {
     return

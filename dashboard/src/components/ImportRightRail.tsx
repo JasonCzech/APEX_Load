@@ -6,7 +6,8 @@ import TabList from './ux/TabList'
 import { useViewportMaxHeight } from './ux/useSectionListKeys'
 import type { DslCursorContext } from './dslCursorContext'
 import type { ScriptDefinition } from '../types/scripts'
-import type { ImportReviewedHelpSurface, ImportRightRailTab } from './importRightRailState'
+import type { ImportCoverageData, ImportReviewedHelpSurface, ImportRightRailTab } from './importRightRailState'
+import ImportCoveragePanel from './ImportCoveragePanel'
 import { resolveImportGuide } from './importGuides'
 import { resolveImportFieldHelpTopic } from './importFieldHelpCatalog'
 import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
@@ -25,6 +26,7 @@ export interface ImportRightRailProps {
   onSelectTab: (tab: ImportRightRailTab) => void
   reviewedScript?: ScriptDefinition | null
   reviewedSurface?: ImportReviewedHelpSurface
+  coverage?: ImportCoverageData | null
 }
 
 export default function ImportRightRail({
@@ -35,6 +37,7 @@ export default function ImportRightRail({
   onSelectTab,
   reviewedScript = null,
   reviewedSurface = 'imported-metadata',
+  coverage = null,
 }: ImportRightRailProps) {
   const asideRef = useRef<HTMLElement | null>(null)
   const [focusedConfigPath, setFocusedConfigPath] = useState<string | null>(null)
@@ -156,7 +159,7 @@ export default function ImportRightRail({
             tabIndex={activeTab === 'coverage' ? 0 : -1}
             onClick={() => onSelectTab('coverage')}
           >
-            Coverage &amp; limits
+            Import coverage
           </button>
         </TabList>
         <PanelToggle
@@ -261,25 +264,11 @@ export default function ImportRightRail({
         aria-labelledby="import-right-rail-tab-coverage"
         hidden={activeTab !== 'coverage'}
       >
-        <div className="settings-right-rail-panel-body">
-          <article className="settings-companion-card">
-            <header className="settings-companion-card-header">
-              <div className="settings-companion-card-heading">
-                <h3 className="settings-companion-eyebrow">Limits &amp; compatibility</h3>
-                <strong>{guide.title}</strong>
-              </div>
-            </header>
-            <dl className="import-right-rail-facts">
-              <div><dt>Max upload</dt><dd>{maxLimitLabel}</dd></div>
-              <div><dt>Accepted</dt><dd>{guide.extensions}</dd></div>
-              <div><dt>Targets</dt><dd>{guide.targetProtocols}</dd></div>
-            </dl>
-            <h4>Coverage notes</h4>
-            <ul className="import-right-rail-list">
-              {guide.coverageNotes.map(note => <li key={note}>{note}</li>)}
-            </ul>
-          </article>
-        </div>
+        <ImportCoveragePanel
+          guide={guide}
+          maxLimitLabel={maxLimitLabel}
+          coverage={coverage}
+        />
       </section>
     </aside>
   )

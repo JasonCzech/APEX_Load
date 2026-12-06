@@ -47,7 +47,7 @@
   flex-wrap: wrap;
   align-items: end;
   gap: 12px;
-  margin: 18px 0;
+  margin: 0;
 }
 
 .import-source-search label {
@@ -62,4 +62,20 @@
 .import-source-search input {
   width: 100%;
   min-width: 0;
+}
+
+.script-create-import-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.script-import-source-count {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding-bottom: 8px;
 }

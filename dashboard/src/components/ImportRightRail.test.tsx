@@ -50,7 +50,7 @@ describe('ImportRightRail', () => {
     window.localStorage.clear()
   })
 
-  it('renders source-specific Help and exact Coverage & limits metadata', async () => {
+  it('renders source-specific Help and exact Import coverage metadata', async () => {
     await act(async () => root.render(<Harness sourceKey="enterprise_archive" />))
     const aside = container.querySelector('aside[aria-label="Import companion"]')
     expect(aside).not.toBeNull()
@@ -61,7 +61,8 @@ describe('ImportRightRail', () => {
     expect(tabLabels).not.toContain('Contextual help')
 
     const coverageTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button.settings-right-rail-tab'))
-      .find(tab => tab.textContent?.includes('Coverage & limits'))!
+      .find(tab => tab.textContent?.includes('Import coverage'))!
+    expect(coverageTab).toBeTruthy()
     await act(async () => { coverageTab.click() })
 
     expect(coverageTab.getAttribute('role')).toBe('tab')
@@ -236,5 +237,62 @@ describe('ImportRightRail', () => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth })
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight })
     }
+  })
+
+  it('renders live coverage summary tiles, details accordions, subgroups, and notes inside Import coverage', async () => {
+    window.localStorage.setItem(IMPORT_RAIL_TAB_KEY, 'coverage')
+    await act(async () => root.render(
+      <ImportRightRail
+        sourceKey="enterprise_archive"
+        collapsed={false}
+        onToggleCollapsed={vi.fn()}
+        activeTab="coverage"
+        onSelectTab={vi.fn()}
+        coverage={{
+          subtitle: 'Executable, review-only, external-runner, and unsupported protocols',
+          supportedProtocols: ['HTTP / REST', 'Database'],
+          sections: [
+            {
+              key: 'executable',
+              tone: 'success',
+              title: 'Executable',
+              unitSingular: 'protocol',
+              unitPlural: 'protocols',
+              preview: 'Web HTTP/HTML',
+              hint: 'Protocols that produce runnable scripts.',
+              items: [{ id: 'web', label: 'Web HTTP/HTML', detail: 'Supported directly.' }],
+            },
+          ],
+          subgroups: [
+            {
+              id: 'runtime_settings',
+              title: 'Runtime settings coverage',
+              ariaLabel: 'runtime settings coverage',
+              description: 'Code-owned runtime compatibility matrix.',
+              sections: [
+                {
+                  key: 'runtime_executed',
+                  tone: 'success',
+                  title: 'Executed',
+                  unitSingular: 'setting',
+                  unitPlural: 'settings',
+                  items: [{ id: 'rt-http', label: 'HTTP: Timeouts and redirects' }],
+                },
+              ],
+              notes: ['Streaming settings execute in the HTTP runtime.'],
+            },
+          ],
+          notes: ['Importer-specific caveat.'],
+        }}
+      />,
+    ))
+
+    const panel = container.querySelector<HTMLElement>('#import-right-rail-panel-coverage')!
+    expect(panel.hidden).toBe(false)
+    expect(panel.querySelector('[data-testid="import-coverage-protocols"]')?.textContent).toContain('HTTP / REST')
+    expect(panel.querySelector('[data-coverage-summary="executable"]')?.textContent).toContain('1 protocol')
+    expect(panel.querySelector('details[data-coverage="executable"]')?.textContent).toContain('Web HTTP/HTML')
+    expect(panel.querySelector('details[data-coverage-subgroup="runtime_settings"]')?.textContent).toContain('HTTP: Timeouts and redirects')
+    expect(panel.querySelector('details[data-coverage="notes"]')?.textContent).toContain('Importer-specific caveat.')
   })
 })

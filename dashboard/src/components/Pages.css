@@ -1713,12 +1713,6 @@
   line-height: 1.5;
 }
 
-.script-create-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 12px;
-}
-
 .script-create-category-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -1816,20 +1810,17 @@
   line-height: 1.45;
 }
 
-.script-create-choice-groups,
-.script-create-import-groups {
+.script-create-choice-groups {
   display: grid;
   gap: 18px;
 }
 
-.script-create-choice-group,
-.script-create-import-group {
+.script-create-choice-group {
   display: grid;
   gap: 10px;
 }
 
-.script-create-choice-group :is(h3, h4),
-.script-create-import-group :is(h3, h4) {
+.script-create-choice-group :is(h3, h4) {
   margin: 0;
   color: var(--text-secondary);
   font-size: 12px;
@@ -2022,58 +2013,61 @@
   color: var(--accent-text);
 }
 
-.script-create-option {
-  position: relative;
-  text-align: left;
-  border: 1px solid var(--border);
-  background: var(--bg-card);
-  border-radius: var(--radius);
-  padding: 20px;
-  color: var(--text-primary);
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  transition: all var(--transition-spring);
-  cursor: pointer;
+.script-create-import-table-wrap {
+  container-type: inline-size;
 }
 
-.script-create-option.primary {
-  border-color: var(--accent-border);
-  background: linear-gradient(180deg, var(--accent-soft) 0%, transparent 100px), var(--bg-card);
+.script-create-import-table {
+  min-width: 640px;
 }
 
-.script-create-lane.import .script-create-option,
-.script-create-lane.import .script-create-option.primary {
-  border-color: var(--accent-border);
-  background:
-    linear-gradient(180deg, var(--accent-soft) 0%, rgba(var(--accent-rgb), 0.04) 56px, transparent 132px),
-    var(--bg-card);
+/* Format · Source · Accepted & targets · Actions */
+.script-create-import-table th:nth-child(1),
+.script-create-import-table td:nth-child(1) {
+  width: 84px;
 }
 
-.script-create-option:hover {
-  border-color: var(--accent);
-  box-shadow: 0 8px 24px rgba(var(--accent-rgb), 0.12);
-  transform: translateY(-4px);
+.script-create-import-table th:nth-child(2),
+.script-create-import-table td:nth-child(2) {
+  width: 33%;
 }
 
-.script-create-option:active {
-  transform: translateY(0) scale(0.98);
+.script-create-import-table th:nth-child(4),
+.script-create-import-table td:nth-child(4) {
+  width: 96px;
 }
 
-.script-create-option :is(h3, h4, .script-create-option-title) {
-  margin: 0 0 8px;
-  font-size: 16px;
-  font-weight: 600;
-  padding-right: 48px;
+.script-create-import-table tbody td {
+  vertical-align: middle;
+}
+
+.script-import-row-title {
   display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
 }
 
-.script-create-option p {
+.script-import-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 11px;
   color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 0 0 16px;
-  flex: 1;
+}
+
+.script-import-row-extensions {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.script-create-import-table .script-create-template-tags.compact {
+  margin-top: 4px;
 }
 
 .script-create-empty {

@@ -9,6 +9,7 @@ import PageViewToggle from './PageViewToggle'
 import WorkspaceCompanionRail, { type WorkspaceHelpTopic } from './ux/WorkspaceCompanionRail'
 import { useWorkspaceCompanionRailState, useWorkspaceHelpSelection, type WorkspaceHelpTopicTarget } from './ux/workspaceCompanionRailState'
 import { resolveScriptBuilderHelpTopic } from './scriptBuilderHelpCatalog'
+import { resolveImportGuide } from './importGuides'
 import { HealthCountBadge, ObjectInfoBadge, ScriptHealthBadge } from './LibraryRowBadges'
 import { authoringHealthCounts, prioritizeHealthInputs } from './authoringHealthInputs'
 import { SortIndicator } from './SortIndicator'
@@ -410,6 +411,7 @@ export default function ScriptCreateOptions({
   const [importSurfacesLoading, setImportSurfacesLoading] = useState(Boolean(projectId))
   const [importSurfacesError, setImportSurfacesError] = useState('')
   const [sourceQuery, setSourceQuery] = useState('')
+  const [importCategory, setImportCategory] = useState<string>('all')
   const [featurePolicy, setFeaturePolicy] = useState<{ features: Array<{ id: string; effective_enabled: boolean }> } | null>(null)
   const [featurePolicyResolved, setFeaturePolicyResolved] = useState(!projectId)
   const [internalWorkflow, setInternalWorkflow] = useState<CreateWorkflow>('start-new')
@@ -705,13 +707,41 @@ export default function ScriptCreateOptions({
     ...(featureEnabled('script_builder.imports') ? [{ id: 'source' as const, label: 'Import', detail: 'Generate or migrate scripts from contracts, collections, traffic captures, source archives, and legacy tool exports.' }] : []),
   ]
   const visibleImportSurfaces = importSurfaces.filter(surface => surface.visible)
-  const filteredImportSurfaces = visibleImportSurfaces.filter(surface => {
-    const text = [surface.title, surface.description, surface.category, surface.badge, surface.id,
-      ...(surface.protocols || []),
-      ...(surface.modes || []).flatMap(mode => [mode.label, mode.description])].join(' ').toLowerCase()
-    return sourceQuery.toLowerCase().trim().split(/\s+/).every(term => text.includes(term))
-  })
-  const importSurfaceGroups = groupImportSurfaces(filteredImportSurfaces)
+  const importSurfaceCategories = useMemo(
+    () => groupImportSurfaces(visibleImportSurfaces),
+    [visibleImportSurfaces],
+  )
+  const activeImportCategory = importCategory === 'all' || importSurfaceCategories.some(group => group.category === importCategory)
+    ? importCategory
+    : 'all'
+  const importCategoryTabs = useMemo(
+    () => [
+      { id: 'all', label: 'All', count: visibleImportSurfaces.length },
+      ...importSurfaceCategories.map(group => ({
+        id: group.category,
+        label: group.category,
+        count: group.surfaces.length,
+      })),
+    ],
+    [importSurfaceCategories, visibleImportSurfaces.length],
+  )
+  const sortedVisibleImportSurfaces = useMemo(
+    () => [...visibleImportSurfaces].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title)),
+    [visibleImportSurfaces],
+  )
+  const filteredImportSurfaces = useMemo(() => {
+    const trimmed = sourceQuery.trim().toLowerCase()
+    const terms = trimmed ? trimmed.split(/\s+/) : []
+    return sortedVisibleImportSurfaces.filter(surface => {
+      if (terms.length > 0) {
+        const text = [surface.title, surface.description, surface.category, surface.badge, surface.id,
+          ...(surface.protocols || []),
+          ...(surface.modes || []).flatMap(mode => [mode.label, mode.description])].join(' ').toLowerCase()
+        return terms.every(term => text.includes(term))
+      }
+      return activeImportCategory === 'all' || surface.category === activeImportCategory
+    })
+  }, [activeImportCategory, sortedVisibleImportSurfaces, sourceQuery])
   const authoringCatalogState = authoringCatalog.status === 'loading'
     ? <div className="script-create-empty" role="status">Loading starter templates and reusable blocks…</div>
     : (
@@ -1207,17 +1237,50 @@ export default function ScriptCreateOptions({
             <div className="script-create-lane-header">
               <span className="script-create-kicker">Source-driven authoring</span>
               <h2>Import from source</h2>
-              <p>Choose a source asset, then review generated actions, source comparisons, data fit, validation notes, and approval evidence in one draft workflow.</p>
+              <p>Choose a source format to import or review. Hover or focus any row to inspect format details and limits in Help.</p>
             </div>
-            <div className="import-source-search">
+            {importSurfaceCategories.length > 0 && (
+              <TabList className="script-create-category-tabs" role="tablist" aria-label="Import source categories">
+                {importCategoryTabs.map(tab => {
+                  const selected = activeImportCategory === tab.id && !sourceQuery.trim()
+                  return (
+                    <button
+                      key={tab.id}
+                      id={`${idPrefix}-import-cat-tab-${tab.id.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      aria-controls={selected ? `${idPrefix}-import-table-panel` : undefined}
+                      className={selected ? 'active' : ''}
+                      data-help-topic={`import.cat:${tab.id}`}
+                      tabIndex={selected ? 0 : -1}
+                      onClick={() => {
+                        setImportCategory(tab.id)
+                        if (sourceQuery) setSourceQuery('')
+                      }}
+                    >
+                      <span>{tab.label}</span>
+                      <strong>{tab.count}</strong>
+                    </button>
+                  )
+                })}
+              </TabList>
+            )}
+            <div className="import-source-search script-create-import-toolbar">
               <label data-help-topic="import.search">
                 <span>Find a source format</span>
                 <input type="search" autoComplete="off" className="settings-input" value={sourceQuery} onChange={event => setSourceQuery(event.target.value)} placeholder="Search formats, protocols, or tools" />
               </label>
               {sourceQuery && <button type="button" className="btn btn-secondary" data-help-topic="import.clear" onClick={() => setSourceQuery('')}>Clear search</button>}
-              {!importSurfacesLoading && !importSurfacesError && <span role="status">{filteredImportSurfaces.length} of {visibleImportSurfaces.length} sources</span>}
+              {!importSurfacesLoading && !importSurfacesError && <span className="script-import-source-count" role="status">{filteredImportSurfaces.length} of {visibleImportSurfaces.length} sources</span>}
             </div>
-            <div className="script-create-import-groups">
+            {activeImportCategory === REVIEW_SOURCE_CATEGORY && !sourceQuery.trim() && (
+              <p className="script-create-group-note">These review source assets for execution readiness and report what they find; they do not create a script.</p>
+            )}
+            <div
+              id={`${idPrefix}-import-table-panel`}
+              className="script-create-import-panel"
+            >
               {importSurfacesLoading && <div className="script-create-empty">Loading import sources…</div>}
               {importSurfacesError && (
                 <div className="script-create-empty" role="alert">
@@ -1225,42 +1288,77 @@ export default function ScriptCreateOptions({
                   <button type="button" className="btn btn-sm btn-secondary" onClick={() => void loadImportSurfaces()}>Retry</button>
                 </div>
               )}
-              {!importSurfacesLoading && !importSurfacesError && importSurfaceGroups.length === 0 && (
+              {!importSurfacesLoading && !importSurfacesError && filteredImportSurfaces.length === 0 && (
                 <div className="script-create-empty">{visibleImportSurfaces.length ? 'No source formats match your search. Try a format such as HAR, JMeter, or OpenAPI.' : 'No import sources are available from this controller.'}</div>
               )}
-              {importSurfaceGroups.map(group => (
-                <div className="script-create-import-group" key={group.category}>
-                  <h3>{group.category}</h3>
-                  {group.category === REVIEW_SOURCE_CATEGORY && (
-                    <p className="script-create-group-note">These review source assets for execution readiness and report what they find; they do not create a script.</p>
-                  )}
-                  <div className="script-create-grid">
-                    {group.surfaces.map(surface => (
-                      <button
-                        key={surface.id}
-                        type="button"
-                        className="script-create-option primary"
-                        data-help-topic={`import.surface:${surface.id}`}
-                        onClick={() => onOpenImportSurface(surface.launcher, defaultImportMode(surface))}
-                      >
-                        <span className="script-create-type-badge import">{surface.badge}</span>
-                        <h4 className="script-create-option-title">{surface.title}</h4>
-                        <p>{surface.description}</p>
-                        {surface.protocols?.length ? (
-                          <span className="script-create-template-tags compact" aria-label={`${surface.title} protocols`}>
-                            {surface.protocols.map(protocol => <span key={protocol} className="tag-chip">{protocol}</span>)}
-                          </span>
-                        ) : null}
-                        {surface.modes?.length ? (
-                          <span className="script-create-template-tags compact" aria-label={`${surface.title} modes`}>
-                            {surface.modes.map(mode => <span key={mode.id} className="tag-chip">{mode.label}</span>)}
-                          </span>
-                        ) : null}
-                      </button>
-                    ))}
-                  </div>
+              {!importSurfacesLoading && !importSurfacesError && filteredImportSurfaces.length > 0 && (
+                <div className="script-create-table-list script-create-import-table-wrap workspace-table-scroll" tabIndex={0} role="region" aria-label="Import sources">
+                  <table className="workspace-data-table script-create-import-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Format</th>
+                        <th scope="col">Source</th>
+                        <th scope="col">Accepted &amp; targets</th>
+                        <th scope="col" className="workspace-col-actions">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredImportSurfaces.map(surface => {
+                        const guide = resolveImportGuide(surface.launcher)
+                        const isReview = surface.category === REVIEW_SOURCE_CATEGORY
+                        const topicKey = `import.surface:${surface.id}`
+                        const isRowHighlighted = selectedHelpTarget?.key === topicKey
+                        const actionLabel = isReview ? 'Review' : 'Open'
+                        return (
+                          <tr
+                            key={surface.id}
+                            className={isRowHighlighted ? 'is-inspected' : undefined}
+                            data-help-topic={topicKey}
+                            onMouseEnter={() => setSelectedHelpTarget({ key: topicKey })}
+                          >
+                            <td>
+                              <span className="script-create-type-badge inline import">{surface.badge}</span>
+                            </td>
+                            <td className="cell-name">
+                              <strong className="script-import-row-title">{surface.title}</strong>
+                              <div className="script-import-row-meta">
+                                <span>{surface.category}</span>
+                                {isReview && <span className="tag-chip use-case">Review only</span>}
+                              </div>
+                            </td>
+                            <td>
+                              <div className="script-import-row-extensions" title={guide.extensions}>
+                                {guide.extensions}
+                              </div>
+                              {(surface.protocols?.length || surface.modes?.length) ? (
+                                <div className="script-create-template-tags compact">
+                                  {surface.protocols?.map(protocol => (
+                                    <span key={protocol} className="tag-chip">{protocol}</span>
+                                  ))}
+                                  {surface.modes?.map(mode => (
+                                    <span key={mode.id} className="tag-chip use-case">{mode.label}</span>
+                                  ))}
+                                </div>
+                              ) : null}
+                            </td>
+                            <td className="workspace-col-actions">
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-secondary"
+                                style={{ whiteSpace: 'nowrap' }}
+                                aria-label={`${actionLabel} ${surface.title}`}
+                                onClick={() => onOpenImportSurface(surface.launcher, defaultImportMode(surface))}
+                              >
+                                {actionLabel}
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
                 </div>
-              ))}
+              )}
             </div>
           </section>
         )}

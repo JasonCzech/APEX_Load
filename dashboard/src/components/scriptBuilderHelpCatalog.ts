@@ -174,7 +174,17 @@ const STATIC_TOPICS: Record<string, WorkspaceHelpTopic> = {
     id: 'import.clear',
     eyebrow: 'Import · Filter',
     title: 'Clear search',
-    summary: 'Clears the importer search query and restores every enabled import and review card.',
+    summary: 'Clears the importer search query and restores the active category list.',
+  },
+  'import.cat.all': {
+    id: 'import.cat.all',
+    eyebrow: 'Import · Category',
+    title: 'All source formats',
+    summary: 'Lists every enabled contract importer, traffic capture converter, legacy migration wizard, and architecture review tool.',
+    points: [
+      'Use category tabs to narrow by source family or search by extension, protocol, or legacy tool name.',
+      'Hover or focus any row to inspect limits, accepted file types, and watch-outs before launching.',
+    ],
   },
 }
 
@@ -283,6 +293,27 @@ export function resolveScriptBuilderHelpTopic(
       ],
       docsHref: '#/docs?guide=user-guide&article=authoring',
       docsLabel: 'Script authoring guide',
+    }
+  }
+
+  if (topicKey.startsWith('import.cat:')) {
+    const category = topicKey.slice('import.cat:'.length)
+    if (category === 'all') {
+      return STATIC_TOPICS['import.cat.all']
+    }
+    const matching = context.importSurfaces?.filter(surface => surface.category === category) || []
+    return {
+      id: topicKey,
+      eyebrow: 'Import · Category',
+      title: category,
+      summary: category === 'Reviews'
+        ? 'Inspect legacy source assets for protocol signals, correlation readiness, and migration posture without saving a script.'
+        : `Includes ${matching.length} source format${matching.length === 1 ? '' : 's'}: ${matching.map(item => item.title).join(', ')}.`,
+      points: [
+        'Hover or focus any row in the table to view accepted extensions, size limits, and conversion watch-outs.',
+      ],
+      docsHref: '#/docs?guide=user-guide&article=imports',
+      docsLabel: 'Import & authoring guide',
     }
   }
 

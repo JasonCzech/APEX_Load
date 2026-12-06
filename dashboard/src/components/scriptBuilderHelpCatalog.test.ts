@@ -104,5 +104,10 @@ describe('resolveScriptBuilderHelpTopic', () => {
     expect(importTopic?.title).toBe('Swagger / OpenAPI YAML')
     expect(importTopic?.points?.join(' ')).toContain('Single flow')
     expect(importTopic?.docsHref).toContain('imports')
+
+    const allCategory = resolveScriptBuilderHelpTopic('import.cat:all', { importSurfaces: [sampleImportSurface] })
+    expect(allCategory?.title).toBe('All source formats')
+    const apiCategory = resolveScriptBuilderHelpTopic('import.cat:APIs', { importSurfaces: [sampleImportSurface] })
+    expect(apiCategory?.summary).toContain('Swagger / OpenAPI YAML')
   })
 })

@@ -112,7 +112,7 @@ async function inspectHAR(page: Page, workspace: Workspace, name: string, entrie
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('HAR Traffic')
-  await page.getByRole('button', { name: /^HAR HAR Traffic/ }).click()
+  await page.getByRole('button', { name: 'Open HAR Traffic', exact: true }).click()
   const controls = page.getByRole('group', { name: 'Script import controls' })
   await controls.locator('input[type=file]').first().setInputFiles({ name: `${name}.har`, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ log: { version: '1.2', creator: { name: 'Synthetic HAR evidence', version: '1' }, entries } })) })
   await controls.getByRole('textbox', { name: 'Script Name', exact: true }).fill(name)

@@ -4,6 +4,50 @@ import type { ScriptDefinition } from '../types/scripts'
 
 export type ImportRightRailTab = 'help' | 'coverage'
 export type ImportReviewedHelpSurface = 'imported-metadata' | 'parameter-data'
+export type ImportCoverageTone = 'success' | 'info' | 'warning' | 'danger' | 'neutral'
+
+export interface ImportCoverageItem {
+  id: string
+  label: string
+  detail?: string
+  meta?: string
+}
+
+export interface ImportCoverageSection {
+  key: string
+  tone: ImportCoverageTone
+  title: string
+  unitSingular: string
+  unitPlural: string
+  preview?: string
+  hint?: string
+  items: ImportCoverageItem[]
+}
+
+export interface ImportCoverageExample {
+  title: string
+  coverage: string
+  test: string
+}
+
+export interface ImportCoverageSubgroup {
+  id: string
+  title: string
+  description?: string
+  ariaLabel?: string
+  items?: ImportCoverageItem[]
+  sections?: ImportCoverageSection[]
+  examples?: ImportCoverageExample[]
+  notes?: string[]
+}
+
+export interface ImportCoverageData {
+  subtitle?: string
+  supportedProtocols?: string[]
+  sections: ImportCoverageSection[]
+  notes?: string[]
+  subgroups?: ImportCoverageSubgroup[]
+}
 
 export interface ImportReviewedHelpState {
   script: ScriptDefinition | null
@@ -42,6 +86,7 @@ export function useImportRightRailState() {
 }
 
 export const ImportReviewedHelpContext = createContext<((state: ImportReviewedHelpState) => void) | null>(null)
+export const ImportCoverageContext = createContext<((coverage: ImportCoverageData | null) => void) | null>(null)
 
 export function usePublishReviewedImportScript(
   script: ScriptDefinition | null | undefined,
@@ -55,4 +100,15 @@ export function usePublishReviewedImportScript(
       publish({ script: null, surface: 'imported-metadata' })
     }
   }, [publish, script, surface])
+}
+
+export function usePublishImportCoverage(coverage: ImportCoverageData | null | undefined) {
+  const publish = useContext(ImportCoverageContext)
+  useEffect(() => {
+    if (!publish) return
+    publish(coverage ?? null)
+    return () => {
+      publish(null)
+    }
+  }, [publish, coverage])
 }

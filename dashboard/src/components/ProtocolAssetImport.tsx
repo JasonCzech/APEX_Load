@@ -12,7 +12,7 @@ import TabList from './ux/TabList'
 import { carryPreAppliedCorrelations, exclusionRefusedBeforeCommit, filesHaveIdenticalBytes, harShapingApplied, sourceSecretSessionAfterExclusion, statsAfterExclusion, withoutSourceValues } from './ProtocolAssetImportModel'
 import { parseAppViewFromHash, viewToLocationHash } from '../appRouting'
 import './ProtocolAssetImport.css'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useAsyncTask } from '../hooks/useAsyncTask'
 import { useApi } from '../hooks/useApi'
@@ -20,7 +20,7 @@ import { type BrowserReplayReport, type BrowserReplayStartResponse, type ReplayR
 import { type AgentforceReview, type AgentforceTransformChange, type AsyncAPIImportResult, type AsyncAPISupportMatrixEntry, type BrokerConfigImportResult, type BrokerConfigSupportMatrixEntry, type BrowserRecordingImportResult, type CloudTestImportResult, type CloudTestSupportMatrixEntry, type DevWebImportResult, type DevWebSupportMatrixEntry, type EventHubsCaptureImportResult, type EventHubsCaptureSupportMatrixEntry, type HARImportResult, type HARImportSummary, type K6ImportResult, type K6SupportMatrixEntry, type MulesoftReview, type OpenAPICorrelation, type OpenAPIImportResult, type OpenAPISupportMatrixEntry, type PostmanImportResult, type PostmanSupportMatrixEntry, type RAMLImportResult, type RAMLSupportMatrixEntry, type SalesforceImportResult, type SalesforceReview, type SecretBindingSelection, type SharedValues, type WSDLImportResult } from '../types/scriptImports'
 import { type ScriptDefinition, type SourceReview } from '../types/scripts'
 import { getErrorMessage } from '../utils/errorUtils'
-import ImportCoverageButton from './ImportCoverageButton'
+import { type ImportCoverageData, type ImportCoverageTone, usePublishImportCoverage } from './importRightRailState'
 import ImportDropzone from './ImportDropzone'
 import { describeWorking } from './dropIngestFeedback'
 import BrowserReplayProgress from './BrowserReplayProgress'
@@ -486,63 +486,46 @@ function useReplaceTargetPicker(
   return { scripts, scriptId, setScriptId, search, setSearch, offset, setOffset, count }
 }
 
-function sourceImportSupportHasLimitations(support: SourceImportSupportState | null): support is SourceImportSupportState {
-  if (!support || support.entries.length === 0) return false
-  return support.notes.length > 0 || support.entries.some(entry => (
-    sourceImportCoverageKey(entry) !== 'supported' || Boolean(entry.review_required) || Boolean(entry.notes)
-  ))
+function sourceImportCoverageTone(key: string): ImportCoverageTone {
+  switch (key) {
+    case 'supported':
+      return 'success'
+    case 'review_required':
+    case 'review_only':
+      return 'warning'
+    case 'unsupported':
+      return 'neutral'
+    default:
+      return 'info'
+  }
 }
 
-function SourceImportCoveragePanel({ kind, support }: { kind: ImportKind; support: SourceImportSupportState }) {
+function buildProtocolImportCoverageData(
+  kind: ImportKind,
+  support: SourceImportSupportState | null,
+): ImportCoverageData | null {
+  if (!support) return null
   const sections = summarizeSourceImportCoverage(support.entries)
-  const protocolTargets = sourceImportProtocolTargets[kind] || []
-  if (sections.length === 0) return null
-  return (
-    <ImportCoverageButton
-      title="Import Coverage"
-      subtitle="Supported protocols and limitations"
-      triggerAriaLabel={`${copy[kind].title} coverage`}
-    >
-      {protocolTargets.length > 0 && (
-        <div className="source-import-protocol-card">
-          <span className="source-import-coverage-label">Supported protocols</span>
-          <strong>{protocolTargets.join(' • ')}</strong>
-        </div>
-      )}
-      <div className="source-import-coverage-grid">
-        {sections.map(section => (
-          <div className={`source-import-coverage-card coverage-${section.key}`} key={section.key}>
-            <span className="source-import-coverage-label">{section.title}</span>
-            <strong>{section.items.length} {section.items.length === 1 ? 'construct' : 'constructs'}</strong>
-            <small>{section.preview}</small>
-          </div>
-        ))}
-      </div>
-      <div className="source-import-coverage-details">
-        <h4>Coverage Details</h4>
-        {sections.map(section => (
-          <details key={section.key} data-coverage={section.key}>
-            <summary>{section.title} ({section.items.length})</summary>
-            <p className="source-import-coverage-hint">{section.hint}</p>
-            <ul>
-              {section.items.map(entry => (
-                <li key={entry.id}>
-                  <strong>{entry.construct}</strong>
-                  {entry.notes ? <> — {entry.notes}</> : null}
-                </li>
-              ))}
-            </ul>
-          </details>
-        ))}
-        {support.notes.length > 0 && (
-          <details data-coverage="notes">
-            <summary>Importer Notes ({support.notes.length})</summary>
-            <ul>{support.notes.map((note, index) => <li key={`source-import-note-${index}`}>{note}</li>)}</ul>
-          </details>
-        )}
-      </div>
-    </ImportCoverageButton>
-  )
+  if (sections.length === 0 && support.notes.length === 0) return null
+  return {
+    subtitle: 'Supported protocols and limitations',
+    supportedProtocols: sourceImportProtocolTargets[kind] || [],
+    sections: sections.map(section => ({
+      key: section.key,
+      tone: sourceImportCoverageTone(section.key),
+      title: section.title,
+      unitSingular: 'construct',
+      unitPlural: 'constructs',
+      preview: section.preview,
+      hint: section.hint,
+      items: section.items.map(entry => ({
+        id: entry.id,
+        label: entry.construct,
+        detail: entry.notes,
+      })),
+    })),
+    notes: support.notes,
+  }
 }
 
 function salesforceReviewForImport(result?: ProtocolImportResult | null, script?: ScriptDefinition | null): SalesforceReview | null {
@@ -975,6 +958,11 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
   allowRecorderDraftSaveRef.current = allowRecorderDraftSave
   const [recorderDraftNotice, setRecorderDraftNotice] = useState('')
   const [sourceImportSupport, setSourceImportSupport] = useState<SourceImportSupportState | null>(null)
+  const importCoverageData = useMemo(
+    () => buildProtocolImportCoverageData(kind, sourceImportSupport),
+    [kind, sourceImportSupport],
+  )
+  usePublishImportCoverage(importCoverageData)
   const [openAPISaveMode, setOpenAPISaveMode] = useState<'create' | 'replace'>('create')
   const [openAPIReplaceMode, setOpenAPIReplaceMode] = useState<'full' | 'merge_by_operation_id'>('full')
   const openAPIReplaceTarget = useReplaceTargetPicker(api, kind, projectId, kind === 'openapi' && openAPISaveMode === 'replace')
@@ -2991,10 +2979,6 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
           gap) while the visible copy is hidden from assistive technology. */}
       <div className="sr-only" role="status">{showConversionNotice ? conversionNotice : ''}</div>
       {showConversionNotice && <p className="sample-import-muted" aria-hidden="true">{conversionNotice}</p>}
-
-      {sourceImportSupportHasLimitations(sourceImportSupport) && (
-        <SourceImportCoveragePanel kind={kind} support={sourceImportSupport} />
-      )}
 
 
       {result && reviewedScript && (

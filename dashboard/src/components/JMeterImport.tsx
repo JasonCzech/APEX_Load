@@ -28,7 +28,7 @@ import { canUseNativeDialogs, filesFromDroppedPaths, nativeFileReadErrorMessage,
 import { useDesktopFileDrop } from '../desktop/useDesktopFileDrop'
 import DropIngestOverlay from './DropIngestOverlay'
 import { describeWorking, useDropIngestFeedback } from './dropIngestFeedback'
-import ImportCoverageButton from './ImportCoverageButton'
+import { type ImportCoverageData, type ImportCoverageTone, usePublishImportCoverage } from './importRightRailState'
 import ParameterizationReview from './ParameterizationReview'
 import ScriptImportReview from './ScriptImportReview'
 import ImportFileAssets from './ImportFileAssets'
@@ -219,8 +219,65 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     repairEvidenceRef.current = null
     invalidateReview()
   }, [invalidateReview, projectId])
-  const supportMatrixSections = summarizeSupportMatrix(supportMatrix)
-  const coverageSections = summarizeSupportMatrixEntries(supportEntries)
+  const importCoverageData = useMemo<ImportCoverageData | null>(() => {
+    const toneForJMeterKey = (key: string): ImportCoverageTone => {
+      switch (key) {
+        case 'mapped':
+          return 'info'
+        case 'supported':
+          return 'success'
+        case 'review_required':
+        case 'partial':
+          return 'warning'
+        case 'adapter_required':
+          return 'danger'
+        default:
+          return 'neutral'
+      }
+    }
+    const nextCoverageSections = summarizeSupportMatrixEntries(supportEntries)
+    if (nextCoverageSections.length > 0) {
+      return {
+        subtitle: 'Mapped, review-required, adapter-required, and unsupported constructs',
+        sections: nextCoverageSections.map(section => ({
+          key: section.key,
+          tone: toneForJMeterKey(section.key),
+          title: section.title,
+          unitSingular: 'construct',
+          unitPlural: 'constructs',
+          preview: section.preview,
+          hint: section.hint,
+          items: section.items.map(item => ({
+            id: item.id,
+            label: item.construct,
+            detail: item.notes,
+          })),
+        })),
+        notes: supportNotes,
+      }
+    }
+    if (supportMatrix) {
+      const nextSupportSections = summarizeSupportMatrix(supportMatrix)
+      return {
+        subtitle: 'HTTP-first migration with partial SOAP promotion',
+        sections: nextSupportSections.map(section => ({
+          key: section.key,
+          tone: toneForJMeterKey(section.key),
+          title: section.title,
+          unitSingular: section.itemLabel.replace(/s$/, ''),
+          unitPlural: section.itemLabel,
+          preview: section.preview,
+          items: section.items.map((item, index) => ({
+            id: `${section.key}-${index}`,
+            label: item,
+          })),
+        })),
+        notes: supportNotes,
+      }
+    }
+    return null
+  }, [supportEntries, supportMatrix, supportNotes])
+  usePublishImportCoverage(importCoverageData)
   const extractorSummary = summarizeImportExtractors(result?.scripts || [])
   const primaryScript = getPrimaryScript(result)
   const sourceReview = sourceReviewForJMeter(result, primaryScript)
@@ -931,79 +988,6 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
         </div>
       )}
       {notice && <div className="settings-notice">{notice}</div>}
-
-      {coverageSections.length > 0 ? (
-        <ImportCoverageButton
-          title="Import Coverage"
-          subtitle="Mapped, review-required, adapter-required, and unsupported constructs"
-        >
-          <div className="lr-preserved-grid">
-            {coverageSections.map(section => (
-              <div className={`lr-preserved-card coverage-${section.key}`} key={section.key}>
-                <span className="lr-preserved-label">{section.title}</span>
-                <strong>{section.items.length} {section.items.length === 1 ? 'construct' : 'constructs'}</strong>
-                <small>{section.preview}</small>
-              </div>
-            ))}
-          </div>
-          <div className="lr-warnings">
-            <h4>Coverage Details</h4>
-            {coverageSections.map(section => (
-              <details key={section.key} data-coverage={section.key}>
-                <summary>{section.title} ({section.items.length})</summary>
-                <p className="coverage-hint">{section.hint}</p>
-                <ul>
-                  {section.items.map(item => (
-                    <li key={item.id}>
-                      <strong>{item.construct}</strong>
-                      {item.notes ? <> — {item.notes}</> : null}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ))}
-          </div>
-          {supportNotes.length > 0 && (
-            <div className="lr-warnings">
-              <h4>Importer Notes</h4>
-              <ul>{supportNotes.map((note, index) => <li key={index}>{note}</li>)}</ul>
-            </div>
-          )}
-        </ImportCoverageButton>
-      ) : supportMatrix && (
-        <ImportCoverageButton
-          title="Import Coverage"
-          subtitle="HTTP-first migration with partial SOAP promotion"
-        >
-          <div className="lr-preserved-grid">
-            {supportMatrixSections.map(section => (
-              <div className="lr-preserved-card" key={section.key}>
-                <span className="lr-preserved-label">{section.title}</span>
-                <strong>{section.items.length} {section.itemLabel}</strong>
-                <small>{section.preview}</small>
-              </div>
-            ))}
-          </div>
-          <div className="lr-warnings">
-            <h4>Coverage Details</h4>
-            {supportMatrixSections.map(section => (
-              <details key={section.key}>
-                <summary>{section.title} ({section.items.length})</summary>
-                <ul>{section.items.map((item, index) => <li key={`${section.key}-${index}`}>{item}</li>)}</ul>
-              </details>
-            ))}
-          </div>
-          {supportNotes.length > 0 && (
-            <div className="lr-warnings">
-              <h4>Importer Notes</h4>
-              <ul>{supportNotes.map((note, index) => <li key={index}>{note}</li>)}</ul>
-            </div>
-          )}
-        </ImportCoverageButton>
-      )}
-
-
-
 
       {result && (
         <div className="lr-result">

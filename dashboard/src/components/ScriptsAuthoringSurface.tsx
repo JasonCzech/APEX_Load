@@ -13,7 +13,7 @@ import ImportDestinationFolder from './ImportDestinationFolder'
 import { ImportDestinationContext, ImportDestinationLabelContext, ImportFolderSuggestionContext } from './importDestinationContext'
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import LoadingState from './ux/LoadingState'
-import { ImportReviewedHelpContext, type ImportReviewedHelpState, useImportRightRailState } from './importRightRailState'
+import { ImportCoverageContext, ImportReviewedHelpContext, type ImportCoverageData, type ImportReviewedHelpState, useImportRightRailState } from './importRightRailState'
 import { isOpenCollectionFileName, isSupportedNativeImportFileName } from '../nativeImportRouting'
 import { importJunkReason } from '../utils/importJunkFiles'
 
@@ -105,6 +105,7 @@ function createOptionsSurface(
   rightRailCollapsed = false,
   publishReviewedHelp: ((state: ImportReviewedHelpState) => void) | null = null,
   destinationLabel = '',
+  publishCoverage: ((coverage: ImportCoverageData | null) => void) | null = null,
 ) {
   const hasRail = Boolean(rightRail)
   const showRail = hasRail && !hidden
@@ -116,15 +117,17 @@ function createOptionsSurface(
       aria-busy={destinationOperationBusy}
     >
       {/* The importer's review shows the destination at its Save step. */}
-      <ImportReviewedHelpContext.Provider value={publishReviewedHelp}>
-        <ImportDestinationContext.Provider value={destination}>
-          <ImportDestinationLabelContext.Provider value={destination ? destinationLabel : ''}>
-            <ImportFolderSuggestionContext.Provider value={suggestFolderName}>
-              {content}
-            </ImportFolderSuggestionContext.Provider>
-          </ImportDestinationLabelContext.Provider>
-        </ImportDestinationContext.Provider>
-      </ImportReviewedHelpContext.Provider>
+      <ImportCoverageContext.Provider value={publishCoverage}>
+        <ImportReviewedHelpContext.Provider value={publishReviewedHelp}>
+          <ImportDestinationContext.Provider value={destination}>
+            <ImportDestinationLabelContext.Provider value={destination ? destinationLabel : ''}>
+              <ImportFolderSuggestionContext.Provider value={suggestFolderName}>
+                {content}
+              </ImportFolderSuggestionContext.Provider>
+            </ImportDestinationLabelContext.Provider>
+          </ImportDestinationContext.Provider>
+        </ImportReviewedHelpContext.Provider>
+      </ImportCoverageContext.Provider>
     </fieldset>
   )
   // Keep the parent tree stable when toggling hidden so retained importers
@@ -320,6 +323,7 @@ function ScriptsAuthoringContent({
     : libraryScripts.filter(script => script.id !== editingId && (script.folder_id || null) === (nameFolder || null)).map(script => script.name)
   const { collapsed: railCollapsed, toggleCollapsed: toggleRailCollapsed, activeTab: railTab, selectTab: selectRailTab } = useImportRightRailState()
   const [reviewedHelp, setReviewedHelp] = useState<ImportReviewedHelpState>({ script: null, surface: 'imported-metadata' })
+  const [importCoverage, setImportCoverage] = useState<ImportCoverageData | null>(null)
   const [yamlSelection, setYamlSelection] = useState<{
     files: File[] | null | undefined
     choice: 'bruno' | 'openapi' | null
@@ -336,6 +340,7 @@ function ScriptsAuthoringContent({
       onSelectTab={selectRailTab}
       reviewedScript={reviewedHelp.script}
       reviewedSurface={reviewedHelp.surface}
+      coverage={importCoverage}
     />
   )
   const renderCreateOptionsSurface = (content: ReactNode, hidden = false, rightRailSourceKey: string | null = null) =>
@@ -349,6 +354,7 @@ function ScriptsAuthoringContent({
       railCollapsed,
       setReviewedHelp,
       destinationFolderLabel,
+      setImportCoverage,
     )
   const enterpriseArchiveEditReturnTarget: AuthoringReturnTarget = {
     subView: 'import',
@@ -401,6 +407,8 @@ function ScriptsAuthoringContent({
     renderImportRail('enterprise_archive'),
     railCollapsed,
     setReviewedHelp,
+    destinationFolderLabel,
+    setImportCoverage,
   )
   const effectiveProtocolLauncher = importLauncher ?? (draftReturnTarget?.subView === 'protocol-import' ? draftReturnTarget.importLauncher ?? null : null)
   const effectiveProtocolMode = importLauncher ? importMode : (draftReturnTarget?.subView === 'protocol-import' ? draftReturnTarget.importMode ?? null : importMode)
@@ -497,6 +505,8 @@ function ScriptsAuthoringContent({
       renderImportRail(protocolRightRailKey),
       railCollapsed,
       setReviewedHelp,
+      destinationFolderLabel,
+      setImportCoverage,
     )
   }
   const jmeterImportEditReturnTarget: AuthoringReturnTarget = {
