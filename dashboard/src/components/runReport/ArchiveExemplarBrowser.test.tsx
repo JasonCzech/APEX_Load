@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunArchiveReport } from '../../types'
-import ArchiveExemplarBrowser from './ArchiveExemplarBrowser'
+import ArchiveExemplarBrowser, { defaultEventSource, type EventSource } from './ArchiveExemplarBrowser'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -18,6 +18,8 @@ vi.mock('../../hooks/useApi', () => ({
 describe('ArchiveExemplarBrowser', () => {
   let container: HTMLDivElement
   let root: Root
+  // The Events card on its exemplar source, with a stand-in for the archived-event drill-down.
+  const events = { source: 'exemplars' as EventSource, onSourceChange: vi.fn(), archivedEvents: <div data-testid="archived-events">Archived drill-down</div> }
 
   beforeEach(() => {
     container = document.createElement('div')
@@ -58,7 +60,7 @@ describe('ArchiveExemplarBrowser', () => {
 
     await act(async () => {
       root.render(
-        <ArchiveExemplarBrowser
+        <ArchiveExemplarBrowser {...events}
           testId="run-1"
           report={report}
           population="transaction"
@@ -79,7 +81,7 @@ describe('ArchiveExemplarBrowser', () => {
     expect(container.textContent?.split('Capture cap')).toHaveLength(2)
     // The zone is named once, in the card's header; each timestamp is the viewer's local time without it.
     const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(new Date(exemplar.timestamp)).find(part => part.type === 'timeZoneName')?.value
-    const heading = container.querySelector('.run-report-section-heading p')?.textContent || ''
+    const heading = container.querySelector('.run-report-exemplar-count')?.textContent || ''
     expect(heading).toBe(`1 of 12,000 exemplars · Times in ${zone}, your time zone`)
     const timestamp = container.querySelector('tbody td')?.textContent
     expect(timestamp).toBe(new Date(exemplar.timestamp).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }))
@@ -132,7 +134,7 @@ describe('ArchiveExemplarBrowser', () => {
 
     await act(async () => {
       root.render(
-        <ArchiveExemplarBrowser
+        <ArchiveExemplarBrowser {...events}
           testId="run-1"
           report={report}
           population="transaction"
@@ -175,7 +177,7 @@ describe('ArchiveExemplarBrowser', () => {
     })
     await act(async () => {
       root.render(
-        <ArchiveExemplarBrowser
+        <ArchiveExemplarBrowser {...events}
           testId="run-2"
           report={report}
           population="transaction"
@@ -216,7 +218,7 @@ describe('ArchiveExemplarBrowser', () => {
     })
     // Errors first when any exist, then slowest: the server's order, kept as is.
     mocks.getTestArchiveExemplars.mockResolvedValueOnce({ test_id: 'run-1', total: 3, exemplars: [row('Failed', 20, false), row('Slow', 900), row('Fast', 40)] })
-    await act(async () => root.render(<ArchiveExemplarBrowser testId="run-1" report={null} population="transaction" />))
+    await act(async () => root.render(<ArchiveExemplarBrowser {...events} testId="run-1" report={null} population="transaction" />))
     await act(async () => { await Promise.resolve() })
     expect(mocks.getTestArchiveExemplars).toHaveBeenCalledTimes(1)
     expect(mocks.getTestArchiveExemplars.mock.calls[0][1]).toMatchObject({ sort: 'duration_desc', offset: 0, limit: 50 })
@@ -241,11 +243,11 @@ describe('ArchiveExemplarBrowser', () => {
   it('names the capture cap with the archived count when the capture was truncated', async () => {
     mocks.getTestArchiveExemplars.mockResolvedValueOnce({ test_id: 'run-1', total: 4000, capture_truncated: true, exemplars: [] })
     const report = { manifest: { exemplar_count: 4000, exemplars_truncated: true } } as unknown as RunArchiveReport
-    await act(async () => root.render(<ArchiveExemplarBrowser testId="run-1" report={report} population="transaction" />))
+    await act(async () => root.render(<ArchiveExemplarBrowser {...events} testId="run-1" report={report} population="transaction" />))
     await act(async () => { await Promise.resolve() })
     expect(container.querySelectorAll('.run-report-exemplar-cap')).toHaveLength(1)
     expect(container.querySelector('.run-report-exemplar-cap')?.textContent).toBe('Capture cap reached: the archive kept 4,000 exemplars and dropped the rest.')
-    expect(container.querySelector('.run-report-section-heading p')?.textContent).toBe('0 of 4,000 exemplars')
+    expect(container.querySelector('.run-report-exemplar-count')?.textContent).toBe('0 of 4,000 exemplars')
 
     // After a reason change, no total shows until the filtered one arrives:
     // the manifest's 4,000 is not the filtered count.
@@ -262,9 +264,86 @@ describe('ArchiveExemplarBrowser', () => {
     expect(container.querySelector('.run-report-exemplar-count')?.textContent).toBe('0 of 12 exemplars')
   })
 
+  it('source switch: one Events card reads exemplars or all archived events, and opens on archived events when no exemplar was kept', async () => {
+    expect(defaultEventSource({ manifest: { exemplar_count: 3 } } as unknown as RunArchiveReport)).toBe('exemplars')
+    // A zero count is omitted, as on archives older than the count: the card asks.
+    expect(defaultEventSource({ manifest: {} } as unknown as RunArchiveReport)).toBe('auto')
+
+    mocks.getTestArchiveExemplars.mockResolvedValue({ test_id: 'run-1', total: 0, exemplars: [] })
+    const onSourceChange = vi.fn()
+    const render = (source: EventSource | 'auto' | null, testId = 'run-1') => act(async () => root.render(<ArchiveExemplarBrowser {...events} source={source} onSourceChange={onSourceChange} testId={testId} report={null} population="transaction" />))
+    // Before the report is in, neither source is shown.
+    await render(null)
+    expect(container.querySelector('[data-testid="archived-events"]')).toBeNull()
+    expect(container.querySelector('select[aria-label="Order exemplars"]')).toBeNull()
+    expect(mocks.getTestArchiveExemplars).not.toHaveBeenCalled()
+    // 'auto' with no exemplar found: archived events, from the one request it made.
+    await render('auto')
+    await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('[data-testid="archived-events"]')).not.toBeNull()
+    // The probe asks for one row with no filter.
+    expect(mocks.getTestArchiveExemplars.mock.calls).toEqual([['run-1', { limit: 1, offset: 0 }, expect.anything()]])
+    // 'auto' on an old archive that has exemplars: they open, even when the selected
+    // transaction has none (the probe is not filtered by it).
+    const old = { timestamp: '2026-11-28T15:00:00Z', population: 'transaction', name: 'Old', duration_ms: 5, success: true, trace_id: 'a'.repeat(32), reason: 'slowest_success' }
+    mocks.getTestArchiveExemplars.mockResolvedValueOnce({ test_id: 'run-old', total: 7, exemplars: [old] })
+    await act(async () => root.render(<ArchiveExemplarBrowser {...events} source="auto" onSourceChange={onSourceChange} testId="run-old" report={null} population="transaction" initialName="Checkout" />))
+    await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('[data-testid="archived-events"]')).toBeNull()
+    expect(mocks.getTestArchiveExemplars).toHaveBeenLastCalledWith('run-old', expect.objectContaining({ name: 'Checkout', limit: 50 }), expect.anything())
+    expect(container.textContent).toContain('No trace exemplars matched this filter.')
+    mocks.getTestArchiveExemplars.mockClear()
+
+    await render('archived')
+    const card = container.querySelector('section[aria-label="Events"]')!
+    expect(card.querySelector('h2')?.textContent).toBe('Events')
+    // The legacy drill-down link still lands on the one event list.
+    expect(card.getAttribute('data-report-focus')).toBe('transaction-drilldown')
+    expect(container.querySelector('[data-testid="archived-events"]')).not.toBeNull()
+    expect(container.querySelector('select[aria-label="Order exemplars"]')).toBeNull()
+    expect(mocks.getTestArchiveExemplars).not.toHaveBeenCalled()
+
+    const exemplarOption = Array.from(card.querySelectorAll('button')).find(button => button.textContent === 'Trace exemplars')!
+    await act(async () => exemplarOption.click())
+    expect(onSourceChange).toHaveBeenCalledWith('exemplars')
+    await render('exemplars')
+    await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('[data-testid="archived-events"]')).toBeNull()
+    expect(mocks.getTestArchiveExemplars).toHaveBeenCalledTimes(1)
+    // One card, not a second list beneath it.
+    expect(container.querySelectorAll('section')).toHaveLength(1)
+  })
+
+  it('scoreboard selection filters: a selected transaction and the timeline window narrow the exemplars', async () => {
+    mocks.getTestArchiveExemplars.mockResolvedValue({ test_id: 'run-1', total: 0, exemplars: [] })
+    const onClear = vi.fn()
+    const render = (name: string, window?: { from?: string; to?: string }) => act(async () => root.render(
+      <ArchiveExemplarBrowser {...events} testId="run-1" report={{ by_transaction: { Checkout: { transactions: 1 } } } as unknown as RunArchiveReport} population="transaction" initialName={name}
+        timeWindow={window ? { ...window, label: 'Timeline time window: 1:00 to 2:00 elapsed.', onClear } : undefined} />,
+    ))
+    await render('')
+    await act(async () => { await Promise.resolve() })
+    expect(mocks.getTestArchiveExemplars).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ name: undefined, from: undefined, to: undefined }), expect.anything())
+
+    // A scoreboard row selects Checkout: the card filters to it, from the first page.
+    await render('Checkout')
+    await act(async () => { await Promise.resolve() })
+    expect(mocks.getTestArchiveExemplars).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ name: 'Checkout', offset: 0 }), expect.anything())
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Filter exemplars by transaction or action"]')?.value).toBe('Checkout')
+
+    // The zoom window bounds the exemplars too, and says so once with a way back.
+    await render('Checkout', { from: '2026-11-28T15:01:00.000Z', to: '2026-11-28T15:02:00.000Z' })
+    await act(async () => { await Promise.resolve() })
+    expect(mocks.getTestArchiveExemplars).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ name: 'Checkout', from: '2026-11-28T15:01:00.000Z', to: '2026-11-28T15:02:00.000Z', offset: 0 }), expect.anything())
+    const caption = container.querySelector('.run-report-events-window')!
+    expect(caption.textContent).toContain('Timeline time window: 1:00 to 2:00 elapsed.')
+    await act(async () => Array.from(caption.querySelectorAll('button')).find(button => button.textContent === 'Whole run')!.click())
+    expect(onClear).toHaveBeenCalledTimes(1)
+  })
+
   it('shows no total, and does not fail, when a response carries none', async () => {
     mocks.getTestArchiveExemplars.mockResolvedValueOnce({ test_id: 'run-1', exemplars: [] })
-    await act(async () => root.render(<ArchiveExemplarBrowser testId="run-1" report={null} population="transaction" />))
+    await act(async () => root.render(<ArchiveExemplarBrowser {...events} testId="run-1" report={null} population="transaction" />))
     await act(async () => { await Promise.resolve() })
     expect(container.querySelector('.run-report-exemplar-count')).toBeNull()
     expect(container.textContent).toContain('No trace exemplars matched this filter.')

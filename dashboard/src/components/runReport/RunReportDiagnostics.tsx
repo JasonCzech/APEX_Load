@@ -53,7 +53,7 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
   const preflightFailed = preflightResults.filter(result => !result.ok && !result.skipped).length
   const preflightSkipped = preflightResults.filter(result => Boolean(result.skipped)).length
   return (
-    <section className="run-report-panel run-report-diagnostics">
+    <section className="run-report-panel run-report-diagnostics" data-report-focus="network-diagnostics">
       <div className="run-report-section-heading">
         <div>
           <h2>Network and generator evidence</h2>

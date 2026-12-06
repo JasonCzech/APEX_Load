@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useState, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RunArchiveReport, TestSummary } from '../../types'
+import type { TestSummary } from '../../types'
 import type { MetricSLAResult } from '../../types/metricSla'
 import RunReportRightRail from './RunReportRightRail'
 import { getRunReportDefaultHelpTopic } from './runReportHelpCatalog'
@@ -30,12 +30,35 @@ describe('RunReportRightRail', () => {
     ],
   } as TestSummary
 
-  const report = {
-    manifest: { test_id: 'run-1' },
-    overview: { peak_active_vusers: 40 },
-    verdict: { status: 'Pass', failed: false, conditional: false, explanation: 'All SLAs met' },
-    completeness: { score_pct: 100, status: 'complete', findings: [] },
-  } as unknown as RunArchiveReport
+  const slaRows = [
+    {
+      name: 'IDWOL_Lookup',
+      volume: 48000,
+      p50_ms: 810,
+      p90_ms: 1120,
+      p95_ms: 1380,
+      p99_ms: 1850,
+      error_pct: 0,
+      has_sla: true,
+      sla_ms: 2000,
+      result_kind: 'pass',
+      result: 'Pass',
+    },
+  ]
+
+  const baseProps = (): ComponentProps<typeof RunReportRightRail> => ({
+    test,
+    selection: null,
+    onClearSelection: vi.fn(),
+    slaRows: [],
+    collapsed: false,
+    onToggleCollapsed: vi.fn(),
+    detailsFocusTrigger: 0,
+    helpFocusTrigger: 0,
+    defaultHelpTopic: getRunReportDefaultHelpTopic('summary'),
+    onClearHelpTopic: vi.fn(),
+    currentHash: '#/report/run-1',
+  })
 
   beforeEach(() => {
     window.localStorage.clear()
@@ -49,95 +72,133 @@ describe('RunReportRightRail', () => {
     container.remove()
   })
 
-  it('renders Run gate & provenance by default and switches to selected transaction details', async () => {
-    const onClearSelection = vi.fn()
-    await act(async () => {
-      root.render(
-        <RunReportRightRail
-          test={test}
-          resolvedStatus="COMPLETE"
-          report={report}
-          annotations={null}
-          selection={null}
-          onClearSelection={onClearSelection}
-          slaRows={[
-            {
-              name: 'IDWOL_Lookup',
-              volume: 48000,
-              p50_ms: 810,
-              p90_ms: 1120,
-              p95_ms: 1380,
-              p99_ms: 1850,
-              error_pct: 0,
-              has_sla: true,
-              sla_ms: 2000,
-              result_kind: 'pass',
-              result: 'Pass',
-            },
-          ]}
-          collapsed={false}
-          onToggleCollapsed={vi.fn()}
-          detailsFocusTrigger={0}
-          helpFocusTrigger={0}
-          defaultHelpTopic={getRunReportDefaultHelpTopic('summary')}
-          onClearHelpTopic={vi.fn()}
-          currentHash="#/report/run-1"
-          onOpenNotes={vi.fn()}
-          onOpenExport={vi.fn()}
-        />,
-      )
-    })
+  it('shows no summary rows: only the run\'s reference and ID to copy, then the selection', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    try {
+      await act(async () => root.render(<RunReportRightRail {...baseProps()} />))
+      const rail = container.querySelector('[data-testid="run-report-right-rail"]')!
+      expect(rail).toBeTruthy()
+      const facts = container.querySelector('[data-testid="run-report-rail-facts"]')!
+      expect(Array.from(facts.querySelectorAll('dt')).map(term => term.textContent)).toEqual(['Reference', 'Run ID'])
+      expect(facts.textContent).toContain('LOC-RUN-20261128-001')
+      // The header, verdict and Confidence chip hold the rest; the toolbar holds the entry points.
+      const terms = Array.from(rail.querySelectorAll('dt')).map(term => term.textContent)
+      for (const removed of ['Acceptance gate', 'Metric SLAs', 'Load', 'Duration', 'Evidence coverage', 'Telemetry health', 'Continue on error']) {
+        expect(terms).not.toContain(removed)
+      }
+      const buttons = Array.from(rail.querySelectorAll('button')).map(button => button.textContent)
+      for (const removed of ['Export & share', 'Run notes', 'Sign off', 'Edit sign-off']) expect(buttons).not.toContain(removed)
+      expect(rail.textContent).not.toContain('Workload & provenance')
+      expect(rail.textContent).not.toContain('Open scenario')
+      expect(rail.textContent).toContain('Nothing selected')
 
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Copy run ID"]')!.click())
+      expect(writeText).toHaveBeenCalledWith('run-1')
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+      else delete (navigator as { clipboard?: unknown }).clipboard
+    }
+
+    await act(async () => root.render(
+      <RunReportRightRail
+        {...baseProps()}
+        selection={{ kind: 'transaction', name: 'IDWOL_Lookup', population: 'transaction' }}
+        slaRows={slaRows}
+        detailsFocusTrigger={1}
+        defaultHelpTopic={getRunReportDefaultHelpTopic('performance')}
+        currentHash="#/report/run-1?section=performance"
+      />,
+    ))
     const rail = container.querySelector('[data-testid="run-report-right-rail"]')!
-    expect(rail).toBeTruthy()
-    expect(rail.textContent).toContain('LOC-RUN-20261128-001')
-    expect(rail.textContent).toContain('100%')
-    const scenarioLink = Array.from(rail.querySelectorAll('a')).find(a => a.textContent?.includes('Open scenario'))
-    expect(scenarioLink?.getAttribute('href')).toContain('returnTo=')
-
-    await act(async () => {
-      root.render(
-        <RunReportRightRail
-          test={test}
-          resolvedStatus="COMPLETE"
-          report={report}
-          annotations={null}
-          selection={{ kind: 'transaction', name: 'IDWOL_Lookup', population: 'transaction' }}
-          onClearSelection={onClearSelection}
-          slaRows={[
-            {
-              name: 'IDWOL_Lookup',
-              volume: 48000,
-              p50_ms: 810,
-              p90_ms: 1120,
-              p95_ms: 1380,
-              p99_ms: 1850,
-              error_pct: 0,
-              has_sla: true,
-              sla_ms: 2000,
-              result_kind: 'pass',
-              result: 'Pass',
-            },
-          ]}
-          collapsed={false}
-          onToggleCollapsed={vi.fn()}
-          detailsFocusTrigger={1}
-          helpFocusTrigger={0}
-          defaultHelpTopic={getRunReportDefaultHelpTopic('performance')}
-          onClearHelpTopic={vi.fn()}
-          currentHash="#/report/run-1?section=performance"
-          onOpenNotes={vi.fn()}
-          onOpenExport={vi.fn()}
-        />,
-      )
-    })
-
     expect(rail.textContent).toContain('IDWOL_Lookup')
     expect(rail.textContent).toContain('48,000')
     expect(rail.textContent).toContain('1,380 ms')
+    // The facts strip stays above the selection.
+    expect(container.querySelector('[data-testid="run-report-rail-facts"]')).not.toBeNull()
     // The row's SLA result in the scoreboard's words.
-    const facts = Object.fromEntries(Array.from(rail.querySelectorAll('dt')).map(term => [term.textContent, term.nextElementSibling?.textContent]))
+    const card = container.querySelector('[data-testid="run-report-rail-transaction"]')!
+    const facts = Object.fromEntries(Array.from(card.querySelectorAll('dt')).map(term => [term.textContent, term.nextElementSibling?.textContent]))
     expect(facts['SLA result']).toBe('Pass')
+  })
+
+  it('opens on selection: a new details request opens a collapsed rail, and only a new one', async () => {
+    const onOpen = vi.fn()
+    const render = (props: Partial<ComponentProps<typeof RunReportRightRail>>) => act(async () => root.render(<RunReportRightRail {...baseProps()} collapsed onOpen={onOpen} {...props} />))
+    await render({})
+    // Collapsed: only the restore control, and nothing asks to open it.
+    expect(container.querySelector('[data-testid="run-report-right-rail"]')).toBeNull()
+    expect(container.querySelector('button')?.getAttribute('aria-expanded')).toBe('false')
+    expect(onOpen).not.toHaveBeenCalled()
+
+    await render({ selection: { kind: 'transaction', name: 'IDWOL_Lookup', population: 'transaction' }, detailsFocusTrigger: 1 })
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    // Collapsed again by the reader with the same selection: it stays collapsed.
+    await render({ selection: { kind: 'transaction', name: 'IDWOL_Lookup', population: 'transaction' }, detailsFocusTrigger: 1 })
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    await render({ selection: { kind: 'transaction', name: 'IDWOL_Lookup', population: 'transaction' }, detailsFocusTrigger: 2 })
+    expect(onOpen).toHaveBeenCalledTimes(2)
+    // An open rail is not asked to open.
+    await render({ collapsed: false, detailsFocusTrigger: 3 })
+    expect(onOpen).toHaveBeenCalledTimes(2)
+  })
+
+  it('as a narrow-width overlay, moves focus into the details on selection, and Escape closes it and returns focus to the row', async () => {
+    const matchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+    let narrow = true
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: (query: string) => ({ matches: narrow && query.includes('1320px'), media: query }) })
+    function Harness() {
+      const [collapsed, setCollapsed] = useState(true)
+      const [trigger, setTrigger] = useState(0)
+      return (
+        <>
+          <button type="button" data-testid="row" onClick={() => setTrigger(value => value + 1)}>IDWOL_Lookup row</button>
+          <RunReportRightRail
+            {...baseProps()}
+            selection={trigger ? { kind: 'transaction', name: 'IDWOL_Lookup', population: 'transaction' } : null}
+            collapsed={collapsed}
+            onToggleCollapsed={() => setCollapsed(value => !value)}
+            onOpen={() => setCollapsed(false)}
+            detailsFocusTrigger={trigger}
+          />
+        </>
+      )
+    }
+    try {
+      await act(async () => root.render(<Harness />))
+      const row = container.querySelector<HTMLButtonElement>('[data-testid="row"]')!
+      row.focus()
+      await act(async () => row.click())
+      const details = container.querySelector<HTMLElement>('[data-testid="run-report-right-rail-details"]')!
+      expect(details).not.toBeNull()
+      expect(details.contains(document.activeElement)).toBe(true)
+      // Escape from inside the overlay closes it and hands the focus back.
+      await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+      expect(container.querySelector('[data-testid="run-report-right-rail"]')).toBeNull()
+      expect(document.activeElement).toBe(row)
+
+      // A row that is gone by the time Escape is pressed: the restore control takes the focus.
+      await act(async () => row.click())
+      expect(container.querySelector('[data-testid="run-report-right-rail-details"]')!.contains(document.activeElement)).toBe(true)
+      const parent = row.parentNode!
+      row.remove()
+      await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+      expect(document.activeElement).toBe(container.querySelector('.settings-right-rail-restore'))
+      parent.insertBefore(row, parent.firstChild)
+      row.focus()
+
+      // At full width the rail is a column: Escape leaves it open and the focus stays on the row.
+      narrow = false
+      await act(async () => row.click())
+      expect(container.querySelector('[data-testid="run-report-right-rail"]')).not.toBeNull()
+      expect(document.activeElement).toBe(row)
+      await act(async () => { container.querySelector('[data-testid="run-report-right-rail"] button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+      expect(container.querySelector('[data-testid="run-report-right-rail"]')).not.toBeNull()
+    } finally {
+      if (matchMedia) Object.defineProperty(window, 'matchMedia', matchMedia)
+      else delete (window as { matchMedia?: unknown }).matchMedia
+    }
   })
 
   it('names an execution path node\'s response times as the rest of the report does', async () => {
@@ -146,28 +207,15 @@ describe('RunReportRightRail', () => {
       runs: [{ run_id: 'run-1', transactions: 48000, errors: 12, error_pct: 0.03, avg_response_ms: 905.4, min_response_ms: 12.25, p95_ms: 1380, p99_ms: 1850, max_response_ms: 4100 }],
     }
     const analysis = { test_id: 'run-1', graph: { nodes: [node], edges: [] } }
-    await act(async () => {
-      root.render(
-        <RunReportRightRail
-          test={test}
-          resolvedStatus="COMPLETE"
-          report={report}
-          annotations={null}
-          selection={{ kind: 'analysis-node', node, analysis } as never}
-          onClearSelection={vi.fn()}
-          slaRows={[]}
-          collapsed={false}
-          onToggleCollapsed={vi.fn()}
-          detailsFocusTrigger={1}
-          helpFocusTrigger={0}
-          defaultHelpTopic={getRunReportDefaultHelpTopic('diagnostics')}
-          onClearHelpTopic={vi.fn()}
-          currentHash="#/report/run-1?section=diagnostics"
-          onOpenNotes={vi.fn()}
-          onOpenExport={vi.fn()}
-        />,
-      )
-    })
+    await act(async () => root.render(
+      <RunReportRightRail
+        {...baseProps()}
+        selection={{ kind: 'analysis-node', node, analysis } as never}
+        detailsFocusTrigger={1}
+        defaultHelpTopic={getRunReportDefaultHelpTopic('diagnostics')}
+        currentHash="#/report/run-1?section=diagnostics"
+      />,
+    ))
     const panel = container.querySelector('[data-testid="run-report-rail-analysis"]')!
     expect(panel).toBeTruthy()
     const facts = Object.fromEntries(Array.from(panel.querySelectorAll('dt')).map(term => [term.textContent, term.nextElementSibling?.textContent]))
@@ -181,45 +229,13 @@ describe('RunReportRightRail', () => {
     expect(panel.textContent).not.toMatch(/latency/i)
   })
 
-  it('summarises metric SLAs after the acceptance gate and shows a selected metric SLA', async () => {
+  it('shows a selected metric SLA in the one SLA vocabulary', async () => {
     const metricSla = (status: MetricSLAResult['status'], id: string): MetricSLAResult => ({
       sla: { id, family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true, provenance: 'system_default' },
       status, unit: 'ms', observed: status === 'fail' ? 180 : 40, series_evaluated: 4, series_breached: status === 'fail' || status === 'warning' ? 1 : 0, series_not_evaluated: 0, coverage_pct: 100, message: status === 'fail' ? '1 target breached' : '',
     })
-    const results = [metricSla('fail', 'a'), metricSla('warning', 'b'), ...['c', 'd', 'e', 'f'].map(id => metricSla('pass', id)), metricSla('not_applicable', 'g')]
-    const onOpenMetricSlas = vi.fn()
-    const baseProps = {
-      test,
-      resolvedStatus: 'COMPLETE',
-      report,
-      annotations: null,
-      onClearSelection: vi.fn(),
-      slaRows: [],
-      collapsed: false,
-      onToggleCollapsed: vi.fn(),
-      helpFocusTrigger: 0,
-      defaultHelpTopic: getRunReportDefaultHelpTopic('summary'),
-      onClearHelpTopic: vi.fn(),
-      currentHash: '#/report/run-1',
-      onOpenNotes: vi.fn(),
-      onOpenExport: vi.fn(),
-      metricSlaResults: results,
-      onOpenMetricSlas,
-    }
-    await act(async () => {
-      root.render(<RunReportRightRail {...baseProps} selection={null} detailsFocusTrigger={0} />)
-    })
-    const terms = Array.from(container.querySelectorAll('[data-testid="run-report-rail-default"] dt')).map(dt => dt.textContent)
-    expect(terms.indexOf('Metric SLAs')).toBe(terms.indexOf('Acceptance gate') + 1)
-    const row = Array.from(container.querySelectorAll('[data-testid="run-report-rail-default"] dt')).find(dt => dt.textContent === 'Metric SLAs')!.parentElement!
-    const button = row.querySelector('button')!
-    expect(button.textContent).toBe('1 failed · 1 warning · 4 passed')
-    await act(async () => button.click())
-    expect(onOpenMetricSlas).toHaveBeenCalledTimes(1)
-
-    await act(async () => {
-      root.render(<RunReportRightRail {...baseProps} selection={{ kind: 'metric-sla', result: results[0] }} detailsFocusTrigger={1} />)
-    })
+    const results = [metricSla('fail', 'a'), metricSla('warning', 'b')]
+    await act(async () => root.render(<RunReportRightRail {...baseProps()} selection={{ kind: 'metric-sla', result: results[0] }} detailsFocusTrigger={1} />))
     const card = container.querySelector('[data-testid="run-report-rail-metric-sla"]')!
     expect(card.textContent).toContain('Average route latency at most 100 ms')
     expect(card.textContent).toContain('SLA status: Fail')
@@ -228,36 +244,8 @@ describe('RunReportRightRail', () => {
     expect(card.textContent).toContain('System default')
     expect(card.textContent).toContain('1 target breached')
 
-    // The one SLA vocabulary: a missed warning-only limit says so.
-    await act(async () => {
-      root.render(<RunReportRightRail {...baseProps} selection={{ kind: 'metric-sla', result: results[1] }} detailsFocusTrigger={2} />)
-    })
+    // A missed warning-only limit says so.
+    await act(async () => root.render(<RunReportRightRail {...baseProps()} selection={{ kind: 'metric-sla', result: results[1] }} detailsFocusTrigger={2} />))
     expect(container.querySelector('[data-testid="run-report-rail-metric-sla"]')!.textContent).toContain('SLA status: Missed — warning only')
-  })
-
-  it('omits the metric SLA row when the run has none', async () => {
-    await act(async () => {
-      root.render(
-        <RunReportRightRail
-          test={test}
-          resolvedStatus="COMPLETE"
-          report={report}
-          annotations={null}
-          selection={null}
-          onClearSelection={vi.fn()}
-          slaRows={[]}
-          collapsed={false}
-          onToggleCollapsed={vi.fn()}
-          detailsFocusTrigger={0}
-          helpFocusTrigger={0}
-          defaultHelpTopic={getRunReportDefaultHelpTopic('summary')}
-          onClearHelpTopic={vi.fn()}
-          currentHash="#/report/run-1"
-          onOpenNotes={vi.fn()}
-          onOpenExport={vi.fn()}
-        />,
-      )
-    })
-    expect(container.textContent).not.toContain('Metric SLAs')
   })
 })

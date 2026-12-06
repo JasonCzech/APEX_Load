@@ -14,10 +14,11 @@ const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
     eyebrow: 'Run report · Summary',
     title: 'Acceptance gate, validity, and workload outcome',
     summary:
-      'Review the run’s computed SLA verdict alongside evidence completeness, telemetry validity, and analyst sign-off before promoting or comparing a release.',
+      'Review the run’s computed SLA verdict, the analyst sign-off beside it, and one ranked Findings list before promoting or comparing a release.',
     points: [
       'Lifecycle completion ("Complete") indicates how execution ended; computed acceptance evaluates SLA thresholds and error budgets independently.',
-      'Evidence coverage below 100% or a suspect telemetry stage finding means interval telemetry experienced backpressure or missing samples.',
+      'Findings lists each issue once, most important first, with a link to where it is shown; more than seven fold under Show all.',
+      'Confidence in the header summarizes evidence coverage and telemetry health; details for a selected row open in this panel.',
       'Switch between group/transaction rollups and stepped load stages when evaluating ramp or step-hold capacity runs.',
     ],
     relatedLinks: [
@@ -36,7 +37,7 @@ const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
       'Correlate throughput, response-time percentiles, error rate, and generator resources across shared time windows, then inspect per-transaction SLA compliance and request waterfalls.',
     points: [
       'Percentiles come from mergeable DurationSketch sketches within 0.5% rank accuracy across distributed load generators.',
-      'Click any transaction row in the SLA scoreboard to inspect all percentiles and archived samples in Details, and focus Where the time goes.',
+      'Click any transaction row in the SLA scoreboard to inspect all percentiles and archived samples in Details; the Events card in Diagnostics filters to it.',
       'Technical request errors are counted in error rate and excluded from response-time SLA compliance percentages.',
     ],
     relatedLinks: [
@@ -71,7 +72,7 @@ const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
     summary:
       'Investigate causal anomalies, W3C trace exemplars, recurring error signatures, and raw transaction events.',
     points: [
-      'Captured exemplars retain W3C traceparent IDs for slowest successes, tail spikes, and failures even when full payload capture is bounded.',
+      'Events is the one list of individual events: switch it between captured trace exemplars and all archived events.',
       'Click any exemplar, error pattern, or archived event row to inspect trace IDs, APM deep links, and timing phases in Details.',
       'Business-key lookup scans archived artifacts on demand without persisting searched customer or order identifiers.',
     ],
@@ -145,10 +146,10 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Governance',
     title: 'Analyst sign-off & verdict override',
     summary:
-      'Record an explicit release sign-off ("Pass", "Conditional pass", or "Fail") and engineering rationale alongside the automated SLA verdict.',
+      'The Summary shows the saved analyst sign-off ("Pass", "Conditional pass", or "Fail") and its rationale read-only beside the computed verdict. Editors record it under Review & sign-off in the header.',
     points: [
       'Analyst sign-off is shared across Executive, Engineer, and Audit report exports and never erases the computed verdict.',
-      'Unsaved sign-off edits are protected by the navigation guard before switching runs or sections.',
+      'Review & sign-off also holds the audience commentary and the run timeline annotations; closing it with unsaved edits asks first.',
     ],
   },
   'group-breakdown': {
@@ -185,7 +186,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     summary:
       'Combines response-time SLA compliance targets and missed percentages with full latency percentiles (Avg, Min, P50, P90, P95, P99, Max) and error rates.',
     points: [
-      'Click any transaction name to inspect archived samples in Details and synchronize Where the time goes.',
+      'Click any transaction name to inspect archived samples in Details and filter the Events card in Diagnostics to it.',
       'Result reads Pass, Pass — near limit (within 10% of the limit), Fail, Not observed (no samples) or No SLA (no rule); the result filter uses the same words.',
     ],
   },
@@ -213,19 +214,16 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'Click any child request bar to inspect connection reuse and phase percentiles in Details.',
     ],
   },
-  exemplars: {
-    id: 'exemplars',
-    eyebrow: 'Distributed tracing',
-    title: 'Captured W3C trace exemplars',
-    summary:
-      'Browse representative high-latency, error, and baseline trace samples retained during execution with direct links to configured APM backends.',
-  },
-  'transaction-drilldown': {
-    id: 'transaction-drilldown',
+  events: {
+    id: 'events',
     eyebrow: 'Event forensics',
-    title: 'Archived transaction & action drill-down',
+    title: 'Events',
     summary:
-      'Filter retained JSONL/Parquet execution records by transaction, group, error state, HTTP/SOAP status, duration bounds, or error substring.',
+      'The run’s one list of individual events. Trace exemplars are the retained W3C trace samples with links to configured APM backends; all archived events is every retained record, filterable by group, error state, status, duration bounds, or error text.',
+    points: [
+      'Exemplars open slowest first across the whole run, errors first when there are any; a run that kept none opens on archived events.',
+      'Selecting a row in the SLA scoreboard filters both sources to that transaction, and the timeline’s time window narrows both to that span.',
+    ],
   },
   'continue-on-error': {
     id: 'continue-on-error',

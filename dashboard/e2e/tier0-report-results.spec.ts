@@ -243,16 +243,15 @@ test('metric SLAs are judged when a run ends and shown in the scoreboard, the ri
     await expect(series.locator('tbody tr').first().locator('td').last()).toHaveText(`SLA status: ${PAGE_STATUS_LABEL.warning}`)
   })
 
-  await test.step('right rail row and details', async () => {
-    const rail = page.getByTestId('run-report-rail-default')
-    await expect(rail).toBeVisible()
-    const summary = rail.getByRole('button', { name: '1 warning · 1 passed', exact: true })
-    await expect(summary, 'the rail must summarise the metric SLA outcomes').toBeVisible()
-    await expect(rail.locator('dt', { hasText: /^Metric SLAs$/ })).toBeVisible()
-    await summary.click()
+  await test.step('Summary finding and right rail details', async () => {
+    // The Summary's one Findings list carries the metric SLA outcome; the slim rail does not repeat it.
+    await page.getByRole('tab', { name: 'Summary', exact: true }).click()
+    const finding = page.getByRole('region', { name: 'Findings', exact: true }).locator('[data-finding-id="metric-slas"]')
+    await expect(finding, 'Summary must surface the breached metric SLA').toContainText('Metric SLAs: 1 breached a warning limit.')
+    await finding.getByRole('button', { name: 'Review metric SLAs', exact: true }).click()
     const scoreboard = page.getByRole('region', { name: 'Metric SLAs', exact: true })
     await expect(scoreboard).toBeInViewport()
-    // Selecting a metric SLA shows its details card in the rail.
+    // Selecting a metric SLA opens the collapsed rail on its details card.
     await scoreboard.getByRole('button', { name: WARN_SENTENCE, exact: true }).click()
     const details = page.getByTestId('run-report-rail-metric-sla')
     await expect(details).toBeVisible()
@@ -338,7 +337,8 @@ test('a report without metric SLA results falls back to the manifest monitoring 
   await expect(rows.nth(1)).toContainText('Average heap less than 1024 bytes')
   await expect(rows.nth(1).locator('td').first()).toHaveText(`SLA status: ${STATUS_LABEL.pass}`)
   await expect(rows.nth(1).locator('td').last()).toHaveText('Provider-pinned')
-  await expect(page.getByTestId('run-report-rail-default').getByRole('button', { name: '1 failed · 1 passed', exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Summary', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Findings', exact: true }).locator('[data-finding-id="metric-slas"]')).toContainText('Metric SLAs: 1 failed.')
 })
 
 test('[U16] a finished run produces a report and stays findable in results', async ({ request, page, seedLiveRun }, testInfo) => {

@@ -1215,19 +1215,18 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.release-readiness ul {
-  margin: 8px 0 0;
+.run-report-findings-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 8px;
   padding-left: 20px;
 }
-.release-readiness ul ul {
-  margin-top: 4px;
+.run-report-findings-list li {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
-.release-readiness li + li {
-  margin-top: 6px;
-}
-.run-report-next-steps p .btn {
+.run-report-findings-list li > * + * {
   margin-left: 8px;
-  vertical-align: baseline;
 }
 .run-execution-outcome {
   border-left: 3px solid var(--border);
@@ -1659,10 +1658,9 @@
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 }
 
-.run-report-commentary-summary {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
+.run-report-review-drawer {
+  display: grid;
+  gap: 14px;
 }
 
 .run-report-commentary-actions {
@@ -1735,5 +1733,40 @@
 
   .run-report-context label {
     flex-wrap: wrap;
+  }
+}
+
+/* The rail's facts strip: the run's reference and ID, to copy. */
+.run-report-rail-facts {
+  margin: 0 0 12px;
+}
+
+/*
+ * Below the two-column width the details rail overlays the report from the
+ * right edge instead of stacking under it, and its restore control stays
+ * within reach at the bottom right.
+ */
+@media (width <= 1320px) {
+  body .run-report-page .workspace-companion-layout > .settings-right-rail {
+    position: fixed;
+    top: 64px;
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-popover, 120);
+    width: min(360px, 100vw);
+    max-height: none;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    border-left: 1px solid var(--border);
+    background: var(--bg-primary);
+    box-shadow: -8px 0 24px rgb(0 0 0 / 18%);
+  }
+
+  body .run-report-page .workspace-companion-layout > .settings-right-rail-restore {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: var(--z-popover, 120);
+    width: auto;
   }
 }

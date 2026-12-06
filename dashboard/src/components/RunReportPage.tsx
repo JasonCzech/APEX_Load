@@ -67,7 +67,11 @@ import SynchronizedTimeline, { type TimelineAnnotation } from './runReport/Synch
 import ReleaseReadinessSummary from './runReport/ReleaseReadinessSummary'
 import ImportedDashboardPanels from './runReport/ImportedDashboardPanels'
 import TransactionSlaScoreboard from './runReport/TransactionSlaScoreboard'
-import MetricSlaFinding from './runReport/MetricSlaFinding'
+import RunReportFindings from './runReport/RunReportFindings'
+import { rankFindings, type FindingJump } from './runReport/findingsModel'
+import SlideOverDrawer from './ux/SlideOverDrawer'
+import { confirmAction } from './ux/confirmAction'
+import { request } from '../hooks/apiClient'
 import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
 import { metricSlaResultsForReport } from './metricSlaModel'
 import JourneyRiskPanel from './runReport/JourneyRiskPanel'
@@ -76,8 +80,8 @@ import { deriveSlaMissPercentages, transactionChartSeriesKey } from './transacti
 import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
 import TransactionTimeAnatomy from './runReport/TransactionTimeAnatomy'
 import IterationReplay from './runReport/IterationReplay'
-import TimeAnatomyHeadline from './runReport/TimeAnatomyHeadline'
-import ArchiveExemplarBrowser from './runReport/ArchiveExemplarBrowser'
+import ArchiveExemplarBrowser, { defaultEventSource, type EventSource } from './runReport/ArchiveExemplarBrowser'
+import { reportTime } from './runReport/metricVocabulary'
 import RunReportRightRail, { type RunReportInspectorSelection } from './runReport/RunReportRightRail'
 import { getRunReportDefaultHelpTopic, getRunReportHelpTopic, type RunReportAreaKey } from './runReport/runReportHelpCatalog'
 import {
@@ -186,6 +190,17 @@ function verdictDraftFrom(report: RunArchiveReport | null, annotations: ReportAn
   return { status: annotations?.verdict_override || '', explanation: annotations?.verdict_explanation || '' }
 }
 
+/** A moment as the archived-event time filter's datetime-local field takes it: local time, whole seconds. */
+function localDateTimeInput(ms: number, round: 'floor' | 'ceil'): string {
+  const at = new Date((round === 'floor' ? Math.floor(ms / 1000) : Math.ceil(ms / 1000)) * 1000)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
+}
+
+function reviewDrawerLabel(canEdit: boolean): string {
+  return canEdit ? 'Review & sign-off' : 'Commentary & notes'
+}
+
 function httpStatus(error: unknown): number | undefined {
   if (!error || typeof error !== 'object') return undefined
   const status = (error as { status?: unknown }).status
@@ -225,9 +240,18 @@ export default function RunReportPage({
   const [showExport, setShowExport] = useState(false)
   const [showNotes, setShowNotes] = useState(false)
   const [showComposer, setShowComposer] = useState(false)
+  // The Review & sign-off drawer: the assessment form, commentary and timeline
+  // annotations, off the reading surface. Not part of the address.
+  const [showReview, setShowReview] = useState(false)
+  const [annotationDraftDirty, setAnnotationDraftDirty] = useState(false)
+  const [annotationsBusy, setAnnotationsBusy] = useState(false)
+  // Editors review and sign off; other readers read the same drawer.
+  const reviewLabel = reviewDrawerLabel(canPublishConfluence)
   const [populationChoice, setPopulationChoice] = useState<MetricPopulation | null>(null)
   const [compareId, setCompareId] = useState(initialCompare || '')
-  const [rightRailCollapsed, setRightRailCollapsed] = useState(() => readStoredString(RUN_REPORT_RIGHT_RAIL_COLLAPSED_KEY) === 'true')
+  // Collapsed until something is selected: only a stored 'false' (the reader
+  // opened it) keeps it open across visits.
+  const [rightRailCollapsed, setRightRailCollapsed] = useState(() => readStoredString(RUN_REPORT_RIGHT_RAIL_COLLAPSED_KEY) !== 'false')
   const [inspectorSelection, setInspectorSelection] = useState<RunReportInspectorSelection | null>(null)
   const [detailsFocusTrigger, setDetailsFocusTrigger] = useState(0)
   const [helpFocusTrigger] = useState(0)
@@ -360,6 +384,9 @@ export default function RunReportPage({
     setSetupSubView('runtime')
     setShowComposer(false)
     setShowExport(false)
+    setShowReview(false)
+    setAnnotationDraftDirty(false)
+    setAnnotationsBusy(false)
     setInspectorSelection(null)
     setActiveHelpTopicId(null)
   }, [testId])
@@ -585,6 +612,18 @@ export default function RunReportPage({
   }
   const [linkCopied, setLinkCopied] = useState('')
   const [timelineAnnotations, setTimelineAnnotations] = useState<TimelineAnnotation[]>([])
+  // The timeline draws the run's annotations whichever section opened first;
+  // the list and its form are in the Review & sign-off drawer.
+  useEffect(() => {
+    const abort = new AbortController()
+    setTimelineAnnotations([])
+    request<{ annotations?: Array<TimelineAnnotation & { deleted_at?: string }> }>(`/tests/${encodeURIComponent(testId)}/analysis/annotations`, { signal: abort.signal })
+      .then(set => {
+        if (!abort.signal.aborted) setTimelineAnnotations((set.annotations || []).filter(note => !note.deleted_at).map(({ id, label, timestamp }) => ({ id, label, timestamp })))
+      })
+      .catch(() => { /* The drawer's list reports a load failure; the timeline goes without. */ })
+    return () => abort.abort()
+  }, [annotationReload, testId])
 
   // View state is held here so the page answers at once, and written to the
   // address a moment later: dragging the zoom window would otherwise rewrite
@@ -798,9 +837,41 @@ export default function RunReportPage({
   const [iterationTarget, setIterationTarget] = useState<IterationReplayTarget | null>(null)
   const [lookupIterationTarget, setLookupIterationTarget] = useState<IterationReplayTarget | null>(null)
   const [exemplarFilterName, setExemplarFilterName] = useState('')
+  // The Events card's source; null until the reader or a link chooses one.
+  const [eventsSourceChoice, setEventsSourceChoice] = useState<EventSource | null>(null)
   const [areaPanel, setAreaPanel] = useState<HTMLElement | null>(null)
   const [comparisonDetailRequest, setComparisonDetailRequest] = useState<{ row: ComparisonRow; seq: number } | null>(null)
-  useEffect(() => { setIterationTarget(null); setLookupIterationTarget(null); setExemplarFilterName(''); setPerfSubView('all'); setDiagSubView('all'); setComparisonDetailRequest(null) }, [testId])
+  useEffect(() => { setIterationTarget(null); setLookupIterationTarget(null); setExemplarFilterName(''); setEventsSourceChoice(null); setPerfSubView('all'); setDiagSubView('all'); setComparisonDetailRequest(null) }, [testId])
+
+  // The timeline's zoom window filters the Events card's archived events too:
+  // it is written into their time filter, in the field's local time, when it
+  // changes (and once on opening a link that carries one).
+  const zoomFromMs = viewState.from
+  const zoomToMs = viewState.to
+  const startedAtMs = Date.parse(test?.started_at || '')
+  const eventsOrigin = Number.isFinite(startedAtMs) ? startedAtMs : timelineHistory.find(point => Number.isFinite(point.timestampMs))?.timestampMs
+  const onArchiveTimeFilterRef = useRef(archiveModel.onArchiveTransactionFilterChange)
+  onArchiveTimeFilterRef.current = archiveModel.onArchiveTransactionFilterChange
+  const archiveTimeFiltersRef = useRef(archiveModel.archiveTransactionFilters)
+  archiveTimeFiltersRef.current = archiveModel.archiveTransactionFilters
+  // The window this page last wrote into the filter (any run's), so a later
+  // whole-run view or another run clears it, and only it.
+  const appliedEventWindowRef = useRef<{ key: string; from: string; to: string }>({ key: '', from: '', to: '' })
+  useEffect(() => {
+    const from = eventsOrigin !== undefined && zoomFromMs !== undefined ? localDateTimeInput(eventsOrigin + zoomFromMs, 'floor') : ''
+    const to = eventsOrigin !== undefined && zoomToMs !== undefined ? localDateTimeInput(eventsOrigin + zoomToMs, 'ceil') : ''
+    const key = `${testId}\n${from}\n${to}`
+    const applied = appliedEventWindowRef.current
+    if (applied.key === key) return
+    appliedEventWindowRef.current = { key, from, to }
+    // Each side the window sets is written; a side it leaves open undoes only
+    // what this page wrote there before, leaving a time the reader typed alone.
+    const current = archiveTimeFiltersRef.current
+    if (from) onArchiveTimeFilterRef.current('timeFrom', from)
+    else if (applied.from && current?.timeFrom === applied.from) onArchiveTimeFilterRef.current('timeFrom', '')
+    if (to) onArchiveTimeFilterRef.current('timeTo', to)
+    else if (applied.to && current?.timeTo === applied.to) onArchiveTimeFilterRef.current('timeTo', '')
+  }, [eventsOrigin, testId, zoomFromMs, zoomToMs])
   useEffect(() => { if (area !== 'Diagnostics') setLookupIterationTarget(null) }, [area])
   useEffect(() => {
     if (!pendingFocus) return
@@ -1051,14 +1122,36 @@ export default function RunReportPage({
     (report?.soap_payload_timeline?.length || 0) > 0 ||
     (report?.soap_fault_timeline?.length || 0) > 0,
   )
-  const continueOnErrorConflictCount = manifestModel.manifest?.continue_on_error?.conflicts?.length ?? 0
-  const missedThroughputIntervals = report?.overview?.throughput_missed_intervals ?? 0
-  const telemetryFailed = report?.telemetry_acceptance?.outcome === 'fail' || report?.overview?.telemetry?.status === 'breached'
+  // Decided once the report is in: not 'archived' for a moment before it arrives.
+  const eventsSource: EventSource | 'auto' | null = eventsSourceChoice ?? (initialFocus === 'transaction-drilldown' ? 'archived' : report ? defaultEventSource(report) : null)
+  const eventWindow = eventsOrigin !== undefined && (zoomFromMs !== undefined || zoomToMs !== undefined) ? {
+    from: zoomFromMs !== undefined ? new Date(eventsOrigin + zoomFromMs).toISOString() : undefined,
+    to: zoomToMs !== undefined ? new Date(eventsOrigin + zoomToMs).toISOString() : undefined,
+    label: `Timeline time window: ${zoomFromMs !== undefined ? reportTime(eventsOrigin + zoomFromMs, 'axis', { origin: eventsOrigin }) : 'run start'} to ${zoomToMs !== undefined ? reportTime(eventsOrigin + zoomToMs, 'axis', { origin: eventsOrigin }) : 'run end'} elapsed.`,
+    onClear: () => changeViewState({ from: undefined, to: undefined }),
+  } : undefined
   const metricSlaResults = metricSlaResultsForReport(report)
+  const findings = report ? rankFindings(report, annotations, { continueOnErrorConflicts: manifestModel.manifest?.continue_on_error?.conflicts?.length ?? 0 }) : null
   const openMetricSlas = () => {
     if (perfSubView !== 'all' && perfSubView !== 'slas') setPerfSubView('slas')
     setArea('Performance')
     setPendingFocus('[data-report-focus="metric-slas"]')
+  }
+  // A finding's one link: its section, the content to focus there, and the transaction to select.
+  const jumpToFinding = (jump: FindingJump) => {
+    if (jump.focus === 'metric-slas') { openMetricSlas(); return }
+    if (jump.section === 'evidence' || jump.section === 'execution') { setArea('Setup', jump.section === 'evidence' ? 'telemetry' : 'runtime'); return }
+    if (jump.section === 'diagnostics') {
+      // Error patterns and network diagnostics are in Root cause & errors.
+      if (diagSubView !== 'all' && diagSubView !== 'rca') setDiagSubView('all')
+      setArea('Diagnostics')
+      if (jump.focus) setPendingFocus(`[data-report-focus="${jump.focus}"]`)
+      return
+    }
+    if (jump.focus && perfSubView !== 'all') setPerfSubView('all')
+    if (jump.transaction) selectActionInPopulation('transaction', jump.transaction)
+    else setArea('Performance')
+    if (jump.focus) setPendingFocus(`[data-report-focus="${jump.focus}"]`)
   }
   const helpAreaKey = helpAreaKeyFor(area)
   const selectDiagSubView = (next: 'all' | 'rca' | 'exemplars' | 'lookup') => {
@@ -1125,6 +1218,11 @@ export default function RunReportPage({
               >
                 Export report
               </button>
+              {hasArchive && (
+                <button className="btn btn-secondary btn-sm" type="button" aria-haspopup="dialog" aria-expanded={showReview} onClick={() => setShowReview(true)}>
+                  {reviewLabel}
+                </button>
+              )}
               {/^https?:$/.test(window.location.protocol) && (
                 <button className="btn btn-ghost btn-sm" type="button" onClick={() => void copyReportLink()}>
                   Copy link
@@ -1336,7 +1434,11 @@ export default function RunReportPage({
             {area === 'Summary' && hasArchive && !archiveModel.archiveError && (
               <>
                 {report && <RunOutcomeSummary report={report} showPopulations={false} rootCauseSummary={liveRootCause} onRootCause={openRootCause} confidenceLevel={confidenceSummary(report).level} />}
-                <ReleaseReadinessSummary report={report} findings={annotations?.findings} showCoverage={false} />
+                {/* The saved analyst assessment, read-only beside the computed verdict; editors change it under Review & sign-off. */}
+                <RunReportVerdictBanner readOnly report={report} annotations={annotations} loading={annotationsLoading} unavailable={Boolean(annotationsError)} />
+                {annotationsError && <p className="run-report-error" role="alert">{annotationsError}</p>}
+                <ReleaseReadinessSummary report={report} />
+                <RunReportFindings key={testId} findings={findings} onJump={jumpToFinding} />
                 {report && (
                   <RunReportGroupBreakdown
                     key={population}
@@ -1354,91 +1456,6 @@ export default function RunReportPage({
                     populationLabel={populationLabel}
                   />
                 )}
-                <section className="run-report-panel run-report-next-steps">
-                  <h2>Findings and next steps</h2>
-                  <TimeAnatomyHeadline anatomy={report?.time_anatomy} onOpen={name => { selectActionInPopulation('transaction', name); setPendingFocus('[data-report-focus="time-anatomy"]') }} />
-                  {missedThroughputIntervals > 0 && (
-                    <p>
-                      Throughput fell short of target in {missedThroughputIntervals.toLocaleString()} {missedThroughputIntervals === 1 ? 'interval' : 'intervals'}.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Performance')}>
-                        Inspect timeline
-                      </button>
-                    </p>
-                  )}
-                  {report?.error_patterns?.length ? (
-                    <p>
-                      {report.error_patterns.length === 1 ? 'One error pattern was' : `${report.error_patterns.length.toLocaleString()} error patterns were`} captured across all populations.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Diagnostics')}>
-                        Investigate errors
-                      </button>
-                    </p>
-                  ) : (
-                    <p>{report ? 'No recurring error patterns were captured across all populations.' : 'Findings will appear when the report loads.'}</p>
-                  )}
-                  <MetricSlaFinding results={metricSlaResults} onReview={openMetricSlas} />
-                  {telemetryFailed && (
-                    <p>
-                      Telemetry stage health reported budget breaches during capture.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Setup', 'telemetry')}>
-                        Review telemetry health
-                      </button>
-                    </p>
-                  )}
-                  {continueOnErrorConflictCount > 0 && (
-                    <p>
-                      {continueOnErrorConflictCount.toLocaleString()} {continueOnErrorConflictCount === 1 ? 'group overrides' : 'groups override'} the scenario continue-on-error policy.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Setup', 'runtime')}>
-                        Review runtime conflicts
-                      </button>
-                    </p>
-                  )}
-                  {((report?.llm ?? report?.llm_inference)?.summary?.requests ?? (report?.llm ?? report?.llm_inference)?.total_requests ?? 0) > 0 && (
-                    <p>
-                      LLM inference diagnostics were captured for this run.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Performance')}>
-                        View LLM diagnostics
-                      </button>
-                    </p>
-                  )}
-                  {annotations?.executive_narrative?.trim() && (
-                    <div className="run-report-commentary-summary">
-                      <strong>{REPORT_LENS_LABELS[activeLens]} commentary:</strong>
-                      {/* A saved narrative keeps the population it was written for. */}
-                      {annotations.narrative_population && annotations.narrative_population !== population && (
-                        <> <span className="ux-type-chip">written for {populationLabels[annotations.narrative_population as MetricPopulation] ?? annotations.narrative_population}</span></>
-                      )}
-                      {' '}<p>{annotations.executive_narrative}</p>
-                    </div>
-                  )}
-                  <div className="run-report-commentary-actions">
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowComposer(true)}>
-                      Edit commentary &amp; findings
-                    </button>
-                  </div>
-                </section>
-                {annotationsError && <p className="run-report-error" role="alert">{annotationsError}</p>}
-                <div id="run-report-verdict-anchor" tabIndex={-1}>
-                  <RunReportVerdictBanner
-                    report={report}
-                    annotations={annotations}
-                    status={verdictDraft.status}
-                    explanation={verdictDraft.explanation}
-                    saving={savingAnnotations || annotationsLoading}
-                    disabled={!annotations}
-                    onStatusChange={updateVerdictStatus}
-                    onExplanationChange={updateVerdictExplanation}
-                    onSaveOverride={saveOverride}
-                  />
-                </div>
-                <RunAnnotations
-                  key={`annotations-${testId}`}
-                  testId={testId}
-                  startedAt={test.started_at}
-                  canEdit={canPublishConfluence}
-                  onAnnotationsChange={setTimelineAnnotations}
-                  reloadKey={annotationReload}
-                  defaultCollapsedWhenEmpty
-                />
               </>
             )}
 
@@ -1492,10 +1509,10 @@ export default function RunReportPage({
                       onViewStateChange={changeViewState}
                       reportFocus="action-summary"
                       selectedAction={archiveModel.selectedArchiveAction}
-                      drilldownTransactions={archiveModel.archiveTransactions}
-                      loadingTransactions={archiveModel.archiveTransactionsLoading}
-                      hideDrilldown={!archiveModel.selectedArchiveAction}
+                      // A row's events are the Events card's, which the selection filters: no second pane here.
+                      hideDrilldown
                       onSelectAction={(name, group) => {
+                        setExemplarFilterName(name)
                         const targetPop = population === 'action' && !(report?.by_request?.[name] || (!report?.metric_populations && report?.by_action?.[name])) && report?.sla_rows?.[name]
                           ? slaPopulation
                           : (population === 'transaction' || population === 'action' ? population : slaPopulation)
@@ -1623,7 +1640,7 @@ export default function RunReportPage({
                     options={[
                       { value: 'all', label: 'All diagnostics' },
                       { value: 'rca', label: 'Root cause & errors' },
-                      { value: 'exemplars', label: 'Exemplars & records' },
+                      { value: 'exemplars', label: 'Events' },
                       { value: 'lookup', label: 'Lookup & forensics' },
                     ]}
                   />
@@ -1649,24 +1666,25 @@ export default function RunReportPage({
                       hypothesisActions={hypothesisActions}
                     />
                     <RunReportDiagnostics report={report} />
-                    {renderEvidence('report-error-patterns')}
+                    <div data-report-focus="error-patterns">{renderEvidence('report-error-patterns')}</div>
                   </>
                 )}
                 {(diagSubView === 'all' || diagSubView === 'exemplars') && (
-                  <>
-                    <ArchiveExemplarBrowser
-                      testId={testId}
-                      report={report}
-                      population={population}
-                      initialName={exemplarFilterName}
-                      selectedTraceId={inspectorSelection?.kind === 'exemplar' ? inspectorSelection.exemplar.trace_id : undefined}
-                      onInspectExemplar={exemplar => {
-                        setInspectorSelection({ kind: 'exemplar', exemplar })
-                        bumpDetailsFocus()
-                      }}
-                    />
-                    <div data-report-focus="transaction-drilldown">{renderEvidence('transactions')}</div>
-                  </>
+                  <ArchiveExemplarBrowser
+                    testId={testId}
+                    report={report}
+                    population={population}
+                    initialName={exemplarFilterName}
+                    selectedTraceId={inspectorSelection?.kind === 'exemplar' ? inspectorSelection.exemplar.trace_id : undefined}
+                    onInspectExemplar={exemplar => {
+                      setInspectorSelection({ kind: 'exemplar', exemplar })
+                      bumpDetailsFocus()
+                    }}
+                    source={eventsSource}
+                    onSourceChange={setEventsSourceChoice}
+                    archivedEvents={renderEvidence('transactions', { embedded: true })}
+                    timeWindow={eventWindow}
+                  />
                 )}
                 {(diagSubView === 'all' || diagSubView === 'lookup') && (
                   <>
@@ -1880,10 +1898,6 @@ export default function RunReportPage({
 
         <RunReportRightRail
           test={test}
-          resolvedStatus={resolvedStatus}
-          report={report}
-          manifest={manifestModel.manifest}
-          annotations={annotations}
           selection={inspectorSelection}
           onClearSelection={() => setInspectorSelection(null)}
           slaRows={slaRows}
@@ -1893,20 +1907,13 @@ export default function RunReportPage({
           loadingTransactions={archiveModel.archiveTransactionsLoading}
           collapsed={rightRailCollapsed}
           onToggleCollapsed={toggleRightRail}
+          onOpen={() => setRightRailCollapsed(false)}
           detailsFocusTrigger={detailsFocusTrigger}
           helpFocusTrigger={helpFocusTrigger}
           defaultHelpTopic={defaultHelpTopic}
           activeHelpTopic={activeHelpTopic}
           onClearHelpTopic={() => setActiveHelpTopicId(null)}
           currentHash={effectiveHash}
-          onEditScript={onEditScript}
-          onOpenScenario={onOpenScenario}
-          onOpenNotes={() => setShowNotes(true)}
-          onOpenExport={() => setShowExport(true)}
-          onEditSignOff={() => {
-            setArea('Summary')
-            setPendingFocus('#run-report-verdict-anchor')
-          }}
           onFocusTimeAnatomy={txName => {
             selectActionInPopulation('transaction', txName)
             setPendingFocus('[data-report-focus="time-anatomy"]')
@@ -1915,9 +1922,10 @@ export default function RunReportPage({
             const nextPopulation = targetPopulation && (report?.metric_populations?.[targetPopulation]?.transactions ?? 0) > 0 ? targetPopulation : undefined
             if (nextPopulation) setPopulationChoice(nextPopulation)
             setExemplarFilterName(txName || '')
+            setEventsSourceChoice('exemplars')
             selectDiagSubView(area === 'Diagnostics' && diagSubView === 'lookup' ? 'exemplars' : 'all')
             setArea('Diagnostics', 'runtime', nextPopulation)
-            setPendingFocus('[data-report-focus="exemplars"]')
+            setPendingFocus('[data-report-focus="transaction-drilldown"]')
           }}
           onOpenEventDrilldown={(txName, group, targetPopulation) => {
             const nextPopulation = targetPopulation && (report?.metric_populations?.[targetPopulation]?.transactions ?? 0) > 0 ? targetPopulation : undefined
@@ -1929,13 +1937,12 @@ export default function RunReportPage({
               archiveModel.onSelectedArchiveGroupChange(group)
               archiveModel.onSelectedArchiveActionChange('')
             }
+            setExemplarFilterName(txName || '')
+            setEventsSourceChoice('archived')
             selectDiagSubView(area === 'Diagnostics' && diagSubView === 'lookup' ? 'exemplars' : 'all')
             setArea('Diagnostics', 'runtime', nextPopulation)
             setPendingFocus('[data-report-focus="transaction-drilldown"]')
           }}
-          onOpenSetupEvidence={subView => setArea('Setup', subView || 'runtime')}
-          metricSlaResults={metricSlaResults}
-          onOpenMetricSlas={openMetricSlas}
           onOpenComparisonDetail={row => {
             setArea('Comparison')
             setComparisonDetailRequest(prev => ({ row, seq: (prev?.seq ?? 0) + 1 }))
@@ -1975,6 +1982,87 @@ export default function RunReportPage({
           onClose={() => { setShowNotes(false); setNoteDraft('') }}
         />
       )}
+      {hasArchive && (
+        <SlideOverDrawer
+          open={showReview}
+          title={reviewLabel}
+          subtitle={canPublishConfluence
+            ? 'The analyst assessment, commentary and timeline annotations. The Summary shows the saved assessment beside the computed verdict.'
+            : 'The analyst assessment, commentary and timeline annotations, to read.'}
+          busy={savingAnnotations || annotationsBusy}
+          hasUnsavedChanges={verdictDirty || annotationDraftDirty}
+          discardMessage="Discard the unsaved assessment or annotation and close?"
+          widthPx={560}
+          onClose={() => {
+            // Closing after the prompt drops the draft: what the drawer shows is what is saved.
+            discardVerdictDraft()
+            setAnnotationDraftDirty(false)
+            setAnnotationsBusy(false)
+            setShowReview(false)
+          }}
+        >
+          <div className="run-report-review-drawer">
+            {canPublishConfluence ? (
+              <RunReportVerdictBanner
+                report={report}
+                annotations={annotations}
+                status={verdictDraft.status}
+                explanation={verdictDraft.explanation}
+                saving={savingAnnotations || annotationsLoading}
+                disabled={!annotations}
+                onStatusChange={updateVerdictStatus}
+                onExplanationChange={updateVerdictExplanation}
+                onSaveOverride={saveOverride}
+              />
+            ) : (
+              <RunReportVerdictBanner readOnly report={report} annotations={annotations} loading={annotationsLoading} unavailable={Boolean(annotationsError)} />
+            )}
+            {annotationsError && <p className="run-report-error" role="alert">{annotationsError}</p>}
+            <section className="run-report-panel run-report-commentary-summary" aria-label="Commentary">
+              <h3>{REPORT_LENS_LABELS[activeLens]} commentary</h3>
+              {annotations?.executive_narrative?.trim() ? (
+                <>
+                  {/* A saved narrative keeps the population it was written for. */}
+                  {annotations.narrative_population && annotations.narrative_population !== population && (
+                    <span className="ux-type-chip">written for {populationLabels[annotations.narrative_population as MetricPopulation] ?? annotations.narrative_population}</span>
+                  )}
+                  <p>{annotations.executive_narrative}</p>
+                </>
+              ) : (
+                <p className="run-report-muted">No commentary yet.</p>
+              )}
+              {canPublishConfluence && <div className="run-report-commentary-actions">
+                {/* The composer opens over the page; an unsaved assessment stays in this drawer's draft. */}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={async () => {
+                    if (annotationDraftDirty && !(await confirmAction('Discard the unsaved timeline annotation and open the commentary editor?', { title: 'Discard changes', confirmLabel: 'Discard', destructive: true }))) return
+                    setAnnotationDraftDirty(false)
+                    setAnnotationsBusy(false)
+                    setShowReview(false)
+                    setShowComposer(true)
+                  }}
+                >
+                  Edit commentary &amp; findings
+                </button>
+              </div>}
+            </section>
+            <RunAnnotations
+              key={`annotations-${testId}`}
+              testId={testId}
+              startedAt={test.started_at}
+              canEdit={canPublishConfluence}
+              onAnnotationsChange={setTimelineAnnotations}
+              onDraftChange={setAnnotationDraftDirty}
+              onBusyChange={setAnnotationsBusy}
+              reloadKey={annotationReload}
+              defaultCollapsedWhenEmpty
+            />
+          </div>
+        </SlideOverDrawer>
+      )}
+
       {showComposer && (
         <ReportComposer
           comparisonId={initialComparisonId}

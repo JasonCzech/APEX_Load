@@ -1787,8 +1787,12 @@ without it is refused rather than silently downgraded.
 
 A run without acceptance criteria has no pass/fail verdict, so the report's
 Summary shows **Release readiness** instead: how the run compares with the
-previous run in its release (the release trend), its top risks (your saved
-findings, or the ones derived from the run), and its evidence coverage.
+previous run in its release (the release trend).
+
+The Summary's one **Findings** list ranks each issue once (the SLA breach in the verdict's own words, metric SLAs, error patterns, stage throughput misses, the time-anatomy headline, evidence and telemetry, then configuration conflicts), each with a severity, one sentence and one link, folds anything past seven under **Show all**, and shows a finding you curated in its generated counterpart's place.
+Editors open **Review & sign-off** in the report header for a drawer holding the analyst assessment, the audience commentary (with **Edit commentary & findings**) and the run timeline annotations, which asks before discarding unsaved edits (other readers get the same drawer, read-only, as **Commentary & notes**); the Summary shows the saved assessment read-only beside the computed verdict.
+The details rail on the right holds only the run's reference and ID to copy, the selected row's details and contextual help: it stays collapsed until you select something, overlays the page on narrow screens, and leaves the verdict, export and run notes to the page header.
+Diagnostics has one **Events** card whose source switch reads the captured trace exemplars (slowest first, errors first) or all archived events, opening on archived events when the run kept no exemplars; selecting an SLA scoreboard row filters it to that transaction, and the timeline's time window filters both sources.
 
 Where the project presents root cause, the Summary's root-cause line names the
 leading hypothesis with its confidence; **Investigate root cause** opens it in

@@ -126,6 +126,8 @@ vi.mock('./runReport/RunReportLensSwitcher', () => ({
 }))
 vi.mock('./runReport/RunReportVerdictBanner', () => ({
   default: ({
+    readOnly,
+    annotations,
     status,
     explanation,
     onStatusChange,
@@ -134,6 +136,8 @@ vi.mock('./runReport/RunReportVerdictBanner', () => ({
     saving,
     disabled,
   }: {
+    readOnly?: boolean
+    annotations?: { verdict_override?: string; verdict_explanation?: string } | null
     status: string
     explanation: string
     onStatusChange: (value: string) => void
@@ -141,7 +145,9 @@ vi.mock('./runReport/RunReportVerdictBanner', () => ({
     onSaveOverride: (status: string, explanation: string) => Promise<boolean>
     saving: boolean
     disabled?: boolean
-  }) => (
+  }) => readOnly ? (
+    <section data-testid="verdict-readonly">Analyst: {annotations?.verdict_override || 'none'}</section>
+  ) : (
     <section data-testid="verdict">
       <input aria-label="Verdict status" value={status} onChange={event => onStatusChange(event.currentTarget.value)} disabled={saving || disabled} />
       <textarea aria-label="Verdict explanation" value={explanation} onChange={event => onExplanationChange(event.currentTarget.value)} disabled={saving || disabled} />
@@ -247,6 +253,8 @@ describe('RunReportPage', () => {
     mocks.archiveModel.archiveReport = null
     mocks.archiveModel.archiveError = ''
     mocks.archiveModel.selectedArchiveGroup = ''
+    // The rail's stored open/collapsed choice must not leak between tests.
+    window.localStorage.clear()
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -449,8 +457,9 @@ describe('RunReportPage', () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, by_action: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } }, ...timeAnatomyFixture } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    expect(container.querySelector('.rr-anatomy-summary-line')?.textContent).toContain('Checkout: P95 tail is +440 ms vs median')
-    const open = buttonByText(container, 'Open time anatomy')
+    const finding = container.querySelector<HTMLElement>('[aria-label="Findings"] [data-finding-id="time-anatomy"]')
+    expect(finding?.textContent).toContain('Checkout: P95 tail is +440 ms vs median')
+    const open = finding ? buttonByText(finding, 'Open time anatomy') : undefined
     expect(open).toBeTruthy()
     if (!open) return
     await act(async () => open.click())
@@ -560,7 +569,7 @@ describe('RunReportPage', () => {
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, by_action: {}, metric_populations: { action: { transactions: 10 } },
       time_anatomy: { ...anatomy, transactions: anatomy.transactions.map(entry => ({ ...entry, tail: { ...entry.tail, status: 'no_tail', headline: undefined } })) } } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    expect(container.querySelector('.rr-anatomy-summary-line')).toBeNull()
+    expect(container.querySelector('[data-finding-id="time-anatomy"]')).toBeNull()
     expect(buttonByText(container, 'Open time anatomy')).toBeUndefined()
   })
 
@@ -624,8 +633,8 @@ describe('RunReportPage', () => {
     expect(rows[0]).toBe('Whole run')
     expect(rows.slice(1)).toEqual([expect.stringContaining('Browse'), 'Login', expect.stringContaining('Buy'), 'Login'])
     expect(container.querySelector('[aria-label="Run KPI scorecard"]')).toBeNull()
-    // The assessment (its own heading is the banner's) is not behind a disclosure.
-    const assessment = container.querySelector('[data-testid="verdict"]')!
+    // The saved assessment, read-only, is not behind a disclosure.
+    const assessment = container.querySelector('[data-testid="verdict-readonly"]')!
     expect(assessment.closest('details')).toBeNull()
   })
 
@@ -758,7 +767,8 @@ describe('RunReportPage', () => {
     await act(async () => root.render(render('summary')))
     expect(container.querySelector('.run-report-title')?.textContent).toBe('Checkout Run')
     expect(container.querySelectorAll('.run-report-areas [role="tab"]')).toHaveLength(5)
-    expect(container.querySelector('[data-testid="run-report-right-rail"]')).not.toBeNull()
+    // The details rail is there, collapsed until something is selected.
+    expect(container.querySelector('.settings-right-rail-restore')).not.toBeNull()
     expect(container.textContent).toContain('Saved archive unavailable')
     if (status === 'FAILED') expect(container.textContent).toContain('Controller restarted before completion')
     expect(container.textContent).not.toContain('Customize view')
@@ -1037,13 +1047,14 @@ describe('RunReportPage', () => {
       root.render(<RunReportPage
         testId="run-1"
         onOpenCommandCenter={onOpenCommandCenter}
-
+            canPublishConfluence
         onNavigateReport={onNavigateReport}
       />)
     })
     await flush()
+    await openReview(container)
 
-    expect(buttonByText(container, 'Save verdict')?.disabled).toBe(true)
+    expect(buttonByText(document.body, 'Save verdict')?.disabled).toBe(true)
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('annotations unavailable')
     expect(mocks.api.saveTestReportAnnotations).not.toHaveBeenCalled()
   })
@@ -1082,15 +1093,16 @@ describe('RunReportPage', () => {
           <RunReportPage
             testId="run-1"
             onOpenCommandCenter={onOpenCommandCenter}
-
+            canPublishConfluence
             onNavigateReport={onNavigateReport}
           />
         </NavigationGuardProvider>,
       )
     })
     await flush()
+    await openReview(container)
 
-    const explanation = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')
+    const explanation = document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')
     expect(explanation?.value).toBe('')
     await changeTextarea(explanation, 'Analyst draft')
     await act(async () => {
@@ -1112,7 +1124,7 @@ describe('RunReportPage', () => {
       })
     })
     await flush()
-    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('Analyst draft')
+    expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('Analyst draft')
 
     await act(async () => buttonByText(container, 'Export report')?.click())
     await act(async () => {
@@ -1158,7 +1170,7 @@ describe('RunReportPage', () => {
           testId="run-1"
           initialLens={initialLens}
           onOpenCommandCenter={onOpenCommandCenter}
-
+            canPublishConfluence
           onNavigateReport={onNavigateReport}
         />
       </NavigationGuardProvider>
@@ -1166,13 +1178,14 @@ describe('RunReportPage', () => {
 
     await act(async () => root.render(render('executive')))
     await flush()
-    await changeTextarea(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Saving executive draft')
-    await act(async () => buttonByText(container, 'Save verdict')?.click())
+    await openReview(container)
+    await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Saving executive draft')
+    await act(async () => buttonByText(document.body, 'Save verdict')?.click())
     await act(async () => root.render(render('engineer')))
     await flush()
     await act(async () => buttonByText(container, 'Export report')?.click())
     expect(document.body.querySelector('[data-testid="lens"]')?.textContent).toContain('engineer')
-    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('Engineer annotation')
+    expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('Engineer annotation')
 
     await act(async () => {
       resolveSave?.({
@@ -1194,7 +1207,7 @@ describe('RunReportPage', () => {
     })
     await flush()
 
-    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('Engineer annotation')
+    expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('Engineer annotation')
   })
 
   it('reuses an in-flight verdict save when guarded navigation saves the same draft', async () => {
@@ -1211,18 +1224,19 @@ describe('RunReportPage', () => {
           <RunReportPage
             testId="run-1"
             onOpenCommandCenter={onOpenCommandCenter}
-
+            canPublishConfluence
             onNavigateReport={onNavigateReport}
           />
         </NavigationGuardProvider>,
       )
     })
     await flush()
-    await changeTextarea(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'One durable draft')
-    await act(async () => buttonByText(container, 'Save verdict')?.click())
+    await openReview(container)
+    await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'One durable draft')
+    await act(async () => buttonByText(document.body, 'Save verdict')?.click())
 
     expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
-    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.disabled).toBe(true)
+    expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.disabled).toBe(true)
 
     await act(async () => buttonByText(container, 'Export report')?.click())
     await act(async () => buttonByText(document.body, 'Engineer lens')?.click())
@@ -1288,14 +1302,15 @@ describe('RunReportPage', () => {
         <RunReportPage
           testId="run-1"
           onOpenCommandCenter={onOpenCommandCenter}
-
+            canPublishConfluence
           onNavigateReport={onNavigateReport}
         />,
       )
     })
     await flush()
-    await changeTextarea(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Analyst verdict')
-    await act(async () => buttonByText(container, 'Save verdict')?.click())
+    await openReview(container)
+    await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Analyst verdict')
+    await act(async () => buttonByText(document.body, 'Save verdict')?.click())
     await vi.waitFor(() => expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(2))
 
     expect(mocks.api.saveTestReportAnnotations.mock.calls[1][2]).toMatchObject({
@@ -1310,7 +1325,7 @@ describe('RunReportPage', () => {
     })
   })
 
-  it('avoids double-nested timeline annotation disclosures on Summary and keeps Raw evidence downloads always open on Setup', async () => {
+  it('lists timeline annotations in Review & sign-off without double-nested disclosures and keeps Raw evidence downloads always open on Setup', async () => {
     const prevHasArchive = mocks.archiveModel.hasArchive
     mocks.archiveModel.hasArchive = true
     try {
@@ -1326,6 +1341,7 @@ describe('RunReportPage', () => {
           <RunReportPage
             testId="run-1"
             initialSection="summary"
+            canPublishConfluence
             onOpenCommandCenter={onOpenCommandCenter}
             onNavigateReport={onNavigateReport}
           />,
@@ -1333,11 +1349,14 @@ describe('RunReportPage', () => {
       })
       await flush()
 
-      const annotationDetails = Array.from(container.querySelectorAll('details.run-report-disclosure')).filter(node =>
+      expect(container.textContent).not.toContain('Run timeline annotations')
+      await openReview(container)
+      const annotationDetails = Array.from(document.body.querySelectorAll('[role="dialog"] details.run-report-disclosure')).filter(node =>
         node.textContent?.includes('Run timeline annotations'),
       )
       expect(annotationDetails).toHaveLength(1)
       expect(annotationDetails[0].querySelector('details')).toBeNull()
+      await act(async () => buttonByText(document.body.querySelector('[role="dialog"]')!, 'Close')!.click())
 
       await act(async () => {
         root.render(
@@ -1444,6 +1463,7 @@ describe('RunReportPage', () => {
       const svgChild = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
       pathHost.appendChild(svgChild)
       await act(async () => { svgChild.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await openRail(container)
       const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('aside button[role="tab"]')).find(b => b.textContent?.includes('Contextual help'))
       await act(async () => { helpTab?.click() })
       expect(container.querySelector('aside')?.textContent).toContain('Execution topology')
@@ -1511,16 +1531,17 @@ describe('RunReportPage', () => {
       error_patterns: [{ signature: 'HTTP 500', count: 2 }],
     }) as unknown as RunArchiveReport
 
-    // The right rail keeps its Run summary rows until PT1.10 slims it, so the
-    // count covers the main column: header, verdict and Summary.
-    it('the Summary fixture contains the coverage percentage once in the main column (the right rail is unchanged until PT1.10)', async () => {
+    // The slim rail repeats none of it, so the whole page, rail open, says it once.
+    it('the Summary fixture contains the coverage percentage once', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = coverageReport()
       await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
+      await openRail(container)
+      expect(container.querySelector('[data-testid="run-report-right-rail"]')).not.toBeNull()
       const main = container.querySelector<HTMLElement>('.run-report-main')!
       expect(main.querySelector('[aria-label="Results by group and transaction"]')).not.toBeNull()
-      expect(main.textContent?.split('85%')).toHaveLength(2)
+      expect(container.textContent?.split('85%')).toHaveLength(2)
       expect(main.querySelector('.run-report-confidence summary')?.textContent).toBe('Confidence: Review — 85% evidence, 1 telemetry warning')
       expect(main.textContent).not.toContain('Evidence coverage is')
       // The Run outcome hands its coverage rows to the chip.
@@ -1596,19 +1617,23 @@ describe('RunReportPage', () => {
         },
         sections: [],
       })
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       // Named transactions is this report's default population; one request, made once it is known.
       expect(mocks.api.getTestReportAnnotations).toHaveBeenCalledTimes(1)
       expect(mocks.api.getTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', { population: 'transaction' })
-      const commentary = container.querySelector<HTMLElement>('.run-report-commentary-summary')!
+      // The commentary is off the reading surface, in Review & sign-off.
+      expect(container.textContent).not.toContain('Checkout held 41.9 TPS.')
+      await openReview(container)
+      const commentary = document.body.querySelector<HTMLElement>('.run-report-commentary-summary')!
       expect(commentary.textContent).toContain('Checkout held 41.9 TPS.')
       expect(commentary.textContent).toContain('written for Requests / actions')
 
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       expect(mocks.api.getTestReportAnnotations).toHaveBeenLastCalledWith('run-1', 'executive', { population: 'action' })
-      expect(container.querySelector('.run-report-commentary-summary')?.textContent).not.toContain('written for')
+      expect(document.body.querySelector('.run-report-commentary-summary')?.textContent).toContain('Checkout held 41.9 TPS.')
+      expect(document.body.querySelector('.run-report-commentary-summary')?.textContent).not.toContain('written for')
     })
 
     it('makes one annotations request on a population link, and one after a run change', async () => {
@@ -1637,13 +1662,14 @@ describe('RunReportPage', () => {
         mocks.api.getTestReportAnnotations.mockClear()
         await act(async () => root.render(<RunReportPage testId="run-2" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         mocks.polling.test = { ...buildTest('COMPLETE'), id: 'run-2' }
-        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="summary" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         // None named: the report gets a moment to settle the default, then the server default is used.
         expect(mocks.api.getTestReportAnnotations).not.toHaveBeenCalled()
         await act(async () => { vi.advanceTimersByTime(1600) })
         expect(mocks.api.getTestReportAnnotations.mock.calls).toEqual([['run-2', 'executive', { population: undefined }]])
         await act(async () => { await Promise.resolve() })
-        expect(buttonByText(container, 'Save verdict')?.disabled).toBe(false)
+        await openReview(container)
+        expect(buttonByText(document.body, 'Save verdict')?.disabled).toBe(false)
       } finally {
         vi.useRealTimers()
       }
@@ -1659,10 +1685,11 @@ describe('RunReportPage', () => {
         },
         sections: [],
       })
-      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
-      await changeTextarea(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Accepted for release')
-      await act(async () => buttonByText(container, 'Save verdict')?.click())
+      await openReview(container)
+      await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Accepted for release')
+      await act(async () => buttonByText(document.body, 'Save verdict')?.click())
       await flush()
       expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
         executive_narrative: 'Requests held 83.8 per second.',
@@ -1678,12 +1705,278 @@ describe('RunReportPage', () => {
       await flush()
       const topic = 'Switch KPIs, group tables, and SLA scoreboards between named business transactions'
       await act(async () => { container.querySelector('[data-help-topic="population"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await openRail(container)
       const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('aside button[role="tab"]')).find(b => b.textContent?.includes('Contextual help'))
       await act(async () => { helpTab?.click() })
       expect(container.querySelector('aside')?.textContent).toContain(topic)
       await act(async () => root.render(page('engineer')))
       await flush()
       expect(container.querySelector('aside')?.textContent).toContain(topic)
+    })
+  })
+
+  describe('one entry point each, one findings list, authoring off the reading surface, one event list', () => {
+    const failingReport = (extra: Record<string, unknown> = {}) => ({
+      manifest: {},
+      overview: {},
+      metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } },
+      completeness: { score_pct: 100, findings: [] },
+      verdict: { status: 'Fail', failed: true, conditional: false, explanation: '1 of 1 transaction exceeded P95 ≤ 800 ms.', reasons: [{ kind: 'latency', criterion: 'P95 ≤ 800 ms', limit: 800, unit: 'ms', failed: 1, evaluated: 1 }] },
+      metric_sla_results: [{
+        sla: { id: 'm1', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true, provenance: 'system_default' },
+        status: 'fail', unit: 'ms', observed: 180, series_evaluated: 1, series_breached: 1, series_not_evaluated: 0, coverage_pct: 100, message: '',
+      }],
+      error_patterns: [{ signature: 'HTTP 500', sample: 'HTTP 500', count: 2, first_seen: '', latest_seen: '' }],
+      ...extra,
+    }) as unknown as RunArchiveReport
+    const buttonsNamed = (root: ParentNode, pattern: RegExp) => Array.from(root.querySelectorAll('button, a')).filter(node => pattern.test(node.textContent?.trim() || ''))
+
+    it('has exactly one export button and one notes button, and the rail opens on selection', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      await openRail(container)
+      expect(buttonsNamed(document.body, /^Export/)).toHaveLength(1)
+      expect(buttonsNamed(document.body, /^Run notes$/)).toHaveLength(1)
+      // Collapsed again, a selection opens it on its details.
+      await act(async () => container.querySelector<HTMLButtonElement>('aside .ux-panel-toggle, aside button[aria-expanded="true"]')!.click())
+      expect(container.querySelector('[data-testid="run-report-right-rail"]')).toBeNull()
+      await act(async () => buttonByText(container, 'Inspect Checkout SLA')!.click())
+      expect(container.querySelector('[data-testid="run-report-rail-transaction"]')?.textContent).toContain('Checkout')
+    })
+
+    it('keeps the notes entry in the top bar alone when the shell has one', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport()
+      function TopBar() {
+        const contribution = useActiveTopbarContribution()
+        return <header data-testid="top-bar">{contribution?.secondaryActions?.map(action => <button key={action.id} type="button" onClick={action.onClick}>{action.label}</button>)}</header>
+      }
+      await act(async () => root.render(<TopbarContributionProvider><TopBar /><RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></TopbarContributionProvider>))
+      await flush()
+      await openRail(container)
+      expect(buttonsNamed(document.body, /^Run notes$/)).toHaveLength(1)
+      expect(buttonsNamed(container.querySelector('[data-testid="top-bar"]')!, /^Run notes$/)).toHaveLength(1)
+      expect(buttonsNamed(document.body, /^Export/)).toHaveLength(1)
+    })
+
+    it('surfaces failing metric SLAs in the one Findings list, and Review opens the metric SLA scoreboard', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const findings = container.querySelector<HTMLElement>('[aria-label="Findings"]')!
+      expect(findings.querySelector('h2')?.textContent).toBe('Findings')
+      expect(Array.from(findings.querySelectorAll('li'), item => item.getAttribute('data-finding-id'))).toEqual(['sla-breach', 'metric-slas', 'error-patterns'])
+      // The SLA breach is the verdict's explanation, as written.
+      expect(findings.querySelector('[data-finding-id="sla-breach"]')?.textContent).toContain('1 of 1 transaction exceeded P95 ≤ 800 ms.')
+      expect(findings.querySelector('[data-finding-id="metric-slas"]')?.textContent).toContain('Metric SLAs: 1 failed.')
+      expect(container.textContent).not.toContain('Findings and next steps')
+      expect(container.textContent).not.toContain('Top risks')
+      await act(async () => buttonByText(findings, 'Review metric SLAs')!.click())
+      expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'performance' }))
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const scoreboard = container.querySelector('[data-report-focus="metric-slas"]')
+      expect(scoreboard).not.toBeNull()
+      expect(scoreboard!.contains(document.activeElement)).toBe(true)
+    })
+
+    it('folds findings past seven under Show all', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport({
+        generated_findings: Array.from({ length: 8 }, (_, index) => ({ id: `F-${index + 1}`, title: `Host check ${index + 1}`, severity: 'minor', observed: 'Out of range.' })),
+      })
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const findings = container.querySelector<HTMLElement>('[aria-label="Findings"]')!
+      expect(findings.querySelectorAll('li')).toHaveLength(7)
+      const showAll = buttonByText(findings, 'Show all 11')!
+      expect(showAll.getAttribute('aria-expanded')).toBe('false')
+      await act(async () => showAll.click())
+      expect(findings.querySelectorAll('li')).toHaveLength(11)
+    })
+
+    it('keeps form controls off the Summary; Review & sign-off opens for editors only and asks before dropping unsaved edits', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const summary = () => container.querySelector<HTMLElement>('[role="tabpanel"]')!
+      expect(summary().querySelectorAll('textarea, select, input')).toHaveLength(0)
+      expect(summary().textContent).not.toContain('Run timeline annotations')
+      expect(summary().textContent).not.toContain('Edit commentary')
+      expect(summary().querySelector('[data-testid="verdict-readonly"]')).not.toBeNull()
+      // A viewer gets the read-only drawer instead of the sign-off.
+      expect(buttonByText(container, 'Review & sign-off')).toBeUndefined()
+      expect(buttonByText(container, 'Commentary & notes')).toBeTruthy()
+
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(summary().querySelectorAll('textarea, select, input')).toHaveLength(0)
+      await openReview(container)
+      const drawer = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(drawer.textContent).toContain('Review & sign-off')
+      expect(drawer.querySelector('[data-testid="verdict"]')).not.toBeNull()
+      expect(drawer.textContent).toContain('Run timeline annotations')
+      expect(buttonByText(drawer, 'Edit commentary & findings')).toBeTruthy()
+
+      await changeTextarea(drawer.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Unsaved rationale')
+      // The suite's confirmation answers through window.confirm: keep editing first, then discard.
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+      try {
+        await act(async () => buttonByText(drawer, 'Close')!.click())
+        await flush()
+        expect(confirm).toHaveBeenLastCalledWith('Discard the unsaved assessment or annotation and close?')
+        expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('Unsaved rationale')
+        await act(async () => buttonByText(document.body.querySelector('[role="dialog"]')!, 'Close')!.click())
+        await flush()
+        expect(confirm).toHaveBeenCalledTimes(2)
+      } finally {
+        confirm.mockRestore()
+      }
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+      // Reopened, it shows what is saved.
+      await openReview(container)
+      expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('')
+      expect(mocks.api.saveTestReportAnnotations).not.toHaveBeenCalled()
+    })
+
+    it('a scoreboard row filters the Events card instead of opening a second pane', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport({ manifest: { exemplar_count: 4 } })
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      await act(async () => buttonByText(container, 'Inspect Checkout SLA')!.click())
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="diagnostics" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const cards = container.querySelectorAll('section[aria-label="Events"]')
+      expect(cards).toHaveLength(1)
+      expect(container.querySelectorAll('[data-report-focus="transaction-drilldown"]')).toHaveLength(1)
+      expect(container.textContent).not.toContain('Captured trace exemplars')
+      expect(mocks.api.getTestArchiveExemplars).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ name: 'Checkout' }), expect.anything())
+    })
+
+    it('opens the Events card on archived events when no exemplar was kept, and the timeline window filters them', async () => {
+      mocks.polling.test = { ...buildTest('COMPLETE'), started_at: '2026-11-28T15:00:00Z' }
+      mocks.archiveModel.archiveReport = failingReport()
+      const local = (iso: string) => {
+        const at = new Date(iso)
+        const pad = (value: number) => String(value).padStart(2, '0')
+        return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
+      }
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="diagnostics" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const card = container.querySelector<HTMLElement>('section[aria-label="Events"]')!
+      expect(card.querySelector('[aria-pressed="true"], [aria-checked="true"]')?.textContent).toBe('All archived events')
+      // The manifest counts none (as an old archive does): one request found none.
+      expect(mocks.api.getTestArchiveExemplars).toHaveBeenCalledTimes(1)
+      expect(card.querySelector('.run-report-events-window')?.textContent).toContain('Timeline time window: 1:00 to 2:00 elapsed.')
+      expect(mocks.archiveModel.onArchiveTransactionFilterChange).toHaveBeenCalledWith('timeFrom', local('2026-11-28T15:01:00Z'))
+      expect(mocks.archiveModel.onArchiveTransactionFilterChange).toHaveBeenCalledWith('timeTo', local('2026-11-28T15:02:00Z'))
+    })
+
+    it('clears the zoom window it applied when the next run opens on the whole run', async () => {
+      // The archive model keeps its filters across runs; this one records what was written.
+      const filters = mocks.archiveModel.archiveTransactionFilters as Record<string, string>
+      const original = { ...filters }
+      const onChange = mocks.archiveModel.onArchiveTransactionFilterChange
+      mocks.archiveModel.onArchiveTransactionFilterChange = vi.fn((field: string, value: string) => { filters[field] = value })
+      try {
+        mocks.polling.test = { ...buildTest('COMPLETE'), started_at: '2026-11-28T15:00:00Z' }
+        mocks.archiveModel.archiveReport = failingReport()
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="diagnostics" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        expect(filters.timeFrom).not.toBe('')
+        expect(filters.timeTo).not.toBe('')
+        mocks.polling.test = { ...buildTest('COMPLETE'), id: 'run-2', started_at: '2026-11-28T16:00:00Z' }
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="diagnostics" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        expect(filters.timeFrom).toBe('')
+        expect(filters.timeTo).toBe('')
+        expect(container.querySelector('.run-report-events-window')).toBeNull()
+
+        // A time the reader typed is theirs: a later whole-run view leaves it alone.
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="diagnostics" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        filters.timeFrom = '2026-11-28T16:00:30'
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="diagnostics" viewQuery="" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        expect(filters.timeFrom).toBe('2026-11-28T16:00:30')
+        expect(filters.timeTo).toBe('')
+        // A one-sided window writes only its side: the typed start stays.
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="diagnostics" viewQuery="to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        expect(filters.timeFrom).toBe('2026-11-28T16:00:30')
+        expect(filters.timeTo).not.toBe('')
+      } finally {
+        Object.assign(filters, original)
+        mocks.archiveModel.onArchiveTransactionFilterChange = onChange
+      }
+    })
+
+    it('closes without a prompt after a timeline annotation is added at a time past the start', async () => {
+      mocks.polling.test = { ...buildTest('COMPLETE'), started_at: '2026-05-12T20:00:00Z' }
+      mocks.archiveModel.archiveReport = failingReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      await openReview(container)
+      const drawer = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      const setInput = async (label: string, value: string) => {
+        const input = Array.from(drawer.querySelectorAll('label')).find(node => node.textContent?.startsWith(label))!.querySelector('input')!
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value)
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+      }
+      await setInput('Annotation elapsed seconds', '12')
+      await setInput('Annotation label', 'Deploy')
+      await act(async () => drawer.querySelector('form.run-annotations-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+      await flush()
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      try {
+        await act(async () => buttonByText(drawer, 'Close')!.click())
+        await flush()
+        expect(confirm).not.toHaveBeenCalled()
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+      } finally {
+        confirm.mockRestore()
+      }
+    })
+
+    it('opens a read-only Commentary & notes drawer for readers without edit rights', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport()
+      mocks.api.getTestReportAnnotations.mockResolvedValue({
+        annotations: {
+          test_id: 'run-1', profile: 'executive', title: '', prepared_by: '', executive_narrative: 'Checkout held its target.', section_comments: {},
+          verdict_override: 'Conditional Pass', verdict_explanation: 'Stub limits throughput.', findings: [], updated_at: 'rev-1', updated_by: 'analyst',
+        },
+        sections: [],
+      })
+      const { request } = await import('../hooks/apiClient')
+      ;(request as Mock).mockResolvedValue({ revision: 1, annotations: [{ id: 'a1', timestamp: '2026-05-12T20:01:00Z', label: 'Deploy', text: 'Version 2 rolled out', created_by: 'ops' }] })
+      try {
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        const opener = buttonByText(container, 'Commentary & notes')!
+        await act(async () => opener.click())
+        await flush()
+        const drawer = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+        expect(drawer.textContent).toContain('Commentary & notes')
+        expect(drawer.textContent).toContain('Checkout held its target.')
+        expect(drawer.querySelector('[data-testid="verdict-readonly"]')?.textContent).toContain('Conditional Pass')
+        const notes = Array.from(drawer.querySelectorAll('details')).find(node => node.textContent?.includes('Run timeline annotations'))!
+        notes.open = true
+        expect(drawer.textContent).toContain('Deploy')
+        expect(drawer.textContent).toContain('Version 2 rolled out')
+        expect(drawer.querySelectorAll('textarea, select, input')).toHaveLength(0)
+        expect(buttonByText(drawer, 'Edit commentary')).toBeUndefined()
+        expect(buttonByText(drawer, 'Delete annotation')).toBeUndefined()
+      } finally {
+        ;(request as Mock).mockResolvedValue({ revision: 0, annotations: [] })
+      }
     })
   })
 })
@@ -1694,6 +1987,21 @@ async function flush() {
     await Promise.resolve()
     await Promise.resolve()
   })
+}
+
+/** Opens the Review & sign-off drawer (editors only); its content renders in a dialog layer on the body. */
+async function openReview(container: HTMLElement) {
+  const opener = buttonByText(container, 'Review & sign-off')
+  expect(opener).toBeTruthy()
+  await act(async () => opener!.click())
+  await flush()
+}
+
+/** Opens the details rail, which is collapsed until something is selected. */
+async function openRail(container: HTMLElement) {
+  const restore = container.querySelector<HTMLButtonElement>('.settings-right-rail-restore')
+  expect(restore).toBeTruthy()
+  await act(async () => restore!.click())
 }
 
 function buttonByText(root: HTMLElement, text: string) {

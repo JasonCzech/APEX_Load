@@ -26,4 +26,28 @@ describe('RunReportVerdictBanner', () => {
     expect(container.querySelector('select')).not.toBeNull()
     expect(container.querySelector('textarea')).not.toBeNull()
   })
+
+  it('shows the saved analyst assessment read-only beside the computed verdict', async () => {
+    const report = { overview: {}, verdict: { status: 'Fail', failed: true, conditional: false, explanation: '3 of 4 transactions exceeded P95 ≤ 800 ms.' } } as unknown as RunArchiveReport
+    const annotations = {
+      test_id: 'run-1', profile: 'executive', title: '', prepared_by: '', executive_narrative: '', section_comments: {}, updated_at: '', updated_by: '',
+      verdict_override: 'Conditional Pass', verdict_explanation: 'Accepted: the breach is the payment stub.', verdict_updated_by: 'analyst', verdict_profile: 'engineer',
+    }
+    await act(async () => root.render(<RunReportVerdictBanner readOnly report={report} annotations={annotations} />))
+    const banner = container.querySelector('[aria-label="Analyst assessment"]')!
+    expect(banner.querySelector('.run-report-verdict-readonly')?.textContent).toBe('Computed Fail · Analyst: Conditional pass — Accepted: the breach is the payment stub.')
+    expect(banner.textContent).toContain('Set by analyst from the Engineer report.')
+    // Nothing to edit on the reading surface.
+    expect(container.querySelectorAll('select, textarea, input, button')).toHaveLength(0)
+
+    const none = { ...annotations, verdict_override: '', verdict_explanation: '' }
+    await act(async () => root.render(<RunReportVerdictBanner readOnly report={report} annotations={none} />))
+    expect(container.querySelector('.run-report-verdict-readonly')?.textContent).toBe('Computed Fail · Analyst: no assessment recorded')
+    expect(container.querySelectorAll('select, textarea, input, button')).toHaveLength(0)
+    // Nothing is said about the assessment while it loads, and a failed load says so.
+    await act(async () => root.render(<RunReportVerdictBanner readOnly report={report} annotations={null} loading />))
+    expect(container.querySelector('.run-report-verdict-readonly')?.textContent).toBe('Computed Fail')
+    await act(async () => root.render(<RunReportVerdictBanner readOnly report={report} annotations={null} unavailable />))
+    expect(container.querySelector('.run-report-verdict-readonly')?.textContent).toBe('Computed Fail · Analyst assessment unavailable')
+  })
 })

@@ -2184,6 +2184,12 @@ export interface RunArchiveOverview {
   peak_target_tps?: number
   max_throughput_gap_pct?: number
   throughput_missed_intervals?: number
+  /**
+   * A paced VUser run's throughput judged stage by stage against the pace
+   * each load stage could deliver. When present, findings use it instead of
+   * throughput_missed_intervals.
+   */
+  throughput_attainment?: RunArchiveThroughputAttainment | null
   peak_active_vusers: number
   browser?: BrowserLiveMetrics
   telemetry?: RunArchiveTelemetrySummary
@@ -2200,6 +2206,22 @@ export interface RunArchiveOverview {
     over_windows: number
     under_windows: number
   }
+}
+
+export interface RunArchiveThroughputAttainment {
+  basis: string
+  /** The unit of every stage's expected and achieved rate. */
+  unit?: string
+  stages: Array<{
+    group: string
+    stage_index: number
+    name?: string
+    expected: number
+    achieved: number
+    intervals: number
+    missed: boolean
+  }>
+  missed_stages: number
 }
 
 export interface RunArchiveLoadModelGoals {
