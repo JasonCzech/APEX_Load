@@ -1132,6 +1132,10 @@ type RunArchiveOverview struct {
 	LoadModelGoals            *RunArchiveLoadModelGoals   `json:"load_model_goals,omitempty"`
 	GoalCompletion            *RunArchiveGoalCompletion   `json:"goal_completion,omitempty"`
 	GoalAttainment            *RunArchiveGoalAttainment   `json:"goal_attainment,omitempty"`
+	// ThroughputAttainment judges a paced VUser run stage by stage. When it is
+	// present, findings read it instead of ThroughputMissedIntervals, which
+	// compares every interval with the full-load target.
+	ThroughputAttainment *RunArchiveThroughputAttainment `json:"throughput_attainment,omitempty"`
 }
 
 // RunArchiveGoalAttainment states a goal or traffic-profile run's TPS goal
@@ -1210,7 +1214,13 @@ type RunArchiveActionStats struct {
 	P95Ms              float64                      `json:"p95_ms,omitempty"`
 	P99Ms              float64                      `json:"p99_ms,omitempty"`
 	PercentileQuality  string                       `json:"percentile_quality,omitempty"`
-	durations          []float64
+	// Origin is set on by_transaction rows only: "script" for a transaction
+	// the script names, "auto_request" for an automatic per-request
+	// transaction (its name is an action of the run's request population).
+	// Omitted when the archive's requests went unclassified, so there is no
+	// request population to compare with.
+	Origin    string `json:"origin,omitempty"`
+	durations []float64
 	// javaHTTPActions counts actual java_http actions, which JavaHTTP.Population
 	// reports; enclosing transactions and other protocols' actions are excluded.
 	javaHTTPActions int64

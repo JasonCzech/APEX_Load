@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { terminalRunReportView, scenarioRouteForAuthoringState, scriptsPageStep, scriptsPageStepDepth, APP_HISTORY_INDEX_KEY, handleGuardedRouteChange, mergeAppViewWithWorkspace, navPageForAppView, normalizeReportViewForFeatureFlag, parseAppViewFromHash, parseDesktopDeepLink, projectAssetForAppView, readAppHistoryIndex, recoveryViewForUnscopedProjectAsset, resetProjectScopedAssetView, scopeAppViewToProject, scopeAppViewToWorkspace, scriptsRouteForAuthoringState, testIdForAppView, unscopedProjectAssetForAppView, viewToLocationHash, withAppHistoryIndex, workspaceScopeForAppView, type AppView } from './appRouting'
+import { parseReportViewState, reportLinkWithViewState, reportViewQuery, type ReportViewState } from './components/runReport/reportViewState'
+import { REPORT_VIEW_QUERY_KEYS, terminalRunReportView, scenarioRouteForAuthoringState, scriptsPageStep, scriptsPageStepDepth, APP_HISTORY_INDEX_KEY, handleGuardedRouteChange, mergeAppViewWithWorkspace, navPageForAppView, normalizeReportViewForFeatureFlag, parseAppViewFromHash, parseDesktopDeepLink, projectAssetForAppView, readAppHistoryIndex, recoveryViewForUnscopedProjectAsset, resetProjectScopedAssetView, scopeAppViewToProject, scopeAppViewToWorkspace, scriptsRouteForAuthoringState, testIdForAppView, unscopedProjectAssetForAppView, viewToLocationHash, withAppHistoryIndex, workspaceScopeForAppView, type AppView } from './appRouting'
 
 describe('appRouting', () => {
   it('round-trips analysis baseline and population into a transaction report', () => {
@@ -652,6 +653,101 @@ it('round trips Help articles, section links, and API searches through workspace
 it('round-trips an immutable baseline comparison without losing the run scope', () => {
   const view = { page: 'report' as const, testId: 'run/123', section: 'comparison' as const, comparisonId: 'comparison-1', projectId: 'project-1' }
   expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+})
+
+describe('report view state', () => {
+  const state: ReportViewState = {
+    graphs: ['vusers', 'throughput', 'p99'],
+    tx: ['Checkout & pay', 'Search, by name', '100% cached'],
+    txOnly: true,
+    from: 60000,
+    to: 185250,
+    sort: { key: 'p95', dir: 'asc' },
+    result: 'fail',
+    stage: true,
+  }
+
+  it('round-trips every view-state key through the report route', () => {
+    const view: AppView = { page: 'report', testId: 'run/1', section: 'performance', lens: 'engineer', reportViewQuery: reportViewQuery(state), projectId: 'p1' }
+    const hash = viewToLocationHash(view)
+    const params = new URLSearchParams(hash.split('?')[1])
+    expect(Object.fromEntries(params)).toEqual({
+      section: 'performance', lens: 'engineer', projectId: 'p1',
+      graphs: 'vusers,throughput,p99', tx: 'Checkout & pay,Search%2C by name,100%25 cached', txonly: '1',
+      from: '60000', to: '185250', sort: 'p95:asc', result: 'fail', stage: '1',
+    })
+    const parsed = parseAppViewFromHash(hash)
+    expect(parsed).toEqual(view)
+    expect(parsed.page === 'report' && parseReportViewState(parsed.reportViewQuery)).toEqual(state)
+    // Each key travels alone as well as with the others.
+    for (const key of REPORT_VIEW_QUERY_KEYS) {
+      const one = new URLSearchParams([[key, params.get(key)!]]).toString()
+      const alone = parseAppViewFromHash(`#/report/run-1?${one}`)
+      expect(alone, key).toEqual({ page: 'report', testId: 'run-1', reportViewQuery: one })
+      expect(viewToLocationHash(alone), key).toBe(`#/report/run-1?${one}`)
+    }
+  })
+
+  it('leaves the default view out of the address', () => {
+    expect(reportViewQuery({})).toBe('')
+    expect(reportViewQuery({ txOnly: false, stage: false, tx: [], sort: { key: 'result', dir: 'desc' } })).toBe('')
+    expect(viewToLocationHash({ page: 'report', testId: 'run-1', reportViewQuery: reportViewQuery({}) })).toBe('#/report/run-1')
+    expect(parseAppViewFromHash('#/report/run-1?section=summary')).toEqual({ page: 'report', testId: 'run-1', section: 'summary' })
+    // An emptied timeline is a choice, not the default graphs.
+    expect(reportViewQuery({ graphs: [] })).toBe('graphs=none')
+    expect(parseReportViewState('graphs=none')).toEqual({ graphs: [] })
+  })
+
+  it('drops unknown values silently', () => {
+    const parsed = parseAppViewFromHash('#/report/run-1?graphs=bogus,p99,vusers,nope&tx=A,,A&txonly=yes&from=abc&to=12.5&sort=name:sideways&result=maybe&stage=true&zoom=1')
+    // The routing layer keeps the keys it knows; their values are read by the report.
+    expect(parsed).toMatchObject({ page: 'report', testId: 'run-1' })
+    expect(parsed.page === 'report' && parseReportViewState(parsed.reportViewQuery)).toEqual({ graphs: ['vusers', 'p99'], tx: ['A'] })
+    expect(parsed.page === 'report' && parsed.reportViewQuery).not.toContain('zoom')
+    expect(parseReportViewState('graphs=bogus')).toEqual({})
+    expect(parseReportViewState('sort=bogus:asc&result=all')).toEqual({})
+    expect(parseReportViewState('sort=result:desc')).toEqual({})
+    expect(parseReportViewState('sort=result:asc&result=not_observed')).toEqual({ sort: { key: 'result', dir: 'asc' }, result: 'not_observed' })
+    // A window that ends before it starts is no window; one bound alone is kept.
+    expect(parseReportViewState('from=5000&to=1000')).toEqual({})
+    expect(parseReportViewState('from=5000')).toEqual({ from: 5000 })
+    expect(parseReportViewState('from=-250&to=1000')).toEqual({ from: -250, to: 1000 })
+    expect(parseReportViewState(undefined)).toEqual({})
+  })
+
+  it('caps graphs at six and transactions at twelve names, then at 1,500 characters of address', () => {
+    const everyGraph = parseReportViewState('graphs=vusers,throughput,latency,errors,slaMisses,p50,p90,p95,p99,cpu')
+    expect(everyGraph.graphs).toEqual(['vusers', 'throughput', 'latency', 'errors', 'slaMisses', 'p50'])
+    const names = Array.from({ length: 20 }, (_, index) => `Transaction ${index + 1}`)
+    expect(parseReportViewState(reportViewQuery({ tx: names })).tx).toEqual(names.slice(0, 12))
+    const long = Array.from({ length: 12 }, (_, index) => `${index}-${'x'.repeat(298)}`)
+    const kept = parseReportViewState(reportViewQuery({ tx: long })).tx!
+    expect(kept).toEqual(long.slice(0, 4))
+    expect(new URLSearchParams({ tx: kept.join(',') }).toString().length).toBeLessThanOrEqual(1500 + 'tx='.length)
+    // The routing layer bounds what it carries, whatever a pasted link holds.
+    const pasted = parseAppViewFromHash(`#/report/run-1?tx=${'y'.repeat(5000)}`)
+    expect(pasted.page === 'report' && pasted.reportViewQuery).toBe(`tx=${'y'.repeat(1500)}`)
+  })
+
+  it('does not reuse a key the report route already has', () => {
+    const view = parseAppViewFromHash('#/report/run-1?section=diagnostics&lens=audit&compare=run-0&comparison_id=c1&transaction=Checkout&population=transaction&analysis=rca-1&rev=2&hypothesis=h-1&window=2026-10-05T12:00:00.000Z~2026-10-05T12:05:00.000Z&focus=root-cause&projectId=p1&from=1000&to=2000')
+    expect(view).toEqual({
+      page: 'report', testId: 'run-1', section: 'diagnostics', lens: 'audit', compare: 'run-0', comparisonId: 'c1', transaction: 'Checkout', population: 'transaction',
+      analysis: 'rca-1', rev: '2', hypothesis: 'h-1', window: '2026-10-05T12:00:00.000Z~2026-10-05T12:05:00.000Z', focus: 'root-cause', projectId: 'p1', reportViewQuery: 'from=1000&to=2000',
+    })
+    expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+    const taken = ['section', 'tab', 'lens', 'compare', 'comparison_id', 'transaction', 'population', 'analysis', 'rev', 'hypothesis', 'window', 'focus', 'projectId', 'project', 'applicationId', 'application', 'releaseId', 'release']
+    expect(REPORT_VIEW_QUERY_KEYS.filter(key => taken.includes(key))).toEqual([])
+  })
+
+  it('keeps the view state when the report is rescoped, and rewrites a copied link in place', () => {
+    const view: AppView = { page: 'report', testId: 'run-1', reportViewQuery: 'from=1000&to=2000', projectId: 'p1' }
+    expect(scopeAppViewToWorkspace(view, { projectId: 'p2' })).toEqual({ ...view, projectId: 'p2' })
+    const link = reportLinkWithViewState('https://apex.example/app/#/report/run-1?section=performance&from=1&to=2&graphs=cpu&projectId=p1', { from: 60000, to: 120000 })
+    expect(link).toBe('https://apex.example/app/#/report/run-1?section=performance&projectId=p1&from=60000&to=120000')
+    expect(reportLinkWithViewState('https://apex.example/app/#/report/run-1?stage=1', {})).toBe('https://apex.example/app/#/report/run-1')
+    expect(reportLinkWithViewState('https://apex.example/app/', { stage: true })).toBe('https://apex.example/app/')
+  })
 })
 
 describe('activity route query', () => {

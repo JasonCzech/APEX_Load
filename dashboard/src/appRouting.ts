@@ -22,7 +22,10 @@ export type AppView = AppWorkspaceScope & (
   | { page: 'monitoring'; category?: MonitoringCategoryID; returnTo?: string }
   | { page: 'docs'; guidePage?: ApiGuideContentPageID; guideArticle?: string; guideSection?: string }
   | { page: 'command-center'; testId?: string; ccView?: CommandCenterRouteView }
-  | { page: 'report'; testId: string; lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; transaction?: string; population?: 'action' | 'transaction' | 'unknown'; focus?: ReportFocus } & RootCauseRouteState
+  // reportViewQuery is the report's view state (timeline graphs, transaction
+  // scope, zoom window, scoreboard sort and filter, load-stage view) as a query
+  // of REPORT_VIEW_QUERY_KEYS; runReport/reportViewState gives it its types.
+  | { page: 'report'; testId: string; lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; transaction?: string; population?: 'action' | 'transaction' | 'unknown'; focus?: ReportFocus; reportViewQuery?: string } & RootCauseRouteState
   // scenarioId opens that scenario in the builder, at scenarioStep when given.
   // scenarioDraftId opens that project scenario draft in the builder.
   // scenarioRunTab names a Run settings tab other than the scenario's own
@@ -105,12 +108,16 @@ const COMMAND_CENTER_ROUTE_VIEWS: readonly CommandCenterRouteView[] = ['analysis
 
 export const ACTIVITY_QUERY_KEYS = ['q', 'actor', 'type', 'action', 'after', 'before', 'page'] as const
 export const RESULTS_QUERY_KEYS = ['q', 'from', 'to', 'releaseFilter', 'status', 'archive', 'baseline', 'source', 'view', 'sort', 'dir', 'inspect', 'compare'] as const
+// The report's view state. None of these is a report route key already
+// (section, lens, compare, comparison_id, transaction, population, focus, the
+// root-cause analysis/rev/hypothesis/window, or the workspace scope).
+export const REPORT_VIEW_QUERY_KEYS = ['graphs', 'tx', 'txonly', 'from', 'to', 'sort', 'result', 'stage'] as const
 
-function filterQueryFromParams(params: URLSearchParams, keys: readonly string[]): string {
+function filterQueryFromParams(params: URLSearchParams, keys: readonly string[], limit = 240): string {
   const query = new URLSearchParams()
   for (const key of keys) {
     const value = params.get(key)
-    if (value) query.set(key, value.slice(0, key === 'compare' ? 600 : 240))
+    if (value) query.set(key, value.slice(0, key === 'compare' ? 600 : limit))
   }
   return query.toString()
 }
@@ -334,6 +341,8 @@ export function parseAppViewFromHash(hash: string): AppView {
       : rawSection === 'load-impact'
         ? 'load-impact'
         : undefined
+    // Twelve transaction names need more room than a filter value.
+    const reportViewQuery = filterQueryFromParams(params, REPORT_VIEW_QUERY_KEYS, 1500)
     return {
       page: 'report',
       testId: segments[1],
@@ -345,6 +354,7 @@ export function parseAppViewFromHash(hash: string): AppView {
       ...(transaction ? { transaction } : {}),
       ...(population === 'action' || population === 'transaction' || population === 'unknown' ? { population } : {}),
       ...(focus ? { focus } : {}),
+      ...(reportViewQuery ? { reportViewQuery } : {}),
       ...workspaceScope,
     }
   }
@@ -632,6 +642,9 @@ export function viewToLocationHash(view: AppView): string {
     if (view.hypothesis) params.set('hypothesis', view.hypothesis)
     if (view.window) params.set('window', view.window)
     if (view.focus) params.set('focus', view.focus)
+    new URLSearchParams(view.reportViewQuery).forEach((value, key) => {
+      if ((REPORT_VIEW_QUERY_KEYS as readonly string[]).includes(key)) params.set(key, value)
+    })
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/report/${encodeURIComponent(view.testId)}?${query}` : `#/report/${encodeURIComponent(view.testId)}`

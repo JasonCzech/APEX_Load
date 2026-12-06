@@ -137,8 +137,8 @@ describe('runReportModel', () => {
   })
 
   // The review's goal run asked for 20 TPS and delivered 24.5, and the report
-  // never said so. A goal run's scorecard now leads with that, in place of peak TPS.
-  it('states a goal run\'s delivered TPS against its goal in place of peak TPS', () => {
+  // never said so. A goal run's scorecard now leads with that, in place of peak throughput.
+  it('states a goal run\'s delivered throughput against its target in place of peak throughput', () => {
     const report = {
       overview: {
         transactions: 2935, errors: 0, error_pct: 0, avg_response_ms: 40, min_response_ms: 5, max_response_ms: 300,
@@ -151,9 +151,9 @@ describe('runReportModel', () => {
     expect(kpis).toHaveLength(6)
     expect(kpis.find(kpi => kpi.id === 'peakTps')).toBeUndefined()
     const goal = kpis.find(kpi => kpi.id === 'goalTps')
-    expect(goal).toMatchObject({ label: 'TPS delivered / goal', value: '24.5 / 20.0', delta: '6 of 12 10-second windows over goal', tone: 'warn' })
+    expect(goal).toMatchObject({ label: 'Throughput / target', value: '24.5 / 20.0 /s', delta: '6 of 12 10-second windows over target', tone: 'warn' })
 
     const onGoal = { ...report, overview: { ...report.overview, goal_attainment: { ...report.overview.goal_attainment!, within_windows: 12, over_windows: 0 } } } as RunArchiveReport
-    expect(buildReportKpis(onGoal, []).find(kpi => kpi.id === 'goalTps')).toMatchObject({ tone: 'good', delta: 'On goal (±10%) throughout' })
+    expect(buildReportKpis(onGoal, []).find(kpi => kpi.id === 'goalTps')).toMatchObject({ tone: 'good', delta: 'On target (±10%) throughout' })
   })
 })

@@ -1,15 +1,24 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import type { ReactNode } from 'react'
+import { act, useState } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MetricsHistoryPoint } from '../../types'
 import { transactionChartSeriesKey } from '../transactionChartSeries'
+import type { ReportViewState } from './reportViewState'
 import SynchronizedTimeline from './SynchronizedTimeline'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+// hover is the x value the mocked tooltip is asked to label; downloads are the chart exports.
+const probe = vi.hoisted(() => ({ hover: undefined as number | undefined, value: undefined as number | undefined, downloads: [] as Array<{ blob: Blob; filename: string }> }))
+
+vi.mock('../../utils/fileUtils', async importOriginal => ({
+  ...await importOriginal<typeof import('../../utils/fileUtils')>(),
+  downloadBlob: vi.fn(async (blob: Blob, filename: string) => { probe.downloads.push({ blob, filename }); return 'saved' as const }),
+}))
 
 vi.mock('recharts', () => {
   const Mock = ({ children }: { children?: ReactNode }) => <g>{children}</g>
@@ -26,8 +35,16 @@ vi.mock('recharts', () => {
     ReferenceArea: ({ x1, x2 }: { x1?: string; x2?: string }) => <path data-testid="mock-reference-area" data-x1={x1 || ''} data-x2={x2 || ''} />,
     ReferenceLine: ({ x, y }: { x?: string | number; y?: number }) => <path data-testid="mock-reference-line" data-x={String(x ?? '')} data-y={String(y ?? '')} />,
     ResponsiveContainer: ({ children }: { children?: ReactNode }) => <div data-testid="mock-responsive">{children}</div>,
-    Tooltip: Mock,
-    XAxis: Mock,
+    // The tooltip labels the probed x value; the axis labels the ends of its domain.
+    Tooltip: ({ labelFormatter, formatter }: { labelFormatter?: (value: unknown) => unknown; formatter?: (value: unknown, name: unknown) => unknown[] }) => (
+      <>
+        <text data-testid="mock-tooltip">{probe.hover !== undefined && labelFormatter ? String(labelFormatter(probe.hover)) : ''}</text>
+        <text data-testid="mock-tooltip-value">{probe.value !== undefined && formatter ? String(formatter(probe.value, 'series')[0]) : ''}</text>
+      </>
+    ),
+    XAxis: ({ tickFormatter, domain }: { tickFormatter?: (value: unknown, index: number) => string; domain?: unknown }) => (
+      <text data-testid="mock-x-axis">{tickFormatter && Array.isArray(domain) ? domain.map((value, index) => tickFormatter(value, index)).join(' | ') : ''}</text>
+    ),
     YAxis: Mock,
   }
 })
@@ -68,6 +85,9 @@ describe('SynchronizedTimeline', () => {
   afterEach(async () => {
     await act(async () => root.unmount())
     container.remove()
+    probe.hover = undefined
+    probe.value = undefined
+    probe.downloads = []
   })
 
   it('renders four synced lanes with SLA lines, breach bands, and baseline overlays', async () => {
@@ -183,14 +203,14 @@ describe('SynchronizedTimeline', () => {
     const end = container.querySelector('[aria-label="Timeline window end"]') as HTMLInputElement
     expect(start.min).toBe('0')
     expect(end.max).toBe('3')
-    expect(start.getAttribute('aria-valuetext')).toBe('00')
+    expect(start.getAttribute('aria-valuetext')).toBe('0:00')
     for (const [input, value] of [[start, '1'], [end, '2']] as const) {
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value)
         input.dispatchEvent(new Event('input', { bubbles: true }))
       })
     }
-    expect(start.getAttribute('aria-valuetext')).toBe('01')
+    expect(start.getAttribute('aria-valuetext')).toBe('0:01')
     // Both thumbs share one track; a thumb stops at the other.
     expect(start.closest('.run-report-timeline-window-range')).toBe(end.closest('.run-report-timeline-window-range'))
     await act(async () => {
@@ -207,7 +227,7 @@ describe('SynchronizedTimeline', () => {
     const charts = Array.from(container.querySelectorAll('[data-testid="mock-chart"]'))
     expect(charts.every(chart => chart.getAttribute('data-length') === '2')).toBe(true)
     await act(async () => button('Graphs').click())
-    await act(async () => checkbox('P99 Response Time').click())
+    await act(async () => checkbox('P99 response time').click())
     const addedChart = container.querySelector('[data-lane="p99"] [data-testid="mock-chart"]')
     expect(addedChart?.getAttribute('data-length')).toBe('2')
     expect(addedChart?.getAttribute('data-sync-id')).toBe('metrics')
@@ -237,17 +257,17 @@ describe('SynchronizedTimeline', () => {
     await act(async () => button('Graphs').click())
     expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(24)
     expect(checkbox('CPU Usage').disabled).toBe(true)
-    await act(async () => checkbox('P50 Response Time').click())
-    await act(async () => checkbox('P99 Response Time').click())
+    await act(async () => checkbox('P50 response time').click())
+    await act(async () => checkbox('P99 response time').click())
     expect(container.querySelectorAll('[data-testid="mock-chart"]')).toHaveLength(6)
-    expect(checkbox('P90 Response Time').disabled).toBe(true)
+    expect(checkbox('P90 response time').disabled).toBe(true)
     expect(checkbox('VUsers').disabled).toBe(false)
     expect(container.textContent).toContain('Remove a graph to add another.')
     await act(async () => checkbox('VUsers').click())
-    expect(checkbox('P90 Response Time').disabled).toBe(false)
+    expect(checkbox('P90 response time').disabled).toBe(false)
     await inputValue(container.querySelector('input[type="search"]')!, 'p90')
     expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(1)
-    await act(async () => checkbox('P90 Response Time').click())
+    await act(async () => checkbox('P90 response time').click())
     expect(container.querySelector('[data-lane="p90"] [data-key="p90"]')).not.toBeNull()
     await act(async () => button('Restore defaults').click())
     expect(container.querySelectorAll('[data-testid="mock-chart"]')).toHaveLength(4)
@@ -311,13 +331,13 @@ describe('SynchronizedTimeline', () => {
     const choices = container.querySelector('[aria-label="Transaction selection"]')!
     await act(async () => choices.querySelector<HTMLInputElement>('input')!.click()) // Checkout has no P99.
     await act(async () => button('Graphs').click())
-    expect(checkbox('P99 Response Time').disabled).toBe(true)
+    expect(checkbox('P99 response time').disabled).toBe(true)
     await act(async () => button('Transactions').click())
     const searchChoice = Array.from(container.querySelectorAll<HTMLLabelElement>('[aria-label="Transaction selection"] label')).find(label => label.textContent === 'Search')!
     await act(async () => searchChoice.querySelector<HTMLInputElement>('input')!.click())
     await act(async () => button('Graphs').click())
-    expect(checkbox('P99 Response Time').disabled).toBe(false)
-    await act(async () => checkbox('P99 Response Time').click())
+    expect(checkbox('P99 response time').disabled).toBe(false)
+    await act(async () => checkbox('P99 response time').click())
     const lines = Array.from(container.querySelectorAll('[data-lane="p99"] [data-testid="mock-line"]'))
     expect(lines.map(line => line.getAttribute('data-key'))).toEqual([transactionChartSeriesKey('Search', 'p99')])
   })
@@ -337,7 +357,7 @@ describe('SynchronizedTimeline', () => {
     for (const input of Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]:checked'))) await act(async () => input.click())
     expect(container.textContent).toContain('No graphs selected.')
   })
-  it('applies relative and UTC time ranges to every lane, validates bounds, and resets', async () => {
+  it('applies relative and local clock time ranges to every lane, validates bounds, and resets', async () => {
     await act(async () => root.render(<SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" data={[0, 1, 2, 3].map(i => samplePoint(String(i).padStart(2, '0'), 100, 0))} />))
     const form = container.querySelector('form')!
     const [start, end] = Array.from(form.querySelectorAll<HTMLInputElement>('input'))
@@ -351,19 +371,29 @@ describe('SynchronizedTimeline', () => {
     expect(form.querySelector('[role="alert"]')).not.toBeNull()
     expect((container.querySelector('[aria-label="Timeline window end"]') as HTMLInputElement).value).toBe('2')
     await act(async () => { const mode = form.querySelector('select')!; mode.value = 'clock'; mode.dispatchEvent(new Event('change', { bubbles: true })) })
-    await inputValue(start, '20:00:02')
+    // Clock time is the viewer's: a bare time is local, on the run's local
+    // date; an ISO timestamp names its own zone. The hint keeps the UTC range.
+    expect(form.querySelector('select')!.selectedOptions[0].textContent).toBe('Clock time (local)')
+    expect(form.textContent).toContain('Recorded range in UTC: 2026-05-12T20:00:00.000Z – 2026-05-12T20:00:03.000Z.')
+    const local = new Date('2026-05-12T20:00:02Z')
+    const pad = (value: number) => String(value).padStart(2, '0')
+    await inputValue(start, `${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}`)
     await inputValue(end, '2026-05-12T20:00:03Z')
     await apply()
     expect((container.querySelector('[aria-label="Timeline window start"]') as HTMLInputElement).value).toBe('2')
     expect((container.querySelector('[aria-label="Timeline window end"]') as HTMLInputElement).value).toBe('3')
     await act(async () => button('Reset zoom').click())
     expect(Array.from(container.querySelectorAll('[data-testid="mock-chart"]')).every(chart => chart.getAttribute('data-length') === '4')).toBe(true)
-    expect(start.value).toBe('2026-05-12T20:00:00.000Z')
-    expect(end.value).toBe('2026-05-12T20:00:03.000Z')
+    // The drafts are local timestamps with their offset, each one instant.
+    const localTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}$/
+    expect(start.value).toMatch(localTimestamp)
+    expect(Date.parse(start.value)).toBe(Date.parse('2026-05-12T20:00:00.000Z'))
+    expect(Date.parse(end.value)).toBe(Date.parse('2026-05-12T20:00:03.000Z'))
     await inputValue(end, 'invalid draft')
     await inputValue(container.querySelector('[aria-label="Timeline window start"]')!, '1')
-    expect(start.value).toBe('2026-05-12T20:00:01.000Z')
-    expect(end.value).toBe('2026-05-12T20:00:03.000Z')
+    expect(Date.parse(start.value)).toBe(Date.parse('2026-05-12T20:00:01.000Z'))
+    expect(end.value).toMatch(localTimestamp)
+    expect(Date.parse(end.value)).toBe(Date.parse('2026-05-12T20:00:03.000Z'))
   })
 
   it('bounds large histories at display resolution and restores detail when zoomed', async () => {
@@ -458,6 +488,359 @@ describe('SynchronizedTimeline', () => {
     expect(checkoutInput).toBeTruthy()
     await act(async () => checkoutInput!.click())
     expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="500"]')).not.toBeNull()
+  })
+
+  describe('time rule', () => {
+    const runStart = Date.parse('2026-05-12T20:00:00Z')
+    // Samples at the run start and 65 s into it.
+    const data = () => [samplePoint('00', 100, 0), { ...samplePoint('00', 100, 0), time: 'later', timestampMs: runStart + 65_000 }]
+    const axis = (lane = 'throughput') => container.querySelector(`[data-lane="${lane}"] [data-testid="mock-x-axis"]`)?.textContent
+    const timeAxis = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Time axis"] button')).find(item => item.textContent?.startsWith(label))!
+    const clockTime = (timestamp: number) => new Date(timestamp).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+    const blobText = (blob: Blob) => new Promise<string>(resolve => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.readAsText(blob)
+    })
+    const exported = async (label: string) => {
+      probe.downloads = []
+      await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
+      expect(probe.downloads).toHaveLength(1)
+      return blobText(probe.downloads[0].blob)
+    }
+
+    it('shows elapsed time from the run start on every axis by default', async () => {
+      await act(async () => root.render(<SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" data={data()} />))
+      for (const lane of ['vusers', 'throughput', 'latency', 'errors']) expect(axis(lane)).toBe('0:00 | 1:05')
+      expect(timeAxis('Elapsed time').getAttribute('aria-pressed')).toBe('true')
+      expect(timeAxis('Clock time').getAttribute('aria-pressed')).toBe('false')
+      // The window's ends read as the axis does.
+      expect(container.querySelector('.run-report-timeline-window-labels')?.textContent).toBe('Window start: 0:00Window end: 1:05')
+      expect(container.querySelector('[aria-label="Timeline window end"]')?.getAttribute('aria-valuetext')).toBe('1:05')
+    })
+
+    it('switches the axis to the viewer\'s clock time, naming the zone once on the control', async () => {
+      await act(async () => root.render(<SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" data={data()} />))
+      const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(new Date(runStart)).find(part => part.type === 'timeZoneName')?.value
+      expect(timeAxis('Clock time').textContent).toBe(`Clock time (${zone})`)
+      await act(async () => timeAxis('Clock time').click())
+      expect(timeAxis('Clock time').getAttribute('aria-pressed')).toBe('true')
+      expect(axis()).toBe(`${clockTime(runStart)} | ${clockTime(runStart + 65_000)}`)
+      expect(axis()).not.toContain(String(zone))
+      expect(container.querySelector('[aria-label="Timeline window end"]')?.getAttribute('aria-valuetext')).toBe(clockTime(runStart + 65_000))
+      await act(async () => timeAxis('Elapsed time').click())
+      expect(axis()).toBe('0:00 | 1:05')
+    })
+
+    it('carries elapsed time and the UTC instant on hover and in CSV, whichever the axis shows', async () => {
+      probe.hover = runStart + 65_000
+      await act(async () => root.render(<SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" runId="run-1" data={data()} />))
+      const hover = () => container.querySelector('[data-lane="throughput"] [data-testid="mock-tooltip"]')?.textContent
+      expect(hover()).toBe('1:05 elapsed · 2026-05-12T20:01:05.000Z')
+      const rows = (csv: string) => csv.replace(/^\uFEFF/, '').trim().split('\r\n')
+      const elapsedCsv = rows(await exported('Export Throughput data as CSV'))
+      expect(elapsedCsv[0].startsWith('"Elapsed seconds from run start","UTC timestamp","Throughput (/s) [tps]","Throughput target (/s) [targetTps]"')).toBe(true)
+      expect(elapsedCsv[1].startsWith('"0","2026-05-12T20:00:00.000Z","20","18"')).toBe(true)
+      expect(elapsedCsv[2].startsWith('"65","2026-05-12T20:01:05.000Z","20","18"')).toBe(true)
+      expect(elapsedCsv[0]).toContain('"time_axis"')
+      expect(elapsedCsv[1]).toContain('"elapsed time from run start","2026-05-12T20:00:00.000Z"')
+      await act(async () => timeAxis('Clock time').click())
+      expect(hover()).toBe('1:05 elapsed · 2026-05-12T20:01:05.000Z')
+      const clockCsv = rows(await exported('Export Throughput data as CSV'))
+      expect(clockCsv[2].startsWith('"65","2026-05-12T20:01:05.000Z","20","18"')).toBe(true)
+      expect(clockCsv[1]).toContain('clock time in the viewer')
+    })
+
+    it('says in an exported SVG what the axis counts and from which UTC instant', async () => {
+      await act(async () => root.render(<SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" data={data()} />))
+      const svg = await exported('Export Throughput image as SVG')
+      expect(svg).toContain('elapsed time from run start')
+      expect(svg).toContain('2026-05-12T20:00:00.000Z')
+    })
+
+    it('counts from the first sample when the run start is unknown', async () => {
+      probe.hover = runStart + 65_000
+      await act(async () => root.render(<SynchronizedTimeline data={data()} />))
+      expect(axis()).toBe('0:00 | 1:05')
+      expect(timeAxis('Elapsed time').title).toBe('Time since first sample')
+      expect((await exported('Export Throughput data as CSV')).replace(/^\uFEFF/, '').startsWith('"Elapsed seconds from first sample","UTC timestamp"')).toBe(true)
+    })
+
+    it('keeps a history without timestamps on its recorded labels', async () => {
+      const untimed = [{ ...samplePoint('00', 100, 0), timestampMs: undefined }, { ...samplePoint('01', 100, 0), timestampMs: undefined }]
+      await act(async () => root.render(<SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" data={untimed} />))
+      expect(container.querySelector('[aria-label="Time axis"]')).toBeNull()
+      expect(axis()).toBe('')
+      expect(container.querySelector('[aria-label="Timeline window start"]')?.getAttribute('aria-valuetext')).toBe('00')
+      expect((await exported('Export Throughput data as CSV')).replace(/^\uFEFF/, '').startsWith('"Run time","UTC timestamp (when retained)"')).toBe(true)
+    })
+  })
+
+  describe('view state', () => {
+    const points = () => [0, 1, 2, 3, 4].map(i => samplePoint(String(i).padStart(2, '0'), 100, 0))
+    const lanes = () => Array.from(container.querySelectorAll('[data-lane]')).map(lane => lane.getAttribute('data-lane'))
+    const windowValues = () => ['start', 'end'].map(end => container.querySelector<HTMLInputElement>(`[aria-label="Timeline window ${end}"]`)!.value)
+    const chartLengths = () => Array.from(new Set(Array.from(container.querySelectorAll('[data-testid="mock-chart"]')).map(chart => chart.getAttribute('data-length'))))
+
+    // The owner holds the view state, applies each reported change and hands it back.
+    const applied = (current: ReportViewState, change: ReportViewState) => {
+      const next = { ...current, ...change }
+      for (const key of Object.keys(next) as (keyof ReportViewState)[]) if (next[key] === undefined) delete next[key]
+      return next
+    }
+    let setView: (next: ReportViewState) => void
+    let heldView: ReportViewState
+    function Held({ initial, onChange, ...props }: { initial: ReportViewState; onChange: (change: ReportViewState) => void } & ComponentProps<typeof SynchronizedTimeline>) {
+      const [view, update] = useState(initial)
+      setView = update
+      heldView = view
+      return <SynchronizedTimeline {...props} viewState={view} onViewStateChange={change => { onChange(change); update(current => applied(current, change)) }} />
+    }
+
+    it('restores graphs, transaction scope and zoom from the view state without reporting a change', async () => {
+      const onChange = vi.fn()
+      await act(async () => root.render(
+        <Held startedAt="2026-05-12T20:00:00Z" data={points()} onChange={onChange}
+          initial={{ graphs: ['vusers', 'p99', 'not-a-graph'], tx: ['Checkout', 'Retired transaction'], txOnly: true, from: 1000, to: 3000 }} />,
+      ))
+      expect(lanes()).toEqual(['vusers', 'p99'])
+      expect(button('Graphs').textContent).toContain('2 / 6')
+      expect(windowValues()).toEqual(['1', '3'])
+      expect(chartLengths()).toEqual(['3'])
+      // A name the run does not have is not shown, and nothing is invented for it.
+      expect(container.textContent).toContain('Showing only: Checkout. VUsers, resources, and diagnostics show the whole run.')
+      expect(container.querySelector('[data-lane="p99"] [data-testid="mock-line"]')).toBeNull()
+      expect(button('Reset zoom')).toBeTruthy()
+      expect(onChange).not.toHaveBeenCalled()
+    })
+
+    it('places the zoom window once the history that locates it has loaded', async () => {
+      const onChange = vi.fn()
+      const page = (data: MetricsHistoryPoint[], loading: boolean) => <Held startedAt="2026-05-12T20:00:00Z" data={data} loading={loading} onChange={onChange} initial={{ from: 2000, to: 4000 }} />
+      await act(async () => root.render(page([], true)))
+      await act(async () => root.render(page(points(), false)))
+      expect(windowValues()).toEqual(['2', '4'])
+      expect(chartLengths()).toEqual(['3'])
+      expect(onChange).not.toHaveBeenCalled()
+    })
+
+    it('places a linked zoom window on the whole history, not on the part that arrived first', async () => {
+      // Summary samples arrive before the resource samples that interleave
+      // with them: the same window is other sample indices once both are in.
+      const onChange = vi.fn()
+      const whole = points()
+      const summaryOnly = [whole[0], whole[2], whole[4]]
+      const page = (data: MetricsHistoryPoint[], loading: boolean) => <Held startedAt="2026-05-12T20:00:00Z" data={data} loading={loading} onChange={onChange} initial={{ from: 2000, to: 4000 }} />
+      await act(async () => root.render(page(summaryOnly, true)))
+      await act(async () => root.render(page(whole, true)))
+      await act(async () => root.render(page(whole, false)))
+      expect(windowValues()).toEqual(['2', '4'])
+      expect(chartLengths()).toEqual(['3'])
+      // The next nudge reports the window the reader sees.
+      await inputValue(container.querySelector('[aria-label="Timeline window start"]')!, '3')
+      expect(onChange.mock.calls).toStrictEqual([[{ from: 3000, to: 4000 }]])
+    })
+
+    it('keeps the window on the same moments when the history gains rows after it was placed', async () => {
+      const onChange = vi.fn()
+      const whole = points()
+      const page = (data: MetricsHistoryPoint[], viewState: ReportViewState) => <SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" data={data} viewState={viewState} onViewStateChange={onChange} />
+      // A linked window, placed on a history that then gains the rows between.
+      const linked = { from: 2000, to: 4000 }
+      await act(async () => root.render(page([whole[0], whole[2], whole[4]], linked)))
+      expect(windowValues()).toEqual(['1', '2'])
+      await act(async () => root.render(page(whole, linked)))
+      expect(windowValues()).toEqual(['2', '4'])
+      expect(chartLengths()).toEqual(['3'])
+      // The reader's own window, likewise: 1 s to 3 s, before and after the rows change.
+      await inputValue(container.querySelector('[aria-label="Timeline window start"]')!, '1')
+      await inputValue(container.querySelector('[aria-label="Timeline window end"]')!, '3')
+      expect(onChange.mock.lastCall).toStrictEqual([{ from: 1000, to: 3000 }])
+      await act(async () => root.render(page([whole[0], whole[1], whole[3], whole[4]], linked)))
+      expect(windowValues()).toEqual(['1', '2'])
+      expect(onChange).toHaveBeenCalledTimes(2)
+    })
+
+    it('takes up an edited address after a drag went out and came back to where it started', async () => {
+      const onChange = vi.fn()
+      const data = points()
+      const page = (viewState: ReportViewState) => <SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" data={data} viewState={viewState} onViewStateChange={onChange} />
+      const initial = {}
+      await act(async () => root.render(page(initial)))
+      // Out to 1 s – 4 s and back to the whole run before the address was written:
+      // the view state never changes, so nothing comes back.
+      await inputValue(container.querySelector('[aria-label="Timeline window start"]')!, '1')
+      await inputValue(container.querySelector('[aria-label="Timeline window start"]')!, '0')
+      expect(onChange.mock.calls).toStrictEqual([[{ from: 1000, to: 4000 }], [{ from: undefined, to: undefined }]])
+      expect(windowValues()).toEqual(['0', '4'])
+      // The address is later edited to the window the drag passed through.
+      await act(async () => root.render(page({ from: 1000, to: 4000 })))
+      expect(windowValues()).toEqual(['1', '4'])
+    })
+
+    it('rounds a hovered rate as the tables do, so a small one is not zero', async () => {
+      const hovered = (lane: string) => container.querySelector(`[data-lane="${lane}"] [data-testid="mock-tooltip-value"]`)?.textContent
+      const local = (value: number, digits: number) => value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })
+      const page = <SynchronizedTimeline data={points()} />
+      probe.value = 0.04
+      await act(async () => root.render(page))
+      expect(hovered('throughput')).toBe(`${local(0.04, 2)} /s`)
+      // The other lanes keep their own rounding.
+      expect(hovered('latency')).toBe('0.0 ms')
+      expect(hovered('errors')).toBe('0.04 %')
+      probe.value = 0.004
+      await act(async () => root.render(<SynchronizedTimeline key="tiny" data={points()} />))
+      expect(hovered('throughput')).toBe(`<${local(0.01, 2)} /s`)
+      probe.value = 59.14
+      await act(async () => root.render(<SynchronizedTimeline key="large" data={points()} />))
+      expect(hovered('throughput')).toBe(`${local(59.1, 1)} /s`)
+    })
+
+    it('keeps the selected transactions in the order they are listed, whatever order they were chosen in', async () => {
+      const onChange = vi.fn()
+      await act(async () => root.render(<Held data={points()} onChange={onChange} initial={{}} />))
+      await selectTransactions()
+      const choices = () => Array.from(container.querySelectorAll<HTMLLabelElement>('[aria-label="Transaction selection"] label'))
+      const listed = choices().map(label => label.textContent?.trim())
+      expect(listed).toEqual(['Checkout', 'Search'])
+      // Chosen last-listed first.
+      for (const name of [...listed].reverse()) await act(async () => choices().find(label => label.textContent?.trim() === name)!.querySelector('input')!.click())
+      expect(onChange.mock.lastCall).toStrictEqual([{ tx: ['Checkout', 'Search'] }])
+      expect(heldView.tx).toEqual(listed)
+      expect(container.querySelector('.run-report-timeline-scope')?.textContent).toContain('Showing only: Checkout, Search.')
+    })
+
+    it('says how many selected transactions a link carries when their names outgrow an address', async () => {
+      const names = Array.from({ length: 6 }, (_, index) => `Transaction ${index + 1} ${'x'.repeat(300)}`)
+      const point = samplePoint('00', 100, 0)
+      for (const name of names) point[transactionChartSeriesKey(name, 'tps')] = 1
+      const next = { ...point, time: '01', timestampMs: point.timestampMs! + 1000 }
+      await act(async () => root.render(<Held data={[point, next]} onChange={vi.fn()} initial={{ tx: names, txOnly: true }} />))
+      const scope = () => container.querySelector('.run-report-timeline-scope')?.textContent || ''
+      expect(scope()).toContain('Showing only: Transaction 1 ')
+      expect(scope()).toContain('A link to this view carries the first 4 of them: the names are longer than an address can hold.')
+      // A selection that fits says nothing.
+      await act(async () => setView({ tx: names.slice(0, 4), txOnly: true }))
+      expect(scope()).toContain('Showing only: Transaction 1 ')
+      expect(scope()).not.toContain('A link to this view')
+      // Nor does a timeline whose choices are not shared.
+      await act(async () => root.render(<SynchronizedTimeline key="local" data={[point, next]} />))
+      await selectTransactions()
+      for (const input of Array.from(container.querySelectorAll<HTMLInputElement>('[aria-label="Transaction selection"] input'))) await act(async () => input.click())
+      expect(scope()).toContain('Showing only: ')
+      expect(scope()).not.toContain('A link to this view')
+    })
+
+    it('reports the keys each change touched, the zoom window in milliseconds from the run start', async () => {
+      const onChange = vi.fn()
+      // A key the timeline does not own is the owner's to keep.
+      await act(async () => root.render(<Held startedAt="2026-05-12T20:00:00Z" data={points()} onChange={onChange} initial={{ stage: true }} />))
+      expect(lanes()).toEqual(['vusers', 'throughput', 'latency', 'errors'])
+
+      await inputValue(container.querySelector('[aria-label="Timeline window start"]')!, '1')
+      expect(onChange.mock.lastCall).toStrictEqual([{ from: 1000, to: 4000 }])
+      await inputValue(container.querySelector('[aria-label="Timeline window end"]')!, '3')
+      expect(onChange.mock.lastCall).toStrictEqual([{ from: 1000, to: 3000 }])
+      expect(chartLengths()).toEqual(['3'])
+
+      await act(async () => button('Graphs').click())
+      await act(async () => checkbox('P99 response time').click())
+      await act(async () => checkbox('VUsers').click())
+      // Graphs are named in catalog order, whatever order they were chosen in.
+      expect(onChange.mock.lastCall).toStrictEqual([{ graphs: ['throughput', 'latency', 'errors', 'p99'] }])
+      expect(lanes()).toEqual(['throughput', 'latency', 'errors', 'p99'])
+
+      await selectTransactions()
+      expect(onChange.mock.lastCall).toStrictEqual([{ txOnly: true }])
+      await act(async () => container.querySelector<HTMLInputElement>('[aria-label="Transaction selection"] input')!.click())
+      expect(onChange.mock.lastCall).toStrictEqual([{ tx: ['Checkout'] }])
+      expect(heldView).toStrictEqual({ stage: true, from: 1000, to: 3000, graphs: ['throughput', 'latency', 'errors', 'p99'], txOnly: true, tx: ['Checkout'] })
+
+      // A default is reported as the key's absence: the default view is an empty one.
+      await act(async () => button('Clear selection').click())
+      expect(onChange.mock.lastCall).toStrictEqual([{ tx: undefined }])
+      await act(async () => {
+        const select = container.querySelector<HTMLSelectElement>('.run-report-timeline-picker select')!
+        select.value = 'all'
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(onChange.mock.lastCall).toStrictEqual([{ txOnly: undefined }])
+      await act(async () => button('Graphs').click())
+      await act(async () => button('Restore defaults').click())
+      expect(onChange.mock.lastCall).toStrictEqual([{ graphs: undefined }])
+      await act(async () => button('Reset zoom').click())
+      expect(onChange.mock.lastCall).toStrictEqual([{ from: undefined, to: undefined }])
+      expect(heldView).toStrictEqual({ stage: true })
+      expect(lanes()).toEqual(['vusers', 'throughput', 'latency', 'errors'])
+      expect(windowValues()).toEqual(['0', '4'])
+    })
+
+    it('draws a zoom drag itself, and is not pulled back by its own earlier report', async () => {
+      // The owner here takes a zoom step up only later, as the report page does.
+      const onChange = vi.fn()
+      const data = points()
+      const page = (viewState: ReportViewState, history = data) => <SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" data={history} viewState={viewState} onViewStateChange={onChange} />
+      const initial = {}
+      await act(async () => root.render(page(initial)))
+      await inputValue(container.querySelector('[aria-label="Timeline window start"]')!, '1')
+      await inputValue(container.querySelector('[aria-label="Timeline window start"]')!, '2')
+      expect(onChange.mock.calls).toStrictEqual([[{ from: 1000, to: 4000 }], [{ from: 2000, to: 4000 }]])
+      expect(windowValues()).toEqual(['2', '4'])
+      expect(chartLengths()).toEqual(['3'])
+      // New history for the same run (a baseline arriving) leaves the window alone.
+      await act(async () => root.render(page(initial, [...data])))
+      expect(windowValues()).toEqual(['2', '4'])
+      // The first step comes back while the drag has moved on; then the last one.
+      await act(async () => root.render(page({ from: 1000, to: 4000 })))
+      expect(windowValues()).toEqual(['2', '4'])
+      await act(async () => root.render(page({ from: 2000, to: 4000 })))
+      expect(windowValues()).toEqual(['2', '4'])
+      // Once the view state has caught up, a window it names is an opened link, even one seen before.
+      await act(async () => root.render(page({ from: 1000, to: 4000 })))
+      expect(windowValues()).toEqual(['1', '4'])
+      expect(onChange).toHaveBeenCalledTimes(2)
+    })
+
+    it('follows the view state when the page changes it, and drops a window the run does not cover', async () => {
+      const onChange = vi.fn()
+      await act(async () => root.render(<Held startedAt="2026-05-12T20:00:00Z" data={points()} onChange={onChange} initial={{ from: 1000, to: 3000 }} />))
+      expect(windowValues()).toEqual(['1', '3'])
+      await act(async () => setView({ graphs: [], from: 0, to: 2000 }))
+      expect(windowValues()).toEqual(['0', '2'])
+      expect(container.textContent).toContain('No graphs selected.')
+      // A window that runs past the recorded range is clamped to it; one that misses it is the whole run.
+      await act(async () => setView({ from: 3000, to: 900_000 }))
+      expect(windowValues()).toEqual(['3', '4'])
+      await act(async () => setView({ from: 900_000, to: 950_000 }))
+      expect(windowValues()).toEqual(['0', '4'])
+      await act(async () => setView({ from: 1000, to: 2000 }))
+      expect(windowValues()).toEqual(['1', '2'])
+      await act(async () => setView({}))
+      expect(windowValues()).toEqual(['0', '4'])
+      expect(lanes()).toEqual(['vusers', 'throughput', 'latency', 'errors'])
+      expect(onChange).not.toHaveBeenCalled()
+    })
+
+    it('takes a linked graph choice as given, without adding the SLA misses lane', async () => {
+      const slaPoint = { ...samplePoint('00', 100, 0), slaEligible: 10, slaMissed: 1, slaMissPct: 10 }
+      await act(async () => root.render(<Held data={[slaPoint, { ...slaPoint, time: '01', timestampMs: slaPoint.timestampMs! + 1000 }]} onChange={vi.fn()} initial={{ graphs: ['vusers'] }} />))
+      expect(lanes()).toEqual(['vusers'])
+      // With no choice in the view state the lane joins the defaults.
+      await act(async () => setView({}))
+      expect(lanes()).toEqual(['vusers', 'throughput', 'latency', 'errors', 'slaMisses'])
+    })
+
+    it('keeps its own state, and still reports it, when no view state is supplied', async () => {
+      const onChange = vi.fn()
+      await act(async () => root.render(<SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" data={points()} onViewStateChange={onChange} />))
+      await inputValue(container.querySelector('[aria-label="Timeline window end"]')!, '2')
+      expect(windowValues()).toEqual(['0', '2'])
+      expect(onChange.mock.lastCall).toStrictEqual([{ from: 0, to: 2000 }])
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remove VUsers graph"]')!.click())
+      expect(lanes()).toEqual(['throughput', 'latency', 'errors'])
+      expect(onChange.mock.lastCall).toStrictEqual([{ graphs: ['throughput', 'latency', 'errors'] }])
+      expect(windowValues()).toEqual(['0', '2'])
+    })
   })
 
 })

@@ -55,8 +55,11 @@ describe('manual timeline ranges', () => {
   it.each(['', '-1', '1:60', '1:00:60', 'hello', 'Infinity', '1d'])('rejects invalid relative input %s', text => {
     expect(parseTimelineTime(text, 'relative', origin)).toBeNull()
   })
-  it('uses UTC run date for clock input and explicit dates for midnight crossings', () => {
-    expect(parseTimelineTime('23:59:30.5', 'clock', origin)).toBe(origin + 30500)
+  it('reads clock input as the viewer\'s local time on the run\'s local date, and explicit dates for midnight crossings', () => {
+    // 30.5 s after the run start, as the viewer's own clock shows it.
+    const local = new Date(origin + 30500)
+    const pad = (value: number) => String(value).padStart(2, '0')
+    expect(parseTimelineTime(`${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}.5`, 'clock', origin)).toBe(origin + 30500)
     expect(parseTimelineTime('2026-10-27T00:01:00Z', 'clock', origin)).toBe(origin + 120000)
     expect(parseTimelineTime('2026-10-26T20:01:00-04:00', 'clock', origin)).toBe(origin + 120000)
     expect(parseTimelineTime('2026-02-30T12:00:00Z', 'clock', origin)).toBeNull()

@@ -497,13 +497,18 @@ const mib = (value) => value * 1024 * 1024
 // (3,905,496 bytes) JS, 4.7 KiB gzip over the old limit after removing the
 // scenario binding editor. Raised to 12.71 MiB raw / 3.73 MiB gzip with the
 // owner's approval; route budgets unchanged (Test execution 518.84 KiB).
+// 2026-12-05 Run Results PT1 (metric vocabulary, one time rule, view state in
+// the URL): 12.71 MiB raw (13,330,792 bytes) / 3.73 MiB gzip (3,910,996 bytes)
+// JS, 3.3 KiB over the raw limit. Raised to 12.75 MiB raw / 3.75 MiB gzip
+// with the owner's approval to cover the remaining PT1 packages; route budgets
+// unchanged (Test execution 519.04 KiB, Initial shell 211.30 KiB).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(12.71),
-    maxTotalGzipBytes: mib(3.73),
+    maxTotalBytes: mib(12.75),
+    maxTotalGzipBytes: mib(3.75),
   }),
   '.css': Object.freeze({
     label: 'CSS',

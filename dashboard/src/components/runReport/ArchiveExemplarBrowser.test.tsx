@@ -74,6 +74,14 @@ describe('ArchiveExemplarBrowser', () => {
       expect.anything(),
     )
     expect(container.textContent).toContain('1 of 12,000 exemplars loaded (bounded archive cap reached)')
+    // The zone is named once, in the card's header; each timestamp is the viewer's local time without it.
+    const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(new Date(exemplar.timestamp)).find(part => part.type === 'timeZoneName')?.value
+    const heading = container.querySelector('.run-report-section-heading p')?.textContent || ''
+    expect(heading).toBe(`1 of 12,000 exemplars loaded (bounded archive cap reached) · Times in ${zone}, your time zone`)
+    const timestamp = container.querySelector('tbody td')?.textContent
+    expect(timestamp).toBe(new Date(exemplar.timestamp).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }))
+    expect(timestamp).not.toContain(String(zone))
+    expect(container.textContent?.split(`Times in ${zone}`)).toHaveLength(2)
     expect(container.textContent).toContain('abcdef123456…')
     expect(Array.from(container.querySelectorAll('button')).some(btn => btn.textContent === 'Previous' || btn.textContent === 'Next')).toBe(false)
 
