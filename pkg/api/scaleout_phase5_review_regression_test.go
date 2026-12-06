@@ -646,8 +646,17 @@ func TestPhase5Rev3H3LongReplayForwardNoQuarantineAndHop1Deadline(t *testing.T) 
 
 	// Slow synchronous replay route > 60ms peer header timeout, intercepting before mux
 	// without re-registering existing ServeMux patterns.
+	var blackholeMu sync.Mutex
+	blackholeAll := false
 	origHandler := worker.http.Config.Handler
 	worker.http.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		blackholeMu.Lock()
+		blackholed := blackholeAll
+		blackholeMu.Unlock()
+		if blackholed {
+			time.Sleep(600 * time.Millisecond)
+			return
+		}
 		switch r.URL.Path {
 		case "/api/v1/scripts/replay":
 			time.Sleep(150 * time.Millisecond)
@@ -677,7 +686,7 @@ func TestPhase5Rev3H3LongReplayForwardNoQuarantineAndHop1Deadline(t *testing.T) 
 		t.Fatalf("long replay forward = (code=%d mismatch=%v max=%v err=%v), want 200 nil", rec.Code, mismatch, maxExceeded, tErr)
 	}
 
-	// 2. Post-dial timeout on normal route does not mark healthy worker unreachable.
+	// 2. Post-dial timeout on normal route does not mark healthy worker unreachable when ping succeeds.
 	reqShort := httptest.NewRequest(http.MethodGet, "/api/v1/tests/slow-nonlong-probe", nil)
 	recShort := httptest.NewRecorder()
 	_, _, tErrShort := primary.srv.forwardRequestToPeer(recShort, reqShort, slotOwnerTarget{
@@ -688,6 +697,25 @@ func TestPhase5Rev3H3LongReplayForwardNoQuarantineAndHop1Deadline(t *testing.T) 
 	}
 	if primary.srv.isPeerMarkedUnreachable(worker.srv.controllerID, worker.srv.controllerInternalAddress(), time.Now().UTC()) {
 		t.Fatal("post-dial response-header timeout falsely marked healthy worker unreachable")
+	}
+
+	// 3. Post-dial timeout when ping ALSO times out (blackholed peer link) marks worker unreachable and falls back session placement to slot 0.
+	blackholeMu.Lock()
+	blackholeAll = true
+	blackholeMu.Unlock()
+	reqBlackhole := httptest.NewRequest(http.MethodGet, "/api/v1/tests/slow-nonlong-probe", nil)
+	recBlackhole := httptest.NewRecorder()
+	_, _, tErrBlackhole := primary.srv.forwardRequestToPeer(recBlackhole, reqBlackhole, slotOwnerTarget{
+		Slot: 1, ControllerID: worker.srv.controllerID, PeerAddr: worker.srv.controllerInternalAddress(),
+	})
+	if tErrBlackhole == nil {
+		t.Fatal("expected timeout when peer link is blackholed")
+	}
+	if !primary.srv.isPeerMarkedUnreachable(worker.srv.controllerID, worker.srv.controllerInternalAddress(), time.Now().UTC()) {
+		t.Fatal("blackholed post-dial timeout should mark worker unreachable after ping fails")
+	}
+	if picked := primary.srv.pickSessionCreateTarget(context.Background(), false, false); picked.Slot != 0 {
+		t.Fatalf("pickSessionCreateTarget after blackholed slot 1 = slot %d (%+v), want slot 0", picked.Slot, picked)
 	}
 }
 

@@ -1327,9 +1327,19 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 			transportErr = err
 			var netErr net.Error
 			isPostDialTimeout := errors.As(err, &netErr) && netErr.Timeout() && !isPeerDialError(err)
-			if (req == nil || req.Context().Err() == nil) && !isPostDialTimeout {
-				s.markPeerUnreachable(target.ControllerID, target.PeerAddr)
-				s.evictSlotPeerIfController(target.Slot, target.ControllerID)
+			if req == nil || req.Context().Err() == nil {
+				if !isPostDialTimeout {
+					s.markPeerUnreachable(target.ControllerID, target.PeerAddr)
+					s.evictSlotPeerIfController(target.Slot, target.ControllerID)
+				} else if s.peerKeyRing != nil && strings.TrimSpace(target.PeerAddr) != "" {
+					probeCtx, probeCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+					code, pingErr := s.postInternalPeerCommandToAddr(probeCtx, target.PeerAddr, "ping", nil, nil, 4096)
+					probeCancel()
+					if pingErr != nil || code >= http.StatusInternalServerError {
+						s.markPeerUnreachable(target.ControllerID, target.PeerAddr)
+						s.evictSlotPeerIfController(target.Slot, target.ControllerID)
+					}
+				}
 			}
 		},
 	}
@@ -1693,6 +1703,9 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				return false, true
 			}
 			if transportErr != nil {
+				if spec.Class == routeClassSessionCreate && isPeerDialError(transportErr) {
+					return true, false
+				}
 				writeScaleOutUnavailable(w, target.PrimaryScope, "", 0, "")
 				return false, true
 			}
