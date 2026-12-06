@@ -6,6 +6,7 @@ import ImportRightRail from './ImportRightRail'
 import {
   IMPORT_RAIL_COLLAPSED_KEY,
   IMPORT_RAIL_TAB_KEY,
+  createImportReviewRailStore,
   useImportRightRailState,
 } from './importRightRailState'
 import { setCachedDslActionCatalog } from './dslActionCatalog'
@@ -295,4 +296,112 @@ describe('ImportRightRail', () => {
     expect(panel.querySelector('details[data-coverage-subgroup="runtime_settings"]')?.textContent).toContain('HTTP: Timeouts and redirects')
     expect(panel.querySelector('details[data-coverage="notes"]')?.textContent).toContain('Importer-specific caveat.')
   })
+
+  it('auto-activates Review & save on validation, shows tab-specific Help guides, and resets to Help when cleared', async () => {
+    await import('./ImportReviewRailPanel')
+    const store = createImportReviewRailStore()
+
+    await act(async () => {
+      root.render(<ImportRightRailWithStore sourceKey="enterprise_archive" store={store} />)
+      await Promise.resolve()
+    })
+    expect(container.querySelector('#import-right-rail-tab-review')).toBeNull()
+
+    await act(async () => {
+      store.setLayer('base', {
+        active: true,
+        activeReviewTab: 'review',
+        readiness: {
+          tone: 'warning',
+          headline: '2 review items',
+          summaryText: '2 findings · 1 blocking · 1 warning',
+          blockers: 1,
+          warnings: 1,
+          credentialsToConfigure: 2,
+          onSelectCredentials: vi.fn(),
+        },
+        scriptsSection: {
+          title: 'Queued archives',
+          countLabel: '2',
+          listAriaLabel: 'Queued enterprise script archives',
+          selectedId: '0',
+          onSelectById: vi.fn(),
+          items: [
+            { id: '0', title: 'Archive_A.usz', statusLabel: 'Ready', selected: true, onSelect: vi.fn() },
+            { id: '1', title: 'Archive_B.zip', statusLabel: '15 review items', selected: false, onSelect: vi.fn() },
+          ],
+        },
+        destination: <div data-testid="rail-dest-control">Folder picker</div>,
+        saveDisabledReason: 'Resolve blocking items first.',
+        referenceSection: {
+          notes: [{ id: 'n1', title: 'Converted correlation', description: 'Mapped web_reg_save_param.' }],
+        },
+      })
+      await Promise.resolve()
+    })
+
+    await vi.waitFor(() => {
+      const reviewTab = container.querySelector<HTMLButtonElement>('#import-right-rail-tab-review')
+      expect(reviewTab).not.toBeNull()
+      expect(reviewTab?.getAttribute('aria-selected')).toBe('true')
+    })
+
+    const reviewPanel = container.querySelector<HTMLElement>('#import-right-rail-panel-review')!
+    expect(reviewPanel.hidden).toBe(false)
+    await vi.waitFor(() => {
+      expect(reviewPanel.textContent).toContain('2 review items')
+    })
+    expect(reviewPanel.textContent).toContain('Archive_A.usz')
+    expect(reviewPanel.querySelector('[data-testid="rail-dest-control"]')).not.toBeNull()
+    expect(reviewPanel.textContent).toContain('Resolve blocking items first.')
+
+    // Switch to Help and verify tab-specific guide replaces misleading "Source Mapping" label on Review tab
+    const helpTab = container.querySelector<HTMLButtonElement>('#import-right-rail-tab-help')!
+    await act(async () => { helpTab.click() })
+    const tabGuide = container.querySelector('[data-testid="import-tab-help"]')!
+    expect(tabGuide.textContent).toContain('Review')
+    expect(tabGuide.textContent).not.toContain('Source Mapping · Review')
+    expect(container.querySelector<HTMLDetailsElement>('.import-rail-overview-disclosure')?.open).toBe(false)
+
+    // Collapse while review is active -> collapsed toggle button reads "Review"
+    const collapseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Collapse Import companion"]')!
+    await act(async () => { collapseBtn.click() })
+    expect(container.querySelector('button[aria-label="Expand Import companion"]')?.textContent).toContain('Review')
+
+    // Expand back and clear review -> resets from Review & save to Help
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Expand Import companion"]')!.click()
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#import-right-rail-tab-review')!.click()
+    })
+    expect(container.querySelector('#import-right-rail-tab-review')?.getAttribute('aria-selected')).toBe('true')
+
+    await act(async () => {
+      store.setLayer('base', null)
+      await Promise.resolve()
+    })
+    expect(container.querySelector('#import-right-rail-tab-review')).toBeNull()
+    expect(container.querySelector('#import-right-rail-tab-help')?.getAttribute('aria-selected')).toBe('true')
+  })
 })
+
+function ImportRightRailWithStore({
+  sourceKey,
+  store,
+}: {
+  sourceKey: string
+  store: ReturnType<typeof createImportReviewRailStore>
+}) {
+  const state = useImportRightRailState()
+  return (
+    <ImportRightRail
+      sourceKey={sourceKey}
+      collapsed={state.collapsed}
+      onToggleCollapsed={state.toggleCollapsed}
+      activeTab={state.activeTab}
+      onSelectTab={state.selectTab}
+      reviewRailStore={store}
+    />
+  )
+}

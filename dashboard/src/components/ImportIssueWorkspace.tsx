@@ -73,7 +73,7 @@ export default function ImportIssueWorkspace({ issues, onNavigate, navigableTabs
       description={`${normalizedEvidence ? `${countLabel(grouped.length, 'finding')} · ${blockers} blocking · ${countLabel(warnings, 'warning')} · ${countLabel(notes, 'note')}` : `${countLabel(grouped.length, 'finding')} · ${blockers} blocking · ${countLabel(warnings, 'warning')} · ${countLabel(notes, 'review note')}`}${reviewedCount ? ` · ${reviewedCount} reviewed` : ''}. ${normalizedEvidence ? 'Informational findings do not block replay.' : 'Repeated findings are grouped by the operator decision they require.'}`}
       actions={nextIssue && <button type="button" className="btn btn-secondary" onClick={() => setSelectedId(nextIssue.id)}>Next unresolved issue</button>}
     />
-    <div className="import-review-toolbar">
+    <div className="import-review-toolbar" data-help-topic="import.issue_workspace">
       <label>Find an issue<input type="search" autoComplete="off" value={search} placeholder="Search evidence or source locations" onChange={event => setSearch(event.target.value)} /></label>
       <label>Show<select value={filter} onChange={event => setFilter(event.target.value as typeof filter)}><option value="all">All findings ({grouped.length})</option><option value="blocker">Blockers</option><option value="error">Errors</option><option value="warning">Warnings</option><option value="info">Review notes</option><option value="reviewed">Reviewed ({reviewedCount})</option></select></label>
       <span role="status">{countLabel(visible.length, 'matching finding')}</span>

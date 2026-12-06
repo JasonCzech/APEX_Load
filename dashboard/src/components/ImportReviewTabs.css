@@ -1,12 +1,63 @@
-.import-review-tabs { padding: 4px 0 0; scroll-margin-top: 80px; }
+.import-review-topbar {
+  position: sticky;
+  top: 56px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 4px 14px;
+  background: var(--bg-card, var(--bg-primary));
+  border-bottom: 1px solid var(--border);
+}
+
+.import-review-topbar > .import-review-tabs {
+  width: auto;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-x: auto;
+  border-bottom: 0;
+  padding: 0;
+}
+
+.import-review-topbar > .import-review-tabs button {
+  padding-inline: 8px;
+  font-size: 12.5px;
+}
+
+.import-review-topbar-actions .btn {
+  padding-inline: 10px;
+  font-size: 12.5px;
+}
+
+@media (width <= 960px) {
+  .import-review-topbar {
+    flex-wrap: wrap;
+  }
+
+  .import-review-topbar > .import-review-tabs {
+    flex: 1 1 100%;
+  }
+}
+
+.import-review-topbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.import-review-tabs { padding: 4px 0 0; scroll-margin-top: 80px; flex-wrap: nowrap; overflow-x: auto; }
 .import-review-tabs button { flex: 0 0 auto; gap: 6px; white-space: nowrap; }
 .import-review-tabs button span { border: 1px solid var(--border); border-radius: var(--radius-pill, 9999px); padding: 2px 6px; font-size: 11px; }
-.import-review-panel { padding:16px 20px; min-width:0; }
-.import-review-panel [hidden] { display:none !important; }
-.import-review-empty { padding:20px; color:var(--text-secondary); }
+.import-review-panel { padding: 12px 16px 16px; min-width: 0; }
+.import-review-panel [hidden] { display: none !important; }
+.import-review-empty { padding: 20px; color: var(--text-secondary); }
 
-.import-review-readiness { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:12px 0; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--bg-secondary); color:var(--text-secondary); }
-.import-review-readiness button { border:0; padding:0; background:transparent; color:var(--accent-text); font:inherit; cursor:pointer; }
-.import-review-readiness button:hover { text-decoration:underline; }
-.import-review-layout .script-import-review-header { scroll-margin-top:100px; }
-.import-source-setup > summary { cursor:pointer; padding:16px; font-weight:600; }
+.import-review-readiness { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 10px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-secondary); color: var(--text-secondary); font-size: 12.5px; }
+.import-review-readiness button { border: 0; padding: 0; background: transparent; color: var(--accent-text); font: inherit; cursor: pointer; }
+.import-review-readiness button:hover { text-decoration: underline; }
+.import-review-layout .script-import-review-header { scroll-margin-top: 100px; }
+.import-source-setup > summary { cursor: pointer; padding: 10px 14px; font-size: 13px; font-weight: 600; }

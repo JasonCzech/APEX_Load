@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type Parameterization } from '../types/scriptImports'
 import { type ScriptDefinition } from '../types/scripts'
+import {
+  ImportReviewRailHostContext,
+  ImportReviewRailStoreContext,
+  createImportReviewRailStore,
+} from './importRightRailState'
 import ScriptImportReview from './ScriptImportReview'
 import { CategoryActions } from './ImportSettingsContext'
 import { ImportSourceIssueFocusContext } from './ImportSourceIssueFocus'
@@ -1565,6 +1570,51 @@ it('focuses the review summary only on initial script arrival and adds group sem
       )
     })
     expect(document.activeElement).toBe(tab)
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+  }
+})
+
+it('never renders a Save & editor behavior disclosure and offloads metadata to the right rail when hosted', () => {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  const store = createImportReviewRailStore()
+  const onSave = vi.fn()
+  try {
+    act(() => {
+      root.render(
+        <ImportReviewRailStoreContext.Provider value={store}>
+          <ImportReviewRailHostContext.Provider value={{ hosted: true, railCollapsed: false, openRailReview: vi.fn(), destinationLabel: 'Project root' }}>
+            <ScriptImportReview
+              tabbed
+              title="Review Generated Script"
+              subtitle="3 actions generated from OpenAPI operations. This preview came from a dry-run validation."
+              script={script}
+              warnings={['Minor note']}
+              diagnostics={[{ element: 'lr_think_time', detail: 'Converted think time.', severity: 'info' }]}
+              saveDisabled
+              saveDisabledReason="Choose a folder first."
+              onSave={onSave}
+            />
+          </ImportReviewRailHostContext.Provider>
+        </ImportReviewRailStoreContext.Provider>,
+      )
+    })
+
+    expect(container.textContent).not.toContain('Save & editor behavior')
+    expect(container.textContent).toContain('3 actions generated from OpenAPI operations.')
+    // Save CTA sits in the unified sticky tab topbar rather than a duplicate header block
+    expect(container.querySelector('.import-review-topbar-actions .script-import-review-actions')).not.toBeNull()
+    expect(container.querySelector('.script-import-review-header .script-import-review-actions')).toBeNull()
+    // Readiness and conversion notes are offloaded to the rail store
+    expect(container.querySelector('.import-review-readiness')).toBeNull()
+    const railSnapshot = store.getSnapshot()
+    expect(railSnapshot).not.toBeNull()
+    expect(railSnapshot?.active).toBe(true)
+    expect(railSnapshot?.saveDisabledReason).toBe('Choose a folder first.')
+    expect(railSnapshot?.referenceSection?.notes?.length).toBeGreaterThan(0)
   } finally {
     act(() => root.unmount())
     container.remove()

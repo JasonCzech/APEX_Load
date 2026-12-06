@@ -6,7 +6,7 @@ import ImportWorkflowGuide from './ImportWorkflowGuide'
 import ImportSaveConfirmation from './ImportSaveConfirmation'
 import { importScenarioName, useImportScenario } from './useImportScenario'
 import { useImportSaveOutcome, type ImportSaveDestination } from './useImportSaveOutcome'
-import { useCallback, useEffect, useId, useReducer, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { useAsyncTask } from '../hooks/useAsyncTask'
 import { useApi } from '../hooks/useApi'
 import {
@@ -45,6 +45,11 @@ import { refreshedSecretBindingRequirements } from './secretBindingUtils'
 import { credentialPreservingImportDraftRequiresSave, earliestImportDraftExpiry } from './protectedImportSession'
 import { type ImportedSaveResult } from './useScriptsAuthoringState'
 import MillisecondsInput, { DurationHint } from './MillisecondsInput'
+import {
+  type ImportCoverageData,
+  useImportReviewRailHost,
+  usePublishImportCoverage,
+} from './importRightRailState'
 import { useSourceSecretSessionLifecycle } from './sourceSecretSessionLifecycle'
 import { HTTPVersionModeField } from './HTTPVersionModeField'
 import type { HTTPVersionImportMode } from './httpVersionModel'
@@ -1078,6 +1083,68 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
     convertTask.setValue(nextResult)
   }
 
+  const railHost = useImportReviewRailHost()
+  const offloadToRail = railHost.hosted
+  const sampleCoverage = useMemo<ImportCoverageData>(() => (
+    isJavaHttpPreset
+      ? {
+          subtitle: 'Bounded Java-over-HTTP sample conversion',
+          supportedProtocols: ['Java over HTTP (java_http)'],
+          sections: [
+            {
+              key: 'supported',
+              tone: 'success',
+              title: 'Supported inputs',
+              unitSingular: 'format',
+              unitPlural: 'formats',
+              preview: 'Raw HTTP, cURL with base64 Java payloads',
+              items: [
+                { id: 'raw-http', label: 'Raw HTTP request samples', detail: 'Base64-encoded serialized Java payload bodies' },
+                { id: 'curl', label: 'cURL commands', detail: 'Promoted to java_http protocol actions' },
+              ],
+            },
+            {
+              key: 'review',
+              tone: 'warning',
+              title: 'Review required',
+              unitSingular: 'limit',
+              unitPlural: 'limits',
+              preview: 'Opaque binary decoding and auth bindings',
+              items: [
+                { id: 'codec', label: 'Serialized Java object mutation', detail: 'Bounded codec inspection; dynamic class loading requires Java Vuser' },
+              ],
+            },
+          ],
+        }
+      : {
+          subtitle: 'Request sample conversion into HTTP or SOAP drafts',
+          supportedProtocols: ['HTTP / REST', 'SOAP (auto-promoted when consistently SOAP)'],
+          sections: [
+            {
+              key: 'supported',
+              tone: 'success',
+              title: 'Supported sample formats',
+              unitSingular: 'format',
+              unitPlural: 'formats',
+              preview: 'Raw HTTP, cURL, REST JSON, HAR snippets',
+              items: [
+                { id: 'raw', label: 'Raw HTTP & cURL', detail: 'Headers, query params, bodies, and optional response correlation' },
+                { id: 'rest-har', label: 'REST JSON & HAR entries', detail: 'Sequential HTTP actions, inferred assertions, and extractors' },
+              ],
+            },
+          ],
+        }
+  ), [isJavaHttpPreset])
+  usePublishImportCoverage(sampleCoverage)
+
+  const conversionDetailsFacts = result ? [
+    { label: 'Actions', value: result.stats.converted_actions },
+    { label: 'Assertions', value: result.stats.assertions },
+    { label: 'Extractors', value: result.stats.extractors },
+    { label: 'Correlations', value: result.stats.correlations_detected },
+    ...(typeof result.stats.filtered_assets === 'number' && result.stats.filtered_assets > 0 ? [{ label: 'Filtered assets', value: result.stats.filtered_assets }] : []),
+  ] : []
+
   return (
     <div className="sample-import">
       <ImportSaveConfirmation
@@ -1095,11 +1162,13 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
       <div className="sample-import-header">
         <div>
           <h2 className={hasTopbar ? 'sr-only' : undefined}>{isJavaHttpPreset ? 'Import Java over HTTP samples' : importSourceName('sample')}</h2>
-          <p className="sample-import-subtitle">
-            {isJavaHttpPreset
-              ? 'Create a Java-over-HTTP draft from raw HTTP or cURL samples that already preserve base64-encoded serialized Java payloads.'
-              : 'Create an APEX Load script from raw HTTP, curl, REST JSON, or HAR data, then layer in runtime details before saving.'}
-          </p>
+          {(!offloadToRail || !result) && (
+            <p className="sample-import-subtitle">
+              {isJavaHttpPreset
+                ? 'Create a Java-over-HTTP draft from raw HTTP or cURL samples that already preserve base64-encoded serialized Java payloads.'
+                : 'Create an APEX Load script from raw HTTP, curl, REST JSON, or HAR data, then layer in runtime details before saving.'}
+            </p>
+          )}
         </div>
         {onClose && <button type="button" className="btn btn-secondary" disabled={settingsEditing} onClick={() => {
           invalidateSampleSource()
@@ -1107,7 +1176,9 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
         }}>Back</button>}
       </div>
 
-      <ImportWorkflowGuide stage={savedResult ? 'saved' : result ? 'review' : 'source'} />
+      {(!offloadToRail || !result) && (
+        <ImportWorkflowGuide stage={savedResult ? 'saved' : result ? 'review' : 'source'} />
+      )}
 
       <details className="import-source-setup" open={!result}>
         <summary>Source & conversion options — changing these requires a new review</summary>
@@ -1405,17 +1476,19 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
               }}
             /> : undefined}
 
-            title="3. Review Generated Script"
+            title="Review Generated Script"
             reviewGeneration={reviewScope}
             subtitle={`${countLabel(result.stats.converted_actions, 'action')} derived from ${countLabel(result.stats.total_requests, 'request sample')}.`}
             script={reviewedScript}
             warnings={result.warnings}
             unsupportedElements={result.unsupported_elements}
+            diagnostics={result.diagnostics}
             reviewSections={result.review_sections}
             parameterization={result.parameterization}
             onParameterizationApplied={handleParameterizationApplied}
             onTransportApplied={savedResult ? undefined : (updated, importDraftExpiresAt) => handleParameterizationApplied(updated, [], [], importDraftExpiresAt)}
             transportDiagnostics={result.diagnostics}
+            extraReferenceContent={offloadToRail ? <ImportConversionDetails facts={conversionDetailsFacts} /> : undefined}
             onSettingsBusyChange={setSettingsEditing}
             onSettingsApplied={updated => handleParameterizationApplied(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [], updated.script.metadata?.import?.preserved?.replay_preflight as ReplayPreflight | undefined)}
             settingsDisabled={Boolean(savedResult)}
@@ -1450,13 +1523,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
               </div>
             )}
 
-            <ImportConversionDetails facts={[
-              { label: 'Actions', value: result.stats.converted_actions },
-              { label: 'Assertions', value: result.stats.assertions },
-              { label: 'Extractors', value: result.stats.extractors },
-              { label: 'Correlations', value: result.stats.correlations_detected },
-              ...(typeof result.stats.filtered_assets === 'number' && result.stats.filtered_assets > 0 ? [{ label: 'Filtered assets', value: result.stats.filtered_assets }] : [])
-            ]} />
+            {!offloadToRail && <ImportConversionDetails facts={conversionDetailsFacts} />}
           </ScriptImportReview>
         </div>
       )}

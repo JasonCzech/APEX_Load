@@ -427,4 +427,40 @@ describe('ImportDestinationFolder', () => {
     await render({ value: '', onSelectedLabelChange })
     expect(onSelectedLabelChange).toHaveBeenLastCalledWith('')
   })
+
+  it('collapses folder creation behind + New folder in rail variant and closes after creating', async () => {
+    const onChange = vi.fn()
+    apiMock.listFolders.mockResolvedValue({
+      folders: [{ id: 'folder-a', name: 'Alpha', parent_id: null }],
+      count: 1,
+    })
+
+    await render({ variant: 'rail', onChange })
+
+    expect(container.querySelector('.import-destination-folder-rail')).not.toBeNull()
+    expect(container.querySelector('.import-destination-folder-create')).toBeNull()
+
+    const toggleBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.includes('+ New folder'))!
+    expect(toggleBtn).toBeTruthy()
+    await act(async () => { toggleBtn.click() })
+
+    const input = container.querySelector<HTMLInputElement>('.import-destination-folder-create input')!
+    expect(input).not.toBeNull()
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+      setter?.call(input, 'Imported APIs')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+        .find(button => button.textContent?.includes('Create and select folder'))!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(apiMock.createFolder).toHaveBeenCalledWith('project-1', expect.objectContaining({ name: 'Imported APIs' }))
+    expect(onChange).toHaveBeenCalledWith('folder-new')
+    expect(container.querySelector('.import-destination-folder-create')).toBeNull()
+  })
 })

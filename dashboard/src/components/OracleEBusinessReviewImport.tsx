@@ -1,12 +1,17 @@
 import { ImportConversionDetails } from './ImportConversionDetails'
 import { importSourceName } from '../appTopbar'
-import ImportReviewTabs, { type ImportReviewTab } from './ImportReviewTabs'
 import ImportWorkflowGuide from './ImportWorkflowGuide'
 import ImportDropzone from './ImportDropzone'
 import ImportIssueWorkspace from './ImportIssueWorkspace'
 import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
 import { groupImportWorkspaceIssues, type ImportWorkspaceIssue } from './importIssueWorkspaceModel'
-import { useEffect, useRef, useState } from 'react'
+import {
+  type ImportCoverageData,
+  useImportReviewRailHost,
+  usePublishImportCoverage,
+  usePublishImportReviewRail,
+} from './importRightRailState'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { useAsyncTask } from '../hooks/useAsyncTask'
 import { useApi } from '../hooks/useApi'
@@ -124,7 +129,6 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
       return
     }
     setMessageError('')
-    setActiveTab('review')
     try {
       await reviewTask.run(async () => api.reviewOracleEBusiness(payload), { clearValue: true })
     } catch {
@@ -132,8 +136,31 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
     }
   }
 
-  const [activeTab, setActiveTab] = useState<ImportReviewTab>('review')
+  const railHost = useImportReviewRailHost()
+  const offloadToRail = railHost.hosted
   const review = reviewTask.value
+  const oracleCoverage = useMemo<ImportCoverageData>(() => ({
+    subtitle: 'Enterprise package inspection for Oracle E-Business, Siebel Web, and Oracle NCA / Forms',
+    supportedProtocols: ['Review-only diagnostics (handoff to HTTP / HAR / LoadRunner importers)'],
+    sections: [
+      {
+        key: 'supported',
+        tone: 'info',
+        title: 'Inspected signals',
+        unitSingular: 'signal',
+        unitPlural: 'signals',
+        preview: 'ICX tickets, NCA/Forms markers, Siebel SWE correlation candidates, execution posture',
+        items: [
+          { id: 'oracle-web', label: 'Oracle E-Business Web', detail: 'Detects ICX session tickets, OA_HTML paths, and state tokens' },
+          { id: 'siebel-web', label: 'Siebel Web', detail: 'Flags SWEC / SRN / SWE correlated parameters and view state' },
+          { id: 'oracle-nca', label: 'Oracle NCA / Forms', detail: 'Identifies Forms applet / NCA session framing and runner limits' },
+        ],
+      },
+    ],
+    notes: supportNotes,
+  }), [supportNotes])
+  usePublishImportCoverage(oracleCoverage)
+
   const reviewIssues: ImportWorkspaceIssue[] = (review?.review_sections || []).flatMap(section => {
     const severity = ['blocker', 'error', 'warning', 'info'].includes(section.severity || '')
       ? section.severity as IssueDetailSeverity
@@ -145,23 +172,59 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
       title: section.title,
       description: item,
       source: section.summary && section.summary !== item ? section.summary : undefined,
-      targetTab: /correlation|parameter|data/i.test(`${section.title} ${item}`) ? 'data' : /runtime|execution|runner/i.test(`${section.title} ${item}`) ? 'runtime' : 'source',
-      actionLabel: /correlation|parameter|data/i.test(`${section.title} ${item}`) ? 'Review correlation and data guidance' : /runtime|execution|runner/i.test(`${section.title} ${item}`) ? 'Review execution posture' : 'Inspect source guidance',
     }))
   })
   const groupedReviewIssueCount = groupImportWorkspaceIssues(reviewIssues).length
+  const sourceDetailsFacts = review ? [
+    { label: 'Files', value: review.source_summary?.files ?? files.length },
+    { label: 'Bytes', value: review.source_summary?.bytes ?? sourceText.length },
+    { label: 'Posture', value: (review.execution_posture?.posture || 'review').replace(/_/g, ' ') },
+    { label: 'Suggestions', value: review.repair_suggestions?.length || 0 },
+  ] : []
+
+  usePublishImportReviewRail(
+    'host',
+    offloadToRail && review
+      ? {
+          active: true,
+          activeReviewTab: 'review',
+          readiness: {
+            tone: groupedReviewIssueCount > 0 ? 'warning' : 'info',
+            headline: 'Review-only diagnostic pack',
+            summaryText: `${(review.package || 'Unknown package').replace(/_/g, ' ')} · ${(review.execution_posture?.posture || 'review only').replace(/_/g, ' ')}`,
+            blockers: reviewIssues.filter(issue => issue.severity === 'blocker' || issue.severity === 'error').length,
+            warnings: reviewIssues.filter(issue => issue.severity === 'warning').length,
+            notes: reviewIssues.filter(issue => issue.severity === 'info').length,
+          },
+          referenceSection: {
+            extraContent: (
+              <ImportConversionDetails
+                title="Source details"
+                description="Source inventory from this review. Execution posture and required follow-up are shown separately."
+                facts={sourceDetailsFacts}
+              />
+            ),
+          },
+        }
+      : null,
+    [offloadToRail, Boolean(review), groupedReviewIssueCount, review?.package, review?.execution_posture?.posture, reviewIssues.length, files.length, sourceText.length],
+  )
 
   return (
     <div className="sample-import">
       <div className="sample-import-header">
         <div>
           <h2 className={hasTopbar ? 'sr-only' : undefined}>{importSourceName('oracle_ebusiness_review')}</h2>
-          <p className="sample-import-subtitle">Review packaged enterprise app sources for package signals, correlation candidates, execution posture, and evidence requirements.</p>
+          {(!offloadToRail || !review) && (
+            <p className="sample-import-subtitle">Review packaged enterprise app sources for package signals, correlation candidates, execution posture, and evidence requirements.</p>
+          )}
         </div>
         {onClose && <button className="btn btn-secondary" type="button" disabled={operationBusy} onClick={onClose}>Back</button>}
       </div>
 
-      <ImportWorkflowGuide stage={review ? 'review' : 'source'} reviewOnly />
+      {(!offloadToRail || !review) && (
+        <ImportWorkflowGuide stage={review ? 'review' : 'source'} reviewOnly />
+      )}
 
       <details className="import-source-setup" open={!review}>
       <summary>Source & review options — changing these requires a new review</summary>
@@ -198,19 +261,18 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
           {files.length > 0 && <button className="btn btn-secondary" type="button" onClick={() => { invalidateReview(); setFiles([]) }}>Remove source files</button>}
         </div>
       </fieldset>
-      </details>
-
       <div className="sample-import-actions">
         <button className="btn btn-primary btn-lg" type="button" onClick={handleReview} disabled={operationBusy || (!sourceText.trim() && files.length === 0)}>
           {reviewTask.pending ? <><span className="spinner" /> Reviewing…</> : 'Run Review'}
         </button>
       </div>
+      </details>
 
       {readingFiles && <p role="status">Reading source files…</p>}
 
       {(messageError || reviewTask.error) && <div className="sample-import-error" role="alert">{messageError || reviewTask.error}</div>}
 
-      {supportNotes.length > 0 && !review && (
+      {supportNotes.length > 0 && !review && !offloadToRail && (
         <div className="sample-import-card">
           <div className="sample-import-section-header">
             <div>
@@ -223,22 +285,27 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
 
       {review && (
         <div className="sample-import-result">
-          <ImportReviewTabs active={activeTab} onChange={setActiveTab} counts={{ review: groupedReviewIssueCount }} visibleTabs={['review', 'data', 'runtime', 'source']}>
-            <p role="status">Review only — this report does not create a script or verify replay.</p>
-            <div hidden={activeTab !== 'review'} className="script-import-review">
+          <div className="script-import-review">
             <div className="script-import-review-header">
               <div>
                 <h3>{review.name || 'Review Pack'}</h3>
-                <p>{(review.package || 'Unknown package').replace(/_/g, ' ')} · {(review.status || 'Review required').replace(/_/g, ' ')}</p>
+                <p>
+                  {(review.package || 'Unknown package').replace(/_/g, ' ')} · {(review.status || 'Review required').replace(/_/g, ' ')} · Execution posture: {(review.execution_posture?.posture || 'review only').replace(/_/g, ' ')}
+                </p>
               </div>
+              {onClose && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
+                  Choose an importer
+                </button>
+              )}
             </div>
-            <ImportConversionDetails title="Source details" description="Source inventory from this review. Execution posture and required follow-up are shown separately." facts={[
-              { label: 'files', value: review.source_summary?.files ?? files.length },
-              { label: 'bytes', value: review.source_summary?.bytes ?? sourceText.length },
-              { label: 'posture', value: (review.execution_posture?.posture || 'review').replace(/_/g, ' ') },
-              { label: 'suggestions', value: review.repair_suggestions?.length || 0 }
-            ]} />
-            <ImportIssueWorkspace issues={reviewIssues} onNavigate={setActiveTab} />
+            <p className="import-settings-hint" role="status">
+              Review only — this report inspects enterprise package signals without creating a script. Use an executable importer to create a draft and attach replay evidence.
+            </p>
+            {!offloadToRail && (
+              <ImportConversionDetails title="Source details" description="Source inventory from this review. Execution posture and required follow-up are shown separately." facts={sourceDetailsFacts} />
+            )}
+            <ImportIssueWorkspace issues={reviewIssues} navigableTabs={['review']} />
             {review.next_actions?.length ? (
               <div className="script-import-review-unsupported">
                 <h4>Next actions</h4>
@@ -246,11 +313,6 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
               </div>
             ) : null}
           </div>
-          {activeTab === 'data' && <p>Confirm correlation extractors and parameter/data-source fit in the executable script. This review pack cannot apply those changes; use the issue handoffs on Review to open the appropriate importer.</p>}
-          {activeTab === 'runtime' && <p>Execution posture: {(review.execution_posture?.posture || 'review only').replace(/_/g, ' ')}. A supported runner and controlled replay evidence are required before promotion. This page does not configure or start a runner.</p>}
-          {activeTab === 'source' && <p>No source-to-DSL mapping is available because this flow generates findings rather than a script. Source evidence and package signals remain visible in the Review issue workspace.</p>}
-          {onClose && <p><button type="button" className="btn btn-secondary" onClick={onClose}>Choose an importer</button> Use the appropriate script importer to create a draft, resolve these findings, and attach controlled replay evidence.</p>}
-          </ImportReviewTabs>
         </div>
       )}
     </div>

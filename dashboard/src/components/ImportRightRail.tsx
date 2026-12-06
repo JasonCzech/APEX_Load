@@ -6,15 +6,23 @@ import TabList from './ux/TabList'
 import { useViewportMaxHeight } from './ux/useSectionListKeys'
 import type { DslCursorContext } from './dslCursorContext'
 import type { ScriptDefinition } from '../types/scripts'
-import type { ImportCoverageData, ImportReviewedHelpSurface, ImportRightRailTab } from './importRightRailState'
+import {
+  type ImportCoverageData,
+  type ImportReviewedHelpSurface,
+  type ImportReviewRailData,
+  type ImportReviewRailStore,
+  type ImportRightRailTab,
+  useImportReviewRailData,
+} from './importRightRailState'
 import ImportCoveragePanel from './ImportCoveragePanel'
 import { resolveImportGuide } from './importGuides'
-import { resolveImportFieldHelpTopic } from './importFieldHelpCatalog'
+import { IMPORT_REVIEW_TAB_GUIDES, resolveImportFieldHelpTopic } from './importFieldHelpCatalog'
 import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import './SettingsRightRail.css'
 import './ImportRightRail.css'
 
 const ScriptContextualHelpPanel = lazy(() => import('./ScriptContextualHelpPanel'))
+const ImportReviewRailPanel = lazy(() => import('./ImportReviewRailPanel'))
 
 export type { ImportReviewedHelpSurface, ImportRightRailTab }
 
@@ -27,6 +35,8 @@ export interface ImportRightRailProps {
   reviewedScript?: ScriptDefinition | null
   reviewedSurface?: ImportReviewedHelpSurface
   coverage?: ImportCoverageData | null
+  reviewRail?: ImportReviewRailData | null
+  reviewRailStore?: ImportReviewRailStore | null
 }
 
 export default function ImportRightRail({
@@ -38,7 +48,14 @@ export default function ImportRightRail({
   reviewedScript = null,
   reviewedSurface = 'imported-metadata',
   coverage = null,
+  reviewRail: reviewRailProp,
+  reviewRailStore = null,
 }: ImportRightRailProps) {
+  const storeReviewRail = useImportReviewRailData(reviewRailStore)
+  const reviewRail = reviewRailProp !== undefined ? reviewRailProp : storeReviewRail
+  const reviewActive = Boolean(reviewRail?.active)
+  const prevReviewActiveRef = useRef(reviewActive)
+
   const asideRef = useRef<HTMLElement | null>(null)
   const [focusedConfigPath, setFocusedConfigPath] = useState<string | null>(null)
   const [focusedTopicKey, setFocusedTopicKey] = useState<string | null>(null)
@@ -52,6 +69,18 @@ export default function ImportRightRail({
   }, [viewportMaxHeightRef])
   const guide = resolveImportGuide(sourceKey)
   const maxLimitLabel = formatImportLimitBytes(IMPORT_MAX_FILE_BYTES[guide.sizeKind])
+
+  useEffect(() => {
+    const wasActive = prevReviewActiveRef.current
+    prevReviewActiveRef.current = reviewActive
+    if (!wasActive && reviewActive) {
+      onSelectTab('review')
+    } else if (wasActive && !reviewActive && activeTab === 'review') {
+      onSelectTab('help')
+    }
+  }, [activeTab, onSelectTab, reviewActive])
+
+  const effectiveTab: ImportRightRailTab = !reviewActive && activeTab === 'review' ? 'help' : activeTab
 
   useEffect(() => {
     setFocusedConfigPath(null)
@@ -109,6 +138,20 @@ export default function ImportRightRail({
     }
   }, [focusedConfigPath])
 
+  const activeTabGuide = reviewActive
+    ? IMPORT_REVIEW_TAB_GUIDES[reviewRail?.activeReviewTab ?? 'review']
+    : null
+
+  const docHref = preserveWorkspaceScopeHref(
+    sourceKey === 'enterprise_archive' ? '#/docs?guide=user-guide&article=lr-web' : '#/docs?guide=user-guide&article=imports',
+    typeof window !== 'undefined' ? window.location.hash : '',
+  )
+  const secretsHref = preserveWorkspaceScopeHref(
+    '#/shared-assets?section=secrets',
+    typeof window !== 'undefined' ? window.location.hash : '',
+  )
+  const docLabel = sourceKey === 'enterprise_archive' ? 'LoadRunner import guide' : 'Script authoring & import guide'
+
   if (collapsed) {
     return (
       <PanelToggle
@@ -118,7 +161,7 @@ export default function ImportRightRail({
         expanded={false}
         iconOnly={false}
         panelName="Import companion"
-        collapsedLabel="Help"
+        collapsedLabel={reviewActive ? 'Review' : 'Help'}
         controls="scripts-import-right-rail"
         onToggle={onToggleCollapsed}
       />
@@ -137,14 +180,28 @@ export default function ImportRightRail({
           className="settings-right-rail-tabs ux-underline-tabs"
           aria-label="Import companion sections"
         >
+          {reviewActive && (
+            <button
+              id="import-right-rail-tab-review"
+              type="button"
+              role="tab"
+              className="settings-right-rail-tab ux-underline-tab"
+              aria-selected={effectiveTab === 'review'}
+              aria-controls="import-right-rail-panel-review"
+              tabIndex={effectiveTab === 'review' ? 0 : -1}
+              onClick={() => onSelectTab('review')}
+            >
+              Review &amp; save
+            </button>
+          )}
           <button
             id="import-right-rail-tab-help"
             type="button"
             role="tab"
             className="settings-right-rail-tab ux-underline-tab"
-            aria-selected={activeTab === 'help'}
+            aria-selected={effectiveTab === 'help'}
             aria-controls="import-right-rail-panel-help"
-            tabIndex={activeTab === 'help' ? 0 : -1}
+            tabIndex={effectiveTab === 'help' ? 0 : -1}
             onClick={() => onSelectTab('help')}
           >
             Help
@@ -154,9 +211,9 @@ export default function ImportRightRail({
             type="button"
             role="tab"
             className="settings-right-rail-tab ux-underline-tab"
-            aria-selected={activeTab === 'coverage'}
+            aria-selected={effectiveTab === 'coverage'}
             aria-controls="import-right-rail-panel-coverage"
-            tabIndex={activeTab === 'coverage' ? 0 : -1}
+            tabIndex={effectiveTab === 'coverage' ? 0 : -1}
             onClick={() => onSelectTab('coverage')}
           >
             Import coverage
@@ -171,11 +228,26 @@ export default function ImportRightRail({
         />
       </div>
 
+      {reviewActive && reviewRail && (
+        <section
+          id="import-right-rail-panel-review"
+          role="tabpanel"
+          aria-labelledby="import-right-rail-tab-review"
+          hidden={effectiveTab !== 'review'}
+        >
+          <LazyLoadBoundary title="The import review summary panel could not be loaded.">
+            <Suspense fallback={<div className="settings-right-rail-panel-body" />}>
+              <ImportReviewRailPanel data={reviewRail} />
+            </Suspense>
+          </LazyLoadBoundary>
+        </section>
+      )}
+
       <section
         id="import-right-rail-panel-help"
         role="tabpanel"
         aria-labelledby="import-right-rail-tab-help"
-        hidden={activeTab !== 'help'}
+        hidden={effectiveTab !== 'help'}
       >
         <div className="settings-right-rail-panel-body">
           {focusedTopic ? (
@@ -203,15 +275,52 @@ export default function ImportRightRail({
               <div className="settings-help-subsection">
                 <h4>Documentation</h4>
                 <div className="settings-companion-links">
-                  <a className="related-link" href={preserveWorkspaceScopeHref(sourceKey === 'enterprise_archive' ? '#/docs?guide=user-guide&article=lr-web' : '#/docs?guide=user-guide&article=imports', typeof window !== 'undefined' ? window.location.hash : '')}>
-                    {sourceKey === 'enterprise_archive' ? 'LoadRunner import guide' : 'Script authoring & import guide'}
-                  </a>
-                  <a className="related-link" href={preserveWorkspaceScopeHref('#/shared-assets?section=secrets', typeof window !== 'undefined' ? window.location.hash : '')}>
-                    Shared assets → Secrets
-                  </a>
+                  <a className="related-link" href={docHref}>{docLabel}</a>
+                  <a className="related-link" href={secretsHref}>Shared assets → Secrets</a>
                 </div>
               </div>
             </article>
+          ) : !focusedDslCursorContext && activeTabGuide ? (
+            <>
+              <article className="settings-companion-card" data-testid="import-tab-help">
+                <header className="settings-companion-card-header">
+                  <div className="settings-companion-card-heading">
+                    {activeTabGuide.eyebrow && <h3 className="settings-companion-eyebrow">{activeTabGuide.eyebrow}</h3>}
+                    <strong>{activeTabGuide.title}</strong>
+                  </div>
+                </header>
+                <p>{activeTabGuide.summary}</p>
+                {activeTabGuide.points && activeTabGuide.points.length > 0 && (
+                  <ul className="import-right-rail-list">
+                    {activeTabGuide.points.map(point => <li key={point}>{point}</li>)}
+                  </ul>
+                )}
+                <div className="settings-help-subsection">
+                  <h4>Documentation</h4>
+                  <div className="settings-companion-links">
+                    <a className="related-link" href={docHref}>{docLabel}</a>
+                    <a className="related-link" href={secretsHref}>Shared assets → Secrets</a>
+                  </div>
+                </div>
+              </article>
+
+              <details className="import-coverage-rail-subgroup import-rail-overview-disclosure">
+                <summary>
+                  <span className="import-coverage-rail-summary-label">Importer overview &amp; upload workflow</span>
+                </summary>
+                <div className="import-coverage-rail-subgroup-body">
+                  <p className="import-coverage-rail-hint">{guide.expectedSource}</p>
+                  <h4>Workflow</h4>
+                  <ol className="import-right-rail-list">
+                    {guide.steps.map(step => <li key={step}>{step}</li>)}
+                  </ol>
+                  <h4>Watch out for</h4>
+                  <ul className="import-right-rail-list">
+                    {guide.pitfalls.map(pitfall => <li key={pitfall}>{pitfall}</li>)}
+                  </ul>
+                </div>
+              </details>
+            </>
           ) : !focusedDslCursorContext && (
             <article className="settings-companion-card">
               <header className="settings-companion-card-header">
@@ -232,18 +341,14 @@ export default function ImportRightRail({
               <div className="settings-help-subsection">
                 <h4>Documentation</h4>
                 <div className="settings-companion-links">
-                  <a className="related-link" href={preserveWorkspaceScopeHref(sourceKey === 'enterprise_archive' ? '#/docs?guide=user-guide&article=lr-web' : '#/docs?guide=user-guide&article=imports', typeof window !== 'undefined' ? window.location.hash : '')}>
-                    {sourceKey === 'enterprise_archive' ? 'LoadRunner import guide' : 'Script authoring & import guide'}
-                  </a>
-                  <a className="related-link" href={preserveWorkspaceScopeHref('#/shared-assets?section=secrets', typeof window !== 'undefined' ? window.location.hash : '')}>
-                    Shared assets → Secrets
-                  </a>
+                  <a className="related-link" href={docHref}>{docLabel}</a>
+                  <a className="related-link" href={secretsHref}>Shared assets → Secrets</a>
                 </div>
               </div>
             </article>
           )}
 
-          {!focusedTopic && (reviewedScript || focusedDslCursorContext) && (
+          {!focusedTopic && (focusedDslCursorContext || (!reviewActive && reviewedScript)) && (
             <LazyLoadBoundary title="The import contextual help panel could not be loaded.">
               <Suspense fallback={null}>
                 <ScriptContextualHelpPanel
@@ -262,7 +367,7 @@ export default function ImportRightRail({
         id="import-right-rail-panel-coverage"
         role="tabpanel"
         aria-labelledby="import-right-rail-tab-coverage"
-        hidden={activeTab !== 'coverage'}
+        hidden={effectiveTab !== 'coverage'}
       >
         <ImportCoveragePanel
           guide={guide}

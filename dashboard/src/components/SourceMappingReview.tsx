@@ -1004,7 +1004,7 @@ export default function SourceMappingReview({
         </div>
       )}
 
-      <div className="source-map-toolbar import-review-toolbar">
+      <div className="source-map-toolbar import-review-toolbar" data-help-topic="import.source_mapping">
         <button
           type="button"
           className="btn btn-sm btn-ghost source-map-toggle-mappings"

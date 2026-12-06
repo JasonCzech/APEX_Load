@@ -8,7 +8,17 @@ import { ImportGuidedRepair, type RepairResult } from './ImportGuidedRepair'
 import ImportSaveConfirmation from './ImportSaveConfirmation'
 import { importScenarioName, useImportScenario } from './useImportScenario'
 import { type ImportSaveDestination } from './useImportSaveOutcome'
-import { type ImportCoverageData, type ImportCoverageSubgroup, type ImportCoverageTone, usePublishImportCoverage, usePublishReviewedImportScript } from './importRightRailState'
+import {
+  type ImportActiveReviewTab,
+  type ImportCoverageData,
+  type ImportCoverageSubgroup,
+  type ImportCoverageTone,
+  type ImportReviewRailTone,
+  useImportReviewRailHost,
+  usePublishImportCoverage,
+  usePublishImportReviewRail,
+  usePublishReviewedImportScript,
+} from './importRightRailState'
 import { ImportReviewTabList } from './ImportReviewTabs'
 import { useCallback, useEffect, useMemo, useState, useRef, type CSSProperties } from 'react'
 import { useApi } from '../hooks/useApi'
@@ -1907,23 +1917,21 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
   const tabIssues = useMemo(() => allTabIssues.filter(issue => issue.blocking || !reviewedRepairIssueIds.has(issue.id)), [allTabIssues, reviewedRepairIssueIds])
   // The readiness line, tab badges, section header and stepper all count this.
   const importCounts = useMemo(() => readinessCounts(allTabIssues, reviewedRepairIssueIds), [allTabIssues, reviewedRepairIssueIds])
+  const railHost = useImportReviewRailHost()
+  const offloadToRail = railHost.hosted
   const needsExecutionRepair = importCounts.blockers > 0
   const readinessMessage = needsExecutionRepair
     ? 'Imported — repairs needed before replay.'
     : 'Imported — ready for review. Target replay is not verified.'
-  // The review tabs and the review's save header stick in turn below the top
-  // bar, so each sticky offset needs the measured heights above it. They are
-  // written straight to CSS variables; a re-render of this page per resize
-  // would cost far more than the layout it adjusts.
+  // Standalone mode keeps the measured sticky offsets; hosted mode uses the unified single-row topbar.
   const reviewNavigationRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
+    if (offloadToRail) return
     const navigation = reviewNavigationRef.current
     const root = navigation?.closest<HTMLElement>('.lr-import')
     const header = root?.querySelector<HTMLElement>('.lr-validation-review-panel .script-import-review-header')
     if (!navigation || !root || typeof ResizeObserver === 'undefined') return
     const measure = () => {
-      // A detached node measures 0; keep the last real heights until the
-      // remounted review is observed instead.
       if (!navigation.isConnected || (header && !header.isConnected)) return
       root.style.setProperty('--lr-review-navigation-height', `${Math.round(navigation.getBoundingClientRect().height)}px`)
       root.style.setProperty('--lr-review-header-height', `${Math.round(header?.getBoundingClientRect().height || 0)}px`)
@@ -1932,7 +1940,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     observer.observe(navigation)
     if (header) observer.observe(header)
     return () => observer.disconnect()
-  }, [importedScript, validationReviewTab, guidedRepairScope])
+  }, [importedScript, offloadToRail, validationReviewTab, guidedRepairScope])
   usePublishReviewedImportScript(importedScript, validationReviewTab === 'data' ? 'parameter-data' : 'imported-metadata')
   // Until the protected draft's repair inspection answers, the issue list is
   // the draft's provisional one and its counts change when the answer lands.
@@ -5299,21 +5307,171 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     ))}</ol>
   })()
 
-  return (
-    <div className={`lr-import ${result ? 'lr-import-reviewed' : ''}`}>
-      {/* The top bar already names this page. Before a review the header
-          explains the import; after it, the stepper takes that row. */}
-      <div className="lr-import-header">
-        {result ? importStepper : <div>
-          <p className="lr-subtitle">Choose an uncompressed VuGen script folder or a LoadRunner ZIP or USZ archive, including source, runtime settings, parameter files, and dependencies. We detect the protocol and show what can be saved, what needs repair, and whether a runner is required. Import checks do not execute your script.</p>
-        </div>}
-        {onClose && <button type="button" className="btn btn-secondary" onClick={() => {
-          invalidateOperationScopes()
-          onClose()
-        }}>Back</button>}
-      </div>
-      {!result && importStepper}
-      {/* Drop zone */}
+  const activeRailReviewTab: ImportActiveReviewTab = validationReviewTab === 'overview'
+    ? 'review'
+    : validationReviewTab === 'preserved'
+      ? 'runtime'
+      : validationReviewTab
+  const hasCompletedQueueReview = Boolean(result || importItems.some(item => ['validated', 'converted', 'failed'].includes(item.status)))
+  const showQueueInRail = Boolean(offloadToRail && hasCompletedQueueReview && !railHost.railCollapsed)
+  const optionsIdForOutcomes = importOptionsIdentity(options)
+  const railReadinessTone: ImportReviewRailTone = savedReviewScript
+    ? 'saved'
+    : importCounts.blockers > 0
+      ? 'blocked'
+      : importCounts.warnings > 0
+        ? 'warning'
+        : 'ready'
+
+  usePublishImportReviewRail('host', offloadToRail && hasCompletedQueueReview ? {
+    active: true,
+    activeReviewTab: activeRailReviewTab,
+    ...(importedScript ? {
+      readiness: {
+        tone: railReadinessTone,
+        headline: readinessMessage,
+        summaryText: repairCheckPending ? 'Checking repair requirements…' : readinessSummaryText(importCounts),
+        summaryClassName: 'lr-tab-readiness',
+        blockers: importCounts.blockers,
+        warnings: importCounts.warnings,
+        notes: importCounts.notes,
+        credentialsToConfigure: tabIssues.filter(i => i.category === 'credentials').length,
+        requiredDataCount: tabIssues.filter(i => i.category === 'values').length,
+        onSelectReview: () => selectValidationReviewTab('overview'),
+        onSelectCredentials: () => selectValidationReviewTab('credentials'),
+        onSelectData: () => selectValidationReviewTab('data'),
+      },
+    } : {}),
+    scriptsSection: showQueueInRail && importItems.length > 0 ? {
+      title: importItems.some(item => item.folderFiles)
+        ? `Imported sources`
+        : `Imported archives`,
+      countLabel: String(queuedFileCount),
+      listAriaLabel: 'Queued enterprise script archives',
+      listClassName: 'lr-file-list',
+      ...(importItems.length > 1 ? {
+        pickerLabel: 'Review imported project',
+        pickerDisabled: sourceMutationLocked,
+        selectedId: selectedItem?.id || '',
+        onSelectById: selectEnterpriseQueueItem,
+        pickerOptions: importItems.map(item => ({
+          id: item.id,
+          label: `${item.file.name} — ${item.status === 'validated' || item.status === 'converted'
+            ? archiveReviewOutcome(item, optionsIdForOutcomes, projectId || '', inspectedReadinessFor)
+            : enterpriseArchiveImportStatusLabel(item.status)}`,
+        })),
+      } : {}),
+      ...(importItems.length > ENTERPRISE_QUEUE_PAGE_SIZE ? {
+        pagination: {
+          ariaLabel: 'Queued enterprise archive pages',
+          statusText: `Showing ${queuePageStart + 1}–${Math.min(queuePageStart + ENTERPRISE_QUEUE_PAGE_SIZE, importItems.length)} of ${importItems.length}`,
+          prevLabel: 'Previous archives',
+          prevDisabled: queuePageStart === 0,
+          onPrev: () => selectEnterpriseQueueItem(importItems[Math.max(0, queuePageStart - ENTERPRISE_QUEUE_PAGE_SIZE)].id, true),
+          nextLabel: 'Next archives',
+          nextDisabled: queuePageStart + ENTERPRISE_QUEUE_PAGE_SIZE >= importItems.length,
+          onNext: () => selectEnterpriseQueueItem(importItems[queuePageStart + ENTERPRISE_QUEUE_PAGE_SIZE].id, true),
+        },
+      } : {}),
+      items: visibleImportItems.map(item => {
+        const reviewOutcome = item.status === 'validated' || item.status === 'converted'
+          ? archiveReviewOutcome(item, optionsIdForOutcomes, projectId || '', inspectedReadinessFor)
+          : ''
+        const sizePart = item.folderFiles
+          ? countLabel(item.folderFiles.length, 'file')
+          : item.sourceSize !== undefined
+            ? formatBytes(item.sourceSize)
+            : formatEnterpriseArchiveFileSize(item.file)
+        const extraParts = [
+          item.archiveFile ? `from ${item.archiveFile.name}` : '',
+          item.harFile ? `HAR: ${item.harFile.name}` : '',
+          (item.supplementalFiles || []).length > 0 ? `Required files: ${(item.supplementalFiles || []).length}` : '',
+        ].filter(Boolean)
+        const canRevalidate = enterpriseArchiveCanValidateAgain(item) && !retainedAtomicSaveView?.entries.some(entry => entry.itemId === item.id)
+        return {
+          id: item.id,
+          title: item.file.name,
+          meta: [sizePart, ...extraParts].join(' · '),
+          isBlocker: reviewOutcome === 'Blocker',
+          isRunning: enterpriseArchiveImportStatusIsRunning(item.status),
+          statusLabel: reviewOutcome || enterpriseArchiveImportStatusLabel(item.status),
+          statusClassName: item.status,
+          rowClassName: `lr-file-row ${item.status}`,
+          error: item.error || undefined,
+          selected: selectedItem?.id === item.id,
+          disabled: sourceMutationLocked,
+          onSelect: () => selectEnterpriseQueueItem(item.id),
+          onRevalidate: canRevalidate ? () => { void runReview('validate', options, undefined, [item.id]) } : undefined,
+          revalidateDisabled: sourceMutationLocked || operationBusy,
+          revalidateLabel: `Validate again: ${item.file.name}`,
+          revalidateTitle: 'Validate this archive again. The repairs applied to its reviewed draft are discarded.',
+          onRemove: () => removeQueuedFile(item.id),
+          removeDisabled: sourceMutationLocked,
+          removeLabel: `Remove ${item.file.name}`,
+        }
+      }),
+    } : null,
+    lanesSection: showQueueInRail && resultScripts.length > 1 ? {
+      title: 'Generated scripts',
+      countLabel: String(resultScripts.length),
+      listAriaLabel: 'Generated scripts',
+      ...(resultScripts.length > ENTERPRISE_RESULT_PAGE_SIZE ? {
+        pagination: {
+          ariaLabel: 'Generated enterprise script pages',
+          statusText: `Showing ${resultScriptPageStart + 1}–${Math.min(resultScriptPageStart + ENTERPRISE_RESULT_PAGE_SIZE, resultScripts.length)} of ${resultScripts.length}`,
+          prevLabel: 'Previous scripts',
+          prevDisabled: resultScriptPageStart === 0,
+          onPrev: () => selectEnterpriseResultScript(Math.max(0, resultScriptPageStart - ENTERPRISE_RESULT_PAGE_SIZE), true),
+          nextLabel: 'Next scripts',
+          nextDisabled: resultScriptPageStart + ENTERPRISE_RESULT_PAGE_SIZE >= resultScripts.length,
+          onNext: () => selectEnterpriseResultScript(resultScriptPageStart + ENTERPRISE_RESULT_PAGE_SIZE, true),
+        },
+      } : {}),
+      items: visibleResultScripts.map((script, visibleIndex) => {
+        const index = resultScriptPageStart + visibleIndex
+        const handledNote = selectedItem && enterpriseArchiveResultScriptIsHandled(selectedItem, index)
+          ? (selectedItem.queuedResultScripts?.[index] && !selectedItem.savedResultScripts[index] ? 'Queued for approval' : 'Saved')
+          : ''
+        return {
+          id: `${script.name || 'script'}:${script.protocol || 'unknown'}:${index}`,
+          title: script.name || `Generated Script ${index + 1}`,
+          meta: `${script.protocol || 'unknown'} · ${scriptActionCount(script)} actions`,
+          statusLabel: handledNote || undefined,
+          selected: index === activeResultScriptIndex,
+          ariaLabel: `Review generated script ${script.name || `Script ${index + 1}`}`,
+          onSelect: () => selectEnterpriseResultScript(index),
+        }
+      }),
+    } : null,
+  } : null, [
+    offloadToRail,
+    hasCompletedQueueReview,
+    Boolean(result),
+    activeRailReviewTab,
+    importedScript,
+    railReadinessTone,
+    readinessMessage,
+    repairCheckPending,
+    importCounts.blockers,
+    importCounts.warnings,
+    importCounts.notes,
+    tabIssues.length,
+    showQueueInRail,
+    importItems,
+    queuedFileCount,
+    sourceMutationLocked,
+    selectedItem?.id,
+    optionsIdForOutcomes,
+    projectId,
+    queuePageStart,
+    operationBusy,
+    retainedAtomicSaveView,
+    resultScripts,
+    resultScriptPageStart,
+    activeResultScriptIndex,
+  ])
+
+  const dropzoneNode = (
       <div ref={dropzoneRef} className={`lr-dropzone ${ingestHostClass} ${dragOver ? 'drag-over' : ''} ${queuedFileCount > 0 ? 'has-file' : ''}`}
         style={desktop ? ({ '--wails-drop-target': 'drop' } as CSSProperties) : undefined}
         onDragOver={e => { e.preventDefault(); if (!sourceMutationLocked) setDragOver(true) }}
@@ -5331,17 +5489,16 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         {queuedFileCount > 0 ? (
           <div className="lr-file-queue">
             <div className="lr-file-info">
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--success)" strokeWidth="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--success)" strokeWidth="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
               <div>
-                {/* Once a single archive is reviewed, its own row says it all. */}
                 {!(result && queuedFileCount === 1) && <span className="lr-filename">{importItems.some(item => item.folderFiles) ? `${queuedFileCount} source${queuedFileCount === 1 ? '' : 's'}` : `${queuedFileCount} archive${queuedFileCount === 1 ? '' : 's'}`} queued</span>}
-                {queuedFileCount > 1 && <span className="lr-filesize">Select a source to review its result.</span>}
+                {!showQueueInRail && queuedFileCount > 1 && <span className="lr-filesize">Select a source to review its result.</span>}
                 <button type="button" className="btn btn-secondary btn-sm" disabled={sourceMutationLocked} onClick={event => { event.stopPropagation(); handleBrowseArchives() }}>Add archives</button>
                 <button type="button" className="btn btn-secondary btn-sm" disabled={sourceMutationLocked} onClick={event => { event.stopPropagation(); handleBrowseFolder() }}>Add folder</button>
               </div>
               <button className="btn btn-sm btn-ghost" disabled={sourceMutationLocked} onClick={e => { e.stopPropagation(); clearQueuedFiles() }}>Clear All</button>
             </div>
-            {importItems.length > ENTERPRISE_QUEUE_PAGE_SIZE && (
+            {!showQueueInRail && importItems.length > ENTERPRISE_QUEUE_PAGE_SIZE && (
               <nav className="lr-pagination" aria-label="Queued enterprise archive pages">
                 <button
                   type="button"
@@ -5368,10 +5525,11 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
                 </button>
               </nav>
             )}
+            {!showQueueInRail && (
             <div className="lr-file-list" aria-label="Queued enterprise script archives">
               {visibleImportItems.map(item => {
                 const reviewOutcome = item.status === 'validated' || item.status === 'converted'
-                  ? archiveReviewOutcome(item, importOptionsIdentity(options), projectId || '', inspectedReadinessFor)
+                  ? archiveReviewOutcome(item, optionsIdForOutcomes, projectId || '', inspectedReadinessFor)
                   : ''
                 return (
                 <div
@@ -5409,10 +5567,6 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
                       {item.error && <small className="lr-file-row-message" role="alert">{item.error}</small>}
                     </span>
                   </button>
-                  {/* Validating the batch again keeps a reviewed draft; this
-                      starts that one archive over, refused, kept or held. A
-                      draft in a save APEX has not confirmed is saved first:
-                      validating it again would drop that save. */}
                   {enterpriseArchiveCanValidateAgain(item) && !retainedAtomicSaveView?.entries.some(entry => entry.itemId === item.id) && (
                     <button
                       type="button"
@@ -5443,6 +5597,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
                 </div>
               )})}
             </div>
+            )}
           </div>
         ) : (
           <div className="lr-drop-content">
@@ -5454,6 +5609,24 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           </div>
         )}
       </div>
+  )
+  const nestDropzoneInSetup = Boolean(offloadToRail && hasCompletedQueueReview)
+
+  return (
+    <div className={`lr-import ${result ? 'lr-import-reviewed' : ''}${offloadToRail ? ' lr-import-hosted' : ''}`}>
+      {/* The top bar already names this page. Before a review the header
+          explains the import; after it, the stepper takes that row. */}
+      <div className="lr-import-header">
+        {result ? importStepper : <div>
+          <p className="lr-subtitle">Choose an uncompressed VuGen script folder or a LoadRunner ZIP or USZ archive, including source, runtime settings, parameter files, and dependencies. We detect the protocol and show what can be saved, what needs repair, and whether a runner is required. Import checks do not execute your script.</p>
+        </div>}
+        {onClose && <button type="button" className="btn btn-secondary" onClick={() => {
+          invalidateOperationScopes()
+          onClose()
+        }}>Back</button>}
+      </div>
+      {!result && importStepper}
+      {!nestDropzoneInSetup && dropzoneNode}
 
       {activeFolderFilterSummary && (
         <div className="lr-folder-filter-notice" role="status">
@@ -5521,8 +5694,9 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         scenarioError={importScenario.errorFor(savedArchiveScripts)}
       />
 
-      <details ref={archiveSetupRef} className="lr-completed-setup" open={!result}>
-        <summary>{result ? 'Archive setup — edit or revalidate' : 'Archive setup'}</summary>
+      <details ref={archiveSetupRef} className="lr-completed-setup" open={!hasCompletedQueueReview}>
+        <summary>{hasCompletedQueueReview ? 'Archive setup — edit or revalidate' : 'Archive setup'}</summary>
+      {nestDropzoneInSetup && dropzoneNode}
 
       {/* Options */}
       <div className="lr-conversion-row">
@@ -5720,9 +5894,9 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
 
       {failedImportMessage && <div className="lr-error" role="alert">{failedImportMessage}</div>}
       {displayError && <div className="lr-error" role="alert">{displayError}</div>}
-      {displayNotice && <div className="settings-notice">{displayNotice}</div>}
+      {displayNotice && (!offloadToRail || !result || !/^Validated \d+|^Validation finished\./i.test(displayNotice)) && <div className="settings-notice">{displayNotice}</div>}
       {unconfirmedSaveChoiceMessage && <div className="settings-notice">{unconfirmedSaveChoiceMessage}</div>}
-      {!importedScript && importItems.some(item => ['validated', 'converted', 'failed'].includes(item.status)) && (
+      {!importedScript && (!offloadToRail || railHost.railCollapsed) && importItems.some(item => ['validated', 'converted', 'failed'].includes(item.status)) && (
         <div className="lr-validation-review-navigation">{reviewProjectPicker}</div>
       )}
 
@@ -5771,10 +5945,190 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         </div>
       )}
 
-      {result && importedScript && (
+      {result && importedScript && (() => {
+        const validationTabListNode = (
+          <ImportReviewTabList
+            tabs={validationReviewTabs}
+            active={validationReviewTab}
+            onChange={selectValidationReviewTab}
+            counts={importedScript && !repairCheckPending ? {
+              overview: unresolvedIssueCount(importCounts),
+              credentials: tabIssues.filter(i => i.category === 'credentials').length,
+              data: tabIssues.filter(i => i.category === 'values').length,
+              preserved: tabIssues.filter(i => i.category === 'runtime').length,
+            } : undefined}
+            checkingTabs={importedScript && repairCheckPending ? { overview: true, credentials: true, data: true, preserved: true } : undefined}
+            tabId={tab => `lr-validation-review-tab-${tab}`}
+            panelId="lr-validation-review-panel"
+            className="lr-validation-review-tabs"
+            badgeClassName="lr-tab-count"
+            activeClassName="active"
+            ariaLabel="Script archive review sections"
+            countSingularLabel="unresolved grouped issue"
+            countPluralLabel="unresolved grouped issues"
+          />
+        )
+        const conversionDetailsNode = (
+          <ImportConversionDetails
+            description="Original archive conversion counts and reports. These do not update after draft repairs or verify replay; use the issue queue above for current requirements."
+            facts={[
+              { label: 'Logical actions', value: result.stats.logical_actions ?? result.stats.converted_actions },
+              { label: importedScript.protocol === 'java_vuser' ? 'Lifecycle actions' : 'Raw requests', value: result.stats.raw_request_actions ?? result.stats.converted_actions },
+              { label: 'Collapsed requests', value: result.stats.collapsed_requests ?? 0 },
+              { label: 'Extractors', value: result.stats.extractors },
+              { label: 'Transactions', value: result.stats.transactions },
+              { label: 'Transaction markers', value: result.stats.transaction_markers ?? 0 },
+              { label: 'Source functions', value: result.stats.total_functions },
+            ]}
+          >
+            {(replayPreflight?.checks?.filter(check => check.status === 'pass').length || 0) > 0 && <details className="import-evidence-section"><summary>Passed static checks ({replayPreflight?.checks?.filter(check => check.status === 'pass').length})</summary><ul>{replayPreflight?.checks?.filter(check => check.status === 'pass').map(check => <li key={check.id}><strong>{check.label}</strong>: {check.detail}</li>)}</ul></details>}
+            {unsupportedFunctions.length > 0 && (
+              <details className="import-evidence-section">
+                <summary>Unsupported source functions ({unsupportedFunctions.length})</summary>
+                <ul>
+                  {unsupportedFunctions.map((fnName, index) => {
+                    const repairSuggestion = findUnsupportedRepairSuggestion(repairSuggestions, fnName)
+                    return (
+                      <li key={`${fnName}-${index}`}>
+                        {fnName}
+                        {repairSuggestion?.target_action && importedEditorAvailable && (
+                          <>
+                            {' '}
+                            <button className="btn btn-secondary btn-sm" disabled={editorBlocked} title={editorBlocked ? editorBlockedReason : undefined} onClick={() => openImportedScriptInEditor({ targetAction: repairSuggestion.target_action })}>
+                              Open Fix In Editor
+                            </button>
+                          </>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+                {importedEditorAvailable && renderEditorActionButtons([
+                  firstUnsupportedTargetAction ? {
+                    key: 'unsupported-summary-action',
+                    label: 'Open First Unsupported Action In Editor',
+                    onClick: () => openImportedScriptInEditor({ targetAction: firstUnsupportedTargetAction }),
+                  } : null,
+                  {
+                    key: 'unsupported-summary-script',
+                    label: 'Open Imported Script In Editor',
+                    onClick: () => openImportedScriptInEditor(),
+                  },
+                ].filter((button): button is EditorActionButton => Boolean(button)), sectionActionStyle)}
+              </details>
+            )}
+
+            {(reviewSections.length > 0 || repairSuggestions.length > 0) && (
+              <div className="import-evidence-reports">
+                {reviewSections.length > 0 && (
+                  <details className="import-evidence-section">
+                    <summary>Converter assessments ({reviewSections.length})</summary>
+                    {reviewSections.map(section => (
+                      <div key={section.key} className="lr-review-section">
+                        <div className="lr-review-section-header">
+                          <strong>{section.title}</strong>
+                          <span>{section.severity}</span>
+                        </div>
+                        {section.summary && <p>{section.summary}</p>}
+                        {renderEditorActionButtons(getReviewSectionActions(section.key), sectionActionStyle)}
+                        {section.items.length > 0 && (
+                          <ul>{section.items.slice(0, 6).map((item, index) => <li key={`${section.key}-${index}`}>{item}</li>)}</ul>
+                        )}
+                      </div>
+                    ))}
+                  </details>
+                )}
+
+                {repairSuggestions.length > 0 && (
+                  <details className="import-evidence-section">
+                    <summary>Original repair suggestions ({repairSuggestions.length})</summary>
+                    <p>Suggestions recorded during conversion. The issue queue reflects the current draft.</p>
+                    {repairSuggestions.map(suggestion => {
+                      const suggestionTitle = suggestion.category === 'replay'
+                        ? normalizeReplaySuggestionCopy(suggestion.title)
+                        : suggestion.title
+                      const suggestionDescription = suggestion.category === 'replay'
+                        ? normalizeReplaySuggestionCopy(suggestion.description)
+                        : suggestion.description
+                      const suggestionAction = suggestion.category === 'replay'
+                        ? normalizeReplaySuggestionCopy(suggestion.action)
+                        : suggestion.action
+
+                      return (
+                      <div key={suggestion.id} className="lr-review-section">
+                        <div className="lr-review-section-header">
+                          <strong>{suggestionTitle}</strong>
+                          <span>{suggestion.severity}</span>
+                        </div>
+                        {suggestion.target_action && <p>Action: {suggestion.target_action}</p>}
+                        {typeof suggestion.selector_stability_score === 'number' && (
+                          <p>Selector stability: {suggestion.selector_stability_score}/100{suggestion.selector_signals?.length ? ` - ${suggestion.selector_signals.join(', ')}` : ''}</p>
+                        )}
+                        {suggestionDescription && <p>{suggestionDescription}</p>}
+                        {suggestionAction && <ul><li>{suggestionAction}</li></ul>}
+                        {suggestion.target_action && importedEditorAvailable && (
+                          renderEditorActionButtons([
+                            {
+                              key: `${suggestion.id}:target-action`,
+                              label: 'Open Target Action In Editor',
+                              onClick: () => openImportedScriptInEditor({ targetAction: suggestion.target_action }),
+                            },
+                          ])
+                        )}
+                        {!suggestion.target_action && suggestion.category === 'runtime' && (
+                          renderEditorActionButtons([
+                            importedEditorAvailable ? {
+                              key: `${suggestion.id}:runtime-review`,
+                              label: 'Open Runtime Review In Editor',
+                              onClick: () => openImportedScriptInEditor({ targetSection: 'runtime' }),
+                            } : null,
+                            importedEditorAvailable && firstRuntimeBlockingArea && suggestion.id === 'runtime:migration-readiness' ? {
+                              key: `${suggestion.id}:blocking-area`,
+                              label: 'Open First Blocking Setting In Editor',
+                              onClick: () => openImportedRuntimeSettingsInEditor(firstRuntimeBlockingArea),
+                            } : null,
+                            ...(
+                              suggestion.id === 'runtime:migration-readiness'
+                                ? buildMigrationPolicyRelaxationButtons(`${suggestion.id}:relax`)
+                                : []
+                            ),
+                          ].filter((button): button is EditorActionButton => Boolean(button)))
+                        )}
+                        {!suggestion.target_action && suggestion.category === 'replay' && importedEditorAvailable && (
+                          renderEditorActionButtons([
+                            {
+                              key: `${suggestion.id}:open-script`,
+                              label: 'Open Imported Draft In Editor',
+                              onClick: () => openImportedScriptInEditor(),
+                            },
+                          ])
+                        )}
+                        {!suggestion.target_action && suggestion.category === 'salesforce' && importedEditorAvailable && (
+                          renderEditorActionButtons([
+                            salesforceNativeScript ? {
+                              key: `${suggestion.id}:native-preview`,
+                              label: 'Open Native Preview',
+                              onClick: openSalesforceNativePreviewInEditor,
+                            } : null,
+                            {
+                              key: `${suggestion.id}:exact-replay`,
+                              label: 'Open Exact Replay',
+                              onClick: () => openImportedScriptInEditor(),
+                            },
+                          ].filter((button): button is EditorActionButton => Boolean(button)))
+                        )}
+                      </div>
+                    )})}
+                  </details>
+                )}
+              </div>
+            )}
+          </ImportConversionDetails>
+        )
+        return (
         <div className="lr-result">
           <h2 className="sr-only">Import review</h2>
-          {resultScripts.length > 1 && (
+          {(!showQueueInRail) && resultScripts.length > 1 && (
             <div className="lr-output-selector" aria-label="Generated scripts">
               <div className="lr-output-selector-header">
                 <strong>Generated scripts</strong>
@@ -5831,30 +6185,15 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
               </div>
             </div>
           )}
-          <div className="lr-tab-readiness" role="status">{importedScript && (repairCheckPending ? 'Checking repair requirements…' : readinessSummaryText(importCounts))}</div>
-          <div className="lr-validation-review-navigation" ref={reviewNavigationRef}>
-          {reviewProjectPicker}
-          <ImportReviewTabList
-            tabs={validationReviewTabs}
-            active={validationReviewTab}
-            onChange={selectValidationReviewTab}
-            counts={importedScript && !repairCheckPending ? {
-              overview: unresolvedIssueCount(importCounts),
-              credentials: tabIssues.filter(i => i.category === 'credentials').length,
-              data: tabIssues.filter(i => i.category === 'values').length,
-              preserved: tabIssues.filter(i => i.category === 'runtime').length,
-            } : undefined}
-            checkingTabs={importedScript && repairCheckPending ? { overview: true, credentials: true, data: true, preserved: true } : undefined}
-            tabId={tab => `lr-validation-review-tab-${tab}`}
-            panelId="lr-validation-review-panel"
-            className="lr-validation-review-tabs"
-            badgeClassName="lr-tab-count"
-            activeClassName="active"
-            ariaLabel="Script archive review sections"
-            countSingularLabel="unresolved grouped issue"
-            countPluralLabel="unresolved grouped issues"
-          />
-          </div>
+          {!showQueueInRail && <div className="lr-tab-readiness" role="status">{importedScript && (repairCheckPending ? 'Checking repair requirements…' : readinessSummaryText(importCounts))}</div>}
+          {!offloadToRail ? (
+            <div className="lr-validation-review-navigation" ref={reviewNavigationRef}>
+              {reviewProjectPicker}
+              {validationTabListNode}
+            </div>
+          ) : railHost.railCollapsed && reviewProjectPicker ? (
+            <div className="lr-collapsed-rail-project-bar">{reviewProjectPicker}</div>
+          ) : null}
           <div
             id="lr-validation-review-panel"
             role="tabpanel"
@@ -5864,6 +6203,8 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           >
             <ScriptImportReview
             title="Review and resolve"
+            externalTabs={offloadToRail ? validationTabListNode : undefined}
+            extraReferenceContent={offloadToRail ? conversionDetailsNode : undefined}
             hostAllocationPreview
             existingScripts={selectedItem?.result ? {
               choices: reimportChoicesFor(selectedItem.id, selectedItem.result),
@@ -5876,10 +6217,14 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
             readinessMessage={readinessMessage}
             showCredentials={validationReviewTab === 'credentials'}
             showDataReview={validationReviewTab === 'data'}
-            reviewNavigation={validationReviewTab !== 'overview' && <nav className="import-review-navigation" aria-label="Related replay issues">
+            reviewNavigation={validationReviewTab !== 'overview' && (!offloadToRail || returnToIssue) && <nav className="import-review-navigation" aria-label="Related replay issues">
               <button type="button" className="btn btn-secondary btn-sm" hidden={!returnToIssue} onClick={() => { selectReviewSection('overview'); setReturnToIssue(false) }}>Back to this issue</button>
-              <p>{repairCheckPending ? 'Checking repair requirements…' : <>{sectionIssueCount} unresolved grouped replay {sectionIssueCount === 1 ? 'issue' : 'issues'}{reviewCategory !== 'all' ? ` in ${reviewCategory === 'values' ? 'missing values & correlations' : reviewCategory === 'runtime' ? 'transport & runtime' : 'credentials'}` : ''}.</>}</p>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={openReviewIssues}>{reviewCategory === 'values' ? 'Review missing values & correlations' : reviewCategory === 'runtime' ? 'Review runtime issues' : reviewCategory === 'credentials' ? 'Review credential issues' : 'Review all issues'}</button>
+              {!offloadToRail && (
+                <>
+                  <p>{repairCheckPending ? 'Checking repair requirements…' : <>{sectionIssueCount} unresolved grouped replay {sectionIssueCount === 1 ? 'issue' : 'issues'}{reviewCategory !== 'all' ? ` in ${reviewCategory === 'values' ? 'missing values & correlations' : reviewCategory === 'runtime' ? 'transport & runtime' : 'credentials'}` : ''}.</>}</p>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={openReviewIssues}>{reviewCategory === 'values' ? 'Review missing values & correlations' : reviewCategory === 'runtime' ? 'Review runtime issues' : reviewCategory === 'credentials' ? 'Review credential issues' : 'Review all issues'}</button>
+                </>
+              )}
             </nav>}
             credentialTarget={credentialTarget}
             credentialIntroduction={<div className="import-credentials-introduction">
@@ -6239,168 +6584,14 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
               </div>
             )}
 
-            <ImportConversionDetails
-              description="Original archive conversion counts and reports. These do not update after draft repairs or verify replay; use the issue queue above for current requirements."
-              facts={[
-                { label: 'Logical actions', value: result.stats.logical_actions ?? result.stats.converted_actions },
-                { label: importedScript.protocol === 'java_vuser' ? 'Lifecycle actions' : 'Raw requests', value: result.stats.raw_request_actions ?? result.stats.converted_actions },
-                { label: 'Collapsed requests', value: result.stats.collapsed_requests ?? 0 },
-                { label: 'Extractors', value: result.stats.extractors },
-                { label: 'Transactions', value: result.stats.transactions },
-                { label: 'Transaction markers', value: result.stats.transaction_markers ?? 0 },
-                { label: 'Source functions', value: result.stats.total_functions },
-              ]}
-            >
-              {(replayPreflight?.checks?.filter(check => check.status === 'pass').length || 0) > 0 && <details className="import-evidence-section"><summary>Passed static checks ({replayPreflight?.checks?.filter(check => check.status === 'pass').length})</summary><ul>{replayPreflight?.checks?.filter(check => check.status === 'pass').map(check => <li key={check.id}><strong>{check.label}</strong>: {check.detail}</li>)}</ul></details>}
-            {unsupportedFunctions.length > 0 && (
-              <details className="import-evidence-section">
-                <summary>Unsupported source functions ({unsupportedFunctions.length})</summary>
-                <ul>
-                  {unsupportedFunctions.map((fnName, index) => {
-                    const repairSuggestion = findUnsupportedRepairSuggestion(repairSuggestions, fnName)
-                    return (
-                      <li key={`${fnName}-${index}`}>
-                        {fnName}
-                        {repairSuggestion?.target_action && importedEditorAvailable && (
-                          <>
-                            {' '}
-                            <button className="btn btn-secondary btn-sm" disabled={editorBlocked} title={editorBlocked ? editorBlockedReason : undefined} onClick={() => openImportedScriptInEditor({ targetAction: repairSuggestion.target_action })}>
-                              Open Fix In Editor
-                            </button>
-                          </>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-                {importedEditorAvailable && renderEditorActionButtons([
-                  firstUnsupportedTargetAction ? {
-                    key: 'unsupported-summary-action',
-                    label: 'Open First Unsupported Action In Editor',
-                    onClick: () => openImportedScriptInEditor({ targetAction: firstUnsupportedTargetAction }),
-                  } : null,
-                  {
-                    key: 'unsupported-summary-script',
-                    label: 'Open Imported Script In Editor',
-                    onClick: () => openImportedScriptInEditor(),
-                  },
-                ].filter((button): button is EditorActionButton => Boolean(button)), sectionActionStyle)}
-              </details>
-            )}
-
-            {(reviewSections.length > 0 || repairSuggestions.length > 0) && (
-              <div className="import-evidence-reports">
-                {reviewSections.length > 0 && (
-                  <details className="import-evidence-section">
-                    <summary>Converter assessments ({reviewSections.length})</summary>
-                    {reviewSections.map(section => (
-                      <div key={section.key} className="lr-review-section">
-                        <div className="lr-review-section-header">
-                          <strong>{section.title}</strong>
-                          <span>{section.severity}</span>
-                        </div>
-                        {section.summary && <p>{section.summary}</p>}
-                        {renderEditorActionButtons(getReviewSectionActions(section.key), sectionActionStyle)}
-                        {section.items.length > 0 && (
-                          <ul>{section.items.slice(0, 6).map((item, index) => <li key={`${section.key}-${index}`}>{item}</li>)}</ul>
-                        )}
-                      </div>
-                    ))}
-                  </details>
-                )}
-
-                {repairSuggestions.length > 0 && (
-                  <details className="import-evidence-section">
-                    <summary>Original repair suggestions ({repairSuggestions.length})</summary>
-                    <p>Suggestions recorded during conversion. The issue queue reflects the current draft.</p>
-                    {repairSuggestions.map(suggestion => {
-                      const suggestionTitle = suggestion.category === 'replay'
-                        ? normalizeReplaySuggestionCopy(suggestion.title)
-                        : suggestion.title
-                      const suggestionDescription = suggestion.category === 'replay'
-                        ? normalizeReplaySuggestionCopy(suggestion.description)
-                        : suggestion.description
-                      const suggestionAction = suggestion.category === 'replay'
-                        ? normalizeReplaySuggestionCopy(suggestion.action)
-                        : suggestion.action
-
-                      return (
-                      <div key={suggestion.id} className="lr-review-section">
-                        <div className="lr-review-section-header">
-                          <strong>{suggestionTitle}</strong>
-                          <span>{suggestion.severity}</span>
-                        </div>
-                        {suggestion.target_action && <p>Action: {suggestion.target_action}</p>}
-                        {typeof suggestion.selector_stability_score === 'number' && (
-                          <p>Selector stability: {suggestion.selector_stability_score}/100{suggestion.selector_signals?.length ? ` - ${suggestion.selector_signals.join(', ')}` : ''}</p>
-                        )}
-                        {suggestionDescription && <p>{suggestionDescription}</p>}
-                        {suggestionAction && <ul><li>{suggestionAction}</li></ul>}
-                        {suggestion.target_action && importedEditorAvailable && (
-                          renderEditorActionButtons([
-                            {
-                              key: `${suggestion.id}:target-action`,
-                              label: 'Open Target Action In Editor',
-                              onClick: () => openImportedScriptInEditor({ targetAction: suggestion.target_action }),
-                            },
-                          ])
-                        )}
-                        {!suggestion.target_action && suggestion.category === 'runtime' && (
-                          renderEditorActionButtons([
-                            importedEditorAvailable ? {
-                              key: `${suggestion.id}:runtime-review`,
-                              label: 'Open Runtime Review In Editor',
-                              onClick: () => openImportedScriptInEditor({ targetSection: 'runtime' }),
-                            } : null,
-                            importedEditorAvailable && firstRuntimeBlockingArea && suggestion.id === 'runtime:migration-readiness' ? {
-                              key: `${suggestion.id}:blocking-area`,
-                              label: 'Open First Blocking Setting In Editor',
-                              onClick: () => openImportedRuntimeSettingsInEditor(firstRuntimeBlockingArea),
-                            } : null,
-                            ...(
-                              suggestion.id === 'runtime:migration-readiness'
-                                ? buildMigrationPolicyRelaxationButtons(`${suggestion.id}:relax`)
-                                : []
-                            ),
-                          ].filter((button): button is EditorActionButton => Boolean(button)))
-                        )}
-                        {!suggestion.target_action && suggestion.category === 'replay' && importedEditorAvailable && (
-                          renderEditorActionButtons([
-                            {
-                              key: `${suggestion.id}:open-script`,
-                              label: 'Open Imported Draft In Editor',
-                              onClick: () => openImportedScriptInEditor(),
-                            },
-                          ])
-                        )}
-                        {!suggestion.target_action && suggestion.category === 'salesforce' && importedEditorAvailable && (
-                          renderEditorActionButtons([
-                            salesforceNativeScript ? {
-                              key: `${suggestion.id}:native-preview`,
-                              label: 'Open Native Preview',
-                              onClick: openSalesforceNativePreviewInEditor,
-                            } : null,
-                            {
-                              key: `${suggestion.id}:exact-replay`,
-                              label: 'Open Exact Replay',
-                              onClick: () => openImportedScriptInEditor(),
-                            },
-                          ].filter((button): button is EditorActionButton => Boolean(button)))
-                        )}
-                      </div>
-                    )})}
-                  </details>
-                )}
-              </div>
-            )}
-
-            </ImportConversionDetails>
+            {!offloadToRail && conversionDetailsNode}
             </div>
 
             </ScriptImportReview>
           </div>
         </div>
-      )}
+        )
+      })()}
       </ArchiveReviewBoundary>
     </div>
   )

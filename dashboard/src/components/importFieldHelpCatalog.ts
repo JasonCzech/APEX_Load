@@ -1,4 +1,67 @@
+import type { ImportActiveReviewTab } from './importRightRailState'
 import type { WorkspaceHelpTopic } from './ux/WorkspaceCompanionRail'
+
+export const IMPORT_REVIEW_TAB_GUIDES: Record<ImportActiveReviewTab, WorkspaceHelpTopic> = {
+  review: {
+    id: 'import.tab.review',
+    eyebrow: 'Import review · Issues & readiness',
+    title: 'Review & resolve findings',
+    summary: 'Triage blocking issues, warnings, and protocol gates before saving or launching one-iteration replay.',
+    points: [
+      'Blockers prevent accurate target replay until repaired or reconfigured; warnings and review notes document behavioral differences.',
+      'Select any finding to inspect affected locations, preview guided repairs, or jump directly to the related settings tab.',
+    ],
+  },
+  credentials: {
+    id: 'import.tab.credentials',
+    eyebrow: 'Import review · Secrets & auth',
+    title: 'Credential bindings',
+    summary: 'Decide how detected tokens, passwords, and API keys are stored in the saved script.',
+    points: [
+      'Replace hardcoded or redacted credentials with {{secret.NAME}} references backed by Project Secrets; existing secret values are never revealed or overwritten.',
+      'Server-confirmed imported values may remain preserved when allowed, or be left as references to configure before replay.',
+    ],
+  },
+  data: {
+    id: 'import.tab.data',
+    eyebrow: 'Import review · Parameters & datasets',
+    title: 'Data & parameters',
+    summary: 'Inspect imported parameter rules, CSV data sources, row allocation capacity, and optional literal substitutions.',
+    points: [
+      'Verify unique/sequential selection and exhaustion rules on Parameters, then check VUser row capacity under Allocation preview.',
+      'Apply optional host or variable substitutions across generated scripts before saving.',
+    ],
+  },
+  runtime: {
+    id: 'import.tab.runtime',
+    eyebrow: 'Import review · Execution config',
+    title: 'Runtime settings',
+    summary: 'Compare source runtime settings against the generated APEX Load config.* values.',
+    points: [
+      'Focus first on settings marked Requires decision or Preserved only to confirm pacing, think time, TLS, proxy, and error handling.',
+      'Click any editable runtime field to view its exact config.* schema documentation in this panel.',
+    ],
+  },
+  dsl: {
+    id: 'import.tab.dsl',
+    eyebrow: 'Import review · Generated JSON',
+    title: 'DSL Preview',
+    summary: 'Read-only view of the generated APEX Load JSON DSL script before saving to the library.',
+    points: [
+      'Filter by section (config, parameters, init, actions, teardown) or jump to an individual action.',
+      'Download the complete review JSON when auditing large multi-hundred-step conversions.',
+    ],
+  },
+  source: {
+    id: 'import.tab.source',
+    eyebrow: 'Import review · Traceability',
+    title: 'Source Mapping',
+    summary: 'Side-by-side traceability between original source files and generated APEX Load DSL actions.',
+    points: [
+      'Filter by Converted, Preserved, Needs review, or Unsupported mappings and click either pane to highlight its counterpart.',
+    ],
+  },
+}
 
 export const IMPORT_FIELD_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
   'import.destination_folder': {
@@ -207,6 +270,36 @@ export const IMPORT_FIELD_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Import review · Allocation check',
     title: 'Preview row allocation',
     summary: 'Simulates unique/block parameter slicing across Planned VUsers and iterations to detect row exhaustion before saving.',
+  },
+  'import.issue_workspace': {
+    id: 'import.issue_workspace',
+    eyebrow: 'Import review · Findings',
+    title: 'Issue queue & filters',
+    summary: 'Search source locations and filter grouped findings by severity or session review status.',
+  },
+  'import.credentials_review': {
+    id: 'import.credentials_review',
+    eyebrow: 'Import review · Secrets',
+    title: 'Credential group filters',
+    summary: 'Filter credential groups by setup state or search affected request paths before applying {{secret.*}} bindings.',
+  },
+  'import.runtime_filters': {
+    id: 'import.runtime_filters',
+    eyebrow: 'Import review · Runtime',
+    title: 'Runtime mapping filters',
+    summary: 'Filter imported settings by canonical section, mapping status (Requires decision, Mapped, Preserved only), or provenance.',
+  },
+  'import.parameter_inventory': {
+    id: 'import.parameter_inventory',
+    eyebrow: 'Import review · Data',
+    title: 'Parameter & dataset filters',
+    summary: 'Filter imported parameters by type, backing data source, or definition attention flags.',
+  },
+  'import.source_mapping': {
+    id: 'import.source_mapping',
+    eyebrow: 'Import review · Source mapping',
+    title: 'Captured source & mapping filters',
+    summary: 'Switch between captured source files and filter mappings by function, target action, or conversion status.',
   },
 }
 

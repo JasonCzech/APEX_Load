@@ -11,7 +11,7 @@ import { ApiError } from '../hooks/apiClient'
 
 function JMeterCoverageHarness({ children }: { children: ReactNode }) {
   const [coverage, setCoverage] = useState<ImportCoverageData | null>(null)
-  const [activeTab, setActiveTab] = useState<'help' | 'coverage'>('help')
+  const [activeTab, setActiveTab] = useState<'review' | 'help' | 'coverage'>('help')
   return (
     <ImportCoverageContext.Provider value={setCoverage}>
       <div className="scripts-import-layout">

@@ -28,7 +28,13 @@ import { canUseNativeDialogs, filesFromDroppedPaths, nativeFileReadErrorMessage,
 import { useDesktopFileDrop } from '../desktop/useDesktopFileDrop'
 import DropIngestOverlay from './DropIngestOverlay'
 import { describeWorking, useDropIngestFeedback } from './dropIngestFeedback'
-import { type ImportCoverageData, type ImportCoverageTone, usePublishImportCoverage } from './importRightRailState'
+import {
+  type ImportCoverageData,
+  type ImportCoverageTone,
+  useImportReviewRailHost,
+  usePublishImportCoverage,
+  usePublishImportReviewRail,
+} from './importRightRailState'
 import ParameterizationReview from './ParameterizationReview'
 import ScriptImportReview from './ScriptImportReview'
 import ImportFileAssets from './ImportFileAssets'
@@ -296,16 +302,81 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
   const resultDiagnostics = result?.diagnostics
   const resultSuggestions = result?.repair_suggestions
   const reviewDiagnostics = useMemo(() => jmeterDiagnosticsWithGuidance(resultDiagnostics, resultSuggestions), [resultDiagnostics, resultSuggestions])
+  const railHost = useImportReviewRailHost()
+  const offloadToRail = railHost.hosted
   const resultScripts = result?.scripts || []
   const saveChoices = useImportSaveChoices(result?.existing_scripts)
+  const selectReviewScriptIndex = useCallback((nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(resultScripts.length - 1, nextIndex))
+    setSettingsScriptIndex(clamped)
+    setParameterizationScriptIndex(clamped)
+  }, [resultScripts.length])
   const safeParameterizationScriptIndex = Math.min(parameterizationScriptIndex, Math.max(0, resultScripts.length - 1))
   const parameterizationScript = resultScripts[safeParameterizationScriptIndex]
   const safeSettingsScriptIndex = Math.min(settingsScriptIndex, Math.max(0, resultScripts.length - 1))
   const settingsScript = resultScripts.length > 1 ? resultScripts[safeSettingsScriptIndex] : undefined
+  const activeReviewedScript = offloadToRail && result && !result.batch && resultScripts.length > 1
+    ? (resultScripts[safeSettingsScriptIndex] || primaryScript)
+    : primaryScript
+  const showMultiScriptInRail = offloadToRail && !railHost.railCollapsed && Boolean(result && !result.batch && resultScripts.length > 1)
   const assetPageCount = Math.max(1, Math.ceil(resultScripts.length / JMETER_ASSET_PAGE_SIZE))
   const safeAssetPage = Math.min(assetPage, assetPageCount - 1)
   const assetPageStart = safeAssetPage * JMETER_ASSET_PAGE_SIZE
   const visibleAssets = resultScripts.slice(assetPageStart, assetPageStart + JMETER_ASSET_PAGE_SIZE)
+  const multiScriptBusy = settingsEditing || saving || workingMode !== null || parameterizationApplying || credentialActionInProgress
+  usePublishImportReviewRail(
+    'host',
+    showMultiScriptInRail
+      ? {
+          active: true,
+          scriptsSection: {
+            title: 'Generated scripts',
+            countLabel: String(resultScripts.length),
+            listAriaLabel: 'Generated JMeter scripts',
+            pickerLabel: 'Active thread-group script',
+            pickerDisabled: multiScriptBusy,
+            selectedId: String(safeSettingsScriptIndex),
+            onSelectById: (id: string) => selectReviewScriptIndex(Number(id)),
+            pickerOptions: resultScripts.map((script, index) => ({
+              id: String(index),
+              label: `${index + 1}. ${script.name}`,
+            })),
+            items: visibleAssets.map((script, idx) => {
+              const index = assetPageStart + idx
+              return {
+                id: String(index),
+                title: script.name,
+                statusLabel: script.protocol,
+                meta: `${countLabel(script.actions?.length || 0, 'action')} · ${countLabel(script.data_sources?.length || 0, 'data source')}`,
+                selected: index === safeSettingsScriptIndex,
+                disabled: multiScriptBusy,
+                onSelect: () => selectReviewScriptIndex(index),
+              }
+            }),
+            pagination: resultScripts.length > JMETER_ASSET_PAGE_SIZE ? {
+              ariaLabel: 'Generated JMeter script pages',
+              statusText: `Showing ${assetPageStart + 1}–${Math.min(assetPageStart + JMETER_ASSET_PAGE_SIZE, resultScripts.length)} of ${resultScripts.length}`,
+              prevLabel: 'Previous scripts',
+              nextLabel: 'Next scripts',
+              prevDisabled: safeAssetPage === 0,
+              nextDisabled: safeAssetPage >= assetPageCount - 1,
+              onPrev: () => setAssetPage(page => Math.max(0, page - 1)),
+              onNext: () => setAssetPage(page => Math.min(assetPageCount - 1, page + 1)),
+            } : undefined,
+          },
+        }
+      : null,
+    [
+      showMultiScriptInRail,
+      result,
+      safeSettingsScriptIndex,
+      assetPageStart,
+      safeAssetPage,
+      assetPageCount,
+      multiScriptBusy,
+      selectReviewScriptIndex,
+    ],
+  )
   const extractorPageCount = Math.max(1, Math.ceil(extractorSummary.length / JMETER_EXTRACTOR_PAGE_SIZE))
   const safeExtractorPage = Math.min(extractorPage, extractorPageCount - 1)
   const extractorPageStart = safeExtractorPage * JMETER_EXTRACTOR_PAGE_SIZE
@@ -850,8 +921,22 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
     setResult(resolvedResult)
   }
 
+  const conversionDetailsFacts = result ? [
+    { label: 'Actions', value: result.stats.converted_actions },
+    { label: 'Converted Samplers', value: result.stats.samplers },
+    { label: 'Total Samplers', value: result.stats.total_samplers ?? result.stats.samplers },
+    { label: 'Skipped Samplers', value: result.stats.skipped_samplers ?? 0 },
+    { label: 'Thread Groups', value: result.stats.thread_groups },
+    { label: 'CSV Sources', value: result.stats.csv_sources },
+    // A newer server counts generated parameters in variables too.
+    { label: 'Declared variables', value: Math.max(0, result.stats.variables - (result.stats.generated_parameters ?? 0)), detail: 'User Defined Variables and arguments in the source' },
+    { label: 'Generated parameters', value: result.stats.generated_parameters ?? generatedParameterCount(resultScripts), detail: 'Counters, random values and timestamps converted to script parameters' },
+    { label: 'Assertions', value: result.stats.assertions },
+    { label: 'Unsupported', value: result.stats.unsupported },
+  ] : []
+
   return (
-    <div className="lr-import">
+    <div className={`lr-import${offloadToRail && result ? ' lr-import-hosted' : ''}`}>
       <ImportSaveConfirmation
         recentName={savedResult?.scripts.length ? importScenarioName(file?.name, savedResult.scripts) : undefined}
         result={savedResult}
@@ -873,9 +958,11 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
       <div className="lr-import-header">
         <div>
           <h2 className={hasTopbar ? 'sr-only' : undefined}>{importSourceName('jmeter')}</h2>
-          <p className="lr-subtitle">
-            Upload a <code>.jmx</code> plan, a ZIP containing multiple JMX plans, or a LoadRunner Enterprise JMeter <code>.usz</code> and convert their thread groups into APEX Load reusable scripts. The importer preserves variables, CSV data sources, headers, timers, and review notes where possible.
-          </p>
+          {(!offloadToRail || !result) && (
+            <p className="lr-subtitle">
+              Upload a <code>.jmx</code> plan, a ZIP containing multiple JMX plans, or a LoadRunner Enterprise JMeter <code>.usz</code> and convert their thread groups into APEX Load reusable scripts. The importer preserves variables, CSV data sources, headers, timers, and review notes where possible.
+            </p>
+          )}
         </div>
         {onClose && <button type="button" className="btn btn-secondary" onClick={() => {
           invalidateReview()
@@ -884,7 +971,9 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
       </div>
 
 
-      <ImportWorkflowGuide stage={savedResult ? 'saved' : result ? 'review' : 'source'} />
+      {(!offloadToRail || !result) && (
+        <ImportWorkflowGuide stage={savedResult ? 'saved' : result ? 'review' : 'source'} />
+      )}
       <details ref={sourceOptionsRef} className="import-source-setup" open={!result}><summary>Source & conversion options — changing these requires a new review</summary>
       <div
         ref={dropzoneRef}
@@ -1015,7 +1104,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
             settingsScript={settingsScript}
             settingsScriptLabel={settingsScript ? `script ${safeSettingsScriptIndex + 1} of ${resultScripts.length}: ${settingsScript.name}` : undefined}
             settingsIdentity={settingsScript ? String(safeSettingsScriptIndex) : undefined}
-            settingsHeader={settingsScript && (
+            settingsHeader={settingsScript && !showMultiScriptInRail && (
               <nav className="lr-pagination" aria-label="JMeter script runtime settings selector">
                 <button
                   type="button"
@@ -1074,7 +1163,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
             )}
             {parameterization && parameterization.suggestions.length > 0 && parameterizationScript && (
               <>
-                {resultScripts.length > 1 && (
+                {resultScripts.length > 1 && !showMultiScriptInRail && (
                   <nav className="lr-pagination" aria-label="JMeter script parameterization selector">
                     <button
                       type="button"
@@ -1139,8 +1228,9 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
             subtitle={savedResult ? 'Saved to the script library. Open a saved script above or import more files.' : reviewMode === 'validation'
               ? 'This preview came from the dry-run validator. You can still save the reviewed assets if the output looks correct.'
               : 'This preview came from the converter and is ready for final review before saving.'}
-            script={primaryScript || buildFallbackPrimaryScript(result.summary?.file_name || file?.name || 'Imported JMeter Plan')}
+            script={activeReviewedScript || buildFallbackPrimaryScript(result.summary?.file_name || file?.name || 'Imported JMeter Plan')}
             previewData={{ scripts: result.scripts, scenario_draft: result.scenario_draft, summary: result.summary }}
+            extraReferenceContent={offloadToRail ? <ImportConversionDetails facts={conversionDetailsFacts} /> : undefined}
             warnings={result.warnings}
             warningsTitle={`Conversion Warnings (${result.warnings.length})`}
             unsupportedElements={result.unsupported_elements}
@@ -1226,19 +1316,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
               scopeFor={suggestion => suggestion.source_group_id && result.scripts.length > 1 ? result.scripts[jmeterSourceGroupIndex(result.scripts, suggestion.source_group_id)]?.name : undefined}
             />
             <JMeterMessagingPreview result={result} />
-            <ImportConversionDetails facts={[
-              { label: 'Actions', value: result.stats.converted_actions },
-              { label: 'Converted Samplers', value: result.stats.samplers },
-              { label: 'Total Samplers', value: result.stats.total_samplers ?? result.stats.samplers },
-              { label: 'Skipped Samplers', value: result.stats.skipped_samplers ?? 0 },
-              { label: 'Thread Groups', value: result.stats.thread_groups },
-              { label: 'CSV Sources', value: result.stats.csv_sources },
-              // A newer server counts generated parameters in variables too.
-              { label: 'Declared variables', value: Math.max(0, result.stats.variables - (result.stats.generated_parameters ?? 0)), detail: 'User Defined Variables and arguments in the source' },
-              { label: 'Generated parameters', value: result.stats.generated_parameters ?? generatedParameterCount(resultScripts), detail: 'Counters, random values and timestamps converted to script parameters' },
-              { label: 'Assertions', value: result.stats.assertions },
-              { label: 'Unsupported', value: result.stats.unsupported }
-            ]} />
+            {!offloadToRail && <ImportConversionDetails facts={conversionDetailsFacts} />}
           </ScriptImportReview>
         </div>
       )}

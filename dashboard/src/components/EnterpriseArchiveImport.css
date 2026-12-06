@@ -1081,3 +1081,82 @@
 .lr-validation-review-panel .import-category-editbar { top: var(--lr-review-content-top); }
 .lr-validation-review-panel .import-runtime-content .import-runtime-table thead th { top: calc(var(--lr-review-content-top) + 3rem); }
 .lr-cross-importer-handoff { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0.75rem 0; }
+
+/* Hosted Review Mode: slim post-validate bar + single unified sticky tab/action bar. */
+.lr-import-hosted.lr-import-reviewed {
+  --lr-review-content-top: calc(var(--lr-review-sticky-top) + 52px);
+}
+
+.lr-import-hosted.lr-import-reviewed .lr-import-header {
+  margin-bottom: 6px;
+}
+
+.lr-import-hosted.lr-import-reviewed .lr-import-steps {
+  margin: 0;
+  padding-block: 2px;
+  font-size: 12.5px;
+}
+
+.lr-import-hosted.lr-import-reviewed .lr-completed-setup {
+  margin-bottom: 8px;
+}
+
+.lr-import-hosted.lr-import-reviewed .lr-completed-setup > summary {
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+
+.lr-import-hosted .lr-validation-review-panel .import-review-topbar {
+  top: var(--lr-review-sticky-top);
+}
+
+.lr-import-hosted .lr-validation-review-panel .import-review-topbar .lr-validation-review-tabs {
+  position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.lr-import-hosted .lr-validation-review-panel .script-import-review-hosted > .script-import-review-header {
+  position: static;
+  padding: 6px 16px;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.lr-collapsed-rail-project-bar {
+  border-bottom: 1px solid var(--border);
+}
+
+.java-classpath-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.java-classpath-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-primary);
+}
+
+.java-classpath-list .entry-asset {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.java-classpath-list .java-classpath-file-input {
+  display: none;
+}

@@ -83,8 +83,8 @@ describe('OracleEBusinessReviewImport', () => {
     expect(container.querySelector('.shared-import-issue-workspace')?.textContent).toContain('icx_ticket correlation candidate')
     expect(container.textContent).toContain('Confirm Oracle E-Business runtime settings before saving reusable assets.')
     expect(container.querySelector<HTMLDetailsElement>('.import-source-setup')?.open).toBe(false)
-    expect(Array.from(container.querySelectorAll('[role="tab"]')).map(tab => tab.getAttribute('aria-label')))
-      .toEqual(['Review, 1 review item', 'Data & parameters', 'Runtime settings', 'Source Mapping'])
+    // Review-only packs render a single unified workspace without empty stub tabs.
+    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(0)
 
     // Review-only surface: there must be no save / save-to-library control.
     const saveButton = Array.from(container.querySelectorAll('button')).find(button => /save/i.test(button.textContent || ''))
