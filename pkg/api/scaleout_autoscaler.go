@@ -18,12 +18,12 @@ import (
 )
 
 const (
-	scaleOutAutoscalerInterval     = 5 * time.Second
-	scaleOutAutoscalerEvalTimeout  = 4 * time.Second
-	scaleOutDemandRecentWindow     = 30 * time.Second
-	podDeletionCostAnnotationKey   = "controller.kubernetes.io/pod-deletion-cost"
-	podDeletionCostRetiringValue   = "-2147483647"
-	defaultControllerPodSelector   = "app.kubernetes.io/name=apexload-controller,app.kubernetes.io/component=controller"
+	scaleOutAutoscalerInterval    = 5 * time.Second
+	scaleOutAutoscalerEvalTimeout = 4 * time.Second
+	scaleOutDemandRecentWindow    = 30 * time.Second
+	podDeletionCostAnnotationKey  = "controller.kubernetes.io/pod-deletion-cost"
+	podDeletionCostRetiringValue  = "-2147483647"
+	defaultControllerPodSelector  = "app.kubernetes.io/name=apexload-controller,app.kubernetes.io/component=controller"
 )
 
 type controllerScaleStateReader interface {

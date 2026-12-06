@@ -563,8 +563,8 @@ type ControllerInstanceView struct {
 }
 
 type ControllerInstancesResponse struct {
-	GeneratedAt time.Time                `json:"generated_at"`
-	Controllers []ControllerInstanceView `json:"controllers"`
+	GeneratedAt time.Time                 `json:"generated_at"`
+	Controllers []ControllerInstanceView  `json:"controllers"`
 	ScaleState  *ControllerScaleStateView `json:"scale_state,omitempty"`
 }
 
