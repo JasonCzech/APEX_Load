@@ -134,8 +134,12 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			}
 		case doc.Kind == "Deployment" && doc.Metadata.Name == "apexload-controller":
 			sawController = true
-			if doc.Spec.Replicas == nil || *doc.Spec.Replicas != wantReplicas {
-				t.Fatalf("controller replicas = %v, want %d", doc.Spec.Replicas, wantReplicas)
+			if wantReplicas >= 0 {
+				if doc.Spec.Replicas == nil || *doc.Spec.Replicas != wantReplicas {
+					t.Fatalf("controller replicas = %v, want %d", doc.Spec.Replicas, wantReplicas)
+				}
+			} else if doc.Spec.Replicas != nil {
+				t.Fatalf("expected controller spec.replicas omitted under KEDA autoscaling, got %d", *doc.Spec.Replicas)
 			}
 			if len(doc.Spec.Template.Spec.Containers) == 0 {
 				t.Fatal("controller Deployment has no containers")
@@ -153,6 +157,9 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			}
 			if envs["APEXLOAD_CONTROLLER_MAX_SLOTS"].Value != "8" {
 				t.Fatalf("APEXLOAD_CONTROLLER_MAX_SLOTS = %q, want 8", envs["APEXLOAD_CONTROLLER_MAX_SLOTS"].Value)
+			}
+			if envs["APEXLOAD_CONTROLLER_STANDBYS"].Value == "" {
+				t.Fatalf("APEXLOAD_CONTROLLER_STANDBYS missing or empty")
 			}
 			if envs["APEXLOAD_CONTROLLER_PEER_KEY_FILE"].Value != "/var/run/secrets/apexload-peer/peer.key" {
 				t.Fatalf("APEXLOAD_CONTROLLER_PEER_KEY_FILE = %q", envs["APEXLOAD_CONTROLLER_PEER_KEY_FILE"].Value)
@@ -374,6 +381,32 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 			t.Fatalf("helm template: %v\n%s", err, out)
 		}
 		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 5, "https")
+	})
+
+	t.Run("autoscaling enabled omits replicas and renders controller ScaledObject", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs(
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.standbys=2",
+			"--set", "controller.scaleOut.autoscaling.enabled=true",
+			"--set", "pdb.enabled=true",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), -1, "")
+		raw := string(out)
+		for _, want := range []string{
+			"name: apexload-controller",
+			"metricName: apexload_controller_desired_replicas",
+			"apexload_controller_autoscaling_valid_until",
+			"apexload_controller_fleet_member",
+			"maxUnavailable: 1",
+		} {
+			if !strings.Contains(raw, want) {
+				t.Fatalf("expected %q in rendered controller autoscaling manifests:\n%s", want, raw)
+			}
+		}
 	})
 
 	for _, tc := range []struct {

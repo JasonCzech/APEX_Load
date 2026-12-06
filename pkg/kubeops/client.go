@@ -270,6 +270,34 @@ func (c *Client) ScaleStatefulSet(ctx context.Context, namespace, name string, r
 	return err
 }
 
+// PatchPodAnnotations merges metadata.annotations onto the named pod using a
+// JSON merge patch. A nil value deletes the corresponding annotation key.
+func (c *Client) PatchPodAnnotations(ctx context.Context, namespace, name string, annotations map[string]*string) error {
+	if c == nil {
+		return fmt.Errorf("kubernetes client is not initialized")
+	}
+	namespace = strings.TrimSpace(namespace)
+	name = strings.TrimSpace(name)
+	if namespace == "" || name == "" {
+		return fmt.Errorf("namespace and pod name are required")
+	}
+	if len(annotations) == 0 {
+		return nil
+	}
+	payload := map[string]any{
+		"metadata": map[string]any{
+			"annotations": annotations,
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	path := "/api/v1/namespaces/" + pathEscape(namespace) + "/pods/" + pathEscape(name)
+	_, err = c.do(ctx, http.MethodPatch, path, "application/merge-patch+json", body)
+	return err
+}
+
 func (c *Client) PodByIP(ctx context.Context, namespace, selector, ip string) (PodRef, error) {
 	ip = strings.TrimSpace(ip)
 	if ip == "" {

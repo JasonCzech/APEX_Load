@@ -336,9 +336,11 @@ func (s *Server) handleListTests(w http.ResponseWriter, r *http.Request) {
 		limit:         limit,
 		offset:        offset,
 	})
+	masked := maskManagedTests(tests)
+	s.decorateManagedTestsScaleOut(r.Context(), masked...)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"tests":   maskManagedTests(tests),
-		"count":   len(tests),
+		"tests":   masked,
+		"count":   len(masked),
 		"total":   total,
 		"limit":   limit,
 		"offset":  offset,
@@ -428,7 +430,9 @@ func (s *Server) handleGetTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, maskManagedTestWithOptions(test, opts))
+	masked := maskManagedTestWithOptions(test, opts)
+	s.decorateManagedTestsScaleOut(r.Context(), masked)
+	writeJSON(w, http.StatusOK, masked)
 }
 
 func (s *Server) handleGetTestManifest(w http.ResponseWriter, r *http.Request) {

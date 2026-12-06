@@ -35,6 +35,7 @@ chart default while explicit false values remain false.
 {{- $effective := dict
       "enabled" false
       "maxSlots" 8
+      "standbys" 1
       "peerSecretName" "apexload-controller-peer"
       "peerSecretKey" "peer.key"
       "peerScheme" "" -}}
@@ -47,6 +48,37 @@ chart default while explicit false values remain false.
 {{- if hasKey $configured $key -}}
 {{- $_ := set $effective $key (get $configured $key) -}}
 {{- end -}}
+{{- end -}}
+{{- toJson $effective -}}
+{{- end -}}
+
+{{- define "apexload.controllerAutoscaling" -}}
+{{- $scaleOut := include "apexload.controllerScaleOut" . | fromJson -}}
+{{- $defaultMax := add (int $scaleOut.maxSlots) (int $scaleOut.standbys) -}}
+{{- $effective := dict
+      "enabled" false
+      "pollingInterval" 15
+      "cooldownPeriod" 120
+      "minReplicaCount" (max 2 (add 1 (int $scaleOut.standbys)))
+      "maxReplicaCount" (max 2 $defaultMax)
+      "prometheusServerAddress" (.Values.keda.prometheusServerAddress | default "") -}}
+{{- $controller := .Values.controller | default dict -}}
+{{- if and (kindIs "map" $controller) (hasKey $controller "scaleOut") (kindIs "map" (index $controller "scaleOut")) -}}
+{{- $so := index $controller "scaleOut" -}}
+{{- if and (hasKey $so "autoscaling") (kindIs "map" (index $so "autoscaling")) -}}
+{{- $cfg := index $so "autoscaling" -}}
+{{- range $key := keys $effective -}}
+{{- if hasKey $cfg $key -}}
+{{- $val := get $cfg $key -}}
+{{- if or (ne $key "prometheusServerAddress") (ne (trim (toString $val)) "") -}}
+{{- $_ := set $effective $key $val -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not $scaleOut.enabled -}}
+{{- $_ := set $effective "enabled" false -}}
 {{- end -}}
 {{- toJson $effective -}}
 {{- end -}}

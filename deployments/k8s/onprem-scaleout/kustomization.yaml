@@ -26,6 +26,11 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
+          name: APEXLOAD_CONTROLLER_STANDBYS
+          value: "1"
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
           name: APEXLOAD_CONTROLLER_PEER_KEY_FILE
           value: /var/run/secrets/apexload-peer/peer.key
       - op: add

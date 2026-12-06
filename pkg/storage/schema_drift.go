@@ -179,6 +179,9 @@ func postgresExpectedTriggersUpTo(maxVersion int) map[string][2]string {
 		expected[postgresProvisioningRequestsSlotGuardTriggerName] = [2]string{"provisioning_requests", postgresProvisioningRequestsSlotGuardFunctionName}
 		expected[postgresCapacityInstanceIntentsSlotGuardTriggerName] = [2]string{"capacity_instance_intents", postgresCapacityInstanceIntentsSlotGuardFunctionName}
 	}
+	if hasRegisteredSchemaMigration(controllerScaleStateMigrationName, maxVersion) {
+		expected[postgresControllerScaleStateSlotGuardTriggerName] = [2]string{"controller_scale_state", postgresControllerScaleStateSlotGuardFunctionName}
+	}
 	return expected
 }
 

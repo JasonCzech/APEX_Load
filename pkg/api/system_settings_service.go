@@ -364,7 +364,7 @@ func mergeOmittedSystemSettingsSections(requested SystemSettings, current System
 		merged.Grafana = current.Grafana
 	}
 	if !rawJSONHasKey(raw, "controller_scaling") {
-		merged.ControllerScaling = current.ControllerScaling
+		merged.ControllerScaling = cloneControllerScalingSettings(current.ControllerScaling)
 	}
 	return merged
 }

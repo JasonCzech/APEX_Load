@@ -109,6 +109,14 @@ controller:
   scaleOut:
     enabled: false
     maxSlots: 8
+    standbys: 1
+    autoscaling:
+      enabled: false
+      pollingInterval: 15
+      cooldownPeriod: 120
+      minReplicaCount: 2
+      maxReplicaCount: 9
+      prometheusServerAddress: ""
     peerSecretName: apexload-controller-peer
     peerSecretKey: peer.key
     peerScheme: ""

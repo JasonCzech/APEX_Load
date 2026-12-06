@@ -454,7 +454,7 @@ func (s *Server) validateExecutionTargetSlotRequest(reqSlot *int) error {
 		if !s.scaleOutEnabled {
 			return errors.New("worker execution_slot requires controller scale-out mode")
 		}
-		maxSlots := s.scaleOutMaxSlots
+		maxSlots := s.effectiveMaxSlots()
 		if maxSlots < 1 {
 			maxSlots = 1
 		}

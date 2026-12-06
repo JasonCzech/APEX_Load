@@ -48432,6 +48432,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -50374,6 +50375,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -59129,6 +59131,7 @@ export interface operations {
               "resolved_by"?: string;
               "status"?: string;
             }) | null;
+            "execution_slot"?: (number) | null;
             "folder_id"?: (string) | null;
             "generator_shards"?: Array<{
               "group": string;
@@ -64545,6 +64548,7 @@ export interface operations {
             }) | null;
             "monitor_warnings"?: Array<string>;
             "name": string;
+            "owner_controller_id"?: string;
             "paused_at"?: (string) | null;
             "pending_reason"?: string;
             "pending_since"?: (string) | null;
@@ -72459,6 +72463,62 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleDrainControllerSlot": {
+    parameters: {
+      "path": {
+        "slot": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "desired_replicas": number;
+            "desired_slots": number;
+            "draining_slots": Array<number>;
+            "held_desired_replicas": number;
+            "last_scale_in_at"?: (string) | null;
+            "last_scale_out_at"?: (string) | null;
+            "manual_drain_slots": Array<number>;
+            "max_slots": number;
+            "retired_slots": Array<number>;
+            "retiring_instance_id"?: string;
+            "standbys": number;
+            "updated_at"?: string;
+          }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -94475,6 +94535,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -96417,6 +96478,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -117175,11 +117237,13 @@ export interface operations {
             "controller_scaling": {
               "max_active_metric_streams_per_slot": number;
               "max_hosted_sessions_per_slot": number;
+              "max_slots"?: number;
               "placement_threshold": number;
               "release_hysteresis": number;
               "scale_in_cooldown_seconds": number;
               "scale_out_cooldown_seconds": number;
               "scale_out_threshold": number;
+              "standbys"?: (number) | null;
             };
             "general": {
               "api_endpoint": string;
@@ -118366,6 +118430,7 @@ export interface operations {
               "resolved_by"?: string;
               "status"?: string;
             }) | null;
+            "execution_slot"?: (number) | null;
             "folder_id"?: (string) | null;
             "generator_shards"?: Array<{
               "group": string;
@@ -123782,6 +123847,7 @@ export interface operations {
             }) | null;
             "monitor_warnings"?: Array<string>;
             "name": string;
+            "owner_controller_id"?: string;
             "paused_at"?: (string) | null;
             "pending_reason"?: string;
             "pending_since"?: (string) | null;
@@ -131883,6 +131949,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -133825,6 +133892,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -136965,6 +137033,7 @@ export interface operations {
                   "evacuation_quarantine"?: (Record<string, unknown>) | null;
                   "execution_plan"?: (Record<string, unknown>) | null;
                   "execution_plan_approval"?: (Record<string, unknown>) | null;
+                  "execution_slot"?: (number) | null;
                   "folder_id"?: (string) | null;
                   "generator_shards"?: Array<Record<string, unknown>>;
                   "goal_config"?: (Record<string, unknown>) | null;
@@ -136979,6 +137048,7 @@ export interface operations {
                   "monitor_bindings"?: (Record<string, unknown>) | null;
                   "monitor_warnings"?: Array<string>;
                   "name": string;
+                  "owner_controller_id"?: string;
                   "paused_at"?: (string) | null;
                   "pending_reason"?: string;
                   "pending_since"?: (string) | null;
@@ -138633,6 +138703,20 @@ export interface operations {
               "wrapping_key_status": string;
             }>;
             "generated_at": string;
+            "scale_state"?: ({
+              "desired_replicas": number;
+              "desired_slots": number;
+              "draining_slots": Array<number>;
+              "held_desired_replicas": number;
+              "last_scale_in_at"?: (string) | null;
+              "last_scale_out_at"?: (string) | null;
+              "manual_drain_slots": Array<number>;
+              "max_slots": number;
+              "retired_slots": Array<number>;
+              "retiring_instance_id"?: string;
+              "standbys": number;
+              "updated_at"?: string;
+            }) | null;
           };
         };
       };
@@ -151444,6 +151528,7 @@ export interface operations {
               "resolved_by"?: string;
               "status"?: string;
             }) | null;
+            "execution_slot"?: (number) | null;
             "folder_id"?: (string) | null;
             "generator_shards"?: Array<{
               "group": string;
@@ -156860,6 +156945,7 @@ export interface operations {
             }) | null;
             "monitor_warnings"?: Array<string>;
             "name": string;
+            "owner_controller_id"?: string;
             "paused_at"?: (string) | null;
             "pending_reason"?: string;
             "pending_since"?: (string) | null;
@@ -174057,6 +174143,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -175999,6 +176086,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -177014,6 +177102,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -178956,6 +179045,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -179971,6 +180061,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -181913,6 +182004,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -182928,6 +183020,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -184870,6 +184963,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -185885,6 +185979,7 @@ export interface operations {
                 "resolved_by"?: string;
                 "status"?: string;
               }) | null;
+              "execution_slot"?: (number) | null;
               "folder_id"?: (string) | null;
               "generator_shards"?: Array<{
                 "group": string;
@@ -187827,6 +187922,7 @@ export interface operations {
               }) | null;
               "monitor_warnings"?: Array<string>;
               "name": string;
+              "owner_controller_id"?: string;
               "paused_at"?: (string) | null;
               "pending_reason"?: string;
               "pending_since"?: (string) | null;
@@ -192631,6 +192727,7 @@ export interface operations {
               "resolved_by"?: string;
               "status"?: string;
             }) | null;
+            "execution_slot"?: (number) | null;
             "folder_id"?: (string) | null;
             "generator_shards"?: Array<{
               "group": string;
@@ -198047,6 +198144,7 @@ export interface operations {
             }) | null;
             "monitor_warnings"?: Array<string>;
             "name": string;
+            "owner_controller_id"?: string;
             "paused_at"?: (string) | null;
             "pending_reason"?: string;
             "pending_since"?: (string) | null;
@@ -199667,6 +199765,62 @@ export interface operations {
         };
       };
       "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleResumeControllerSlot": {
+    parameters: {
+      "path": {
+        "slot": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "desired_replicas": number;
+            "desired_slots": number;
+            "draining_slots": Array<number>;
+            "held_desired_replicas": number;
+            "last_scale_in_at"?: (string) | null;
+            "last_scale_out_at"?: (string) | null;
+            "manual_drain_slots": Array<number>;
+            "max_slots": number;
+            "retired_slots": Array<number>;
+            "retiring_instance_id"?: string;
+            "standbys": number;
+            "updated_at"?: string;
+          }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -234091,6 +234245,7 @@ export interface operations {
               "resolved_by"?: string;
               "status"?: string;
             }) | null;
+            "execution_slot"?: (number) | null;
             "folder_id"?: (string) | null;
             "generator_shards"?: Array<{
               "group": string;
@@ -239507,6 +239662,7 @@ export interface operations {
             }) | null;
             "monitor_warnings"?: Array<string>;
             "name": string;
+            "owner_controller_id"?: string;
             "paused_at"?: (string) | null;
             "pending_reason"?: string;
             "pending_since"?: (string) | null;
@@ -255124,11 +255280,13 @@ export interface operations {
           "controller_scaling"?: {
             "max_active_metric_streams_per_slot"?: number;
             "max_hosted_sessions_per_slot"?: number;
+            "max_slots"?: number;
             "placement_threshold"?: number;
             "release_hysteresis"?: number;
             "scale_in_cooldown_seconds"?: number;
             "scale_out_cooldown_seconds"?: number;
             "scale_out_threshold"?: number;
+            "standbys"?: (number) | null;
           };
           "expected_revision"?: string;
           "general"?: {
@@ -255372,11 +255530,13 @@ export interface operations {
             "controller_scaling": {
               "max_active_metric_streams_per_slot": number;
               "max_hosted_sessions_per_slot": number;
+              "max_slots"?: number;
               "placement_threshold": number;
               "release_hysteresis": number;
               "scale_in_cooldown_seconds": number;
               "scale_out_cooldown_seconds": number;
               "scale_out_threshold": number;
+              "standbys"?: (number) | null;
             };
             "general": {
               "api_endpoint": string;
@@ -263632,6 +263792,12 @@ export interface paths {
   };
   "/api/v1/system/controllers": {
     "get": operations["handleListControllerInstances"];
+  };
+  "/api/v1/system/controllers/slots/{slot}/drain": {
+    "post": operations["handleDrainControllerSlot"];
+  };
+  "/api/v1/system/controllers/slots/{slot}/resume": {
+    "post": operations["handleResumeControllerSlot"];
   };
   "/api/v1/system/database/capabilities": {
     "get": operations["handleGetDatabaseBrowserCapabilities"];

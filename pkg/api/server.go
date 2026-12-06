@@ -431,21 +431,34 @@ type Server struct {
 	// wrapping key against the installation (wrapping_key_check.go).
 	wrappingKey wrappingKeyCheck
 
-	scaleOutEnabled       bool
-	scaleOutMaxSlots      int
-	scaleOutStandbys      int
-	scaleOutPeerKeyFile   string
-	scaleOutPeerScheme    string
-	scaleOutPeerCAFile    string
-	peerKeyRing           *peerKeyRingStore
-	executionLeaseViewsMu sync.Mutex
-	executionLeaseViews   map[int]*executionLeaseObserver
-	slotPeerCacheMu       sync.Mutex
-	slotPeerCache         map[int]slotPeerCacheEntry
-	fanoutSubscribed      atomic.Bool
-	peerTransportOnce     sync.Once
-	peerTransport         *http.Transport
-	peerTransportErr      error
+	scaleOutEnabled          bool
+	scaleOutAutoscaling      bool
+	scaleOutMaxSlots         int
+	scaleOutStandbys         int
+	scaleOutPeerKeyFile      string
+	scaleOutPeerScheme       string
+	scaleOutPeerCAFile       string
+	peerKeyRing              *peerKeyRingStore
+	executionLeaseViewsMu    sync.Mutex
+	executionLeaseViews      map[int]*executionLeaseObserver
+	slotPeerCacheMu          sync.Mutex
+	slotPeerCache            map[int]slotPeerCacheEntry
+	fanoutSubscribed         atomic.Bool
+	peerTransportOnce        sync.Once
+	peerTransport            *http.Transport
+	peerTransportErr         error
+	scaleOutStateMu          sync.RWMutex
+	scaleOutState            storage.ControllerScaleState
+	scaleOutStateLoaded      bool
+	scaleOutAutoscalerCancel context.CancelFunc
+	scaleOutDemandMu         sync.Mutex
+	scaleOutSessionRefusalAt time.Time
+	scaleOutPlacementDemand  time.Time
+	scaleOutHighLoadTicks    int
+	scaleOutEmptyTicks       map[int]int
+	retiringPodCostMu        sync.Mutex
+	retiringPodCostPatched   bool
+	retiringPodCostName      string
 
 	// dataPoolRowQuerySlots admits data pool row searches and sorts, which
 	// read the whole pool (data_pool_row_query.go).
@@ -649,6 +662,7 @@ type ServerConfig struct {
 	// forwarding, and worker session hosting when HA + PostgreSQL + Redis/Valkey
 	// + peer authentication key are configured.
 	ScaleOutEnabled     bool
+	ScaleOutAutoscaling bool
 	ScaleOutMaxSlots    int
 	ScaleOutStandbys    int
 	ScaleOutPeerKeyFile string
@@ -870,6 +884,7 @@ func NewServer(cfg ServerConfig) *Server {
 		metricsControllerLoad:          newControllerLoadSampler(),
 		haExecution:                    cfg.HAExecutionLeadership,
 		scaleOutEnabled:                cfg.ScaleOutEnabled,
+		scaleOutAutoscaling:            cfg.ScaleOutAutoscaling,
 		scaleOutMaxSlots:               cfg.ScaleOutMaxSlots,
 		scaleOutStandbys:               cfg.ScaleOutStandbys,
 		scaleOutPeerKeyFile:            strings.TrimSpace(cfg.ScaleOutPeerKeyFile),
@@ -940,6 +955,7 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.scaleOutEnabled = cfg.ScaleOutEnabled
 	runner.scaleOutMaxSlots = cfg.ScaleOutMaxSlots
 	runner.slotCandidateProvider = s.listSlotPlacementCandidates
+	runner.scaleOutDemandHook = s.noteScaleOutDemand
 	runner.peerCommandCaller = s.postInternalPeerCommand
 	s.wrappingKey.configErr = wrappingConfigErr
 	s.configureReplaySessionReservations()
@@ -986,6 +1002,11 @@ func NewServer(cfg ServerConfig) *Server {
 		// hold) restarts it for the term.
 		wake := s.wakeInterruptedRunResolution
 		runner.interruptedRunHeldHook.Store(&wake)
+		if cfg.ScaleOutEnabled {
+			leadership.setSlotContendFilter(s.isControllerSlotContentionAllowed)
+			runner.scaleOutMaxSlots = s.effectiveMaxSlots()
+			leadership.setMaxSlots(s.effectiveMaxSlots())
+		}
 	}
 	if s.generatorDiscovery != nil && cfg.ScaleOutEnabled {
 		s.generatorDiscovery.shouldRun = s.isExecutionLeader
@@ -2163,6 +2184,7 @@ func (s *Server) Start() (startErr error) {
 	}
 	s.setBoundAddr(listener.Addr().String())
 	s.startControllerInstanceHeartbeat(startupCtx)
+	s.startScaleOutAutoscaler(startupCtx)
 	s.finishServerStartup()
 	slog.Info("apexload API server starting", "addr", s.httpServer.Addr, "bound_addr", s.BoundAddr())
 	gate.open()
@@ -2729,6 +2751,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	)
 	stopBackgroundWorkerWithDone(ctx, &s.archiveFinalizationCancel, &s.archiveFinalizationDone)
 	s.stopRemoteRunCleanupRetry(ctx)
+	cancelBackgroundSlots(&s.scaleOutAutoscalerCancel)
 	s.stopControllerInstanceHeartbeat(ctx)
 	cancelBackgroundSlots(
 		&s.telemetryNotificationCancel,

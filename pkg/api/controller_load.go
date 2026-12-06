@@ -415,6 +415,9 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 	if s == nil || s.store == nil {
 		return nil
 	}
+	if s.scaleOutEnabled {
+		_, _ = s.refreshScaleOutStateCache(ctx)
+	}
 	registry, ok := s.store.(controllerInstanceStore)
 	if !ok {
 		return nil
@@ -429,6 +432,13 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		}
 		slot = &currentSlot
 	}
+	retiring := slot == nil && s.isRetiringController()
+	if retiring {
+		snap.State = "retiring"
+	} else if slot != nil && *slot >= 1 && s.isSlotDrainingOrRetired(*slot) {
+		snap.State = "draining"
+	}
+	s.reconcileRetiringPodDeletionCost(ctx, retiring)
 	_, err := registry.UpsertControllerInstanceContext(ctx, storage.ControllerInstanceRecord{
 		ID:                s.controllerID,
 		ProcessNonce:      s.processNonce,
@@ -441,6 +451,9 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 		LoadScoreMilli:    int64(math.Round(snap.Score * 1000)),
 		LoadComponents:    snap.Components,
 	}, controllerInstanceTTL)
+	if s.scaleOutEnabled && err == nil {
+		s.maybeReleaseRetiredWorkerSlot()
+	}
 	return err
 }
 
@@ -552,6 +565,7 @@ type ControllerInstanceView struct {
 type ControllerInstancesResponse struct {
 	GeneratedAt time.Time                `json:"generated_at"`
 	Controllers []ControllerInstanceView `json:"controllers"`
+	ScaleState  *ControllerScaleStateView `json:"scale_state,omitempty"`
 }
 
 func (s *Server) handleListControllerInstances(w http.ResponseWriter, r *http.Request) {
@@ -582,8 +596,12 @@ func (s *Server) handleListControllerInstances(w http.ResponseWriter, r *http.Re
 			ExpiresAt:         rec.ExpiresAt,
 		})
 	}
-	writeJSON(w, http.StatusOK, ControllerInstancesResponse{
+	resp := ControllerInstancesResponse{
 		GeneratedAt: time.Now().UTC(),
 		Controllers: views,
-	})
+	}
+	if s.scaleOutEnabled {
+		resp.ScaleState = s.currentControllerScaleStateView(r.Context(), records)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

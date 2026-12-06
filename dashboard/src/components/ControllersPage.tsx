@@ -1,8 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { ControllerInstanceView, ControllerInstancesResponse } from '../types/system'
+import type {
+  ControllerInstanceView,
+  ControllerInstancesResponse,
+  ControllerScaleStateView,
+} from '../types/system'
+import type { DashboardControllerScalingSettings, DashboardSystemSettings } from '../types/settings'
 import { useApi } from '../hooks/useApi'
 import { formatDateTime } from '../utils/dateTime'
+
+const DEFAULT_CONTROLLER_SCALING: DashboardControllerScalingSettings = {
+  placement_threshold: 0.75,
+  scale_out_threshold: 0.80,
+  release_hysteresis: 0.10,
+  max_active_metric_streams_per_slot: 64,
+  max_hosted_sessions_per_slot: 32,
+  scale_out_cooldown_seconds: 60,
+  scale_in_cooldown_seconds: 300,
+}
 
 interface ControllersPageProps {
   /** System administrators only; the controller enforces this as well. */
@@ -42,14 +57,30 @@ function errorMessage(error: unknown): string {
 }
 
 export default function ControllersPage({ canManage }: ControllersPageProps) {
-  const { getControllerInstances } = useApi()
+  const api = useApi() as ReturnType<typeof useApi> | undefined
+  const getControllerInstances = api?.getControllerInstances
+  const drainControllerSlot = api?.drainControllerSlot
+  const resumeControllerSlot = api?.resumeControllerSlot
+  const getSystemSettings = api?.getSystemSettings
+  const updateSystemSettings = api?.updateSystemSettings
+
   const [data, setData] = useState<ControllerInstancesResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const [slotActionBusy, setSlotActionBusy] = useState<number | null>(null)
+  const [slotActionNotice, setSlotActionNotice] = useState('')
+  const [slotActionError, setSlotActionError] = useState('')
+  const [loadedSettings, setLoadedSettings] = useState<DashboardSystemSettings | null>(null)
+  const [scalingForm, setScalingForm] = useState<DashboardControllerScalingSettings | null>(null)
+  const [maxSlotsInput, setMaxSlotsInput] = useState('')
+  const [standbysInput, setStandbysInput] = useState('')
+  const [savingScaling, setSavingScaling] = useState(false)
+  const [scalingNotice, setScalingNotice] = useState('')
+  const [scalingError, setScalingError] = useState('')
   const requestSeq = useRef(0)
 
   const refresh = useCallback(async () => {
-    if (!canManage) return
+    if (!canManage || typeof getControllerInstances !== 'function') return
     const seq = ++requestSeq.current
     setLoading(true)
     setLoadError('')
@@ -57,6 +88,21 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
       const response = await getControllerInstances()
       if (seq !== requestSeq.current) return
       setData(response)
+      if (typeof getSystemSettings === 'function') {
+        try {
+          const settings = await getSystemSettings()
+          if (seq !== requestSeq.current) return
+          if (settings) {
+            setLoadedSettings(settings)
+            const cs = settings.controller_scaling ?? DEFAULT_CONTROLLER_SCALING
+            setScalingForm({ ...DEFAULT_CONTROLLER_SCALING, ...cs })
+            setMaxSlotsInput(cs.max_slots ? String(cs.max_slots) : '')
+            setStandbysInput(cs.standbys !== undefined && cs.standbys !== null ? String(cs.standbys) : '')
+          }
+        } catch {
+          // Optional settings panel does not block live controller table.
+        }
+      }
     } catch (error) {
       if (seq !== requestSeq.current) return
       setLoadError(errorMessage(error))
@@ -65,7 +111,7 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
         setLoading(false)
       }
     }
-  }, [canManage, getControllerInstances])
+  }, [canManage, getControllerInstances, getSystemSettings])
 
   useEffect(() => {
     if (!canManage) return
@@ -73,19 +119,75 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
   }, [canManage, refresh])
 
   const controllers = useMemo(() => data?.controllers ?? [], [data])
+  const scaleState: ControllerScaleStateView | undefined = data?.scale_state
   const summary = useMemo(() => {
     let primary = 0
     let workers = 0
     let standby = 0
     let saturated = 0
+    let draining = 0
+    let retiring = 0
     for (const inst of controllers) {
       if (inst.execution_slot === 0) primary++
       else if (inst.execution_slot !== null && inst.execution_slot >= 1) workers++
       else standby++
       if (inst.state === 'saturated') saturated++
+      if (inst.state === 'draining') draining++
+      if (inst.state === 'retiring') retiring++
     }
-    return { total: controllers.length, primary, workers, standby, saturated }
+    return { total: controllers.length, primary, workers, standby, saturated, draining, retiring }
   }, [controllers])
+
+  const handleDrainOrResume = useCallback(async (slot: number, resume: boolean) => {
+    const fn = resume ? resumeControllerSlot : drainControllerSlot
+    if (typeof fn !== 'function') return
+    setSlotActionBusy(slot)
+    setSlotActionNotice('')
+    setSlotActionError('')
+    try {
+      const nextState = await fn(slot)
+      setData(prev => (prev ? { ...prev, scale_state: nextState } : prev))
+      setSlotActionNotice(resume ? `Slot ${slot} resumed for new runs and sessions.` : `Slot ${slot} marked draining; existing work will finish cleanly.`)
+      await refresh()
+    } catch (error) {
+      setSlotActionError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSlotActionBusy(null)
+    }
+  }, [drainControllerSlot, refresh, resumeControllerSlot])
+
+  const handleSaveScaling = useCallback(async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!scalingForm || !loadedSettings || typeof updateSystemSettings !== 'function') return
+    setSavingScaling(true)
+    setScalingNotice('')
+    setScalingError('')
+    try {
+      const payload: DashboardControllerScalingSettings = { ...scalingForm }
+      if (maxSlotsInput.trim() !== '') {
+        payload.max_slots = Number(maxSlotsInput)
+      } else {
+        delete payload.max_slots
+      }
+      if (standbysInput.trim() !== '') {
+        payload.standbys = Number(standbysInput)
+      } else {
+        delete payload.standbys
+      }
+      const saved = await updateSystemSettings({ ...loadedSettings, controller_scaling: payload })
+      if (saved) {
+        setLoadedSettings(saved)
+        const nextCS = saved.controller_scaling ?? payload
+        setScalingForm({ ...DEFAULT_CONTROLLER_SCALING, ...nextCS })
+      }
+      setScalingNotice('Controller scaling policy saved.')
+      await refresh()
+    } catch (error) {
+      setScalingError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSavingScaling(false)
+    }
+  }, [loadedSettings, maxSlotsInput, refresh, scalingForm, standbysInput, updateSystemSettings])
 
   if (!canManage) {
     return (
@@ -100,7 +202,7 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
       <div className="settings-controllers-toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
         <p className="setting-desc" style={{ margin: 0 }}>
           {data
-            ? `${summary.total} live ${summary.total === 1 ? 'controller' : 'controllers'} (${summary.primary} primary, ${summary.workers} worker, ${summary.standby} standby${summary.saturated ? `, ${summary.saturated} saturated` : ''}) · Updated ${formatDateTime(data.generated_at)}`
+            ? `${summary.total} live ${summary.total === 1 ? 'controller' : 'controllers'} (${summary.primary} primary, ${summary.workers} worker, ${summary.standby} standby${summary.saturated ? `, ${summary.saturated} saturated` : ''}${summary.draining ? `, ${summary.draining} draining` : ''}${summary.retiring ? `, ${summary.retiring} retiring` : ''}) · Updated ${formatDateTime(data.generated_at)}`
             : 'Live controller instances, execution slots, state, and load telemetry.'}
         </p>
         <button
@@ -112,6 +214,51 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
           {loading ? 'Refreshing…' : 'Refresh controllers'}
         </button>
       </div>
+
+      {scaleState && (
+        <div className="settings-subsection" style={{ marginBottom: '0.85rem', padding: '0.75rem 1rem', borderRadius: '0.5rem', border: '1px solid var(--border-subtle, #334155)' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <strong>Fleet target:</strong> {scaleState.desired_slots} / {scaleState.max_slots} active slots ·{' '}
+              {scaleState.desired_replicas} desired replicas ({scaleState.standbys} standby{scaleState.standbys === 1 ? '' : 's'})
+              {scaleState.held_desired_replicas > 0 ? ` · Hold floor: ${scaleState.held_desired_replicas}` : ''}
+              {scaleState.retiring_instance_id ? ` · Retiring pod: ${scaleState.retiring_instance_id}` : ''}
+            </div>
+            {(scaleState.draining_slots?.length > 0 || scaleState.manual_drain_slots?.length > 0 || scaleState.retired_slots?.length > 0) && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                {scaleState.manual_drain_slots?.map(slot => (
+                  <button
+                    key={`resume-manual-${slot}`}
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={slotActionBusy === slot}
+                    onClick={() => void handleDrainOrResume(slot, true)}
+                  >
+                    {slotActionBusy === slot ? 'Resuming…' : `Resume slot ${slot}`}
+                  </button>
+                ))}
+                {scaleState.draining_slots?.length > 0 && (
+                  <span className="setting-desc">Auto-draining: {scaleState.draining_slots.join(', ')}</span>
+                )}
+                {scaleState.retired_slots?.length > 0 && (
+                  <span className="setting-desc">Retired: {scaleState.retired_slots.join(', ')}</span>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {slotActionNotice && (
+        <p className="settings-notice" role="status" style={{ marginBottom: '0.5rem' }}>
+          {slotActionNotice}
+        </p>
+      )}
+      {slotActionError && (
+        <p className="settings-error-inline" role="alert" style={{ marginBottom: '0.5rem' }}>
+          {slotActionError}
+        </p>
+      )}
 
       {loadError && (
         <p className="settings-error-inline" role="alert">
@@ -146,26 +293,140 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
                 <th scope="col">Internal address</th>
                 <th scope="col">Build</th>
                 <th scope="col">Heartbeat</th>
+                <th scope="col">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {controllers.map(inst => (
-                <tr key={inst.id}>
-                  <td><code>{inst.id}</code></td>
-                  <td>{controllerRoleLabel(inst)}</td>
-                  <td>{inst.execution_slot === null || inst.execution_slot === undefined ? '—' : inst.execution_slot}</td>
-                  <td>{inst.state || '—'}</td>
-                  <td>{controllerLoadScoreLabel(inst.load_score)}</td>
-                  <td>{controllerLoadSummary(inst)}</td>
-                  <td>{inst.wrapping_key_status || '—'}</td>
-                  <td><code>{inst.internal_addr || '—'}</code></td>
-                  <td>{inst.build_version || '—'}{inst.build_commit ? ` (${inst.build_commit.slice(0, 7)})` : ''}</td>
-                  <td>{inst.heartbeat_at ? formatDateTime(inst.heartbeat_at) : '—'}</td>
-                </tr>
-              ))}
+              {controllers.map(inst => {
+                const slot = inst.execution_slot
+                const isWorker = slot !== null && slot !== undefined && slot >= 1
+                const isDrainingSlot = isWorker && Boolean(
+                  scaleState?.manual_drain_slots?.includes(slot) ||
+                  scaleState?.draining_slots?.includes(slot) ||
+                  inst.state === 'draining',
+                )
+                return (
+                  <tr key={inst.id}>
+                    <td><code>{inst.id}</code></td>
+                    <td>{controllerRoleLabel(inst)}</td>
+                    <td>{slot === null || slot === undefined ? '—' : slot}</td>
+                    <td>{inst.state || '—'}</td>
+                    <td>{controllerLoadScoreLabel(inst.load_score)}</td>
+                    <td>{controllerLoadSummary(inst)}</td>
+                    <td>{inst.wrapping_key_status || '—'}</td>
+                    <td><code>{inst.internal_addr || '—'}</code></td>
+                    <td>{inst.build_version || '—'}{inst.build_commit ? ` (${inst.build_commit.slice(0, 7)})` : ''}</td>
+                    <td>{inst.heartbeat_at ? formatDateTime(inst.heartbeat_at) : '—'}</td>
+                    <td>
+                      {isWorker && typeof drainControllerSlot === 'function' && typeof resumeControllerSlot === 'function' ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={slotActionBusy === slot}
+                          onClick={() => void handleDrainOrResume(slot, isDrainingSlot)}
+                        >
+                          {slotActionBusy === slot
+                            ? (isDrainingSlot ? 'Resuming…' : 'Draining…')
+                            : (isDrainingSlot ? `Resume slot ${slot}` : `Drain slot ${slot}`)}
+                        </button>
+                      ) : '—'}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
+      )}
+
+      {scalingForm && typeof updateSystemSettings === 'function' && (
+        <form onSubmit={event => void handleSaveScaling(event)} className="settings-subsection" style={{ marginTop: '1.25rem' }}>
+          <h3 style={{ marginTop: 0, marginBottom: '0.5rem', fontSize: '0.95rem' }}>Controller autoscaling &amp; capacity thresholds</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.75rem' }}>
+            <label className="setting-field">
+              <span>Max slots</span>
+              <input
+                type="number"
+                min={1}
+                max={64}
+                placeholder="Default (env)"
+                value={maxSlotsInput}
+                onChange={e => setMaxSlotsInput(e.target.value)}
+              />
+            </label>
+            <label className="setting-field">
+              <span>Standbys</span>
+              <input
+                type="number"
+                min={0}
+                max={64}
+                placeholder="Default (env)"
+                value={standbysInput}
+                onChange={e => setStandbysInput(e.target.value)}
+              />
+            </label>
+            <label className="setting-field">
+              <span>Placement threshold</span>
+              <input
+                type="number"
+                step="0.01"
+                min={0.01}
+                max={1}
+                value={scalingForm.placement_threshold}
+                onChange={e => setScalingForm({ ...scalingForm, placement_threshold: Number(e.target.value) })}
+              />
+            </label>
+            <label className="setting-field">
+              <span>Scale-out threshold</span>
+              <input
+                type="number"
+                step="0.01"
+                min={0.01}
+                max={1}
+                value={scalingForm.scale_out_threshold}
+                onChange={e => setScalingForm({ ...scalingForm, scale_out_threshold: Number(e.target.value) })}
+              />
+            </label>
+            <label className="setting-field">
+              <span>Release hysteresis</span>
+              <input
+                type="number"
+                step="0.01"
+                min={0.01}
+                max={0.99}
+                value={scalingForm.release_hysteresis}
+                onChange={e => setScalingForm({ ...scalingForm, release_hysteresis: Number(e.target.value) })}
+              />
+            </label>
+            <label className="setting-field">
+              <span>Scale-out cooldown (s)</span>
+              <input
+                type="number"
+                min={0}
+                max={86400}
+                value={scalingForm.scale_out_cooldown_seconds}
+                onChange={e => setScalingForm({ ...scalingForm, scale_out_cooldown_seconds: Number(e.target.value) })}
+              />
+            </label>
+            <label className="setting-field">
+              <span>Scale-in cooldown (s)</span>
+              <input
+                type="number"
+                min={0}
+                max={86400}
+                value={scalingForm.scale_in_cooldown_seconds}
+                onChange={e => setScalingForm({ ...scalingForm, scale_in_cooldown_seconds: Number(e.target.value) })}
+              />
+            </label>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '0.75rem' }}>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={savingScaling}>
+              {savingScaling ? 'Saving…' : 'Save scaling settings'}
+            </button>
+            {scalingNotice && <span className="setting-desc" role="status">{scalingNotice}</span>}
+            {scalingError && <span className="settings-error-inline" role="alert">{scalingError}</span>}
+          </div>
+        </form>
       )}
     </section>
   )

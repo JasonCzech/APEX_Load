@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 var autoscalingFleetIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$`)
@@ -19,9 +22,17 @@ func fleetIDForSlot(baseFleetID string, slot int) string {
 	return base + "-slot-" + strconv.Itoa(slot)
 }
 
-func (s *Server) activeAutoscalingFleetID() (string, bool) {
+func baseAutoscalingFleetID() (string, bool) {
 	base := strings.TrimSpace(os.Getenv("APEXLOAD_FLEET_ID"))
 	if !autoscalingFleetIDPattern.MatchString(base) || strings.Contains(strings.ToLower(base), "change-me") {
+		return "", false
+	}
+	return base, true
+}
+
+func (s *Server) activeAutoscalingFleetID() (string, bool) {
+	base, ok := baseAutoscalingFleetID()
+	if !ok {
 		return "", false
 	}
 	if s != nil && s.scaleOutEnabled && s.runner != nil {
@@ -72,4 +83,56 @@ func (s *Server) writeFleetAutoscalingMetrics(body *strings.Builder, observedOwn
 	}
 	body.WriteString("# HELP apexload_fleet_autoscaling_valid_until Expiry of this leader observation in Unix seconds.\n# TYPE apexload_fleet_autoscaling_valid_until gauge\n")
 	fmt.Fprintf(body, "apexload_fleet_autoscaling_valid_until{fleet=%q} %.3f\n", fleet, float64(until.UnixMilli())/1000)
+	s.writeVacantWorkerSlotAutoscalingZeros(body, now, until)
+}
+
+// writeVacantWorkerSlotAutoscalingZeros publishes explicit zero demand for any
+// vacant worker slot (1..effectiveMaxSlots-1) so KEDA ScaledObjects on drained
+// or retired worker slots return cleanly to minReplicaCount instead of keeping
+// stale active/queued demand series after the previous holder released its lease.
+func (s *Server) writeVacantWorkerSlotAutoscalingZeros(body *strings.Builder, now, until time.Time) {
+	if s == nil || !s.scaleOutEnabled || s.runner == nil || s.runner.runnerExecutionSlot() != 0 || body == nil {
+		return
+	}
+	base, ok := baseAutoscalingFleetID()
+	if !ok {
+		return
+	}
+	type leaseReader interface {
+		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)
+	}
+	reader, hasReader := s.store.(leaseReader)
+	if !hasReader || reader == nil {
+		return
+	}
+	maxSlots := s.effectiveMaxSlots()
+	if maxSlots <= 1 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	zeroSignals := []string{
+		"total_vusers",
+		"active_vusers",
+		"total_browser_vusers",
+		"active_browser_vusers",
+		"reserved_replica_floor",
+		"saturated_generators",
+	}
+	_ = now
+	for slot := 1; slot < maxSlots; slot++ {
+		leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
+		if err != nil {
+			continue
+		}
+		state, found, readErr := reader.SchedulerLeaseStateContext(ctx, leaseName)
+		if readErr != nil || (found && !state.Expired) {
+			continue
+		}
+		slotFleet := fleetIDForSlot(base, slot)
+		for _, sigName := range zeroSignals {
+			fmt.Fprintf(body, "apexload_fleet_autoscaling{fleet=%q,signal=%q} 0\n", slotFleet, sigName)
+		}
+		fmt.Fprintf(body, "apexload_fleet_autoscaling_valid_until{fleet=%q} %.3f\n", slotFleet, float64(until.UnixMilli())/1000)
+	}
 }
