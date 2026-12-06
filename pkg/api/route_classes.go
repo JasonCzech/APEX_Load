@@ -147,6 +147,8 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"POST /api/v1/system/clusters":                                                                    {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/system/clusters/test":                                                               {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/system/clusters/{id}/test":                                                          {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/system/controllers/slots/{slot}/drain":                                              {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/system/controllers/slots/{slot}/resume":                                             {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/system/execution-targets":                                                           {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/system/execution-targets/{id}/test":                                                 {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/system/restarts":                                                                    {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},

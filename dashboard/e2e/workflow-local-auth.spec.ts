@@ -111,6 +111,18 @@ test('editor and viewer monitoring, schedules and new-test pages ask only for wh
   expect(refused).toEqual([])
 })
 
+test('admin views controllers and autoscaling policy under local-auth', async ({ page }) => {
+  await login(page)
+  await page.goto('/#/settings?setting=controllers')
+  const region = page.getByRole('region', { name: 'Controller instances', exact: true })
+  await expect(region).toBeVisible()
+  await expect(region.getByRole('cell', { name: 'Primary', exact: true })).toBeVisible()
+  await expect(region.getByRole('heading', { name: 'Controller autoscaling & capacity thresholds', exact: true })).toBeVisible()
+  await expect(region.getByLabel('Max slots', { exact: true })).toBeVisible()
+  await signOut(page)
+  await expect(page.getByRole('heading', { name: 'Choose a test persona' })).toBeVisible()
+})
+
 test('[U03] viewer personal settings persist without exposing administrative settings', async ({ page }) => {
   await login(page, 'user')
   const adminSettingsRequests: string[] = []

@@ -113,6 +113,7 @@ var schemaMigrations = []schemaMigration{
 	testQuotaReservationsMigration(),
 	fleetPoolsAndTargetsExecutionSlotMigration(),
 	capacityIntentsExecutionSlotMigration(),
+	controllerScaleStateMigration(),
 }
 
 // retireScenarioDataPoolBindingsMigration (107) deletes every scenario data

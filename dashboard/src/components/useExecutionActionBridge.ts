@@ -73,11 +73,12 @@ export function useExecutionActionBridge(
       setStartCapacityConflict(null)
       setStartShakeoutConflict(null)
       if (response.status === 'pending') {
-        setStartFeedback(response.message || 'Queued until project capacity is available.')
+        const pendingReason = response.test?.pending_reason || response.message || 'Queued until project capacity is available.'
+        setStartFeedback(pendingReason)
         setTest((prev) => (prev ? {
           ...prev,
           status: 'PENDING',
-          pending_reason: response.message || prev.pending_reason,
+          pending_reason: pendingReason || prev.pending_reason,
           pending_since: prev.pending_since || new Date().toISOString(),
         } : null))
         onRunStarted?.(response.test_id || testId)

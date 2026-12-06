@@ -29,6 +29,7 @@ const (
 // configuration loaded from environment variables.
 type ControllerScaleOutConfig struct {
 	Enabled     bool
+	Autoscaling bool
 	MaxSlots    int
 	Standbys    int
 	PeerKeyFile string
@@ -55,6 +56,9 @@ func LoadControllerScaleOutConfig(getenv func(string) string) (ControllerScaleOu
 	}
 	var err error
 	if cfg.Enabled, err = parseStrictBoolEnv("APEXLOAD_CONTROLLER_SCALE_OUT", getenv("APEXLOAD_CONTROLLER_SCALE_OUT")); err != nil {
+		return ControllerScaleOutConfig{}, err
+	}
+	if cfg.Autoscaling, err = parseStrictBoolEnv("APEXLOAD_CONTROLLER_AUTOSCALING", getenv("APEXLOAD_CONTROLLER_AUTOSCALING")); err != nil {
 		return ControllerScaleOutConfig{}, err
 	}
 	if raw := strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_MAX_SLOTS")); raw != "" {

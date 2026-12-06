@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 111,
-  "fingerprint": "c866f954506f680f7f2a1755e36ff0725af252c4c5b6471958b0304346b266a3",
+  "version": 112,
+  "fingerprint": "3742df1eecbddb5daf509378e96227e8e7368659b1d2a3246af1cfde61abe1e1",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -885,6 +885,32 @@
       "indexes": [
         {"name":"idx_controller_instances_expires_at","columns":["expires_at"],"origin":"index"},
         {"name":"sqlite_autoindex_controller_instances_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "controller_scale_state",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"desired_slots","type":"INTEGER","not_null":true,"default":"1"},
+        {"name":"draining_slots_json","type":"TEXT","not_null":true,"default":"'[]'"},
+        {"name":"held_desired_replicas","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"id","type":"INTEGER"},
+        {"name":"last_scale_in_at","type":"DATETIME"},
+        {"name":"last_scale_out_at","type":"DATETIME"},
+        {"name":"manual_drain_slots_json","type":"TEXT","not_null":true,"default":"'[]'"},
+        {"name":"retired_slots_json","type":"TEXT","not_null":true,"default":"'[]'"},
+        {"name":"retiring_instance_id","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"updated_at","type":"DATETIME","not_null":true,"default":"CURRENT_TIMESTAMP"}
+      ],
+      "checks": [
+        "CHECK (desired_slots >= 1)",
+        "CHECK (held_desired_replicas >= 0)",
+        "CHECK (id = 1)"
+      ],
+      "triggers": [
+        {"name":"apexload_controller_scale_state_slot_guard_delete","definition":"CREATE TRIGGER apexload_controller_scale_state_slot_guard_delete BEFORE DELETE ON controller_scale_state WHEN OLD.desired_slots > 1 OR OLD.held_desired_replicas > 0 OR OLD.draining_slots_json <> '[]' OR OLD.manual_drain_slots_json <> '[]' OR OLD.retired_slots_json <> '[]' OR OLD.retiring_instance_id <> '' BEGIN SELECT RAISE(ABORT, 'multi-controller scale-out state requires PostgreSQL'); END"},
+        {"name":"apexload_controller_scale_state_slot_guard_insert","definition":"CREATE TRIGGER apexload_controller_scale_state_slot_guard_insert BEFORE INSERT ON controller_scale_state WHEN NEW.desired_slots > 1 OR NEW.held_desired_replicas > 0 OR NEW.draining_slots_json <> '[]' OR NEW.manual_drain_slots_json <> '[]' OR NEW.retired_slots_json <> '[]' OR NEW.retiring_instance_id <> '' BEGIN SELECT RAISE(ABORT, 'multi-controller scale-out state requires PostgreSQL'); END"},
+        {"name":"apexload_controller_scale_state_slot_guard_update","definition":"CREATE TRIGGER apexload_controller_scale_state_slot_guard_update BEFORE UPDATE ON controller_scale_state WHEN NEW.desired_slots > 1 OR OLD.desired_slots > 1 OR NEW.held_desired_replicas > 0 OR OLD.held_desired_replicas > 0 OR NEW.draining_slots_json <> '[]' OR OLD.draining_slots_json <> '[]' OR NEW.manual_drain_slots_json <> '[]' OR OLD.manual_drain_slots_json <> '[]' OR NEW.retired_slots_json <> '[]' OR OLD.retired_slots_json <> '[]' OR NEW.retiring_instance_id <> '' OR OLD.retiring_instance_id <> '' BEGIN SELECT RAISE(ABORT, 'multi-controller scale-out state requires PostgreSQL'); END"}
       ]
     },
     {

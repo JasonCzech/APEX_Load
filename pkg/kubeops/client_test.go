@@ -81,6 +81,52 @@ func TestClientRolloutRestartPatchesWorkloadTemplateAnnotation(t *testing.T) {
 	}
 }
 
+func TestClientPatchPodAnnotations(t *testing.T) {
+	var seenPatches []map[string]any
+	client, cleanup := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requireBearer(t, r, "token-a")
+		if r.Method != http.MethodPatch {
+			t.Fatalf("method = %s, want PATCH", r.Method)
+		}
+		if want := "/api/v1/namespaces/apex/pods/apexload-controller-abc"; r.URL.Path != want {
+			t.Fatalf("path = %q, want %q", r.URL.Path, want)
+		}
+		if got := r.Header.Get("Content-Type"); !strings.Contains(got, "application/merge-patch+json") {
+			t.Fatalf("Content-Type = %q", got)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatalf("decode patch body: %v", err)
+		}
+		seenPatches = append(seenPatches, body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer cleanup()
+
+	cost := "-1000"
+	if err := client.PatchPodAnnotations(context.Background(), "apex", "apexload-controller-abc", map[string]*string{
+		"controller.kubernetes.io/pod-deletion-cost": &cost,
+	}); err != nil {
+		t.Fatalf("PatchPodAnnotations(set) error = %v", err)
+	}
+	if err := client.PatchPodAnnotations(context.Background(), "apex", "apexload-controller-abc", map[string]*string{
+		"controller.kubernetes.io/pod-deletion-cost": nil,
+	}); err != nil {
+		t.Fatalf("PatchPodAnnotations(clear) error = %v", err)
+	}
+	if len(seenPatches) != 2 {
+		t.Fatalf("seenPatches = %d, want 2", len(seenPatches))
+	}
+	if got := nestedString(seenPatches[0], "metadata", "annotations", "controller.kubernetes.io/pod-deletion-cost"); got != "-1000" {
+		t.Fatalf("first patch annotation = %q, want -1000", got)
+	}
+	meta := seenPatches[1]["metadata"].(map[string]any)
+	ann := meta["annotations"].(map[string]any)
+	if val, exists := ann["controller.kubernetes.io/pod-deletion-cost"]; !exists || val != nil {
+		t.Fatalf("second patch expected explicit null to clear annotation, got exists=%v val=%v", exists, val)
+	}
+}
+
 func TestClientScaleStatefulSetPatchesReplicas(t *testing.T) {
 	client, cleanup := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requireBearer(t, r, "token-a")

@@ -283,6 +283,18 @@ export interface DashboardScriptImportSettings {
   allow_retained_credential_transport_edits: boolean
 }
 
+export interface DashboardControllerScalingSettings {
+  placement_threshold: number
+  scale_out_threshold: number
+  release_hysteresis: number
+  max_active_metric_streams_per_slot: number
+  max_hosted_sessions_per_slot: number
+  scale_out_cooldown_seconds: number
+  scale_in_cooldown_seconds: number
+  max_slots?: number
+  standbys?: number
+}
+
 export interface DashboardSystemSettings {
   /** Opaque optimistic-concurrency token returned with the settings ETag. */
   revision?: string
@@ -303,4 +315,5 @@ export interface DashboardSystemSettings {
   client_app: DashboardClientAppSettings
   client_downloads: DashboardClientDownloadsSettings
   script_imports: DashboardScriptImportSettings
+  controller_scaling?: DashboardControllerScalingSettings
 }

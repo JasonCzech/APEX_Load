@@ -81427,6 +81427,10 @@ paths:
                                   description: 'Go type: RunArchiveExecutionPlanApprovalSnapshot'
                                   additionalProperties: true
                                   nullable: true
+                                execution_slot:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 folder_id:
                                   type: string
                                   nullable: true
@@ -81490,6 +81494,8 @@ paths:
                                   items:
                                     type: string
                                 name:
+                                  type: string
+                                owner_controller_id:
                                   type: string
                                 paused_at:
                                   type: string
@@ -115246,6 +115252,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -121696,6 +121706,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -124528,6 +124540,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -130978,6 +130994,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -133805,6 +133823,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -140255,6 +140277,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -143094,6 +143118,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -149544,6 +149572,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -152383,6 +152413,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -158833,6 +158867,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -161672,6 +161708,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -168122,6 +168162,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -170961,6 +171003,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -177411,6 +177457,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string
@@ -467995,6 +468043,62 @@ paths:
                   generated_at:
                     type: string
                     format: date-time
+                  scale_state:
+                    type: object
+                    properties:
+                      desired_replicas:
+                        type: integer
+                        format: int64
+                      desired_slots:
+                        type: integer
+                        format: int64
+                      draining_slots:
+                        type: array
+                        items:
+                          type: integer
+                          format: int64
+                      held_desired_replicas:
+                        type: integer
+                        format: int64
+                      last_scale_in_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      last_scale_out_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      manual_drain_slots:
+                        type: array
+                        items:
+                          type: integer
+                          format: int64
+                      max_slots:
+                        type: integer
+                        format: int64
+                      retired_slots:
+                        type: array
+                        items:
+                          type: integer
+                          format: int64
+                      retiring_instance_id:
+                        type: string
+                      standbys:
+                        type: integer
+                        format: int64
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - desired_replicas
+                      - desired_slots
+                      - draining_slots
+                      - held_desired_replicas
+                      - manual_drain_slots
+                      - max_slots
+                      - retired_slots
+                      - standbys
+                    nullable: true
                 required:
                   - controllers
                   - generated_at
@@ -468026,6 +468130,230 @@ paths:
       tags:
         - System
       x-handler: handleListControllerInstances
+  /api/v1/system/controllers/slots/{slot}/drain:
+    post:
+      summary: Drain Controller Slot
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      operationId: handleDrainControllerSlot
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  desired_replicas:
+                    type: integer
+                    format: int64
+                  desired_slots:
+                    type: integer
+                    format: int64
+                  draining_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  held_desired_replicas:
+                    type: integer
+                    format: int64
+                  last_scale_in_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  last_scale_out_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  manual_drain_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  max_slots:
+                    type: integer
+                    format: int64
+                  retired_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  retiring_instance_id:
+                    type: string
+                  standbys:
+                    type: integer
+                    format: int64
+                  updated_at:
+                    type: string
+                    format: date-time
+                required:
+                  - desired_replicas
+                  - desired_slots
+                  - draining_slots
+                  - held_desired_replicas
+                  - manual_drain_slots
+                  - max_slots
+                  - retired_slots
+                  - standbys
+                nullable: true
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      parameters:
+        - name: slot
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - System
+      x-handler: handleDrainControllerSlot
+  /api/v1/system/controllers/slots/{slot}/resume:
+    post:
+      summary: Resume Controller Slot
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      operationId: handleResumeControllerSlot
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  desired_replicas:
+                    type: integer
+                    format: int64
+                  desired_slots:
+                    type: integer
+                    format: int64
+                  draining_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  held_desired_replicas:
+                    type: integer
+                    format: int64
+                  last_scale_in_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  last_scale_out_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  manual_drain_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  max_slots:
+                    type: integer
+                    format: int64
+                  retired_slots:
+                    type: array
+                    items:
+                      type: integer
+                      format: int64
+                  retiring_instance_id:
+                    type: string
+                  standbys:
+                    type: integer
+                    format: int64
+                  updated_at:
+                    type: string
+                    format: date-time
+                required:
+                  - desired_replicas
+                  - desired_slots
+                  - draining_slots
+                  - held_desired_replicas
+                  - manual_drain_slots
+                  - max_slots
+                  - retired_slots
+                  - standbys
+                nullable: true
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      parameters:
+        - name: slot
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - System
+      x-handler: handleResumeControllerSlot
   /api/v1/system/database/capabilities:
     get:
       summary: Get Database Browser Capabilities
@@ -473213,6 +473541,9 @@ paths:
                       max_hosted_sessions_per_slot:
                         type: integer
                         format: int64
+                      max_slots:
+                        type: integer
+                        format: int64
                       placement_threshold:
                         type: number
                         format: double
@@ -473228,6 +473559,10 @@ paths:
                       scale_out_threshold:
                         type: number
                         format: double
+                      standbys:
+                        type: integer
+                        format: int64
+                        nullable: true
                     required:
                       - max_active_metric_streams_per_slot
                       - max_hosted_sessions_per_slot
@@ -473865,6 +474200,9 @@ paths:
                     max_hosted_sessions_per_slot:
                       type: integer
                       format: int64
+                    max_slots:
+                      type: integer
+                      format: int64
                     placement_threshold:
                       type: number
                       format: double
@@ -473880,6 +474218,10 @@ paths:
                     scale_out_threshold:
                       type: number
                       format: double
+                    standbys:
+                      type: integer
+                      format: int64
+                      nullable: true
                   additionalProperties: false
                 expected_revision:
                   type: string
@@ -474472,6 +474814,9 @@ paths:
                       max_hosted_sessions_per_slot:
                         type: integer
                         format: int64
+                      max_slots:
+                        type: integer
+                        format: int64
                       placement_threshold:
                         type: number
                         format: double
@@ -474487,6 +474832,10 @@ paths:
                       scale_out_threshold:
                         type: number
                         format: double
+                      standbys:
+                        type: integer
+                        format: int64
+                        nullable: true
                     required:
                       - max_active_metric_streams_per_slot
                       - max_hosted_sessions_per_slot
@@ -484009,6 +484358,10 @@ paths:
                       status:
                         type: string
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
+                    nullable: true
                   folder_id:
                     type: string
                     nullable: true
@@ -502082,6 +502435,8 @@ paths:
                     items:
                       type: string
                   name:
+                    type: string
+                  owner_controller_id:
                     type: string
                   paused_at:
                     type: string
@@ -507878,6 +508233,10 @@ paths:
                       status:
                         type: string
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
+                    nullable: true
                   folder_id:
                     type: string
                     nullable: true
@@ -525951,6 +526310,8 @@ paths:
                     items:
                       type: string
                   name:
+                    type: string
+                  owner_controller_id:
                     type: string
                   paused_at:
                     type: string
@@ -591651,6 +592012,10 @@ paths:
                       status:
                         type: string
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
+                    nullable: true
                   folder_id:
                     type: string
                     nullable: true
@@ -609724,6 +610089,8 @@ paths:
                     items:
                       type: string
                   name:
+                    type: string
+                  owner_controller_id:
                     type: string
                   paused_at:
                     type: string
@@ -615359,6 +615726,10 @@ paths:
                       status:
                         type: string
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
+                    nullable: true
                   folder_id:
                     type: string
                     nullable: true
@@ -633432,6 +633803,8 @@ paths:
                     items:
                       type: string
                   name:
+                    type: string
+                  owner_controller_id:
                     type: string
                   paused_at:
                     type: string
@@ -648447,6 +648820,10 @@ paths:
                       status:
                         type: string
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
+                    nullable: true
                   folder_id:
                     type: string
                     nullable: true
@@ -666520,6 +666897,8 @@ paths:
                     items:
                       type: string
                   name:
+                    type: string
+                  owner_controller_id:
                     type: string
                   paused_at:
                     type: string
@@ -707578,6 +707957,10 @@ paths:
                           status:
                             type: string
                         nullable: true
+                      execution_slot:
+                        type: integer
+                        format: int64
+                        nullable: true
                       folder_id:
                         type: string
                         nullable: true
@@ -714028,6 +714411,8 @@ paths:
                         items:
                           type: string
                       name:
+                        type: string
+                      owner_controller_id:
                         type: string
                       paused_at:
                         type: string

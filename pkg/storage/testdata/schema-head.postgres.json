@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 111,
-  "fingerprint": "f2e9fd7ca94df75316c1a01d7f68db0cca83045350cfe691f59a15070fdd68b1",
+  "version": 112,
+  "fingerprint": "599b4119f0a2ac1b197d7b551720dfca8497fa5c0647f632bb609d5cc9b19e4c",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -880,6 +880,33 @@
       "indexes": [
         {"name":"controller_instances_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_controller_instances_expires_at","columns":["expires_at"],"origin":"index","definition":"USING btree (expires_at)"}
+      ]
+    },
+    {
+      "name": "controller_scale_state",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"desired_slots","type":"bigint","not_null":true,"default":"1"},
+        {"name":"draining_slots_json","type":"text","not_null":true,"default":"'[]'::text"},
+        {"name":"held_desired_replicas","type":"bigint","not_null":true,"default":"0"},
+        {"name":"id","type":"bigint","not_null":true},
+        {"name":"last_scale_in_at","type":"timestamp with time zone"},
+        {"name":"last_scale_out_at","type":"timestamp with time zone"},
+        {"name":"manual_drain_slots_json","type":"text","not_null":true,"default":"'[]'::text"},
+        {"name":"retired_slots_json","type":"text","not_null":true,"default":"'[]'::text"},
+        {"name":"retiring_instance_id","type":"text","not_null":true,"default":"''::text"},
+        {"name":"updated_at","type":"timestamp with time zone","not_null":true,"default":"CURRENT_TIMESTAMP"}
+      ],
+      "indexes": [
+        {"name":"controller_scale_state_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "controller_scale_state_desired_slots_positive CHECK ((desired_slots >= 1))",
+        "controller_scale_state_held_desired_replicas_nonnegative CHECK ((held_desired_replicas >= 0))",
+        "controller_scale_state_singleton CHECK ((id = 1))"
+      ],
+      "triggers": [
+        {"name":"apexload_controller_scale_state_slot_guard","definition":"CREATE TRIGGER apexload_controller_scale_state_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON controller_scale_state FOR EACH ROW EXECUTE FUNCTION apexload_guard_controller_scale_state_slot()"}
       ]
     },
     {
