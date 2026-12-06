@@ -589,6 +589,9 @@ func (s *Server) reconcileFixedModeManualDrains(ctx context.Context) (storage.Co
 	}
 	maxSlots := s.effectiveMaxSlots()
 	origBytes, _ := json.Marshal(state)
+	if maxSlots == 1 && state.DesiredSlots > 1 {
+		state.DesiredSlots = 1
+	}
 	for _, slot := range state.ManualDrainSlots {
 		if slot < 1 || slices.Contains(state.RetiredSlots, slot) {
 			continue

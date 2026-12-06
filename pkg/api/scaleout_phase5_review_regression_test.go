@@ -878,3 +878,51 @@ func TestPhase5Rev3M7HostLostMutatingDebugSessionRequiresEditAuth(t *testing.T) 
 		t.Fatalf("Viewer POST host-lost stop = (status=%d calledLost=%v body=%s), want 403 and handler not called", rec.Code, calledLost, rec.Body.String())
 	}
 }
+
+func TestPhase5FixedModeMaxSlots1DrainConvergesDisableBlockers(t *testing.T) {
+	rawStore, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "phase5-fixed-maxslots1.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer rawStore.Close()
+	store := &wp4ScaleOutFakeStore{
+		SQLiteStore: rawStore,
+		scaleState: storage.ControllerScaleState{
+			DesiredSlots:     2,
+			ManualDrainSlots: []int{1},
+			RetiredSlots:     []int{1},
+		},
+	}
+	srv := NewServer(ServerConfig{
+		Store:                 store,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutAutoscaling:   false,
+		ScaleOutMaxSlots:      2,
+	})
+	defer srv.leadership.relinquish()
+	acquireAndAwaitWP24Slot(t, &wp24TestNode{srv: srv}, 0)
+
+	settings := srv.runner.GetSystemSettings()
+	settings.ControllerScaling.MaxSlots = 1
+	if _, err := srv.runner.UpdateSystemSettings(settings); err != nil {
+		t.Fatalf("UpdateSystemSettings(max_slots=1): %v", err)
+	}
+
+	ctx := context.Background()
+	reconciled, err := srv.reconcileFixedModeManualDrains(ctx)
+	if err != nil {
+		t.Fatalf("reconcileFixedModeManualDrains: %v", err)
+	}
+	if reconciled.DesiredSlots != 1 || len(reconciled.DrainingSlots) != 0 || len(reconciled.ManualDrainSlots) != 0 || len(reconciled.RetiredSlots) != 0 {
+		t.Fatalf("expected DesiredSlots=1 and cleared drain/retired lists on max_slots=1, got %+v", reconciled)
+	}
+
+	blockers, err := store.CheckScaleOutDisableBlockersContext(ctx)
+	if err != nil {
+		t.Fatalf("CheckScaleOutDisableBlockersContext: %v", err)
+	}
+	if blockers.ControllerScaleStateActive || blockers.Any() {
+		t.Fatalf("expected zero scale-out disable blockers after fixed-mode max_slots=1 convergence, got %+v", blockers)
+	}
+}

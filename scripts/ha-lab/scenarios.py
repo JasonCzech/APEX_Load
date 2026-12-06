@@ -2265,11 +2265,13 @@ def s10_worker_session_loss(run) -> None:
         run.notes["s10_debug_after_primary_failover"] = {"get": st_get, "step": st_step}
         if st_get != 200 or st_step != 200:
             run.failures.append(f"slot 1 script-debug session lost after primary failover: get={st_get}({str(b_get)[:120]}) step={st_step}({str(b_step)[:120]})")
-    # Now kill worker holding slot 1 -> successor cleans leases and script-debug returns 410 session_host_lost.
+    # Now kill worker holding slot 1 -> before sweep (<=5s) controller returns 410 session_host_lost; once swept, DB has 0 active rows (404).
     faults.kill(worker)
     new_worker = run.wait_new_slot_holder(1, worker, timeout=90)
     if not new_worker:
         run.failures.append("slot 1 did not recover after worker kill")
+    check_via = new_primary or halab.active_controllers()[0]
+    st_gone, b_gone = run.api("GET", f"/api/v1/script-debug/sessions/{debug_ids[0]}", via=check_via, timeout=10)
     deadline = time.time() + 35
     remaining = "-1"
     while time.time() < deadline:
@@ -2277,14 +2279,12 @@ def s10_worker_session_loss(run) -> None:
         if remaining == "0":
             break
         time.sleep(1)
-    check_via = new_primary or halab.active_controllers()[0]
-    st_gone, b_gone = run.api("GET", f"/api/v1/script-debug/sessions/{debug_ids[0]}", via=check_via, timeout=10)
     run.notes["replay_session_leases_after"] = remaining
     run.notes["s10_debug_after_worker_kill"] = {"http": st_gone, "body": str(b_gone)[:160]}
     if remaining != "0":
         run.failures.append(f"replay_session_leases still has {remaining} rows after worker crash + sweep")
-    if st_gone != 410:
-        run.failures.append(f"GET script-debug session after worker kill returned HTTP {st_gone} {str(b_gone)[:160]}, want 410 session_host_lost")
+    if st_gone != 410 and not (st_gone == 404 and remaining == "0"):
+        run.failures.append(f"GET script-debug session after worker kill returned HTTP {st_gone} {str(b_gone)[:160]}, want 410 session_host_lost (or 404 post-sweep)")
     if run.wait_terminal(90, t0_id) not in ("COMPLETE", "COMPLETED"):
         run.failures.append("s10 slot 0 helper run did not complete cleanly")
     else:
@@ -2510,7 +2510,9 @@ def s15_disable_gate(run) -> None:
     run.notes["disable_while_active"] = {"rc": res.returncode, "out": combined_out[-300:]}
     if res.returncode == 0 or "apexload_controller_scale_out" not in combined_out:
         run.failures.append(f"disabling scale-out while slot 1 held should fail startup: rc={res.returncode} out={combined_out[-250:]}")
-    # Phase B: Cleanly drain slot 1 until retired & desired_slots == 1, restart controllers with SCALE_OUT=false, and run a baseline test cleanly!
+    # Phase B: Lower max_slots=1 and cleanly drain slot 1 until manual/retired lists clear & desired_slots == 1,
+    # then restart all 3 controllers with SCALE_OUT=false and run a baseline test cleanly!
+    _update_settings(run, lambda s: s.setdefault("controller_scaling", {}).update({"max_slots": 1}))
     st_drain, b_drain = run.api("POST", "/api/v1/system/controllers/slots/1/drain", {}, timeout=10)
     if st_drain != 200:
         raise LabError(f"S15 drain slot 1 failed: HTTP {st_drain} {str(b_drain)[:200]}")
@@ -2520,8 +2522,12 @@ def s15_disable_gate(run) -> None:
         slot1_active = any(r["slot"] == 1 and r.get("expires_in", 0) > 0 for r in lab.slot_leases())
         st_c, b_c = run.api("GET", "/api/v1/system/controllers", timeout=5)
         scale_st = (b_c.get("scale_state") or {}) if isinstance(b_c, dict) else {}
+        ctrls = (b_c.get("controllers") or []) if isinstance(b_c, dict) else []
+        worker_insts = [c for c in ctrls if isinstance(c, dict) and (c.get("execution_slot") or 0) >= 1]
         post_desired = int(scale_st.get("desired_slots") or 0)
-        if not slot1_active and post_desired == 1 and not scale_st.get("draining_slots") and not scale_st.get("retired_slots"):
+        if (not slot1_active and post_desired == 1 and not worker_insts
+                and not scale_st.get("draining_slots") and not scale_st.get("manual_drain_slots")
+                and not scale_st.get("retired_slots")):
             break
         time.sleep(0.5)
     if post_desired != 1 or any(r["slot"] == 1 and r.get("expires_in", 0) > 0 for r in lab.slot_leases()):
@@ -2529,10 +2535,10 @@ def s15_disable_gate(run) -> None:
     halab.compose("stop", "controller-1", "controller-2", "controller-3", timeout=60)
     os.environ["HALAB_SCALE_OUT"] = "false"
     os.environ["HALAB_MAX_SLOTS"] = "1"
-    os.environ["HALAB_CONTROLLERS"] = "2"
+    os.environ["HALAB_CONTROLLERS"] = "3"
     os.environ["HALAB_GENERATORS"] = "gen-1:9091,gen-2:9092,gen-3:9093,gen-4:9094"
     halab.compose("up", "-d", "--no-build", "--force-recreate",
-                  "controller-1", "controller-2", timeout=120)
+                  "controller-1", "controller-2", "controller-3", timeout=120)
     lab.wait_for_leader(90)
     if not run.wait_edge(30):
         raise LabError("edge did not recover after restarting with APEXLOAD_CONTROLLER_SCALE_OUT=false")
