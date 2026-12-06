@@ -21,9 +21,9 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.114,
-    "docker_api_p50": 0.048,
-    "docker_api_p95": 0.078,
+    "docker_api_max": 0.097,
+    "docker_api_p50": 0.042,
+    "docker_api_p95": 0.059,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
@@ -90,14 +90,14 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 116,
+    "probes": 120,
     "violations": 0
    },
    "status": "PASS",
    "title": "Internal peer auth enforcement"
   },
   {
-   "detail": "0 zero-load seconds; lowest second was 75% of baseline; longest stretch below the floor 0 s",
+   "detail": "0 zero-load seconds; lowest second was 88% of baseline; longest stretch below the floor 0 s",
    "id": "I4",
    "metrics": {
     "baseline_rps": 32,
@@ -105,13 +105,13 @@
     "longest_dip_seconds": 0,
     "loss_t": null,
     "low_seconds_near_freeze": 0,
-    "min_ratio": 0.75,
+    "min_ratio": 0.875,
     "sources": {
      "10.232.0.23": 26,
      "10.232.0.24": 26
     },
     "sources_lost": [],
-    "tail_ratio": 1.0,
+    "tail_ratio": 0.983,
     "unobserved_seconds": 1.0,
     "window_seconds": 26,
     "zero_seconds": 0
@@ -127,17 +127,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 1212 requests, the target received 1212 (0.0%); completeness complete 100",
+   "detail": "archive counts 1220 requests, the target received 1220 (0.0%); completeness complete 95",
    "id": "I6",
    "metrics": {
-    "archive_requests": 1212,
-    "completeness_score": "100",
+    "archive_requests": 1220,
+    "completeness_score": "95",
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.5782062499999994",
+    "p95_ms": "1.793541349999999",
     "reports_counted": 1,
-    "target_requests": 1212
+    "target_requests": 1220
    },
    "status": "PASS",
    "title": "Result fidelity"
@@ -205,10 +205,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.0,
+    "convergence_seconds": 0.3,
     "leadership_changes_after": 0,
     "lease_terms": 1,
-    "quiet_seconds_watched": 13.0
+    "quiet_seconds_watched": 12.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -226,7 +226,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 118,
+    "slot_lease_samples": 120,
     "slots_observed": [
      0,
      1
@@ -313,7 +313,7 @@
  "measurements": {
   "baseline_rps": 32,
   "final_status": "COMPLETE",
-  "min_ratio": 0.75,
+  "min_ratio": 0.875,
   "unobserved_seconds": 1.0,
   "zero_seconds": 0
  },

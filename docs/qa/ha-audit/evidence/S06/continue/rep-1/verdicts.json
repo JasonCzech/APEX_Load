@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.114,
-    "docker_api_p50": 0.048,
-    "docker_api_p95": 0.083,
+    "docker_api_max": 0.087,
+    "docker_api_p50": 0.04,
+    "docker_api_p95": 0.063,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 37,
-    "worst_clock_offset": 0.004
+    "worst_clock_offset": 0.002
    },
    "status": "PASS",
    "title": "Lab health"
@@ -137,7 +137,7 @@
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.1165878",
+    "p95_ms": "0.8427773999999998",
     "reports_counted": 2,
     "target_requests": 760
    },
@@ -208,7 +208,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.7,
+    "convergence_seconds": 0.8,
     "leadership_changes_after": 0,
     "lease_terms": 1,
     "quiet_seconds_watched": 4.0

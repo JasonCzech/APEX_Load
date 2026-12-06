@@ -17,19 +17,19 @@
   ]
  },
  "extra_tests": [
-  "4dc1f461-f352-457c-9028-0093ca68dbc7"
+  "9e5c6144-147d-45b2-bcc0-182bd078dcfc"
  ],
- "finished_utc": "2026-12-06T13:09:08.070+00:00",
+ "finished_utc": "2026-12-06T16:52:46.379+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T12:52:02.28473575Z",
-   "id": "sha256:a3c41d6ed51fbf0b8006ef22caf969db24ce84960ca1081539a4790a94ea738c",
-   "tag": "apexload-halab-controller:cab6d2fe4"
+   "created": "2026-12-06T16:24:09.63587421Z",
+   "id": "sha256:35a14f9f21e6f3d6587d773600f591fbde65795414ccedf57e4f663d71dfc259",
+   "tag": "apexload-halab-controller:1bab3c0c4"
   },
   "generator": {
-   "created": "2026-12-06T12:52:35.419878127Z",
-   "id": "sha256:6a64151c2cc7f088edd818096c37d5dfd03a8def19a7f46c382214213224d8e3",
-   "tag": "apexload-halab-generator:cab6d2fe4"
+   "created": "2026-12-06T16:28:24.941552425Z",
+   "id": "sha256:88440051b11225b28fd092136b451f1ff732123dbfae0de2d723559a8f15daf6",
+   "tag": "apexload-halab-generator:1bab3c0c4"
   }
  },
  "instance": 2,
@@ -42,8 +42,8 @@
  },
  "notes": {
   "combined_archive_fidelity": {
-   "archived": 2750,
-   "received": 2750
+   "archived": 2760,
+   "received": 2760
   },
   "forwarded_during_peer_cut": {
    "body": "{'code': 'owner_controller_unavailable', 'error': 'owning controller is temporarily unavailable; retry shortly'}",
@@ -51,7 +51,7 @@
   },
   "session_during_peer_cut": {
    "http": 200,
-   "session_id": "550ef2b8-61c6-451b-9eed-d4f97902e622"
+   "session_id": "9951877d-b894-40e4-a1be-83fb4a8aaa2a"
   }
  },
  "policy": "continue",
@@ -60,11 +60,11 @@
  "runner_error": "",
  "scenario": "S05",
  "seed": 20261127,
- "started_utc": "2026-12-06T13:07:53.143+00:00",
- "t0": 1796562485.170568,
- "test_id": "48787bf9-da72-49f7-a6b8-daaa13b565a2",
+ "started_utc": "2026-12-06T16:51:31.737+00:00",
+ "t0": 1796575902.962004,
+ "test_id": "de72c969-85d9-43f7-9526-82410b046f1d",
  "title": "Cut peer link between primary and worker: forwarding returns 503, runs continue, placement avoids unreachable worker",
- "tooling_commit": "cab6d2fe4",
+ "tooling_commit": "1bab3c0c4",
  "tooling_dirty": false,
- "tooling_sha256": "c3bf0509312232a2"
+ "tooling_sha256": "0c1c879ade00c947"
 }

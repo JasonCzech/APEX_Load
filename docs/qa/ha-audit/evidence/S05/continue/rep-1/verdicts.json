@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.106,
-    "docker_api_p50": 0.048,
-    "docker_api_p95": 0.059,
+    "docker_api_max": 0.08,
+    "docker_api_p50": 0.041,
+    "docker_api_p95": 0.058,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 65,
-    "worst_clock_offset": 0.003
+    "worst_clock_offset": 0.004
    },
    "status": "PASS",
    "title": "Lab health"
@@ -97,7 +97,7 @@
    "title": "Internal peer auth enforcement"
   },
   {
-   "detail": "0 zero-load seconds; lowest second was 91% of baseline; longest stretch below the floor 0 s",
+   "detail": "0 zero-load seconds; lowest second was 95% of baseline; longest stretch below the floor 0 s",
    "id": "I4",
    "metrics": {
     "baseline_rps": 64,
@@ -105,7 +105,7 @@
     "longest_dip_seconds": 0,
     "loss_t": null,
     "low_seconds_near_freeze": 0,
-    "min_ratio": 0.906,
+    "min_ratio": 0.953,
     "sources": {
      "10.232.0.21": 31,
      "10.232.0.22": 31,
@@ -113,7 +113,7 @@
      "10.232.0.24": 31
     },
     "sources_lost": [],
-    "tail_ratio": 0.992,
+    "tail_ratio": 0.998,
     "unobserved_seconds": 1.0,
     "window_seconds": 31,
     "zero_seconds": 0
@@ -129,17 +129,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 2750 requests, the target received 2750 (0.0%); completeness complete 100",
+   "detail": "archive counts 2760 requests, the target received 2760 (0.0%); completeness complete 100",
    "id": "I6",
    "metrics": {
-    "archive_requests": 2750,
+    "archive_requests": 2760,
     "completeness_score": "100",
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "0.8579578499999994",
+    "p95_ms": "0.7856503499999998",
     "reports_counted": 2,
-    "target_requests": 2750
+    "target_requests": 2760
    },
    "status": "PASS",
    "title": "Result fidelity"
@@ -208,7 +208,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.7,
+    "convergence_seconds": 0.5,
     "leadership_changes_after": 0,
     "lease_terms": 1,
     "quiet_seconds_watched": 12.0
@@ -316,7 +316,7 @@
  "measurements": {
   "baseline_rps": 64,
   "final_status": "COMPLETE",
-  "min_ratio": 0.906,
+  "min_ratio": 0.953,
   "unobserved_seconds": 1.0,
   "zero_seconds": 0
  },

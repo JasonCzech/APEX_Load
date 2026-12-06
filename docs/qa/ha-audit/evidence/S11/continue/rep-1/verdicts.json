@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.282,
-    "docker_api_p50": 0.048,
-    "docker_api_p95": 0.08,
+    "docker_api_max": 0.089,
+    "docker_api_p50": 0.039,
+    "docker_api_p95": 0.054,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 57,
-    "worst_clock_offset": 0.005
+    "worst_clock_offset": 0.007
    },
    "status": "PASS",
    "title": "Lab health"
@@ -97,7 +97,7 @@
    "title": "Internal peer auth enforcement"
   },
   {
-   "detail": "0 zero-load seconds; lowest second was 81% of baseline; longest stretch below the floor 0 s",
+   "detail": "0 zero-load seconds; lowest second was 75% of baseline; longest stretch below the floor 0 s",
    "id": "I4",
    "metrics": {
     "baseline_rps": 32,
@@ -105,7 +105,7 @@
     "longest_dip_seconds": 0,
     "loss_t": null,
     "low_seconds_near_freeze": 0,
-    "min_ratio": 0.812,
+    "min_ratio": 0.75,
     "sources": {
      "10.232.0.23": 31,
      "10.232.0.24": 31
@@ -127,17 +127,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 1375 requests, the target received 1375 (0.0%); completeness complete 100",
+   "detail": "archive counts 1372 requests, the target received 1372 (0.0%); completeness complete 100",
    "id": "I6",
    "metrics": {
-    "archive_requests": 1375,
+    "archive_requests": 1372,
     "completeness_score": "100",
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.3879124999999997",
+    "p95_ms": "1.2378064",
     "reports_counted": 1,
-    "target_requests": 1375
+    "target_requests": 1372
    },
    "status": "PASS",
    "title": "Result fidelity"
@@ -313,7 +313,7 @@
  "measurements": {
   "baseline_rps": 32,
   "final_status": "COMPLETE",
-  "min_ratio": 0.812,
+  "min_ratio": 0.75,
   "unobserved_seconds": 1.0,
   "zero_seconds": 0
  },

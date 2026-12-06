@@ -17,19 +17,19 @@
   "watched_slot": 1
  },
  "extra_tests": [
-  "902916af-2c72-4057-930f-a1466fa62eed"
+  "8ec8f445-1e27-4d31-b73c-601a0f2ae865"
  ],
- "finished_utc": "2026-12-06T13:09:56.557+00:00",
+ "finished_utc": "2026-12-06T16:53:35.066+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T12:52:02.28473575Z",
-   "id": "sha256:a3c41d6ed51fbf0b8006ef22caf969db24ce84960ca1081539a4790a94ea738c",
-   "tag": "apexload-halab-controller:cab6d2fe4"
+   "created": "2026-12-06T16:24:09.63587421Z",
+   "id": "sha256:35a14f9f21e6f3d6587d773600f591fbde65795414ccedf57e4f663d71dfc259",
+   "tag": "apexload-halab-controller:1bab3c0c4"
   },
   "generator": {
-   "created": "2026-12-06T12:52:35.419878127Z",
-   "id": "sha256:6a64151c2cc7f088edd818096c37d5dfd03a8def19a7f46c382214213224d8e3",
-   "tag": "apexload-halab-generator:cab6d2fe4"
+   "created": "2026-12-06T16:28:24.941552425Z",
+   "id": "sha256:88440051b11225b28fd092136b451f1ff732123dbfae0de2d723559a8f15daf6",
+   "tag": "apexload-halab-generator:1bab3c0c4"
   }
  },
  "instance": 2,
@@ -62,11 +62,11 @@
  "runner_error": "",
  "scenario": "S06",
  "seed": 20261127,
- "started_utc": "2026-12-06T13:09:10.069+00:00",
- "t0": 1796562561.6905758,
- "test_id": "e247dcf0-0fd2-40bb-b50e-a4cbc98c0324",
+ "started_utc": "2026-12-06T16:52:48.463+00:00",
+ "t0": 1796575980.162055,
+ "test_id": "0af555bc-f8d5-40f6-9bb0-167917776d6a",
  "title": "Overlapping generator across slots & wrong reverse gateway slot: one owner, conflict refused",
- "tooling_commit": "cab6d2fe4",
+ "tooling_commit": "1bab3c0c4",
  "tooling_dirty": false,
- "tooling_sha256": "c3bf0509312232a2"
+ "tooling_sha256": "0c1c879ade00c947"
 }

@@ -22,14 +22,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.12,
-    "docker_api_p50": 0.052,
-    "docker_api_p95": 0.065,
+    "docker_api_max": 0.116,
+    "docker_api_p50": 0.042,
+    "docker_api_p95": 0.055,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 90,
-    "worst_clock_offset": 0.004
+    "worst_clock_offset": 0.006
    },
    "status": "PASS",
    "title": "Lab health"
@@ -91,7 +91,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 261,
+    "probes": 260,
     "violations": 0
    },
    "status": "PASS",
@@ -104,7 +104,7 @@
     "baseline_rps": 32,
     "dip_seconds": 0,
     "longest_dip_seconds": 0,
-    "loss_t": 1796562394.619,
+    "loss_t": 1796575813.354,
     "low_seconds_near_freeze": 0,
     "min_ratio": 0.75,
     "sources": {
@@ -112,9 +112,9 @@
      "10.232.0.24": 56
     },
     "sources_lost": [],
-    "stop_delay": 61.4,
-    "tail_ratio": 0.983,
-    "unobserved_seconds": 25.0,
+    "stop_delay": 60.6,
+    "tail_ratio": 1.0,
+    "unobserved_seconds": 26.0,
     "window_seconds": 56,
     "zero_seconds": 0
    },
@@ -137,7 +137,7 @@
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.4163897",
+    "p95_ms": "1.1336025999999988",
     "reports_counted": 1,
     "target_requests": 2172
    },
@@ -150,16 +150,16 @@
    "metrics": {
     "failovers": [
      {
-      "adopted_at": "2026-12-06T13:06:59.740416513Z",
+      "adopted_at": "2026-12-06T16:50:38.708019209Z",
       "adopted_generators": 2,
-      "gap_seconds": 25.143416513,
+      "gap_seconds": 25.380019209,
       "generation": 3,
-      "last_observed_at": "2026-12-06T13:06:34.597Z",
+      "last_observed_at": "2026-12-06T16:50:13.328Z",
       "prior_generation": 2
      }
     ],
     "final_lease_generation": 3,
-    "observed_unobserved_seconds": 25.0,
+    "observed_unobserved_seconds": 26.0,
     "report_failover_rows": 8
    },
    "status": "PASS",
@@ -221,7 +221,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.4,
+    "convergence_seconds": 0.8,
     "leadership_changes_after": 0,
     "lease_terms": 1,
     "quiet_seconds_watched": 12.0
@@ -330,13 +330,13 @@
   "admitted_successor": "controller-1",
   "baseline_rps": 32,
   "final_status": "COMPLETE",
-  "lease_takeover_seconds": 25.6,
-  "lost_leader": "controller-3",
+  "lease_takeover_seconds": 25.8,
+  "lost_leader": "controller-2",
   "min_ratio": 0.75,
-  "stop_delay": 61.4,
+  "stop_delay": 60.6,
   "successor": "controller-1",
-  "takeover_seconds": 26.6,
-  "unobserved_seconds": 25.0,
+  "takeover_seconds": 26.8,
+  "unobserved_seconds": 26.0,
   "zero_seconds": 0
  },
  "policy": "continue",

@@ -20,14 +20,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.104,
-    "docker_api_p50": 0.044,
-    "docker_api_p95": 0.06,
+    "docker_api_max": 0.116,
+    "docker_api_p50": 0.049,
+    "docker_api_p95": 0.071,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 66,
-    "worst_clock_offset": 0.004
+    "worst_clock_offset": 0.008
    },
    "status": "PASS",
    "title": "Lab health"
@@ -88,7 +88,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 189,
+    "probes": 192,
     "violations": 0
    },
    "status": "PASS",
@@ -109,7 +109,7 @@
      "10.232.0.23": 31
     },
     "sources_lost": [],
-    "tail_ratio": 0.989,
+    "tail_ratio": 0.994,
     "unobserved_seconds": 1.0,
     "window_seconds": 31,
     "zero_seconds": 0
@@ -133,7 +133,7 @@
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.6695522999999988",
+    "p95_ms": "1.7937454999999993",
     "reports_counted": 2,
     "target_requests": 5360
    },
@@ -204,7 +204,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.8,
+    "convergence_seconds": 0.9,
     "leadership_changes_after": 0,
     "lease_terms": 1,
     "quiet_seconds_watched": 12.0

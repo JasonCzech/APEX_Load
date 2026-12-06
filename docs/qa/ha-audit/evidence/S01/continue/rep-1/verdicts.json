@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.122,
-    "docker_api_p50": 0.048,
-    "docker_api_p95": 0.067,
+    "docker_api_max": 0.673,
+    "docker_api_p50": 0.285,
+    "docker_api_p95": 0.562,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 65,
-    "worst_clock_offset": 0.006
+    "ticks": 71,
+    "worst_clock_offset": 0.055
    },
    "status": "PASS",
    "title": "Lab health"
@@ -90,22 +90,22 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 137,
+    "probes": 152,
     "violations": 0
    },
    "status": "PASS",
    "title": "Internal peer auth enforcement"
   },
   {
-   "detail": "0 zero-load seconds; lowest second was 94% of baseline; longest stretch below the floor 0 s",
+   "detail": "0 zero-load seconds; lowest second was 83% of baseline; longest stretch below the floor 0 s",
    "id": "I4",
    "metrics": {
     "baseline_rps": 64,
     "dip_seconds": 0,
     "longest_dip_seconds": 0,
-    "loss_t": 1796562097.402,
+    "loss_t": 1796575450.584,
     "low_seconds_near_freeze": 0,
-    "min_ratio": 0.938,
+    "min_ratio": 0.828,
     "sources": {
      "10.232.0.21": 31,
      "10.232.0.22": 31,
@@ -113,9 +113,9 @@
      "10.232.0.24": 31
     },
     "sources_lost": [],
-    "stop_delay": 35.6,
-    "tail_ratio": 0.998,
-    "unobserved_seconds": 26.0,
+    "stop_delay": 36.4,
+    "tail_ratio": 0.973,
+    "unobserved_seconds": 27.0,
     "window_seconds": 31,
     "zero_seconds": 0
    },
@@ -130,17 +130,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 2748 requests, the target received 2751 (-0.109%); completeness complete 95",
+   "detail": "archive counts 2718 requests, the target received 2718 (0.0%); completeness complete 95",
    "id": "I6",
    "metrics": {
-    "archive_requests": 2748,
+    "archive_requests": 2718,
     "completeness_score": "95",
     "completeness_status": "complete",
-    "delta_pct": -0.109,
+    "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.2371664999999992",
+    "p95_ms": "5.5546503499999975",
     "reports_counted": 2,
-    "target_requests": 2751
+    "target_requests": 2718
    },
    "status": "PASS",
    "title": "Result fidelity"
@@ -151,16 +151,16 @@
    "metrics": {
     "failovers": [
      {
-      "adopted_at": "2026-12-06T13:02:02.439899917Z",
+      "adopted_at": "2026-12-06T16:44:36.720201333Z",
       "adopted_generators": 2,
-      "gap_seconds": 25.066899917,
+      "gap_seconds": 26.168201333,
       "generation": 3,
-      "last_observed_at": "2026-12-06T13:01:37.373Z",
+      "last_observed_at": "2026-12-06T16:44:10.552Z",
       "prior_generation": 2
      }
     ],
     "final_lease_generation": 3,
-    "observed_unobserved_seconds": 26.0,
+    "observed_unobserved_seconds": 27.0,
     "report_failover_rows": 8
    },
    "status": "PASS",
@@ -223,10 +223,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.7,
+    "convergence_seconds": 0.9,
     "leadership_changes_after": 0,
     "lease_terms": 1,
-    "quiet_seconds_watched": 12.0
+    "quiet_seconds_watched": 13.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -235,7 +235,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 12
+    "demand_samples": 14
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -244,7 +244,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 128,
+    "slot_lease_samples": 140,
     "slots_observed": [
      0,
      1
@@ -332,18 +332,18 @@
   "admitted_successor": "controller-1",
   "baseline_rps": 64,
   "final_status": "COMPLETE",
-  "lease_takeover_seconds": 25.6,
+  "lease_takeover_seconds": 26.6,
   "lost_leader": "controller-2",
-  "min_ratio": 0.938,
-  "stop_delay": 35.6,
+  "min_ratio": 0.828,
+  "stop_delay": 36.4,
   "successor": "controller-1",
-  "takeover_seconds": 26.5,
-  "unobserved_seconds": 26.0,
+  "takeover_seconds": 27.5,
+  "unobserved_seconds": 27.0,
   "zero_seconds": 0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 65,
+ "samples": 71,
  "scenario": "S01"
 }
