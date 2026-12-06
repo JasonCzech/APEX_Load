@@ -22,10 +22,16 @@ func writeRunArchiveReportDOCXWithProfileAndAnnotations(report *RunArchiveReport
 	if !ok {
 		return fmt.Errorf("unknown report profile %q", profileID)
 	}
+	return writeRunArchiveReportDOCXForProfile(report, writer, profile, annotations, manifest)
+}
+
+// writeRunArchiveReportDOCXForProfile is writeRunArchiveReportDOCXWithProfileAndAnnotations
+// for a resolved profile, including one resolved from a report definition.
+func writeRunArchiveReportDOCXForProfile(report *RunArchiveReport, writer io.Writer, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) error {
 	if !runArchiveReportProfileSupportsFormat(profile, "docx") {
 		return fmt.Errorf("report profile %q does not support docx export", profile.ID)
 	}
-	htmlReport, err := renderRunArchiveHTMLReportWithAnnotations(report, profile.ID, annotations, manifest)
+	htmlReport, err := renderRunArchiveHTMLReportForProfile(report, profile, annotations, manifest)
 	if err != nil {
 		return err
 	}
@@ -166,7 +172,7 @@ const docxHeaderRelationshipsXML = `<?xml version="1.0" encoding="UTF-8" standal
 func buildDOCXCoreProperties(reportTitle string) string {
 	var title bytes.Buffer
 	writeDOCXEscaped(&title, reportTitle)
-	generated := time.Now().UTC().Format(time.RFC3339)
+	generated := reportGeneratedAt().UTC().Format(time.RFC3339)
 	return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
 		`<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">` +
 		`<dc:title>` + title.String() + `</dc:title><dc:creator>APEX Load</dc:creator><cp:lastModifiedBy>APEX Load</cp:lastModifiedBy>` +

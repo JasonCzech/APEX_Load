@@ -281,14 +281,6 @@ func (s *Server) attachRootCause(report *RunArchiveReport) {
 	report.RootCauseView = &view
 }
 
-// attachRootCauseForProfile attaches the root cause only for profiles that
-// render the rca section.
-func (s *Server) attachRootCauseForProfile(report *RunArchiveReport, profileID string) {
-	if profileIncludesSection(profileID, "rca") {
-		s.attachRootCause(report)
-	}
-}
-
 // latestRootCauseV2 reads the run's latest completed v2 assessment: nil
 // without an error when none completed.
 func (s *Server) latestRootCauseV2(project, testID string) (*ReportRootCause, error) {

@@ -500,6 +500,7 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/releases/{id}/trend":                                                                       true,
 	"GET /api/v1/releases/{id}/trend/export":                                                                true,
 	"GET /api/v1/remotes/{id}/runs/{remote_test_id}":                                                        true,
+	"GET /api/v1/reports/definitions":                                                                       true,
 	"GET /api/v1/reports/profiles":                                                                          true,
 	"GET /api/v1/results/imports":                                                                           true,
 	"GET /api/v1/run-calendar":                                                                              true,

@@ -141,7 +141,13 @@ func (s *Server) evaluateSavedPanelSourceRun(ctx context.Context, projectID, run
 // actually renders the dashboard_panels section, sparing the snapshot read for
 // profiles (audit) that never display it.
 func (s *Server) attachDashboardPanelsForProfile(report *RunArchiveReport, profileID string) {
-	if !profileIncludesSection(profileID, "dashboard_panels") {
+	s.attachDashboardPanelsWhenRendered(report, profileIncludesSection(profileID, "dashboard_panels"))
+}
+
+// attachDashboardPanelsWhenRendered attaches the digest when the report
+// renders the dashboard_panels section.
+func (s *Server) attachDashboardPanelsWhenRendered(report *RunArchiveReport, rendered bool) {
+	if !rendered {
 		// The panels are not rendered, but they still observed the system
 		// under test: an insight must not say it went unobserved.
 		if s != nil && s.store != nil && report != nil && report.Manifest != nil && len(insightsByIDInReport(report, insightSUTUnobserved)) > 0 {
