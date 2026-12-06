@@ -896,9 +896,10 @@ func TestPhase5FixedModeMaxSlots1DrainConvergesDisableBlockers(t *testing.T) {
 	store := &wp4ScaleOutFakeStore{
 		SQLiteStore: rawStore,
 		scaleState: storage.ControllerScaleState{
-			DesiredSlots:     2,
-			ManualDrainSlots: []int{1},
-			RetiredSlots:     []int{1},
+			DesiredSlots: 2,
+		},
+		slotEmptiness: map[int]storage.WorkerSlotEmptiness{
+			1: {Slot: 1, LiveLease: true},
 		},
 	}
 	srv := NewServer(ServerConfig{
@@ -916,6 +917,32 @@ func TestPhase5FixedModeMaxSlots1DrainConvergesDisableBlockers(t *testing.T) {
 	if _, err := srv.runner.UpdateSystemSettings(settings); err != nil {
 		t.Fatalf("UpdateSystemSettings(max_slots=1): %v", err)
 	}
+
+	// Runbook / S15 order: lower max_slots=1 first, then drain live slot 1 -> 200 and advances to RetiredSlots=[1].
+	recDrain1 := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recDrain1, httptest.NewRequest(http.MethodPost, "/api/v1/system/controllers/slots/1/drain", nil))
+	if recDrain1.Code != http.StatusOK {
+		t.Fatalf("POST /slots/1/drain after max_slots=1 = %d body=%s, want 200", recDrain1.Code, recDrain1.Body.String())
+	}
+	var drainView ControllerScaleStateView
+	if err := json.Unmarshal(recDrain1.Body.Bytes(), &drainView); err != nil {
+		t.Fatalf("decode drain response: %v", err)
+	}
+	if !slices.Contains(drainView.RetiredSlots, 1) {
+		t.Fatalf("expected RetiredSlots to contain slot 1 after draining idle slot 1, got %+v", drainView)
+	}
+
+	// Draining a nonexistent idle out-of-range slot must still return 400.
+	recDrain9 := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recDrain9, httptest.NewRequest(http.MethodPost, "/api/v1/system/controllers/slots/9/drain", nil))
+	if recDrain9.Code != http.StatusBadRequest {
+		t.Fatalf("POST /slots/9/drain = %d body=%s, want 400", recDrain9.Code, recDrain9.Body.String())
+	}
+
+	// Once worker releases slot-1 lease, fixed-mode reconcile converges DesiredSlots=1 and clears all drain/retired slices.
+	store.mu.Lock()
+	store.slotEmptiness[1] = storage.WorkerSlotEmptiness{Slot: 1, LiveLease: false}
+	store.mu.Unlock()
 
 	ctx := context.Background()
 	reconciled, err := srv.reconcileFixedModeManualDrains(ctx)

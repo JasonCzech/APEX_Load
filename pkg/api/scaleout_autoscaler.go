@@ -589,8 +589,29 @@ func (s *Server) reconcileFixedModeManualDrains(ctx context.Context) (storage.Co
 	}
 	maxSlots := s.effectiveMaxSlots()
 	origBytes, _ := json.Marshal(state)
-	if maxSlots == 1 && state.DesiredSlots > 1 {
-		state.DesiredSlots = 1
+	if maxSlots >= 1 {
+		scanCeiling := max(maxSlots, max(s.scaleOutMaxSlots, state.DesiredSlots))
+		if instReader, okI := s.store.(controllerInstanceReader); okI {
+			if instances, instErr := instReader.ListLiveControllerInstancesContext(ctx); instErr == nil {
+				for _, inst := range instances {
+					if inst.ExecutionSlot != nil && *inst.ExecutionSlot >= maxSlots && *inst.ExecutionSlot+1 > scanCeiling && *inst.ExecutionSlot+1 <= 64 {
+						scanCeiling = *inst.ExecutionSlot + 1
+					}
+				}
+			}
+		}
+		if scanCeiling > 64 {
+			scanCeiling = 64
+		}
+		for slot := maxSlots; slot < scanCeiling; slot++ {
+			if slot < 1 || slices.Contains(state.DrainingSlots, slot) || slices.Contains(state.RetiredSlots, slot) {
+				continue
+			}
+			emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+			if checkErr == nil && (!emptiness.WorkEmpty() || emptiness.LiveLease) {
+				state.DrainingSlots = append(state.DrainingSlots, slot)
+			}
+		}
 	}
 	for _, slot := range state.ManualDrainSlots {
 		if slot < 1 || slices.Contains(state.RetiredSlots, slot) {
@@ -653,6 +674,26 @@ func (s *Server) reconcileFixedModeManualDrains(ctx context.Context) (storage.Co
 			remainingManual = append(remainingManual, slot)
 		}
 		state.ManualDrainSlots = remainingManual
+		if state.DesiredSlots > maxSlots {
+			hasAboveMax := false
+			for _, sl := range state.DrainingSlots {
+				if sl >= maxSlots {
+					hasAboveMax = true
+					break
+				}
+			}
+			if !hasAboveMax {
+				for _, sl := range state.RetiredSlots {
+					if sl >= maxSlots {
+						hasAboveMax = true
+						break
+					}
+				}
+			}
+			if !hasAboveMax {
+				state.DesiredSlots = maxSlots
+			}
+		}
 	}
 	newBytes, _ := json.Marshal(state)
 	if string(origBytes) != string(newBytes) {
@@ -1369,7 +1410,7 @@ func (s *Server) handleManualSlotDrainTransition(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "primary execution slot 0 cannot be drained")
 		return
 	}
-	if slot < 1 {
+	if slot < 1 || slot >= 64 {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("controller slot %d must be between 1 and %d", slot, max(1, maxSlots-1)))
 		return
 	}
@@ -1389,13 +1430,66 @@ func (s *Server) handleManualSlotDrainTransition(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusServiceUnavailable, "failed to load controller scale state")
 		return
 	}
-	if slot >= maxSlots && (draining || (!slices.Contains(state.ManualDrainSlots, slot) && !slices.Contains(state.DrainingSlots, slot))) {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("controller slot %d must be between 1 and %d", slot, max(1, maxSlots-1)))
-		return
+	var (
+		emptiness    storage.WorkerSlotEmptiness
+		hasEmptiness bool
+	)
+	if draining {
+		if emptinessReader, okE := s.store.(workerSlotEmptinessReader); okE {
+			if emp, empErr := emptinessReader.CheckWorkerSlotEmptinessContext(r.Context(), slot); empErr == nil {
+				emptiness = emp
+				hasEmptiness = true
+			}
+		}
+	}
+	if slot >= maxSlots {
+		if !draining {
+			if !slices.Contains(state.ManualDrainSlots, slot) && !slices.Contains(state.DrainingSlots, slot) {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("controller slot %d must be between 1 and %d", slot, max(1, maxSlots-1)))
+				return
+			}
+		} else {
+			allowedOutOfRange := slot < max(s.scaleOutMaxSlots, state.DesiredSlots) ||
+				slices.Contains(state.ManualDrainSlots, slot) ||
+				slices.Contains(state.DrainingSlots, slot) ||
+				slices.Contains(state.RetiredSlots, slot) ||
+				(hasEmptiness && (!emptiness.WorkEmpty() || emptiness.LiveLease))
+			if !allowedOutOfRange {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("controller slot %d must be between 1 and %d", slot, max(1, maxSlots-1)))
+				return
+			}
+		}
 	}
 	if draining {
-		if !slices.Contains(state.ManualDrainSlots, slot) {
-			state.ManualDrainSlots = append(state.ManualDrainSlots, slot)
+		if slot >= maxSlots && hasEmptiness && emptiness.WorkEmpty() && !emptiness.LiveLease {
+			state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
+			state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, slot)
+			state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, slot)
+			hasAboveMax := false
+			for _, sl := range state.DrainingSlots {
+				if sl >= maxSlots {
+					hasAboveMax = true
+					break
+				}
+			}
+			if !hasAboveMax {
+				for _, sl := range state.RetiredSlots {
+					if sl >= maxSlots {
+						hasAboveMax = true
+						break
+					}
+				}
+			}
+			if !hasAboveMax && state.DesiredSlots > maxSlots {
+				state.DesiredSlots = maxSlots
+			}
+		} else {
+			if !slices.Contains(state.ManualDrainSlots, slot) {
+				state.ManualDrainSlots = append(state.ManualDrainSlots, slot)
+			}
+			if hasEmptiness && emptiness.WorkEmpty() && (!s.scaleOutAutoscaling || slot >= maxSlots) && !slices.Contains(state.RetiredSlots, slot) {
+				state.RetiredSlots = append(state.RetiredSlots, slot)
+			}
 		}
 	} else {
 		state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
