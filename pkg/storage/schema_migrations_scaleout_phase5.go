@@ -100,8 +100,9 @@ func buildPostgresTestsSlotGuardV113() string {
 }
 
 func buildPostgresLeaseSlotGuardV113() string {
+	finishedProvIn := sqlLiteralIn(provisioningRequestFinishedStatuses)
 	extraBlockers := ` OR EXISTS (SELECT 1 FROM fleet_pools WHERE execution_slot > 0) OR EXISTS (SELECT 1 FROM execution_targets WHERE execution_slot > 0)` +
-		` OR EXISTS (SELECT 1 FROM provisioning_requests WHERE execution_slot > 0) OR EXISTS (SELECT 1 FROM capacity_instance_intents WHERE execution_slot > 0 AND state <> 'terminated')` +
+		` OR EXISTS (SELECT 1 FROM provisioning_requests WHERE execution_slot > 0 AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ` + finishedProvIn + `) OR EXISTS (SELECT 1 FROM capacity_instance_intents WHERE execution_slot > 0 AND state <> 'terminated')` +
 		` OR EXISTS (SELECT 1 FROM controller_scale_state WHERE desired_slots > 1 OR held_desired_replicas > 0 OR draining_slots_json <> '[]' OR manual_drain_slots_json <> '[]' OR retired_slots_json <> '[]' OR retiring_instance_id <> '')` +
 		` OR EXISTS (SELECT 1 FROM test_quota_reservations WHERE execution_slot >= 1)` +
 		` OR EXISTS (SELECT 1 FROM live_tables WHERE owner_lease_name LIKE 'controller-execution-slot-%' AND state <> 'closed')`

@@ -1176,16 +1176,63 @@ func (r *redisCacheBackend) Subscribe(ctx context.Context, channel string) (Fano
 }
 
 func (r *redisFanoutSubscription) run() {
-	defer close(r.ch)
-	for message := range r.pubsub.Channel() {
-		if message == nil {
-			continue
+	defer func() {
+		_ = r.Close()
+		close(r.ch)
+	}()
+	const (
+		receiveInterval = 3 * time.Second
+		pingTimeout     = 2 * time.Second
+	)
+	forward := func(msg *redis.Message) {
+		if msg == nil {
+			return
 		}
-		payload := []byte(message.Payload)
+		payload := []byte(msg.Payload)
 		select {
 		case r.ch <- payload:
 		default:
-			slog.Warn("dropping redis fanout message for slow subscriber", "channel", message.Channel)
+			slog.Warn("dropping redis fanout message for slow subscriber", "channel", msg.Channel)
+		}
+	}
+	for {
+		msg, err := r.pubsub.ReceiveTimeout(context.Background(), receiveInterval)
+		if err == nil {
+			switch m := msg.(type) {
+			case *redis.Message:
+				forward(m)
+			case *redis.Subscription, *redis.Pong:
+			}
+			continue
+		}
+		var netErr net.Error
+		if !errors.As(err, &netErr) || !netErr.Timeout() {
+			return
+		}
+		pingCtx, cancel := context.WithTimeout(context.Background(), pingTimeout)
+		pingErr := r.pubsub.Ping(pingCtx)
+		cancel()
+		if pingErr != nil {
+			return
+		}
+		deadline := time.Now().Add(pingTimeout)
+		gotPong := false
+		for !gotPong {
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				return
+			}
+			pmsg, perr := r.pubsub.ReceiveTimeout(context.Background(), rem)
+			if perr != nil {
+				return
+			}
+			switch m := pmsg.(type) {
+			case *redis.Message:
+				forward(m)
+			case *redis.Pong:
+				gotPong = true
+			case *redis.Subscription:
+			}
 		}
 	}
 }

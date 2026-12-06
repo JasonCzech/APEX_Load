@@ -872,6 +872,10 @@ func (tr *TestRunner) enqueueCapacityReservationReleaseRetry(testID, slotID stri
 	if tr == nil || tr.reservationStore == nil || testID == "" || slotID == "" {
 		return
 	}
+	leaseTerms, ok := tr.optionalCurrentLeaseTerms()
+	if !ok {
+		return
+	}
 	key := "capacity-release:" + testID
 	if !tr.beginExecutionPlanRetry(key) {
 		return
@@ -879,8 +883,8 @@ func (tr *TestRunner) enqueueCapacityReservationReleaseRetry(testID, slotID stri
 	go func() {
 		defer tr.endExecutionPlanRetry(key)
 		delay := executionPlanRetryInitialDelay
-		for tr.executionSlotRetryAllowed() {
-			if !tr.waitExecutionSlotRetry(delay) {
+		for tr.executionSlotRetryAllowed(leaseTerms...) {
+			if !tr.waitExecutionSlotRetry(delay, leaseTerms...) {
 				return
 			}
 			err := tr.releaseCapacityReservationBinding(testID, slotID)

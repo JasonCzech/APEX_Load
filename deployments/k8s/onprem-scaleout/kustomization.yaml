@@ -29,7 +29,7 @@ patches:
         path: /spec/template/spec/containers/0/env/-
         value:
           name: APEXLOAD_CONTROLLER_MAX_SLOTS
-          value: "8"
+          value: "2"
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:

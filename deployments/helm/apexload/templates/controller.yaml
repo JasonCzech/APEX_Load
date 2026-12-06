@@ -191,7 +191,7 @@ metadata:
 spec:
 {{- if not $controllerAutoscaling.enabled }}
 {{- if $scaleOut.enabled }}
-  replicas: {{ max 3 (int .Values.controller.replicas) }}
+  replicas: {{ max (add (int $scaleOut.maxSlots) (int $scaleOut.standbys)) (int .Values.controller.replicas) }}
 {{- else }}
   replicas: {{ ternary 2 .Values.controller.replicas .Values.controller.ha.enabled }}
 {{- end }}
@@ -392,6 +392,16 @@ spec:
             - name: APEXLOAD_CONTROLLER_PEER_SCHEME
               value: {{ $scaleOut.peerScheme | quote }}
 {{- end }}
+{{- if (trim (default "" $scaleOut.peerCASecretName)) }}
+            - name: APEXLOAD_CONTROLLER_PEER_CA_FILE
+              value: /var/run/secrets/apexload-peer-ca/ca.crt
+{{- end }}
+{{- if (trim (default "" $scaleOut.peerTLSSecretName)) }}
+            - name: APEXLOAD_CONTROLLER_TLS_CERT_FILE
+              value: /var/run/secrets/apexload-controller-tls/tls.crt
+            - name: APEXLOAD_CONTROLLER_TLS_KEY_FILE
+              value: /var/run/secrets/apexload-controller-tls/tls.key
+{{- end }}
 {{- end }}
           envFrom:
             - configMapRef:
@@ -425,7 +435,18 @@ spec:
             - name: controller-peer-key
               mountPath: /var/run/secrets/apexload-peer
               readOnly: true
+{{- if (trim (default "" $scaleOut.peerCASecretName)) }}
+            - name: controller-peer-ca
+              mountPath: /var/run/secrets/apexload-peer-ca
+              readOnly: true
 {{- end }}
+{{- if (trim (default "" $scaleOut.peerTLSSecretName)) }}
+            - name: controller-tls
+              mountPath: /var/run/secrets/apexload-controller-tls
+              readOnly: true
+{{- end }}
+{{- end }}
+{{- $probeScheme := ternary "HTTPS" "" (and $scaleOut.enabled (ne (trim (default "" $scaleOut.peerTLSSecretName)) "")) }}
           {{- with .Values.controller.startupProbe }}
           {{- if .enabled }}
           # Holds liveness and readiness off until the first answer: a first
@@ -435,6 +456,9 @@ spec:
             httpGet:
               path: /api/v1/system/health
               port: http
+{{- if $probeScheme }}
+              scheme: {{ $probeScheme }}
+{{- end }}
             periodSeconds: {{ .periodSeconds }}
             timeoutSeconds: {{ .timeoutSeconds }}
             failureThreshold: {{ .failureThreshold }}
@@ -444,6 +468,9 @@ spec:
             httpGet:
               path: /api/v1/system/readiness
               port: http
+{{- if $probeScheme }}
+              scheme: {{ $probeScheme }}
+{{- end }}
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
@@ -451,6 +478,9 @@ spec:
             httpGet:
               path: /api/v1/system/health
               port: http
+{{- if $probeScheme }}
+              scheme: {{ $probeScheme }}
+{{- end }}
             periodSeconds: 20
             timeoutSeconds: 3
           resources:
@@ -505,4 +535,19 @@ spec:
             items:
               - key: {{ default "peer.key" $scaleOut.peerSecretKey | quote }}
                 path: peer.key
+{{- if (trim (default "" $scaleOut.peerCASecretName)) }}
+        - name: controller-peer-ca
+          secret:
+            secretName: {{ $scaleOut.peerCASecretName | quote }}
+            defaultMode: 0400
+            items:
+              - key: {{ default "ca.crt" $scaleOut.peerCASecretKey | quote }}
+                path: ca.crt
+{{- end }}
+{{- if (trim (default "" $scaleOut.peerTLSSecretName)) }}
+        - name: controller-tls
+          secret:
+            secretName: {{ $scaleOut.peerTLSSecretName | quote }}
+            defaultMode: 0400
+{{- end }}
 {{- end }}

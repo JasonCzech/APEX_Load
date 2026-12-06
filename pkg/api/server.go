@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/tls"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
@@ -439,6 +440,8 @@ type Server struct {
 	scaleOutPeerKeyFile      string
 	scaleOutPeerScheme       string
 	scaleOutPeerCAFile       string
+	tlsCertFile              string
+	tlsKeyFile               string
 	peerKeyRing              *peerKeyRingStore
 	executionLeaseViewsMu    sync.Mutex
 	executionLeaseViews      map[int]*executionLeaseObserver
@@ -679,6 +682,8 @@ type ServerConfig struct {
 	ScaleOutPeerKeyFile string
 	ScaleOutPeerScheme  string
 	ScaleOutPeerCAFile  string
+	TLSCertFile         string
+	TLSKeyFile          string
 	// ActiveEndpointPublisher maintains the selectorless Kubernetes Service used
 	// for leader-only execution/CI traffic. It is configured only for HA
 	// Kubernetes deployments; ordinary read traffic continues to use the
@@ -758,6 +763,7 @@ func NewServer(cfg ServerConfig) *Server {
 				}
 			}
 			leadership = newMultiSlotExecutionLeadership(leaseStore, controllerID, maxSlots)
+			leadership.scaleOutEnabled = cfg.ScaleOutEnabled
 			runnerOpts = append(runnerOpts, WithExecutionLeadership(leadership))
 		} else {
 			slog.Warn("HA execution leadership requested but the store does not support scheduler leases; running single-active")
@@ -901,6 +907,8 @@ func NewServer(cfg ServerConfig) *Server {
 		scaleOutPeerKeyFile:            strings.TrimSpace(cfg.ScaleOutPeerKeyFile),
 		scaleOutPeerScheme:             strings.ToLower(strings.TrimSpace(cfg.ScaleOutPeerScheme)),
 		scaleOutPeerCAFile:             strings.TrimSpace(cfg.ScaleOutPeerCAFile),
+		tlsCertFile:                    strings.TrimSpace(cfg.TLSCertFile),
+		tlsKeyFile:                     strings.TrimSpace(cfg.TLSKeyFile),
 		peerKeyRing:                    newPeerKeyRingStore(cfg.ScaleOutPeerKeyFile),
 		executionLeaseViews:            make(map[int]*executionLeaseObserver),
 		slotPeerCache:                  make(map[int]slotPeerCacheEntry),
@@ -1025,7 +1033,7 @@ func NewServer(cfg ServerConfig) *Server {
 		}
 	}
 	if s.generatorDiscovery != nil && cfg.ScaleOutEnabled {
-		s.generatorDiscovery.shouldRun = s.isExecutionLeader
+		s.generatorDiscovery.shouldRun = runner.holdsExecutionLeadership
 	}
 	if err := fileasset.RegisterProjectRoot(s.importAssetDir); err != nil {
 		slog.Warn("invalid import asset store; file assets will be unavailable", "dir", s.importAssetDir, "error", err)
@@ -2147,6 +2155,15 @@ func (s *Server) Start() (startErr error) {
 		return err
 	}
 
+	if (s.tlsCertFile == "") != (s.tlsKeyFile == "") {
+		return errors.New("TLSCertFile and TLSKeyFile must both be set when enabling controller HTTPS listener")
+	}
+	if s.tlsCertFile != "" {
+		if _, err := tls.LoadX509KeyPair(s.tlsCertFile, s.tlsKeyFile); err != nil {
+			return fmt.Errorf("load controller TLS keypair: %w", err)
+		}
+	}
+
 	listener, err := net.Listen("tcp", s.httpServer.Addr)
 	if err != nil {
 		return err
@@ -2157,7 +2174,13 @@ func (s *Server) Start() (startErr error) {
 	}
 	gate := newStartupGateListener(listener)
 	serveDone := make(chan error, 1)
-	go func() { serveDone <- s.httpServer.Serve(gate) }()
+	go func() {
+		if s.tlsCertFile != "" {
+			serveDone <- s.httpServer.ServeTLS(gate, s.tlsCertFile, s.tlsKeyFile)
+			return
+		}
+		serveDone <- s.httpServer.Serve(gate)
+	}()
 	select {
 	case <-gate.ready:
 	case err := <-serveDone:
@@ -3409,8 +3432,10 @@ func (s *Server) refreshGeneratorInventory(ctx context.Context) {
 	probeCtx, cancel := context.WithTimeout(ctx, generatorInventoryRefreshTimeout)
 	defer cancel()
 	inventory := s.systemInventory(probeCtx)
-	if s.runner.isPrimaryExecutionLeader() {
+	if s.runner.isExecutionLeader() {
 		s.runner.reconcilePodCapacity(probeCtx, inventory.Generators)
+	}
+	if s.runner.isPrimaryExecutionLeader() {
 		// A cold fleet can gain capacity without another test completing or an
 		// operator touching the queue. Wake the coalesced, term-bound promotion
 		// worker after refreshing its evidence; it rechecks every admission gate

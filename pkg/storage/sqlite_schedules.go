@@ -1775,6 +1775,17 @@ RETURNING name, owner_id, generation, acquired_at, expires_at, updated_at, state
 // without locking: a plain read never waits for a row lock.
 const postgresSchedulerLeaseRead = `SELECT owner_id, generation, expires_at, clock_timestamp() FROM scheduler_leases WHERE name = ?`
 
+func postgresSchedulerLeaseUpsertQuery(slotAware bool) string {
+	if slotAware {
+		return postgresSchedulerLeaseUpsert
+	}
+	return strings.Replace(postgresSchedulerLeaseUpsert,
+		"WHERE set_config('apexload.slot_aware', '1', true) = '1'",
+		"WHERE set_config('apexload.slot_aware', '0', true) = '0'",
+		1,
+	)
+}
+
 // tryAcquireSchedulerLeaseTermPostgres acquires or renews on PostgreSQL. A
 // replica that does not own an unexpired lease learns so from a plain read
 // and returns without touching the row lock, so a slow follower's attempts
@@ -1803,8 +1814,9 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 	var lease SchedulerLease
 	var storedGeneration int64
 	var statementReceivedAt time.Time
+	query := postgresSchedulerLeaseUpsertQuery(slotAwareLeaseFromContext(ctx))
 	upsert := func(lockTimeoutMillis int64) error {
-		return s.db.leasePoolFor(name).QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
+		return s.db.leasePoolFor(name).QueryRowContext(ctx, query,
 			name, ownerID, name, ttlMicros,
 			lockTimeoutMillis, lockTimeoutMillis, strconv.FormatInt(lockTimeoutMillis, 10),
 			ttlMicros, maxLeaseGeneration, previousOwner).

@@ -617,9 +617,6 @@ func (tr *TestRunner) reconcilePodCapacity(ctx context.Context, entries []Genera
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
-		if record == nil && tr.runnerExecutionSlot() != 0 {
-			continue
-		}
 		if record != nil && record.ExecutionSlot != tr.runnerExecutionSlot() {
 			continue
 		}

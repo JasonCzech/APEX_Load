@@ -600,7 +600,7 @@ func (s *Server) resolveRouteOwnerTarget(ctx context.Context, r *http.Request, s
 	case routeClassSessionOwner:
 		return s.resolveSessionOwnerTarget(ctx, r, spec, forceFresh)
 	case routeClassGeneratorOwner:
-		slot := s.resolveGeneratorOwnerSlot(ctx, r)
+		slot := s.resolveGeneratorOwnerSlot(ctx, r, forceFresh)
 		return s.resolveTargetForSlot(ctx, slot, false, false, forceFresh)
 	case routeClassPoolOwner:
 		slot := s.resolvePoolOwnerSlot(ctx, r)
@@ -1876,7 +1876,21 @@ func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr str
 	if ringErr != nil || len(ring.Active) == 0 {
 		return http.StatusServiceUnavailable, fmt.Errorf("active peer key unavailable: %w", ringErr)
 	}
-	tr, trErr := s.getPeerHTTPTransport()
+	useLongTransport := command == "execute-start-grant"
+	if !useLongTransport && ctx != nil {
+		if dl, ok := ctx.Deadline(); ok && time.Until(dl) > peerHeaderTimeoutFromEnv() {
+			useLongTransport = true
+		}
+	}
+	var (
+		tr    *http.Transport
+		trErr error
+	)
+	if useLongTransport {
+		tr, trErr = s.getPeerLongHTTPTransport()
+	} else {
+		tr, trErr = s.getPeerHTTPTransport()
+	}
 	if trErr != nil {
 		return http.StatusServiceUnavailable, trErr
 	}
@@ -1911,8 +1925,19 @@ func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr str
 	client := &http.Client{Transport: tr}
 	res, err := client.Do(req)
 	if err != nil {
-		if ctx == nil || !errors.Is(ctx.Err(), context.Canceled) {
-			s.markPeerUnreachable("", peerAddr)
+		if ctx == nil || ctx.Err() == nil {
+			var netErr net.Error
+			isPostDialTimeout := errors.As(err, &netErr) && netErr.Timeout() && !isPeerDialError(err)
+			if !isPostDialTimeout || command == "ping" {
+				s.markPeerUnreachable("", peerAddr)
+			} else if s.peerKeyRing != nil {
+				probeCtx, probeCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+				code, pingErr := s.postInternalPeerCommandToAddr(probeCtx, peerAddr, "ping", nil, nil, 4096)
+				probeCancel()
+				if pingErr != nil || code >= http.StatusInternalServerError {
+					s.markPeerUnreachable("", peerAddr)
+				}
+			}
 		}
 		return http.StatusServiceUnavailable, err
 	}

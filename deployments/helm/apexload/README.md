@@ -255,7 +255,7 @@ out of band.
 | Key | Purpose |
 |---|---|
 | `namespace.*`, `image.*` | Target namespace creation/override and registry, repository names, tag, and pull policy for controller and generator images. |
-| `controller.*`, `controller.ha.*`, `controller.scaleOut.*`, `restartControls.*` | Controller replicas, resource requests/limits, public URL, HA active Service settings, horizontal multi-slot scale-out (`enabled`, `maxSlots`, `standbys`, `autoscaling.*`, `peerSecretName`, `peerSecretKey`, `peerScheme`), and Kubernetes restart/scale RBAC controls. |
+| `controller.*`, `controller.ha.*`, `controller.scaleOut.*`, `restartControls.*` | Controller replicas, resource requests/limits, public URL, HA active Service settings, horizontal multi-slot scale-out (`enabled`, `maxSlots` defaulting to `2` in fixed mode or `8` when autoscaled, `standbys`, `autoscaling.*`, `peerSecretName`, `peerSecretKey`, `peerScheme`, `peerCASecretName`, `peerCASecretKey`, `peerTLSSecretName`), and Kubernetes restart/scale RBAC controls. |
 | `generator.*`, `generator.runSupervision.*`, `generator.statePersistence.*` | Generator StatefulSet replicas, resources, node placement, run supervision leases, and fencing/evidence PVC settings. |
 | `dataPlatform.*`, `projectSecrets.*`, `workloadIdentity.*` | PostgreSQL/Redis/gRPC secret bindings, Azure Blob/Key Vault settings, project secret wrapping provider, and Azure Workload Identity bindings. |
 | `importAssets.*`, `archiveStaging.*`, `bruno.*` | Persistent storage for imported script assets, controller archive staging, and protected Bruno HTTP import source artifacts. |
@@ -273,6 +273,7 @@ out of band.
 | `http3.enabled`, `http3.preflight`, `http3.quic.*` | `false`, `report`, `0`/`false` | Enables HTTP/3 (`auto+h3` and exact `3`), controls pre-run QUIC handshake preflight (`off`, `report`, or `block`), and tunes `APEXLOAD_QUIC_*` window/packet limits (`0` keeps built-in defaults). |
 | `controller.startupProbe.enabled`, `.periodSeconds`, `.timeoutSeconds`, `.failureThreshold` | `true`, `10`, `3`, `180` | Startup probe on `/api/v1/system/health`; liveness and readiness wait for it. The default 30 minutes (period × threshold) covers a first start that builds the PostgreSQL baseline on a high-latency database, which a liveness kill would roll back. |
 | `tracing.enabled`, `tracing.endpoint`, `tracing.headersSecretName` | `false`, `""`, `""` | Enables opt-in OTLP trace export across controller and generators; collector auth headers are projected from `tracing.headersSecretName` (`tracing.headersSecretKey`, default `OTEL_EXPORTER_OTLP_HEADERS`) and never stored in values or the ConfigMap. |
+| `controller.scaleOut.peerCASecretName`, `.peerCASecretKey`, `.peerTLSSecretName` | `""`, `"ca.crt"`, `""` | Optional TLS secrets for encrypted intra-cluster peer forwarding (`APEXLOAD_CONTROLLER_PEER_CA_FILE` from `peerCASecretName`/`peerCASecretKey`) and controller HTTPS listener (`APEXLOAD_CONTROLLER_TLS_CERT_FILE`/`KEY_FILE` + `scheme: HTTPS` probes from `peerTLSSecretName`). |
 
 ### Microsoft Entra sign-in
 

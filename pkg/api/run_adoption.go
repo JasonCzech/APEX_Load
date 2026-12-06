@@ -2280,6 +2280,12 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 		held := false
 		proven := make(map[string]bool)
 		finish := func() error {
+			tr.mu.RLock()
+			stillSame := tr.tests[test.ID] == test
+			tr.mu.RUnlock()
+			if !stillSame {
+				return nil
+			}
 			if held {
 				return tr.retryHeldAdoptedRunResolution(b, test, resume.generation, proven)
 			}
@@ -2321,7 +2327,7 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 			slog.Warn("adopted run remains STOPPING until generator cleanup is proven", "test_id", test.ID,
 				"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), maxAdoptedRunStopErrorBytes))
 			if !errors.Is(err, errUnprovableRunAdoptionStop) {
-				tr.enqueueTerminalRetry("adoption-stop:"+test.ID, "adopted run stop proof", finish)
+				tr.enqueueTermFencedRetry("adoption-stop:"+test.ID, "adopted run stop proof", finish)
 			}
 		}
 		return

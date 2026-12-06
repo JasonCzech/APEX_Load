@@ -108,7 +108,10 @@ controller:
     endpointAddressType: IPv4
   scaleOut:
     enabled: false
-    maxSlots: 8
+    # Upper bound on active execution slots. When unset (null), defaults to 2
+    # in fixed-replica mode (matching 3 default controller replicas: slots 0-1
+    # + 1 standby) and 8 when controller.scaleOut.autoscaling.enabled=true.
+    maxSlots: null
     standbys: 1
     autoscaling:
       enabled: false
@@ -123,6 +126,13 @@ controller:
     peerSecretName: apexload-controller-peer
     peerSecretKey: peer.key
     peerScheme: ""
+    # Optional Secret holding the PEM CA certificate used to verify HTTPS peer
+    # forwarding requests (APEXLOAD_CONTROLLER_PEER_CA_FILE).
+    peerCASecretName: ""
+    peerCASecretKey: ca.crt
+    # Optional Secret holding tls.crt and tls.key for the controller pod HTTPS
+    # listener (APEXLOAD_CONTROLLER_TLS_CERT_FILE / APEXLOAD_CONTROLLER_TLS_KEY_FILE).
+    peerTLSSecretName: ""
   # Startup probe on /api/v1/system/health (the liveness endpoint). Until it
   # succeeds, Kubernetes runs neither the liveness nor the readiness probe.
   # The first start on an empty PostgreSQL schema builds the whole baseline in

@@ -361,7 +361,7 @@ func (s *SQLiteStore) CheckWorkerSlotEmptinessContext(ctx context.Context, slot 
 		Scan(&result.ExecutionTargets); err != nil {
 		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d execution targets: %w", slot, err)
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM provisioning_requests WHERE execution_slot = ?`, slot).
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM provisioning_requests WHERE execution_slot = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+sqlLiteralIn(provisioningRequestFinishedStatuses), slot).
 		Scan(&result.ProvisioningReqs); err != nil {
 		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d provisioning requests: %w", slot, err)
 	}

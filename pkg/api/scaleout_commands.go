@@ -724,6 +724,7 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 		if !held {
 			return adj, errNotExecutionLeader
 		}
+		adj.executionGeneration = term.generation
 		if res != nil {
 			adj.applied = true
 			tr.mu.Lock()
@@ -754,7 +755,7 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 	if updateWindowEnd {
 		restoredWindowEnd = adj.previousWindowEnd
 	}
-	if adj.usedPrimaryRPC && tr.peerCommandCaller != nil {
+	if adj.usedPrimaryRPC && tr.runnerExecutionSlot() != 0 && tr.peerCommandCaller != nil {
 		workerSlot := adj.workerSlot
 		execGen := adj.executionGeneration
 		if workerSlot == 0 {
@@ -819,6 +820,14 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 		}
 		err = tr.trackDurableWrite(func() error {
 			var writeErr error
+			if workerStore, okW := tr.testStore.(workerFencedQuotaReleasePersistence); okW && workerStore != nil && adj.executionGeneration > 0 {
+				held, res, writeErr = workerStore.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(
+					ctx, term.ownerID, term.generation, adj.testID,
+					adj.workerSlot, adj.executionGeneration,
+					max(0, adj.previousReserved), floorVUsers, restoredWindowEnd, updateWindowEnd,
+				)
+				return writeErr
+			}
 			held, res, writeErr = quotaStore.ReleaseTestQuotaReservationFloorIfLeaseHeld(
 				ctx, term.ownerID, term.generation, adj.testID,
 				max(0, adj.previousReserved), floorVUsers, restoredWindowEnd, updateWindowEnd,
@@ -880,11 +889,13 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 	if tr == nil || !adj.applied || strings.TrimSpace(adj.testID) == "" {
 		return nil
 	}
-	if adj.usedPrimaryRPC {
-		if adj.workerSlot == 0 {
-			adj.workerSlot = tr.runnerExecutionSlot()
-		}
-		if adj.executionGeneration == 0 && tr.leadership != nil {
+	if adj.executionGeneration == 0 && tr.leadership != nil {
+		if adj.usedPrimaryRPC {
+			if adj.workerSlot == 0 {
+				adj.workerSlot = tr.runnerExecutionSlot()
+			}
+			_, adj.executionGeneration = tr.leadership.executionLeaseTerm()
+		} else if tr.runnerExecutionSlot() == 0 {
 			_, adj.executionGeneration = tr.leadership.executionLeaseTerm()
 		}
 	}

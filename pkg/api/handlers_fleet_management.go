@@ -355,6 +355,12 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if oldSlot != existing.ExecutionSlot && existing.ExecutionSlot >= 1 {
+		if sweepStatus, sweepErr := s.checkSlotCapacitySweepClearForRebind(r.Context(), existing.ExecutionSlot); sweepErr != nil {
+			writeError(w, sweepStatus, sweepErr.Error())
+			return
+		}
+	}
 	s.slotTopologyMu.Lock()
 	if err := s.validateCandidateSlotTargetDisjointness(existing.ExecutionSlot, memberTargets, existing.ID, excludeTargetID); err != nil {
 		s.slotTopologyMu.Unlock()
@@ -380,6 +386,7 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 			writeError(w, rebindStatus, rebindErr.Error())
 			return
 		}
+		s.dropTargetsFromOldSlotAfterRebind(r.Context(), existing.ID, oldSlot, movedTargetID, existing.ExecutionSlot)
 	} else {
 		var (
 			updated bool
@@ -733,7 +740,7 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 			if s.scaleOutEnabled && s.runner != nil && pool != nil && pool.ExecutionSlot != ownSlot {
 				idleWorkerAllowed := false
 				if !existingFound && ownSlot == 0 && pool.ExecutionSlot >= 1 {
-					if _, ownerOK := s.resolveSlotOwner(r.Context(), pool.ExecutionSlot, false); !ownerOK {
+					if _, ownerOK := s.resolveSlotOwner(r.Context(), pool.ExecutionSlot, true); !ownerOK {
 						idleWorkerAllowed = true
 					}
 				}

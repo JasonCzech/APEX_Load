@@ -587,14 +587,39 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		}
 
 		// 4. Failover under real distributed load:
-		// First relinquish slot 3 -> advance gen 3 clock -> standby acquires slot 3 and
-		// adopts slot 3 continue-policy runs cleanly while fail-policy runs finalize FAILED.
+		// Cycle 1 uses graceful relinquish(); cycle >= 2 exercises ungraceful
+		// lease TTL expiry where standby steals slot 3 before oldWorker3 steps
+		// and discovers the stolen lease. In both modes, standby adopts slot 3
+		// continue-policy runs cleanly while fail-policy runs finalize FAILED.
 		oldWorker3 := nodes[3]
 		oldWorker3.srv.leadership.setContendGate(func() bool { return false })
-		oldWorker3.srv.leadership.relinquish()
+		if cycle == 1 {
+			oldWorker3.srv.leadership.relinquish()
+		} else {
+			slot3LeaseName, lErr := storage.ExecutionLeaseNameForSlot(3)
+			if lErr != nil {
+				t.Fatalf("ExecutionLeaseNameForSlot(3): %v", lErr)
+			}
+			res, expErr := pgSQL.ExecContext(ctx, `UPDATE scheduler_leases SET expires_at = clock_timestamp() - interval '1 second' WHERE name = $1`, slot3LeaseName)
+			if expErr != nil {
+				t.Fatalf("cycle %d expire slot 3 lease in SQL: %v", cycle, expErr)
+			}
+			if n, rErr := res.RowsAffected(); rErr != nil || n != 1 {
+				t.Fatalf("cycle %d expire slot 3 lease rowsAffected = (%d, %v), want 1", cycle, n, rErr)
+			}
+		}
 		gens[3].clock.Advance(40 * time.Second)
 		standby.srv.leadership.setContendGate(nil)
 		acquireAndAwaitWP24Slot(t, standby, 3)
+		if cycle >= 2 {
+			oldWorker3.srv.leadership.tick()
+			oldWorker3.srv.leadership.mu.Lock()
+			oldWorker3.srv.leadership.waitLeadershipCleanupLocked(true)
+			if !oldWorker3.srv.leadership.leader.Load() && oldWorker3.srv.leadership.pendingLoss == 0 && oldWorker3.srv.leadership.pendingReleases == 0 {
+				oldWorker3.srv.leadership.setTargetSlotLocked(0)
+			}
+			oldWorker3.srv.leadership.mu.Unlock()
+		}
 		slot3Val := 3
 		upsertLoad(standby, &slot3Val, "accepting", 150)
 		nodes[3] = standby

@@ -27,7 +27,7 @@ metadata:
     apexload.io/execution-slot: "1"
 spec:
   serviceName: apexload-generator-slot-1
-  replicas: 0
+  replicas: 2
   podManagementPolicy: Parallel
   selector:
     matchLabels:

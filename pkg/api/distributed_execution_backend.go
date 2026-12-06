@@ -2519,6 +2519,12 @@ func (b *distributedExecutionBackend) failClosedDistributedCommit(tr *TestRunner
 	tr.broadcastEvent("test_stopping", eventSnapshot)
 
 	stopAndFinalize := func() error {
+		tr.mu.RLock()
+		stillSame := tr.tests[test.ID] == test
+		tr.mu.RUnlock()
+		if !stillSame {
+			return nil
+		}
 		if err := b.StopTestContext(context.Background(), tr, test); err != nil {
 			return err
 		}
@@ -2530,7 +2536,7 @@ func (b *distributedExecutionBackend) failClosedDistributedCommit(tr *TestRunner
 		cancel()
 	}
 	if stopErr != nil {
-		tr.enqueueTerminalRetry("commit-stop:"+test.ID, "distributed startup commit teardown", stopAndFinalize)
+		tr.enqueueTermFencedRetry("commit-stop:"+test.ID, "distributed startup commit teardown", stopAndFinalize)
 	}
 	var persistWrapped error
 	if persistErr != nil {

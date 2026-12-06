@@ -3,11 +3,19 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1881,4 +1889,317 @@ func TestPhase5CrossSlotLowerGenerationAdoptionFence(t *testing.T) {
 		t.Fatalf("unexpected slot adoption watermarks: slot0=%d slot3=%d",
 			srv.runner.slotAdoptionDoneGeneration(0), srv.runner.slotAdoptionDoneGeneration(3))
 	}
+}
+
+func TestPhase5Round3Domain1Fixes(t *testing.T) {
+	t.Run("handleTestStream 503 when remote fanout unsubscribed", func(t *testing.T) {
+		cache := &hangingFanoutCache{memoryCacheBackend: newMemoryCacheBackend(cacheRuntimeConfig{})}
+		srv := NewServer(ServerConfig{
+			Cache:                 cache,
+			HAExecutionLeadership: true,
+			ScaleOutEnabled:       true,
+			ScaleOutMaxSlots:      2,
+		})
+		srv.fanoutSubscribed.Store(false)
+		srv.runner.mu.Lock()
+		srv.runner.tests["r3-stream-test"] = &ManagedTest{
+			ID:            "r3-stream-test",
+			ProjectID:     storage.DefaultProjectID,
+			Status:        "RUNNING",
+			executionSlot: 1,
+		}
+		srv.runner.mu.Unlock()
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/tests/r3-stream-test/stream", nil)
+		srv.mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("handleTestStream status = %d body=%s, want 503", rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Retry-After"); got != "2" {
+			t.Fatalf("Retry-After = %q, want 2", got)
+		}
+	})
+
+	t.Run("requestDirectOrPeerTLS trusts verified peer OrigProto", func(t *testing.T) {
+		reqPlain := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/system/health", nil)
+		if requestDirectOrPeerTLS(reqPlain) {
+			t.Fatal("plaintext direct request must return false")
+		}
+		reqPeerHTTP := reqPlain.Clone(context.WithValue(context.Background(), verifiedPeerContextKey{}, verifiedPeerInfo{
+			SourceController: "ctrl-0",
+			OrigProto:        "http",
+		}))
+		if requestDirectOrPeerTLS(reqPeerHTTP) {
+			t.Fatal("forwarded peer HTTP request must return false")
+		}
+		reqPeerHTTPS := reqPlain.Clone(context.WithValue(context.Background(), verifiedPeerContextKey{}, verifiedPeerInfo{
+			SourceController: "ctrl-0",
+			OrigProto:        "https",
+		}))
+		if !requestDirectOrPeerTLS(reqPeerHTTPS) {
+			t.Fatal("forwarded peer HTTPS request must return true")
+		}
+		reqDirectTLS := httptest.NewRequest(http.MethodGet, "https://127.0.0.1/api/v1/system/health", nil)
+		reqDirectTLS.TLS = &tls.ConnectionState{}
+		if !requestDirectOrPeerTLS(reqDirectTLS) {
+			t.Fatal("direct TLS request must return true")
+		}
+	})
+
+	t.Run("postInternalPeerCommandToAddr post-dial timeout probes ping before marking unreachable", func(t *testing.T) {
+		t.Setenv("APEXLOAD_CONTROLLER_PEER_DIAL_TIMEOUT", "1s")
+		t.Setenv("APEXLOAD_CONTROLLER_PEER_HEADER_TIMEOUT", "300ms")
+
+		store, keyPath, _, _, primary, _ := setupWP24PrimaryAndStandby(t)
+		_ = store
+		_ = keyPath
+
+		peerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/commands/ping") {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			select {
+			case <-time.After(900 * time.Millisecond):
+			case <-r.Context().Done():
+			}
+		}))
+		t.Cleanup(peerSrv.Close)
+
+		addr := strings.TrimPrefix(peerSrv.URL, "http://")
+		// Non-ping slow response without an extended caller deadline hits the
+		// 300ms ResponseHeaderTimeout; fast ping probe succeeds -> NOT marked unreachable.
+		_, err := primary.srv.postInternalPeerCommandToAddr(context.Background(), addr, "sync-scale-state", map[string]any{}, nil, 4096)
+		if err == nil {
+			t.Fatal("expected post-dial timeout error from slow sync-scale-state endpoint")
+		}
+		if primary.srv.isPeerMarkedUnreachable("", addr, time.Now()) {
+			t.Fatal("healthy ping peer must not be marked unreachable on non-ping post-dial timeout")
+		}
+		// Long transport for execute-start-grant (> 300ms header timeout) succeeds without hitting 300ms cap.
+		peerOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(450 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}))
+		t.Cleanup(peerOK.Close)
+		code, err := primary.srv.postInternalPeerCommandToAddr(context.Background(), strings.TrimPrefix(peerOK.URL, "http://"), "execute-start-grant", map[string]any{}, nil, 4096)
+		if err != nil || code != http.StatusOK {
+			t.Fatalf("execute-start-grant must use long transport above 300ms header timeout: code=%d err=%v", code, err)
+		}
+	})
+}
+
+func TestPhase5Round3Domain2To4Fixes(t *testing.T) {
+	t.Run("waitExecutionWorkers waits for seqPlanRetrying", func(t *testing.T) {
+		runner := NewTestRunner(1, NewHub(), nil)
+		runner.seqMu.Lock()
+		runner.seqPlanRetrying["plan-run-1"] = struct{}{}
+		runner.seqMu.Unlock()
+		runner.beginShutdown()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Millisecond)
+		defer cancel()
+		if err := runner.waitExecutionWorkers(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected waitExecutionWorkers to wait for seqPlanRetrying, got %v", err)
+		}
+		runner.seqMu.Lock()
+		delete(runner.seqPlanRetrying, "plan-run-1")
+		runner.seqMu.Unlock()
+		if err := runner.waitExecutionWorkers(context.Background()); err != nil {
+			t.Fatalf("expected waitExecutionWorkers nil once seqPlanRetrying cleared, got %v", err)
+		}
+	})
+
+	t.Run("computeSlotTargetPartition expands past maxSlots", func(t *testing.T) {
+		srv := NewServer(ServerConfig{
+			ScaleOutEnabled:  true,
+			ScaleOutMaxSlots: 2,
+			GeneratorTargets: []string{"gen-slot-{slot}.local:9090"},
+		})
+		part3, err := srv.computeSlotTargetPartition(3)
+		if err != nil {
+			t.Fatalf("computeSlotTargetPartition(3): %v", err)
+		}
+		if len(part3.staticTargets) != 1 || part3.staticTargets[0] != "gen-slot-3.local:9090" {
+			t.Fatalf("slot 3 partition = %+v, want gen-slot-3.local:9090", part3.staticTargets)
+		}
+	})
+
+	t.Run("autoscaler skips ManualDrainSlots on scale-out and non-null slices in status JSON", func(t *testing.T) {
+		now := time.Now().UTC()
+		baseStore, err := storage.NewSQLiteStore(":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer baseStore.Close()
+		slot0, slot1 := 0, 1
+		fakeStore := &wp4ScaleOutFakeStore{
+			SQLiteStore: baseStore,
+			scaleState: storage.ControllerScaleState{
+				DesiredSlots:     2,
+				ManualDrainSlots: []int{2},
+			},
+			slotEmptiness: map[int]storage.WorkerSlotEmptiness{
+				1: {Slot: 1, ActiveTests: 1, LiveLease: true},
+				2: {Slot: 2, ActiveTests: 0, LiveLease: false},
+			},
+			liveControllers: []storage.ControllerInstanceRecord{
+				{ID: "ctrl-0-pod/uuid0", ExecutionSlot: &slot0, State: "saturated", LoadScoreMilli: 900, StartedAt: now},
+				{ID: "ctrl-1-pod/uuid1", ExecutionSlot: &slot1, State: "saturated", LoadScoreMilli: 900, StartedAt: now},
+				{ID: "ctrl-sb-1/u1", State: "standby", LoadScoreMilli: 10, StartedAt: now},
+				{ID: "ctrl-sb-2/u2", State: "standby", LoadScoreMilli: 10, StartedAt: now},
+			},
+		}
+		leader := newExecutionLeadership(baseStore, "ctrl-0-pod/uuid0")
+		leader.mu.Lock()
+		leader.leader.Store(true)
+		leader.reconciling.Store(false)
+		leader.durableGeneration = 10
+		leader.leaseOwnerID = "ctrl-0-pod/uuid0/nonce/10"
+		leader.localLeaseDeadline = time.Now().Add(20 * time.Second)
+		leader.mu.Unlock()
+
+		srv := NewServer(ServerConfig{
+			Addr:                  "127.0.0.1:0",
+			Store:                 fakeStore,
+			HAExecutionLeadership: true,
+			ScaleOutEnabled:       true,
+			ScaleOutAutoscaling:   true,
+			ScaleOutMaxSlots:      4,
+			ScaleOutStandbys:      0,
+		})
+		srv.controllerID = "ctrl-0-pod/uuid0"
+		srv.leadership = leader
+		srv.runner.leadership = leader
+
+		// Empty slices serialize as [] rather than null.
+		view := srv.currentControllerScaleStateView(context.Background(), fakeStore.liveControllers)
+		rawJSON, mErr := json.Marshal(view)
+		if mErr != nil {
+			t.Fatalf("marshal ControllerScaleStateView: %v", mErr)
+		}
+		for _, want := range []string{`"draining_slots":[]`, `"retired_slots":[]`} {
+			if !strings.Contains(string(rawJSON), want) {
+				t.Fatalf("expected non-null %s in JSON: %s", want, rawJSON)
+			}
+		}
+
+		// High load with DesiredSlots=2 and ManualDrainSlots=[2] takes two high-load ticks
+		// (sustainedHighLoad >= 2), then skips slot 2 and opens slot 3 (DesiredSlots=4).
+		cs := srv.runner.GetSystemSettings()
+		cs.ControllerScaling.ScaleOutCooldownSeconds = 0
+		if _, err := srv.runner.UpdateSystemSettings(cs); err != nil {
+			t.Fatalf("UpdateSystemSettings: %v", err)
+		}
+		if _, sErr := srv.evaluateScaleOutOnce(context.Background(), now); sErr != nil {
+			t.Fatalf("evaluateScaleOutOnce tick 1: %v", sErr)
+		}
+		nextState, sErr := srv.evaluateScaleOutOnce(context.Background(), now.Add(5*time.Second))
+		if sErr != nil {
+			t.Fatalf("evaluateScaleOutOnce tick 2: %v", sErr)
+		}
+		if nextState.DesiredSlots != 4 {
+			t.Fatalf("expected DesiredSlots=4 skipping manually drained slot 2, got %+v", nextState)
+		}
+
+		// Pinned run targeting slot 3 also opens past ManualDrainSlots=[2].
+		fakeStore.mu.Lock()
+		fakeStore.scaleState = storage.ControllerScaleState{DesiredSlots: 2, ManualDrainSlots: []int{2}}
+		fakeStore.liveControllers[0].LoadScoreMilli = 100
+		fakeStore.liveControllers[0].State = "accepting"
+		fakeStore.liveControllers[1].LoadScoreMilli = 100
+		fakeStore.liveControllers[1].State = "accepting"
+		fakeStore.mu.Unlock()
+		srv.setCachedScaleOutState(fakeStore.scaleState)
+		srv.runner.mu.Lock()
+		srv.runner.tests["pinned-slot3"] = &ManagedTest{
+			ID:            "pinned-slot3",
+			Status:        "PENDING",
+			PendingReason: "waiting for controller capacity",
+			intendedSlot:  3,
+		}
+		srv.runner.mu.Unlock()
+		pinnedState, pErr := srv.evaluateScaleOutOnce(context.Background(), now.Add(time.Minute))
+		if pErr != nil {
+			t.Fatalf("evaluateScaleOutOnce(pinned): %v", pErr)
+		}
+		if pinnedState.DesiredSlots != 4 {
+			t.Fatalf("expected pinnedTargetSlot=3 to open DesiredSlots=4 past ManualDrainSlots=[2], got %+v", pinnedState)
+		}
+	})
+
+	t.Run("Server TLS listener validates pair and serves HTTPS", func(t *testing.T) {
+		badSrv := NewServer(ServerConfig{Addr: "127.0.0.1:0", TLSCertFile: "/tmp/only-cert.crt"})
+		if err := badSrv.Start(); err == nil || !strings.Contains(err.Error(), "TLSCertFile and TLSKeyFile") {
+			t.Fatalf("expected error on unpaired TLSCertFile, got %v", err)
+		}
+
+		dir := t.TempDir()
+		priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl := x509.Certificate{
+			SerialNumber: big.NewInt(1),
+			Subject:      pkix.Name{CommonName: "127.0.0.1"},
+			IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(24 * time.Hour),
+			KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyDER, err := x509.MarshalECPrivateKey(priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certPath := filepath.Join(dir, "tls.crt")
+		keyPath := filepath.Join(dir, "tls.key")
+		if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		srv := NewServer(ServerConfig{
+			Addr:        "127.0.0.1:0",
+			TLSCertFile: certPath,
+			TLSKeyFile:  keyPath,
+		})
+		startErr := make(chan error, 1)
+		go func() { startErr <- srv.Start() }()
+		t.Cleanup(func() {
+			sCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(sCtx)
+			<-startErr
+		})
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && !srv.BoundAddrReady() {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !srv.BoundAddrReady() {
+			t.Fatal("HTTPS controller server did not bind in time")
+		}
+		pool := x509.NewCertPool()
+		certObj, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool.AddCert(certObj)
+		client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
+		resp, err := client.Get("https://" + srv.BoundAddr() + "/api/v1/system/health")
+		if err != nil {
+			t.Fatalf("GET HTTPS health failed: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("HTTPS health status = %d, want 200", resp.StatusCode)
+		}
+	})
 }

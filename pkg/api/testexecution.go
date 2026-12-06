@@ -3366,12 +3366,17 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 const stopTeardownRetryTimeout = 5 * time.Second
 
 type stopTeardownRetryIntent struct {
-	force   bool
-	version uint64
+	force      bool
+	version    uint64
+	leaseTerms []executionLeaseTerm
 }
 
 func (tr *TestRunner) enqueueStopTeardownRetry(testID string, forceAbort bool) {
 	if tr == nil || strings.TrimSpace(testID) == "" {
+		return
+	}
+	leaseTerms, ok := tr.optionalCurrentLeaseTerms()
+	if !ok {
 		return
 	}
 	retryKey := "stop-teardown:" + testID
@@ -3382,6 +3387,7 @@ func (tr *TestRunner) enqueueStopTeardownRetry(testID string, forceAbort bool) {
 	intent := tr.stopTeardownRetries[testID]
 	intent.force = intent.force || forceAbort
 	intent.version++
+	intent.leaseTerms = leaseTerms
 	tr.stopTeardownRetries[testID] = intent
 	if tr.terminalRetrying == nil {
 		tr.terminalRetrying = make(map[string]struct{})
@@ -3404,6 +3410,7 @@ func (tr *TestRunner) upgradeExistingStopTeardownRetryIntent(testID string, forc
 	if tr == nil || strings.TrimSpace(testID) == "" {
 		return forceAbort
 	}
+	leaseTerms, hasTerms := tr.optionalCurrentLeaseTerms()
 	tr.terminalRetryMu.Lock()
 	defer tr.terminalRetryMu.Unlock()
 	intent, exists := tr.stopTeardownRetries[testID]
@@ -3412,14 +3419,25 @@ func (tr *TestRunner) upgradeExistingStopTeardownRetryIntent(testID string, forc
 	}
 	intent.force = intent.force || forceAbort
 	intent.version++
+	if hasTerms {
+		intent.leaseTerms = leaseTerms
+	}
 	tr.stopTeardownRetries[testID] = intent
 	return intent.force
 }
 
 func (tr *TestRunner) runStopTeardownRetryWorker(testID, retryKey string) {
+	tr.terminalRetryMu.Lock()
+	initialIntent, hasInitial := tr.stopTeardownRetries[testID]
+	tr.terminalRetryMu.Unlock()
+	if !hasInitial {
+		tr.endTerminalRetry(retryKey)
+		return
+	}
+	leaseTerms := initialIntent.leaseTerms
 	delay := executionPlanRetryInitialDelay
-	for tr.executionSlotRetryAllowed() {
-		if !tr.waitExecutionSlotRetry(delay) {
+	for tr.executionSlotRetryAllowed(leaseTerms...) {
+		if !tr.waitExecutionSlotRetry(delay, leaseTerms...) {
 			break
 		}
 
@@ -3430,7 +3448,11 @@ func (tr *TestRunner) runStopTeardownRetryWorker(testID, retryKey string) {
 			tr.terminalRetryMu.Unlock()
 			return
 		}
+		leaseTerms = intent.leaseTerms
 		tr.terminalRetryMu.Unlock()
+		if !tr.executionSlotRetryAllowed(leaseTerms...) {
+			break
+		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), stopTeardownRetryTimeout)
 		err := tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, testID, true, "", testCreationActor{}, intent.force, true)
@@ -3438,6 +3460,7 @@ func (tr *TestRunner) runStopTeardownRetryWorker(testID, retryKey string) {
 		tr.terminalRetryMu.Lock()
 		latest, stillPending := tr.stopTeardownRetries[testID]
 		if stillPending && latest.version != intent.version {
+			leaseTerms = latest.leaseTerms
 			tr.terminalRetryMu.Unlock()
 			// A request arrived while this call was in flight. Its stronger mode
 			// must run even when the stale attempt succeeded or failed with an error
@@ -6559,7 +6582,34 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 			return
 		}
 		unlockLifecycle()
-		dispatchErr := tr.dispatchRemoteStartGrantAndHandleVerdict(context.Background(), pendingGrant, leaseTerm)
+		excludedSlots := map[int]bool{}
+		var dispatchErr error
+		for {
+			retryOther, err := tr.dispatchRemoteStartGrantWithFallback(context.Background(), pendingGrant, leaseTerm, func(refusedSlot int) bool {
+				excludedSlots[refusedSlot] = true
+				retrySel, retryErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, StartTestOptions{}, false, excludedSlots)
+				return retryErr == nil && retrySel.Candidate != nil
+			})
+			if !retryOther {
+				dispatchErr = err
+				break
+			}
+			altSel, altErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, StartTestOptions{}, false, excludedSlots)
+			if altErr != nil || altSel.Candidate == nil {
+				dispatchErr = errNoUsableGenerator
+				break
+			}
+			if altSel.Candidate.Slot == 0 {
+				dispatchErr = tr.startTestWithOptionsAndExpectedTermCore(test.ID, StartTestOptions{}, &leaseTerm)
+				break
+			}
+			nextGrant, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), test.ID, *altSel.Candidate, StartTestOptions{}, leaseTerm)
+			if grantErr != nil || nextGrant == nil {
+				dispatchErr = grantErr
+				break
+			}
+			pendingGrant = nextGrant
+		}
 		if dispatchErr != nil {
 			if errors.Is(dispatchErr, errNoUsableGenerator) || startAdmissionTemporarilyUnavailable(dispatchErr) {
 				tr.mu.Lock()
@@ -7473,7 +7523,17 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					continue
 				}
 				grantReq.FromPromotion = true
-				verdictErr := tr.dispatchRemoteStartGrantAndHandleVerdict(context.Background(), grantReq, leaseTerm)
+				retryOther, verdictErr := tr.dispatchRemoteStartGrantWithFallback(context.Background(), grantReq, leaseTerm, func(refusedSlot int) bool {
+					if excludedSlots == nil {
+						excludedSlots = make(map[int]bool)
+					}
+					excludedSlots[refusedSlot] = true
+					retrySel, retryErr := tr.selectEligibleSlotExcludingForTest(context.Background(), pendingID, StartTestOptions{}, true, excludedSlots)
+					return retryErr == nil && retrySel.Candidate != nil
+				})
+				if retryOther {
+					goto retrySlotSelection
+				}
 				if verdictErr == nil {
 					tr.mu.RLock()
 					cur := tr.tests[pendingID]

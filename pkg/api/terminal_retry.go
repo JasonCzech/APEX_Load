@@ -18,14 +18,28 @@ import (
 // pre-launch failure transition all satisfy that contract. Workers run only on
 // the execution leader and stop after shutdown admission closes.
 func (tr *TestRunner) enqueueTerminalRetry(testID, transition string, operation func() error) {
-	if tr == nil || testID == "" || operation == nil || !tr.beginTerminalRetry(testID) {
+	tr.enqueueTerminalRetryForTerms(testID, transition, operation, nil)
+}
+
+// enqueueTermFencedRetry is like enqueueTerminalRetry, additionally binding the
+// background worker to the originating execution lease term when durable fencing is active.
+func (tr *TestRunner) enqueueTermFencedRetry(testID, transition string, operation func() error) {
+	leaseTerms, ok := tr.optionalCurrentLeaseTerms()
+	if !ok {
+		return
+	}
+	tr.enqueueTerminalRetryForTerms(testID, transition, operation, leaseTerms)
+}
+
+func (tr *TestRunner) enqueueTerminalRetryForTerms(testID, transition string, operation func() error, leaseTerms []executionLeaseTerm) {
+	if tr == nil || testID == "" || operation == nil || !tr.executionSlotRetryAllowed(leaseTerms...) || !tr.beginTerminalRetry(testID) {
 		return
 	}
 	go func() {
 		defer tr.endTerminalRetry(testID)
 		delay := executionPlanRetryInitialDelay
-		for tr.executionSlotRetryAllowed() {
-			if !tr.waitExecutionSlotRetry(delay) {
+		for tr.executionSlotRetryAllowed(leaseTerms...) {
+			if !tr.waitExecutionSlotRetry(delay, leaseTerms...) {
 				return
 			}
 			if err := operation(); err == nil {
@@ -113,6 +127,20 @@ func (tr *TestRunner) enqueueRunArchiveFinalizationRetry(test *ManagedTest, arch
 	})
 }
 
+func (tr *TestRunner) optionalCurrentLeaseTerms() ([]executionLeaseTerm, bool) {
+	if tr == nil {
+		return nil, false
+	}
+	if !tr.durableExecutionFence {
+		return nil, true
+	}
+	term, err := tr.captureExecutionLeaseTerm()
+	if err != nil || !term.valid() {
+		return nil, false
+	}
+	return []executionLeaseTerm{term}, true
+}
+
 // executionSlotRetryAllowed reports whether a background retry owned by the
 // runner's current execution slot may continue (unlike executionPlanRetryAllowed,
 // it allows worker slots 1..N holding their own lease in addition to slot 0).
@@ -120,7 +148,7 @@ func (tr *TestRunner) executionSlotRetryAllowed(leaseTerms ...executionLeaseTerm
 	if tr == nil || !tr.holdsExecutionLeadership() {
 		return false
 	}
-	if len(leaseTerms) > 0 && leaseTerms[0].valid() && !tr.executionLeaseTermCurrent(leaseTerms[0]) {
+	if len(leaseTerms) > 0 && !tr.executionLeaseTermCurrent(leaseTerms[0]) {
 		return false
 	}
 	tr.mu.RLock()

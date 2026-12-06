@@ -799,7 +799,7 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 		tr.voidVerifiedGrantRefusal(context.Background(), req.TestID, req.GrantID, primaryTerm)
 		tr.refreshTestProjectionFromStore(req.TestID)
 		deferReason := strings.TrimSpace(resp.DeferToPendingReason)
-		if resp.ErrorCode == "no_usable_generator" {
+		if resp.ErrorCode == "no_usable_generator" || deferReason != "" {
 			tr.setSlotGeneratorWaitBackoff(req.GrantSlot)
 		}
 		if (resp.ErrorCode == "no_usable_generator" || deferReason != "") && canFallbackToOtherSlot != nil && canFallbackToOtherSlot(req.GrantSlot) {
@@ -828,10 +828,14 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 	if resp.Test != nil {
 		tr.applyRemoteWorkerTestOverlay(req.TestID, resp.Test)
 	}
-	if strings.TrimSpace(resp.DeferToPendingReason) != "" {
+	if deferReason := strings.TrimSpace(resp.DeferToPendingReason); deferReason != "" {
+		tr.setSlotGeneratorWaitBackoff(req.GrantSlot)
+		if canFallbackToOtherSlot != nil && canFallbackToOtherSlot(req.GrantSlot) {
+			return true, nil
+		}
 		tr.mu.Lock()
 		if cur := tr.tests[req.TestID]; cur != nil && cur.Status == "QUEUED" {
-			_ = tr.markTestPendingLockedWithExpectedTerm(cur, resp.DeferToPendingReason, &primaryTerm)
+			_ = tr.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm)
 		}
 		tr.mu.Unlock()
 		tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
@@ -908,7 +912,7 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 	voided := s.runner.voidVerifiedGrantRefusal(r.Context(), req.TestID, req.GrantID, primaryTerm)
 	if voided {
 		s.runner.refreshTestProjectionFromStore(req.TestID)
-		if req.Response.ErrorCode == "no_usable_generator" {
+		if req.Response.ErrorCode == "no_usable_generator" || strings.TrimSpace(req.Response.DeferToPendingReason) != "" {
 			s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
 			s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, req.GrantSlot, primaryTerm)
 		}
@@ -1662,9 +1666,51 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			shakeoutInputFingerprint = currentSHA256
 		}
 	}
+	schedulePendingShakeoutOutcomeRetry := func(clearGrant bool, promoteOnSuccess bool) {
+		if s == nil {
+			return
+		}
+		termCopy := workerTerm
+		testID := req.TestID
+		s.launchBackground(func() {
+			delay := 50 * time.Millisecond
+			for tr.executionLeaseTermCurrent(termCopy) {
+				retryErr := tr.resumePendingScriptShakeoutOutcome(testID, &termCopy)
+				if retryErr == nil {
+					if clearGrant {
+						tr.mu.Lock()
+						if cur := tr.tests[testID]; cur != nil {
+							cur.placementState = "bound_idle"
+							cur.grantSlot = 0
+							cur.grantOwnerID = ""
+							cur.grantGeneration = 0
+							cur.grantID = ""
+							cur.reservedVUsers = 0
+						}
+						tr.mu.Unlock()
+					}
+					if promoteOnSuccess {
+						tr.notifyPrimaryPromotionWake(testID, "post_shakeout_pending")
+					} else {
+						tr.notifyPrimaryMirrorWake()
+					}
+					return
+				}
+				if !durableBackgroundRetryable(retryErr) {
+					return
+				}
+				time.Sleep(delay)
+				delay = min(delay*2, time.Second)
+			}
+		})
+	}
 	if !report.Passed {
 		gateErr := tr.markScriptShakeoutReviewWithExpectedTerm(req.TestID, report, &workerTerm)
-		tr.notifyPrimaryMirrorWake()
+		if gateErr != nil && durableBackgroundRetryable(gateErr) {
+			schedulePendingShakeoutOutcomeRetry(false, false)
+		} else {
+			tr.notifyPrimaryMirrorWake()
+		}
 		resp.OutcomeStatus = "SHAKEOUT_REVIEW"
 		if latest, ok := tr.GetTest(req.TestID); ok {
 			resp.Test = maskManagedTest(latest)
@@ -1696,34 +1742,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			if latest, ok := tr.GetTest(req.TestID); ok {
 				resp.Test = maskManagedTest(latest)
 			}
-		} else if durableBackgroundRetryable(outcomeErr) && s != nil {
-			termCopy := workerTerm
-			testID := req.TestID
-			s.launchBackground(func() {
-				delay := 50 * time.Millisecond
-				for tr.executionLeaseTermCurrent(termCopy) {
-					retryErr := tr.resumePendingScriptShakeoutOutcome(testID, &termCopy)
-					if retryErr == nil {
-						tr.mu.Lock()
-						if cur := tr.tests[testID]; cur != nil {
-							cur.placementState = "bound_idle"
-							cur.grantSlot = 0
-							cur.grantOwnerID = ""
-							cur.grantGeneration = 0
-							cur.grantID = ""
-							cur.reservedVUsers = 0
-						}
-						tr.mu.Unlock()
-						tr.notifyPrimaryMirrorWake()
-						return
-					}
-					if !durableBackgroundRetryable(retryErr) {
-						return
-					}
-					time.Sleep(delay)
-					delay = min(delay*2, time.Second)
-				}
-			})
+		} else if durableBackgroundRetryable(outcomeErr) {
+			schedulePendingShakeoutOutcomeRetry(true, false)
 		}
 		encodeStartErrorForGrantResponse(failureErr, &resp)
 	}
@@ -1797,12 +1817,20 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingScriptShakeoutOutcome{
 				Report:                cloneScriptShakeoutReport(report),
 				ExecutableFingerprint: shakeoutInputFingerprint,
+				ExecutionTerm:         workerTerm,
 				PassStatus:            "PENDING",
 				PendingSince:          &pendingSince,
 				PendingReason:         podReason,
 			}, &workerTerm)
+			if outcomeErr != nil {
+				if durableBackgroundRetryable(outcomeErr) {
+					schedulePendingShakeoutOutcomeRetry(true, true)
+				}
+				encodeStartErrorForGrantResponse(outcomeErr, &resp)
+				return resp
+			}
 			tr.mu.Lock()
-			if cur := tr.tests[req.TestID]; cur != nil && outcomeErr == nil {
+			if cur := tr.tests[req.TestID]; cur != nil {
 				cur.placementState = "bound_idle"
 				cur.grantSlot = 0
 				cur.grantOwnerID = ""

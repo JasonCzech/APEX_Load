@@ -200,6 +200,15 @@ func (d *generatorDiscovery) scaledToZeroReadinessAllowed() bool {
 	return len(d.static) == 0 && len(d.specs) > 0 && d.lastComplete && d.lastResolved == 0
 }
 
+func (d *generatorDiscovery) hasDiscoverySpecs() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.specs) > 0
+}
+
 // resolveTargets resolves every dns:// spec and merges the results with the
 // static entries, deduplicated by address with static entries first. The
 // second return value reports whether every lookup succeeded.

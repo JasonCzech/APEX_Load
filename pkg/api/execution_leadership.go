@@ -120,12 +120,13 @@ type leadershipCallbackEvent struct {
 // test default, so behavior is unchanged unless HA election is explicitly
 // enabled.
 type executionLeadership struct {
-	store          executionLeaseStore
-	leaseName      string
-	leaseNameValue atomic.Value
-	targetSlot     atomic.Int32
-	maxSlots       int
-	ownerID        string
+	store           executionLeaseStore
+	leaseName       string
+	leaseNameValue  atomic.Value
+	targetSlot      atomic.Int32
+	maxSlots        int
+	scaleOutEnabled bool
+	ownerID         string
 	ttl            time.Duration
 	renew          time.Duration
 	// now must keep Go's monotonic clock reading (do not call UTC/In/Round on
@@ -484,6 +485,7 @@ func newSlotRangeExecutionLeadership(store executionLeaseStore, ownerID string, 
 		store:           store,
 		leaseName:       leaseName,
 		maxSlots:        maxSlots,
+		scaleOutEnabled: initialSlot > 0 || maxSlots > 1,
 		ownerID:         ownerID,
 		ttl:             defaultExecutionLeaseTTL,
 		renew:           defaultExecutionLeaseRenew,
@@ -904,7 +906,10 @@ func (l *executionLeadership) tickSlot(targetSlot int, wasLeader bool, requestSt
 		// it tries within the call (an address black-holed after a failover
 		// takes its whole bound), so it fails with an error of its own rather
 		// than running out the call.
-		connectCtx := storage.WithSchedulerLeaseConnectTimeout(context.Background(), connectTimeout)
+		connectCtx := storage.WithSlotAwareLease(
+			storage.WithSchedulerLeaseConnectTimeout(context.Background(), connectTimeout),
+			l.scaleOutEnabled,
+		)
 		if !wasLeader {
 			connectCtx = storage.WithSchedulerLeaseConnectWithinDeadline(connectCtx)
 		}

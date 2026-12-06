@@ -121,7 +121,7 @@ grants the namespaced permissions:
 
 | Resource | Verbs | Used for |
 |---|---|---|
-| `pods` | get, list, delete | Generator inventory and restarts |
+| `pods` | get, list, delete, patch | Generator inventory, termination labeling (`patch`), and restarts |
 | `apps/deployments`, `apps/statefulsets` | get, patch | Scaling and allocation patches |
 | `resourcequotas` | get, list | Quota preflight |
 | `keda.sh/scaledobjects` | list | KEDA autoscaler ceiling and ownership discovery |
@@ -358,12 +358,14 @@ The local, on-prem, AKS, and EKS Kustomize bases include their profile's
 `restartControls.enabled=true`, which is the default. The Role (`Role/apexload-restart-controls`) is scoped to the
 controller namespace and grants only:
 
-   - pods: `get`, `list`, `delete`
+   - pods: `get`, `list`, `delete`, `patch`
    - apps/deployments: `get`, `patch`
    - apps/statefulsets: `get`, `patch`
    - resourcequotas: `get`, `list`
    - keda.sh/scaledobjects: `list`
    - autoscaling/horizontalpodautoscalers: `list`
+
+When `restartControls.enabled=false` while `controller.scaleOut.enabled=true` and `controller.scaleOut.autoscaling.enabled=true`, the Helm chart instead renders `Role/apexload-scaleout-q2-pods` granting only namespaced `pods` `get`, `list`, `patch` so slot autoscaling can label terminating standbys without full workload restart permissions.
 
 Only the controller pod receives the default Kubernetes API token and restart
 RBAC. Generator pods explicitly disable that automatic token mount. AKS

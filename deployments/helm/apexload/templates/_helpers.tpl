@@ -32,21 +32,36 @@ chart default while explicit false values remain false.
 {{- end -}}
 
 {{- define "apexload.controllerScaleOut" -}}
-{{- $effective := dict
-      "enabled" false
-      "maxSlots" 8
-      "standbys" 1
-      "peerSecretName" "apexload-controller-peer"
-      "peerSecretKey" "peer.key"
-      "peerScheme" "" -}}
 {{- $controller := .Values.controller | default dict -}}
 {{- $configured := dict -}}
 {{- if and (kindIs "map" $controller) (hasKey $controller "scaleOut") (kindIs "map" (index $controller "scaleOut")) -}}
 {{- $configured = index $controller "scaleOut" -}}
 {{- end -}}
+{{- $autoscalingEnabled := false -}}
+{{- if and (hasKey $configured "autoscaling") (kindIs "map" (index $configured "autoscaling")) -}}
+{{- $autoscalingEnabled = not (empty (index (index $configured "autoscaling") "enabled")) -}}
+{{- end -}}
+{{- $defaultMaxSlots := ternary 8 2 $autoscalingEnabled -}}
+{{- $effective := dict
+      "enabled" false
+      "maxSlots" $defaultMaxSlots
+      "standbys" 1
+      "peerSecretName" "apexload-controller-peer"
+      "peerSecretKey" "peer.key"
+      "peerScheme" ""
+      "peerCASecretName" ""
+      "peerCASecretKey" "ca.crt"
+      "peerTLSSecretName" "" -}}
 {{- range $key := keys $effective -}}
 {{- if hasKey $configured $key -}}
-{{- $_ := set $effective $key (get $configured $key) -}}
+{{- $val := get $configured $key -}}
+{{- if eq $key "maxSlots" -}}
+{{- if not (kindIs "invalid" $val) -}}
+{{- $_ := set $effective $key (int $val) -}}
+{{- end -}}
+{{- else -}}
+{{- $_ := set $effective $key $val -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- toJson $effective -}}

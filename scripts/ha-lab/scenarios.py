@@ -2133,7 +2133,14 @@ def s08_drain_and_q2_retiring(run) -> None:
             run.notes["retiring_readiness"] = {"service": ret_svc, "http": r_code, "body": str(r_body)[:250]}
             if r_code != 503 or "retiring" not in str(r_body).lower():
                 run.failures.append(f"retiring controller {ret_svc} readiness returned HTTP {r_code} {str(r_body)[:200]}, want 503 retiring")
-        # Hold briefly and prove no standby re-acquires retired slot 1 and retiring controller never holds any slot lease.
+            ret_slot = halab.psql(
+                f"SELECT COALESCE(execution_slot::text, 'null') FROM controller_instances WHERE id = '{retiring_id.replace(chr(39), chr(39)*2)}' AND expires_at > clock_timestamp()"
+            ).strip()
+            run.notes["retiring_slot_in_db"] = ret_slot
+            if ret_slot not in ("", "null"):
+                run.failures.append(f"retiring controller {retiring_id} still has execution_slot={ret_slot!r} in controller_instances")
+            faults.term(ret_svc, grace=5)
+        # Hold briefly after terminating retiring standby and prove no standby re-acquires retired slot 1 and retiring controller never holds any slot lease.
         time.sleep(5)
         post_leases = [r for r in lab.slot_leases() if r.get("expires_in", 0) > 0]
         if any(r["slot"] == 1 for r in post_leases):
@@ -2440,7 +2447,20 @@ def s13_multi_slot_redis_outage(run) -> None:
     run.notes["forward_during_redis_outage"] = st_fwd
     if st_fwd != 200:
         run.failures.append(f"1-hop owner forward during Redis outage returned HTTP {st_fwd}, want 200")
-    time.sleep(15)
+    # Non-owner WebSocket/stream endpoint must detect mid-run Redis outage via heartbeat and flip to 503.
+    ws_deadline = time.time() + 8.0
+    ws_503_seen = False
+    last_ws_status = None
+    while time.time() < ws_deadline:
+        last_ws_status, _ = run.api("GET", "/api/v1/ws", via=standby, timeout=5)
+        if last_ws_status == 503:
+            ws_503_seen = True
+            break
+        time.sleep(0.5)
+    run.notes["ws_during_redis_outage"] = {"seen_503": ws_503_seen, "last_status": last_ws_status}
+    if not ws_503_seen:
+        run.failures.append(f"non-owner GET /api/v1/ws did not return 503 within 8s of Redis stop (last={last_ws_status})")
+    time.sleep(10)
     faults.redis_start()
     if run.wait_terminal(120, t0_id) not in ("COMPLETE", "COMPLETED") or run.wait_terminal(120, t1_id) not in ("COMPLETE", "COMPLETED"):
         run.failures.append("runs did not complete cleanly across Redis outage")
@@ -2460,7 +2480,7 @@ register(Scenario(
 
 # S14: PostgreSQL outage spanning lease renewal across multiple slots -> behave as single leader does.
 def s14_multi_slot_pg_outage(run) -> None:
-    _wait_slot_holders(run, (0, 1))
+    holders = _wait_slot_holders(run, (0, 1))
     run.script_id = run.seed_script()
     p0 = _create_slot_pool(run, "s14-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
     p1 = _create_slot_pool(run, "s14-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
@@ -2468,6 +2488,7 @@ def s14_multi_slot_pg_outage(run) -> None:
     t1_id = _start_pinned_run(run, "s14-slot1", 1, p1, duration=85, set_watched=True)
     run.t0 = time.time()
     run.at(12)
+    run.mark("leader_loss", controller=holders[1], slot=1, at="pg_stop")
     run.mark("fault_begin", service="postgres")
     faults.pg_stop()
     time.sleep(36)

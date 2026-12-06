@@ -290,6 +290,14 @@ func (s *Server) registerReverseGeneratorImpl(checkSlot bool, expectedSlot int, 
 	if checkSlot && (s.runner == nil || !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != expectedSlot) {
 		return 0, errNotExecutionLeader
 	}
+	if checkSlot && s.scaleOutEnabled && targetID != "" && s.store != nil {
+		if targetStore, ok := s.store.(storage.ExecutionTargetStore); ok && targetStore != nil {
+			et, err := targetStore.GetExecutionTarget(targetID)
+			if err != nil || et == nil || strings.EqualFold(strings.TrimSpace(et.Status), "disabled") || et.ExecutionSlot != expectedSlot {
+				return 0, errNotExecutionLeader
+			}
+		}
+	}
 	generation, err := s.reverseGenerators.Register(generatorID, conn)
 	if err != nil {
 		return 0, err
@@ -308,6 +316,10 @@ func (s *Server) registerReverseGeneratorImpl(checkSlot bool, expectedSlot int, 
 func (s *Server) removeDisconnectedReverseGenerator(targetID, generatorID string) bool {
 	s.reverseLifecycleMu.Lock()
 	defer s.reverseLifecycleMu.Unlock()
+	return s.removeDisconnectedReverseGeneratorLocked(targetID, generatorID)
+}
+
+func (s *Server) removeDisconnectedReverseGeneratorLocked(targetID, generatorID string) bool {
 	// The grace timer's earlier observation can already be stale. Recheck
 	// while excluding publication of a newly enrolled replacement session.
 	if s.reverseGenerators.Connected(generatorID) {
@@ -426,12 +438,15 @@ func (s *Server) reverseTargetSessionIDs(targetID string) []string {
 }
 
 func (s *Server) dropReverseTargetsForExecutionTarget(targetID string) {
-	if s == nil || s.reverseGenerators == nil || strings.TrimSpace(targetID) == "" {
+	trimmed := strings.TrimSpace(targetID)
+	if s == nil || s.reverseGenerators == nil || trimmed == "" {
 		return
 	}
-	for _, generatorID := range s.reverseTargetSessionIDs(strings.TrimSpace(targetID)) {
+	s.reverseLifecycleMu.Lock()
+	defer s.reverseLifecycleMu.Unlock()
+	for _, generatorID := range s.reverseTargetSessionIDs(trimmed) {
 		s.reverseGenerators.Disconnect(generatorID, 0)
-		s.removeDisconnectedReverseGenerator(strings.TrimSpace(targetID), generatorID)
+		s.removeDisconnectedReverseGeneratorLocked(trimmed, generatorID)
 	}
 }
 

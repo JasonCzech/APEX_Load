@@ -184,7 +184,7 @@ func (s *SQLiteStore) CheckScaleOutDisableBlockersContext(ctx context.Context) (
 	}
 	if hasIntentSlotCol {
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-				SELECT 1 FROM provisioning_requests WHERE execution_slot > 0
+				SELECT 1 FROM provisioning_requests WHERE execution_slot > 0 AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+sqlLiteralIn(provisioningRequestFinishedStatuses)+`
 			) OR EXISTS (
 				SELECT 1 FROM capacity_instance_intents WHERE execution_slot > 0 AND state <> ?
 			)`, CapacityIntentTerminated).Scan(&blockers.ActiveWorkerCapacityIntents); err != nil {

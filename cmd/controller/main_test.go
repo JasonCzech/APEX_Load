@@ -2,7 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -342,5 +351,67 @@ func TestValidateScaleOutPaaSAndDisableGuards(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "live worker slot leases") || !strings.Contains(err.Error(), "active or bound worker-slot tests") {
 		t.Fatalf("expected descriptive disable-blocker error, got %v", err)
+	}
+}
+
+func TestLoadControllerTLSConfig(t *testing.T) {
+	if cert, key, err := loadControllerTLSConfig(func(string) string { return "" }); err != nil || cert != "" || key != "" {
+		t.Fatalf("unset loadControllerTLSConfig = (%q, %q, %v), want empty nil", cert, key, err)
+	}
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "cert without key", env: map[string]string{"APEXLOAD_CONTROLLER_TLS_CERT_FILE": "/tmp/a.crt"}, want: "must both be set"},
+		{name: "key without cert", env: map[string]string{"APEXLOAD_CONTROLLER_TLS_KEY_FILE": "/tmp/a.key"}, want: "must both be set"},
+		{name: "missing files", env: map[string]string{"APEXLOAD_CONTROLLER_TLS_CERT_FILE": "/nonexistent/tls.crt", "APEXLOAD_CONTROLLER_TLS_KEY_FILE": "/nonexistent/tls.key"}, want: "invalid controller TLS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := loadControllerTLSConfig(func(k string) string { return tc.env[k] })
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+
+	dir := t.TempDir()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	tmpl := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "controller.test"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatalf("MarshalECPrivateKey: %v", err)
+	}
+	certPath := filepath.Join(dir, "tls.crt")
+	keyPath := filepath.Join(dir, "tls.key")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gotCert, gotKey, err := loadControllerTLSConfig(func(k string) string {
+		if k == "APEXLOAD_CONTROLLER_TLS_CERT_FILE" {
+			return certPath
+		}
+		if k == "APEXLOAD_CONTROLLER_TLS_KEY_FILE" {
+			return keyPath
+		}
+		return ""
+	})
+	if err != nil || gotCert != certPath || gotKey != keyPath {
+		t.Fatalf("valid loadControllerTLSConfig = (%q, %q, %v)", gotCert, gotKey, err)
 	}
 }

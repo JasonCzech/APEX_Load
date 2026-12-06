@@ -77,3 +77,88 @@ func TestControllerScaleStateSQLiteSeedAndGuards(t *testing.T) {
 		t.Fatalf("runtime work fields must keep WorkEmpty() false")
 	}
 }
+
+func TestSlotAwareLeaseQueryAndFinishedProvisioningRequests(t *testing.T) {
+	if !slotAwareLeaseFromContext(context.Background()) {
+		t.Fatal("default slotAwareLeaseFromContext must be true")
+	}
+	if slotAwareLeaseFromContext(WithSlotAwareLease(context.Background(), false)) {
+		t.Fatal("WithSlotAwareLease(false) must return false")
+	}
+	if !slotAwareLeaseFromContext(WithSlotAwareLease(context.Background(), true)) {
+		t.Fatal("WithSlotAwareLease(true) must return true")
+	}
+
+	qTrue := postgresSchedulerLeaseUpsertQuery(true)
+	qFalse := postgresSchedulerLeaseUpsertQuery(false)
+	if !strings.Contains(qTrue, "set_config('apexload.slot_aware', '1', true) = '1'") {
+		t.Fatalf("slotAware=true query missing '1': %s", qTrue)
+	}
+	if !strings.Contains(qFalse, "set_config('apexload.slot_aware', '0', true) = '0'") || strings.Contains(qFalse, "'1'") {
+		t.Fatalf("slotAware=false query did not switch to '0': %s", qFalse)
+	}
+	if strings.Count(qTrue, "?") != strings.Count(qFalse, "?") {
+		t.Fatalf("placeholder mismatch: true=%d false=%d", strings.Count(qTrue, "?"), strings.Count(qFalse, "?"))
+	}
+
+	store, err := NewSQLiteStore(":memory:")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	// Seed worker-slot provisioning_requests rows on this isolated :memory:
+	// test store to verify the finished-status predicate in SQLite as well.
+	if _, err := store.db.Exec(`DROP TRIGGER IF EXISTS apexload_provisioning_requests_slot_guard_insert`); err != nil {
+		t.Fatalf("drop SQLite test trigger: %v", err)
+	}
+
+	now := time.Now().UTC()
+	insertReq := func(id, status string) {
+		t.Helper()
+		_, execErr := store.db.Exec(`INSERT INTO provisioning_requests (
+				id, revision, attempt_token, fleet_pool_id, project_id, status, desired_count,
+				observed_count, ready_count, pending_count, draining_count, failed_count,
+				execution_slot, created_at, updated_at, completed_at)
+			VALUES (?, 1, ?, 'pool-1', ?, ?, 1, 1, 1, 0, 0, 0, 1, ?, ?, ?)`,
+			id, id+"-tok", DefaultProjectID, status, now, now, now)
+		if execErr != nil {
+			t.Fatalf("insert provisioning_requests(%s,%s): %v", id, status, execErr)
+		}
+	}
+
+	ctx := context.Background()
+	for i, status := range []string{"success", "failed", "not_configured", "cancelled", "timed_out"} {
+		insertReq(strings.ReplaceAll(status, "_", "-")+"-"+string(rune('a'+i)), status)
+	}
+	emptiness, err := store.CheckWorkerSlotEmptinessContext(ctx, 1)
+	if err != nil {
+		t.Fatalf("CheckWorkerSlotEmptinessContext: %v", err)
+	}
+	if emptiness.ProvisioningReqs != 0 || !emptiness.WorkEmpty() {
+		t.Fatalf("finished provisioning_requests must not block emptiness: %+v", emptiness)
+	}
+	blockers, err := store.CheckScaleOutDisableBlockersContext(ctx)
+	if err != nil {
+		t.Fatalf("CheckScaleOutDisableBlockersContext: %v", err)
+	}
+	if blockers.ActiveWorkerCapacityIntents || blockers.Any() {
+		t.Fatalf("finished provisioning_requests must not block scale-out disable: %+v", blockers)
+	}
+
+	insertReq("active-prov-1", "pending")
+	emptiness, err = store.CheckWorkerSlotEmptinessContext(ctx, 1)
+	if err != nil {
+		t.Fatalf("CheckWorkerSlotEmptinessContext(active): %v", err)
+	}
+	if emptiness.ProvisioningReqs != 1 || emptiness.WorkEmpty() {
+		t.Fatalf("active provisioning_requests must block emptiness: %+v", emptiness)
+	}
+	blockers, err = store.CheckScaleOutDisableBlockersContext(ctx)
+	if err != nil {
+		t.Fatalf("CheckScaleOutDisableBlockersContext(active): %v", err)
+	}
+	if !blockers.ActiveWorkerCapacityIntents || !blockers.Any() {
+		t.Fatalf("active provisioning_requests must block scale-out disable: %+v", blockers)
+	}
+}

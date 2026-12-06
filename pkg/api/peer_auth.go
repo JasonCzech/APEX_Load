@@ -67,13 +67,10 @@ func requestDirectOrPeerTLS(r *http.Request) bool {
 	if r == nil {
 		return false
 	}
-	if r.TLS != nil {
-		return true
-	}
 	if peer, ok := verifiedPeerFromContext(r.Context()); ok {
 		return peer.OrigProto == "https"
 	}
-	return false
+	return r.TLS != nil
 }
 
 // requestOriginalProto captures the transport scheme at hop == 0 before peer

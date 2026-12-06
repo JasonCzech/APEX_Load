@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -73,6 +74,10 @@ func runController() (runErr error) {
 		if err := api.ValidateRemoteCacheStartupFromEnv(); err != nil {
 			return err
 		}
+	}
+	tlsCertFile, tlsKeyFile, err := loadControllerTLSConfig(os.Getenv)
+	if err != nil {
+		return err
 	}
 	if applied, value, err := applyTLSCompatibilityDefaults(os.Getenv, os.Setenv); err != nil {
 		slog.Warn("failed to apply TLS compatibility defaults", "err", err)
@@ -225,6 +230,8 @@ func runController() (runErr error) {
 		ScaleOutPeerKeyFile:            scaleOutConfig.PeerKeyFile,
 		ScaleOutPeerScheme:             scaleOutConfig.PeerScheme,
 		ScaleOutPeerCAFile:             scaleOutConfig.PeerCAFile,
+		TLSCertFile:                    tlsCertFile,
+		TLSKeyFile:                     tlsKeyFile,
 		ActiveEndpointPublisher:        activeEndpointPublisher,
 		ActiveEndpointPublisherFactory: activeEndpointPublisherFactory,
 		TracingStatus:                  tracingRuntime.Status(),
@@ -754,6 +761,23 @@ func controllerEndpointPort(bindAddr string) (int32, error) {
 		return 0, fmt.Errorf("controller bind address %q has an invalid port", bindAddr)
 	}
 	return int32(port), nil
+}
+
+func loadControllerTLSConfig(getenv func(string) string) (string, string, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	certFile := strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_TLS_CERT_FILE"))
+	keyFile := strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_TLS_KEY_FILE"))
+	if (certFile == "") != (keyFile == "") {
+		return "", "", fmt.Errorf("APEXLOAD_CONTROLLER_TLS_CERT_FILE and APEXLOAD_CONTROLLER_TLS_KEY_FILE must both be set")
+	}
+	if certFile != "" {
+		if _, err := tls.LoadX509KeyPair(certFile, keyFile); err != nil {
+			return "", "", fmt.Errorf("invalid controller TLS certificate/key pair: %w", err)
+		}
+	}
+	return certFile, keyFile, nil
 }
 
 type kubeRestarterAdapter struct {
