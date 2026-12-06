@@ -5,13 +5,13 @@
     "source": "pkg/api/server.go"
   },
   "totals": {
-    "routes": 848,
+    "routes": 850,
     "public": 32,
-    "protected": 816,
-    "rbac": 811,
+    "protected": 818,
+    "rbac": 813,
     "handler_authenticated": 5,
     "role_metadata_missing": 0,
-    "green": 848,
+    "green": 850,
     "partial": 0,
     "missing": 0
   },
@@ -15905,6 +15905,44 @@
       "method": "GET",
       "path": "/api/v1/system/controllers",
       "operation_id": "handleListControllerInstances",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: system:read",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "system:read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/controllers/slots/{slot}/drain",
+      "operation_id": "handleDrainControllerSlot",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: system:read",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "system:read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/controllers/slots/{slot}/resume",
+      "operation_id": "handleResumeControllerSlot",
       "public": false,
       "authenticated": true,
       "state": "GREEN",

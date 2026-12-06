@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"container/heap"
 	"context"
 	"encoding/json"
 	"math"
@@ -373,6 +374,87 @@ func exemplarOutputBefore(a, b ArchiveExemplar) bool {
 		return exemplarReasonRank[a.Reason] < exemplarReasonRank[b.Reason]
 	}
 	return exemplarBefore(a, b)
+}
+
+// Orders the exemplar route serves. exemplarSortDuration is the default:
+// errors first, then slowest first, across the whole run. exemplarSortTime is
+// the archive's file order: by transaction, then interval.
+const (
+	exemplarSortDuration = "duration_desc"
+	exemplarSortTime     = "time"
+)
+
+// validExemplarReason reports whether a reason= filter names a reason the
+// selector writes.
+func validExemplarReason(reason string) bool {
+	_, ok := exemplarReasonRank[reason]
+	return ok
+}
+
+// rankedExemplar is an archived exemplar with its line in the file, which
+// breaks every remaining tie so pages never overlap.
+type rankedExemplar struct {
+	ArchiveExemplar
+	seq int
+}
+
+func (e rankedExemplar) isError() bool {
+	return e.Reason == exemplarReasonError || !e.Success
+}
+
+// exemplarRankBefore is the default order: errors before successes, then
+// longer duration, then earlier, then file order.
+func exemplarRankBefore(a, b rankedExemplar) bool {
+	if ae, be := a.isError(), b.isError(); ae != be {
+		return ae
+	}
+	if a.DurationMs != b.DurationMs {
+		return a.DurationMs > b.DurationMs
+	}
+	if !a.Timestamp.Equal(b.Timestamp) {
+		return a.Timestamp.Before(b.Timestamp)
+	}
+	return a.seq < b.seq
+}
+
+// exemplarTopK keeps the k best exemplars of a stream in the default order.
+// It is a heap whose root is the worst kept exemplar, so memory is bounded by
+// k (offset+limit of the requested page), never by the archive's size.
+type exemplarTopK struct {
+	k     int
+	items []rankedExemplar
+}
+
+func (h *exemplarTopK) Len() int           { return len(h.items) }
+func (h *exemplarTopK) Less(i, j int) bool { return exemplarRankBefore(h.items[j], h.items[i]) }
+func (h *exemplarTopK) Swap(i, j int)      { h.items[i], h.items[j] = h.items[j], h.items[i] }
+func (h *exemplarTopK) Push(x any)         { h.items = append(h.items, x.(rankedExemplar)) }
+func (h *exemplarTopK) Pop() any {
+	last := h.items[len(h.items)-1]
+	h.items = h.items[:len(h.items)-1]
+	return last
+}
+
+// offer adds a candidate when it ranks among the k best seen so far.
+func (h *exemplarTopK) offer(candidate rankedExemplar) {
+	if h.k <= 0 {
+		return
+	}
+	if len(h.items) < h.k {
+		heap.Push(h, candidate)
+		return
+	}
+	if exemplarRankBefore(candidate, h.items[0]) {
+		h.items[0] = candidate
+		heap.Fix(h, 0)
+	}
+}
+
+// ranked returns the kept exemplars best first.
+func (h *exemplarTopK) ranked() []rankedExemplar {
+	out := append([]rankedExemplar(nil), h.items...)
+	sort.Slice(out, func(i, j int) bool { return exemplarRankBefore(out[i], out[j]) })
+	return out
 }
 
 type intervalMedianKey struct {

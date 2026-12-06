@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -148,8 +149,9 @@ func TestExemplarAPIReturnsWorkingDeepLinks(t *testing.T) {
 	if len(page.Exemplars) != 5 || page.Total <= 5 || page.Total != len(archivedTraceIDs(t, record, manifest)) {
 		t.Fatalf("page of %d from %d", len(page.Exemplars), page.Total)
 	}
-	// Offsets continue the same order; the last page is short.
-	next := readPage("limit=5&offset=5")
+	// Under sort=time (the archive's file order) the second page starts at
+	// the sixth archived exemplar; the last page is short.
+	next := readPage("limit=5&offset=5&sort=time")
 	if next.Total != page.Total || len(next.Exemplars) != 5 || next.Exemplars[0].TraceID == page.Exemplars[0].TraceID || next.Exemplars[0].TraceID != archivedTraceIDs(t, record, manifest)[5] {
 		t.Fatalf("second page %v", next.Exemplars)
 	}
@@ -218,6 +220,217 @@ func TestExemplarAPIReturnsWorkingDeepLinks(t *testing.T) {
 	wrapped.fail.Store(true)
 	if degraded := readPage("limit=5"); !degraded.LinksUnavailable || len(degraded.Exemplars) != 5 || degraded.Total != page.Total || len(degraded.Exemplars[0].Links) != 0 {
 		t.Fatalf("degraded page: %+v", degraded)
+	}
+}
+
+// exemplarRouteServer archives the exemplar fixture (slow requests between
+// 120 s and 240 s) and returns a reader for the exemplar route.
+func exemplarRouteServer(t *testing.T, mutate func(i int, tx *TransactionEvent)) ([]ArchiveExemplar, func(query string) (int, ExemplarPage)) {
+	t.Helper()
+	server, store := baselineTestServer(t)
+	record := exemplarArchiveFixture(t, server, store, "ranked-run", mutate)
+	manifest, err := loadRunArchiveManifestFromRecord(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admitArchiveForTest(t, record)
+	if err := server.runner.persistExemplarArchive(context.Background(), record, manifest); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(manifest)
+	if err := os.WriteFile(record.ManifestPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server.runner.mu.Lock()
+	server.runner.tests["ranked-run"] = &ManagedTest{ID: "ranked-run", ProjectID: storage.DefaultProjectID, Status: "COMPLETE"}
+	server.runner.mu.Unlock()
+	return archivedExemplars(t, record, manifest), func(query string) (int, ExemplarPage) {
+		t.Helper()
+		reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/ranked-run/archive/exemplars?"+query, nil)
+		var page ExemplarPage
+		if reply.Code == http.StatusOK && json.Unmarshal(reply.Body.Bytes(), &page) != nil {
+			t.Fatalf("exemplars %s: %s", query, reply.Body.String())
+		}
+		return reply.Code, page
+	}
+}
+
+func TestExemplarsSortByDurationAcrossRun(t *testing.T) {
+	archived, read := exemplarRouteServer(t, nil)
+	slowStart, slowEnd := exemplarFixtureStart.Add(120*time.Second), exemplarFixtureStart.Add(240*time.Second)
+	// The file starts with the run's first intervals, all fast.
+	if archived[0].Timestamp.After(slowStart) || archived[0].DurationMs >= 2000 {
+		t.Fatalf("fixture file order starts at %s (%v ms)", archived[0].Timestamp, archived[0].DurationMs)
+	}
+	code, page := read("limit=10")
+	if code != http.StatusOK || page.Sort != exemplarSortDuration || page.Total != len(archived) || len(page.Exemplars) != 10 {
+		t.Fatalf("default page: %d sort=%q %d of %d", code, page.Sort, len(page.Exemplars), page.Total)
+	}
+	// Slowest first across the whole run, not the first intervals.
+	maxDuration := 0.0
+	for _, exemplar := range archived {
+		maxDuration = math.Max(maxDuration, exemplar.DurationMs)
+	}
+	if page.Exemplars[0].DurationMs != maxDuration {
+		t.Fatalf("first exemplar %v ms, want the run's slowest %v ms", page.Exemplars[0].DurationMs, maxDuration)
+	}
+	for i, exemplar := range page.Exemplars {
+		if exemplar.Timestamp.Before(slowStart) || !exemplar.Timestamp.Before(slowEnd) {
+			t.Fatalf("exemplar %d at %s is outside the slow stretch", i, exemplar.Timestamp)
+		}
+		if i > 0 && exemplar.DurationMs > page.Exemplars[i-1].DurationMs {
+			t.Fatalf("exemplar %d (%v ms) is slower than the one before (%v ms)", i, exemplar.DurationMs, page.Exemplars[i-1].DurationMs)
+		}
+	}
+	// Pages of the ranked order neither overlap nor skip: together they are
+	// every archived exemplar once.
+	seen := map[string]bool{}
+	previous := math.Inf(1)
+	for offset := 0; offset < len(archived); offset += 7 {
+		_, next := read(fmt.Sprintf("limit=7&offset=%d", offset))
+		if next.Total != len(archived) {
+			t.Fatalf("offset %d total %d", offset, next.Total)
+		}
+		for _, exemplar := range next.Exemplars {
+			key := exemplar.TraceID + "|" + exemplar.Reason
+			if seen[key] || exemplar.DurationMs > previous {
+				t.Fatalf("offset %d: %s repeated or out of order", offset, key)
+			}
+			seen[key], previous = true, exemplar.DurationMs
+		}
+	}
+	if len(seen) != len(archived) {
+		t.Fatalf("pages returned %d of %d exemplars", len(seen), len(archived))
+	}
+	// Page 1 followed by page 2 is the same as one page of both.
+	_, first := read("limit=6")
+	_, second := read("limit=6&offset=6")
+	_, both := read("limit=12")
+	joined := append(append([]LinkedExemplar{}, first.Exemplars...), second.Exemplars...)
+	if len(joined) != 12 || len(both.Exemplars) != 12 {
+		t.Fatalf("pages of %d and %d", len(joined), len(both.Exemplars))
+	}
+	for i := range joined {
+		if joined[i].TraceID != both.Exemplars[i].TraceID || joined[i].Reason != both.Exemplars[i].Reason {
+			t.Fatalf("position %d: paged %s, single page %s", i, joined[i].TraceID, both.Exemplars[i].TraceID)
+		}
+	}
+	if code, _ := read("sort=slowest"); code != http.StatusBadRequest {
+		t.Fatalf("unknown sort: %d", code)
+	}
+}
+
+func TestExemplarsDefaultSortBreaksTiesByFileOrder(t *testing.T) {
+	// Thirty transactions each have one request, all equally slow at the
+	// same instant: only the file line orders them.
+	archived, read := exemplarRouteServer(t, func(i int, tx *TransactionEvent) {
+		if i < 30 {
+			tx.Timestamp = exemplarFixtureStart.Add(5500 * time.Millisecond)
+			tx.DurationMs = 5000
+			tx.ActionName = fmt.Sprintf("GET /tie/%02d", 29-i)
+		}
+	})
+	var ties []ArchiveExemplar
+	for _, exemplar := range archived {
+		if exemplar.DurationMs == 5000 {
+			ties = append(ties, exemplar)
+		}
+	}
+	if len(ties) != 30 {
+		t.Fatalf("fixture archived %d tied exemplars", len(ties))
+	}
+	var paged []LinkedExemplar
+	for offset := 0; offset < 30; offset += 4 {
+		_, page := read(fmt.Sprintf("limit=4&offset=%d", offset))
+		paged = append(paged, page.Exemplars...)
+	}
+	for i, tie := range ties {
+		if paged[i].TraceID != tie.TraceID {
+			t.Fatalf("tie %d = %s (%s), want file order %s (%s)", i, paged[i].TraceID, paged[i].Name, tie.TraceID, tie.Name)
+		}
+	}
+}
+
+func TestExemplarsSortTimeKeepsFileOrder(t *testing.T) {
+	archived, read := exemplarRouteServer(t, nil)
+	_, page := read("sort=time&limit=12&offset=3")
+	if page.Sort != exemplarSortTime || page.Total != len(archived) || len(page.Exemplars) != 12 {
+		t.Fatalf("time page: sort=%q %d of %d", page.Sort, len(page.Exemplars), page.Total)
+	}
+	for i, exemplar := range page.Exemplars {
+		if exemplar.TraceID != archived[3+i].TraceID || exemplar.Reason != archived[3+i].Reason {
+			t.Fatalf("exemplar %d = %s, want file order %s", i, exemplar.TraceID, archived[3+i].TraceID)
+		}
+	}
+}
+
+func TestExemplarsDefaultSortPutsErrorsFirst(t *testing.T) {
+	// One fast failure late in the run, after the slow stretch.
+	archived, read := exemplarRouteServer(t, func(i int, tx *TransactionEvent) {
+		if i == 300 {
+			tx.Success, tx.StatusCode, tx.ErrorMessage = false, 500, "internal server error"
+		}
+	})
+	errorCount := 0
+	for _, exemplar := range archived {
+		if exemplar.Reason == exemplarReasonError {
+			errorCount++
+		}
+	}
+	if errorCount != 1 {
+		t.Fatalf("fixture archived %d errors", errorCount)
+	}
+	_, page := read("limit=3")
+	if len(page.Exemplars) != 3 || page.Exemplars[0].Reason != exemplarReasonError || page.Exemplars[0].Success || page.Exemplars[1].DurationMs < 2000 {
+		t.Fatalf("errors-first page: %+v", page.Exemplars)
+	}
+	// Under sort=time the error keeps its place late in the file.
+	_, timed := read("sort=time&limit=3")
+	if timed.Exemplars[0].Reason == exemplarReasonError {
+		t.Fatalf("sort=time moved the error first")
+	}
+}
+
+func TestExemplarsReasonFilter(t *testing.T) {
+	archived, read := exemplarRouteServer(t, func(i int, tx *TransactionEvent) {
+		if i%45 == 0 {
+			tx.Success, tx.StatusCode, tx.ErrorMessage = false, 503, "unavailable"
+		}
+	})
+	byReason := map[string]int{}
+	for _, exemplar := range archived {
+		byReason[exemplar.Reason]++
+	}
+	if byReason[exemplarReasonError] == 0 || byReason[exemplarReasonSlowest] == 0 {
+		t.Fatalf("fixture reasons %v", byReason)
+	}
+	for _, reason := range []string{exemplarReasonError, exemplarReasonSlowest} {
+		for _, order := range []string{exemplarSortDuration, exemplarSortTime} {
+			code, page := read("reason=" + reason + "&sort=" + order + "&limit=1000")
+			// total is the count for the applied filters: "50 of N".
+			if code != http.StatusOK || page.Total != byReason[reason] || len(page.Exemplars) != byReason[reason] {
+				t.Fatalf("reason=%s sort=%s: %d, %d of %d, want %d", reason, order, code, len(page.Exemplars), page.Total, byReason[reason])
+			}
+			for _, exemplar := range page.Exemplars {
+				if exemplar.Reason != reason {
+					t.Fatalf("reason=%s returned %s", reason, exemplar.Reason)
+				}
+			}
+		}
+	}
+	// Combined with a time window, total counts only both filters' matches.
+	from, to := exemplarFixtureStart.Add(120*time.Second), exemplarFixtureStart.Add(240*time.Second)
+	want := 0
+	for _, exemplar := range archived {
+		if exemplar.Reason == exemplarReasonSlowest && !exemplar.Timestamp.Before(from) && !exemplar.Timestamp.After(to) {
+			want++
+		}
+	}
+	if _, page := read("reason=slowest_success&limit=5&from=" + url.QueryEscape(from.Format(time.RFC3339Nano)) + "&to=" + url.QueryEscape(to.Format(time.RFC3339Nano))); page.Total != want || len(page.Exemplars) != 5 {
+		t.Fatalf("reason and window: %d of %d, want total %d", len(page.Exemplars), page.Total, want)
+	}
+	if code, _ := read("reason=fastest"); code != http.StatusBadRequest {
+		t.Fatalf("unknown reason: %d", code)
 	}
 }
 

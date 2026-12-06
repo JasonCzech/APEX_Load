@@ -120,6 +120,7 @@ vi.mock('./runReport/RunReportLensSwitcher', () => ({
     <div data-testid="lens">
       <span>{activeLens}</span>
       <button type="button" onClick={() => onLensChange('engineer')}>Engineer lens</button>
+      <button type="button" onClick={() => onLensChange('audit')}>Audit lens</button>
     </div>
   ),
 }))
@@ -1466,6 +1467,191 @@ describe('RunReportPage', () => {
       mocks.archiveModel.onSelectedArchiveGroupChange = prevOnGroup
       mocks.archiveModel.onSelectedArchiveActionChange = prevOnAction
     }
+  })
+
+  describe('confidence and audience in the header', () => {
+    const coverageReport = () => ({
+      manifest: { telemetry_validity_findings: [{ compliant: false, criterion: 'sample_age', summary: 'Sample age exceeded its budget.' }] },
+      overview: {},
+      metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } },
+      completeness: { score_pct: 85, status: 'needs_review', findings: [{ dimension: 'telemetry_gaps', severity: 'warning', penalty: 15, message: 'Interval summaries do not include telemetry health samples.' }] },
+      error_patterns: [{ signature: 'HTTP 500', count: 2 }],
+    }) as unknown as RunArchiveReport
+
+    // The right rail keeps its Run summary rows until PT1.10 slims it, so the
+    // count covers the main column: header, verdict and Summary.
+    it('the Summary fixture contains the coverage percentage once in the main column (the right rail is unchanged until PT1.10)', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = coverageReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const main = container.querySelector<HTMLElement>('.run-report-main')!
+      expect(main.querySelector('[aria-label="Results by group and transaction"]')).not.toBeNull()
+      expect(main.textContent?.split('85%')).toHaveLength(2)
+      expect(main.querySelector('.run-report-confidence summary')?.textContent).toBe('Confidence: Review — 85% evidence, 1 telemetry warning')
+      expect(main.textContent).not.toContain('Evidence coverage is')
+      // The Run outcome hands its coverage rows to the chip.
+      expect(mocks.outcomeProps.confidenceLevel).toBe('review')
+    })
+
+    it('opens Setup & evidence from the Confidence chip', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = coverageReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      const chip = container.querySelector<HTMLElement>('.run-report-confidence')!
+      expect(Array.from(chip.querySelectorAll('li'), item => item.textContent)).toEqual([
+        'Telemetry gaps −15Interval summaries do not include telemetry health samples.',
+        'TelemetrySample age exceeded its budget.',
+      ])
+      await act(async () => buttonByText(chip, 'Open Setup & evidence')!.click())
+      expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'evidence' }))
+    })
+
+    it('reads "No evidence" for a run without an archive', async () => {
+      mocks.polling.test = buildTest('COMPLETE', false)
+      await act(async () => root.render(<RunReportPage testId="run-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(container.querySelector('.run-report-confidence')?.textContent).toBe('Confidence: No evidence')
+    })
+
+    it('puts the audience switcher in the header; Audit opens on Setup & evidence', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = coverageReport()
+      await act(async () => root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>))
+      await flush()
+      const header = container.querySelector<HTMLElement>('.run-report-toolbar')!
+      expect(header.querySelector('[data-testid="lens"]')?.textContent).toContain('executive')
+      await act(async () => buttonByText(header, 'Audit lens')!.click())
+      await flush()
+      expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ lens: 'audit', section: 'evidence' }))
+      expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Setup & evidence')
+      expect(header.querySelector('[data-testid="lens"]')?.textContent).toContain('audit')
+    })
+
+    it('opens on Setup & evidence for an Audit link that names no section', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = coverageReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialLens="audit" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Setup & evidence')
+    })
+
+    it('collapses Diagnostics cards for Executive and expands them for Engineer, with the same content', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = coverageReport()
+      const page = (lens: 'executive' | 'engineer') => <RunReportPage testId="run-1" initialSection="diagnostics" initialLens={lens} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+      await act(async () => root.render(page('executive')))
+      await flush()
+      const cards = () => Array.from(container.querySelectorAll<HTMLDetailsElement>('[role="tabpanel"] details.run-report-disclosure'))
+      expect(cards().length).toBeGreaterThan(0)
+      expect(cards().every(card => !card.open)).toBe(true)
+      const executiveText = container.querySelector('[role="tabpanel"]')?.textContent
+      await act(async () => root.render(page('engineer')))
+      await flush()
+      expect(cards().every(card => card.open)).toBe(true)
+      expect(container.querySelector('[role="tabpanel"]')?.textContent).toBe(executiveText)
+    })
+
+    it('asks for the commentary of the page population and tags a narrative saved for another', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = coverageReport()
+      mocks.api.getTestReportAnnotations.mockResolvedValue({
+        annotations: {
+          test_id: 'run-1', profile: 'executive', title: '', prepared_by: '', executive_narrative: 'Checkout held 41.9 TPS.', section_comments: {},
+          verdict_override: '', verdict_explanation: '', findings: [], updated_at: 'rev-1', updated_by: 'analyst', narrative_population: 'action',
+        },
+        sections: [],
+      })
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      // Named transactions is this report's default population; one request, made once it is known.
+      expect(mocks.api.getTestReportAnnotations).toHaveBeenCalledTimes(1)
+      expect(mocks.api.getTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', { population: 'transaction' })
+      const commentary = container.querySelector<HTMLElement>('.run-report-commentary-summary')!
+      expect(commentary.textContent).toContain('Checkout held 41.9 TPS.')
+      expect(commentary.textContent).toContain('written for Requests / actions')
+
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(mocks.api.getTestReportAnnotations).toHaveBeenLastCalledWith('run-1', 'executive', { population: 'action' })
+      expect(container.querySelector('.run-report-commentary-summary')?.textContent).not.toContain('written for')
+    })
+
+    it('makes one annotations request on a population link, and one after a run change', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = coverageReport()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(mocks.api.getTestReportAnnotations.mock.calls).toEqual([['run-1', 'executive', { population: 'action' }]])
+
+      // Another run: the previous run's population choice is not used for it.
+      mocks.polling.test = { ...buildTest('COMPLETE'), id: 'run-2' }
+      await act(async () => root.render(<RunReportPage testId="run-2" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(mocks.api.getTestReportAnnotations.mock.calls.filter(call => call[0] === 'run-2')).toEqual([['run-2', 'executive', { population: 'transaction' }]])
+    })
+
+    it('requests the commentary without a report once the report has not arrived, so a verdict can still be saved', async () => {
+      vi.useFakeTimers()
+      try {
+        mocks.polling.test = buildTest('COMPLETE')
+        mocks.archiveModel.archiveReport = null
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        // The address names a population: no need to wait for the report.
+        expect(mocks.api.getTestReportAnnotations.mock.calls).toEqual([['run-1', 'executive', { population: 'action' }]])
+
+        mocks.api.getTestReportAnnotations.mockClear()
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        mocks.polling.test = { ...buildTest('COMPLETE'), id: 'run-2' }
+        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        // None named: the report gets a moment to settle the default, then the server default is used.
+        expect(mocks.api.getTestReportAnnotations).not.toHaveBeenCalled()
+        await act(async () => { vi.advanceTimersByTime(1600) })
+        expect(mocks.api.getTestReportAnnotations.mock.calls).toEqual([['run-2', 'executive', { population: undefined }]])
+        await act(async () => { await Promise.resolve() })
+        expect(buttonByText(container, 'Save verdict')?.disabled).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a verdict save under a non-default population sends the narrative with that population', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = coverageReport()
+      mocks.api.getTestReportAnnotations.mockResolvedValue({
+        annotations: {
+          test_id: 'run-1', profile: 'executive', title: '', prepared_by: '', executive_narrative: 'Requests held 83.8 per second.', section_comments: {},
+          verdict_override: '', verdict_explanation: '', findings: [], updated_at: 'rev-1', updated_by: '', narrative_population: 'action',
+        },
+        sections: [],
+      })
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      await changeTextarea(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Accepted for release')
+      await act(async () => buttonByText(container, 'Save verdict')?.click())
+      await flush()
+      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
+        executive_narrative: 'Requests held 83.8 per second.',
+        narrative_population: 'action',
+      }))
+    })
+
+    it('keeps the contextual help open when only the audience changes', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = coverageReport()
+      const page = (lens: 'executive' | 'engineer') => <RunReportPage testId="run-1" initialSection="summary" initialLens={lens} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+      await act(async () => root.render(page('executive')))
+      await flush()
+      const topic = 'Switch KPIs, group tables, and SLA scoreboards between named business transactions'
+      await act(async () => { container.querySelector('[data-help-topic="population"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('aside button[role="tab"]')).find(b => b.textContent?.includes('Contextual help'))
+      await act(async () => { helpTab?.click() })
+      expect(container.querySelector('aside')?.textContent).toContain(topic)
+      await act(async () => root.render(page('engineer')))
+      await flush()
+      expect(container.querySelector('aside')?.textContent).toContain(topic)
+    })
   })
 })
 

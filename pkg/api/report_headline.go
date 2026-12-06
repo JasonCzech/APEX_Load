@@ -96,13 +96,21 @@ func parseOptionalReportPopulation(w http.ResponseWriter, r *http.Request) (stri
 	if pop == "" {
 		return "", true
 	}
-	switch pop {
-	case "action", "transaction", "unknown":
-		return pop, true
-	default:
+	if !validReportPopulation(pop) {
 		writeError(w, http.StatusBadRequest, "invalid population")
 		return "", false
 	}
+	return pop, true
+}
+
+// validReportPopulation reports whether pop names a selectable metric
+// population.
+func validReportPopulation(pop string) bool {
+	switch pop {
+	case "action", "transaction", "unknown":
+		return true
+	}
+	return false
 }
 
 // formatReportMs renders a latency the way the dashboard's formatMs does:

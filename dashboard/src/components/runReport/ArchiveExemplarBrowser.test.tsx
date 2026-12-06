@@ -70,14 +70,17 @@ describe('ArchiveExemplarBrowser', () => {
 
     expect(mocks.getTestArchiveExemplars).toHaveBeenCalledWith(
       'run-1',
-      expect.objectContaining({ population: 'transaction', limit: 50, offset: 0 }),
+      expect.objectContaining({ population: 'transaction', sort: 'duration_desc', limit: 50, offset: 0 }),
       expect.anything(),
     )
-    expect(container.textContent).toContain('1 of 12,000 exemplars loaded (bounded archive cap reached)')
+    expect(container.textContent).toContain('1 of 12,000 exemplars')
+    // The capture cap is named once, on its own line.
+    expect(container.querySelector('.run-report-exemplar-cap')?.textContent).toBe('Capture cap reached: the archive dropped exemplars beyond its cap.')
+    expect(container.textContent?.split('Capture cap')).toHaveLength(2)
     // The zone is named once, in the card's header; each timestamp is the viewer's local time without it.
     const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(new Date(exemplar.timestamp)).find(part => part.type === 'timeZoneName')?.value
     const heading = container.querySelector('.run-report-section-heading p')?.textContent || ''
-    expect(heading).toBe(`1 of 12,000 exemplars loaded (bounded archive cap reached) · Times in ${zone}, your time zone`)
+    expect(heading).toBe(`1 of 12,000 exemplars · Times in ${zone}, your time zone`)
     const timestamp = container.querySelector('tbody td')?.textContent
     expect(timestamp).toBe(new Date(exemplar.timestamp).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }))
     expect(timestamp).not.toContain(String(zone))
@@ -91,7 +94,7 @@ describe('ArchiveExemplarBrowser', () => {
     expect(onInspect).toHaveBeenCalledWith(exemplar)
   })
 
-  it('accumulates exemplars on scroll near bottom and keeps table wrap rendered when reason filter hides loaded rows', async () => {
+  it('accumulates exemplars on scroll near bottom and filters by selection reason on the server', async () => {
     const makeExemplar = (index: number, reason: 'slowest_success' | 'error' = 'slowest_success') => ({
       timestamp: `2026-11-28T15:00:${String(index % 60).padStart(2, '0')}Z`,
       population: 'transaction' as const,
@@ -139,7 +142,7 @@ describe('ArchiveExemplarBrowser', () => {
     await act(async () => { await Promise.resolve() })
 
     expect(container.querySelectorAll('.run-report-table tbody tr')).toHaveLength(50)
-    expect(container.textContent).toContain('50 of 60 exemplars loaded')
+    expect(container.textContent).toContain('50 of 60 exemplars')
     expect(container.querySelector('.run-report-pagination-row')).toBeNull()
 
     const wrap = container.querySelector<HTMLDivElement>('.run-report-table-wrap')!
@@ -160,7 +163,7 @@ describe('ArchiveExemplarBrowser', () => {
       expect.anything(),
     )
     expect(container.querySelectorAll('.run-report-table tbody tr')).toHaveLength(60)
-    expect(container.textContent).toContain('60 exemplars retained')
+    expect(container.textContent).toContain('60 of 60 exemplars')
 
     // Verify reasonFilter hiding all loaded rows while more remain keeps .run-report-table-wrap rendered
     mocks.getTestArchiveExemplars.mockReset()
@@ -182,13 +185,88 @@ describe('ArchiveExemplarBrowser', () => {
     await act(async () => { await Promise.resolve() })
     expect(container.querySelectorAll('.run-report-table tbody tr')).toHaveLength(2)
 
-    // Switch reason filter via select? It's fine if we test with 2 reasons so select renders
+    // The reason filter is the route's reason=: the page shows what the server
+    // matched, and the count is its filtered total.
+    mocks.getTestArchiveExemplars.mockResolvedValueOnce({
+      test_id: 'run-2',
+      total: 7,
+      capture_truncated: false,
+      exemplars: [makeExemplar(1, 'error')],
+    })
     const reasonSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Filter exemplars by selection reason"]')!
-    expect(reasonSelect).toBeTruthy()
+    expect(Array.from(reasonSelect.options, option => option.value)).toEqual(['', 'error', 'slowest_success', 'near_median'])
     await act(async () => {
       reasonSelect.value = 'error'
       reasonSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
+    await act(async () => { await Promise.resolve() })
+    expect(mocks.getTestArchiveExemplars).toHaveBeenLastCalledWith(
+      'run-2',
+      expect.objectContaining({ reason: 'error', sort: 'duration_desc', offset: 0 }),
+      expect.anything(),
+    )
     expect(container.querySelectorAll('.run-report-table tbody tr')).toHaveLength(1)
+    expect(container.textContent).toContain('1 of 7 exemplars')
+  })
+
+  it('default order: asks for slowest first across the whole run and keeps the order the server returns', async () => {
+    const row = (name: string, duration: number, success = true) => ({
+      timestamp: '2026-11-28T15:00:00Z', population: 'transaction' as const, name, group: 'g', duration_ms: duration,
+      success, status_code: success ? 200 : 500, trace_id: `${name}${'0'.repeat(28)}`, span_id: name, reason: success ? 'slowest_success' as const : 'error' as const,
+    })
+    // Errors first when any exist, then slowest: the server's order, kept as is.
+    mocks.getTestArchiveExemplars.mockResolvedValueOnce({ test_id: 'run-1', total: 3, exemplars: [row('Failed', 20, false), row('Slow', 900), row('Fast', 40)] })
+    await act(async () => root.render(<ArchiveExemplarBrowser testId="run-1" report={null} population="transaction" />))
+    await act(async () => { await Promise.resolve() })
+    expect(mocks.getTestArchiveExemplars).toHaveBeenCalledTimes(1)
+    expect(mocks.getTestArchiveExemplars.mock.calls[0][1]).toMatchObject({ sort: 'duration_desc', offset: 0, limit: 50 })
+    expect(mocks.getTestArchiveExemplars.mock.calls[0][1].reason).toBeUndefined()
+    const names = () => Array.from(container.querySelectorAll('tbody td.tx-name'), cell => cell.textContent)
+    expect(names()).toEqual(['Failed', 'Slow', 'Fast'])
+    expect(container.querySelector('.run-report-exemplar-cap')).toBeNull()
+
+    // The sort control asks for time order and starts again from the first page.
+    mocks.getTestArchiveExemplars.mockResolvedValueOnce({ test_id: 'run-1', total: 3, exemplars: [row('Fast', 40), row('Failed', 20, false), row('Slow', 900)] })
+    const order = container.querySelector<HTMLSelectElement>('select[aria-label="Order exemplars"]')!
+    expect(Array.from(order.options, option => option.textContent)).toEqual(['Slowest first', 'In time order'])
+    await act(async () => {
+      order.value = 'time'
+      order.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { await Promise.resolve() })
+    expect(mocks.getTestArchiveExemplars).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ sort: 'time', offset: 0 }), expect.anything())
+    expect(names()).toEqual(['Fast', 'Failed', 'Slow'])
+  })
+
+  it('names the capture cap with the archived count when the capture was truncated', async () => {
+    mocks.getTestArchiveExemplars.mockResolvedValueOnce({ test_id: 'run-1', total: 4000, capture_truncated: true, exemplars: [] })
+    const report = { manifest: { exemplar_count: 4000, exemplars_truncated: true } } as unknown as RunArchiveReport
+    await act(async () => root.render(<ArchiveExemplarBrowser testId="run-1" report={report} population="transaction" />))
+    await act(async () => { await Promise.resolve() })
+    expect(container.querySelectorAll('.run-report-exemplar-cap')).toHaveLength(1)
+    expect(container.querySelector('.run-report-exemplar-cap')?.textContent).toBe('Capture cap reached: the archive kept 4,000 exemplars and dropped the rest.')
+    expect(container.querySelector('.run-report-section-heading p')?.textContent).toBe('0 of 4,000 exemplars')
+
+    // After a reason change, no total shows until the filtered one arrives:
+    // the manifest's 4,000 is not the filtered count.
+    let resolveFiltered: (value: unknown) => void = () => undefined
+    mocks.getTestArchiveExemplars.mockReturnValueOnce(new Promise(resolve => { resolveFiltered = resolve }))
+    const reasonSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Filter exemplars by selection reason"]')!
+    await act(async () => {
+      reasonSelect.value = 'error'
+      reasonSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('.run-report-exemplar-count')).toBeNull()
+    expect(container.textContent).not.toContain('of 4,000')
+    await act(async () => { resolveFiltered({ test_id: 'run-1', total: 12, capture_truncated: true, exemplars: [] }) })
+    expect(container.querySelector('.run-report-exemplar-count')?.textContent).toBe('0 of 12 exemplars')
+  })
+
+  it('shows no total, and does not fail, when a response carries none', async () => {
+    mocks.getTestArchiveExemplars.mockResolvedValueOnce({ test_id: 'run-1', exemplars: [] })
+    await act(async () => root.render(<ArchiveExemplarBrowser testId="run-1" report={null} population="transaction" />))
+    await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('.run-report-exemplar-count')).toBeNull()
+    expect(container.textContent).toContain('No trace exemplars matched this filter.')
   })
 })

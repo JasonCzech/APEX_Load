@@ -181,7 +181,8 @@ test('[U16] every report lens renders the same run', async ({ request, page, see
     const onPageError = (error: Error) => pageErrors.push(error)
     page.on('pageerror', onPageError)
     try {
-      await page.goto(`/#/report/${run.testId}?lens=${lens}`)
+      // Summary is named: an Audit link without a section opens on Setup & evidence.
+      await page.goto(`/#/report/${run.testId}?lens=${lens}&section=summary`)
       await expect(
         page.getByText(runName, { exact: false }).first(),
         `the ${lens} lens must identify the run it describes`,
@@ -205,9 +206,9 @@ test('[U16] every report lens renders the same run', async ({ request, page, see
         return (copy.textContent || '').trim()
       })
       expect(p95, `the ${lens} lens must show a measured P95`).toMatch(/^\d[\d,.]*/)
-      // Peak throughput (or throughput against its target), peak VUsers and evidence coverage sit above the table.
+      // Peak throughput (or throughput against its target) and peak VUsers sit above the table; evidence coverage is the header's Confidence chip.
       const facts = page.locator('[aria-label="Results by group and transaction"] [aria-label="Run facts"] dd')
-      await expect(facts, `the ${lens} lens must show the run facts`).toHaveText([/^\d[\d,.]*%?/, /^\d[\d,]*/, /^<?\d[\d,.]*%/])
+      await expect(facts, `the ${lens} lens must show the run facts`).toHaveText([/^\d[\d,.]*%?/, /^\d[\d,]*/])
       scorecards.push(`${(await wholeRun.innerText()).replace(/\s+/g, ' ').trim()} | ${(await facts.allInnerTexts()).join(' ')}`)
       expect(pageErrors, `the ${lens} lens threw: ${pageErrors.map(e => e.message).join('; ')}`).toEqual([])
     } finally {
