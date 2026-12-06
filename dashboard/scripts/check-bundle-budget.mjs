@@ -514,13 +514,20 @@ const mib = (value) => value * 1024 * 1024
 // 10.5 KiB over the 12.71 MiB limit; main alone is 13,318,234 bytes. Raw
 // total raised to 12.73 MiB (10.3 KiB of headroom) with the owner's approval.
 // The gzip total (3.73 MiB) and every route budget are unchanged.
+// 2026-12-05 Metric SLAs slice 4 (Settings defaults editor, scenario editor
+// and its dimension/provider-pinned fields; the editors are lazy chunks): with
+// origin/main c2adec3a9 (PR #509) merged, JS totals 12.76 MiB raw
+// (13,382,629 bytes) / 3.74 MiB gzip, over both limits. Raised to 12.78 MiB
+// raw (17.7 KiB of headroom) and 3.75 MiB gzip (about 8 KiB) with the owner's
+// approval. Every route budget is unchanged; Test execution measures
+// 477.21 KiB of 520.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(12.73),
-    maxTotalGzipBytes: mib(3.73),
+    maxTotalBytes: mib(12.78),
+    maxTotalGzipBytes: mib(3.75),
   }),
   '.css': Object.freeze({
     label: 'CSS',
