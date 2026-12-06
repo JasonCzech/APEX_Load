@@ -519,12 +519,17 @@ const mib = (value) => value * 1024 * 1024
 // JS, 3.3 KiB over the raw limit. Raised to 12.75 MiB raw / 3.75 MiB gzip
 // with the owner's approval to cover the remaining PT1 packages; route budgets
 // unchanged (Test execution 519.04 KiB, Initial shell 211.30 KiB).
+// 2026-12-06 Run Results PT1 with the metric SLA branch merged: 12.75 MiB raw
+// (13,371,503 bytes) / 3.74 MiB gzip (3,921,467 bytes) JS, 2,159 bytes over
+// the raw limit. Raw total raised to 12.78 MiB, the figure the metric SLA
+// branch adopts, with the owner's approval; gzip total and route budgets
+// unchanged (Test execution 477.27 KiB, Initial shell 211.18 KiB).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(12.75),
+    maxTotalBytes: mib(12.78),
     maxTotalGzipBytes: mib(3.75),
   }),
   '.css': Object.freeze({
