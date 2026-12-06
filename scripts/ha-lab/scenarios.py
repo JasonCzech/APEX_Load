@@ -2586,7 +2586,7 @@ register(Scenario(
     prepare=prepare_scaleout(max_slots=2, controllers=3),
     load={"duration": 15, "fault_at": 5, "quiet": 5},
     expect={"scaleout": True, "leader_loss": False, "load": "any", "terminal": ["COMPLETE", "COMPLETED"],
-            "s9_baseline_verified": True, "docker_heavy": True},
+            "s9_baseline_verified": True, "docker_heavy": True, "allow_scaleout_disable": True},
 ))
 
 

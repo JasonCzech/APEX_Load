@@ -309,11 +309,31 @@ def _infer_slot_from_leases(owner: str, slot_leases: dict[int, dict]) -> int | N
     return live_slots[0] if live_slots else holder_matches[0][1]
 
 
+def _scaleout_disabled_to_slot0(sample: dict, slot_leases: dict[int, dict], owner: str) -> bool:
+    """Return True when slot >= 1 has drained/expired and owner belongs to live slot 0."""
+    if not owner:
+        return False
+    slot0 = slot_leases.get(0) or {}
+    if slot0.get("owner") != owner:
+        return False
+    exp0 = slot0.get("expires_in")
+    if isinstance(exp0, (int, float)) and exp0 <= 0:
+        return False
+    for s, row in slot_leases.items():
+        if s >= 1:
+            exp = row.get("expires_in")
+            if isinstance(exp, (int, float)) and exp > 0:
+                return False
+    instances = (sample.get("scaleout") or {}).get("instances") or []
+    return not any(isinstance(inst, dict) and (inst.get("slot") or 0) >= 1 for inst in instances)
+
+
 def _i2_scaleout_stale_generation(ev: Evidence) -> dict:
     problems: list[str] = []
     last: dict[str, int] = {}
     owners_by_slot_gen: dict[tuple[int, int], str] = {}
     inferred_slot: dict[str, int] = dict(ev.expect.get("generator_slots") or {})
+    allow_disable = bool(ev.expect.get("allow_scaleout_disable"))
     ahead_run: dict[str, int] = {}
     ahead_reading: dict[str, float | None] = {}
     max_generator_generation = 0
@@ -339,6 +359,10 @@ def _i2_scaleout_stale_generation(ev: Evidence) -> dict:
                 gen_slot = _infer_slot_from_leases(owner, slot_leases)
                 if gen_slot is not None:
                     inferred_slot[name] = gen_slot
+            elif gen_slot is not None and gen_slot >= 1 and allow_disable and _scaleout_disabled_to_slot0(sample, slot_leases, owner):
+                gen_slot = 0
+                inferred_slot[name] = 0
+                ahead_run[name] = 0
             if gen_slot is None or gen_slot not in slot_leases:
                 continue
             lease = slot_leases[gen_slot]
@@ -1130,6 +1154,7 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
     s3_problems: list[str] = []
     gen_slot_seen: dict[str, int] = {}
     inferred = dict(ev.expect.get("generator_slots") or {})
+    allow_disable = bool(ev.expect.get("allow_scaleout_disable"))
     for sample in ev.timeline:
         slot_leases = {int(r["slot"]): r for r in _scaleout_slot_leases(sample) if isinstance(r, dict) and r.get("slot") is not None}
         for gname, gstate in (sample.get("generators") or {}).items():
@@ -1140,8 +1165,12 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
             if slot is None:
                 continue
             if gname in gen_slot_seen and gen_slot_seen[gname] != slot:
-                s3_problems.append(f"{sample['utc']}: generator {gname} switched slot {gen_slot_seen[gname]} -> {slot}")
-            gen_slot_seen[gname] = slot
+                if allow_disable and gen_slot_seen[gname] >= 1 and slot == 0 and _scaleout_disabled_to_slot0(sample, slot_leases, owner):
+                    gen_slot_seen[gname] = 0
+                else:
+                    s3_problems.append(f"{sample['utc']}: generator {gname} switched slot {gen_slot_seen[gname]} -> {slot}")
+            else:
+                gen_slot_seen[gname] = slot
     s3 = verdict("S3", "Single-slot generator lineage", "FAIL" if s3_problems else "PASS",
                  "; ".join(s3_problems[:5]), generator_slots=gen_slot_seen)
 

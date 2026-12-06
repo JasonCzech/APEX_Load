@@ -1044,6 +1044,74 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(verdicts["S3"]["status"], "PASS", verdicts["S3"])
         self.assertEqual(verdicts["S3"]["metrics"]["generator_slots"]["generator-3"], 1)
 
+    def _s15_disable_timeline(self):
+        slot0_before = "controller-1/old-0/aaa/1"
+        slot1_before = "controller-2/old-1/bbb/2"
+        slot0_after = "controller-1/new-0/ccc/2"
+        return [
+            {
+                "utc": "2026-12-06T23:43:17Z",
+                "t": T0,
+                "scaleout": {
+                    "at": T0,
+                    "instances": [
+                        {"id": "controller-1/old-0", "slot": 0, "state": "accepting"},
+                        {"id": "controller-2/old-1", "slot": 1, "state": "accepting"},
+                    ],
+                    "slot_leases": [
+                        {"slot": 0, "generation": 1, "holder": "controller-1", "owner": slot0_before, "expires_in": 29.0},
+                        {"slot": 1, "generation": 2, "holder": "controller-2", "owner": slot1_before, "expires_in": 29.0},
+                    ],
+                    "tests": [],
+                },
+                "generators": {
+                    "generator-1": {"generation": 1, "owner": slot0_before},
+                    "generator-3": {"generation": 2, "owner": slot1_before},
+                },
+            },
+        ] + [
+            {
+                "utc": f"2026-12-06T23:43:{25 + i:02d}Z",
+                "t": T0 + 8 + i,
+                "scaleout": {
+                    "at": T0 + 8 + i,
+                    "instances": [
+                        {"id": "controller-1/new-0", "slot": 0, "state": "accepting"},
+                        {"id": "controller-2/new-sby", "slot": None, "state": "standby"},
+                    ],
+                    "slot_leases": [
+                        {"slot": 0, "generation": 3, "holder": "controller-1", "owner": slot0_after, "expires_in": 29.0 - i},
+                        {"slot": 1, "generation": 2, "holder": "controller-2", "owner": slot1_before, "expires_in": -8.0 - i},
+                    ],
+                    "tests": [],
+                },
+                "generators": {
+                    "generator-1": {"generation": 3, "owner": slot0_after},
+                    "generator-3": {"generation": 3, "owner": slot0_after},
+                },
+            }
+            for i in range(4)
+        ]
+
+    def test_s15_scaleout_disable_reattaches_slot1_generator_to_slot0(self):
+        verdicts_ok, _ = self.verdicts(
+            timeline=self._s15_disable_timeline(),
+            expect={"scaleout": True, "load": "any", "terminal": ["COMPLETE"], "allow_scaleout_disable": True},
+            final_test={"status": "COMPLETE", "execution_slot": 0},
+        )
+        self.assertEqual(verdicts_ok["I2"]["status"], "PASS", verdicts_ok["I2"])
+        self.assertEqual(verdicts_ok["S3"]["status"], "PASS", verdicts_ok["S3"])
+        self.assertEqual(verdicts_ok["S3"]["metrics"]["generator_slots"]["generator-3"], 0)
+
+    def test_s15_scaleout_disable_switch_without_flag_still_fails(self):
+        verdicts_strict, _ = self.verdicts(
+            timeline=self._s15_disable_timeline(),
+            expect={"scaleout": True, "load": "any", "terminal": ["COMPLETE"]},
+            final_test={"status": "COMPLETE", "execution_slot": 0},
+        )
+        self.assertEqual(verdicts_strict["I2"]["status"], "FAIL")
+        self.assertEqual(verdicts_strict["S3"]["status"], "FAIL")
+
 
 if __name__ == "__main__":
     unittest.main()
