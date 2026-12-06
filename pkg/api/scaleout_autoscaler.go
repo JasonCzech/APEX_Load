@@ -162,7 +162,10 @@ func (s *Server) refreshScaleOutStateCache(ctx context.Context) (storage.Control
 	if err != nil {
 		return storage.DefaultControllerScaleState(), err
 	}
-	s.setCachedScaleOutState(state)
+	if !s.setCachedScaleOutStateIfNewer(state) {
+		cached, _ := s.cachedScaleOutState()
+		return cached, nil
+	}
 	return state, nil
 }
 
@@ -296,7 +299,7 @@ func (s *Server) maybeReleaseRetiredWorkerSlot() {
 		if slices.Contains(st.RetiredSlots, currentSlot) {
 			return !s.hasLocalActiveSlotWork(currentSlot)
 		}
-		if currentSlot >= maxSlots && !slices.Contains(st.DrainingSlots, currentSlot) && !slices.Contains(st.ManualDrainSlots, currentSlot) {
+		if currentSlot >= maxSlots {
 			return !s.hasLocalActiveSlotWork(currentSlot)
 		}
 		if currentSlot >= 1 && s.scaleOutAutoscaling && currentSlot >= st.DesiredSlots && !slices.Contains(st.DrainingSlots, currentSlot) && !slices.Contains(st.ManualDrainSlots, currentSlot) {
@@ -320,7 +323,13 @@ func (s *Server) hasLocalActiveSlotWork(slot int) bool {
 	s.runner.mu.RLock()
 	defer s.runner.mu.RUnlock()
 	for _, test := range s.runner.tests {
-		if test == nil || test.executionSlot != slot {
+		if test == nil {
+			continue
+		}
+		if test.grantSlot == slot && managedTestEffectivePlacementState(test) == "granted" {
+			return true
+		}
+		if test.executionSlot != slot {
 			continue
 		}
 		if test.placementState == "in_window" || !runcontract.TerminalRunStatuses.Contains(test.Status) {
@@ -544,19 +553,15 @@ func (s *Server) currentControllerScaleStateView(ctx context.Context, live []sto
 func computeRequiredControllerReplicas(state storage.ControllerScaleState, standbys int, live []storage.ControllerInstanceRecord) int {
 	desiredSlots := max(1, state.DesiredSlots)
 	steady := desiredSlots + max(0, standbys)
-	// Never terminate a worker pod still holding a draining/manual-drain/retired slot
-	// beyond desiredSlots until it finishes draining and releases its lease.
+	// Never terminate a worker pod still holding a slot >= desiredSlots
+	// (draining, manual-drain, retired, or lowered max_slots) until it finishes
+	// draining and releases its lease.
 	extraHeld := 0
 	for _, inst := range live {
 		if inst.ExecutionSlot == nil || *inst.ExecutionSlot < desiredSlots {
 			continue
 		}
-		slot := *inst.ExecutionSlot
-		if slices.Contains(state.DrainingSlots, slot) ||
-			slices.Contains(state.ManualDrainSlots, slot) ||
-			slices.Contains(state.RetiredSlots, slot) {
-			extraHeld++
-		}
+		extraHeld++
 	}
 	return max(1, steady+extraHeld)
 }
@@ -640,11 +645,29 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 			}
 			emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
 			if checkErr == nil && emptiness.WorkEmpty() && !emptiness.LiveLease && slot >= state.DesiredSlots {
+				state.ManualDrainSlots = removeIntFromSlice(state.ManualDrainSlots, slot)
 				continue
 			}
 			remainingRetired = append(remainingRetired, slot)
 		}
 		state.RetiredSlots = remainingRetired
+
+		// Prune clean out-of-range manual drain entries after max_slots is lowered so they
+		// do not become unresumable blockers once their slot work and lease finish.
+		remainingManual := make([]int, 0, len(state.ManualDrainSlots))
+		for _, slot := range state.ManualDrainSlots {
+			if slot < 1 {
+				continue
+			}
+			if slot >= maxSlots {
+				emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+				if checkErr == nil && emptiness.WorkEmpty() && !emptiness.LiveLease {
+					continue
+				}
+			}
+			remainingManual = append(remainingManual, slot)
+		}
+		state.ManualDrainSlots = remainingManual
 	}
 
 	// Build live slot map for load and queued-demand checks.
@@ -681,7 +704,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		if score < settings.ScaleOutThreshold {
 			allOpenAboveScaleOut = false
 		}
-		if score < settings.PlacementThreshold {
+		if score < settings.PlacementThreshold && strings.TrimSpace(inst.State) != "saturated" {
 			allOpenAbovePlacement = false
 		}
 		if score >= lowThreshold {
@@ -782,8 +805,16 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	var k8sErr error
 	if liveCount > requiredReplicas || len(state.DrainingSlots) > 0 || state.RetiringInstanceID != "" {
 		kubePods, k8sEnabled, k8sErr = s.listControllerKubePodsForQ2(ctx)
-		if k8sEnabled && k8sErr == nil && len(kubePods) > observedPods {
-			observedPods = len(kubePods)
+		if k8sEnabled && k8sErr == nil {
+			activeKubePods := 0
+			for i := range kubePods {
+				if !kubePods[i].Terminating {
+					activeKubePods++
+				}
+			}
+			if activeKubePods > observedPods {
+				observedPods = activeKubePods
+			}
 		}
 	}
 
@@ -958,8 +989,12 @@ func (s *Server) hasDueUnboundQueuedRun(now time.Time) bool {
 			if !strings.Contains(strings.ToLower(strings.TrimSpace(test.PendingReason)), "controller capacity") {
 				continue
 			}
-		case "SCHEDULED", "RESERVED":
-			if test.ScheduledStartAt != nil && test.ScheduledStartAt.After(now) {
+		case "SCHEDULED":
+			if test.ScheduledStartAt == nil || test.ScheduledStartAt.IsZero() || test.ScheduledStartAt.After(now) {
+				continue
+			}
+		case "RESERVED":
+			if test.ScheduledStartAt != nil && !test.ScheduledStartAt.IsZero() && test.ScheduledStartAt.After(now) {
 				continue
 			}
 		default:
@@ -1035,8 +1070,14 @@ func (s *Server) writeControllerScaleOutMetrics(body *strings.Builder) {
 	var live []storage.ControllerInstanceRecord
 	if instReader, ok := s.store.(controllerInstanceReader); ok {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		live, _ = instReader.ListLiveControllerInstancesContext(ctx)
+		var listErr error
+		live, listErr = instReader.ListLiveControllerInstancesContext(ctx)
 		cancel()
+		if listErr != nil {
+			// Skip emitting desired_replicas on transient inventory failure so we never publish
+			// an understated replica count that omits extraHeld draining/retired worker pods.
+			return
+		}
 	}
 	effectiveState := scaleState
 	if !s.scaleOutAutoscaling {
@@ -1087,7 +1128,7 @@ func (s *Server) handleManualSlotDrainTransition(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "primary execution slot 0 cannot be drained")
 		return
 	}
-	if slot < 1 || slot >= maxSlots {
+	if slot < 1 {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("controller slot %d must be between 1 and %d", slot, max(1, maxSlots-1)))
 		return
 	}
@@ -1105,6 +1146,10 @@ func (s *Server) handleManualSlotDrainTransition(w http.ResponseWriter, r *http.
 	state, err := reader.GetControllerScaleStateContext(r.Context())
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "failed to load controller scale state")
+		return
+	}
+	if slot >= maxSlots && (draining || (!slices.Contains(state.ManualDrainSlots, slot) && !slices.Contains(state.DrainingSlots, slot))) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("controller slot %d must be between 1 and %d", slot, max(1, maxSlots-1)))
 		return
 	}
 	if draining {

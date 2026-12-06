@@ -57,11 +57,12 @@ func (f *wp4FakeKubeRestarter) PatchPodAnnotations(_ context.Context, _ string, 
 
 type wp4ScaleOutFakeStore struct {
 	*storage.SQLiteStore
-	mu              sync.Mutex
-	scaleState      storage.ControllerScaleState
-	slotEmptiness   map[int]storage.WorkerSlotEmptiness
-	liveControllers []storage.ControllerInstanceRecord
-	saveCalls       int
+	mu                 sync.Mutex
+	scaleState         storage.ControllerScaleState
+	slotEmptiness      map[int]storage.WorkerSlotEmptiness
+	liveControllers    []storage.ControllerInstanceRecord
+	listControllersErr error
+	saveCalls          int
 }
 
 func (s *wp4ScaleOutFakeStore) GetControllerScaleStateContext(context.Context) (storage.ControllerScaleState, error) {
@@ -90,6 +91,9 @@ func (s *wp4ScaleOutFakeStore) CheckWorkerSlotEmptinessContext(_ context.Context
 func (s *wp4ScaleOutFakeStore) ListLiveControllerInstancesContext(context.Context) ([]storage.ControllerInstanceRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.listControllersErr != nil {
+		return nil, s.listControllersErr
+	}
 	out := make([]storage.ControllerInstanceRecord, len(s.liveControllers))
 	copy(out, s.liveControllers)
 	return out, nil
@@ -393,26 +397,59 @@ func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
 		t.Fatalf("expected desired_replicas=3 including extraHeld worker pod, got:\n%s", rec.Body.String())
 	}
 
-	// Medium #3a: stale sync-scale-state with older UpdatedAt is ignored without overwriting newer cache.
+	// Medium #3a: stale sync-scale-state with older UpdatedAt is ignored without overwriting newer cache, and refreshScaleOutStateCache preserves newer cache too.
 	newer := time.Now().UTC()
 	older := newer.Add(-10 * time.Second)
 	srv.setCachedScaleOutState(storage.ControllerScaleState{DesiredSlots: 3, UpdatedAt: newer})
 	staleBody := `{"scale_state":{"desired_slots":1,"retiring_instance_id":"ctrl-0-pod/uuid0","updated_at":"` + older.Format(time.RFC3339Nano) + `"}}`
 	recSync := httptest.NewRecorder()
-	srv.mux.ServeHTTP(recSync, httptest.NewRequest(http.MethodPost, "/internal/v1/controllers/sync-scale-state", strings.NewReader(staleBody)))
+	srv.handleInternalSyncScaleState(recSync, httptest.NewRequest(http.MethodPost, "/internal/v1/commands/sync-scale-state", strings.NewReader(staleBody)))
+	if recSync.Code != http.StatusOK || !strings.Contains(recSync.Body.String(), `"ignored_stale":true`) {
+		t.Fatalf("expected 200 ignored_stale:true from handleInternalSyncScaleState, got code=%d body=%s", recSync.Code, recSync.Body.String())
+	}
 	if cached, ok := srv.cachedScaleOutState(); !ok || cached.DesiredSlots != 3 || cached.RetiringInstanceID != "" {
 		t.Fatalf("stale sync-scale-state overwrote newer state: ok=%v cached=%+v", ok, cached)
 	}
+	fakeStore.mu.Lock()
+	fakeStore.scaleState = storage.ControllerScaleState{DesiredSlots: 1, RetiringInstanceID: "ctrl-0-pod/uuid0", UpdatedAt: older}
+	fakeStore.mu.Unlock()
+	if refreshed, err := srv.refreshScaleOutStateCache(context.Background()); err != nil || refreshed.DesiredSlots != 3 {
+		t.Fatalf("refreshScaleOutStateCache overwrote newer cache with stale DB state: (%+v, %v)", refreshed, err)
+	}
 
-	// Medium #4: hasDueUnboundQueuedRun ignores QUEUED drafts, SHAKEOUT_REVIEW, and project quota PENDING; matches controller capacity PENDING.
+	// Medium #3 metrics fail-safe: transient ListLiveControllerInstances error omits apexload_controller_autoscaling rather than risking undercounting extraHeld.
+	fakeStore.mu.Lock()
+	fakeStore.listControllersErr = context.DeadlineExceeded
+	fakeStore.mu.Unlock()
+	recErr := httptest.NewRecorder()
+	srv.handlePrometheusMetrics(recErr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if strings.Contains(recErr.Body.String(), `apexload_controller_autoscaling{`) {
+		t.Fatalf("metrics must omit apexload_controller_autoscaling on live controller lookup error, got:\n%s", recErr.Body.String())
+	}
+	fakeStore.mu.Lock()
+	fakeStore.listControllersErr = nil
+	fakeStore.mu.Unlock()
+
+	// Low #3 metrics grouping: all apexload_fleet_autoscaling lines precede # HELP apexload_fleet_autoscaling_valid_until.
+	recGroup := httptest.NewRecorder()
+	srv.handlePrometheusMetrics(recGroup, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	bodyGroup := recGroup.Body.String()
+	validUntilHeaderIdx := strings.Index(bodyGroup, "# HELP apexload_fleet_autoscaling_valid_until")
+	lastFleetSampleIdx := strings.LastIndex(bodyGroup, "apexload_fleet_autoscaling{")
+	if validUntilHeaderIdx < 0 || lastFleetSampleIdx > validUntilHeaderIdx {
+		t.Fatalf("apexload_fleet_autoscaling samples must not interleave after valid_until header:\n%s", bodyGroup)
+	}
+
+	// Medium #4 + Low #2: hasDueUnboundQueuedRun ignores QUEUED drafts, SHAKEOUT_REVIEW, nil ScheduledStartAt SCHEDULED, and project quota PENDING; matches controller capacity PENDING.
 	now := time.Now().UTC()
 	srv.runner.mu.Lock()
 	srv.runner.tests["draft"] = &ManagedTest{ID: "draft", Status: "QUEUED", executionSlot: 0}
 	srv.runner.tests["shakeout"] = &ManagedTest{ID: "shakeout", Status: "SHAKEOUT_REVIEW", executionSlot: 0}
+	srv.runner.tests["sched-nil"] = &ManagedTest{ID: "sched-nil", Status: "SCHEDULED", executionSlot: 0}
 	srv.runner.tests["proj-pend"] = &ManagedTest{ID: "proj-pend", Status: "PENDING", PendingReason: "waiting for project test slot", executionSlot: 0}
 	srv.runner.mu.Unlock()
 	if srv.hasDueUnboundQueuedRun(now) {
-		t.Fatal("draft/shakeout/project-quota waits must not trigger controller capacity demand")
+		t.Fatal("draft/shakeout/unscheduled/project-quota waits must not trigger controller capacity demand")
 	}
 	srv.runner.mu.Lock()
 	srv.runner.tests["ctrl-pend"] = &ManagedTest{ID: "ctrl-pend", Status: "PENDING", PendingReason: "waiting for controller capacity", executionSlot: 0}
@@ -420,10 +457,60 @@ func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
 	if !srv.hasDueUnboundQueuedRun(now) {
 		t.Fatal("controller capacity PENDING wait must trigger controller demand")
 	}
-	// Low #1: unbound QUEUED/PENDING runs do not report fake execution_slot=0 in API projections.
+	// Low #1: unbound QUEUED/PENDING runs do not report fake execution_slot=0 in API projections, and hasLocalActiveSlotWork detects grantSlot.
 	srv.decorateManagedTestsScaleOut(context.Background(), srv.runner.tests["draft"], srv.runner.tests["ctrl-pend"])
 	if srv.runner.tests["draft"].ExecutionSlot != nil || srv.runner.tests["ctrl-pend"].ExecutionSlot != nil {
 		t.Fatalf("unbound pre-execution runs must omit execution_slot, got draft=%v pending=%v", srv.runner.tests["draft"].ExecutionSlot, srv.runner.tests["ctrl-pend"].ExecutionSlot)
+	}
+	srv.runner.mu.Lock()
+	srv.runner.tests["granted-slot3"] = &ManagedTest{ID: "granted-slot3", Status: "PENDING", executionSlot: 0, grantSlot: 3, placementState: "granted"}
+	srv.runner.mu.Unlock()
+	if !srv.hasLocalActiveSlotWork(3) {
+		t.Fatal("hasLocalActiveSlotWork(3) must detect pending granted test on grantSlot=3")
+	}
+	srv.runner.mu.Lock()
+	delete(srv.runner.tests, "granted-slot3")
+	srv.runner.mu.Unlock()
+
+	// Round 2 High #2: hysteresis-band saturation (score 0.68 in (0.65, 0.75) with State="saturated") + queued demand scales out!
+	fakeStore.mu.Lock()
+	fakeStore.scaleState = storage.ControllerScaleState{DesiredSlots: 1}
+	fakeStore.liveControllers = []storage.ControllerInstanceRecord{
+		{ID: "ctrl-0-pod/uuid0", ExecutionSlot: &slot0, State: "saturated", LoadScoreMilli: 680, StartedAt: now},
+		{ID: "ctrl-sb-a/uuidA", State: "standby", LoadScoreMilli: 10, StartedAt: now.Add(time.Second)},
+	}
+	fakeStore.mu.Unlock()
+	srv.setCachedScaleOutState(fakeStore.scaleState)
+	stHyst, err := srv.evaluateScaleOutOnce(context.Background(), now)
+	if err != nil || stHyst.DesiredSlots != 2 {
+		t.Fatalf("expected hysteresis saturated slot + controller capacity queue to scale out 1->2, got (%+v, %v)", stHyst, err)
+	}
+	srv.runner.mu.Lock()
+	delete(srv.runner.tests, "ctrl-pend")
+	srv.runner.mu.Unlock()
+
+	// Round 2 High #1: Terminating K8s pod after heartbeat stop must NOT cascade retire remaining healthy standby (standbys=1 -> required=2).
+	prevStandbys := srv.scaleOutStandbys
+	srv.scaleOutStandbys = 1
+	fakeStore.mu.Lock()
+	fakeStore.liveControllers = []storage.ControllerInstanceRecord{
+		{ID: "ctrl-0-pod/uuid0", ExecutionSlot: &slot0, State: "accepting", LoadScoreMilli: 100, StartedAt: now},
+		{ID: "ctrl-sb-a/uuidA", State: "standby", LoadScoreMilli: 10, StartedAt: now.Add(time.Second)},
+	}
+	fakeStore.scaleState = storage.ControllerScaleState{DesiredSlots: 1, RetiringInstanceID: "ctrl-sb-b/uuidB"}
+	fakeStore.mu.Unlock()
+	srv.setCachedScaleOutState(fakeStore.scaleState)
+	kube.mu.Lock()
+	kube.pods = []KubePodRef{
+		{Name: "ctrl-0-pod", Phase: "Running", Ready: true},
+		{Name: "ctrl-sb-a", Phase: "Running", Ready: true},
+		{Name: "ctrl-sb-b", Phase: "Running", Ready: false, Terminating: true},
+	}
+	kube.mu.Unlock()
+	stTerm, err := srv.evaluateScaleOutOnce(context.Background(), now.Add(500*time.Millisecond))
+	srv.scaleOutStandbys = prevStandbys
+	if err != nil || stTerm.RetiringInstanceID != "" || stTerm.HeldDesiredReplicas != 0 {
+		t.Fatalf("terminating retiring pod with stopped heartbeat must clear RetiringInstanceID without retiring ctrl-sb-a, got (%+v, %v)", stTerm, err)
 	}
 
 	// High #3: pod-name prefix match & fail-closed on missing pod & 1-by-1 step-down.
@@ -459,7 +546,7 @@ func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
 		t.Fatalf("expected 1-by-1 step down HeldDesiredReplicas=2, got %+v err=%v", stQ2, err)
 	}
 
-	// Medium #1: lowering max_slots closes all >= maxSlots immediately and allows out-of-order draining to pop cleanly.
+	// Medium #1: lowering max_slots closes all >= maxSlots immediately, prunes clean ManualDrainSlots >= maxSlots, and allows out-of-order draining to pop cleanly.
 	cs := srv.runner.GetSystemSettings()
 	cs.ControllerScaling.MaxSlots = 1
 	if _, err := srv.runner.UpdateSystemSettings(cs); err != nil {
@@ -467,8 +554,9 @@ func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
 	}
 	fakeStore.mu.Lock()
 	fakeStore.scaleState = storage.ControllerScaleState{
-		DesiredSlots:  4,
-		DrainingSlots: []int{1, 2, 3},
+		DesiredSlots:     4,
+		DrainingSlots:    []int{1, 2, 3},
+		ManualDrainSlots: []int{2},
 	}
 	fakeStore.slotEmptiness = map[int]storage.WorkerSlotEmptiness{
 		1: {Slot: 1, ActiveTests: 0, LiveLease: false}, // lower slot finishes first
@@ -478,11 +566,26 @@ func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
 	_ = slot3
 	fakeStore.mu.Unlock()
 	srv.setCachedScaleOutState(fakeStore.scaleState)
+	// Round 2 Medium #1: allow manual resume for stale ManualDrainSlots >= maxSlots while busy/held.
+	recResumeAbove := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recResumeAbove, httptest.NewRequest(http.MethodPost, "/api/v1/system/controllers/slots/2/resume", nil))
+	if recResumeAbove.Code != http.StatusOK {
+		t.Fatalf("resume stale ManualDrainSlots=2 >= maxSlots=1 status = %d body=%s", recResumeAbove.Code, recResumeAbove.Body.String())
+	}
+	// Re-seed ManualDrainSlots=[2] and verify automatic pruning once slot 2 is clean/leased-released and slot 3 finishes.
+	fakeStore.mu.Lock()
+	fakeStore.scaleState = storage.ControllerScaleState{
+		DesiredSlots:     4,
+		DrainingSlots:    []int{1, 2, 3},
+		ManualDrainSlots: []int{2},
+	}
+	fakeStore.mu.Unlock()
+	srv.setCachedScaleOutState(fakeStore.scaleState)
 	if srv.isSlotOpenForPlacement(1) || srv.isSlotOpenForPlacement(2) || srv.isControllerSlotContentionAllowed(1) {
 		t.Fatal("slots >= lowered max_slots must immediately close for placement and contention")
 	}
 	stPop1, err := srv.evaluateScaleOutOnce(context.Background(), now.Add(time.Second))
-	if err != nil || stPop1.DesiredSlots != 4 || !slicesContainAll(stPop1.RetiredSlots, 1, 2) {
+	if err != nil || stPop1.DesiredSlots != 4 || !slicesContainAll(stPop1.RetiredSlots, 1, 2) || len(stPop1.ManualDrainSlots) != 0 {
 		t.Fatalf("out-of-order completion while slot 3 busy = (%+v, %v)", stPop1, err)
 	}
 	fakeStore.mu.Lock()
