@@ -599,12 +599,14 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	}
 	if curReservedAfterCommit > floorAfterCommit || cancelledRampQuota.applied {
 		usedPrimaryRPC := quotaAdj.usedPrimaryRPC || cancelledRampQuota.usedPrimaryRPC || (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1)
-		tr.releaseRuntimeQuotaAdjustmentBestEffort(runtimeQuotaAdjustment{
-			applied:          true,
-			testID:           preview.TestID,
-			previousReserved: floorAfterCommit,
-			usedPrimaryRPC:   usedPrimaryRPC,
-		}, floorAfterCommit, false)
+		execGen := quotaAdj.executionGeneration
+		if execGen == 0 {
+			execGen = cancelledRampQuota.executionGeneration
+		}
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(
+			tr.newShrinkQuotaAdjustment(preview.TestID, floorAfterCommit, usedPrimaryRPC, execGen),
+			floorAfterCommit, false,
+		)
 	}
 	unlockCommitQuota()
 	for _, result := range preview.Groups {
@@ -678,6 +680,15 @@ func (tr *TestRunner) rollbackRuntimeAdjustment(id string, duration time.Duratio
 		releaseAdj.testID = id
 		if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
 			releaseAdj.usedPrimaryRPC = true
+		}
+		if releaseAdj.workerSlot == 0 || releaseAdj.executionGeneration == 0 {
+			synth := tr.newShrinkQuotaAdjustment(id, floor, releaseAdj.usedPrimaryRPC, releaseAdj.executionGeneration)
+			if releaseAdj.workerSlot == 0 {
+				releaseAdj.workerSlot = synth.workerSlot
+			}
+			if releaseAdj.executionGeneration == 0 {
+				releaseAdj.executionGeneration = synth.executionGeneration
+			}
 		}
 	}
 	if releaseAdj.applied {

@@ -1448,7 +1448,7 @@ func (l *executionLeadership) releaseLeaseToken(leaseName, ownerID string) error
 		}
 		// A connection opened for it gets the connect bound the last lease
 		// call named (the store keeps it), as tick's dials do.
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		ctx, cancel := context.WithTimeout(storage.WithSlotAwareLease(context.Background(), l.scaleOutEnabled), timeout)
 		defer cancel()
 		return store.ReleaseSchedulerLeaseContext(ctx, leaseName, ownerID)
 	}

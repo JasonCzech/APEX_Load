@@ -1864,7 +1864,7 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 		return false, nil, fmt.Errorf("scheduler lease %q has invalid generation %d", name, storedGeneration)
 	}
 	lease.Generation = uint64(storedGeneration)
-	lease.SlotAware = true
+	lease.SlotAware = slotAwareLeaseFromContext(ctx)
 	lease.PreviousOwnerID, lease.PreviousOwnerKnown = previousOwner, true
 	// Both instants are the server's clock: the wait between the statement's
 	// receipt and the row update, network time excluded.
@@ -1931,6 +1931,7 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermSQLite(ctx context.Context, na
 			initialGeneration = clusterMaxGen + 1
 		}
 	}
+	ctxSlotAware := slotAwareLeaseFromContext(ctx)
 	result, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
@@ -1943,7 +1944,7 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermSQLite(ctx context.Context, na
 		WHERE (scheduler_leases.expires_at <= ? OR scheduler_leases.owner_id = ?)
 		AND scheduler_leases.generation > 0
 		AND (scheduler_leases.owner_id = ? OR scheduler_leases.generation < ?)`,
-		name, ownerID, initialGeneration, now, expiresAt, now, true, true, now, ownerID, ownerID, maxLeaseGeneration)
+		name, ownerID, initialGeneration, now, expiresAt, now, ctxSlotAware, ctxSlotAware, now, ownerID, ownerID, maxLeaseGeneration)
 	if err != nil {
 		return false, nil, err
 	}
@@ -2012,7 +2013,11 @@ func (s *SQLiteStore) ReleaseSchedulerLeaseContext(ctx context.Context, name str
 	// exact owner predicate and cannot expire a successor's lease.
 	query := `UPDATE scheduler_leases SET expires_at = updated_at WHERE name = ? AND owner_id = ?`
 	if s.db.dialect == storeDialectPostgres {
-		query += ` AND set_config('apexload.slot_aware', '1', true) = '1'`
+		slotAware := "0"
+		if slotAwareLeaseFromContext(ctx) {
+			slotAware = "1"
+		}
+		query += fmt.Sprintf(` AND set_config('apexload.slot_aware', '%s', true) = '%s'`, slotAware, slotAware)
 	}
 	_, err := s.db.leasePoolFor(name).ExecContext(ctx, query, name, ownerID)
 	return err

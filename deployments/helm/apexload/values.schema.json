@@ -181,6 +181,11 @@
               "type": "string",
               "maxLength": 253,
               "pattern": "^$|^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$"
+            },
+            "peerTLSServerName": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[^\\s\\x00-\\x1F\\x7F:/\\\\@]+$"
             }
           }
         }

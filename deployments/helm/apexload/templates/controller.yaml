@@ -388,15 +388,31 @@ spec:
               value: {{ int $scaleOut.standbys | toString | quote }}
             - name: APEXLOAD_CONTROLLER_PEER_KEY_FILE
               value: /var/run/secrets/apexload-peer/peer.key
-{{- if $scaleOut.peerScheme }}
+{{- $peerTLS := trim (default "" $scaleOut.peerTLSSecretName) }}
+{{- $peerScheme := lower (trim (default "" $scaleOut.peerScheme)) }}
+{{- if and (ne $peerTLS "") (eq $peerScheme "http") }}
+{{- fail "controller.scaleOut.peerScheme cannot be \"http\" when controller.scaleOut.peerTLSSecretName is set" }}
+{{- end }}
+{{- if and (eq $peerScheme "") (ne $peerTLS "") }}
+{{- $peerScheme = "https" }}
+{{- end }}
+{{- if $peerScheme }}
             - name: APEXLOAD_CONTROLLER_PEER_SCHEME
-              value: {{ $scaleOut.peerScheme | quote }}
+              value: {{ $peerScheme | quote }}
 {{- end }}
 {{- if (trim (default "" $scaleOut.peerCASecretName)) }}
             - name: APEXLOAD_CONTROLLER_PEER_CA_FILE
               value: /var/run/secrets/apexload-peer-ca/ca.crt
 {{- end }}
-{{- if (trim (default "" $scaleOut.peerTLSSecretName)) }}
+{{- $peerTLSServerName := trim (default "" $scaleOut.peerTLSServerName) }}
+{{- if and (eq $peerTLSServerName "") (ne $peerTLS "") }}
+{{- $peerTLSServerName = printf "apexload-controller.%s.svc.cluster.local" (include "apexload.namespace" .) }}
+{{- end }}
+{{- if $peerTLSServerName }}
+            - name: APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME
+              value: {{ $peerTLSServerName | quote }}
+{{- end }}
+{{- if $peerTLS }}
             - name: APEXLOAD_CONTROLLER_TLS_CERT_FILE
               value: /var/run/secrets/apexload-controller-tls/tls.crt
             - name: APEXLOAD_CONTROLLER_TLS_KEY_FILE

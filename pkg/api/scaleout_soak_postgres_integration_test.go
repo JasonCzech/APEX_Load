@@ -88,6 +88,19 @@ func openScaleOutSoakPostgresPools(t *testing.T, poolCount int) ([]*storage.SQLi
 	return stores, rawDB
 }
 
+var soakPausedRenewalServers sync.Map
+
+func setSoakNodeRenewalPaused(srv *Server, paused bool) {
+	if srv == nil {
+		return
+	}
+	if paused {
+		soakPausedRenewalServers.Store(srv, struct{}{})
+		return
+	}
+	soakPausedRenewalServers.Delete(srv)
+}
+
 func startScaleOutSoakNode(
 	t *testing.T,
 	store *storage.SQLiteStore,
@@ -133,7 +146,7 @@ func startScaleOutSoakNode(
 				case <-bgCtx.Done():
 					return
 				case <-ticker.C:
-					if srv.leadership.IsLeader() {
+					if _, paused := soakPausedRenewalServers.Load(srv); !paused && srv.leadership.IsLeader() {
 						srv.leadership.tick()
 					}
 				}
@@ -596,15 +609,19 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		if cycle == 1 {
 			oldWorker3.srv.leadership.relinquish()
 		} else {
+			setSoakNodeRenewalPaused(oldWorker3.srv, true)
 			slot3LeaseName, lErr := storage.ExecutionLeaseNameForSlot(3)
 			if lErr != nil {
+				setSoakNodeRenewalPaused(oldWorker3.srv, false)
 				t.Fatalf("ExecutionLeaseNameForSlot(3): %v", lErr)
 			}
 			res, expErr := pgSQL.ExecContext(ctx, `UPDATE scheduler_leases SET expires_at = clock_timestamp() - interval '1 second' WHERE name = $1`, slot3LeaseName)
 			if expErr != nil {
+				setSoakNodeRenewalPaused(oldWorker3.srv, false)
 				t.Fatalf("cycle %d expire slot 3 lease in SQL: %v", cycle, expErr)
 			}
 			if n, rErr := res.RowsAffected(); rErr != nil || n != 1 {
+				setSoakNodeRenewalPaused(oldWorker3.srv, false)
 				t.Fatalf("cycle %d expire slot 3 lease rowsAffected = (%d, %v), want 1", cycle, n, rErr)
 			}
 		}
@@ -619,6 +636,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 				oldWorker3.srv.leadership.setTargetSlotLocked(0)
 			}
 			oldWorker3.srv.leadership.mu.Unlock()
+			setSoakNodeRenewalPaused(oldWorker3.srv, false)
 		}
 		slot3Val := 3
 		upsertLoad(standby, &slot3Val, "accepting", 150)

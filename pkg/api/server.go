@@ -437,11 +437,12 @@ type Server struct {
 	scaleOutAutoscaling      bool
 	scaleOutMaxSlots         int
 	scaleOutStandbys         int
-	scaleOutPeerKeyFile      string
-	scaleOutPeerScheme       string
-	scaleOutPeerCAFile       string
-	tlsCertFile              string
-	tlsKeyFile               string
+	scaleOutPeerKeyFile       string
+	scaleOutPeerScheme        string
+	scaleOutPeerCAFile        string
+	scaleOutPeerTLSServerName string
+	tlsCertFile               string
+	tlsKeyFile                string
 	peerKeyRing              *peerKeyRingStore
 	executionLeaseViewsMu    sync.Mutex
 	executionLeaseViews      map[int]*executionLeaseObserver
@@ -679,11 +680,12 @@ type ServerConfig struct {
 	ScaleOutAutoscaling bool
 	ScaleOutMaxSlots    int
 	ScaleOutStandbys    int
-	ScaleOutPeerKeyFile string
-	ScaleOutPeerScheme  string
-	ScaleOutPeerCAFile  string
-	TLSCertFile         string
-	TLSKeyFile          string
+	ScaleOutPeerKeyFile       string
+	ScaleOutPeerScheme        string
+	ScaleOutPeerCAFile        string
+	ScaleOutPeerTLSServerName string
+	TLSCertFile               string
+	TLSKeyFile                string
 	// ActiveEndpointPublisher maintains the selectorless Kubernetes Service used
 	// for leader-only execution/CI traffic. It is configured only for HA
 	// Kubernetes deployments; ordinary read traffic continues to use the
@@ -745,6 +747,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	controllerID := controllerInstanceID()
 	if cacheBackendIsRemote(cache.Info().Backend) {
+		hub.ConfigureRemoteFanout(true)
 		hub.SetFanout(cache, controllerID, cache.Info().FanoutChannel)
 	}
 	// Under HA leader election, build the coordinator BEFORE the runner so its
@@ -907,6 +910,7 @@ func NewServer(cfg ServerConfig) *Server {
 		scaleOutPeerKeyFile:            strings.TrimSpace(cfg.ScaleOutPeerKeyFile),
 		scaleOutPeerScheme:             strings.ToLower(strings.TrimSpace(cfg.ScaleOutPeerScheme)),
 		scaleOutPeerCAFile:             strings.TrimSpace(cfg.ScaleOutPeerCAFile),
+		scaleOutPeerTLSServerName:      strings.TrimSpace(cfg.ScaleOutPeerTLSServerName),
 		tlsCertFile:                    strings.TrimSpace(cfg.TLSCertFile),
 		tlsKeyFile:                     strings.TrimSpace(cfg.TLSKeyFile),
 		peerKeyRing:                    newPeerKeyRingStore(cfg.ScaleOutPeerKeyFile),
@@ -2556,7 +2560,11 @@ func (s *Server) BrowserURL() string {
 	if strings.HasPrefix(addr, "0.0.0.0:") {
 		addr = "127.0.0.1:" + strings.TrimPrefix(addr, "0.0.0.0:")
 	}
-	return "http://" + addr
+	scheme := "http"
+	if strings.TrimSpace(s.tlsCertFile) != "" {
+		scheme = "https"
+	}
+	return scheme + "://" + addr
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
@@ -3101,6 +3109,16 @@ func cacheFanoutRetryDelay(policy cacheFanoutRetryPolicy, attempt int) time.Dura
 	return half + mathrand.N(step-half+1)
 }
 
+func (s *Server) setFanoutSubscribed(active bool) {
+	if s == nil {
+		return
+	}
+	s.fanoutSubscribed.Store(active)
+	if s.hub != nil {
+		s.hub.SetFanoutActive(active)
+	}
+}
+
 // runCacheFanout relays the other controllers' WebSocket events from the
 // shared cache to this controller's clients until ctx ends (HA-10). A
 // controller that starts while Redis/Valkey is unreachable keeps trying to
@@ -3123,33 +3141,27 @@ func (s *Server) runCacheFanout(ctx context.Context, channel string, policy cach
 		sub, err := s.cache.Subscribe(attemptCtx, channel)
 		cancelAttempt()
 		if ctx.Err() != nil {
-			s.fanoutSubscribed.Store(false)
+			s.setFanoutSubscribed(false)
 			if err == nil {
 				_ = sub.Close()
 			}
 			return
 		}
 		if err != nil {
-			wasSubscribed := s.fanoutSubscribed.Swap(false)
-			if wasSubscribed && s.hub != nil {
-				s.hub.CloseFanoutBackedClients()
-			}
+			s.setFanoutSubscribed(false)
 			failures++
 			warn("redis fanout subscription unavailable; retrying", "attempt", failures, "err", err)
 		} else {
 			// This controller has reached the cache with its settings: a
 			// later refusal degrades readiness instead of failing it.
 			s.cacheProbeSucceeded.Store(true)
-			s.fanoutSubscribed.Store(true)
+			s.setFanoutSubscribed(true)
 			if failures > 0 {
 				slog.Info("redis fanout subscription established", "failed_attempts", failures)
 			}
 			started := time.Now()
 			continued := s.relayCacheFanout(ctx, sub)
-			s.fanoutSubscribed.Store(false)
-			if s.hub != nil {
-				s.hub.CloseFanoutBackedClients()
-			}
+			s.setFanoutSubscribed(false)
 			if !continued {
 				return
 			}

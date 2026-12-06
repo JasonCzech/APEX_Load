@@ -1259,7 +1259,11 @@ func (tr *TestRunner) executionPlanRecoveryRetryAllowed(leaseTerm executionLease
 func (tr *TestRunner) waitExecutionPlanRecoveryRetry(delay time.Duration, leaseTerm executionLeaseTerm) bool {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
-	<-timer.C
+	select {
+	case <-timer.C:
+	case <-tr.shutdownDone():
+		return false
+	}
 	return tr.executionPlanRecoveryRetryAllowed(leaseTerm)
 }
 

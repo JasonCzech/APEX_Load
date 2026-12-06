@@ -46,9 +46,11 @@ type Hub struct {
 	fanoutOrigin       string
 	fanoutCtx          context.Context
 	fanoutCancel       context.CancelFunc
-	fanoutLifecycleMu  sync.Mutex
-	fanoutStopping     bool
-	fanoutWG           sync.WaitGroup
+	fanoutLifecycleMu      sync.Mutex
+	fanoutStopping         bool
+	fanoutRemoteConfigured bool
+	fanoutActive           bool
+	fanoutWG               sync.WaitGroup
 	fanoutSlots        chan struct{}
 	droppedFanout      atomic.Int64
 	allowedOriginsMu   sync.RWMutex
@@ -184,6 +186,30 @@ func (h *Hub) SetFanout(bus FanoutBus, origin string, channel string) {
 	h.fanoutChannel = channel
 }
 
+func (h *Hub) ConfigureRemoteFanout(enabled bool) {
+	if h == nil {
+		return
+	}
+	h.clientsMu.Lock()
+	h.fanoutRemoteConfigured = enabled
+	if !enabled {
+		h.fanoutActive = false
+	}
+	h.clientsMu.Unlock()
+}
+
+func (h *Hub) SetFanoutActive(active bool) {
+	if h == nil {
+		return
+	}
+	h.clientsMu.Lock()
+	h.fanoutActive = active
+	h.clientsMu.Unlock()
+	if !active {
+		h.CloseFanoutBackedClients()
+	}
+}
+
 func (h *Hub) Run() {
 	for {
 		select {
@@ -199,6 +225,20 @@ func (h *Hub) Run() {
 
 		case client := <-h.register:
 			h.clientsMu.Lock()
+			if client.fanoutBacked && h.fanoutRemoteConfigured && !h.fanoutActive {
+				h.clientsMu.Unlock()
+				if client.authCancel != nil {
+					client.authCancel()
+				}
+				if client.conn != nil {
+					_ = client.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseServiceRestart, "live fanout disconnected; reconnect"), time.Now().Add(time.Second))
+					_ = client.conn.Close()
+				}
+				close(client.send)
+				client.releaseSlot()
+				slog.Info("rejected fanout-backed websocket client during fanout disconnect", "test_filter", client.testID, "project_filter", client.projectID)
+				continue
+			}
 			h.clients[client] = true
 			clientCount := len(h.clients)
 			h.clientsMu.Unlock()

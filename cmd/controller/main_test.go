@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/config"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -413,5 +414,25 @@ func TestLoadControllerTLSConfig(t *testing.T) {
 	})
 	if err != nil || gotCert != certPath || gotKey != keyPath {
 		t.Fatalf("valid loadControllerTLSConfig = (%q, %q, %v)", gotCert, gotKey, err)
+	}
+}
+
+func TestResolveControllerScaleOutPeerScheme(t *testing.T) {
+	cfg := config.ControllerScaleOutConfig{Enabled: true, PeerScheme: ""}
+	if err := resolveControllerScaleOutPeerScheme(&cfg, "/tls/tls.crt", ""); err != nil {
+		t.Fatalf("default empty PeerScheme with TLS failed: %v", err)
+	}
+	if cfg.PeerScheme != "https" {
+		t.Fatalf("PeerScheme = %q, want https", cfg.PeerScheme)
+	}
+
+	explicitHTTP := config.ControllerScaleOutConfig{Enabled: true, PeerScheme: "http"}
+	if err := resolveControllerScaleOutPeerScheme(&explicitHTTP, "/tls/tls.crt", ""); err == nil || !strings.Contains(err.Error(), "conflicts") {
+		t.Fatalf("expected explicit http with shared TLS listener to fail, got: %v", err)
+	}
+
+	separateInternal := config.ControllerScaleOutConfig{Enabled: true, PeerScheme: "http"}
+	if err := resolveControllerScaleOutPeerScheme(&separateInternal, "/tls/tls.crt", "127.0.0.1:8081"); err != nil {
+		t.Fatalf("explicit separate internal addr should allow http: %v", err)
 	}
 }

@@ -1302,6 +1302,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 
 	var shakeoutInputFingerprint scriptShakeoutInputFingerprint
 	var shakeoutTest *ManagedTest
+	var wasPending bool
+	var pendingSinceBeforeShakeout *time.Time
 	for attempt := 0; attempt < startAdmissionPhaseAttempts; attempt++ {
 		retryable := attempt+1 < startAdmissionPhaseAttempts
 		preEvidence, evErr := tr.loadStartLaunchEvidence(req.TestID, time.Now().UTC())
@@ -1508,6 +1510,16 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			releasePassiveOperationTokenLocked(test)
 			tr.broadcastEvent("script_shakeout_started", cloneManagedTestLifecycleEvent(test))
 			shakeoutTest = test
+			wasPending = req.FromPromotion || strings.EqualFold(strings.TrimSpace(prevStatus), "PENDING")
+			if wasPending {
+				if prevPendingSince != nil && !prevPendingSince.IsZero() {
+					ts := prevPendingSince.UTC()
+					pendingSinceBeforeShakeout = &ts
+				} else {
+					ts := time.Now().UTC()
+					pendingSinceBeforeShakeout = &ts
+				}
+			}
 			tr.mu.Unlock()
 			break
 		}
@@ -1662,11 +1674,31 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		switch {
 		case fingerprintErr != nil:
 			if retryableStartSecretRequirement(fingerprintErr) {
+				verifyPassStatus := "QUEUED"
+				var verifyPendingSince *time.Time
+				verifyPendingReason := ""
+				if wasPending {
+					verifyPassStatus = "PENDING"
+					verifyPendingSince = cloneTimePtr(pendingSinceBeforeShakeout)
+					if verifyPendingSince == nil {
+						ts := time.Now().UTC()
+						verifyPendingSince = &ts
+					}
+					verifyPendingReason = fingerprintErr.Error()
+				}
 				err := tr.markScriptShakeoutVerificationPendingWithExpectedTerm(
-					req.TestID, report, shakeoutInputFingerprint, "QUEUED", nil, "", &workerTerm, fingerprintErr, false,
+					req.TestID, report, shakeoutInputFingerprint, verifyPassStatus, verifyPendingSince, verifyPendingReason, &workerTerm, fingerprintErr, false,
 				)
+				resp.OutcomeStatus = verifyPassStatus
+				if latest, ok := tr.GetTest(req.TestID); ok {
+					resp.Test = maskManagedTest(latest)
+				}
 				encodeStartErrorForGrantResponse(err, &resp)
-				tr.notifyPrimaryMirrorWake()
+				if wasPending {
+					tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_pending")
+				} else {
+					tr.notifyPrimaryMirrorWake()
+				}
 				return resp
 			}
 			report.Passed = false
@@ -1734,11 +1766,25 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 	}
 
 	exitShakeoutWindowAfterLaunchFailure := func(failureErr error) {
+		passStatus := "QUEUED"
+		var pendingSince *time.Time
+		pendingReason := ""
+		if wasPending {
+			passStatus = "PENDING"
+			pendingSince = cloneTimePtr(pendingSinceBeforeShakeout)
+			if pendingSince == nil {
+				ts := time.Now().UTC()
+				pendingSince = &ts
+			}
+			pendingReason = failureErr.Error()
+		}
 		outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingScriptShakeoutOutcome{
 			Report:                cloneScriptShakeoutReport(report),
 			ExecutableFingerprint: shakeoutInputFingerprint,
 			ExecutionTerm:         workerTerm,
-			PassStatus:            "QUEUED",
+			PassStatus:            passStatus,
+			PendingSince:          pendingSince,
+			PendingReason:         pendingReason,
 		}, &workerTerm)
 		if outcomeErr == nil {
 			tr.mu.Lock()
@@ -1751,13 +1797,17 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				cur.reservedVUsers = 0
 			}
 			tr.mu.Unlock()
-			tr.notifyPrimaryMirrorWake()
-			resp.OutcomeStatus = "QUEUED"
+			if wasPending {
+				tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_pending")
+			} else {
+				tr.notifyPrimaryMirrorWake()
+			}
+			resp.OutcomeStatus = passStatus
 			if latest, ok := tr.GetTest(req.TestID); ok {
 				resp.Test = maskManagedTest(latest)
 			}
 		} else if durableBackgroundRetryable(outcomeErr) {
-			schedulePendingShakeoutOutcomeRetry(true, false)
+			schedulePendingShakeoutOutcomeRetry(true, wasPending)
 		}
 		encodeStartErrorForGrantResponse(failureErr, &resp)
 	}
@@ -2211,16 +2261,18 @@ func (tr *TestRunner) reconcileStaleRemoteGrantForTest(ctx context.Context, test
 	}
 
 	var held, voided bool
-	_ = tr.trackDurableWrite(func() error {
-		var voidErr error
-		held, voided, voidErr = grantStore.VoidTestStartGrantIfLeaseHeld(ctx, primaryTerm.ownerID, primaryTerm.generation, testID, grantID, false)
-		return voidErr
+	voidErr := tr.trackDurableWrite(func() error {
+		var err error
+		held, voided, err = grantStore.VoidTestStartGrantIfLeaseHeld(ctx, primaryTerm.ownerID, primaryTerm.generation, testID, grantID, false)
+		return err
 	})
 	if !held {
 		return true
 	}
 	if voided {
 		slog.Info("voided stale worker start grant inline on retry", "test_id", testID, "grant_id", grantID, "slot", grantSlot)
+	}
+	if voided || voidErr == nil {
 		tr.refreshTestProjectionFromStore(testID)
 	}
 	tr.mu.RLock()
@@ -2309,13 +2361,16 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 			held   bool
 			voided bool
 		)
-		_ = s.runner.trackDurableWrite(func() error {
-			var voidErr error
-			held, voided, voidErr = grantStore.VoidTestStartGrantIfLeaseHeld(ctx, primaryTerm.ownerID, primaryTerm.generation, row.testID, row.grantID, false)
-			return voidErr
+		voidErr := s.runner.trackDurableWrite(func() error {
+			var err error
+			held, voided, err = grantStore.VoidTestStartGrantIfLeaseHeld(ctx, primaryTerm.ownerID, primaryTerm.generation, row.testID, row.grantID, false)
+			return err
 		})
 		if !held {
 			return
+		}
+		if !voided && voidErr == nil {
+			s.runner.refreshTestProjectionFromStore(row.testID)
 		}
 		if voided {
 			slog.Info("voided stale worker start grant after slot term change/expiry",

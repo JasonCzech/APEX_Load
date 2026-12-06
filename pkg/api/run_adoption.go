@@ -2175,6 +2175,12 @@ func (tr *TestRunner) failResumedAdoptedRunWithStopProof(b *distributedExecution
 	}
 	why := errors.New("force-stop proof is pending after " + failure.finishMessage)
 	finish := func() error {
+		if tr.durableExecutionFence {
+			gen, owner, _, claimErr := tr.generatorExecutionClaim()
+			if claimErr != nil || gen != resume.generation || owner != resume.ownerID {
+				return nil
+			}
+		}
 		tr.mu.RLock()
 		current := tr.tests[test.ID] == test && runAdoptionStatus(test.Status)
 		otherStop := test.Status == "STOPPING" && !strings.HasPrefix(test.Error, "controller failover: pending FAILED cleanup proof:")
@@ -2200,7 +2206,11 @@ func (tr *TestRunner) failResumedAdoptedRunWithStopProof(b *distributedExecution
 		slog.Warn("adopted run remains STOPPING until resumed work is force-stopped", "test_id", test.ID,
 			"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), maxAdoptedRunStopErrorBytes))
 		if !errors.Is(err, errUnprovableRunAdoptionStop) {
-			tr.enqueueTerminalRetry("adoption-resume-stop:"+test.ID, "adopted run resume force-stop proof", finish)
+			var leaseTerms []executionLeaseTerm
+			if tr.durableExecutionFence {
+				leaseTerms = []executionLeaseTerm{{ownerID: resume.ownerID, generation: resume.generation}}
+			}
+			tr.enqueueTerminalRetryForTerms("adoption-resume-stop:"+test.ID, "adopted run resume force-stop proof", finish, leaseTerms)
 		}
 	}
 }

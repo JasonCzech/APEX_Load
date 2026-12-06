@@ -26,7 +26,8 @@ type scaleOutEnv struct {
 type scaleOutDoc struct {
 	Kind     string `yaml:"kind"`
 	Metadata struct {
-		Name string `yaml:"name"`
+		Name        string            `yaml:"name"`
+		Annotations map[string]string `yaml:"annotations"`
 	} `yaml:"metadata"`
 	Data  map[string]string `yaml:"data"`
 	Rules []struct {
@@ -522,11 +523,10 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 5, 4, 3, 0, "")
 	})
 
-	t.Run("peerCASecretName and peerTLSSecretName wire mounts, env, and HTTPS probes", func(t *testing.T) {
+	t.Run("peerCASecretName and peerTLSSecretName wire mounts, env, default https scheme, SAN override, backend-protocol, and HTTPS probes", func(t *testing.T) {
 		out, err := exec.Command(helm, baseArgs(
 			"--set", "controller.ha.enabled=true",
 			"--set", "controller.scaleOut.enabled=true",
-			"--set", "controller.scaleOut.peerScheme=https",
 			"--set", "controller.scaleOut.peerCASecretName=apexload-peer-ca",
 			"--set", "controller.scaleOut.peerCASecretKey=root.crt",
 			"--set", "controller.scaleOut.peerTLSSecretName=apexload-controller-tls",
@@ -536,8 +536,18 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		}
 		docs := decodeScaleOutDocs(t, out)
 		assertScaleOutRenderedDocs(t, docs, 3, 2, 1, 0, "https")
-		var sawCtrlTLSChecks bool
+		var (
+			sawCtrlTLSChecks bool
+			sawIngressHTTPS  bool
+		)
 		for _, doc := range docs {
+			if doc.Kind == "Ingress" && doc.Metadata.Name == "apexload-controller" {
+				if doc.Metadata.Annotations["nginx.ingress.kubernetes.io/backend-protocol"] != "HTTPS" {
+					t.Fatalf("expected nginx.ingress.kubernetes.io/backend-protocol=HTTPS annotation, got: %+v", doc.Metadata.Annotations)
+				}
+				sawIngressHTTPS = true
+				continue
+			}
 			if doc.Kind != "Deployment" || doc.Metadata.Name != "apexload-controller" {
 				continue
 			}
@@ -547,6 +557,8 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 				envs[e.Name] = e
 			}
 			if envs["APEXLOAD_CONTROLLER_PEER_CA_FILE"].Value != "/var/run/secrets/apexload-peer-ca/ca.crt" ||
+				envs["APEXLOAD_CONTROLLER_PEER_SCHEME"].Value != "https" ||
+				envs["APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME"].Value != "apexload-controller.default.svc.cluster.local" ||
 				envs["APEXLOAD_CONTROLLER_TLS_CERT_FILE"].Value != "/var/run/secrets/apexload-controller-tls/tls.crt" ||
 				envs["APEXLOAD_CONTROLLER_TLS_KEY_FILE"].Value != "/var/run/secrets/apexload-controller-tls/tls.key" {
 				t.Fatalf("unexpected TLS/CA envs: %+v", envs)
@@ -577,8 +589,8 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 			}
 			sawCtrlTLSChecks = true
 		}
-		if !sawCtrlTLSChecks {
-			t.Fatal("missing controller Deployment for TLS/CA checks")
+		if !sawCtrlTLSChecks || !sawIngressHTTPS {
+			t.Fatalf("missing controller (%v) or HTTPS ingress annotation (%v)", sawCtrlTLSChecks, sawIngressHTTPS)
 		}
 	})
 
@@ -767,6 +779,26 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 				"--set", "controller.scaleOut.autoscaling.prometheusServerAddress=",
 			},
 			want: "controller.scaleOut.autoscaling.prometheusServerAddress must be set to a non-placeholder value",
+		},
+		{
+			name: "rejects peerScheme=http when peerTLSSecretName is set",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerTLSSecretName=apexload-controller-tls",
+				"--set", "controller.scaleOut.peerScheme=http",
+			},
+			want: "controller.scaleOut.peerScheme cannot be \"http\" when controller.scaleOut.peerTLSSecretName is set",
+		},
+		{
+			name: "rejects ingress HTTP backend-protocol when peerTLSSecretName is set",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.peerTLSSecretName=apexload-controller-tls",
+				"--set", "ingress.annotations.nginx\\.ingress\\.kubernetes\\.io/backend-protocol=HTTP",
+			},
+			want: "must be HTTPS when controller.scaleOut.peerTLSSecretName is set",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

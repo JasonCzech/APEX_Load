@@ -670,7 +670,7 @@ func (s *SQLiteStore) ResizeTestQuotaReservationIfLeaseHeld(ctx context.Context,
 // quota overhead down to max(targetReservedVUsers, floorVUsers) without ever
 // dropping below an active/ramping ceiling or increasing an existing ceiling.
 func (s *SQLiteStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *TestQuotaReservation, error) {
-	return s.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, 0, 0, targetReservedVUsers, floorVUsers, restoredWindowEndAt, updateWindowEnd)
+	return s.releaseTestQuotaReservationFloorIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, 0, 0, false, targetReservedVUsers, floorVUsers, restoredWindowEndAt, updateWindowEnd)
 }
 
 // ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld is like
@@ -678,6 +678,10 @@ func (s *SQLiteStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 // worker execution generations/slots so delayed worker release/rollback RPCs
 // cannot clobber a successor term's reserved_vusers or window_end_at.
 func (s *SQLiteStore) ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *TestQuotaReservation, error) {
+	return s.releaseTestQuotaReservationFloorIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, workerSlot, workerGeneration, true, targetReservedVUsers, floorVUsers, restoredWindowEndAt, updateWindowEnd)
+}
+
+func (s *SQLiteStore) releaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, requireWorkerFence bool, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *TestQuotaReservation, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -731,8 +735,13 @@ func (s *SQLiteStore) ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(c
 	if placementState != "granted" && placementState != "in_window" {
 		return true, nil, fmt.Errorf("%w: test %q has placement_state %q", ErrTestQuotaReservationConflict, testID, placementState)
 	}
-	if workerGeneration > 0 && (currentSlot != workerSlot || currentGeneration <= 0 || uint64(currentGeneration) != workerGeneration) {
-		return true, res, nil
+	if requireWorkerFence {
+		if workerGeneration == 0 {
+			return true, nil, fmt.Errorf("%w: execution_generation is required", ErrTestQuotaReservationConflict)
+		}
+		if currentSlot != workerSlot || currentGeneration <= 0 || uint64(currentGeneration) != workerGeneration {
+			return true, nil, fmt.Errorf("%w: test %q execution slot/generation (%d/%d) does not match caller (%d/%d)", ErrTestQuotaReservationConflict, testID, currentSlot, currentGeneration, workerSlot, workerGeneration)
+		}
 	}
 
 	effective := min(res.ReservedVUsers, max(0, max(targetReservedVUsers, floorVUsers)))

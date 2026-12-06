@@ -578,7 +578,7 @@ func TestWP24StreamFanoutLocalVsDegradedForward(t *testing.T) {
 	wsURL := "ws" + strings.TrimPrefix(standby.http.URL, "http") + "/api/v1/tests/" + testID + "/stream"
 
 	// Healthy fan-out serves WS locally on standby even though slot 0 lives on primary.
-	standby.srv.fanoutSubscribed.Store(true)
+	standby.srv.setFanoutSubscribed(true)
 	connLocal, respLocal, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil {
 		t.Fatalf("WS local fanout dial failed (resp=%+v): %v", respLocal, err)
@@ -586,7 +586,7 @@ func TestWP24StreamFanoutLocalVsDegradedForward(t *testing.T) {
 	_ = connLocal.Close()
 
 	// Unhealthy fan-out forwards WS cleanly over the authenticated hop to primary.
-	standby.srv.fanoutSubscribed.Store(false)
+	standby.srv.setFanoutSubscribed(false)
 	connFwd, respFwd, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil {
 		t.Fatalf("WS degraded forward dial failed (resp=%+v): %v", respFwd, err)

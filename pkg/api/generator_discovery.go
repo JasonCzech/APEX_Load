@@ -115,6 +115,7 @@ type generatorDiscovery struct {
 	wake       chan struct{}
 
 	mu           sync.Mutex
+	generation   uint64
 	lastApplied  string
 	lastComplete bool
 	lastResolved int
@@ -146,6 +147,7 @@ func (d *generatorDiscovery) invalidateApplied() {
 		return
 	}
 	d.mu.Lock()
+	d.generation++
 	d.lastApplied = ""
 	d.lastComplete = false
 	d.lastResolved = 0
@@ -165,6 +167,7 @@ func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generat
 	if slices.Equal(d.static, static) && slices.Equal(d.specs, specs) && maps.Equal(d.disallowed, clonedDisallowed) && (d.lastApplied != "" || d.lastComplete) {
 		return false
 	}
+	d.generation++
 	d.static = append([]string(nil), static...)
 	d.specs = append([]generatorDiscoverySpec(nil), specs...)
 	d.disallowed = clonedDisallowed
@@ -179,6 +182,7 @@ func (d *generatorDiscovery) clearForStandby() {
 		return
 	}
 	d.mu.Lock()
+	d.generation++
 	d.static = nil
 	d.specs = nil
 	d.disallowed = nil
@@ -213,7 +217,13 @@ func (d *generatorDiscovery) hasDiscoverySpecs() bool {
 // static entries, deduplicated by address with static entries first. The
 // second return value reports whether every lookup succeeded.
 func (d *generatorDiscovery) resolveTargets(ctx context.Context) ([]string, bool) {
+	targets, complete, _ := d.resolveTargetsWithGeneration(ctx)
+	return targets, complete
+}
+
+func (d *generatorDiscovery) resolveTargetsWithGeneration(ctx context.Context) ([]string, bool, uint64) {
 	d.mu.Lock()
+	gen := d.generation
 	staticCopy := append([]string(nil), d.static...)
 	specsCopy := append([]generatorDiscoverySpec(nil), d.specs...)
 	disallowedCopy := d.disallowed
@@ -256,7 +266,7 @@ func (d *generatorDiscovery) resolveTargets(ctx context.Context) ([]string, bool
 			appendTarget(net.JoinHostPort(addr, spec.Port) + spec.MetaSuffix)
 		}
 	}
-	return targets, complete
+	return targets, complete, gen
 }
 
 // runOnce performs a single discovery pass. Incomplete rounds (any lookup
@@ -266,11 +276,14 @@ func (d *generatorDiscovery) runOnce(ctx context.Context) {
 	if d.shouldRun != nil && !d.shouldRun() {
 		return
 	}
-	targets, complete := d.resolveTargets(ctx)
+	targets, complete, gen := d.resolveTargetsWithGeneration(ctx)
 	applied := strings.Join(targets, "\n")
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if gen != d.generation || (d.shouldRun != nil && !d.shouldRun()) {
+		return
+	}
 	if !complete && d.lastApplied != "" {
 		return
 	}

@@ -186,6 +186,9 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 	err := s.runner.trackDurableWrite(func() error {
 		var writeErr error
 		if req.WorkerSlot >= 1 {
+			if req.ExecutionGeneration == 0 {
+				return fmt.Errorf("%w: execution_generation is required", storage.ErrTestQuotaReservationConflict)
+			}
 			if workerStore, okW := s.store.(workerFencedQuotaReleasePersistence); okW && workerStore != nil {
 				held, res, writeErr = workerStore.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(
 					r.Context(), term.ownerID, term.generation, req.TestID,
@@ -194,6 +197,7 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 				)
 				return writeErr
 			}
+			return fmt.Errorf("%w: durable store does not support worker-term-fenced quota release", storage.ErrTestQuotaReservationConflict)
 		}
 		held, res, writeErr = quotaStore.ReleaseTestQuotaReservationFloorIfLeaseHeld(
 			r.Context(), term.ownerID, term.generation, req.TestID,
@@ -569,16 +573,35 @@ func mergeRuntimeQuotaAdjustments(adjs ...runtimeQuotaAdjustment) runtimeQuotaAd
 	return merged
 }
 
+func (tr *TestRunner) newShrinkQuotaAdjustment(testID string, floor int, usedPrimaryRPC bool, execGen uint64) runtimeQuotaAdjustment {
+	adj := runtimeQuotaAdjustment{
+		applied:             true,
+		testID:              testID,
+		previousReserved:    floor,
+		usedPrimaryRPC:      usedPrimaryRPC,
+		executionGeneration: execGen,
+	}
+	if tr != nil {
+		adj.workerSlot = tr.runnerExecutionSlot()
+		if adj.executionGeneration == 0 && tr.leadership != nil {
+			_, adj.executionGeneration = tr.leadership.executionLeaseTerm()
+		}
+		if adj.executionGeneration == 0 {
+			tr.mu.RLock()
+			if cur := tr.tests[testID]; cur != nil && cur.executionSlot == adj.workerSlot && cur.executionGeneration > 0 {
+				adj.executionGeneration = cur.executionGeneration
+			}
+			tr.mu.RUnlock()
+		}
+	}
+	return adj
+}
+
 func (tr *TestRunner) ensureQuotaShrinkAdjustment(testID string, floor int, shrinkToFloor bool, adjs ...runtimeQuotaAdjustment) runtimeQuotaAdjustment {
 	merged := mergeRuntimeQuotaAdjustments(adjs...)
 	if shrinkToFloor {
 		if !merged.applied {
-			return runtimeQuotaAdjustment{
-				applied:          true,
-				testID:           testID,
-				usedPrimaryRPC:   tr != nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1,
-				previousReserved: floor,
-			}
+			return tr.newShrinkQuotaAdjustment(testID, floor, tr != nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1, 0)
 		}
 		if merged.previousReserved > floor {
 			merged.previousReserved = floor
@@ -820,6 +843,9 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 		}
 		err = tr.trackDurableWrite(func() error {
 			var writeErr error
+			if tr.durableExecutionFence && (adj.usedPrimaryRPC || adj.workerSlot >= 1) && adj.executionGeneration == 0 {
+				return errNotExecutionLeader
+			}
 			if workerStore, okW := tr.testStore.(workerFencedQuotaReleasePersistence); okW && workerStore != nil && adj.executionGeneration > 0 {
 				held, res, writeErr = workerStore.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(
 					ctx, term.ownerID, term.generation, adj.testID,
@@ -827,6 +853,9 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 					max(0, adj.previousReserved), floorVUsers, restoredWindowEnd, updateWindowEnd,
 				)
 				return writeErr
+			}
+			if tr.durableExecutionFence && (adj.usedPrimaryRPC || adj.workerSlot >= 1) {
+				return fmt.Errorf("durable store does not support worker-term-fenced quota release")
 			}
 			held, res, writeErr = quotaStore.ReleaseTestQuotaReservationFloorIfLeaseHeld(
 				ctx, term.ownerID, term.generation, adj.testID,
@@ -889,23 +918,40 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 	if tr == nil || !adj.applied || strings.TrimSpace(adj.testID) == "" {
 		return nil
 	}
-	if adj.executionGeneration == 0 && tr.leadership != nil {
-		if adj.usedPrimaryRPC {
-			if adj.workerSlot == 0 {
-				adj.workerSlot = tr.runnerExecutionSlot()
+	var (
+		retryTerms []executionLeaseTerm
+		captured   executionLeaseTerm
+		capErr     error
+	)
+	if tr.leadership != nil {
+		captured, capErr = tr.captureExecutionLeaseTerm()
+		if adj.executionGeneration == 0 {
+			if adj.usedPrimaryRPC {
+				if adj.workerSlot == 0 {
+					adj.workerSlot = tr.runnerExecutionSlot()
+				}
+				if capErr == nil {
+					adj.executionGeneration = captured.generation
+				}
+			} else if tr.runnerExecutionSlot() == 0 && capErr == nil {
+				adj.executionGeneration = captured.generation
 			}
-			_, adj.executionGeneration = tr.leadership.executionLeaseTerm()
-		} else if tr.runnerExecutionSlot() == 0 {
-			_, adj.executionGeneration = tr.leadership.executionLeaseTerm()
 		}
+	}
+	if tr.durableExecutionFence {
+		sameSlot := adj.workerSlot == tr.runnerExecutionSlot() || (tr.runnerExecutionSlot() == 0 && !adj.usedPrimaryRPC)
+		if capErr != nil || !captured.valid() || (sameSlot && adj.executionGeneration > 0 && captured.generation != adj.executionGeneration) {
+			return errNotExecutionLeader
+		}
+		retryTerms = []executionLeaseTerm{captured}
 	}
 	err := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), adj, floorVUsers, updateWindowEnd)
 	if err != nil {
-		if errors.Is(err, storage.ErrTestQuotaReservationConflict) {
+		if errors.Is(err, storage.ErrTestQuotaReservationConflict) || errors.Is(err, errNotExecutionLeader) {
 			return err
 		}
 		retryKey := fmt.Sprintf("quota-release:%s:%d", adj.testID, adj.workerSlot)
-		tr.enqueueTerminalRetry(retryKey, "release runtime quota reservation", func() error {
+		tr.enqueueTerminalRetryForTerms(retryKey, "release runtime quota reservation", func() error {
 			curFloor := floorVUsers
 			tr.mu.RLock()
 			if cur := tr.tests[adj.testID]; cur != nil {
@@ -919,7 +965,7 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 				return nil
 			}
 			return relErr
-		})
+		}, retryTerms)
 	}
 	return err
 }

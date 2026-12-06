@@ -130,6 +130,9 @@ func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlaceme
 		}
 		slot := *inst.ExecutionSlot
 		if slot == 0 {
+			if s.runner.isPrimaryExecutionLeader() && inst.ID != s.controllerID {
+				continue
+			}
 			sawSlotZeroInstance = true
 		}
 		if slot > maxOccupiedSlot {
@@ -176,7 +179,7 @@ func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlaceme
 		if !ownerOK {
 			continue
 		}
-		if slot > 0 && (target.ControllerID != inst.ID || !validatePeerInternalAddr(target.PeerAddr)) {
+		if target.ControllerID != inst.ID || (slot > 0 && !validatePeerInternalAddr(target.PeerAddr)) {
 			continue
 		}
 		if slot > 0 && s.isPeerMarkedUnreachable(inst.ID, target.PeerAddr, time.Now()) {

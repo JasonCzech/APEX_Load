@@ -28,13 +28,14 @@ const (
 // ControllerScaleOutConfig captures multi-controller scale-out startup
 // configuration loaded from environment variables.
 type ControllerScaleOutConfig struct {
-	Enabled     bool
-	Autoscaling bool
-	MaxSlots    int
-	Standbys    int
-	PeerKeyFile string
-	PeerScheme  string
-	PeerCAFile  string
+	Enabled           bool
+	Autoscaling       bool
+	MaxSlots          int
+	Standbys          int
+	PeerKeyFile       string
+	PeerScheme        string
+	PeerCAFile        string
+	PeerTLSServerName string
 }
 
 // PeerKeyRing holds the active and optional previous HMAC keys loaded from
@@ -90,7 +91,23 @@ func LoadControllerScaleOutConfig(getenv func(string) string) (ControllerScaleOu
 		return ControllerScaleOutConfig{}, fmt.Errorf("APEXLOAD_CONTROLLER_PEER_SCHEME=%q must be \"http\" or \"https\"", peerScheme)
 	}
 	cfg.PeerCAFile = strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_PEER_CA_FILE"))
+	cfg.PeerTLSServerName = strings.TrimSpace(getenv("APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME"))
+	if cfg.PeerTLSServerName != "" {
+		if strings.ContainsAny(cfg.PeerTLSServerName, " \t\r\n/\\:@") || strings.Contains(cfg.PeerTLSServerName, "://") ||
+			hasControlChars(cfg.PeerTLSServerName) {
+			return ControllerScaleOutConfig{}, fmt.Errorf("APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME=%q must be a DNS server name without scheme or port", cfg.PeerTLSServerName)
+		}
+	}
 	return cfg, nil
+}
+
+func hasControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateStartupPrerequisites checks scale-out preconditions that can be

@@ -4037,12 +4037,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 		effectiveAdj = mergeRuntimeQuotaAdjustments(prevAdj, quotaAdj, inherited)
 	}
 	if (targetVUsers < currentVUsers || opts.deferQuotaRelease) && !effectiveAdj.applied {
-		effectiveAdj = runtimeQuotaAdjustment{
-			applied:          true,
-			testID:           id,
-			usedPrimaryRPC:   tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1,
-			previousReserved: 0,
-		}
+		effectiveAdj = tr.newShrinkQuotaAdjustment(id, 0, tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1, 0)
 	}
 
 	startedAt := time.Now()
@@ -4074,12 +4069,10 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 	projectID := normalizeProjectID(test.ProjectID)
 	tr.mu.Unlock()
 	if hasPrev && newFloor < curReserved && !opts.deferQuotaRelease {
-		tr.releaseRuntimeQuotaAdjustmentBestEffort(runtimeQuotaAdjustment{
-			applied:          true,
-			testID:           id,
-			previousReserved: newFloor,
-			usedPrimaryRPC:   effectiveAdj.usedPrimaryRPC,
-		}, newFloor, false)
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(
+			tr.newShrinkQuotaAdjustment(id, newFloor, effectiveAdj.usedPrimaryRPC, effectiveAdj.executionGeneration),
+			newFloor, false,
+		)
 	}
 
 	tr.hub.BroadcastJSON(map[string]any{
@@ -4918,12 +4911,10 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 		}
 		tr.mu.RUnlock()
 		if needShrink {
-			tr.releaseRuntimeQuotaAdjustmentBestEffort(runtimeQuotaAdjustment{
-				applied:          true,
-				testID:           id,
-				previousReserved: shrinkFloor,
-				usedPrimaryRPC:   tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1,
-			}, shrinkFloor, false)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(
+				tr.newShrinkQuotaAdjustment(id, shrinkFloor, tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1, 0),
+				shrinkFloor, false,
+			)
 		}
 		unlockShrinkQuota()
 	}
@@ -6583,10 +6574,29 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 		}
 		unlockLifecycle()
 		excludedSlots := map[int]bool{}
-		var dispatchErr error
+		slotZeroBlocked := func() bool {
+			tr.mu.RLock()
+			cur := tr.tests[test.ID]
+			localPodBlocked := cur != nil
+			if localPodBlocked {
+				localPodBlocked, _ = tr.evaluateLocalPodPlacementBlockLocked(cur)
+			}
+			tr.mu.RUnlock()
+			return localPodBlocked || tr.startGeneratorAvailabilityErrorFor(test.ID) != nil
+		}
+		if slotZeroBlocked() {
+			excludedSlots[0] = true
+		}
+		var (
+			dispatchErr         error
+			transitionedPending bool
+		)
 		for {
 			retryOther, err := tr.dispatchRemoteStartGrantWithFallback(context.Background(), pendingGrant, leaseTerm, func(refusedSlot int) bool {
 				excludedSlots[refusedSlot] = true
+				if !excludedSlots[0] && slotZeroBlocked() {
+					excludedSlots[0] = true
+				}
 				retrySel, retryErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, StartTestOptions{}, false, excludedSlots)
 				return retryErr == nil && retrySel.Candidate != nil
 			})
@@ -6594,18 +6604,28 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 				dispatchErr = err
 				break
 			}
+			if !excludedSlots[0] && slotZeroBlocked() {
+				excludedSlots[0] = true
+			}
 			altSel, altErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, StartTestOptions{}, false, excludedSlots)
 			if altErr != nil || altSel.Candidate == nil {
 				dispatchErr = errNoUsableGenerator
 				break
 			}
 			if altSel.Candidate.Slot == 0 {
+				if slotZeroBlocked() {
+					excludedSlots[0] = true
+					continue
+				}
 				dispatchErr = tr.startTestWithOptionsAndExpectedTermCore(test.ID, StartTestOptions{}, &leaseTerm)
 				break
 			}
 			nextGrant, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), test.ID, *altSel.Candidate, StartTestOptions{}, leaseTerm)
 			if grantErr != nil || nextGrant == nil {
 				dispatchErr = grantErr
+				if grantErr == nil && nextGrant == nil {
+					transitionedPending = true
+				}
 				break
 			}
 			pendingGrant = nextGrant
@@ -6630,6 +6650,9 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 					tr.mu.Unlock()
 				}
 			}
+		}
+		if dispatchErr != nil || transitionedPending {
+			tr.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(test.ID, dispatchErr, leaseTerm)
 		}
 		return
 	}
@@ -7466,29 +7489,49 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			}
 			if selection.Candidate.Slot == 0 {
 				localPodBlocked := false
+				localPodReason := ""
 				tr.mu.RLock()
 				if cur := tr.tests[pendingID]; cur != nil {
-					localPodBlocked, _ = tr.evaluateLocalPodPlacementBlockLocked(cur)
+					localPodBlocked, localPodReason = tr.evaluateLocalPodPlacementBlockLocked(cur)
 				}
 				tr.mu.RUnlock()
 				gateErr := tr.startGeneratorAvailabilityErrorFor(pendingID)
 				if gateErr != nil || localPodBlocked {
+					var (
+						altSel slotSelectionResult
+						altErr error
+					)
 					if excludedSlots == nil || !excludedSlots[0] {
 						if excludedSlots == nil {
 							excludedSlots = make(map[int]bool)
 						}
 						excludedSlots[0] = true
-						if altSel, altErr := tr.selectEligibleSlotExcludingForTest(context.Background(), pendingID, StartTestOptions{}, true, excludedSlots); altErr == nil && altSel.Candidate != nil {
+						altSel, altErr = tr.selectEligibleSlotExcludingForTest(context.Background(), pendingID, StartTestOptions{}, true, excludedSlots)
+						if altErr == nil && altSel.Candidate != nil {
 							goto retrySlotSelection
 						}
 					}
+					deferredPending[pendingID] = struct{}{}
 					if gateErr != nil {
 						tr.setSlotGeneratorWaitBackoff(0)
-						deferredPending[pendingID] = struct{}{}
 						deferredRetryable = true
 						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 						continue
 					}
+					reason := firstNonEmpty(strings.TrimSpace(localPodReason), "waiting for controller capacity")
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, reason, leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					if altErr == nil {
+						if altSel.ControllerCapacityWait {
+							tr.setTestIntendedSlotBestEffort(context.Background(), pendingID, altSel.IntendedSlot, leaseTerm)
+						}
+						if altSel.AllCandidatesInBackoff {
+							deferredRetryable = true
+							tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+						}
+					}
+					continue
 				}
 			} else {
 				if _, err := tr.validateScriptShakeoutPassForStart(pendingID, StartTestOptions{}, &leaseTerm); err != nil {
@@ -7629,6 +7672,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		pending = tr.tests[pendingID]
 		if pending == nil || pending.Status != "PENDING" {
 			tr.mu.Unlock()
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		shakeoutAlreadyPassed := pending.StartAuthorization != nil && scriptShakeoutPassAllows(pending.StartAuthorization.ScriptShakeoutPass) &&
@@ -7831,12 +7875,14 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		pending = tr.tests[pendingID]
 		if pending == nil || pending.Status != "PENDING" {
 			tr.mu.Unlock()
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		// A preparation request is still deciding this run; promotion would
 		// start it as an ordinary run that inherits the preparation.
 		if pending.preparationID != "" {
 			tr.mu.Unlock()
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		if !tr.executionLeaseTermLocallyCurrent(leaseTerm) {
@@ -7927,6 +7973,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				}
 			}
 			tr.mu.Unlock()
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		now := promotionAt

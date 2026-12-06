@@ -1133,6 +1133,8 @@ func isLongForwardedSyncRoute(path string) bool {
 	case "/api/v1/scripts/replay",
 		"/api/v1/scripts/{id}/replay",
 		"/api/v1/scripts/import/recorder/replay",
+		"/api/v1/scripts/import/enterprise-script-archive",
+		"/api/v1/scripts/import/enterprise-script-archive/validate",
 		"/api/v1/scripts/{id}/diagnose-replay",
 		"/api/v1/scripts/browser-to-http/preview":
 		return true
@@ -1159,19 +1161,28 @@ func (s *Server) buildPeerHTTPTransport(headerTimeout time.Duration) (*http.Tran
 	}
 	tr.TLSHandshakeTimeout = dialTimeout
 	tr.ResponseHeaderTimeout = headerTimeout
-	if caPath := strings.TrimSpace(s.scaleOutPeerCAFile); caPath != "" {
-		pemBytes, err := os.ReadFile(caPath)
-		if err != nil {
-			return nil, fmt.Errorf("read peer CA file %q: %w", caPath, err)
+	caPath := strings.TrimSpace(s.scaleOutPeerCAFile)
+	serverName := strings.TrimSpace(s.scaleOutPeerTLSServerName)
+	if caPath != "" || serverName != "" {
+		tlsCfg := &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			ServerName: serverName,
 		}
-		pool, err := x509.SystemCertPool()
-		if err != nil || pool == nil {
-			pool = x509.NewCertPool()
+		if caPath != "" {
+			pemBytes, err := os.ReadFile(caPath)
+			if err != nil {
+				return nil, fmt.Errorf("read peer CA file %q: %w", caPath, err)
+			}
+			pool, err := x509.SystemCertPool()
+			if err != nil || pool == nil {
+				pool = x509.NewCertPool()
+			}
+			if !pool.AppendCertsFromPEM(pemBytes) {
+				return nil, fmt.Errorf("parse certificates from peer CA file %q", caPath)
+			}
+			tlsCfg.RootCAs = pool
 		}
-		if !pool.AppendCertsFromPEM(pemBytes) {
-			return nil, fmt.Errorf("parse certificates from peer CA file %q", caPath)
-		}
-		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		tr.TLSClientConfig = tlsCfg
 	}
 	return tr, nil
 }
@@ -1813,6 +1824,7 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 	case "stop-test":
 		s.handleInternalStopTest(w, r)
 	case "execute-start-grant":
+		extendForwardedPeerDeadlines(w, r)
 		s.handleInternalExecuteStartGrant(w, r)
 	case "grant-wake":
 		s.handleInternalGrantWake(w, r)
@@ -1843,38 +1855,39 @@ func (s *Server) postInternalPeerCommand(ctx context.Context, targetSlot int, co
 	if target.Unavailable || target.Local || strings.TrimSpace(target.PeerAddr) == "" {
 		return http.StatusServiceUnavailable, fmt.Errorf("slot %d peer unavailable", targetSlot)
 	}
-	statusCode, err := s.postInternalPeerCommandToAddr(ctx, target.PeerAddr, command, reqBody, respOut, maxRespBytes)
+	statusCode, peerUnreachable, err := s.postInternalPeerCommandToControllerAddr(ctx, target.ControllerID, target.PeerAddr, command, reqBody, respOut, maxRespBytes)
 	if err == nil {
-		s.clearPeerUnreachable(target.ControllerID, target.PeerAddr)
 		return statusCode, nil
 	}
-	if statusCode == http.StatusServiceUnavailable {
-		if ctx == nil || !errors.Is(ctx.Err(), context.Canceled) {
-			s.markPeerUnreachable(target.ControllerID, target.PeerAddr)
-		}
+	if statusCode == http.StatusServiceUnavailable && peerUnreachable {
 		s.evictSlotPeerIfController(target.Slot, target.ControllerID)
 	}
 	return statusCode, err
 }
 
 func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr string, command string, reqBody any, respOut any, maxRespBytes int64) (int, error) {
+	statusCode, _, err := s.postInternalPeerCommandToControllerAddr(ctx, "", peerAddr, command, reqBody, respOut, maxRespBytes)
+	return statusCode, err
+}
+
+func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, controllerID string, peerAddr string, command string, reqBody any, respOut any, maxRespBytes int64) (int, bool, error) {
 	if s == nil || !s.scaleOutEnabled {
-		return http.StatusServiceUnavailable, errors.New("scale-out routing unavailable")
+		return http.StatusServiceUnavailable, false, errors.New("scale-out routing unavailable")
 	}
 	command = strings.TrimSpace(command)
 	if command == "" {
-		return http.StatusBadRequest, errors.New("internal peer command is required")
+		return http.StatusBadRequest, false, errors.New("internal peer command is required")
 	}
 	peerAddr = strings.TrimSpace(peerAddr)
 	if peerAddr == "" {
-		return http.StatusServiceUnavailable, errors.New("peer address is required")
+		return http.StatusServiceUnavailable, false, errors.New("peer address is required")
 	}
 	if s.peerKeyRing == nil {
-		return http.StatusServiceUnavailable, errors.New("peer key ring unavailable")
+		return http.StatusServiceUnavailable, false, errors.New("peer key ring unavailable")
 	}
 	ring, ringErr := s.peerKeyRing.currentRing()
 	if ringErr != nil || len(ring.Active) == 0 {
-		return http.StatusServiceUnavailable, fmt.Errorf("active peer key unavailable: %w", ringErr)
+		return http.StatusServiceUnavailable, false, fmt.Errorf("active peer key unavailable: %w", ringErr)
 	}
 	useLongTransport := command == "execute-start-grant"
 	if !useLongTransport && ctx != nil {
@@ -1892,14 +1905,14 @@ func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr str
 		tr, trErr = s.getPeerHTTPTransport()
 	}
 	if trErr != nil {
-		return http.StatusServiceUnavailable, trErr
+		return http.StatusServiceUnavailable, false, trErr
 	}
 	var bodyBytes []byte
 	if reqBody != nil {
 		var err error
 		bodyBytes, err = json.Marshal(reqBody)
 		if err != nil {
-			return http.StatusBadRequest, fmt.Errorf("marshal internal peer command %s: %w", command, err)
+			return http.StatusBadRequest, false, fmt.Errorf("marshal internal peer command %s: %w", command, err)
 		}
 	}
 	targetURL := &url.URL{
@@ -1909,7 +1922,7 @@ func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr str
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL.String(), bytes.NewReader(bodyBytes))
 	if err != nil {
-		return http.StatusInternalServerError, err
+		return http.StatusInternalServerError, false, err
 	}
 	req.GetBody = func() (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(bodyBytes)), nil
@@ -1925,23 +1938,26 @@ func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr str
 	client := &http.Client{Transport: tr}
 	res, err := client.Do(req)
 	if err != nil {
+		peerUnreachable := false
 		if ctx == nil || ctx.Err() == nil {
 			var netErr net.Error
 			isPostDialTimeout := errors.As(err, &netErr) && netErr.Timeout() && !isPeerDialError(err)
 			if !isPostDialTimeout || command == "ping" {
-				s.markPeerUnreachable("", peerAddr)
+				s.markPeerUnreachable(controllerID, peerAddr)
+				peerUnreachable = true
 			} else if s.peerKeyRing != nil {
 				probeCtx, probeCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-				code, pingErr := s.postInternalPeerCommandToAddr(probeCtx, peerAddr, "ping", nil, nil, 4096)
+				code, _, pingErr := s.postInternalPeerCommandToControllerAddr(probeCtx, controllerID, peerAddr, "ping", nil, nil, 4096)
 				probeCancel()
 				if pingErr != nil || code >= http.StatusInternalServerError {
-					s.markPeerUnreachable("", peerAddr)
+					s.markPeerUnreachable(controllerID, peerAddr)
+					peerUnreachable = true
 				}
 			}
 		}
-		return http.StatusServiceUnavailable, err
+		return http.StatusServiceUnavailable, peerUnreachable, err
 	}
-	s.clearPeerUnreachable("", peerAddr)
+	s.clearPeerUnreachable(controllerID, peerAddr)
 	defer res.Body.Close()
 	if maxRespBytes <= 0 {
 		maxRespBytes = internalCommandMaxBodyBytes
@@ -1949,15 +1965,15 @@ func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr str
 	limited := io.LimitReader(res.Body, maxRespBytes+1)
 	rawResp, readErr := io.ReadAll(limited)
 	if readErr != nil {
-		return res.StatusCode, readErr
+		return res.StatusCode, false, readErr
 	}
 	if int64(len(rawResp)) > maxRespBytes {
-		return http.StatusBadGateway, fmt.Errorf("internal peer command %s response exceeded %d bytes", command, maxRespBytes)
+		return http.StatusBadGateway, false, fmt.Errorf("internal peer command %s response exceeded %d bytes", command, maxRespBytes)
 	}
 	if respOut != nil && len(bytes.TrimSpace(rawResp)) > 0 {
 		if err := json.Unmarshal(rawResp, respOut); err != nil {
-			return res.StatusCode, fmt.Errorf("decode internal peer command %s response: %w", command, err)
+			return res.StatusCode, false, fmt.Errorf("decode internal peer command %s response: %w", command, err)
 		}
 	}
-	return res.StatusCode, nil
+	return res.StatusCode, false, nil
 }

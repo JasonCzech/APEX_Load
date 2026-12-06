@@ -256,9 +256,11 @@ type TestRunner struct {
 	retiredRuntimeSecrets retiredRuntimeSecretLog
 	// secretReferenceMutations is shared with Server so every durable script
 	// mutation path fences the usage snapshots used by secret create/rotation.
-	secretReferenceMutations  *projectMutationCoordinator
-	shuttingDown              bool
-	mu                        sync.RWMutex
+	secretReferenceMutations *projectMutationCoordinator
+	shuttingDown             bool
+	shutdownOnce             sync.Once
+	shutdownCh               chan struct{}
+	mu                       sync.RWMutex
 	scriptMutationMu          contentmutation.Coordinator
 	scenarioMutationMu        contentmutation.Coordinator
 	compatCreateMu            sync.Mutex
@@ -2506,6 +2508,7 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 		deletingProjects:             make(map[string]struct{}),
 		projectDeletionUnlock:        make(map[string]func()),
 		secretReferenceMutations:     &projectMutationCoordinator{},
+		shutdownCh:                   make(chan struct{}),
 		hub:                          hub,
 		maxTests:                     maxTests,
 		defaultMaxTests:              maxTests,

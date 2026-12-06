@@ -162,3 +162,39 @@ func TestSlotAwareLeaseQueryAndFinishedProvisioningRequests(t *testing.T) {
 		t.Fatalf("active provisioning_requests must block scale-out disable: %+v", blockers)
 	}
 }
+
+func TestSchedulerLeaseSlotAwareContextHonored(t *testing.T) {
+	store, err := NewSQLiteStore(":memory:")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	ctxFalse := WithSlotAwareLease(context.Background(), false)
+	acquired, lease, err := store.TryAcquireSchedulerLeaseTermContext(ctxFalse, ExecutionLeaseName, "owner-non-scaleout", time.Time{}, 10*time.Second)
+	if err != nil || !acquired || lease == nil {
+		t.Fatalf("acquire slotAware=false = (%v, %+v, %v)", acquired, lease, err)
+	}
+	if lease.SlotAware {
+		t.Fatalf("expected lease.SlotAware=false when WithSlotAwareLease(ctx, false), got true")
+	}
+	var storedSlotAware int
+	if err := store.db.QueryRow(`SELECT COALESCE(slot_aware, 0) FROM scheduler_leases WHERE name = ?`, ExecutionLeaseName).Scan(&storedSlotAware); err != nil {
+		t.Fatalf("read stored slot_aware: %v", err)
+	}
+	if storedSlotAware != 0 {
+		t.Fatalf("stored slot_aware after false acquire = %d, want 0", storedSlotAware)
+	}
+	if err := store.ReleaseSchedulerLeaseContext(ctxFalse, ExecutionLeaseName, "owner-non-scaleout"); err != nil {
+		t.Fatalf("ReleaseSchedulerLeaseContext: %v", err)
+	}
+
+	ctxTrue := WithSlotAwareLease(context.Background(), true)
+	acquired, lease, err = store.TryAcquireSchedulerLeaseTermContext(ctxTrue, ExecutionLeaseName, "owner-scaleout", time.Time{}, 10*time.Second)
+	if err != nil || !acquired || lease == nil {
+		t.Fatalf("acquire slotAware=true = (%v, %+v, %v)", acquired, lease, err)
+	}
+	if !lease.SlotAware {
+		t.Fatalf("expected lease.SlotAware=true when WithSlotAwareLease(ctx, true), got false")
+	}
+}

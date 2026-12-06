@@ -79,6 +79,9 @@ func runController() (runErr error) {
 	if err != nil {
 		return err
 	}
+	if err := resolveControllerScaleOutPeerScheme(&scaleOutConfig, tlsCertFile, os.Getenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR")); err != nil {
+		return err
+	}
 	if applied, value, err := applyTLSCompatibilityDefaults(os.Getenv, os.Setenv); err != nil {
 		slog.Warn("failed to apply TLS compatibility defaults", "err", err)
 	} else if applied {
@@ -230,6 +233,7 @@ func runController() (runErr error) {
 		ScaleOutPeerKeyFile:            scaleOutConfig.PeerKeyFile,
 		ScaleOutPeerScheme:             scaleOutConfig.PeerScheme,
 		ScaleOutPeerCAFile:             scaleOutConfig.PeerCAFile,
+		ScaleOutPeerTLSServerName:      scaleOutConfig.PeerTLSServerName,
 		TLSCertFile:                    tlsCertFile,
 		TLSKeyFile:                     tlsKeyFile,
 		ActiveEndpointPublisher:        activeEndpointPublisher,
@@ -761,6 +765,19 @@ func controllerEndpointPort(bindAddr string) (int32, error) {
 		return 0, fmt.Errorf("controller bind address %q has an invalid port", bindAddr)
 	}
 	return int32(port), nil
+}
+
+func resolveControllerScaleOutPeerScheme(cfg *config.ControllerScaleOutConfig, tlsCertFile string, internalAddr string) error {
+	if cfg == nil || !cfg.Enabled || strings.TrimSpace(tlsCertFile) == "" || strings.TrimSpace(internalAddr) != "" {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.PeerScheme)) {
+	case "http":
+		return fmt.Errorf("APEXLOAD_CONTROLLER_PEER_SCHEME=http conflicts with APEXLOAD_CONTROLLER_TLS_CERT_FILE when peers connect to the TLS listener")
+	case "":
+		cfg.PeerScheme = "https"
+	}
+	return nil
 }
 
 func loadControllerTLSConfig(getenv func(string) string) (string, string, error) {

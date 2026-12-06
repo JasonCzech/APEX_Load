@@ -133,6 +133,9 @@ controller:
     # Optional Secret holding tls.crt and tls.key for the controller pod HTTPS
     # listener (APEXLOAD_CONTROLLER_TLS_CERT_FILE / APEXLOAD_CONTROLLER_TLS_KEY_FILE).
     peerTLSSecretName: ""
+    # Optional TLS ServerName override verified by peers connecting to Pod IPs
+    # (defaults to apexload-controller.<namespace>.svc.cluster.local when peerTLSSecretName is set).
+    peerTLSServerName: ""
   # Startup probe on /api/v1/system/health (the liveness endpoint). Until it
   # succeeds, Kubernetes runs neither the liveness nor the readiness probe.
   # The first start on an empty PostgreSQL schema builds the whole baseline in

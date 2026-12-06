@@ -51,7 +51,8 @@ chart default while explicit false values remain false.
       "peerScheme" ""
       "peerCASecretName" ""
       "peerCASecretKey" "ca.crt"
-      "peerTLSSecretName" "" -}}
+      "peerTLSSecretName" ""
+      "peerTLSServerName" "" -}}
 {{- range $key := keys $effective -}}
 {{- if hasKey $configured $key -}}
 {{- $val := get $configured $key -}}

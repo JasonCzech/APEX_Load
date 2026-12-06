@@ -1742,7 +1742,11 @@ func (tr *TestRunner) executionPlanRetryAllowed(leaseTerms ...executionLeaseTerm
 func (tr *TestRunner) waitExecutionPlanRetry(delay time.Duration, leaseTerms ...executionLeaseTerm) bool {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
-	<-timer.C
+	select {
+	case <-timer.C:
+	case <-tr.shutdownDone():
+		return false
+	}
 	return tr.executionPlanRetryAllowed(leaseTerms...)
 }
 
