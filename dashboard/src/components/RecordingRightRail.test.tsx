@@ -96,6 +96,9 @@ describe('RecordingRightRail', () => {
 
     const rail = container.querySelector<HTMLElement>('[data-testid="recording-right-rail"]')
     expect(rail).not.toBeNull()
+    const tabLabels = Array.from(rail!.querySelectorAll<HTMLButtonElement>('[role="tab"]')).map(button => button.textContent?.trim())
+    expect(tabLabels).toContain('Help')
+    expect(tabLabels).not.toContain('Contextual help')
     expect(container.querySelector('[data-testid="recording-panel-help"]')).not.toBeNull()
 
     await clickTab('Configured')

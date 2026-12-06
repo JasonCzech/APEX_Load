@@ -917,7 +917,7 @@ describe('ScriptsAuthoringSurface Bruno destination integration', () => {
 
     const rail = () => container.querySelector('#scripts-import-right-rail')
     await vi.waitFor(() => {
-      expect(rail()?.textContent).toContain('OpenAPI / Swagger')
+      expect(rail()?.textContent).toContain('YAML Contract or Collection')
     })
 
     const clickLabel = async (label: string) => {
@@ -934,7 +934,7 @@ describe('ScriptsAuthoringSurface Bruno destination integration', () => {
     expect(rail()?.textContent).toContain('64.0 MB')
 
     await clickLabel('Back from Bruno')
-    expect(rail()?.textContent).toContain('OpenAPI / Swagger')
+    expect(rail()?.textContent).toContain('YAML Contract or Collection')
     expect(rail()?.textContent).toContain('20.0 MB')
   })
 

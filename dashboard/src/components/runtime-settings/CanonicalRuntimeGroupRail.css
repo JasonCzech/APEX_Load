@@ -1,6 +1,10 @@
 /* Canonical runtime settings header, group search, provenance legend and group rail.
    Shared by every surface that mounts CanonicalRuntimeGroupRail (the Author view and
    the scenario/group override editor, which does not load ScriptEditor.css). */
+.runtime-settings-editor {
+  container: runtime-editor / inline-size;
+  min-width: 0;
+}
 .runtime-canonical-header {
   display: flex;
   flex-wrap: wrap;
@@ -135,14 +139,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* At tablet width the pills keep to one row that scrolls sideways, instead of
-   wrapping to two rows above the group's first field. */
-@media (max-width: 1180px) {
+/* At tablet or narrow-container width the pills keep to one row that scrolls sideways,
+   instead of wrapping to two rows above the group's first field. */
+@container runtime-editor (max-width: 1180px) {
   .runtime-canonical-groups-rail {
     flex-wrap: nowrap;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: thin;
+    scroll-padding-inline: 12px;
     padding-bottom: 2px;
   }
   .runtime-canonical-group-pill {
@@ -176,10 +181,15 @@
   flex-wrap: nowrap;
   gap: 6px;
 }
-@media (max-width: 600px) {
+@container runtime-editor (max-width: 600px) {
   .runtime-canonical-header-compact .runtime-canonical-header-tools {
     flex-wrap: wrap;
   }
+}
+.runtime-canonical-header-tools .runtime-settings-modified-toggle {
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 .runtime-canonical-header-compact .runtime-canonical-group-search {
   flex: 1 1 130px;
@@ -193,7 +203,11 @@
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
+  scroll-padding-inline: 12px;
+  padding-inline-end: 12px;
   padding-bottom: 2px;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), rgba(0, 0, 0, 0.86));
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), rgba(0, 0, 0, 0.86));
 }
 .runtime-canonical-header-compact .runtime-canonical-group-pill {
   flex: 0 0 auto;

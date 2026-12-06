@@ -171,14 +171,24 @@ export default function DebugLoadComparisonPanel({ snapshot, source, active, sta
     {runList.length > 0 && <div className="debug-summary-issues-toolbar">
       <div className="debug-summary-issues-field">
         <label htmlFor={runId}>Load run</label>
-        <select id={runId} value={selected} onChange={event => setSelected(event.target.value)}>
+        <select
+          id={runId}
+          value={selected}
+          title={selectedRun ? runLabel(selectedRun) : 'Choose a load run'}
+          onChange={event => setSelected(event.target.value)}
+        >
           {!selected && <option value="">Choose a load run</option>}
           {runList.map(run => <option key={run.test_id} value={run.test_id} disabled={!run.archive_available}>{runLabel(run)}</option>)}
         </select>
       </div>
       <div className="debug-summary-issues-field">
         <label htmlFor={statId}>Load statistic</label>
-        <select id={statId} value={statistic} onChange={event => setStatistic(event.target.value as AmplificationStatistic)}>
+        <select
+          id={statId}
+          value={statistic}
+          title={AMPLIFICATION_STATISTIC_LABELS[statistic]}
+          onChange={event => setStatistic(event.target.value as AmplificationStatistic)}
+        >
           {AMPLIFICATION_STATISTICS.map(value => <option key={value} value={value}>{AMPLIFICATION_STATISTIC_LABELS[value]}</option>)}
         </select>
       </div>

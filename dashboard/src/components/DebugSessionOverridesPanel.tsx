@@ -371,17 +371,22 @@ export default function DebugSessionOverridesPanel({
     const emulationOwns = spec.path === 'http.user_agent' && Boolean(emulatedUserAgent)
     const overridden = isSessionOverridden(overrides, spec.path, effectiveMultiVUser)
     return (
-      <RuntimeOverrideField
+      <div
         key={spec.path}
-        path={spec.path}
-        label={spec.label}
-        provenance={!emulationOwns && overridden ? 'session_override' : inheritedDebugValue(spec.path, layers).provenance}
-        overridden={overridden}
-        onReset={() => reset(spec.path)}
+        onFocusCapture={() => onSelectField?.(spec.path)}
+        onClickCapture={() => onSelectField?.(spec.path)}
       >
-        {renderControl(spec)}
-        {blockedReason && <small className="form-hint" data-testid={`debug-session-field-note-${spec.path}`}>{blockedReason}</small>}
-      </RuntimeOverrideField>
+        <RuntimeOverrideField
+          path={spec.path}
+          label={spec.label}
+          provenance={!emulationOwns && overridden ? 'session_override' : inheritedDebugValue(spec.path, layers).provenance}
+          overridden={overridden}
+          onReset={() => reset(spec.path)}
+        >
+          {renderControl(spec)}
+          {blockedReason && <small className="form-hint" data-testid={`debug-session-field-note-${spec.path}`}>{blockedReason}</small>}
+        </RuntimeOverrideField>
+      </div>
     )
   }
 
@@ -443,7 +448,12 @@ export default function DebugSessionOverridesPanel({
             )}
             {fields.map(renderSpecField)}
             {showHeaders && (
-              <div className="full-width debug-session-header-overrides" data-catalog-path="config.http.default_headers">
+              <div
+                className="full-width debug-session-header-overrides"
+                data-catalog-path="config.http.default_headers"
+                onFocusCapture={() => onSelectField?.('http.default_headers')}
+                onClickCapture={() => onSelectField?.('http.default_headers')}
+              >
                 <span>{DEBUG_HEADER_EDITOR_LABEL}</span>
                 {headerRows.map(row => {
                   const scriptValue = scriptDefaultHeaderValue(script.config, row.name)

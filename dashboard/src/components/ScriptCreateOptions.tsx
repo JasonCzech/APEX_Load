@@ -7,11 +7,13 @@ import { useApi } from '../hooks/useApi'
 import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
 import PageViewToggle from './PageViewToggle'
 import WorkspaceCompanionRail, { type WorkspaceHelpTopic } from './ux/WorkspaceCompanionRail'
-import { useWorkspaceCompanionRailState } from './ux/workspaceCompanionRailState'
+import { useWorkspaceCompanionRailState, useWorkspaceHelpSelection, type WorkspaceHelpTopicTarget } from './ux/workspaceCompanionRailState'
+import { resolveScriptBuilderHelpTopic } from './scriptBuilderHelpCatalog'
 import { HealthCountBadge, ObjectInfoBadge, ScriptHealthBadge } from './LibraryRowBadges'
 import { authoringHealthCounts, prioritizeHealthInputs } from './authoringHealthInputs'
 import { SortIndicator } from './SortIndicator'
 import './ImportWorkflowGuide.css'
+import './ux/WorkspaceDataTable.css'
 
 interface Props {
   projectId?: string
@@ -397,6 +399,8 @@ export default function ScriptCreateOptions({
   const api = useApi()
   const hasTopbarContributionProvider = useHasTopbarContributionProvider()
   const companionRail = useWorkspaceCompanionRailState('apexload.scriptCreate')
+  const [selectedHelpTarget, setSelectedHelpTarget] = useState<WorkspaceHelpTopicTarget | null>(null)
+  const { callbackRef: helpSelectionCallbackRef } = useWorkspaceHelpSelection(setSelectedHelpTarget)
   const [templates, setTemplates] = useState<AuthoringTemplate[]>([])
   const [components, setComponents] = useState<AuthoringComponent[]>([])
   // Templates and blocks load together; until they do (or if they fail) the
@@ -775,9 +779,23 @@ export default function ScriptCreateOptions({
     }
   }, [activeWorkflow, startNewCategory])
 
+  const activeHelpTopic = useMemo(
+    () => resolveScriptBuilderHelpTopic(selectedHelpTarget?.key, {
+      scripts,
+      templates,
+      components,
+      importSurfaces: visibleImportSurfaces,
+      editors: blankEditorRows,
+    }),
+    [blankEditorRows, components, scripts, selectedHelpTarget?.key, templates, visibleImportSurfaces],
+  )
+
   return (
     <div className="page">
-      <div className={`workspace-companion-layout${companionRail.collapsed ? ' right-rail-collapsed' : ''}`}>
+      <div
+        ref={helpSelectionCallbackRef}
+        className={`workspace-companion-layout${companionRail.collapsed ? ' right-rail-collapsed' : ''}`}
+      >
         <div className="workspace-companion-main">
       <div className="page-header">
         <div>
@@ -815,36 +833,38 @@ export default function ScriptCreateOptions({
           <div className="script-workflow-tabs-panel">
             <TabList className="script-workflow-tabs" aria-label="Script creation workflows">
               {workflowTabs.map(tab => (
-                <button
+                <div
                   key={tab.id}
-                  type="button"
-                  role="tab"
-                  id={`${idPrefix}-tab-${tab.id}`}
-                  aria-selected={activeWorkflow === tab.id}
-                  aria-controls={activeWorkflow === tab.id ? `${idPrefix}-panel-${tab.id}` : undefined}
-                  aria-describedby={`${idPrefix}-tab-${tab.id}-detail`}
-                  tabIndex={activeWorkflow === tab.id ? 0 : -1}
-                  className={`script-workflow-card ${activeWorkflow === tab.id ? 'active' : ''}`}
-                  onClick={() => setActiveWorkflow(tab.id)}
+                  role="none"
+                  className={`script-workflow-card-wrap${activeWorkflow === tab.id ? ' active' : ''}`}
                 >
-                  <strong id={`${idPrefix}-tab-${tab.id}-label`}>{tab.label}</strong>
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    id={`${idPrefix}-tab-${tab.id}`}
+                    aria-selected={activeWorkflow === tab.id}
+                    aria-controls={activeWorkflow === tab.id ? `${idPrefix}-panel-${tab.id}` : undefined}
+                    aria-describedby={`${idPrefix}-tab-${tab.id}-detail`}
+                    tabIndex={activeWorkflow === tab.id ? 0 : -1}
+                    className={`script-workflow-card ${activeWorkflow === tab.id ? 'active' : ''}`}
+                    data-help-topic={`workflow.${tab.id}`}
+                    onClick={() => setActiveWorkflow(tab.id)}
+                  >
+                    <strong id={`${idPrefix}-tab-${tab.id}-label`}>{tab.label}</strong>
+                  </button>
+                  <small id={`${idPrefix}-tab-${tab.id}-detail`} className="script-workflow-card-detail">{tab.detail}</small>
+                </div>
               ))}
             </TabList>
-            <div className="script-workflow-details">
-              {workflowTabs.map(tab => (
-                <small key={tab.id} id={`${idPrefix}-tab-${tab.id}-detail`} className={`script-workflow-card-detail ${activeWorkflow === tab.id ? 'active' : ''}`}>{tab.detail}</small>
-              ))}
-            </div>
           </div>
         )}
         {featureEnabled('script_builder.browser_recording') && (
           <div className="script-workflow-card-wrap script-workflow-link-wrap">
-            <button type="button" className="script-workflow-card script-workflow-link" aria-describedby={`${idPrefix}-record-detail`} onClick={onOpenRecorder}>
+            <button type="button" className="script-workflow-card script-workflow-link" aria-describedby={`${idPrefix}-record-detail`} data-help-topic="workflow.record" onClick={onOpenRecorder}>
               <strong id={`${idPrefix}-record-label`}>Record</strong>
-              <span className="script-workflow-link-arrow" aria-hidden="true">→</span>
             </button>
             <small id={`${idPrefix}-record-detail`} className="script-workflow-card-detail">Opens Recording Studio to capture a user journey and review it before save.</small>
+            <span className="script-workflow-link-arrow" aria-hidden="true">→</span>
           </div>
         )}
       </div>
@@ -858,7 +878,7 @@ export default function ScriptCreateOptions({
               <p>Choose a saved script to open a new editable copy. Saving creates a separate script; the original remains unchanged.</p>
             </div>
             <div className="script-create-existing-toolbar">
-              <label>
+              <label data-help-topic="copy.search">
                 <span>Search scripts</span>
                 <input
                   type="search" autoComplete="off"
@@ -867,7 +887,7 @@ export default function ScriptCreateOptions({
                   placeholder="Find by script, protocol, release, health, or version…"
                 />
               </label>
-              <label>
+              <label data-help-topic="copy.protocol">
                 <span>Protocol</span>
                 <select value={existingScriptProtocol} onChange={event => setExistingScriptProtocol(event.target.value)}>
                   <option value="all">All protocols</option>
@@ -876,7 +896,7 @@ export default function ScriptCreateOptions({
                   ))}
                 </select>
               </label>
-              <label>
+              <label data-help-topic="copy.health">
                 <span>Health</span>
                 <select value={existingScriptHealth} onChange={event => setExistingScriptHealth(event.target.value)}>
                   <option value="all">All health</option>
@@ -885,13 +905,13 @@ export default function ScriptCreateOptions({
                   ))}
                 </select>
               </label>
-              <button type="button" className="script-create-existing-reset" onClick={resetExistingScriptFilters}>Reset</button>
+              <button type="button" className="script-create-existing-reset" data-help-topic="copy.reset" onClick={resetExistingScriptFilters}>Reset</button>
             </div>
             <div className="script-create-existing-summary">
               {visibleExistingScripts.length} of {scripts.length} script{scripts.length === 1 ? '' : 's'}
             </div>
             {canMigrateSecrets && sourceSecretMigrationAllowed && (
-              <label className="credentials-source-migration script-create-secret-migration">
+              <label className="credentials-source-migration script-create-secret-migration" data-help-topic="copy.migrate-secrets">
                 <input
                   type="checkbox"
                   checked={migrateExistingSecrets}
@@ -904,17 +924,17 @@ export default function ScriptCreateOptions({
               </label>
             )}
             {scripts.length > 0 ? (
-              <div className="script-create-existing-table-wrap">
-                <table className="script-create-existing-table">
+              <div className="script-create-existing-table-wrap workspace-table-scroll">
+                <table className="script-create-existing-table workspace-data-table">
                   <thead>
                     <tr>
-                      <th aria-sort={existingAriaSort('name')}><button type="button" onClick={() => requestExistingScriptSort('name')}>{renderExistingSortLabel('name', 'Script')}</button></th>
-                      <th aria-sort={existingAriaSort('health')}><button type="button" onClick={() => requestExistingScriptSort('health')}>{renderExistingSortLabel('health', 'Health')}</button></th>
-                      <th aria-sort={existingAriaSort('usage')}><button type="button" onClick={() => requestExistingScriptSort('usage')}>{renderExistingSortLabel('usage', 'Usage')}</button></th>
-                      <th aria-sort={existingAriaSort('associated_releases')}><button type="button" onClick={() => requestExistingScriptSort('associated_releases')}>{renderExistingSortLabel('associated_releases', 'Run releases')}</button></th>
-                      <th aria-sort={existingAriaSort('created_at')}><button type="button" onClick={() => requestExistingScriptSort('created_at')}>{renderExistingSortLabel('created_at', 'Created')}</button></th>
-                      <th aria-sort={existingAriaSort('last_run')}><button type="button" onClick={() => requestExistingScriptSort('last_run')}>{renderExistingSortLabel('last_run', 'Last run')}</button></th>
-                      <th>Actions</th>
+                      <th scope="col" aria-sort={existingAriaSort('name')}><button type="button" data-help-topic="copy.col.name" onClick={() => requestExistingScriptSort('name')}>{renderExistingSortLabel('name', 'Script')}</button></th>
+                      <th scope="col" aria-sort={existingAriaSort('health')}><button type="button" data-help-topic="copy.col.health" onClick={() => requestExistingScriptSort('health')}>{renderExistingSortLabel('health', 'Health')}</button></th>
+                      <th scope="col" aria-sort={existingAriaSort('usage')}><button type="button" data-help-topic="copy.col.usage" onClick={() => requestExistingScriptSort('usage')}>{renderExistingSortLabel('usage', 'Usage')}</button></th>
+                      <th scope="col" aria-sort={existingAriaSort('associated_releases')}><button type="button" data-help-topic="copy.col.releases" onClick={() => requestExistingScriptSort('associated_releases')}>{renderExistingSortLabel('associated_releases', 'Run releases')}</button></th>
+                      <th scope="col" aria-sort={existingAriaSort('created_at')}><button type="button" data-help-topic="copy.col.created" onClick={() => requestExistingScriptSort('created_at')}>{renderExistingSortLabel('created_at', 'Created')}</button></th>
+                      <th scope="col" aria-sort={existingAriaSort('last_run')}><button type="button" data-help-topic="copy.col.last_run" onClick={() => requestExistingScriptSort('last_run')}>{renderExistingSortLabel('last_run', 'Last run')}</button></th>
+                      <th scope="col" className="workspace-col-actions">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -923,7 +943,7 @@ export default function ScriptCreateOptions({
                       const scenarioRunReleases = scenarioRunReleaseList(script)
                       const runReleases = releaseList(script)
                       return (
-                        <tr key={script.id}>
+                        <tr key={script.id} data-help-topic={`copy.row:${script.id}`}>
                           <td className="cell-name">
                             <button type="button" className="script-create-existing-name" onClick={() => startExistingScript(script)}>
                               {script.name}
@@ -952,8 +972,8 @@ export default function ScriptCreateOptions({
                           </td>
                           <td className="cell-muted">{formatShortDate(script.created_at)}</td>
                           <td className="cell-muted">{formatShortDate(script.last_run_at)}</td>
-                          <td style={{ textAlign: 'right' }}>
-                            <button type="button" className="script-create-existing-action" onClick={() => startExistingScript(script)}>Copy</button>
+                          <td className="workspace-col-actions">
+                            <button type="button" className="script-create-existing-action" aria-label={`Copy ${script.name}`} onClick={() => startExistingScript(script)}>Copy</button>
                           </td>
                         </tr>
                       )
@@ -987,6 +1007,7 @@ export default function ScriptCreateOptions({
                   aria-selected={startNewCategory === tab.id}
                   aria-controls={startNewCategory === tab.id ? `${idPrefix}-start-cat-panel-${tab.id}` : undefined}
                   className={startNewCategory === tab.id ? 'active' : ''}
+                  data-help-topic={`create.cat.${tab.id}`}
                   onClick={() => setStartNewCategory(tab.id)} tabIndex={(startNewCategory === tab.id) ? 0 : -1}
                 >
                   <span id={`${idPrefix}-start-cat-tab-${tab.id}-label`}>{tab.label}</span>
@@ -1002,10 +1023,10 @@ export default function ScriptCreateOptions({
                 role="tabpanel"
                 aria-labelledby={`${idPrefix}-start-cat-tab-templates-label`}
               >
-                <h3>Starter templates</h3>
+                <h3 className="sr-only">Starter templates</h3>
                 {authoringCatalog.status !== 'ready' ? authoringCatalogState : templates.length > 0 ? (
-                  <div className="script-create-table-list">
-                    <table>
+                  <div className="script-create-table-list workspace-table-scroll">
+                    <table className="workspace-data-table">
                       <thead>
                         <tr>
                           <th>Protocol</th>
@@ -1013,7 +1034,7 @@ export default function ScriptCreateOptions({
                           <th>Use case</th>
                           <th>Tags</th>
                           <th>Suggested scenario</th>
-                          <th style={{ textAlign: 'right' }}>Actions</th>
+                          <th className="workspace-col-actions">Actions</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1024,7 +1045,7 @@ export default function ScriptCreateOptions({
                           const visibleTagLimit = familyTemplate ? 2 : 3
                           const extraTagCount = Math.max(0, (template.tags?.length || 0) - visibleTagLimit)
                           return (
-                            <tr key={template.id}>
+                            <tr key={template.id} data-help-topic={`create.template:${template.id}`}>
                               <td><span className="script-create-type-badge inline">{template.protocol.toUpperCase()}</span></td>
                               <td className="cell-name">
                                 <div>{template.name}</div>
@@ -1051,7 +1072,7 @@ export default function ScriptCreateOptions({
                                   ? `${template.recommended_scenario.vusers || 1} VUsers / ${template.recommended_scenario.duration || 'script default'}`
                                   : 'Not specified'}
                               </td>
-                              <td style={{ textAlign: 'right' }}>
+                              <td className="workspace-col-actions">
                                 <button
                                   type="button"
                                   className="btn btn-sm btn-secondary"
@@ -1081,27 +1102,27 @@ export default function ScriptCreateOptions({
                 role="tabpanel"
                 aria-labelledby={`${idPrefix}-start-cat-tab-editors-label`}
               >
-                <h3>Blank & assisted editors</h3>
-                <div className="script-create-table-list">
-                  <table>
+                <h3 className="sr-only">Blank & assisted editors</h3>
+                <div className="script-create-table-list workspace-table-scroll">
+                  <table className="workspace-data-table">
                     <thead>
                       <tr>
                         <th>Type</th>
                         <th>Editor</th>
                         <th>Description</th>
-                        <th style={{ textAlign: 'right' }}>Actions</th>
+                        <th className="workspace-col-actions">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
                       {blankEditorRows.map(row => (
-                        <tr key={row.id}>
+                        <tr key={row.id} data-help-topic={`create.editor:${row.id}`}>
                           <td><span className={`script-create-type-badge inline ${row.typeClass || ''}`}>{row.type}</span></td>
                           <td className="cell-name">
                             {row.name}
                             {row.primary && <span className="tag-chip script-create-recommended">Recommended</span>}
                           </td>
                           <td><div className="script-create-table-description">{row.description}</div></td>
-                          <td style={{ textAlign: 'right' }}>
+                          <td className="workspace-col-actions">
                             <button
                               type="button"
                               className="btn btn-sm btn-secondary"
@@ -1127,22 +1148,22 @@ export default function ScriptCreateOptions({
                 role="tabpanel"
                 aria-labelledby={`${idPrefix}-start-cat-tab-blocks-label`}
               >
-                <h3>Reusable blocks</h3>
+                <h3 className="sr-only">Reusable blocks</h3>
                 {authoringCatalog.status !== 'ready' ? authoringCatalogState : components.length > 0 ? (
-                  <div className="script-create-table-list">
-                    <table>
+                  <div className="script-create-table-list workspace-table-scroll">
+                    <table className="workspace-data-table">
                       <thead>
                         <tr>
                           <th>Kind</th>
                           <th>Block</th>
                           <th>Protocols</th>
                           <th>Tags</th>
-                          <th style={{ textAlign: 'right' }}>Actions</th>
+                          <th className="workspace-col-actions">Actions</th>
                         </tr>
                       </thead>
                       <tbody>
                         {components.map(component => (
-                          <tr key={component.id}>
+                          <tr key={component.id} data-help-topic={`create.block:${component.id}`}>
                             <td><span className="script-create-type-badge inline">{component.kind.replace(/_/g, ' ')}</span></td>
                             <td className="cell-name">
                               <div>{component.name}</div>
@@ -1156,7 +1177,7 @@ export default function ScriptCreateOptions({
                                 {!component.tags?.length && <span className="cell-muted">No tags</span>}
                               </div>
                             </td>
-                            <td style={{ textAlign: 'right' }}>
+                            <td className="workspace-col-actions">
                               <button
                                 type="button"
                                 className="btn btn-sm btn-secondary"
@@ -1189,11 +1210,11 @@ export default function ScriptCreateOptions({
               <p>Choose a source asset, then review generated actions, source comparisons, data fit, validation notes, and approval evidence in one draft workflow.</p>
             </div>
             <div className="import-source-search">
-              <label>
+              <label data-help-topic="import.search">
                 <span>Find a source format</span>
                 <input type="search" autoComplete="off" className="settings-input" value={sourceQuery} onChange={event => setSourceQuery(event.target.value)} placeholder="Search formats, protocols, or tools" />
               </label>
-              {sourceQuery && <button type="button" className="btn btn-secondary" onClick={() => setSourceQuery('')}>Clear search</button>}
+              {sourceQuery && <button type="button" className="btn btn-secondary" data-help-topic="import.clear" onClick={() => setSourceQuery('')}>Clear search</button>}
               {!importSurfacesLoading && !importSurfacesError && <span role="status">{filteredImportSurfaces.length} of {visibleImportSurfaces.length} sources</span>}
             </div>
             <div className="script-create-import-groups">
@@ -1219,10 +1240,11 @@ export default function ScriptCreateOptions({
                         key={surface.id}
                         type="button"
                         className="script-create-option primary"
+                        data-help-topic={`import.surface:${surface.id}`}
                         onClick={() => onOpenImportSurface(surface.launcher, defaultImportMode(surface))}
                       >
                         <span className="script-create-type-badge import">{surface.badge}</span>
-                        <h4>{surface.title}</h4>
+                        <h4 className="script-create-option-title">{surface.title}</h4>
                         <p>{surface.description}</p>
                         {surface.protocols?.length ? (
                           <span className="script-create-template-tags compact" aria-label={`${surface.title} protocols`}>
@@ -1246,17 +1268,19 @@ export default function ScriptCreateOptions({
         </div>
         <WorkspaceCompanionRail
           storagePrefix="apexload.scriptCreate"
-          ariaLabel="Script builder contextual help"
+          ariaLabel="Script builder help"
           testId="script-create-right-rail"
-          panelName="script builder contextual help panel"
-          collapsedLabel="Contextual help"
-          tabs={[{ id: 'help', label: 'Contextual help' }]}
+          panelName="script builder help panel"
+          collapsedLabel="Help"
+          tabs={[{ id: 'help', label: 'Help' }]}
           activeTab="help"
           detailsSlot={null}
           collapsed={companionRail.collapsed}
           onToggleCollapsed={companionRail.toggleCollapsed}
           helpFocusTrigger={companionRail.helpFocusTrigger}
           defaultHelpTopic={authoringHelpTopic}
+          activeHelpTopic={activeHelpTopic}
+          onClearHelpTopic={activeHelpTopic ? () => setSelectedHelpTarget(null) : undefined}
           currentHash={typeof window !== 'undefined' ? window.location.hash : ''}
         />
       </div>

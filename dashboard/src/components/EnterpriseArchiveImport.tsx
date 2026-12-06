@@ -5442,17 +5442,17 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
             )}
           </div>
           <div className="lr-options-grid">
-            <label><span>Script Name (optional)</span>
+            <label data-help-topic="import.script_name"><span>Script Name (optional)</span>
               <input value={options.name} disabled={sourceMutationLocked || queuedFileCount > 1} onChange={e => replaceOptionsAndInvalidate({ ...options, name: e.target.value })} placeholder="Auto-detected from .usr file" />
             </label>
-            <label><span>Base URL Override (optional)</span>
+            <label data-help-topic="import.base_url"><span>Base URL Override (optional)</span>
               <input value={options.base_url} disabled={sourceMutationLocked} onChange={e => replaceOptionsAndInvalidate({ ...options, base_url: e.target.value })} placeholder="Auto-detected from first URL" />
             </label>
-            <label className="lr-checkbox">
+            <label className="lr-checkbox" data-help-topic="import.postman_assertions">
               <input type="checkbox" checked={options.include_assertions} disabled={sourceMutationLocked} onChange={e => replaceOptionsAndInvalidate({ ...options, include_assertions: e.target.checked })} />
               <span>Add default status_code assertions</span>
             </label>
-            <label className="lr-checkbox">
+            <label className="lr-checkbox" data-help-topic="import.esa_preservation">
               <input type="checkbox" checked={options.preserve_transactions} disabled={sourceMutationLocked} onChange={e => replaceOptionsAndInvalidate({ ...options, preserve_transactions: e.target.checked })} />
               <span>Preserve transaction names in generated actions</span>
             </label>

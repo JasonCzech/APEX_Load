@@ -190,9 +190,13 @@
 .lr-policy-heading span { font-size: 12px; color: var(--text-muted); }
 .lr-options-grid input[type="text"], .lr-options-grid input:not([type]) {
   background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 6px;
-  padding: 8px 12px; color: var(--text-primary); font-size: 13px; outline: none;
+  padding: 8px 12px; color: var(--text-primary); font-size: 13px;
 }
-.lr-options-grid input:focus { border-color: var(--accent); }
+.lr-options-grid input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-color: var(--accent);
+}
 .lr-checkbox { flex-direction: row !important; align-items: center !important; gap: 8px !important; font-size: 13px; color: var(--text-secondary); grid-column: 1 / -1; }
 .lr-checkbox input[type="checkbox"] { accent-color: var(--accent); }
 .lr-import-actions-card {

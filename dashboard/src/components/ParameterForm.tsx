@@ -781,7 +781,7 @@ export default function ParameterForm({
               className="parameter-info-group parameter-form-group"
               aria-label={PARAMETER_GROUP_LABELS[group]}
             >
-              <h5 className="parameter-info-group-title">{PARAMETER_GROUP_LABELS[group]}</h5>
+              <h4 className="parameter-info-group-title">{PARAMETER_GROUP_LABELS[group]}</h4>
               {setSourceFields.map(field => (
                 <div key={field.name} data-parameter-field={field.name} className="parameter-form-readonly-row">
                   <span>{field.label}</span>
@@ -798,6 +798,9 @@ export default function ParameterForm({
         const isRegularField = (field: DslParameterFieldMeta) => !field.advanced || field.name === 'format_dialect'
         const regularFields = groupFields.filter(isRegularField)
         const advancedFields = groupFields.filter(field => !isRegularField(field))
+        const renderedRegular = regularFields.map(renderField).filter(Boolean)
+        const renderedAdvanced = advancedFields.map(renderField).filter(Boolean)
+        if (renderedRegular.length === 0 && renderedAdvanced.length === 0) return null
         const advancedOpen = advancedFields.some(field => {
           const rawValue = parameterRecord[field.name]
           const isOverridden = Boolean(
@@ -815,13 +818,13 @@ export default function ParameterForm({
             className="parameter-info-group parameter-form-group"
             aria-label={PARAMETER_GROUP_LABELS[group]}
           >
-            <h5 className="parameter-info-group-title">{PARAMETER_GROUP_LABELS[group]}</h5>
-            {regularFields.length > 0 && (
+            <h4 className="parameter-info-group-title">{PARAMETER_GROUP_LABELS[group]}</h4>
+            {renderedRegular.length > 0 && (
               <div className="parameter-settings-grid">
-                {regularFields.map(renderField)}
+                {renderedRegular}
               </div>
             )}
-            {advancedFields.length > 0 && (
+            {renderedAdvanced.length > 0 && (
               <details
                 className="parameter-form-advanced"
                 open={isDetailsOpen}
@@ -832,7 +835,7 @@ export default function ParameterForm({
               >
                 <summary>Advanced</summary>
                 <div className="parameter-settings-grid">
-                  {advancedFields.map(renderField)}
+                  {renderedAdvanced}
                 </div>
               </details>
             )}
@@ -845,7 +848,7 @@ export default function ParameterForm({
           className="parameter-info-group parameter-form-ignored"
           aria-label="Ignored settings"
         >
-          <h5 className="parameter-info-group-title">Ignored settings</h5>
+          <h4 className="parameter-info-group-title">Ignored settings</h4>
           <p className="parameter-info-help">
             {typeMeta?.label ?? parameter.type} parameters do not use these settings.
           </p>

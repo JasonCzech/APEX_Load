@@ -503,7 +503,7 @@ export function ScriptRuntimeSettingsView({
     return (
       <div
         className="runtime-settings-detail"
-        role="region"
+        role="group"
         aria-labelledby="runtime-settings-active-heading"
         data-active-canonical-group={groupId}
         onFocusCapture={event => handleDetailInteraction(event.target)}
@@ -591,7 +591,9 @@ export function ScriptRuntimeSettingsView({
     </div>
   </div>}
   <RuntimeContextSummary script={script} debug={debugContext} readOnly={readOnly}>
-    <label className="checkbox-label runtime-settings-modified-toggle"><input type="checkbox" checked={modifiedOnly} onChange={event => setModifiedOnly(event.target.checked)} />Modified only</label>
+    {editorMode === 'debug' ? (
+      <label className="checkbox-label runtime-settings-modified-toggle"><input type="checkbox" checked={modifiedOnly} onChange={event => setModifiedOnly(event.target.checked)} />Modified only</label>
+    ) : null}
   </RuntimeContextSummary>
   {ignoredSoapOnHttpNotice && (
     <div className="parameter-empty-state" role="status" data-testid="http-ignored-soap-config-notice">
@@ -633,6 +635,9 @@ export function ScriptRuntimeSettingsView({
       protocol={script.protocol}
       script={script}
       activeGroupId={lockedGroupId}
+      trailingControl={editorMode !== 'debug' ? (
+        <label className="checkbox-label runtime-settings-modified-toggle"><input type="checkbox" checked={modifiedOnly} onChange={event => setModifiedOnly(event.target.checked)} />Modified only</label>
+      ) : undefined}
       onSelectGroup={() => {
         setSubcategoryGroupLock(null)
         onSelectField?.(null)

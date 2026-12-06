@@ -31,6 +31,7 @@ import TabList from './ux/TabList'
 import DialogLayer from './ux/DialogLayer'
 import ModalDialog from './ux/ModalDialog'
 import FieldHelpTip from './ux/FieldHelpTip'
+import { SuppressWorkspaceFieldHelpContext } from './ux/fieldHelpContext'
 import { handleTabKey } from './tabKeyboard'
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { useModalDialog } from '../hooks/useModalDialog'
@@ -417,6 +418,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
         )}
         <div className="parameter-workspace-toolbar">
           <div className="parameter-workspace-toolbar-lead">
+            {variant === 'document' && <h2 className="sr-only">Data and parameters</h2>}
             <div className="ux-segmented-control" role="group" aria-label="Data workspace section">
               <button
                 type="button"
@@ -493,7 +495,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             <label>Find by name<input type="search" autoComplete="off" value={parameterSearch} onChange={event => setParameterSearch(event.target.value)} /></label>
             {(parameterSearch.trim() !== '' || selection.section === 'parameters') && (
             <nav aria-label="Parameter selection">
-              <h4>Parameters <span className="data-workspace-count">{nav.counts.parameters}</span></h4>
+              <h3>Parameters <span className="data-workspace-count">{nav.counts.parameters}</span></h3>
               {shown.parameters.map(item => (
                 <DataWorkspaceNavButton
                   key={item.key}
@@ -513,7 +515,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             )}
             {(parameterSearch.trim() !== '' || selection.section === 'datasets') && (
             <nav aria-label="Dataset selection">
-              <h4>Datasets <span className="data-workspace-count">{nav.counts.datasets}</span></h4>
+              <h3>Datasets <span className="data-workspace-count">{nav.counts.datasets}</span></h3>
               {shown.datasets.map(item => (
                 <DataWorkspaceNavButton
                   key={item.key}
@@ -533,7 +535,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             <nav aria-label="Run-time data selection">
               <div className="parameter-nav-heading-row">
                 <div className="field-label-with-help">
-                  <h4>Data supplied at run time</h4>
+                  <h3>Data supplied at run time</h3>
                   <FieldHelpTip label="About data supplied at run time" title="Data supplied at run time">
                     Names this script uses but does not hold. Link a data pool or a live table here, or let a plan entry or run supply them.
                   </FieldHelpTip>
@@ -689,9 +691,11 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   if (variant === 'document') return dialog
 
   return (
-    <DialogLayer><div className="editor-dialog-backdrop" {...(onClose ? dialogBackdropProps(onClose) : {})}>
-      {dialog}
-    </div></DialogLayer>
+    <SuppressWorkspaceFieldHelpContext.Provider value={false}>
+      <DialogLayer><div className="editor-dialog-backdrop" {...(onClose ? dialogBackdropProps(onClose) : {})}>
+        {dialog}
+      </div></DialogLayer>
+    </SuppressWorkspaceFieldHelpContext.Provider>
   )
 }
 
@@ -868,9 +872,10 @@ function AddParameterDialog({
   }
 
   return (
-    <ModalDialog
-      open
-      title="Add parameter"
+    <SuppressWorkspaceFieldHelpContext.Provider value={false}>
+      <ModalDialog
+        open
+        title="Add parameter"
       subtitle="Configure parameter type, runtime behavior, data file mapping, or scan the script for parameter candidates."
       headerTag="h3"
       size="lg"
@@ -1052,7 +1057,8 @@ function AddParameterDialog({
                 </div>
               </section>
             )}
-    </ModalDialog>
+      </ModalDialog>
+    </SuppressWorkspaceFieldHelpContext.Provider>
   )
 }
 
@@ -1065,7 +1071,7 @@ interface ParameterDataDetailProps {
   dataSourceHistory: Record<number, DataSourceHistory>
   onAddDataColumn: (idx: number) => void
   onAddDataRow: (idx: number, focusedColumnIndexes?: number[]) => void
-  onAddParameter: () => void
+  onAddParameter?: () => void
   onApplyDedupeHeaders: (idx: number) => void
   onApplyFillHeaders: (idx: number) => void
   onApplyNormalizeRows: (idx: number) => void
@@ -1104,7 +1110,6 @@ function ParameterDataDetail({
   dataSourceHistory,
   onAddDataColumn,
   onAddDataRow,
-  onAddParameter,
   onApplyDedupeHeaders,
   onApplyFillHeaders,
   onApplyNormalizeRows,
@@ -1148,9 +1153,8 @@ function ParameterDataDetail({
     return (
       <div className="parameter-detail-panel empty">
         <div className="parameter-empty-state">
-          Select a parameter from the Parameters sidebar, or add one to start configuring runtime data.
+          Select a parameter from the Parameters sidebar, or use + Add parameter above to start configuring runtime data.
         </div>
-        <button type="button" className="btn btn-sm btn-primary" disabled={readOnly} onClick={onAddParameter}>+ Add parameter</button>
       </div>
     )
   }
@@ -1297,7 +1301,7 @@ function ParameterDataDetail({
         }))
         return (
           <section role="tabpanel" aria-label="Parameter usage">
-            <h4>Usage of <code>{`{{param.${parameterName}}}`}</code></h4>
+            <h3>Usage of <code>{`{{param.${parameterName}}}`}</code></h3>
             {onShowUsesInSource && (
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => onShowUsesInSource(parameterName)}>
                 Show uses in DSL

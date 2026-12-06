@@ -1,5 +1,6 @@
 import { ImportConversionDetails } from './ImportConversionDetails'
 import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
+import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
 import { importSourceName } from '../appTopbar'
 import ImportWorkflowGuide from './ImportWorkflowGuide'
 import ImportSaveConfirmation from './ImportSaveConfirmation'
@@ -391,6 +392,7 @@ function inferSampleFormatFromFile(file: File | undefined, fallback: SampleForma
 
 export default function SampleScriptImport({ initialFiles, projectId, folderId, onImported, onEdit, onRegisterDraftSave, onClose, preset: initialPreset = 'default', onOperationBusyChange }: Props) {
   const api = useApi()
+  const hasTopbar = useHasTopbarContributionProvider()
   const importScenario = useImportScenario(projectId)
   const sourceSecretSessions = useSourceSecretSessionLifecycle(api.discardImportSecretSession)
   const primaryFileRef = useRef<HTMLInputElement>(null)
@@ -1092,7 +1094,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
       />
       <div className="sample-import-header">
         <div>
-          <h2>{isJavaHttpPreset ? 'Import Java over HTTP samples' : importSourceName('sample')}</h2>
+          <h2 className={hasTopbar ? 'sr-only' : undefined}>{isJavaHttpPreset ? 'Import Java over HTTP samples' : importSourceName('sample')}</h2>
           <p className="sample-import-subtitle">
             {isJavaHttpPreset
               ? 'Create a Java-over-HTTP draft from raw HTTP or cURL samples that already preserve base64-encoded serialized Java payloads.'
@@ -1140,6 +1142,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
 
         <div className="sample-import-grid two-col">
           <div
+            data-help-topic="import.sample_format"
             ref={primaryDropRef}
             role="group"
             aria-labelledby={primaryLabelId}
@@ -1252,7 +1255,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
         </div>
 
         <div className="sample-import-grid two-col">
-          <label className="sample-import-field">
+          <label className="sample-import-field" data-help-topic="import.script_name">
             <span>Script name</span>
             <input value={options.name} onChange={e => updateOption('name', e.target.value)} placeholder="Order Flow Sample" />
           </label>

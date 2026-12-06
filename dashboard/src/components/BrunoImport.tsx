@@ -6,6 +6,8 @@ import ImportSaveConfirmation from './ImportSaveConfirmation';
 import ImportReviewTabs, { type ImportReviewTab } from './ImportReviewTabs';
 import DialogLayer from './ux/DialogLayer';
 import { useInfiniteScrollTrigger } from './ux/useInfiniteScrollTrigger';
+import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider';
+import './ux/WorkspaceDataTable.css';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider';
 import { dialogBackdropProps } from './dialogBackdropProps';
@@ -559,6 +561,7 @@ function sameInitialFileList(left: readonly File[], right: readonly File[]): boo
 }
 export default function BrunoImport({ initialFiles, initialOutputMode, projectId, folderId, onFolderChange, destinationFolderManagedExternally = false, onImported, onEdit, onClose, onOperationBusyChange }: Props) {
     const api = useApi();
+    const hasTopbar = useHasTopbarContributionProvider();
     // The surface's destination, shown here when the surface manages it.
     const externalDestination = useImportDestination();
     const externalDestinationLabel = useImportDestinationLabel();
@@ -1670,7 +1673,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
       <header className="bruno-import-header">
         <div>
           <span className="bruno-kicker">{'Native API conversion'}</span>
-          <h2>{importSourceName('bruno')}</h2>
+          <h2 className={hasTopbar ? 'sr-only' : undefined}>{importSourceName('bruno')}</h2>
           <p>{'Convert every HTTP API in an OpenCollection YAML folder into its own native APEX script.'}</p>
         </div>
         {onClose && <button className="btn btn-secondary" onClick={close}>Back</button>}
@@ -1720,7 +1723,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
           {files.length > 0 && <span className="bruno-stat">{files.length} file{files.length === 1 ? '' : 's'} · {formatBytes(selectedBytes)}</span>}
         </div>
         {sourceDropError && <div className="settings-error" role="alert">{sourceDropError}</div>}
-        <div className="bruno-source-actions">
+        <div className="bruno-source-actions" data-help-topic="import.bruno_source">
           <button className="btn btn-secondary" disabled={loading} onClick={() => fileInputRef.current?.click()}>Choose files or archive</button>
           <button className="btn btn-secondary" disabled={loading} onClick={() => directoryInputRef.current?.click()}>Choose collection directory</button>
           {files.length > 0 && <button className="btn btn-ghost" disabled={loading} onClick={() => selectFiles([])}>Clear</button>}
@@ -1850,8 +1853,8 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                     <div className="bruno-review-toolbar"><label>Find API<input type="search" autoComplete="off" value={apiSearch} onChange={event => { setApiSearch(event.target.value); setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE); }}/></label><label>Readiness<select value={apiFilter} onChange={event => { setApiFilter(event.target.value); setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE); }}><option value="all">All APIs</option><option value="review">Conversion review</option><option value="blocked">Needs configuration</option><option value="ready">No detected requirements</option></select></label><button type="button" className="btn btn-secondary" onClick={() => { setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE); setNativeCandidateSort({ key: 'sequence', direction: 'asc' }); }}>Sort by Bruno sequence</button><span>{sortedNativeCandidates.length} matching · {selectedNativeCandidates.length} selected across all pages</span></div>
                     <p>Selection covers the entire collection, including filtered-out APIs. Display sorting does not change saved Bruno sequence.</p>
                     {sortedNativeCandidates.length === 0 && <p role="status">No APIs match these filters.</p>}
-                    <div ref={nativeTableWrapRef} onScroll={handleNativeTableScroll} className="bruno-native-table-wrap" role="region" aria-label="API selection table; scroll horizontally for details" tabIndex={0}>
-                      <table className="bruno-native-table" data-table-pagination="off">
+                    <div ref={nativeTableWrapRef} onScroll={handleNativeTableScroll} className="bruno-native-table-wrap workspace-table-scroll" role="region" aria-label="API selection table; scroll horizontally for details" tabIndex={0}>
+                      <table className="bruno-native-table workspace-data-table" data-table-pagination="off">
                         <thead>
                           <tr>
                             <th><span className="sr-only">Selected</span></th>
@@ -1859,7 +1862,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                             <th aria-sort={nativeCandidateSort.key === 'script' ? (nativeCandidateSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>{sortableHeader('Script name', 'script')}</th>
                             <th aria-sort={nativeCandidateSort.key === 'request' ? (nativeCandidateSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>{sortableHeader('Request', 'request')}</th>
                             <th aria-sort={nativeCandidateSort.key === 'status' ? (nativeCandidateSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>{sortableHeader('Status', 'status')}</th>
-                            <th aria-sort={nativeCandidateSort.key === 'details' ? (nativeCandidateSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>{sortableHeader('Details', 'details')}</th>
+                            <th className="workspace-col-actions" aria-sort={nativeCandidateSort.key === 'details' ? (nativeCandidateSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>{sortableHeader('Details', 'details')}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1924,7 +1927,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
 
                                 </td>
                                 <td><span className={`bruno-native-status ${status}`}>{statusLabel}</span><small>{countLabel(reviewFindings.length, 'conversion review')} · {countLabel(missingVariableCount, 'missing input')} · {countLabel(secretCount, 'secret binding')}</small></td>
-                                <td>
+                                <td className="workspace-col-actions">
                                   <button type="button" className="btn btn-ghost bruno-native-review-button" aria-haspopup="dialog" aria-label={selected
                             ? `Review ${candidate.source_path}`
                             : `Preview ${candidate.source_path}; not selected for import`} onClick={() => setNativeReviewCandidateId(candidate.candidate_id)}>

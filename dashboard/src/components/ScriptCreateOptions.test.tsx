@@ -191,12 +191,12 @@ describe('ScriptCreateOptions concise row actions', () => {
     expect(layout.classList.contains('right-rail-collapsed')).toBe(false)
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="Collapse script builder contextual help panel"]')!.click()
+      container.querySelector<HTMLButtonElement>('button[aria-label="Collapse script builder help panel"]')!.click()
     })
     expect(layout.classList.contains('right-rail-collapsed')).toBe(true)
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="Expand script builder contextual help panel"]')!.click()
+      container.querySelector<HTMLButtonElement>('button[aria-label="Expand script builder help panel"]')!.click()
     })
     expect(layout.classList.contains('right-rail-collapsed')).toBe(false)
   })

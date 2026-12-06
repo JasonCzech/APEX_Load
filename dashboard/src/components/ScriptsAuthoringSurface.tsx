@@ -450,7 +450,7 @@ function ScriptsAuthoringContent({
     setYamlSelection(previous => ({ files: importFiles, choice: previous.choice }))
   }, [effectiveProtocolLauncher, importFiles, yamlSelection.files])
   const protocolRightRailKey = effectiveProtocolLauncher === 'yaml_chooser'
-    ? (effectiveYamlChoice === 'bruno' ? 'bruno' : 'openapi')
+    ? (effectiveYamlChoice === 'bruno' ? 'bruno' : effectiveYamlChoice === 'openapi' ? 'openapi' : 'yaml')
     : (effectiveProtocolLauncher || 'traffic_har')
   const protocolFiles = useMemo(
     () => pickSupportedImportFiles(effectiveProtocolLauncher, importFiles),

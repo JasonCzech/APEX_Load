@@ -201,9 +201,10 @@ export default function ImportDestinationFolder({ projectId, value, onChange, di
           <h3 id={titleId}>Save destination</h3>
           <p>Choose where the imported scripts will appear in this project.</p>
         </div>
-        <label>
+        <label data-help-topic="import.destination_folder">
           <span>Destination folder</span>
           <select
+            className="settings-input"
             value={value}
             disabled={!projectId || disabled || creatingFolder}
             onChange={event => {
@@ -241,7 +242,7 @@ export default function ImportDestinationFolder({ projectId, value, onChange, di
 
       {projectId && folderCreationAccess === 'allowed' && (
         <div className="import-destination-folder-create">
-          <label>
+          <label data-help-topic="import.destination_folder">
             <span>New script folder name</span>
             <input
               className="settings-input"

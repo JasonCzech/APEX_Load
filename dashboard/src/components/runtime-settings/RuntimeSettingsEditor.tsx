@@ -53,6 +53,8 @@ export interface RuntimeSettingsEditorProps {
   provenance?: Readonly<Record<string, RuntimeValueProvenance>>
   /** The only fields the rail search may hit, when the children render a subset (debug session overrides). */
   searchFields?: readonly CanonicalCatalogFieldRef[]
+  /** Optional control placed at the trailing edge of the canonical rail search bar. */
+  trailingControl?: ReactNode
   /**
    * The surface's own settings body, shown under the rail; a function receives
    * the canonical group on screen, so the body can show that group's settings.
@@ -75,6 +77,7 @@ export function RuntimeSettingsEditor({
   onSearchChange,
   provenance,
   searchFields,
+  trailingControl,
   children,
 }: RuntimeSettingsEditorProps) {
   const effectiveProtocol = normalizeRuntimeProtocol(protocol || script?.protocol)
@@ -164,6 +167,7 @@ export function RuntimeSettingsEditor({
     >
       <CanonicalRuntimeGroupRail
         mode={mode}
+        compact={mode === 'author'}
         protocol={effectiveProtocol}
         currentGroupId={currentGroupId}
         search={search}
@@ -172,6 +176,7 @@ export function RuntimeSettingsEditor({
         catalogFields={railCatalogFields}
         provenance={provenance}
         searchFields={searchFields}
+        trailingControl={trailingControl}
       />
       {typeof children === 'function' ? children(currentGroupId) : children}
     </div>

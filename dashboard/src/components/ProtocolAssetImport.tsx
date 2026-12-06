@@ -1,4 +1,5 @@
 import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
+import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
 import { importSourceName } from '../appTopbar'
 import { ImportConversionDetails, ImportEvidenceFacts } from './ImportConversionDetails'
 import HarCaptureGuideButton from './HarCaptureGuideButton'
@@ -765,6 +766,7 @@ function importDraftHasExpired(result: ProtocolImportResult | null | undefined):
 
 export default function ProtocolAssetImport({ kind, initialFile, initialComparisonFile, initialMode, projectId, folderId, onImported, onEdit, onClose, onOperationBusyChange }: Props) {
   const api = useApi()
+  const hasTopbar = useHasTopbarContributionProvider()
   const navigationGuard = useNavigationGuardRunner()
   const importScenario = useImportScenario(projectId)
   const sourceSecretSessions = useSourceSecretSessionLifecycle(api.discardImportSecretSession)
@@ -2764,7 +2766,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
       />
       <div className="sample-import-header">
         <div>
-          <h2>{labels.title}</h2>
+          <h2 className={hasTopbar ? 'sr-only' : undefined}>{labels.title}</h2>
           <p className="sample-import-subtitle">{labels.subtitle}</p>
         </div>
         <div className="sample-import-actions compact">
@@ -2783,8 +2785,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
       <details className="import-source-setup" open={!result}>
         <summary>{kind === 'har' ? 'Source & conversion options — option changes wait for Re-inspect HARs' : 'Source & conversion options — changing these requires a new review'}</summary>
       <div className="sample-import-card" aria-busy={convertTask.pending || undefined}>
-        <div className="sample-import-grid">
-          <div className="sample-import-field sample-import-span-2">
+        <div className="sample-import-grid two-col">
+          <div className="sample-import-field sample-import-span-2" data-help-topic="import.source_file">
             <span>File</span>
             <ImportDropzone
               accept={labels.accept}
@@ -2810,7 +2812,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
           </div>
           {kind === 'postman' && (
             <>
-              <div className="sample-import-field sample-import-span-2">
+              <div className="sample-import-field sample-import-span-2" data-help-topic="import.postman_environment">
                 <span>Environment File</span>
                 <ImportDropzone
                   accept={POSTMAN_ENVIRONMENT_ACCEPT}
@@ -2823,43 +2825,43 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                   workingLabel={sourceWorkingLabel(postmanEnvironmentFile)}
                 />
               </div>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.postman_think_time">
                 <span>Default think time (ms)</span>
                 <input type="number" min={0} value={postmanThinkTimeMs} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setPostmanThinkTimeMs(Math.max(0, Number(event.target.value) || 0)) }} />
               </label>
-              <label className="sample-toggle">
+              <label className="sample-toggle" data-help-topic="import.postman_assertions">
                 <input type="checkbox" checked={postmanIncludeAssertions} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setPostmanIncludeAssertions(event.target.checked) }} />
                 Add status assertions
               </label>
-              <label className="sample-toggle sample-import-span-2" title="Bind detected parameters to a generated CSV data source so each virtual user replays with varying data.">
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.postman_data_source" title="Bind detected parameters to a generated CSV data source so each virtual user replays with varying data.">
                 <input type="checkbox" checked={postmanUseDataSource} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setPostmanUseDataSource(event.target.checked) }} />
                 Generate parameter data source
               </label>
             </>
           )}
           {supportsScriptName && (
-            <label className="sample-import-field">
+            <label className="sample-import-field" data-help-topic="import.script_name">
               <span>Script Name</span>
               <input value={name} disabled={scriptNameLocked} onChange={event => handleScriptNameChange(event.target.value, true)} placeholder={scriptNamePlaceholder(kind)} />
             </label>
           )}
           {supportsBaseURL && (
-            <label className="sample-import-field">
+            <label className="sample-import-field" data-help-topic="import.base_url">
               <span>Base URL Override</span>
               <input value={baseURL} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setBaseURL(event.target.value) }} placeholder="https://api.example.com" />
             </label>
           )}
           {kind === 'asyncapi' && (
             <>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.asyncapi_brokers">
                 <span>Broker Override</span>
                 <input value={asyncAPIBrokers} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIBrokers(event.target.value) }} placeholder="broker-a:9092, broker-b:9092" />
               </label>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.asyncapi_channels">
                 <span>Channel Filter</span>
                 <input value={asyncAPIChannels} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIChannels(event.target.value) }} placeholder="orders.created, payments.*" />
               </label>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.asyncapi_serialization">
                 <span>Serialization</span>
                 <select value={asyncAPISerialization} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPISerialization(event.target.value) }}>
                   <option value="">From spec / raw</option>
@@ -2867,34 +2869,34 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                   <option value="avro">Avro</option>
                 </select>
               </label>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.asyncapi_serialization">
                 <span>Schema Registry URL</span>
                 <input value={asyncAPISchemaRegistryURL} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPISchemaRegistryURL(event.target.value) }} placeholder="https://registry.example.com" />
               </label>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.asyncapi_serialization">
                 <span>Schema ID</span>
                 <input type="number" min={0} value={asyncAPISchemaID} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPISchemaID(event.target.value) }} placeholder="42" />
               </label>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.asyncapi_serialization">
                 <span>Subject</span>
                 <input value={asyncAPISubject} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPISubject(event.target.value) }} placeholder="orders-value" />
               </label>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.postman_think_time">
                 <span>Think time (ms)</span>
                 <input type="number" min={0} value={asyncAPIThinkTimeMs} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIThinkTimeMs(Math.max(0, Number(event.target.value) || 0)) }} />
               </label>
-              <label className="sample-toggle">
+              <label className="sample-toggle" data-help-topic="import.asyncapi_mock">
                 <input type="checkbox" checked={asyncAPIMock} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIMock(event.target.checked) }} />
                 Use mock broker
               </label>
-              <label className="sample-toggle">
+              <label className="sample-toggle" data-help-topic="import.postman_assertions">
                 <input type="checkbox" checked={asyncAPIIncludeAssertions} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIIncludeAssertions(event.target.checked) }} />
                 Include replay assertions
               </label>
             </>
           )}
           {kind === 'wsdl' && (
-            <label className="sample-import-field">
+            <label className="sample-import-field" data-help-topic="import.soap_version">
               <span>SOAP version</span>
               <select value={soapVersion} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setSoapVersion(event.target.value) }}>
                 <option value="1.1">SOAP 1.1</option>
@@ -2904,7 +2906,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
           )}
           {kind === 'har' && (
             <>
-              <div className="sample-import-field sample-import-span-2">
+              <div className="sample-import-field sample-import-span-2" data-help-topic="import.har_comparison">
                 <span>Comparison HAR (optional)</span>
                 <ImportDropzone
                   accept={labels.accept}
@@ -2920,38 +2922,40 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 {/* Said before the upload, so the duplicate is not sent twice. */}
                 {duplicateHARWarning && !result && <p className="sample-import-warning" role="status">{duplicateHARWarning}</p>}
               </div>
-              <label className="sample-import-field">
+              <label className="sample-import-field" data-help-topic="import.har_retention_days">
                 <span>Retention Days</span>
                 <input type="number" min={1} value={retentionDays} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setRetentionDays(Math.max(1, Number(event.target.value) || 1)) }} />
               </label>
-              <label className="sample-toggle sample-import-span-2">
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.har_include_static">
                 <input type="checkbox" checked={includeStaticAssets} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setIncludeStaticAssets(event.target.checked) }} />
                 Include static assets
               </label>
-              <label className="sample-toggle sample-import-span-2" title="Split the recording into user steps at each recorded pause longer than the think-time threshold, and time each step as a transaction named for its page. Enabled automatically for multi-step Salesforce recordings, or explicitly when toggled.">
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.har_step_transactions" title="Split the recording into user steps at each recorded pause longer than the think-time threshold, and time each step as a transaction named for its page. Enabled automatically for multi-step Salesforce recordings, or explicitly when toggled.">
                 <input type="checkbox" ref={element => { if (element) element.indeterminate = stepTransactions === undefined && !result }} checked={stepTransactions ?? harShaping.stepTransactions} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setStepTransactions(event.target.checked) }} />
                 Time each user step as a transaction{stepTransactions === undefined && !result ? ' (automatic for Salesforce recordings)' : ''}
               </label>
-              <label className="sample-toggle sample-import-span-2" title="Group consecutive requests the browser had in flight at the same time and replay each group concurrently, as the recording sent them, instead of one after another. Enabled automatically for multi-step Salesforce recordings, or explicitly when toggled.">
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.har_concurrency" title="Group consecutive requests the browser had in flight at the same time and replay each group concurrently, as the recording sent them, instead of one after another. Enabled automatically for multi-step Salesforce recordings, or explicitly when toggled.">
                 <input type="checkbox" ref={element => { if (element) element.indeterminate = recordedConcurrency === undefined && !result }} checked={recordedConcurrency ?? harShaping.recordedConcurrency} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setRecordedConcurrency(event.target.checked) }} />
                 Replay parallel browser requests concurrently{recordedConcurrency === undefined && !result ? ' (automatic for Salesforce-aware recordings)' : ''}
               </label>
-              <label className="sample-toggle sample-import-span-2" title={includeStaticAssets
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.har_filter_telemetry" title={includeStaticAssets
                 ? 'Including static assets keeps every recorded request, telemetry beacons among them. Clear Include static assets to filter beacons.'
                 : 'Exclude browser telemetry beacons such as Salesforce Aura InstrumentationBeacon and o11y client-monitoring POSTs that add noise and unexported-body replay blockers.'}>
                 <input type="checkbox" checked={filterClientTelemetry && !includeStaticAssets} disabled={sourceMutationLocked || includeStaticAssets} onChange={event => { stageConversionOptionChange(); setFilterClientTelemetry(event.target.checked) }} />
                 Filter client telemetry beacons{includeStaticAssets ? ' (off while static assets are included)' : ''}
               </label>
-              <label className="sample-toggle sample-import-span-2" title="Import the complete entries of a HAR file that was cut off partway through. The script ends where the capture was cut.">
+              <label className="sample-toggle sample-import-span-2" data-help-topic="import.har_salvage" title="Import the complete entries of a HAR file that was cut off partway through. The script ends where the capture was cut.">
                 <input type="checkbox" checked={salvageTruncatedHAR} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setSalvageTruncatedHAR(event.target.checked) }} />
                 Recover the complete entries of a truncated HAR
               </label>
-              <HTTPVersionModeField className="sample-import-field sample-import-span-2" value={harHTTPVersionMode} disabled={sourceMutationLocked}
-                onChange={mode => { stageConversionOptionChange(); setHARHTTPVersionMode(mode) }} />
+              <div className="sample-import-span-2" data-help-topic="import.http_version_mode">
+                <HTTPVersionModeField className="sample-import-field" value={harHTTPVersionMode} disabled={sourceMutationLocked}
+                  onChange={mode => { stageConversionOptionChange(); setHARHTTPVersionMode(mode) }} />
+              </div>
             </>
           )}
           {supportsAgentforceTransform && file && (
-            <label className="sample-toggle sample-import-span-2" title="If an Agentforce Agent API conversation is detected, rewrite the script to acquire an OAuth2 token, correlate the session id, consume SSE, and end the session.">
+            <label className="sample-toggle sample-import-span-2" data-help-topic="import.agentforce" title="If an Agentforce Agent API conversation is detected, rewrite the script to acquire an OAuth2 token, correlate the session id, consume SSE, and end the session.">
               <input type="checkbox" checked={agentforceReplayReady} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setAgentforceReplayReady(event.target.checked) }} />
               Make Agentforce replay-ready (if an Agent API flow is detected)
             </label>
@@ -3378,6 +3382,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                       <nav className="sample-import-script-pagination" aria-label="OpenAPI replacement script pages">
                         <button
                           type="button"
+                          className="btn btn-secondary btn-sm"
                           disabled={saveTargetLocked || openAPIReplaceTarget.offset === 0}
                           onClick={() => {
                             openAPIReplaceTarget.setOffset(Math.max(0, openAPIReplaceTarget.offset - REPLACE_TARGET_PAGE_SIZE))
@@ -3393,6 +3398,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                         </span>
                         <button
                           type="button"
+                          className="btn btn-secondary btn-sm"
                           disabled={saveTargetLocked || openAPIReplaceTarget.offset + openAPIReplaceTarget.scripts.length >= openAPIReplaceTarget.count}
                           onClick={() => {
                             openAPIReplaceTarget.setOffset(openAPIReplaceTarget.offset + REPLACE_TARGET_PAGE_SIZE)
@@ -3456,6 +3462,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                       <nav className="sample-import-script-pagination" aria-label="Postman replacement script pages">
                         <button
                           type="button"
+                          className="btn btn-secondary btn-sm"
                           disabled={saveTargetLocked || postmanReplaceTarget.offset === 0}
                           onClick={() => {
                             postmanReplaceTarget.setOffset(Math.max(0, postmanReplaceTarget.offset - REPLACE_TARGET_PAGE_SIZE))
@@ -3471,6 +3478,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                         </span>
                         <button
                           type="button"
+                          className="btn btn-secondary btn-sm"
                           disabled={saveTargetLocked || postmanReplaceTarget.offset + postmanReplaceTarget.scripts.length >= postmanReplaceTarget.count}
                           onClick={() => {
                             postmanReplaceTarget.setOffset(postmanReplaceTarget.offset + REPLACE_TARGET_PAGE_SIZE)

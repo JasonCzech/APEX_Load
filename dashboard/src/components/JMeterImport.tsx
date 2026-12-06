@@ -1,4 +1,5 @@
 import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
+import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
 import { importSourceName } from '../appTopbar'
 import JMeterBatchRepairs, { type JMeterBatchRepairRequest } from './JMeterBatchRepairs'
 import ImportRepairSuggestions from './ImportRepairSuggestions'
@@ -85,6 +86,7 @@ function sourceReviewForJMeter(result?: ImportResult | null, script?: ScriptDefi
 
 export default function JMeterImport({ initialFile, projectId, folderId, onImported, onEdit, onRegisterDraftSave, onClose, onOperationBusyChange }: Props) {
   const api = useApi()
+  const hasTopbar = useHasTopbarContributionProvider()
   const importScenario = useImportScenario(projectId)
   const sourceSecretSessions = useSourceSecretSessionLifecycle(api.discardImportSecretSession)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -813,7 +815,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
       />
       <div className="lr-import-header">
         <div>
-          <h2>{importSourceName('jmeter')}</h2>
+          <h2 className={hasTopbar ? 'sr-only' : undefined}>{importSourceName('jmeter')}</h2>
           <p className="lr-subtitle">
             Upload a <code>.jmx</code> plan, a ZIP containing multiple JMX plans, or a LoadRunner Enterprise JMeter <code>.usz</code> and convert their thread groups into APEX Load reusable scripts. The importer preserves variables, CSV data sources, headers, timers, and review notes where possible.
           </p>
@@ -876,13 +878,13 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
       <div className="lr-options">
         <h3 className="lr-section-title">Conversion Options</h3>
         <div className="lr-options-grid">
-          <label><span>Script Name Override</span>
+          <label data-help-topic="import.script_name"><span>Script Name Override</span>
             <input value={options.name} disabled={sourceMutationLocked} onChange={event => { invalidateReview(); setOptions(prev => ({ ...prev, name: event.target.value })) }} placeholder="Default: thread group name" />
           </label>
-          <label><span>Base URL Override</span>
+          <label data-help-topic="import.base_url"><span>Base URL Override</span>
             <input value={options.base_url} disabled={sourceMutationLocked} onChange={event => { invalidateReview(); setOptions(prev => ({ ...prev, base_url: event.target.value })) }} placeholder="Default: HTTP Request Defaults or first sampler" />
           </label>
-          <label><span>Timestamp policy</span>
+          <label data-help-topic="import.jmeter_timestamp"><span>Timestamp policy</span>
             <select ref={timestampPolicyRef} aria-label="Timestamp policy" aria-describedby={timestampPolicyHint ? 'jmeter-timestamp-policy-hint' : undefined} value={options.time_mode} disabled={sourceMutationLocked} onChange={event => { invalidateReview(); setOptions(prev => ({ ...prev, time_mode: event.target.value })) }}>
               <option value="">Require review for ambiguous timestamps</option>
               <option value="utc">Normalize to UTC with milliseconds</option>

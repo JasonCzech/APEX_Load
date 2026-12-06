@@ -59,6 +59,7 @@ function catalogDefaultPlaceholder(path: string): string {
  * which are edited in the script source.
  */
 function ResultDiagnosticsFields({ script, updateField }: { script: ScriptDefinition; updateField: RuntimeSettingsSectionProps['onUpdateField'] }) {
+  const companionRail = useRuntimeCompanionRail()
   const protocolMix = script.config.results?.protocol_mix
   const showProtocolMix = runtimeCatalogPathAppliesToProtocol('results.protocol_mix.min_samples', script.protocol)
   const showTraceCarrier = runtimeCatalogPathAppliesToProtocol('observability.trace_carrier', script.protocol)
@@ -115,7 +116,7 @@ function ResultDiagnosticsFields({ script, updateField }: { script: ScriptDefini
               )
             })}
           </div>
-          <p className="form-hint">Ratios run from 0 to 1. The run report flags the protocol mix when a run with at least the minimum sample count exceeds a ratio.</p>
+          {!companionRail && <p className="form-hint">Ratios run from 0 to 1. The run report flags the protocol mix when a run with at least the minimum sample count exceeds a ratio.</p>}
         </div>
       )}
       <div className="settings-sub-group" data-testid="script-observability-fields">
@@ -178,6 +179,7 @@ function ResultDiagnosticsFields({ script, updateField }: { script: ScriptDefini
  * property analytics capture) and the VUser log.
  */
 export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField }: RuntimeSettingsSectionProps) {
+  const companionRail = useRuntimeCompanionRail()
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
@@ -369,7 +371,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
           <ResultDiagnosticsFields script={script} updateField={updateField} />
           <fieldset data-testid="script-transaction-sla-rules">
             <legend>End-of-run aggregate SLA rules</legend>
-            <p>Evaluated by apexctl at the end of a CLI run against aggregate transaction metrics across all phases or an individual network phase (DNS, Connect, TLS, Server, or Download). For per-sample response-time SLAs shared across dashboard runs, scenarios, and charts, use Transaction SLAs.</p>
+            {!companionRail && <p>Evaluated by apexctl at the end of a CLI run against aggregate transaction metrics across all phases or an individual network phase (DNS, Connect, TLS, Server, or Download). For per-sample response-time SLAs shared across dashboard runs, scenarios, and charts, use Transaction SLAs.</p>}
             <datalist id={transactionDatalistId}>
               {knownTransactionNames.map(name => (
                 <option key={name} value={name}>{name}</option>
@@ -551,7 +553,7 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
                   })} />
                 <span>Parameter substitution</span>
               </label>
-              <label className="checkbox-label">
+              <label data-catalog-path="config.log.extended_options" className="checkbox-label">
                 <input type="checkbox" checked={script.config.log?.extended_options?.includes('data_returned') || false}
                   onChange={e => updateField('config.log', {
                     ...script.config.log,
@@ -562,7 +564,7 @@ export function LoggingRuntimeSection({ script, sectionIsActive, onSelectSection
                 <span>Data returned by server</span>
               </label>
               <div className="field-label-with-help">
-                <label className="checkbox-label">
+                <label data-catalog-path="config.log.extended_options" className="checkbox-label">
                   <input type="checkbox" checked={script.config.log?.extended_options?.includes('advanced_trace') || false}
                     onChange={e => updateField('config.log', {
                       ...script.config.log,

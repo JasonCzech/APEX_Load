@@ -1017,7 +1017,7 @@ function ActionCoreFields({ hideActionType = false, typeOnly = false, action, in
         {/* A transaction marker opens or closes a transaction itself; wrapping it in another is meaningless. */}
         {action.type !== 'source_transaction' && (
           <div className="action-inline-field-group" data-dsl-field="metadata">
-            <label className="action-inline-field">
+            <label className="action-inline-field" data-dsl-field="metadata.transaction">
               <span id={transactionLabelId}>Transaction</span>
               <input
                 aria-labelledby={transactionLabelId}
@@ -1113,8 +1113,8 @@ function ActionCoreFields({ hideActionType = false, typeOnly = false, action, in
           <label className="action-inline-field"><span>Audience</span><input value={oauthStr('audience')} onChange={e => setOAuthParam('audience', e.target.value)} placeholder="https://login.salesforce.com" /></label>
           {oauthGrant === 'jwt_bearer' && (
             <>
-              <label className="action-inline-field"><span>Issuer (iss)</span><input value={oauthStr('issuer')} onChange={e => setOAuthParam('issuer', e.target.value)} placeholder="{{env.CLIENT_ID}}" /></label>
-              <label className="action-inline-field"><span>Subject (sub)</span><input value={oauthStr('subject')} onChange={e => setOAuthParam('subject', e.target.value)} placeholder="user@example.com" /></label>
+              <label className="action-inline-field" data-dsl-field="params.issuer"><span>Issuer (iss)</span><input value={oauthStr('issuer')} onChange={e => setOAuthParam('issuer', e.target.value)} placeholder="{{env.CLIENT_ID}}" /></label>
+              <label className="action-inline-field" data-dsl-field="params.subject"><span>Subject (sub)</span><input value={oauthStr('subject')} onChange={e => setOAuthParam('subject', e.target.value)} placeholder="user@example.com" /></label>
               <label className="action-inline-field full-width"><span>Private Key (PEM)</span><input value={oauthStr('private_key')} onChange={e => setOAuthParam('private_key', e.target.value)} placeholder="{{secret.JWT_PRIVATE_KEY}}" /></label>
             </>
           )}
@@ -1123,8 +1123,8 @@ function ActionCoreFields({ hideActionType = false, typeOnly = false, action, in
           )}
           {oauthGrant === 'password' && (
             <>
-              <label className="action-inline-field"><span>Username</span><input value={oauthStr('username')} onChange={e => setOAuthParam('username', e.target.value)} placeholder="{{env.USERNAME}}" /></label>
-              <label className="action-inline-field"><span>Password</span><input value={oauthStr('password')} onChange={e => setOAuthParam('password', e.target.value)} placeholder="{{secret.PASSWORD}}" /></label>
+              <label className="action-inline-field" data-dsl-field="params.username"><span>Username</span><input value={oauthStr('username')} onChange={e => setOAuthParam('username', e.target.value)} placeholder="{{env.USERNAME}}" /></label>
+              <label className="action-inline-field" data-dsl-field="params.password"><span>Password</span><input value={oauthStr('password')} onChange={e => setOAuthParam('password', e.target.value)} placeholder="{{secret.PASSWORD}}" /></label>
             </>
           )}
         </div>

@@ -120,6 +120,17 @@ function resolveActiveOptionValue(
   return undefined
 }
 
+const GROUP_GUIDANCE_NOTES: Readonly<Partial<Record<CanonicalRuntimeGroupId, string>>> = {
+  run_logic_pacing:
+    'Lifecycle executes init -> actions (or configured run blocks) -> teardown. Iteration pacing TPS controls group iteration rate (not HTTP RPS): open workloads schedule arrivals, while closed workloads share a token bucket.',
+  think_time:
+    'Think time pauses between actions (mean/distribution with multiplier and hard limit); iteration pacing controls when the next iteration begins.',
+  protocol_behavior_session:
+    'Default request headers and pinned cookies apply to every authored request unless overridden on an action. Cookie jar cleanup never removes pinned cookies.',
+  errors_logging_diagnostics:
+    'Configure iteration failure policy, log verbosity, run evidence redaction, protocol-mix health ratios, and per-transaction SLAs vs CLI aggregate goal rules.',
+}
+
 function SidebarSubsection({ title, text }: { title: string; text: string }) {
   return (
     <div className="utility-subsection">
@@ -358,9 +369,12 @@ export function RuntimeSettingsConfigHelpBody({
             </div>
             <p className="runtime-help-copy">
               {isImported
-                ? 'Compares runtime configuration extracted from the imported source bundle against APEX Load runtime settings.'
+                ? 'Compares runtime configuration extracted from the imported source bundle against APEX Load runtime settings. Preserved block scheduling and action sequences are migration evidence unless explicit run blocks drive execution.'
                 : canonicalRuntimeGroupDescription(group)}
             </p>
+            {!isImported && GROUP_GUIDANCE_NOTES[group.id] && (
+              <SidebarSubsection title="How this group behaves" text={GROUP_GUIDANCE_NOTES[group.id]!} />
+            )}
             <p className="utility-empty-state">
               {isImported
                 ? 'Review preserved source attributes here and select any editable APEX Load section or setting to configure runtime behavior.'

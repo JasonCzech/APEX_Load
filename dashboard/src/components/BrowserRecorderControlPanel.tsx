@@ -69,7 +69,7 @@ import type { HTTPVersionImportMode } from './httpVersionModel'
 import './recordingSharedControls.css'
 import './RecordingStudio.css'
 import { importWarningsText } from './importSaveWarnings'
-import RecordingHelpPopover, { type RecordingHelpFieldId } from './RecordingHelpPopover'
+import type { RecordingHelpFieldId } from './RecordingHelpPopover'
 
 const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 
@@ -550,7 +550,6 @@ export default function BrowserRecorderControlPanel({
   onOperationBusyChange,
   recordingProfileId,
   recordingProfileHTTPScriptLevel,
-  onSelectHelpField,
   onSelectedStepSummaryChange,
   onStepSelected,
   onConversionOptionsChange,
@@ -4179,51 +4178,44 @@ export default function BrowserRecorderControlPanel({
   const reviewOptionsStrip = stopped ? (
     <div className="rec-review-options-group" aria-label="Browser conversion options">
       {session.har_available && (
-        <label className="rec-checkbox-row">
+        <label className="rec-checkbox-row" data-help-topic="also_create_http">
           <input type="checkbox" checked={alsoCreateHTTP} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setAlsoCreateHTTP(e.target.checked) }} />
           <span>Also create a protocol-level HTTP script from the recorded HAR</span>
         </label>
       )}
       {session.har_available && alsoCreateHTTP && (
-        <div className="rec-field-with-help">
-          <label className="rec-checkbox-row" htmlFor={httpScriptLevelId}>
-            <span>HTTP script level</span>
-            <select id={httpScriptLevelId} aria-label="HTTP script level" value={httpScriptLevel} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPScriptLevel(e.target.value === 'html' ? 'html' : 'url') }}>
-              <option value="url">URL-based: replay recorded requests</option>
-              <option value="html">HTML-based: follow links and submit forms on the page</option>
-            </select>
-          </label>
-          <RecordingHelpPopover fieldId="http_script_level" onSelectHelpField={onSelectHelpField} />
-        </div>
+        <label className="rec-checkbox-row" htmlFor={httpScriptLevelId} data-help-topic="http_script_level">
+          <span>HTTP script level</span>
+          <select className="rec-input" id={httpScriptLevelId} aria-label="HTTP script level" value={httpScriptLevel} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPScriptLevel(e.target.value === 'html' ? 'html' : 'url') }}>
+            <option value="url">URL-based: replay recorded requests</option>
+            <option value="html">HTML-based: follow links and submit forms on the page</option>
+          </select>
+        </label>
       )}
       {session.har_available && alsoCreateHTTP && (
-        <HTTPVersionModeField className="rec-checkbox-row rec-http-version-mode" value={httpVersionMode} disabled={busy || previewParameterizationApplying}
-          onChange={mode => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPVersionMode(mode) }} />
+        <div data-help-topic="http_version_mode">
+          <HTTPVersionModeField className="rec-checkbox-row rec-http-version-mode" value={httpVersionMode} disabled={busy || previewParameterizationApplying}
+            onChange={mode => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setHTTPVersionMode(mode) }} />
+        </div>
       )}
-      <div className="rec-field-with-help">
-        <label className="rec-checkbox-row">
-          <input type="checkbox" checked={splitAtTransactions} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setSplitAtTransactions(e.target.checked) }} />
-          <span>Split into one script per transaction</span>
-        </label>
-        <RecordingHelpPopover fieldId="split_at_transactions" onSelectHelpField={onSelectHelpField} />
-      </div>
-      <label className="rec-checkbox-row">
+      <label className="rec-checkbox-row" data-help-topic="split_at_transactions">
+        <input type="checkbox" checked={splitAtTransactions} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setSplitAtTransactions(e.target.checked) }} />
+        <span>Split into one script per transaction</span>
+      </label>
+      <label className="rec-checkbox-row" data-help-topic="parameterize_inputs">
         <input type="checkbox" checked={parameterizeInputs} disabled={busy || previewParameterizationApplying} onChange={e => { setEmptyConversionResult(false); advancePreviewReviewGeneration(); setParameterizeInputs(e.target.checked) }} />
         <span>Parameterize inputs</span>
       </label>
       {visibleVerifyOffered && (
-        <div className="rec-field-with-help">
-          <label className="rec-checkbox-row">
-            <input
-              type="checkbox"
-              checked={verifyVisibleBrowser}
-              disabled={busy}
-              onChange={event => setVerifyVisibleBrowser(event.target.checked)}
-            />
-            <span>Verify in a visible browser on your computer (some sites refuse a headless one)</span>
-          </label>
-          <RecordingHelpPopover fieldId="verify_visible_browser" onSelectHelpField={onSelectHelpField} />
-        </div>
+        <label className="rec-checkbox-row" data-help-topic="verify_visible_browser">
+          <input
+            type="checkbox"
+            checked={verifyVisibleBrowser}
+            disabled={busy}
+            onChange={event => setVerifyVisibleBrowser(event.target.checked)}
+          />
+          <span>Verify in a visible browser on your computer (some sites refuse a headless one)</span>
+        </label>
       )}
       {hasCurrentPreview && (
         <button

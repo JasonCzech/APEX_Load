@@ -193,6 +193,8 @@
 .lr-validation-review-panel .source-map-toolbar :is(input, select) {
   min-height: 28px;
   height: 28px;
+  flex: 1 1 180px;
+  min-width: 160px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-secondary);

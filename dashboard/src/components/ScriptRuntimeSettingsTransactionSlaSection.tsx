@@ -346,7 +346,7 @@ export function TransactionSlaRuntimeSection({
           </p>
           <div className="form-grid">
             <label>
-              <span>{runtimeConfigFieldDisplayLabel('config.transaction_sla.default_threshold_ms')}</span>
+              <span>{runtimeConfigFieldDisplayLabel('config.transaction_sla.default_threshold_ms', { unit: 's' })}</span>
               <TransactionSlaDecimalInput
                 data-catalog-path="config.transaction_sla.default_threshold_ms"
                 draftScope={`script-default:${script.id || script.name}:threshold`}

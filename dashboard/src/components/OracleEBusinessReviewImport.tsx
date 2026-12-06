@@ -2,7 +2,9 @@ import { ImportConversionDetails } from './ImportConversionDetails'
 import { importSourceName } from '../appTopbar'
 import ImportReviewTabs, { type ImportReviewTab } from './ImportReviewTabs'
 import ImportWorkflowGuide from './ImportWorkflowGuide'
+import ImportDropzone from './ImportDropzone'
 import ImportIssueWorkspace from './ImportIssueWorkspace'
+import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
 import { groupImportWorkspaceIssues, type ImportWorkspaceIssue } from './importIssueWorkspaceModel'
 import { useEffect, useRef, useState } from 'react'
 
@@ -31,6 +33,7 @@ const packageOptions = [
 
 export default function OracleEBusinessReviewImport({ projectId, onClose, onOperationBusyChange }: Props) {
   const api = useApi()
+  const hasTopbar = useHasTopbarContributionProvider()
   const reviewTask = useAsyncTask<OracleEBusinessReviewResponse>()
   const [name, setName] = useState('')
   const [packageName, setPackageName] = useState('')
@@ -72,7 +75,7 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
     return () => { cancelled = true }
   }, [api])
 
-  const handleFiles = async (nextFiles: FileList | null) => {
+  const handleFiles = async (nextFiles: FileList | readonly File[] | null) => {
     if (!nextFiles?.length || operationBusy) return
     const selectedFiles = Array.from(nextFiles)
     const sizeCheck = validateImportFilesTotalSize('oracle', selectedFiles, 'Review files')
@@ -152,7 +155,7 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
     <div className="sample-import">
       <div className="sample-import-header">
         <div>
-          <h2>{importSourceName('oracle_ebusiness_review')}</h2>
+          <h2 className={hasTopbar ? 'sr-only' : undefined}>{importSourceName('oracle_ebusiness_review')}</h2>
           <p className="sample-import-subtitle">Review packaged enterprise app sources for package signals, correlation candidates, execution posture, and evidence requirements.</p>
         </div>
         {onClose && <button className="btn btn-secondary" type="button" disabled={operationBusy} onClick={onClose}>Back</button>}
@@ -164,33 +167,34 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
       <summary>Source & review options — changing these requires a new review</summary>
       <fieldset className="sample-import-card import-operation-gate" disabled={operationBusy} aria-label="Review source" aria-busy={operationBusy}>
         <div className="sample-import-grid two-col">
-          <label className="sample-import-field">
+          <label className="sample-import-field" data-help-topic="import.script_name">
             <span>Review Name</span>
             <input value={name} onChange={event => { invalidateReview(); setName(event.target.value) }} placeholder="Oracle checkout review" />
           </label>
-          <label className="sample-import-field">
+          <label className="sample-import-field" data-help-topic="import.oracle_package">
             <span>Package</span>
             <select value={packageName} onChange={event => { invalidateReview(); setPackageName(event.target.value) }}>
               {packageOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
-          <label className="sample-import-field sample-import-span-2">
+          <label className="sample-import-field sample-import-span-2" data-help-topic="import.oracle_source">
             <span>Source Text</span>
             <textarea value={sourceText} onChange={event => { invalidateReview(); setSourceText(event.target.value) }} rows={12} spellCheck={false} placeholder="Paste HAR excerpts, source snippets, exported steps, URLs, or notes for review." />
           </label>
-          <label className="sample-import-field sample-import-span-2">
+          <div className="sample-import-field sample-import-span-2" data-help-topic="import.oracle_source">
             <span>Source Files</span>
-            <input
-              type="file"
+            <ImportDropzone
               multiple
               accept=".txt,.log,.json,.har,.js,.xml,.html,.htm,text/plain,application/json,text/xml,application/xml"
-              onChange={event => {
-                void handleFiles(event.currentTarget.files)
-                event.currentTarget.value = ''
-              }}
+              file={null}
+              onFile={() => {}}
+              onFiles={nextFiles => { void handleFiles(nextFiles) }}
+              dropHint={files.length ? `${files.length} supporting file${files.length === 1 ? '' : 's'} attached` : 'Drop Oracle source files, HAR excerpts, or logs here'}
+              disabled={operationBusy}
+              workingLabel={readingFiles ? 'Reading files…' : undefined}
             />
             <small>{files.length ? files.map(file => file.name).join(', ') : 'Optional supporting files for review'}</small>
-          </label>
+          </div>
           {files.length > 0 && <button className="btn btn-secondary" type="button" onClick={() => { invalidateReview(); setFiles([]) }}>Remove source files</button>}
         </div>
       </fieldset>

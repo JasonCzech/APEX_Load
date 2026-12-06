@@ -56,6 +56,9 @@ describe('ImportRightRail', () => {
     expect(aside).not.toBeNull()
     expect(aside?.textContent).toContain('LoadRunner Script Archive')
     expect(aside?.textContent).toContain('.usr')
+    const tabLabels = Array.from(container.querySelectorAll<HTMLButtonElement>('button.settings-right-rail-tab')).map(tab => tab.textContent?.trim())
+    expect(tabLabels).toContain('Help')
+    expect(tabLabels).not.toContain('Contextual help')
 
     const coverageTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button.settings-right-rail-tab'))
       .find(tab => tab.textContent?.includes('Coverage & limits'))!
@@ -67,6 +70,9 @@ describe('ImportRightRail', () => {
     expect(window.localStorage.getItem(IMPORT_RAIL_TAB_KEY)).toBe('coverage')
     expect(aside?.textContent).toContain('100.0 MB')
     expect(aside?.textContent).toContain('.zip, .usz, or VuGen folder (.usr)')
+
+    await act(async () => root.render(<Harness sourceKey="yaml" />))
+    expect(container.textContent).toContain('YAML Contract or Collection')
   })
 
   it('persists collapse/expand state across mounts', async () => {

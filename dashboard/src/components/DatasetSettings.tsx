@@ -207,7 +207,7 @@ export default function DatasetSettings({ index, source, readOnly = false, onUpd
       {customError && <p className="dataset-settings-error" role="alert">{customError}</p>}
       {sourceType === 'jsonl' && (
         <div className="parameter-info-fields" aria-label={`Fields of ${sourceLabel}`}>
-          <h6>Fields</h6>
+          <h4>Fields</h4>
           {Object.keys(source.fields || {}).length > 0 ? (
             <ul>
               {Object.entries(source.fields || {})
