@@ -703584,6 +703584,224 @@ paths:
       tags:
         - Tests
       x-handler: handleSaveReportAnnotations
+  /api/v1/tests/{id}/report/compose:
+    post:
+      summary: Compose Test Report
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: tests:run'
+      operationId: handleComposeTestReport
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                definition:
+                  type: object
+                  properties:
+                    auto:
+                      type: object
+                      properties:
+                        confluence:
+                          type: boolean
+                        formats:
+                          type: array
+                          items:
+                            type: string
+                        on_run_end:
+                          type: boolean
+                      nullable: true
+                    base_profile:
+                      type: string
+                    blocks:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          block:
+                            type: string
+                          hidden:
+                            type: boolean
+                          id:
+                            type: string
+                          note:
+                            type: string
+                          title:
+                            type: string
+                          view:
+                            type: object
+                            properties:
+                              filter:
+                                type: string
+                              graphs:
+                                type: array
+                                items:
+                                  type: string
+                              mode:
+                                type: string
+                              sort:
+                                type: object
+                                description: 'Go type: ReportViewSort'
+                                additionalProperties: true
+                                nullable: true
+                              transactions:
+                                type: array
+                                items:
+                                  type: string
+                              window:
+                                type: object
+                                description: 'Go type: ReportViewWindow'
+                                additionalProperties: true
+                                nullable: true
+                            nullable: true
+                    id:
+                      type: string
+                    name:
+                      type: string
+                    population:
+                      type: string
+                    schema_version:
+                      type: integer
+                      format: int64
+                snapshots:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      captured_at:
+                        type: string
+                      facts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            label:
+                              type: string
+                            tone:
+                              type: string
+                            value:
+                              type: string
+                      figures:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            alt:
+                              type: string
+                            height:
+                              type: integer
+                              format: int64
+                            id:
+                              type: string
+                            png_b64:
+                              type: string
+                            svg_b64:
+                              type: string
+                            title:
+                              type: string
+                            width:
+                              type: integer
+                              format: int64
+                      notes:
+                        type: array
+                        items:
+                          type: string
+                      ref:
+                        type: string
+                      scope:
+                        type: string
+                      tables:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            caption:
+                              type: string
+                            columns:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: SnapshotColumn'
+                                additionalProperties: true
+                            rows:
+                              type: array
+                              items:
+                                type: array
+                                items:
+                                  type: string
+                time_zone:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                description: Operation-specific JSON response.
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: tests:run'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: comparison_id
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: format
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: population
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleComposeTestReport
   /api/v1/tests/{id}/resume:
     post:
       summary: Resume Test

@@ -69,6 +69,11 @@ func convertReportHTMLToDOCXBody(source []byte, charts []reportDocumentChart) ([
 	}
 	c := &docxConverter{charts: map[string]reportDocumentChart{}, chartIndex: map[string]int{}}
 	for i, chart := range charts {
+		// A captured figure's title is client text: it is found by its id
+		// only, so it can never stand in for a server chart's title.
+		if strings.HasPrefix(chart.ID, capturedSectionPrefix) {
+			continue
+		}
 		c.charts[chart.Title] = chart
 		c.chartIndex[chart.Title] = i
 	}
@@ -896,14 +901,26 @@ func (c *docxConverter) table(out *bytes.Buffer, n *html.Node) {
 // docxChartIDKey keys a chart by its ID apart from any title.
 func docxChartIDKey(id string) string { return "\x00id:" + id }
 
+// chartsBlock embeds the charts of a .charts wrapper: each server svg (by
+// data-chart-id, else aria-label) and each captured img (by data-chart-id
+// only), swapped for its PNG from the chart set. Anything else is skipped.
 func (c *docxConverter) chartsBlock(out *bytes.Buffer, n *html.Node) {
 	for _, svg := range elementChildren(n) {
-		if !isTag(svg, "svg") {
-			continue
-		}
-		label := attr(svg, "aria-label")
-		if id := attr(svg, "data-chart-id"); id != "" {
+		var label string
+		switch {
+		case isTag(svg, "svg"):
+			label = attr(svg, "aria-label")
+			if id := attr(svg, "data-chart-id"); id != "" {
+				label = docxChartIDKey(id)
+			}
+		case isTag(svg, "img"):
+			id := attr(svg, "data-chart-id")
+			if id == "" {
+				continue
+			}
 			label = docxChartIDKey(id)
+		default:
+			continue
 		}
 		chart, ok := c.charts[label]
 		if !ok {

@@ -125,7 +125,8 @@ func TestRenderDefinitionDeduplicatesFallbackSections(t *testing.T) {
 
 	lines := buildRunArchiveReportPDFLines(report, profile, nil, consistencyMatrixManifest())
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "Load & latency\nNote: Hold steady after the ramp.\nNote: Breaches cluster at peak.") {
+	// Notes are client text: plain lines, never headings or table rows.
+	if !strings.Contains(joined, "Load & latency\n"+reportPDFPlainLineMarker+"Note: Hold steady after the ramp.\n"+reportPDFPlainLineMarker+"Note: Breaches cluster at peak.") {
 		t.Fatalf("PDF heading and notes are wrong:\n%s", joined)
 	}
 	var csv bytes.Buffer

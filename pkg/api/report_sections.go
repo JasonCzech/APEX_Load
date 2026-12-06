@@ -83,6 +83,8 @@ func reportSectionsForProfile(profile RunArchiveReportProfile) []reportSectionRe
 		seen[id] = struct{}{}
 		if renderer, ok := reportSectionRegistry[id]; ok {
 			sections = append(sections, profile.definition.decorate(renderer))
+		} else if captured, ok := profile.definition.capturedSection(id); ok {
+			sections = append(sections, captured)
 		}
 	}
 	return sections
