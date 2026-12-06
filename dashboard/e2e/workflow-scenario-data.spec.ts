@@ -260,7 +260,7 @@ test('live run counts keep values private until preview and clear them after dis
  await page.screenshot({ path: testInfo.outputPath('live-table-run-narrow.png'), fullPage: true })
  await json(await request.post(`/api/v1/tests/${id}/abort`))
  await expect.poll(async () => (await json(await request.get(`/api/v1/tests/${id}`))).status).toBe('ABORTED')
- await page.goto(`/#/report/${id}?section=execution&${scopeQuery(workspace)}`)
+ await page.goto(`/#/report/${id}?section=setup&${scopeQuery(workspace)}`)
  const retained = page.getByRole('region', { name: 'Live data tables', exact: true })
  await expect(retained.getByRole('heading', { name: 'work', exact: true })).toBeVisible()
  await expect(retained).toContainText('Closed')

@@ -291,7 +291,7 @@ test('Elastic live and archived evidence preserves canonical paging, truncation 
     })
     let artifactReads = 0
     await page.route(`**/api/v1/tests/${run.testId}/archive/files/monitor_evidence.v1.jsonl`, route => ++artifactReads === 1 ? route.fulfill({ status: 503, json: { error: 'temporary outage' } }) : route.fulfill({ contentType: 'application/x-ndjson', body: points.map(point => JSON.stringify(point)).join('\n') + '\n' }))
-    await page.goto(`/#/report/${run.testId}?section=evidence`)
+    await page.goto(`/#/report/${run.testId}?section=infrastructure&focus=monitor-evidence`)
     const archive = page.getByRole('region', { name: 'Archived Elastic evidence', exact: true }).first()
     await expect(archive).toContainText('Monitoring: incomplete')
     await expect(archive).toContainText('connection revision 3')
@@ -362,7 +362,7 @@ test('Retained retired-provider evidence remains readable in generic archive tab
       await route.fulfill({ response, json: report })
     })
     await page.route(`**/api/v1/tests/${run.testId}/archive/files/monitor_evidence.v1.jsonl`, route => route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify(point) + '\n' }))
-    await page.goto(`/#/report/${run.testId}?section=evidence`)
+    await page.goto(`/#/report/${run.testId}?section=infrastructure&focus=monitor-evidence`)
     const archive = page.getByRole('region', { name: 'Archived AppDynamics evidence', exact: true }).first()
     await expect(archive).toContainText('Retained legacy diagnostic')
     await expect(archive).toContainText('retained-request-guid')

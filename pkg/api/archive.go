@@ -758,30 +758,41 @@ type RunArchiveReport struct {
 	ErrorPatterns                     []RunArchiveErrorPattern                       `json:"error_patterns,omitempty"`
 	SummaryTimeline                   []RunArchiveSummaryPoint                       `json:"summary_timeline,omitempty"`
 	LoadLevelSummaries                []RunArchiveLoadLevelSummary                   `json:"load_level_summaries,omitempty"`
-	ByAction                          map[string]RunArchiveActionStats               `json:"by_action"`
-	ByGroup                           map[string]RunArchiveActionStats               `json:"by_group,omitempty"`
-	BySOAPOperation                   map[string]RunArchiveActionStats               `json:"by_soap_operation,omitempty"`
-	ByProperty                        map[string]RunArchiveActionStats               `json:"by_property,omitempty"`
-	ByNetworkProfile                  map[string]RunArchiveActionStats               `json:"by_network_profile,omitempty"`
-	ByRegion                          map[string]RunArchiveActionStats               `json:"by_region,omitempty"`
-	BySOAPFaultCode                   map[string]int64                               `json:"by_soap_fault_code,omitempty"`
-	BySOAPFaultCategory               map[string]int64                               `json:"by_soap_fault_category,omitempty"`
-	SOAPFaultTimeline                 []RunArchiveSOAPFaultTimelineBucket            `json:"soap_fault_timeline,omitempty"`
-	SOAPPayloadTimeline               []RunArchiveSOAPPayloadTimelineBucket          `json:"soap_payload_timeline,omitempty"`
-	BrowserByEngine                   map[string]*BrowserEngineLiveMetrics           `json:"browser_by_engine,omitempty"`
-	BrowserByPlatform                 map[string]*BrowserPlatformLiveMetrics         `json:"browser_by_platform,omitempty"`
-	BrowserByDevice                   map[string]*BrowserDeviceLiveMetrics           `json:"browser_by_device,omitempty"`
-	BrowserResources                  []BrowserResourceTiming                        `json:"browser_resources,omitempty"`
-	AuraActions                       []AuraActionRollup                             `json:"aura_actions,omitempty"`
-	BrowserVersionSkews               []BrowserVersionSkew                           `json:"browser_version_skews,omitempty"`
-	BrowserEvidenceWithheld           []BrowserEvidenceWithheld                      `json:"browser_evidence_withheld,omitempty"`
-	BrowserIterations                 []BrowserIterationTransaction                  `json:"browser_iterations,omitempty"`
-	SalesforceEPT                     []SalesforceEPTCalibration                     `json:"salesforce_ept,omitempty"`
-	AuraParity                        []AuraParityTransaction                        `json:"aura_parity,omitempty"`
-	Web2Migration                     *RunArchiveWeb2MigrationEvidence               `json:"web2_migration,omitempty"`
-	OracleDB                          *RunArchiveOracleDBEvidence                    `json:"oracle_db,omitempty"`
-	LLM                               *RunArchiveLLMSummary                          `json:"llm,omitempty"`
-	ResourcePeaks                     RunArchiveResourcePeaks                        `json:"resource_peaks"`
+	// Scalability is throughput and P95 against VUsers per load stage, with
+	// the knee and the SLA crossing (PT2.5), computed once for the page and
+	// the insights.
+	Scalability *RunArchiveScalability `json:"scalability,omitempty"`
+	// Insights are the rule-based findings the data supports (PT2.15);
+	// InsightsNotEvaluated names the rules that lacked an input.
+	Insights             []ReportInsight             `json:"insights"`
+	InsightsNotEvaluated []ReportInsightNotEvaluated `json:"insights_not_evaluated"`
+	// Targets are the hosts and ports the run's requests called, by request
+	// count: at most 20, then one "other" row.
+	Targets                 []RunArchiveTarget                     `json:"targets,omitempty"`
+	ByAction                map[string]RunArchiveActionStats       `json:"by_action"`
+	ByGroup                 map[string]RunArchiveActionStats       `json:"by_group,omitempty"`
+	BySOAPOperation         map[string]RunArchiveActionStats       `json:"by_soap_operation,omitempty"`
+	ByProperty              map[string]RunArchiveActionStats       `json:"by_property,omitempty"`
+	ByNetworkProfile        map[string]RunArchiveActionStats       `json:"by_network_profile,omitempty"`
+	ByRegion                map[string]RunArchiveActionStats       `json:"by_region,omitempty"`
+	BySOAPFaultCode         map[string]int64                       `json:"by_soap_fault_code,omitempty"`
+	BySOAPFaultCategory     map[string]int64                       `json:"by_soap_fault_category,omitempty"`
+	SOAPFaultTimeline       []RunArchiveSOAPFaultTimelineBucket    `json:"soap_fault_timeline,omitempty"`
+	SOAPPayloadTimeline     []RunArchiveSOAPPayloadTimelineBucket  `json:"soap_payload_timeline,omitempty"`
+	BrowserByEngine         map[string]*BrowserEngineLiveMetrics   `json:"browser_by_engine,omitempty"`
+	BrowserByPlatform       map[string]*BrowserPlatformLiveMetrics `json:"browser_by_platform,omitempty"`
+	BrowserByDevice         map[string]*BrowserDeviceLiveMetrics   `json:"browser_by_device,omitempty"`
+	BrowserResources        []BrowserResourceTiming                `json:"browser_resources,omitempty"`
+	AuraActions             []AuraActionRollup                     `json:"aura_actions,omitempty"`
+	BrowserVersionSkews     []BrowserVersionSkew                   `json:"browser_version_skews,omitempty"`
+	BrowserEvidenceWithheld []BrowserEvidenceWithheld              `json:"browser_evidence_withheld,omitempty"`
+	BrowserIterations       []BrowserIterationTransaction          `json:"browser_iterations,omitempty"`
+	SalesforceEPT           []SalesforceEPTCalibration             `json:"salesforce_ept,omitempty"`
+	AuraParity              []AuraParityTransaction                `json:"aura_parity,omitempty"`
+	Web2Migration           *RunArchiveWeb2MigrationEvidence       `json:"web2_migration,omitempty"`
+	OracleDB                *RunArchiveOracleDBEvidence            `json:"oracle_db,omitempty"`
+	LLM                     *RunArchiveLLMSummary                  `json:"llm,omitempty"`
+	ResourcePeaks           RunArchiveResourcePeaks                `json:"resource_peaks"`
 	// ReleaseTrend is the compact release-over-release trend for this run (this run
 	// vs the immediately prior run in the same release). It is nil by default:
 	// buildRunArchiveReport is a pure function of a single archive record, so the
@@ -828,6 +839,17 @@ type RunArchiveReport struct {
 	// TimelineAnnotations holds active run timeline annotations for report
 	// exports that include the graphs section.
 	TimelineAnnotations []storage.RunAnnotation `json:"-"`
+}
+
+// RunArchiveTarget is one host and port the run's requests called, taken
+// from the recorded dependency targets (held in clear in the archive) with
+// the operation suffix removed. Port is 0 when the target named none.
+type RunArchiveTarget struct {
+	Host     string  `json:"host"`
+	Port     int     `json:"port,omitempty"`
+	Protocol string  `json:"protocol,omitempty"`
+	Requests int64   `json:"requests"`
+	SharePct float64 `json:"share_pct"`
 }
 
 // RunArchiveLoadLevelSummary preserves the evidence collected while one
@@ -912,6 +934,10 @@ type RunArchiveReportProfile struct {
 	// RootCauseHypothesisLimit caps the generated hypotheses the rca section
 	// shows; zero shows them all.
 	RootCauseHypothesisLimit int `json:"root_cause_hypothesis_limit,omitempty"`
+	// definition carries a report definition's per-block titles, notes and
+	// not-captured blocks when the profile was resolved from one (EX1.4);
+	// nil for a built-in profile. It is never serialized.
+	definition *reportDefinitionPlan
 }
 
 type RunArchiveNetworkPhaseSummary struct {

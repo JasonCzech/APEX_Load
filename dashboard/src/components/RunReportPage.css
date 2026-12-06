@@ -959,51 +959,8 @@
   min-width: 0;
 }
 
-.run-report-baseline-qual-details {
-  padding: 6px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--bg-card);
-  font-size: 12px;
-}
-
-.run-report-baseline-qual-details > summary {
-  list-style: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  padding: 0;
-}
-
-.run-report-baseline-qual-details > summary::-webkit-details-marker {
-  display: none;
-}
-
-.run-report-baseline-qual-details > summary::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-right: 2px solid var(--text-secondary);
-  border-bottom: 2px solid var(--text-secondary);
-  transform: rotate(-45deg);
-  transition: transform 0.15s ease;
-}
-
-.run-report-baseline-qual-details[open] > summary::before {
-  transform: rotate(45deg);
-}
-
-.run-report-baseline-qual-details[open] > summary {
-  margin-bottom: 6px;
-}
-
-.run-report-baseline-qual-details p {
-  margin: 4px 0 0;
-  color: var(--text-secondary);
+.run-report-tab-count {
+  margin-left: 6px;
 }
 
 .run-report-subview-bar {

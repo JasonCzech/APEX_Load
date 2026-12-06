@@ -12,12 +12,19 @@ interface TimelineSeries {
   baselineKey?: string
 }
 
+/** A report section that opens with a graph by default (PT2.10): `time` is Where time goes. */
+export type TimelineGraphSection = 'time'
+
 export interface TimelineGraph {
   id: string
   title: string
   group: 'Performance' | 'Resources' | 'Diagnostics'
   unit: string
   series: TimelineSeries[]
+  /** Drawn as stacked areas in series order; an interval with no value in any series is a gap, not zero. */
+  stacked?: boolean
+  /** Sections whose timeline shows this graph by default. */
+  defaultIn?: readonly TimelineGraphSection[]
 }
 
 export const TIMELINE_GRAPHS: TimelineGraph[] = [
@@ -153,6 +160,9 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
     title: 'Network Timing',
     group: 'Diagnostics',
     unit: 'ms',
+    stacked: true,
+    defaultIn: ['time'],
+    // Stacked bottom to top in this order; the unsplit remainder stays last.
     series: [
       { key: 'txDnsMs', name: 'DNS' },
       { key: 'txConnectMs', name: 'Connect' },
@@ -216,6 +226,11 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
 ]
 
 export const DEFAULT_TIMELINE_GRAPHS = ['vusers', 'throughput', 'latency', 'errors']
+
+/** The graphs a section's timeline opens with (its `defaultGraphs`). */
+export function timelineGraphsDefaultIn(section: TimelineGraphSection): string[] {
+  return TIMELINE_GRAPHS.filter(graph => graph.defaultIn?.includes(section)).map(graph => graph.id)
+}
 
 export function timelineMetricKeys(data: MetricsHistoryPoint[]): Set<string> {
   const keys = new Set<string>()

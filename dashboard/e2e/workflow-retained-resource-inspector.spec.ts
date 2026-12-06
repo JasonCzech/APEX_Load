@@ -70,9 +70,9 @@ test('retained resource inspector paginates beyond report previews and preserves
     await route.fulfill({ json: pageFor(id, workspace.projectId, matched.slice(offset, offset + limit), matched.length,
       offset + limit < matched.length ? cursor : undefined) })
   })
-  await page.goto(`/#/report/${id}?section=diagnostics&${scopeQuery(workspace)}`)
+  await page.goto(`/#/report/${id}?section=time&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+  await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
   await page.getByText('Browser evidence', { exact: true }).click()
   await page.getByRole('button', { name: 'Inspect retained archive resources', exact: true }).click()
   const inspector = page.getByRole('region', { name: 'Retained archive resource inspector', exact: true })
@@ -181,11 +181,11 @@ test('retained resource inspector refuses a mismatched page and retries without 
     body.source_integrity = 'legacy_scan_fingerprint'
     await route.fulfill({ json: body })
   })
-  await page.goto(`/#/report/${id}?section=diagnostics&${scopeQuery(workspace)}`)
+  await page.goto(`/#/report/${id}?section=time&${scopeQuery(workspace)}`)
   // Login initializes workspace context before this externally seeded project exists.
   // A fresh application read admits the actual project instead of a stale list.
   await page.reload()
-  await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+  await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
   await page.getByText('Browser evidence', { exact: true }).click()
   await page.getByRole('button', { name: 'Inspect retained archive resources', exact: true }).click()
   const inspector = page.getByRole('region', { name: 'Retained archive resource inspector', exact: true })

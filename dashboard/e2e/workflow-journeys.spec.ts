@@ -68,7 +68,7 @@ test('a run pinned to a journey policy accounts its journeys from the archive', 
 
   await page.goto(`/#/report/${id}?section=performance&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByRole('tab', { name: 'Workload & SLAs', exact: true }).click()
+  await page.getByRole('tab', { name: 'Performance', exact: true }).click()
   const panel = page.getByRole('region', { name: 'Journey risk' })
   await expect(panel).toBeVisible({ timeout: 30_000 })
   await expect(panel).toContainText('Weighted failure index')

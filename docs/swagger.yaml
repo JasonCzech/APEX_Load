@@ -17053,6 +17053,40 @@ paths:
                           type: string
                         scenario:
                           type: string
+                    insights:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          evidence:
+                            type: object
+                            additionalProperties:
+                              type: number
+                              format: double
+                          id:
+                            type: string
+                          jump:
+                            type: object
+                            properties:
+                              focus:
+                                type: string
+                              section:
+                                type: string
+                          sentence:
+                            type: string
+                          severity:
+                            type: string
+                          subject:
+                            type: string
+                    insights_not_evaluated:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                          reason:
+                            type: string
                     integrity:
                       type: object
                       properties:
@@ -22344,6 +22378,54 @@ paths:
                             type: string
                           title:
                             type: string
+                    scalability:
+                      type: object
+                      properties:
+                        knee_at_vusers:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        knee_marginal_throughput:
+                          type: number
+                          format: double
+                          nullable: true
+                        median_marginal_throughput:
+                          type: number
+                          format: double
+                          nullable: true
+                        points:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              p95_group:
+                                type: string
+                              p95_ms:
+                                type: number
+                                format: double
+                              partial:
+                                type: boolean
+                              ramp_down:
+                                type: boolean
+                              stage_index:
+                                type: integer
+                                format: int64
+                              throughput:
+                                type: number
+                                format: double
+                              vusers:
+                                type: integer
+                                format: int64
+                        sla_crossed_at_vusers:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        sla_ms:
+                          type: number
+                          format: double
+                        throughput_basis:
+                          type: string
+                      nullable: true
                     schema_version:
                       type: string
                     sla_rollup:
@@ -22693,6 +22775,24 @@ paths:
                             additionalProperties:
                               type: object
                               additionalProperties: true
+                    targets:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          host:
+                            type: string
+                          port:
+                            type: integer
+                            format: int64
+                          protocol:
+                            type: string
+                          requests:
+                            type: integer
+                            format: int64
+                          share_pct:
+                            type: number
+                            format: double
                     telemetry_acceptance:
                       type: object
                       properties:
@@ -201456,6 +201556,120 @@ paths:
       tags:
         - Replay
       x-handler: handleStopScriptDebugSession
+  /api/v1/reports/definitions:
+    get:
+      summary: List Report Definitions
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      operationId: handleListReportDefinitions
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  catalog_version:
+                    type: string
+                  definitions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        auto:
+                          type: object
+                          properties:
+                            confluence:
+                              type: boolean
+                            formats:
+                              type: array
+                              items:
+                                type: string
+                            on_run_end:
+                              type: boolean
+                          required:
+                            - confluence
+                            - formats
+                            - on_run_end
+                          nullable: true
+                        base_profile:
+                          type: string
+                        blocks:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              block:
+                                type: string
+                              hidden:
+                                type: boolean
+                              id:
+                                type: string
+                              note:
+                                type: string
+                              title:
+                                type: string
+                              view:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                            required:
+                              - block
+                              - id
+                        id:
+                          type: string
+                        name:
+                          type: string
+                        population:
+                          type: string
+                        schema_version:
+                          type: integer
+                          format: int64
+                      required:
+                        - base_profile
+                        - blocks
+                        - id
+                        - name
+                        - population
+                        - schema_version
+                required:
+                  - catalog_version
+                  - definitions
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      parameters:
+        - name: project_id
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Reports
+      x-handler: handleListReportDefinitions
   /api/v1/reports/profiles:
     get:
       summary: List Report Profiles
@@ -536212,6 +536426,190 @@ paths:
       tags:
         - Tests
       x-handler: handleGetRunArchiveJourneys
+  /api/v1/tests/{id}/archive/latency-distribution:
+    get:
+      summary: Get Run Archive Latency Distribution
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleGetRunArchiveLatencyDistribution
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                    format: int64
+                  coverage_pct:
+                    type: number
+                    format: double
+                    nullable: true
+                  errors:
+                    type: integer
+                    format: int64
+                  expected_count:
+                    type: integer
+                    format: int64
+                    nullable: true
+                  from:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  group:
+                    type: string
+                  heatmap:
+                    type: object
+                    properties:
+                      counts:
+                        type: array
+                        items:
+                          type: array
+                          items:
+                            type: integer
+                            format: int64
+                      latency_edges_ms:
+                        type: array
+                        items:
+                          type: number
+                          format: double
+                      time_edges:
+                        type: array
+                        items:
+                          type: string
+                          format: date-time
+                    required:
+                      - counts
+                      - latency_edges_ms
+                      - time_edges
+                    nullable: true
+                  histogram:
+                    type: object
+                    properties:
+                      counts:
+                        type: array
+                        items:
+                          type: integer
+                          format: int64
+                      edges_ms:
+                        type: array
+                        items:
+                          type: number
+                          format: double
+                    required:
+                      - counts
+                      - edges_ms
+                    nullable: true
+                  incomplete:
+                    type: boolean
+                  intervals:
+                    type: integer
+                    format: int64
+                  name:
+                    type: string
+                  percentile_curve:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ms:
+                          type: number
+                          format: double
+                        p:
+                          type: number
+                          format: double
+                      required:
+                        - ms
+                        - p
+                  population:
+                    type: string
+                  quality:
+                    type: string
+                  to:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  unavailable_reason:
+                    type: string
+                required:
+                  - count
+                  - errors
+                  - intervals
+                  - percentile_curve
+                  - population
+                  - quality
+                nullable: true
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: buckets
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: name
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: population
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleGetRunArchiveLatencyDistribution
   /api/v1/tests/{id}/archive/llm-latency-decomposition:
     get:
       summary: Get Run Archive LLM Latency Decomposition
@@ -562773,6 +563171,51 @@ paths:
                         type: string
                       scenario:
                         type: string
+                  insights:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        evidence:
+                          type: object
+                          additionalProperties:
+                            type: number
+                            format: double
+                        id:
+                          type: string
+                        jump:
+                          type: object
+                          properties:
+                            focus:
+                              type: string
+                            section:
+                              type: string
+                          required:
+                            - section
+                        sentence:
+                          type: string
+                        severity:
+                          type: string
+                        subject:
+                          type: string
+                      required:
+                        - evidence
+                        - id
+                        - jump
+                        - sentence
+                        - severity
+                  insights_not_evaluated:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        reason:
+                          type: string
+                      required:
+                        - id
+                        - reason
                   integrity:
                     type: object
                     properties:
@@ -573964,6 +574407,62 @@ paths:
                         - status
                         - tab_id
                         - title
+                  scalability:
+                    type: object
+                    properties:
+                      knee_at_vusers:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      knee_marginal_throughput:
+                        type: number
+                        format: double
+                        nullable: true
+                      median_marginal_throughput:
+                        type: number
+                        format: double
+                        nullable: true
+                      points:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            p95_group:
+                              type: string
+                            p95_ms:
+                              type: number
+                              format: double
+                            partial:
+                              type: boolean
+                            ramp_down:
+                              type: boolean
+                            stage_index:
+                              type: integer
+                              format: int64
+                            throughput:
+                              type: number
+                              format: double
+                            vusers:
+                              type: integer
+                              format: int64
+                          required:
+                            - p95_ms
+                            - stage_index
+                            - throughput
+                            - vusers
+                      sla_crossed_at_vusers:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_ms:
+                        type: number
+                        format: double
+                      throughput_basis:
+                        type: string
+                    required:
+                      - points
+                      - throughput_basis
+                    nullable: true
                   schema_version:
                     type: string
                   sla_rollup:
@@ -574404,6 +574903,28 @@ paths:
                         - total_errors
                         - total_transactions
                         - tps
+                  targets:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        host:
+                          type: string
+                        port:
+                          type: integer
+                          format: int64
+                        protocol:
+                          type: string
+                        requests:
+                          type: integer
+                          format: int64
+                        share_pct:
+                          type: number
+                          format: double
+                      required:
+                        - host
+                        - requests
+                        - share_pct
                   telemetry_acceptance:
                     type: object
                     properties:
@@ -575587,6 +576108,8 @@ paths:
                   - compatibility
                   - completeness
                   - identity_names
+                  - insights
+                  - insights_not_evaluated
                   - manifest
                   - overview
                   - resource_peaks
@@ -575647,6 +576170,12 @@ paths:
           schema:
             type: string
         - name: comparison_id
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: definition
           in: query
           description: Handler-defined query parameter.
           required: false
@@ -702659,6 +703188,12 @@ paths:
           schema:
             type: string
         - name: comparison_id
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: definition
           in: query
           description: Handler-defined query parameter.
           required: false

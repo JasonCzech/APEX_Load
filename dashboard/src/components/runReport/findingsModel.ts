@@ -1,10 +1,51 @@
-import type { ReportSection } from '../../appRouting'
+import { REPORT_SECTIONS, type ReportSection } from '../../appRouting'
 import type { ReportAnnotations, ReportFinding, RunArchiveReport } from '../../types'
+import type { JsonSuccessResponseBody } from '../../types/generated/openapi'
 import { countMetricSlaResults, metricSlaFindingSentence, metricSlaResultsForReport } from '../metricSlaModel'
 import { confidenceSummary } from './confidenceModel'
 import { headlineTransaction } from './timeAnatomyModel'
 
 export type FindingSeverity = ReportFinding['severity']
+
+type ArchiveReportBody = NonNullable<JsonSuccessResponseBody<'handleGetRunArchiveReport', '200'>>
+/** A rule-based finding the server computed from the run's data (PT2.15). */
+export type ReportInsight = NonNullable<ArchiveReportBody['insights']>[number]
+/** A rule the server could not evaluate for want of an input, and why. */
+export type ReportInsightNotEvaluated = NonNullable<ArchiveReportBody['insights_not_evaluated']>[number]
+
+/** The server's insights; none for an archive from before PT2.15. */
+export function reportInsights(report: RunArchiveReport | null | undefined): ReportInsight[] {
+  const insights = (report as (RunArchiveReport & { insights?: ReportInsight[] | null }) | null | undefined)?.insights
+  return Array.isArray(insights) ? insights.filter(insight => Boolean(insight?.id && insight.sentence?.trim())) : []
+}
+
+/** The insight rules that were not evaluated, each with its reason. */
+export function insightsNotEvaluated(report: RunArchiveReport | null | undefined): ReportInsightNotEvaluated[] {
+  const rules = (report as (RunArchiveReport & { insights_not_evaluated?: ReportInsightNotEvaluated[] | null }) | null | undefined)?.insights_not_evaluated
+  return Array.isArray(rules) ? rules.filter(rule => Boolean(rule?.id)) : []
+}
+
+/** What each insight rule checks, for the "not evaluated" list. */
+export const INSIGHT_RULE_LABELS: Record<string, string> = {
+  connection_reuse_low: 'Connection reuse',
+  time_outside_requests: 'Time spent outside requests',
+  generator_memory_growth: 'Load generator memory growth',
+  scalability_knee: 'Scalability knee',
+  sla_crossed_at_load: 'SLA crossing by load',
+  server_share_high: 'Server share of request time',
+  sut_unobserved: 'System under test monitoring',
+}
+
+// The link each insight focus opens, worded like the other findings' links.
+const INSIGHT_JUMP_LABELS: Record<string, string> = {
+  'connection-reuse': 'Open connections',
+  'time-anatomy': 'Open time anatomy',
+  'load-generators': 'Open load generators',
+  scalability: 'Open scalability curve',
+  'monitor-evidence': 'Review monitoring',
+}
+
+const SEVERITIES: readonly FindingSeverity[] = ['major', 'minor', 'info']
 
 /** Where a finding's one link goes: a section, the content to focus there, and a transaction to select. */
 export interface FindingJump {
@@ -111,8 +152,9 @@ function throughputSentence(report: RunArchiveReport, generated?: ReportFinding)
 /**
  * rankFindings is the run's one findings list, each item once, in a fixed
  * order: the SLA breach (in the verdict's own words), metric SLAs, error
- * patterns, stage throughput misses, the time-anatomy headline, evidence and
- * telemetry, then configuration conflicts. Evidence coverage is an item only
+ * patterns, the server's major insights, stage throughput misses, the
+ * time-anatomy headline, the other insights, evidence and telemetry, then
+ * configuration conflicts. Evidence coverage is an item only
  * when Confidence is low; the header's chip carries it otherwise. When an
  * analyst saved curated findings, each replaces the generated item it was
  * copied from (same id) and keeps that item's rank and link; the rest follow.
@@ -164,9 +206,14 @@ export function rankFindings(report: RunArchiveReport | null | undefined, annota
       severity: patternFindings.some(finding => finding.severity === 'major') ? 'major' : 'minor',
       aliases: patternFindings.map(finding => finding.id).filter(Boolean),
       sentence: `${patterns.length === 1 ? 'One error pattern was' : `${patterns.length.toLocaleString()} error patterns were`} captured across all populations; the most frequent, "${top.sample || top.signature}", occurred ${plural(top.count, 'time', 'times')}.`,
-      jump: { section: 'diagnostics', focus: 'error-patterns', label: 'Investigate errors' },
+      jump: { section: 'errors', focus: 'error-patterns', label: 'Investigate errors' },
     })
   }
+
+  // The server's insights (PT2.15): major ones after the error patterns, the
+  // rest after the time anatomy. Each is listed once per rule and subject.
+  const insights = insightCandidates(report)
+  candidates.push(...insights.filter(candidate => candidate.severity === 'major'))
 
   const throughputGenerated = ofKind('throughput')[0]
   const throughput = throughputSentence(report, throughputGenerated)
@@ -179,13 +226,18 @@ export function rankFindings(report: RunArchiveReport | null | undefined, annota
   }
 
   const anatomy = headlineTransaction(report.time_anatomy)
-  if (anatomy?.tail?.headline) {
+  // An insight about the same transaction's time anatomy says it with numbers
+  // and links to the same place: the tail headline is not repeated beside it.
+  const anatomyCovered = Boolean(anatomy?.name) && insights.some(candidate => candidate.jump?.focus === 'time-anatomy' && candidate.jump.transaction === anatomy?.name)
+  if (anatomy?.tail?.headline && !anatomyCovered) {
     candidates.push({
       id: 'time-anatomy', severity: 'info', aliases: [],
       sentence: `${anatomy.name}: ${anatomy.tail.headline}`,
-      jump: { section: 'performance', focus: 'time-anatomy', transaction: anatomy.name, label: 'Open time anatomy' },
+      jump: { section: 'time', focus: 'time-anatomy', transaction: anatomy.name, label: 'Open time anatomy' },
     })
   }
+
+  candidates.push(...insights.filter(candidate => candidate.severity !== 'major'))
 
   const confidence = confidenceSummary(report)
   if (confidence.level === 'low') {
@@ -194,14 +246,14 @@ export function rankFindings(report: RunArchiveReport | null | undefined, annota
       sentence: confidence.scorePct === undefined
         ? 'Confidence is low: review the evidence gaps before accepting these results.'
         : `Confidence is low: ${confidence.scorePct}% of the expected evidence was captured. Review the gaps before accepting these results.`,
-      jump: { section: 'evidence', label: 'Review evidence' },
+      jump: { section: 'setup', focus: 'telemetry', label: 'Review evidence' },
     })
   }
   if (report.telemetry_acceptance?.outcome === 'fail' || report.overview?.telemetry?.status === 'breached') {
     candidates.push({
       id: 'telemetry', severity: 'minor', aliases: [],
       sentence: 'Telemetry stage health reported budget breaches during capture.',
-      jump: { section: 'evidence', label: 'Review telemetry health' },
+      jump: { section: 'setup', focus: 'telemetry', label: 'Review telemetry health' },
     })
   }
 
@@ -210,7 +262,7 @@ export function rankFindings(report: RunArchiveReport | null | undefined, annota
     candidates.push({
       id: 'continue-on-error', severity: 'minor', aliases: [],
       sentence: `${plural(conflicts, 'group overrides', 'groups override')} the scenario policy for continue on error.`,
-      jump: { section: 'execution', label: 'Review runtime conflicts' },
+      jump: { section: 'setup', label: 'Review runtime conflicts' },
     })
   }
   const seen = new Set(candidates.map(candidate => candidate.id))
@@ -221,7 +273,7 @@ export function rankFindings(report: RunArchiveReport | null | undefined, annota
     candidates.push({
       id, severity: finding.severity, aliases: finding.id ? [finding.id] : [],
       sentence: finding.observed ? `${finding.title}: ${finding.observed}` : finding.title,
-      jump: { section: 'diagnostics', focus: 'network-diagnostics', label: 'Review network diagnostics' },
+      jump: { section: 'time', focus: 'network-diagnostics', label: 'Review network diagnostics' },
     })
   }
 
@@ -235,6 +287,41 @@ export function rankFindings(report: RunArchiveReport | null | undefined, annota
   }
 
   return mergeCurated(candidates, annotations?.findings || [])
+}
+
+function insightCandidates(report: RunArchiveReport): Candidate[] {
+  // Once per rule and subject as written: subjects that differ only in case or
+  // punctuation ("Login A", "login-a") are different transactions.
+  const seen = new Set<string>()
+  const usedIds = new Set<string>()
+  return reportInsights(report).flatMap(insight => {
+    const subject = insight.subject?.trim() || ''
+    const key = `${insight.id}\n${subject}`
+    if (seen.has(key)) return []
+    seen.add(key)
+    const base = subject ? `insight-${slug(insight.id)}-${slug(subject)}` : `insight-${slug(insight.id)}`
+    let id = base
+    for (let n = 2; usedIds.has(id); n += 1) id = `${base}-${n}`
+    usedIds.add(id)
+    const section = REPORT_SECTIONS.find(known => known === insight.jump?.section)
+    const focus = insight.jump?.focus || undefined
+    // A transaction's insight selects it there, so the anatomy opens on it.
+    const transaction = subject && section === 'time' ? subject : undefined
+    const jump: FindingJump | undefined = section ? {
+      section,
+      ...(focus ? { focus } : {}),
+      ...(transaction ? { transaction } : {}),
+      label: (focus && INSIGHT_JUMP_LABELS[focus]) || 'Open section',
+    } : undefined
+    return [{
+      id,
+      severity: SEVERITIES.includes(insight.severity as FindingSeverity) ? insight.severity as FindingSeverity : 'info',
+      sentence: insight.sentence.trim(),
+      // An analyst's copy carries the finding id, or the rule id (with its subject for a per-transaction rule).
+      aliases: subject ? [`${insight.id}:${subject}`] : [insight.id, `insight-${slug(insight.id)}`],
+      ...(jump ? { jump } : {}),
+    }]
+  })
 }
 
 function curatedSentence(finding: ReportFinding): string {

@@ -36,8 +36,8 @@ test('Java representations retain their own live action population and archived 
   await page.setViewportSize({ width: 760, height: 900 })
   await panel.screenshot({ path: test.info().outputPath('java-live-representations.png') })
   archived = true
-  await page.goto(`/#/report/${id}?section=diagnostics&${scopeQuery(workspace)}`); await page.reload()
-  await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+  await page.goto(`/#/report/${id}?section=time&${scopeQuery(workspace)}`); await page.reload()
+  await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
   await expect(panel).toBeVisible()
   await panel.getByText('Read object', { exact: true }).click()
   await expect(panel).toContainText('Observed diagnostics: 1 of 2 action executions')

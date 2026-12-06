@@ -37,4 +37,14 @@ describe('baseline qualification', () => {
     expect(reportComparisonQualification(report, report, test, { ...test, duration: '300s' }, 'action').summary).toBe('Recorded planned context matches.')
     expect(reportComparisonQualification(report, report, test, { ...test, release_id: 'other' }, 'action').summary).toBe('Recorded planned context matches.')
   })
+  it('calls only another project or application not comparable; a different load plan is comparable with a warning', () => {
+    for (const change of [{ project_id: 'other' }, { application_id: 'other' }]) {
+      expect(reportComparisonQualification(report, report, test, { ...test, ...change }, 'action')).toMatchObject({ comparable: false })
+    }
+    for (const change of [{ scenario_id: 'copied' }, { total_vusers: 50 }, { duration: '10m' }]) {
+      expect(reportComparisonQualification(report, report, test, { ...test, ...change }, 'action')).toMatchObject({ comparable: true, differentPlan: true })
+    }
+    expect(reportComparisonQualification(report, report, test, null, 'action')).toMatchObject({ comparable: true, differentPlan: false })
+    expect(reportComparisonQualification(report, report, test, test, 'action')).toMatchObject({ comparable: true, differentPlan: false })
+  })
 })

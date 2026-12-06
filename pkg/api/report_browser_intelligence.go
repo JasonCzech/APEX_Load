@@ -51,9 +51,15 @@ type ReportBrowserIntelligence struct {
 // attachBrowserIntelligenceForProfile reads the browser intelligence results
 // the profile renders.
 func (s *Server) attachBrowserIntelligenceForProfile(ctx context.Context, report *RunArchiveReport, profileID string) {
+	s.attachBrowserIntelligenceForSections(ctx, report, func(section string) bool { return profileIncludesSection(profileID, section) })
+}
+
+// attachBrowserIntelligenceForSections reads the browser intelligence results
+// for the sections the report renders.
+func (s *Server) attachBrowserIntelligenceForSections(ctx context.Context, report *RunArchiveReport, renders func(section string) bool) {
 	sections := map[string]bool{}
 	for _, id := range browserIntelligenceReportSections {
-		if profileIncludesSection(profileID, id) {
+		if renders(id) {
 			sections[id] = true
 		}
 	}

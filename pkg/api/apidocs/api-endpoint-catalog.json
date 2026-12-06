@@ -4807,6 +4807,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/reports/definitions",
+      "operationId": "handleListReportDefinitions",
+      "summary": "List Report Definitions",
+      "category": "Results \u0026 Reporting",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/reports/profiles",
       "operationId": "handleListReportProfiles",
       "summary": "List Report Profiles",
@@ -7680,6 +7690,16 @@
       "path": "/api/v1/tests/{id}/archive/journeys",
       "operationId": "handleGetRunArchiveJourneys",
       "summary": "Get Run Archive Journeys",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/latency-distribution",
+      "operationId": "handleGetRunArchiveLatencyDistribution",
+      "summary": "Get Run Archive Latency Distribution",
       "category": "Test Execution",
       "public": false,
       "authenticated": true,

@@ -55,7 +55,7 @@ describe('RunReportRightRail', () => {
     onToggleCollapsed: vi.fn(),
     detailsFocusTrigger: 0,
     helpFocusTrigger: 0,
-    defaultHelpTopic: getRunReportDefaultHelpTopic('summary'),
+    defaultHelpTopic: getRunReportDefaultHelpTopic('verdict'),
     onClearHelpTopic: vi.fn(),
     currentHash: '#/report/run-1',
   })
@@ -212,8 +212,8 @@ describe('RunReportRightRail', () => {
         {...baseProps()}
         selection={{ kind: 'analysis-node', node, analysis } as never}
         detailsFocusTrigger={1}
-        defaultHelpTopic={getRunReportDefaultHelpTopic('diagnostics')}
-        currentHash="#/report/run-1?section=diagnostics"
+        defaultHelpTopic={getRunReportDefaultHelpTopic('time')}
+        currentHash="#/report/run-1?section=time"
       />,
     ))
     const panel = container.querySelector('[data-testid="run-report-rail-analysis"]')!

@@ -28,6 +28,14 @@ export function reportComparisonQualification(current: RunArchiveReport, baselin
     && typeof baselineLoad === 'number' && Number.isFinite(baselineLoad) && baselineLoad >= 0
   return {
     revisions: !revisionsKnown ? 'Script and scenario revision equivalence is unverified.' : revisionsMatch ? 'Recorded script and scenario revisions match.' : 'Recorded script or scenario revisions differ.',
+    /**
+     * A baseline from another project or application is not drawn over this
+     * run's charts. A different scenario or load plan still is: the comparison
+     * aligns windows by observed load and maps copied-scenario groups.
+     */
+    comparable: !differences.some(([name]) => name === 'Project' || name === 'Application'),
+    /** The scenario, planned VUsers or planned duration differ. */
+    differentPlan: differences.some(([name]) => name !== 'Project' && name !== 'Application'),
     summary: differences.length ? `Different planned context: ${differences.map(([name]) => name.toLowerCase()).join(', ')}.` : missing.length ? 'Planned context cannot be fully verified.' : 'Recorded planned context matches.',
     missing: missing.map(([name]) => name),
     currentRecords: current.metric_populations?.[population]?.transactions,
