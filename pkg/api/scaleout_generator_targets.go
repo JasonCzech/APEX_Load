@@ -433,8 +433,15 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 		backend.BindSlotTargets(slot, partition.staticTargets)
 	}
 	if s.generatorDiscovery != nil {
-		s.generatorDiscovery.reconfigureForSlot(partition.staticTargets, partition.discoverySpecs, partition.otherSlotAddresses)
-		s.generatorDiscovery.trigger()
+		if s.generatorDiscovery.reconfigureForSlot(partition.staticTargets, partition.discoverySpecs, partition.otherSlotAddresses) {
+			if s.isExecutionLeader() {
+				discoverCtx, cancel := context.WithTimeout(context.Background(), generatorDiscoveryResolveTimeout+time.Second)
+				s.generatorDiscovery.runOnce(discoverCtx)
+				cancel()
+			} else {
+				s.generatorDiscovery.trigger()
+			}
+		}
 	}
 	return nil
 }

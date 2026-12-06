@@ -129,7 +129,15 @@ func TestPhase5Rev1H3AheadEpochRecoveryClampedByClusterMaxGen(t *testing.T) {
 	if !runner.recoverAheadGeneratorEpoch(context.Background(), slot0Gen, slot0Owner, validErr) {
 		t.Fatal("recoverAheadGeneratorEpoch expected true for valid currentGeneration <= clusterMaxGen")
 	}
-	_, newGen := leadership.executionLeaseTerm()
+	var newGen uint64
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		_, newGen = leadership.executionLeaseTerm()
+		if newGen >= 6 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if newGen < 6 {
 		t.Fatalf("expected slot 0 generation >= 6 after ahead-epoch recovery, got %d", newGen)
 	}
@@ -924,5 +932,118 @@ func TestPhase5FixedModeMaxSlots1DrainConvergesDisableBlockers(t *testing.T) {
 	}
 	if blockers.ControllerScaleStateActive || blockers.Any() {
 		t.Fatalf("expected zero scale-out disable blockers after fixed-mode max_slots=1 convergence, got %+v", blockers)
+	}
+}
+
+type phase5DiscoveryResolver struct {
+	mu      sync.Mutex
+	lookups int
+	addrs   map[string][]string
+}
+
+func (r *phase5DiscoveryResolver) LookupHost(_ context.Context, host string) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lookups++
+	return append([]string(nil), r.addrs[host]...), nil
+}
+
+func TestPhase5WorkerStartGrantRetriesStaleAdmissionEvidenceAndIdempotentDiscovery(t *testing.T) {
+	// 1. reconfigureForSlot must be idempotent when static/specs/disallowed have not changed.
+	discBackend := newDistributedExecutionBackend(nil, time.Second, nil)
+	disc := newGeneratorDiscovery(nil, nil, discBackend)
+	resolver := &phase5DiscoveryResolver{addrs: map[string][]string{"slot1.local": {"10.0.1.10"}}}
+	disc.resolver = resolver
+	specs := []generatorDiscoverySpec{{Host: "slot1.local", Port: "19011"}}
+	static := []string{"slot-1-a:19011"}
+	disallowed := map[string]struct{}{"slot-0-a:19001": {}}
+
+	if changed := disc.reconfigureForSlot(static, specs, disallowed); !changed {
+		t.Fatal("expected initial reconfigureForSlot call to report changed=true")
+	}
+	disc.runOnce(context.Background())
+	if resolver.lookups != 1 {
+		t.Fatalf("discovery lookups after first bind = %d, want 1", resolver.lookups)
+	}
+	if changed := disc.reconfigureForSlot(static, specs, disallowed); changed {
+		t.Fatal("expected identical repeat reconfigureForSlot call to report changed=false")
+	}
+	disc.mu.Lock()
+	lastApplied := disc.lastApplied
+	disc.mu.Unlock()
+	if lastApplied == "" {
+		t.Fatal("expected identical reconfigureForSlot to preserve lastApplied without clearing")
+	}
+	if changed := disc.reconfigureForSlot(static, specs, map[string]struct{}{"slot-0-a:19001": {}, "slot-0-b:19002": {}}); !changed {
+		t.Fatal("expected disallowed change to report changed=true")
+	}
+
+	// 2. executeWorkerStartGrant must retry when loadStartLaunchEvidence reports errStartAdmissionEvidenceStale once.
+	store, primary, worker := setupWP32LaunchCluster(t)
+	defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+	okTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okTarget.Close()
+	script := makeWP32LaunchScript(t, primary, worker, okTarget.URL, "p5-grant-retry-script")
+	seedWP32ControllerInstanceLoad(t, store, worker, 1, 100)
+
+	workerTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatalf("worker captureExecutionLeaseTerm: %v", err)
+	}
+	primaryTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatalf("primary captureExecutionLeaseTerm: %v", err)
+	}
+	testRun, err := primary.srv.runner.CreateTest(CreateTestRequest{
+		Name:     "Worker Grant Retry Test",
+		ScriptID: script.ID,
+		VUsers:   1,
+		Duration: "5s",
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	now := time.Now().UTC()
+	const grantID = "grant-retry-stale-evidence"
+	if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), primaryTerm.ownerID, primaryTerm.generation, storage.TestStartGrantInput{
+		TestID: testRun.ID, RefKey: testRun.RefKey, ProjectID: storage.DefaultProjectID, StartTime: testRun.CreatedAt,
+		TargetSlot: 1, GrantOwnerID: workerTerm.ownerID, GrantGeneration: workerTerm.generation,
+		GrantID: grantID, ReservedVUsers: 1, WindowStartAt: now,
+	}); gErr != nil || !held {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+	}
+
+	// Cause the first two attempts in executeWorkerStartGrant to observe errStartAdmissionEvidenceStale,
+	// then succeed cleanly on the third attempt.
+	realRev, err := store.StartAdmissionRevision()
+	if err != nil {
+		t.Fatalf("StartAdmissionRevision: %v", err)
+	}
+	flakyRev := &flakyStartAdmissionRevisionReader{revision: realRev, err: errors.New("concurrent revision bump")}
+	flakyRev.remaining.Store(startAdmissionPhaseAttempts - 1)
+	worker.srv.runner.startAdmissionRevisionStore = flakyRev
+	backend := newWP32BlockingBackend()
+	t.Cleanup(func() {
+		select {
+		case <-backend.release:
+		default:
+			close(backend.release)
+		}
+	})
+	worker.srv.runner.setExecutionBackend(backend)
+
+	resp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+		TestID:          testRun.ID,
+		GrantID:         grantID,
+		GrantSlot:       1,
+		GrantOwnerID:    workerTerm.ownerID,
+		GrantGeneration: workerTerm.generation,
+		AsyncDispatch:   true,
+	})
+	if !resp.Accepted || !resp.CommittedInWindow || resp.RefusedPreWindow || resp.ErrorCode != "" {
+		t.Fatalf("expected executeWorkerStartGrant to retry and accept grant after transient stale evidence, got %+v", resp)
 	}
 }

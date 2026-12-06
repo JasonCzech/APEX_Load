@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -139,22 +141,26 @@ func (d *generatorDiscovery) trigger() {
 	}
 }
 
-func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generatorDiscoverySpec, disallowed map[string]struct{}) {
+func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generatorDiscoverySpec, disallowed map[string]struct{}) bool {
 	if d == nil {
-		return
+		return false
 	}
 	clonedDisallowed := make(map[string]struct{}, len(disallowed))
 	for k := range disallowed {
 		clonedDisallowed[k] = struct{}{}
 	}
 	d.mu.Lock()
+	defer d.mu.Unlock()
+	if slices.Equal(d.static, static) && slices.Equal(d.specs, specs) && maps.Equal(d.disallowed, clonedDisallowed) && (d.lastApplied != "" || d.lastComplete) {
+		return false
+	}
 	d.static = append([]string(nil), static...)
 	d.specs = append([]generatorDiscoverySpec(nil), specs...)
 	d.disallowed = clonedDisallowed
 	d.lastApplied = ""
 	d.lastComplete = false
 	d.lastResolved = 0
-	d.mu.Unlock()
+	return true
 }
 
 func (d *generatorDiscovery) clearForStandby() {

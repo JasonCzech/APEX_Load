@@ -1212,142 +1212,280 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		return resp
 	}
 
-	preEvidence, evErr := tr.loadStartLaunchEvidence(req.TestID, time.Now().UTC())
-	if evErr != nil {
-		resp.RefusedPreWindow = true
-		encodeStartErrorForGrantResponse(evErr, &resp)
-		return resp
-	}
-
-	tr.mu.Lock()
-	test = tr.tests[req.TestID]
-	if test == nil || managedTestEffectivePlacementState(test) != "granted" || test.grantID != req.GrantID {
-		tr.mu.Unlock()
-		resp.RefusedPreWindow = true
-		resp.ErrorCode = "execution_term_ended"
-		resp.ErrorMessage = "grant state changed before worker commit"
-		return resp
-	}
-	if !tr.executionLeaseTermLocallyCurrent(workerTerm) {
-		tr.mu.Unlock()
-		resp.RefusedPreWindow = true
-		resp.ErrorCode = "execution_term_ended"
-		resp.ErrorMessage = errNotExecutionLeader.Error()
-		return resp
-	}
-	if err := tr.validateStartLaunchEvidenceFenceLocked(preEvidence); err != nil {
-		tr.mu.Unlock()
-		resp.RefusedPreWindow = true
-		encodeStartErrorForGrantResponse(err, &resp)
-		return resp
-	}
-	tr.refreshCapacityAdvisoryLocked(test)
-	effectiveOpts := startOptionsWithAuthorization(test, opts)
-	if err := buildStartGovernanceError(req.TestID, test.CapacityAdvisory, effectiveOpts); err != nil {
-		tr.mu.Unlock()
-		resp.RefusedPreWindow = true
-		encodeStartErrorForGrantResponse(err, &resp)
-		return resp
-	}
-	javaConflicts, placementConflicts, conflictErr := tr.startRuntimeGateConflictsLocked(test, preEvidence)
-	if conflictErr != nil {
-		tr.mu.Unlock()
-		resp.RefusedPreWindow = true
-		encodeStartErrorForGrantResponse(conflictErr, &resp)
-		return resp
-	}
-	if len(javaConflicts) > 0 {
-		tr.mu.Unlock()
-		resp.RefusedPreWindow = true
-		encodeStartErrorForGrantResponse(fmt.Errorf("%s: %s", javaConflicts[0].Code, javaConflicts[0].Message), &resp)
-		return resp
-	}
-	if len(placementConflicts) > 0 {
-		tr.mu.Unlock()
-		resp.RefusedPreWindow = true
-		encodeStartErrorForGrantResponse(&StartPlacementConflictError{Conflicts: placementConflicts}, &resp)
-		return resp
-	}
-	if blocked, reason := tr.evaluateLocalPodPlacementBlockLocked(test); blocked {
-		tr.mu.Unlock()
-		resp.RefusedPreWindow = true
-		resp.DeferToPendingReason = reason
-		return resp
-	}
-	tr.mu.Unlock()
-
+	needShakeout := tr.scriptShakeoutRequiredForStart(req.TestID, opts)
 	reservationCtx, cancelReservation := tr.executionOperationContext(context.Background())
 	defer cancelReservation()
-	opts.shakeoutAdmissionReservation = &shakeoutAdmissionReservation{ctx: reservationCtx}
-	defer func() {
-		tr.mu.Lock()
-		if cur := tr.tests[req.TestID]; cur != nil && cur.shakeoutAdmissionReservation == opts.shakeoutAdmissionReservation {
-			cur.shakeoutAdmissionReservation = nil
-		}
-		tr.mu.Unlock()
-	}()
-
-	needShakeout := tr.scriptShakeoutRequiredForStart(req.TestID, opts)
 	if needShakeout {
-		shakeoutInputFingerprint, fpErr := tr.scriptShakeoutExecutableFingerprint(req.TestID)
-		if fpErr != nil {
+		opts.shakeoutAdmissionReservation = &shakeoutAdmissionReservation{ctx: reservationCtx}
+		defer func() {
+			tr.mu.Lock()
+			if cur := tr.tests[req.TestID]; cur != nil && cur.shakeoutAdmissionReservation == opts.shakeoutAdmissionReservation {
+				cur.shakeoutAdmissionReservation = nil
+			}
+			tr.mu.Unlock()
+		}()
+	}
+
+	var shakeoutInputFingerprint scriptShakeoutInputFingerprint
+	var shakeoutTest *ManagedTest
+	for attempt := 0; attempt < startAdmissionPhaseAttempts; attempt++ {
+		retryable := attempt+1 < startAdmissionPhaseAttempts
+		preEvidence, evErr := tr.loadStartLaunchEvidence(req.TestID, time.Now().UTC())
+		if evErr != nil {
+			if retryable && errors.Is(evErr, errStartAdmissionEvidenceStale) {
+				continue
+			}
 			resp.RefusedPreWindow = true
-			encodeStartErrorForGrantResponse(fpErr, &resp)
+			encodeStartErrorForGrantResponse(evErr, &resp)
 			return resp
 		}
+
+		needShakeout = tr.scriptShakeoutRequiredForStart(req.TestID, opts)
+		if needShakeout {
+			if opts.shakeoutAdmissionReservation == nil {
+				opts.shakeoutAdmissionReservation = &shakeoutAdmissionReservation{ctx: reservationCtx}
+				defer func() {
+					tr.mu.Lock()
+					if cur := tr.tests[req.TestID]; cur != nil && cur.shakeoutAdmissionReservation == opts.shakeoutAdmissionReservation {
+						cur.shakeoutAdmissionReservation = nil
+					}
+					tr.mu.Unlock()
+				}()
+			}
+			fp, fpErr := tr.scriptShakeoutExecutableFingerprint(req.TestID)
+			if fpErr != nil {
+				if retryable && errors.Is(fpErr, errStartAdmissionEvidenceStale) {
+					continue
+				}
+				resp.RefusedPreWindow = true
+				encodeStartErrorForGrantResponse(fpErr, &resp)
+				return resp
+			}
+			shakeoutInputFingerprint = fp
+		}
+
 		tr.mu.Lock()
 		test = tr.tests[req.TestID]
 		if test == nil || managedTestEffectivePlacementState(test) != "granted" || test.grantID != req.GrantID {
 			tr.mu.Unlock()
 			resp.RefusedPreWindow = true
 			resp.ErrorCode = "execution_term_ended"
-			resp.ErrorMessage = "grant state changed before shakeout commit"
+			resp.ErrorMessage = "grant state changed before worker commit"
 			return resp
 		}
+		if !tr.executionLeaseTermLocallyCurrent(workerTerm) {
+			tr.mu.Unlock()
+			resp.RefusedPreWindow = true
+			resp.ErrorCode = "execution_term_ended"
+			resp.ErrorMessage = errNotExecutionLeader.Error()
+			return resp
+		}
+		if err := tr.validateStartLaunchEvidenceFenceLocked(preEvidence); err != nil {
+			tr.mu.Unlock()
+			if retryable && errors.Is(err, errStartAdmissionEvidenceStale) {
+				continue
+			}
+			resp.RefusedPreWindow = true
+			encodeStartErrorForGrantResponse(err, &resp)
+			return resp
+		}
+		tr.refreshCapacityAdvisoryLocked(test)
+		effectiveOpts := startOptionsWithAuthorization(test, opts)
+		if err := buildStartGovernanceError(req.TestID, test.CapacityAdvisory, effectiveOpts); err != nil {
+			tr.mu.Unlock()
+			resp.RefusedPreWindow = true
+			encodeStartErrorForGrantResponse(err, &resp)
+			return resp
+		}
+		javaConflicts, placementConflicts, conflictErr := tr.startRuntimeGateConflictsLocked(test, preEvidence)
+		if conflictErr != nil {
+			tr.mu.Unlock()
+			if retryable && errors.Is(conflictErr, errStartAdmissionEvidenceStale) {
+				continue
+			}
+			resp.RefusedPreWindow = true
+			encodeStartErrorForGrantResponse(conflictErr, &resp)
+			return resp
+		}
+		if len(javaConflicts) > 0 {
+			tr.mu.Unlock()
+			resp.RefusedPreWindow = true
+			encodeStartErrorForGrantResponse(fmt.Errorf("%s: %s", javaConflicts[0].Code, javaConflicts[0].Message), &resp)
+			return resp
+		}
+		if len(placementConflicts) > 0 {
+			tr.mu.Unlock()
+			resp.RefusedPreWindow = true
+			encodeStartErrorForGrantResponse(&StartPlacementConflictError{Conflicts: placementConflicts}, &resp)
+			return resp
+		}
+		if blocked, reason := tr.evaluateLocalPodPlacementBlockLocked(test); blocked {
+			tr.mu.Unlock()
+			resp.RefusedPreWindow = true
+			resp.DeferToPendingReason = reason
+			return resp
+		}
+
+		if needShakeout {
+			prevSlot := test.executionSlot
+			prevPS := test.placementState
+			prevIntended := test.intendedSlot
+			prevStatus := test.Status
+			prevPendingSince := cloneTimePtr(test.PendingSince)
+			prevPendingReason := test.PendingReason
+			prevQueuePos := test.QueuePosition
+			prevError := test.Error
+			prevAuth := cloneQueuedStartAuthorization(test.StartAuthorization)
+			prevFence := test.executionFence
+			prevGen := test.executionGeneration
+			prevToken := test.passiveOperationToken
+			prevAdmRes := test.shakeoutAdmissionReservation
+			prevExpProj := test.expectedProjectUpdatedAt
+			prevExpRev := test.expectedStartAdmissionRevision
+			actorSnap, actorChanged := applyTestStartedByActor(test, opts.actor)
+			applyRequestedStartAuthorizations(test, opts, time.Now().UTC())
+			clearGrantStartOptionsLocked(test)
+
+			test.executionSlot = req.GrantSlot
+			test.placementState = "in_window"
+			test.intendedSlot = req.GrantSlot
+			claimed, claimErr := tr.claimPassiveExecutionFenceLocked(test, &workerTerm)
+			if claimErr != nil {
+				test.executionSlot = prevSlot
+				test.placementState = prevPS
+				test.intendedSlot = prevIntended
+				test.StartAuthorization = prevAuth
+				if actorChanged {
+					restoreTestStartedByActor(test, actorSnap)
+				}
+				tr.mu.Unlock()
+				resp.RefusedPreWindow = true
+				encodeStartErrorForGrantResponse(claimErr, &resp)
+				return resp
+			}
+			if err := tr.installTestExecutionContextLocked(test, &workerTerm); err != nil {
+				if claimed {
+					test.executionFence = prevFence
+					test.executionGeneration = prevGen
+					test.passiveOperationToken = prevToken
+				}
+				test.executionSlot = prevSlot
+				test.placementState = prevPS
+				test.intendedSlot = prevIntended
+				test.StartAuthorization = prevAuth
+				if actorChanged {
+					restoreTestStartedByActor(test, actorSnap)
+				}
+				tr.mu.Unlock()
+				resp.RefusedPreWindow = true
+				encodeStartErrorForGrantResponse(err, &resp)
+				return resp
+			}
+
+			test.expectedProjectUpdatedAt = preEvidence.launchWindow.projectQuota.updatedAt
+			test.expectedStartAdmissionRevision = preEvidence.startAdmissionRevision
+			test.Status = "SHAKEOUT"
+			test.PendingSince = nil
+			test.PendingReason = ""
+			test.QueuePosition = 0
+			test.Error = ""
+			test.shakeoutAdmissionReservation = opts.shakeoutAdmissionReservation
+			test.pendingGrantAcceptance = &storage.TestStartGrantAcceptance{
+				GrantID:            req.GrantID,
+				ExpectedGeneration: req.GrantGeneration,
+			}
+			owned, persistErr := tr.persistManagedTestStartOutsideLockLocked(test, "SHAKEOUT")
+			if owned {
+				test.pendingGrantAcceptance = nil
+			}
+			if persistErr != nil {
+				if owned {
+					clearScriptShakeoutContextLocked(test)
+					test.executionSlot = prevSlot
+					test.placementState = prevPS
+					test.intendedSlot = prevIntended
+					test.executionFence = prevFence
+					test.executionGeneration = prevGen
+					test.passiveOperationToken = prevToken
+					test.Status = prevStatus
+					test.PendingSince = prevPendingSince
+					test.PendingReason = prevPendingReason
+					test.QueuePosition = prevQueuePos
+					test.Error = prevError
+					test.StartAuthorization = prevAuth
+					test.shakeoutAdmissionReservation = prevAdmRes
+					test.expectedProjectUpdatedAt = prevExpProj
+					test.expectedStartAdmissionRevision = prevExpRev
+					if actorChanged {
+						restoreTestStartedByActor(test, actorSnap)
+					}
+				}
+				tr.mu.Unlock()
+				if owned && retryable && errors.Is(persistErr, errStartAdmissionEvidenceStale) {
+					continue
+				}
+				resp.RefusedPreWindow = true
+				encodeStartErrorForGrantResponse(fmt.Errorf("persist grant shakeout state: %w", persistErr), &resp)
+				return resp
+			}
+			releasePassiveOperationTokenLocked(test)
+			tr.broadcastEvent("script_shakeout_started", cloneManagedTestLifecycleEvent(test))
+			shakeoutTest = test
+			tr.mu.Unlock()
+			break
+		}
+
+		// Case A: Direct Grant -> INITIALIZING (no shakeout required).
 		prevSlot := test.executionSlot
 		prevPS := test.placementState
 		prevIntended := test.intendedSlot
+		prevGrantSlot := test.grantSlot
+		prevGrantOwner := test.grantOwnerID
+		prevGrantGen := test.grantGeneration
+		prevGrantID := test.grantID
 		prevStatus := test.Status
 		prevPendingSince := cloneTimePtr(test.PendingSince)
 		prevPendingReason := test.PendingReason
 		prevQueuePos := test.QueuePosition
 		prevError := test.Error
-		prevAuth := cloneQueuedStartAuthorization(test.StartAuthorization)
+		prevCtx := test.executionCtx
+		prevCancel := test.cancel
+		prevBackend := test.executionBackend
 		prevFence := test.executionFence
 		prevGen := test.executionGeneration
 		prevToken := test.passiveOperationToken
-		prevAdmRes := test.shakeoutAdmissionReservation
+		prevAuth := cloneQueuedStartAuthorization(test.StartAuthorization)
+		prevExpProj := test.expectedProjectUpdatedAt
+		prevExpRev := test.expectedStartAdmissionRevision
 		actorSnap, actorChanged := applyTestStartedByActor(test, opts.actor)
 		applyRequestedStartAuthorizations(test, opts, time.Now().UTC())
 		clearGrantStartOptionsLocked(test)
 
+		test.expectedProjectUpdatedAt = preEvidence.launchWindow.projectQuota.updatedAt
+		test.expectedStartAdmissionRevision = preEvidence.startAdmissionRevision
 		test.executionSlot = req.GrantSlot
 		test.placementState = "in_window"
 		test.intendedSlot = req.GrantSlot
-		claimed, claimErr := tr.claimPassiveExecutionFenceLocked(test, &workerTerm)
-		if claimErr != nil {
-			test.executionSlot = prevSlot
-			test.placementState = prevPS
-			test.intendedSlot = prevIntended
-			test.StartAuthorization = prevAuth
-			if actorChanged {
-				restoreTestStartedByActor(test, actorSnap)
-			}
-			tr.mu.Unlock()
-			resp.RefusedPreWindow = true
-			encodeStartErrorForGrantResponse(claimErr, &resp)
-			return resp
+		test.grantSlot = 0
+		test.grantOwnerID = ""
+		test.grantGeneration = 0
+		test.grantID = ""
+		test.pendingGrantAcceptance = &storage.TestStartGrantAcceptance{
+			GrantID:            req.GrantID,
+			ExpectedGeneration: req.GrantGeneration,
 		}
-		if err := tr.installTestExecutionContextLocked(test, &workerTerm); err != nil {
-			if claimed {
-				test.executionFence = prevFence
-				test.executionGeneration = prevGen
-				test.passiveOperationToken = prevToken
-			}
+		if err := tr.markTestInitializingLockedWithExpectedTerm(test, &workerTerm); err != nil {
+			test.pendingGrantAcceptance = nil
 			test.executionSlot = prevSlot
 			test.placementState = prevPS
 			test.intendedSlot = prevIntended
+			test.grantSlot = prevGrantSlot
+			test.grantOwnerID = prevGrantOwner
+			test.grantGeneration = prevGrantGen
+			test.grantID = prevGrantID
 			test.StartAuthorization = prevAuth
+			test.expectedProjectUpdatedAt = prevExpProj
+			test.expectedStartAdmissionRevision = prevExpRev
 			if actorChanged {
 				restoreTestStartedByActor(test, actorSnap)
 			}
@@ -1356,149 +1494,250 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			encodeStartErrorForGrantResponse(err, &resp)
 			return resp
 		}
-
-		test.expectedProjectUpdatedAt = preEvidence.launchWindow.projectQuota.updatedAt
-		test.expectedStartAdmissionRevision = preEvidence.startAdmissionRevision
-		test.Status = "SHAKEOUT"
-		test.PendingSince = nil
-		test.PendingReason = ""
-		test.QueuePosition = 0
-		test.Error = ""
-		test.shakeoutAdmissionReservation = opts.shakeoutAdmissionReservation
-		test.pendingGrantAcceptance = &storage.TestStartGrantAcceptance{
-			GrantID:            req.GrantID,
-			ExpectedGeneration: req.GrantGeneration,
-		}
-		owned, persistErr := tr.persistManagedTestStartOutsideLockLocked(test, "SHAKEOUT")
+		owned, persistErr := tr.persistManagedTestStartOutsideLockLocked(test, "INITIALIZING")
 		if owned {
 			test.pendingGrantAcceptance = nil
 		}
 		if persistErr != nil {
 			if owned {
-				clearScriptShakeoutContextLocked(test)
+				if test.cancel != nil {
+					test.cancel()
+				}
 				test.executionSlot = prevSlot
 				test.placementState = prevPS
 				test.intendedSlot = prevIntended
-				test.executionFence = prevFence
-				test.executionGeneration = prevGen
-				test.passiveOperationToken = prevToken
+				test.grantSlot = prevGrantSlot
+				test.grantOwnerID = prevGrantOwner
+				test.grantGeneration = prevGrantGen
+				test.grantID = prevGrantID
 				test.Status = prevStatus
 				test.PendingSince = prevPendingSince
 				test.PendingReason = prevPendingReason
 				test.QueuePosition = prevQueuePos
 				test.Error = prevError
+				test.executionCtx = prevCtx
+				test.cancel = prevCancel
+				test.executionBackend = prevBackend
+				test.executionFence = prevFence
+				test.executionGeneration = prevGen
+				test.passiveOperationToken = prevToken
 				test.StartAuthorization = prevAuth
-				test.shakeoutAdmissionReservation = prevAdmRes
+				test.expectedProjectUpdatedAt = prevExpProj
+				test.expectedStartAdmissionRevision = prevExpRev
 				if actorChanged {
 					restoreTestStartedByActor(test, actorSnap)
 				}
 			}
 			tr.mu.Unlock()
+			if owned && retryable && errors.Is(persistErr, errStartAdmissionEvidenceStale) {
+				continue
+			}
 			resp.RefusedPreWindow = true
-			encodeStartErrorForGrantResponse(fmt.Errorf("persist grant shakeout state: %w", persistErr), &resp)
+			encodeStartErrorForGrantResponse(fmt.Errorf("persist initializing grant state: %w", persistErr), &resp)
 			return resp
+		}
+		if prevCancel != nil {
+			prevCancel()
 		}
 		releasePassiveOperationTokenLocked(test)
-		tr.broadcastEvent("script_shakeout_started", cloneManagedTestLifecycleEvent(test))
-		shakeoutTest := test
+		tr.recordTestStartActivity(test, opts.actor)
+		prepared := test
 		tr.mu.Unlock()
 
-		// Worker has now durably entered 'in_window' under GrantAcceptance.
+		go tr.runTest(prepared)
+		resp.Accepted = true
 		resp.CommittedInWindow = true
+		if !req.AsyncDispatch {
+			if latest, ok := s.waitForStartResponseState(req.TestID); ok {
+				resp.OutcomeStatus = latest.Status
+				resp.Test = maskManagedTest(latest)
+				return resp
+			}
+		}
+		if latest, ok := tr.GetTest(req.TestID); ok {
+			resp.OutcomeStatus = latest.Status
+			resp.Test = maskManagedTest(latest)
+		} else {
+			resp.OutcomeStatus = "INITIALIZING"
+		}
+		return resp
+	}
 
-		report, opErr := tr.runScriptShakeoutReport(shakeoutTest)
-		if opErr != nil {
-			if !tr.executionLeaseTermCurrent(workerTerm) {
-				resp.ErrorCode = "execution_term_ended"
-				resp.ErrorMessage = errNotExecutionLeader.Error()
-			} else {
-				encodeStartErrorForGrantResponse(opErr, &resp)
-			}
-			tr.notifyPrimaryMirrorWake()
-			return resp
+	// Worker has now durably entered 'in_window' in SHAKEOUT under GrantAcceptance.
+	resp.CommittedInWindow = true
+
+	report, opErr := tr.runScriptShakeoutReport(shakeoutTest)
+	if opErr != nil {
+		if !tr.executionLeaseTermCurrent(workerTerm) {
+			resp.ErrorCode = "execution_term_ended"
+			resp.ErrorMessage = errNotExecutionLeader.Error()
+		} else {
+			encodeStartErrorForGrantResponse(opErr, &resp)
 		}
-		if report.Passed {
-			currentSHA256, fingerprintErr := tr.scriptShakeoutExecutableFingerprint(req.TestID)
-			switch {
-			case fingerprintErr != nil:
-				if retryableStartSecretRequirement(fingerprintErr) {
-					err := tr.markScriptShakeoutVerificationPendingWithExpectedTerm(
-						req.TestID, report, shakeoutInputFingerprint, "QUEUED", nil, "", &workerTerm, fingerprintErr, false,
-					)
-					encodeStartErrorForGrantResponse(err, &resp)
-					tr.notifyPrimaryMirrorWake()
-					return resp
-				}
-				report.Passed = false
-				report.Summary = "Script shakeout completed, but its executable input evidence could not be verified; full load test has not started."
-				report.Results = append(report.Results, ScriptShakeoutResult{GroupName: "executable inputs", Status: "failed", Error: fingerprintErr.Error()})
-			case currentSHA256 != shakeoutInputFingerprint:
-				report.Passed = false
-				report.Summary = "Script shakeout inputs changed while the check was running; full load test has not started."
-				report.Results = append(report.Results, ScriptShakeoutResult{GroupName: "executable inputs", Status: "failed", Error: "the executable snapshot or a versioned secret source changed during shakeout"})
-			default:
-				shakeoutInputFingerprint = currentSHA256
+		tr.notifyPrimaryMirrorWake()
+		return resp
+	}
+	if report.Passed {
+		currentSHA256, fingerprintErr := tr.scriptShakeoutExecutableFingerprint(req.TestID)
+		switch {
+		case fingerprintErr != nil:
+			if retryableStartSecretRequirement(fingerprintErr) {
+				err := tr.markScriptShakeoutVerificationPendingWithExpectedTerm(
+					req.TestID, report, shakeoutInputFingerprint, "QUEUED", nil, "", &workerTerm, fingerprintErr, false,
+				)
+				encodeStartErrorForGrantResponse(err, &resp)
+				tr.notifyPrimaryMirrorWake()
+				return resp
 			}
+			report.Passed = false
+			report.Summary = "Script shakeout completed, but its executable input evidence could not be verified; full load test has not started."
+			report.Results = append(report.Results, ScriptShakeoutResult{GroupName: "executable inputs", Status: "failed", Error: fingerprintErr.Error()})
+		case currentSHA256 != shakeoutInputFingerprint:
+			report.Passed = false
+			report.Summary = "Script shakeout inputs changed while the check was running; full load test has not started."
+			report.Results = append(report.Results, ScriptShakeoutResult{GroupName: "executable inputs", Status: "failed", Error: "the executable snapshot or a versioned secret source changed during shakeout"})
+		default:
+			shakeoutInputFingerprint = currentSHA256
 		}
-		if !report.Passed {
-			gateErr := tr.markScriptShakeoutReviewWithExpectedTerm(req.TestID, report, &workerTerm)
+	}
+	if !report.Passed {
+		gateErr := tr.markScriptShakeoutReviewWithExpectedTerm(req.TestID, report, &workerTerm)
+		tr.notifyPrimaryMirrorWake()
+		resp.OutcomeStatus = "SHAKEOUT_REVIEW"
+		if latest, ok := tr.GetTest(req.TestID); ok {
+			resp.Test = maskManagedTest(latest)
+		}
+		encodeStartErrorForGrantResponse(gateErr, &resp)
+		return resp
+	}
+
+	exitShakeoutWindowAfterLaunchFailure := func(failureErr error) {
+		outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingScriptShakeoutOutcome{
+			Report:                cloneScriptShakeoutReport(report),
+			ExecutableFingerprint: shakeoutInputFingerprint,
+			ExecutionTerm:         workerTerm,
+			PassStatus:            "QUEUED",
+		}, &workerTerm)
+		if outcomeErr == nil {
+			tr.mu.Lock()
+			if cur := tr.tests[req.TestID]; cur != nil {
+				cur.placementState = "bound_idle"
+				cur.grantSlot = 0
+				cur.grantOwnerID = ""
+				cur.grantGeneration = 0
+				cur.grantID = ""
+				cur.reservedVUsers = 0
+			}
+			tr.mu.Unlock()
 			tr.notifyPrimaryMirrorWake()
-			resp.OutcomeStatus = "SHAKEOUT_REVIEW"
+			resp.OutcomeStatus = "QUEUED"
 			if latest, ok := tr.GetTest(req.TestID); ok {
 				resp.Test = maskManagedTest(latest)
 			}
-			encodeStartErrorForGrantResponse(gateErr, &resp)
+		} else if durableBackgroundRetryable(outcomeErr) && s != nil {
+			termCopy := workerTerm
+			testID := req.TestID
+			s.launchBackground(func() {
+				delay := 50 * time.Millisecond
+				for tr.executionLeaseTermCurrent(termCopy) {
+					retryErr := tr.resumePendingScriptShakeoutOutcome(testID, &termCopy)
+					if retryErr == nil {
+						tr.mu.Lock()
+						if cur := tr.tests[testID]; cur != nil {
+							cur.placementState = "bound_idle"
+							cur.grantSlot = 0
+							cur.grantOwnerID = ""
+							cur.grantGeneration = 0
+							cur.grantID = ""
+							cur.reservedVUsers = 0
+						}
+						tr.mu.Unlock()
+						tr.notifyPrimaryMirrorWake()
+						return
+					}
+					if !durableBackgroundRetryable(retryErr) {
+						return
+					}
+					time.Sleep(delay)
+					delay = min(delay*2, time.Second)
+				}
+			})
+		}
+		encodeStartErrorForGrantResponse(failureErr, &resp)
+	}
+
+	// Re-check Phase-2 worker gates and atomically commit InlineShakeoutLaunch -> INITIALIZING.
+	for phase2Attempt := 0; phase2Attempt < startAdmissionPhaseAttempts; phase2Attempt++ {
+		phase2Retryable := phase2Attempt+1 < startAdmissionPhaseAttempts
+		postEvidence, postEvErr := tr.loadStartLaunchEvidence(req.TestID, time.Now().UTC())
+		if postEvErr != nil {
+			if phase2Retryable && errors.Is(postEvErr, errStartAdmissionEvidenceStale) {
+				continue
+			}
+			exitShakeoutWindowAfterLaunchFailure(postEvErr)
+			return resp
+		}
+		if genErr := tr.startGeneratorAvailabilityErrorFor(req.TestID); genErr != nil {
+			exitShakeoutWindowAfterLaunchFailure(genErr)
 			return resp
 		}
 
-		// Re-check Phase-2 worker gates before InlineShakeoutLaunch -> INITIALIZING.
-		postEvidence, postEvErr := tr.loadStartLaunchEvidence(req.TestID, time.Now().UTC())
-		var phase2Err error
-		var phase2PodReason string
-		if postEvErr != nil {
-			phase2Err = postEvErr
-		} else if genErr := tr.startGeneratorAvailabilityErrorFor(req.TestID); genErr != nil {
-			phase2Err = genErr
-		} else {
-			tr.mu.Lock()
-			if cur := tr.tests[req.TestID]; cur == nil {
-				phase2Err = fmt.Errorf("test not found: %s", req.TestID)
-			} else if !tr.executionLeaseTermLocallyCurrent(workerTerm) {
-				phase2Err = errNotExecutionLeader
-			} else if fenceErr := tr.validateStartLaunchEvidenceFenceLocked(postEvidence); fenceErr != nil {
-				phase2Err = fenceErr
-			} else {
-				tr.refreshCapacityAdvisoryLocked(cur)
-				effOpts := startOptionsWithAuthorization(cur, opts)
-				if govErr := buildStartGovernanceError(req.TestID, cur.CapacityAdvisory, effOpts); govErr != nil {
-					phase2Err = govErr
-				} else if jc, pc, rErr := tr.startRuntimeGateConflictsLocked(cur, postEvidence); rErr != nil {
-					phase2Err = rErr
-				} else if len(jc) > 0 {
-					phase2Err = fmt.Errorf("%s: %s", jc[0].Code, jc[0].Message)
-				} else if len(pc) > 0 {
-					phase2Err = &StartPlacementConflictError{Conflicts: pc}
-				} else if podBlocked, podReason := tr.evaluateLocalPodPlacementBlockLocked(cur); podBlocked {
-					phase2PodReason = podReason
-				}
-			}
+		tr.mu.Lock()
+		test = tr.tests[req.TestID]
+		if test == nil || test.Status != "SHAKEOUT" || managedTestEffectivePlacementState(test) != "in_window" {
 			tr.mu.Unlock()
+			resp.ErrorCode = "execution_term_ended"
+			resp.ErrorMessage = "shakeout state changed before inline launch commit"
+			return resp
 		}
-		if phase2Err != nil || phase2PodReason != "" {
-			// Post-Shakeout Gate Failure Exit: persist ScriptShakeoutPass and exit window cleanly to 'bound_idle'.
-			passStatus := "QUEUED"
-			var pendingSincePtr *time.Time
-			if phase2PodReason != "" {
-				passStatus = "PENDING"
-				nowPending := time.Now().UTC()
-				pendingSincePtr = &nowPending
+		if !tr.executionLeaseTermLocallyCurrent(workerTerm) {
+			tr.mu.Unlock()
+			exitShakeoutWindowAfterLaunchFailure(errNotExecutionLeader)
+			return resp
+		}
+		if fenceErr := tr.validateStartLaunchEvidenceFenceLocked(postEvidence); fenceErr != nil {
+			tr.mu.Unlock()
+			if phase2Retryable && errors.Is(fenceErr, errStartAdmissionEvidenceStale) {
+				continue
 			}
+			exitShakeoutWindowAfterLaunchFailure(fenceErr)
+			return resp
+		}
+		tr.refreshCapacityAdvisoryLocked(test)
+		effOpts := startOptionsWithAuthorization(test, opts)
+		if govErr := buildStartGovernanceError(req.TestID, test.CapacityAdvisory, effOpts); govErr != nil {
+			tr.mu.Unlock()
+			exitShakeoutWindowAfterLaunchFailure(govErr)
+			return resp
+		}
+		jc, pc, rErr := tr.startRuntimeGateConflictsLocked(test, postEvidence)
+		if rErr != nil {
+			tr.mu.Unlock()
+			if phase2Retryable && errors.Is(rErr, errStartAdmissionEvidenceStale) {
+				continue
+			}
+			exitShakeoutWindowAfterLaunchFailure(rErr)
+			return resp
+		}
+		if len(jc) > 0 {
+			tr.mu.Unlock()
+			exitShakeoutWindowAfterLaunchFailure(fmt.Errorf("%s: %s", jc[0].Code, jc[0].Message))
+			return resp
+		}
+		if len(pc) > 0 {
+			tr.mu.Unlock()
+			exitShakeoutWindowAfterLaunchFailure(&StartPlacementConflictError{Conflicts: pc})
+			return resp
+		}
+		if podBlocked, podReason := tr.evaluateLocalPodPlacementBlockLocked(test); podBlocked {
+			tr.mu.Unlock()
+			pendingSince := time.Now().UTC()
 			outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingScriptShakeoutOutcome{
 				Report:                cloneScriptShakeoutReport(report),
 				ExecutableFingerprint: shakeoutInputFingerprint,
-				PassStatus:            passStatus,
-				PendingSince:          pendingSincePtr,
-				PendingReason:         phase2PodReason,
+				PassStatus:            "PENDING",
+				PendingSince:          &pendingSince,
+				PendingReason:         podReason,
 			}, &workerTerm)
 			tr.mu.Lock()
 			if cur := tr.tests[req.TestID]; cur != nil && outcomeErr == nil {
@@ -1510,32 +1749,15 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				cur.reservedVUsers = 0
 			}
 			tr.mu.Unlock()
-			if phase2PodReason != "" {
-				tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_pending")
-			} else {
-				tr.notifyPrimaryMirrorWake()
-			}
-			resp.OutcomeStatus = passStatus
+			tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_pending")
+			resp.OutcomeStatus = "PENDING"
 			if latest, ok := tr.GetTest(req.TestID); ok {
 				resp.Test = maskManagedTest(latest)
 			}
-			if phase2Err != nil {
-				encodeStartErrorForGrantResponse(phase2Err, &resp)
-			} else {
-				resp.DeferToPendingReason = phase2PodReason
-			}
+			resp.DeferToPendingReason = podReason
 			return resp
 		}
 
-		// Commit InlineShakeoutLaunch -> INITIALIZING.
-		tr.mu.Lock()
-		test = tr.tests[req.TestID]
-		if test == nil || test.Status != "SHAKEOUT" || managedTestEffectivePlacementState(test) != "in_window" {
-			tr.mu.Unlock()
-			resp.ErrorCode = "execution_term_ended"
-			resp.ErrorMessage = "shakeout state changed before inline launch commit"
-			return resp
-		}
 		launchPrevSlot := test.executionSlot
 		launchPrevPS := test.placementState
 		launchPrevIntended := test.intendedSlot
@@ -1607,60 +1829,6 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			test.expectedStartAdmissionRevision = launchPrevExpRev
 			releasePassiveOperationTokenLocked(test)
 		}
-		exitShakeoutWindowAfterLaunchFailure := func(failureErr error) {
-			outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingScriptShakeoutOutcome{
-				Report:                cloneScriptShakeoutReport(report),
-				ExecutableFingerprint: shakeoutInputFingerprint,
-				ExecutionTerm:         workerTerm,
-				PassStatus:            "QUEUED",
-			}, &workerTerm)
-			if outcomeErr == nil {
-				tr.mu.Lock()
-				if cur := tr.tests[req.TestID]; cur != nil {
-					cur.placementState = "bound_idle"
-					cur.grantSlot = 0
-					cur.grantOwnerID = ""
-					cur.grantGeneration = 0
-					cur.grantID = ""
-					cur.reservedVUsers = 0
-				}
-				tr.mu.Unlock()
-				tr.notifyPrimaryMirrorWake()
-				resp.OutcomeStatus = "QUEUED"
-				if latest, ok := tr.GetTest(req.TestID); ok {
-					resp.Test = maskManagedTest(latest)
-				}
-			} else if durableBackgroundRetryable(outcomeErr) && s != nil {
-				termCopy := workerTerm
-				testID := req.TestID
-				s.launchBackground(func() {
-					delay := 50 * time.Millisecond
-					for tr.executionLeaseTermCurrent(termCopy) {
-						retryErr := tr.resumePendingScriptShakeoutOutcome(testID, &termCopy)
-						if retryErr == nil {
-							tr.mu.Lock()
-							if cur := tr.tests[testID]; cur != nil {
-								cur.placementState = "bound_idle"
-								cur.grantSlot = 0
-								cur.grantOwnerID = ""
-								cur.grantGeneration = 0
-								cur.grantID = ""
-								cur.reservedVUsers = 0
-							}
-							tr.mu.Unlock()
-							tr.notifyPrimaryMirrorWake()
-							return
-						}
-						if !durableBackgroundRetryable(retryErr) {
-							return
-						}
-						time.Sleep(delay)
-						delay = min(delay*2, time.Second)
-					}
-				})
-			}
-			encodeStartErrorForGrantResponse(failureErr, &resp)
-		}
 		if err := tr.markTestInitializingLockedWithExpectedTerm(test, &workerTerm); err != nil {
 			rollbackLaunchToShakeoutLocked(false)
 			tr.mu.Unlock()
@@ -1676,6 +1844,9 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				rollbackLaunchToShakeoutLocked(true)
 			}
 			tr.mu.Unlock()
+			if owned && phase2Retryable && errors.Is(initErr, errStartAdmissionEvidenceStale) {
+				continue
+			}
 			if owned {
 				exitShakeoutWindowAfterLaunchFailure(fmt.Errorf("persist inline shakeout launch: %w", initErr))
 			} else {
@@ -1709,132 +1880,6 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			resp.OutcomeStatus = "INITIALIZING"
 		}
 		return resp
-	}
-
-	// Case A: Direct Grant -> INITIALIZING (no shakeout required).
-	tr.mu.Lock()
-	test = tr.tests[req.TestID]
-	if test == nil || managedTestEffectivePlacementState(test) != "granted" || test.grantID != req.GrantID {
-		tr.mu.Unlock()
-		resp.RefusedPreWindow = true
-		resp.ErrorCode = "execution_term_ended"
-		resp.ErrorMessage = "grant state changed before worker commit"
-		return resp
-	}
-	prevSlot := test.executionSlot
-	prevPS := test.placementState
-	prevIntended := test.intendedSlot
-	prevGrantSlot := test.grantSlot
-	prevGrantOwner := test.grantOwnerID
-	prevGrantGen := test.grantGeneration
-	prevGrantID := test.grantID
-	prevStatus := test.Status
-	prevPendingSince := cloneTimePtr(test.PendingSince)
-	prevPendingReason := test.PendingReason
-	prevQueuePos := test.QueuePosition
-	prevError := test.Error
-	prevCtx := test.executionCtx
-	prevCancel := test.cancel
-	prevBackend := test.executionBackend
-	prevFence := test.executionFence
-	prevGen := test.executionGeneration
-	prevToken := test.passiveOperationToken
-	prevAuth := cloneQueuedStartAuthorization(test.StartAuthorization)
-	actorSnap, actorChanged := applyTestStartedByActor(test, opts.actor)
-	applyRequestedStartAuthorizations(test, opts, time.Now().UTC())
-	clearGrantStartOptionsLocked(test)
-
-	test.expectedProjectUpdatedAt = preEvidence.launchWindow.projectQuota.updatedAt
-	test.expectedStartAdmissionRevision = preEvidence.startAdmissionRevision
-	test.executionSlot = req.GrantSlot
-	test.placementState = "in_window"
-	test.intendedSlot = req.GrantSlot
-	test.grantSlot = 0
-	test.grantOwnerID = ""
-	test.grantGeneration = 0
-	test.grantID = ""
-	test.pendingGrantAcceptance = &storage.TestStartGrantAcceptance{
-		GrantID:            req.GrantID,
-		ExpectedGeneration: req.GrantGeneration,
-	}
-	if err := tr.markTestInitializingLockedWithExpectedTerm(test, &workerTerm); err != nil {
-		test.pendingGrantAcceptance = nil
-		test.executionSlot = prevSlot
-		test.placementState = prevPS
-		test.intendedSlot = prevIntended
-		test.grantSlot = prevGrantSlot
-		test.grantOwnerID = prevGrantOwner
-		test.grantGeneration = prevGrantGen
-		test.grantID = prevGrantID
-		test.StartAuthorization = prevAuth
-		if actorChanged {
-			restoreTestStartedByActor(test, actorSnap)
-		}
-		tr.mu.Unlock()
-		resp.RefusedPreWindow = true
-		encodeStartErrorForGrantResponse(err, &resp)
-		return resp
-	}
-	owned, persistErr := tr.persistManagedTestStartOutsideLockLocked(test, "INITIALIZING")
-	if owned {
-		test.pendingGrantAcceptance = nil
-	}
-	if persistErr != nil {
-		if owned {
-			if test.cancel != nil {
-				test.cancel()
-			}
-			test.executionSlot = prevSlot
-			test.placementState = prevPS
-			test.intendedSlot = prevIntended
-			test.grantSlot = prevGrantSlot
-			test.grantOwnerID = prevGrantOwner
-			test.grantGeneration = prevGrantGen
-			test.grantID = prevGrantID
-			test.Status = prevStatus
-			test.PendingSince = prevPendingSince
-			test.PendingReason = prevPendingReason
-			test.QueuePosition = prevQueuePos
-			test.Error = prevError
-			test.executionCtx = prevCtx
-			test.cancel = prevCancel
-			test.executionBackend = prevBackend
-			test.executionFence = prevFence
-			test.executionGeneration = prevGen
-			test.passiveOperationToken = prevToken
-			test.StartAuthorization = prevAuth
-			if actorChanged {
-				restoreTestStartedByActor(test, actorSnap)
-			}
-		}
-		tr.mu.Unlock()
-		resp.RefusedPreWindow = true
-		encodeStartErrorForGrantResponse(fmt.Errorf("persist initializing grant state: %w", persistErr), &resp)
-		return resp
-	}
-	if prevCancel != nil {
-		prevCancel()
-	}
-	releasePassiveOperationTokenLocked(test)
-	tr.recordTestStartActivity(test, opts.actor)
-	prepared := test
-	tr.mu.Unlock()
-
-	go tr.runTest(prepared)
-	resp.Accepted = true
-	resp.CommittedInWindow = true
-	if !req.AsyncDispatch {
-		if latest, ok := s.waitForStartResponseState(req.TestID); ok {
-			resp.OutcomeStatus = latest.Status
-			resp.Test = maskManagedTest(latest)
-			return resp
-		}
-	}
-	if latest, ok := tr.GetTest(req.TestID); ok {
-		resp.OutcomeStatus = latest.Status
-		resp.Test = maskManagedTest(latest)
-	} else {
-		resp.OutcomeStatus = "INITIALIZING"
 	}
 	return resp
 }
