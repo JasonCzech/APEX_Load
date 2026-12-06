@@ -590,7 +590,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	}
 	term, termErr := s.runner.captureExecutionLeaseTerm()
 	if termErr != nil {
-		return storage.DefaultControllerScaleState(), nil
+		return s.refreshScaleOutStateCache(ctx)
 	}
 	state, err := reader.GetControllerScaleStateContext(ctx)
 	if err != nil {
