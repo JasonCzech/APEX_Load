@@ -17,17 +17,17 @@
   "watched_slot": 1
  },
  "extra_tests": [],
- "finished_utc": "2026-12-06T17:03:48.203+00:00",
+ "finished_utc": "2026-12-06T19:26:49.679+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T16:24:09.63587421Z",
-   "id": "sha256:35a14f9f21e6f3d6587d773600f591fbde65795414ccedf57e4f663d71dfc259",
-   "tag": "apexload-halab-controller:1bab3c0c4"
+   "created": "2026-12-06T19:17:19.584695214Z",
+   "id": "sha256:363d57d4265647d476f8602552f658ef4110af1441c20d6a271856084354a3f7",
+   "tag": "apexload-halab-controller:d2187841d"
   },
   "generator": {
-   "created": "2026-12-06T16:28:24.941552425Z",
-   "id": "sha256:88440051b11225b28fd092136b451f1ff732123dbfae0de2d723559a8f15daf6",
-   "tag": "apexload-halab-generator:1bab3c0c4"
+   "created": "2026-12-06T19:17:55.734124258Z",
+   "id": "sha256:8662bf901ad8e0915a7d91eb9863fff1b6017bbdddb81694a6b55050ad4bf770",
+   "tag": "apexload-halab-generator:d2187841d"
   }
  },
  "instance": 2,
@@ -40,7 +40,7 @@
  },
  "notes": {
   "stream_after_relay_kill_bytes": 2385,
-  "stream_before_relay_kill_bytes": 7811
+  "stream_before_relay_kill_bytes": 7824
  },
  "policy": "continue",
  "profile": "reduced",
@@ -48,11 +48,11 @@
  "runner_error": "",
  "scenario": "S19",
  "seed": 20261127,
- "started_utc": "2026-12-06T17:02:36.157+00:00",
- "t0": 1796576570.087561,
- "test_id": "f9031308-452b-41c9-b710-9e4e318b0d64",
+ "started_utc": "2026-12-06T19:25:37.966+00:00",
+ "t0": 1796585151.70962,
+ "test_id": "bf52c90d-5614-42a2-9ac5-9081b5770316",
  "title": "Kill instance relaying live streams: stream reconnects and worker generator run completes",
- "tooling_commit": "1bab3c0c4",
+ "tooling_commit": "d2187841d",
  "tooling_dirty": false,
- "tooling_sha256": "0c1c879ade00c947"
+ "tooling_sha256": "15c1d27564a0f449"
 }

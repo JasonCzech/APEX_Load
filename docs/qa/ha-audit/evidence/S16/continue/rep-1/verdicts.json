@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.237,
+    "docker_api_max": 0.565,
     "docker_api_p50": 0.051,
-    "docker_api_p95": 0.154,
+    "docker_api_p95": 0.296,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 99,
-    "worst_clock_offset": 0.031
+    "ticks": 118,
+    "worst_clock_offset": 0.026
    },
    "status": "PASS",
    "title": "Lab health"
@@ -90,7 +90,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 234,
+    "probes": 292,
     "violations": 0
    },
    "status": "PASS",
@@ -119,7 +119,7 @@
     "completeness_status": "needs_review",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "0.90108095",
+    "p95_ms": "0.8955104499999997",
     "reports_counted": 1,
     "target_requests": 900
    },
@@ -155,8 +155,8 @@
     },
     "terminal_runs_holding_a_checkpoint": 1,
     "test_statuses": [
-     "COMPLETE",
-     "FAILED"
+     "FAILED",
+     "COMPLETE"
     ]
    },
    "status": "PASS",
@@ -190,10 +190,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.8,
+    "convergence_seconds": 0.4,
     "leadership_changes_after": 0,
     "lease_terms": 1,
-    "quiet_seconds_watched": 4.0
+    "quiet_seconds_watched": 5.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -202,7 +202,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 19
+    "demand_samples": 23
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -211,7 +211,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 196,
+    "slot_lease_samples": 234,
     "slots_observed": [
      0,
      1
@@ -296,19 +296,19 @@
   }
  ],
  "measurements": {
-  "admitted_successor": "controller-3",
+  "admitted_successor": "controller-1",
   "baseline_rps": 0,
   "final_status": "COMPLETE",
-  "lease_takeover_seconds": 28.7,
+  "lease_takeover_seconds": 28.0,
   "lost_leader": "controller-2",
   "stop_delay": -0.9,
-  "successor": "controller-3",
-  "takeover_seconds": 29.7,
+  "successor": "controller-1",
+  "takeover_seconds": 28.9,
   "unobserved_seconds": 2.0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 99,
+ "samples": 118,
  "scenario": "S16"
 }

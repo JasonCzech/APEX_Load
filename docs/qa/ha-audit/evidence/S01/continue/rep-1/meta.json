@@ -17,19 +17,19 @@
   "watched_slot": 1
  },
  "extra_tests": [
-  "5fce2018-e578-461b-9331-13fded4f501f"
+  "992682f5-53c4-4ee3-b787-809b0c2b372a"
  ],
- "finished_utc": "2026-12-06T16:45:09.839+00:00",
+ "finished_utc": "2026-12-06T19:35:40.895+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T16:24:09.63587421Z",
-   "id": "sha256:35a14f9f21e6f3d6587d773600f591fbde65795414ccedf57e4f663d71dfc259",
-   "tag": "apexload-halab-controller:1bab3c0c4"
+   "created": "2026-12-06T19:17:19.584695214Z",
+   "id": "sha256:363d57d4265647d476f8602552f658ef4110af1441c20d6a271856084354a3f7",
+   "tag": "apexload-halab-controller:d2187841d"
   },
   "generator": {
-   "created": "2026-12-06T16:28:24.941552425Z",
-   "id": "sha256:88440051b11225b28fd092136b451f1ff732123dbfae0de2d723559a8f15daf6",
-   "tag": "apexload-halab-generator:1bab3c0c4"
+   "created": "2026-12-06T19:17:55.734124258Z",
+   "id": "sha256:8662bf901ad8e0915a7d91eb9863fff1b6017bbdddb81694a6b55050ad4bf770",
+   "tag": "apexload-halab-generator:d2187841d"
   }
  },
  "instance": 2,
@@ -42,8 +42,8 @@
  },
  "notes": {
   "combined_archive_fidelity": {
-   "archived": 2718,
-   "received": 2718
+   "archived": 2760,
+   "received": 2760
   }
  },
  "policy": "continue",
@@ -52,11 +52,11 @@
  "runner_error": "",
  "scenario": "S01",
  "seed": 20261127,
- "started_utc": "2026-12-06T16:43:46.755+00:00",
- "t0": 1796575438.573895,
- "test_id": "2cfdff7e-3784-48c3-bb1b-6bcbe4f3a501",
+ "started_utc": "2026-12-06T19:34:24.619+00:00",
+ "t0": 1796585677.593906,
+ "test_id": "0e78508c-4ab4-4614-937d-acac6ef3a00c",
  "title": "Scale-out 2 slots: SIGKILL worker; standby adopts only worker's run",
- "tooling_commit": "1bab3c0c4",
+ "tooling_commit": "d2187841d",
  "tooling_dirty": false,
- "tooling_sha256": "0c1c879ade00c947"
+ "tooling_sha256": "15c1d27564a0f449"
 }

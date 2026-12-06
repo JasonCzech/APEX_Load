@@ -22,14 +22,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.227,
-    "docker_api_p50": 0.043,
-    "docker_api_p95": 0.088,
+    "docker_api_max": 0.128,
+    "docker_api_p50": 0.049,
+    "docker_api_p95": 0.064,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 95,
-    "worst_clock_offset": 0.005
+    "ticks": 96,
+    "worst_clock_offset": 0.006
    },
    "status": "PASS",
    "title": "Lab health"
@@ -92,22 +92,22 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 171,
+    "probes": 172,
     "violations": 0
    },
    "status": "PASS",
    "title": "Internal peer auth enforcement"
   },
   {
-   "detail": "0 zero-load seconds; lowest second was 88% of baseline; longest stretch below the floor 0 s",
+   "detail": "0 zero-load seconds; lowest second was 75% of baseline; longest stretch below the floor 0 s",
    "id": "I4",
    "metrics": {
     "baseline_rps": 64,
     "dip_seconds": 0,
     "longest_dip_seconds": 0,
-    "loss_t": 1796575704.595,
+    "loss_t": 1796582371.654,
     "low_seconds_near_freeze": 0,
-    "min_ratio": 0.875,
+    "min_ratio": 0.75,
     "sources": {
      "10.232.0.21": 61,
      "10.232.0.22": 61,
@@ -115,9 +115,9 @@
      "10.232.0.24": 61
     },
     "sources_lost": [],
-    "stop_delay": 66.4,
-    "tail_ratio": 0.992,
-    "unobserved_seconds": 26.0,
+    "stop_delay": 65.3,
+    "tail_ratio": 1.0,
+    "unobserved_seconds": 27.0,
     "window_seconds": 61,
     "zero_seconds": 0
    },
@@ -132,17 +132,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 4664 requests, the target received 4664 (0.0%); completeness needs_review 85",
+   "detail": "archive counts 4648 requests, the target received 4648 (0.0%); completeness complete 95",
    "id": "I6",
    "metrics": {
-    "archive_requests": 4664,
-    "completeness_score": "85",
-    "completeness_status": "needs_review",
+    "archive_requests": 4648,
+    "completeness_score": "95",
+    "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.1897064",
+    "p95_ms": "2.0072668999999994",
     "reports_counted": 2,
-    "target_requests": 4664
+    "target_requests": 4648
    },
    "status": "PASS",
    "title": "Result fidelity"
@@ -153,16 +153,16 @@
    "metrics": {
     "failovers": [
      {
-      "adopted_at": "2026-12-06T16:48:49.873140006Z",
+      "adopted_at": "2026-12-06T18:39:57.513599843Z",
       "adopted_generators": 2,
-      "gap_seconds": 25.534140006,
+      "gap_seconds": 26.131599843,
       "generation": 2,
-      "last_observed_at": "2026-12-06T16:48:24.339Z",
+      "last_observed_at": "2026-12-06T18:39:31.382Z",
       "prior_generation": 1
      }
     ],
     "final_lease_generation": 2,
-    "observed_unobserved_seconds": 26.0,
+    "observed_unobserved_seconds": 27.0,
     "report_failover_rows": 8
    },
    "status": "PASS",
@@ -225,10 +225,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.2,
+    "convergence_seconds": 0.1,
     "leadership_changes_after": 0,
     "lease_terms": 2,
-    "quiet_seconds_watched": 12.0
+    "quiet_seconds_watched": 13.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -246,7 +246,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 188,
+    "slot_lease_samples": 190,
     "slots_observed": [
      0,
      1
@@ -331,21 +331,21 @@
   }
  ],
  "measurements": {
-  "admitted_successor": "controller-2",
+  "admitted_successor": "controller-1",
   "baseline_rps": 64,
   "final_status": "COMPLETE",
-  "lease_takeover_seconds": 25.6,
+  "lease_takeover_seconds": 26.6,
   "lost_leader": "controller-3",
-  "min_ratio": 0.875,
-  "stop_delay": 66.4,
-  "successor": "controller-2",
-  "takeover_seconds": 25.4,
-  "unobserved_seconds": 26.0,
+  "min_ratio": 0.75,
+  "stop_delay": 65.3,
+  "successor": "controller-1",
+  "takeover_seconds": 26.5,
+  "unobserved_seconds": 27.0,
   "zero_seconds": 0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 95,
+ "samples": 96,
  "scenario": "S03"
 }

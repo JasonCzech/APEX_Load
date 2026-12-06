@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.089,
-    "docker_api_p50": 0.039,
-    "docker_api_p95": 0.054,
+    "docker_api_max": 0.11,
+    "docker_api_p50": 0.045,
+    "docker_api_p95": 0.064,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 57,
-    "worst_clock_offset": 0.007
+    "worst_clock_offset": 0.004
    },
    "status": "PASS",
    "title": "Lab health"
@@ -90,14 +90,14 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 161,
+    "probes": 163,
     "violations": 0
    },
    "status": "PASS",
    "title": "Internal peer auth enforcement"
   },
   {
-   "detail": "0 zero-load seconds; lowest second was 75% of baseline; longest stretch below the floor 0 s",
+   "detail": "0 zero-load seconds; lowest second was 81% of baseline; longest stretch below the floor 0 s",
    "id": "I4",
    "metrics": {
     "baseline_rps": 32,
@@ -105,13 +105,13 @@
     "longest_dip_seconds": 0,
     "loss_t": null,
     "low_seconds_near_freeze": 0,
-    "min_ratio": 0.75,
+    "min_ratio": 0.812,
     "sources": {
      "10.232.0.23": 31,
      "10.232.0.24": 31
     },
     "sources_lost": [],
-    "tail_ratio": 1.0,
+    "tail_ratio": 0.983,
     "unobserved_seconds": 1.0,
     "window_seconds": 31,
     "zero_seconds": 0
@@ -127,17 +127,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 1372 requests, the target received 1372 (0.0%); completeness complete 100",
+   "detail": "archive counts 1378 requests, the target received 1378 (0.0%); completeness needs_review 85",
    "id": "I6",
    "metrics": {
-    "archive_requests": 1372,
-    "completeness_score": "100",
-    "completeness_status": "complete",
+    "archive_requests": 1378,
+    "completeness_score": "85",
+    "completeness_status": "needs_review",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.2378064",
+    "p95_ms": "1.3397579999999996",
     "reports_counted": 1,
-    "target_requests": 1372
+    "target_requests": 1378
    },
    "status": "PASS",
    "title": "Result fidelity"
@@ -205,10 +205,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.8,
+    "convergence_seconds": 0.1,
     "leadership_changes_after": 0,
     "lease_terms": 1,
-    "quiet_seconds_watched": 4.0
+    "quiet_seconds_watched": 5.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -313,7 +313,7 @@
  "measurements": {
   "baseline_rps": 32,
   "final_status": "COMPLETE",
-  "min_ratio": 0.75,
+  "min_ratio": 0.812,
   "unobserved_seconds": 1.0,
   "zero_seconds": 0
  },

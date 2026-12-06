@@ -17,17 +17,17 @@
   "watched_slot": 1
  },
  "extra_tests": [],
- "finished_utc": "2026-12-06T16:36:52.757+00:00",
+ "finished_utc": "2026-12-06T19:31:31.813+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T16:24:09.63587421Z",
-   "id": "sha256:35a14f9f21e6f3d6587d773600f591fbde65795414ccedf57e4f663d71dfc259",
-   "tag": "apexload-halab-controller:1bab3c0c4"
+   "created": "2026-12-06T19:17:19.584695214Z",
+   "id": "sha256:363d57d4265647d476f8602552f658ef4110af1441c20d6a271856084354a3f7",
+   "tag": "apexload-halab-controller:d2187841d"
   },
   "generator": {
-   "created": "2026-12-06T16:28:24.941552425Z",
-   "id": "sha256:88440051b11225b28fd092136b451f1ff732123dbfae0de2d723559a8f15daf6",
-   "tag": "apexload-halab-generator:1bab3c0c4"
+   "created": "2026-12-06T19:17:55.734124258Z",
+   "id": "sha256:8662bf901ad8e0915a7d91eb9863fff1b6017bbdddb81694a6b55050ad4bf770",
+   "tag": "apexload-halab-generator:d2187841d"
   }
  },
  "instance": 2,
@@ -43,7 +43,7 @@
   "s22_gen_before": 2,
   "s22_leaked_quota_reservations": "0",
   "s22_saw_granted": true,
-  "s22_start_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': '11a56e2b5bab14d4', 'test_id':"
+  "s22_start_res": "{'start': (503, {'code': 'start_admission_temporarily_unavailable', 'error': 'controller admission state changed while start evidence was being evaluated; retry', 'ref': 'f3bea7774b6f3e9f', 'test_id':"
  },
  "policy": "continue",
  "profile": "reduced",
@@ -51,11 +51,11 @@
  "runner_error": "",
  "scenario": "S22",
  "seed": 20261127,
- "started_utc": "2026-12-06T16:35:52.354+00:00",
- "t0": 1796574963.904151,
- "test_id": "4d1f4510-78ac-46a8-949e-7ba1e1c2d08f",
+ "started_utc": "2026-12-06T19:30:10.097+00:00",
+ "t0": 1796585442.3355699,
+ "test_id": "f32f3b22-6b89-4c9a-9160-9bd3055faffa",
  "title": "Worker rotates term during start grant: stale grant refused/voided, test runs once",
- "tooling_commit": "1bab3c0c4",
+ "tooling_commit": "d2187841d",
  "tooling_dirty": false,
- "tooling_sha256": "0c1c879ade00c947"
+ "tooling_sha256": "15c1d27564a0f449"
 }
