@@ -27,35 +27,35 @@ type hubTestDropCounters struct {
 }
 
 type Hub struct {
-	clients            map[*Client]bool
-	clientsMu          sync.RWMutex
-	broadcast          chan hubBroadcast
-	register           chan *Client
-	unregister         chan *Client
-	done               chan struct{}
-	stopOnce           sync.Once
-	clientSlots        chan struct{}
-	droppedBroadcasts  atomic.Int64
-	droppedClientMsgs  atomic.Int64
-	rejectedClients    atomic.Int64
-	testDropsMu        sync.RWMutex
-	testDrops          map[string]*hubTestDropCounters
-	fanoutMu           sync.RWMutex
-	fanout             FanoutBus
-	fanoutChannel      string
-	fanoutOrigin       string
-	fanoutCtx          context.Context
-	fanoutCancel       context.CancelFunc
+	clients                map[*Client]bool
+	clientsMu              sync.RWMutex
+	broadcast              chan hubBroadcast
+	register               chan *Client
+	unregister             chan *Client
+	done                   chan struct{}
+	stopOnce               sync.Once
+	clientSlots            chan struct{}
+	droppedBroadcasts      atomic.Int64
+	droppedClientMsgs      atomic.Int64
+	rejectedClients        atomic.Int64
+	testDropsMu            sync.RWMutex
+	testDrops              map[string]*hubTestDropCounters
+	fanoutMu               sync.RWMutex
+	fanout                 FanoutBus
+	fanoutChannel          string
+	fanoutOrigin           string
+	fanoutCtx              context.Context
+	fanoutCancel           context.CancelFunc
 	fanoutLifecycleMu      sync.Mutex
 	fanoutStopping         bool
 	fanoutRemoteConfigured bool
 	fanoutActive           bool
 	fanoutWG               sync.WaitGroup
-	fanoutSlots        chan struct{}
-	droppedFanout      atomic.Int64
-	allowedOriginsMu   sync.RWMutex
-	allowedOrigins     []string
-	originAuthProvider func(context.Context) AuthSettings
+	fanoutSlots            chan struct{}
+	droppedFanout          atomic.Int64
+	allowedOriginsMu       sync.RWMutex
+	allowedOrigins         []string
+	originAuthProvider     func(context.Context) AuthSettings
 }
 
 func (h *Hub) SetOriginAuthProvider(provider func(context.Context) AuthSettings) {
@@ -121,6 +121,7 @@ type Client struct {
 	// that names another project is a different run reusing the ID.
 	testProjectID   string
 	fanoutBacked    bool
+	fanoutNeeded    func() bool
 	authorized      func() bool
 	debugAuthorized func(context.Context, string) bool
 	deliveryAuth    func(context.Context) bool
@@ -242,8 +243,9 @@ func (h *Hub) Run() {
 			return
 
 		case client := <-h.register:
+			needFanout := client.isFanoutBacked()
 			h.clientsMu.Lock()
-			if client.fanoutBacked && h.fanoutRemoteConfigured && !h.fanoutActive {
+			if needFanout && h.fanoutRemoteConfigured && !h.fanoutActive {
 				h.clientsMu.Unlock()
 				if client.authCancel != nil {
 					client.authCancel()
@@ -317,6 +319,10 @@ func (h *Hub) Stop() {
 	})
 }
 
+func (c *Client) isFanoutBacked() bool {
+	return c != nil && (c.fanoutBacked || (c.fanoutNeeded != nil && c.fanoutNeeded()))
+}
+
 // CloseFanoutBackedClients closes WebSocket connections served via remote
 // fanout (non-owner direct fanout streams) when live fanout subscription drops
 // so clients immediately reconnect and route to the owner controller.
@@ -325,13 +331,19 @@ func (h *Hub) CloseFanoutBackedClients() int {
 		return 0
 	}
 	h.clientsMu.RLock()
-	targets := make([]*Client, 0)
+	clients := make([]*Client, 0, len(h.clients))
 	for c := range h.clients {
-		if c != nil && c.fanoutBacked {
-			targets = append(targets, c)
+		if c != nil {
+			clients = append(clients, c)
 		}
 	}
 	h.clientsMu.RUnlock()
+	targets := make([]*Client, 0)
+	for _, c := range clients {
+		if c.isFanoutBacked() {
+			targets = append(targets, c)
+		}
+	}
 	for _, c := range targets {
 		c.authCancel()
 		closeWebSocketConnAsync(c.conn, "live fanout disconnected; reconnect")
@@ -603,31 +615,35 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request, testID string, pro
 }
 
 func (h *Hub) serveProjectWS(w http.ResponseWriter, r *http.Request, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWSWithOptions(w, r, "", projectID, "", "", false, debugAuthorized, deliveryAuth, authorized)
+	h.serveScopedWSWithOptions(w, r, "", projectID, "", "", false, nil, debugAuthorized, deliveryAuth, authorized)
 }
 
 func (h *Hub) serveProjectWSWithFanout(w http.ResponseWriter, r *http.Request, projectID string, fanoutBacked bool, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWSWithOptions(w, r, "", projectID, "", "", fanoutBacked, debugAuthorized, deliveryAuth, authorized)
+	h.serveScopedWSWithOptions(w, r, "", projectID, "", "", fanoutBacked, nil, debugAuthorized, deliveryAuth, authorized)
 }
 
 // serveTestWS binds a test stream to the project it was authorized for.
 func (h *Hub) serveTestWS(w http.ResponseWriter, r *http.Request, testID, testProjectID string, authorized func() bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", false, nil, deliveryAuth, authorized)
+	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", false, nil, nil, deliveryAuth, authorized)
 }
 
 func (h *Hub) serveTestWSWithFanout(w http.ResponseWriter, r *http.Request, testID, testProjectID string, fanoutBacked bool, authorized func() bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", fanoutBacked, nil, deliveryAuth, authorized)
+	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", fanoutBacked, nil, nil, deliveryAuth, authorized)
+}
+
+func (h *Hub) serveTestWSWithDynamicFanout(w http.ResponseWriter, r *http.Request, testID, testProjectID string, fanoutBacked bool, fanoutNeeded func() bool, authorized func() bool, deliveryAuth func(context.Context) bool) {
+	h.serveScopedWSWithOptions(w, r, testID, "", testProjectID, "", fanoutBacked, fanoutNeeded, nil, deliveryAuth, authorized)
 }
 
 func (h *Hub) serveDebugSessionWS(w http.ResponseWriter, r *http.Request, debugSessionID, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWSWithOptions(w, r, "", projectID, "", strings.TrimSpace(debugSessionID), false, debugAuthorized, deliveryAuth, authorized)
+	h.serveScopedWSWithOptions(w, r, "", projectID, "", strings.TrimSpace(debugSessionID), false, nil, debugAuthorized, deliveryAuth, authorized)
 }
 
 func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID, debugSessionID string, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool, authorized ...func() bool) {
-	h.serveScopedWSWithOptions(w, r, testID, projectID, testProjectID, debugSessionID, false, debugAuthorized, deliveryAuth, authorized...)
+	h.serveScopedWSWithOptions(w, r, testID, projectID, testProjectID, debugSessionID, false, nil, debugAuthorized, deliveryAuth, authorized...)
 }
 
-func (h *Hub) serveScopedWSWithOptions(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID, debugSessionID string, fanoutBacked bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool, authorized ...func() bool) {
+func (h *Hub) serveScopedWSWithOptions(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID, debugSessionID string, fanoutBacked bool, fanoutNeeded func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool, authorized ...func() bool) {
 	select {
 	case <-h.done:
 		http.Error(w, "websocket hub is shutting down", http.StatusServiceUnavailable)
@@ -659,6 +675,7 @@ func (h *Hub) serveScopedWSWithOptions(w http.ResponseWriter, r *http.Request, t
 		projectID:       projectID,
 		testProjectID:   strings.TrimSpace(testProjectID),
 		fanoutBacked:    fanoutBacked,
+		fanoutNeeded:    fanoutNeeded,
 		debugAuthorized: debugAuthorized,
 		deliveryAuth:    deliveryAuth,
 		authContext:     authContext,

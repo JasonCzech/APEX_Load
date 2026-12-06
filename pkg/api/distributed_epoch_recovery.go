@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
@@ -104,7 +105,10 @@ func aheadGeneratorEpochRejections(err error, generation uint64) (targets map[st
 				return
 			}
 			if rejection, ok := cur.(*generatorExecutionEpochRejection); ok {
-				if rejection.generation == generation && rejection.currentGeneration > generation {
+				sameGenDifferentOwner := rejection.currentGeneration == generation &&
+					generation > 0 &&
+					strings.Contains(rejection.message, "different controller lease owner")
+				if rejection.generation == generation && (rejection.currentGeneration > generation || sameGenDifferentOwner) {
 					if currentTarget != "" {
 						targets[currentTarget] = struct{}{}
 					}
@@ -140,7 +144,7 @@ func (tr *TestRunner) recoverAheadGeneratorEpoch(ctx context.Context, generation
 		return false
 	}
 	aheadTargets, highestCurrent := aheadGeneratorEpochRejections(renewalErr, generation)
-	if highestCurrent <= generation || len(aheadTargets) == 0 {
+	if highestCurrent < generation || highestCurrent == 0 || len(aheadTargets) == 0 {
 		return false
 	}
 	reader, ok := tr.leadership.store.(maxExecutionLeaseGenerationReader)

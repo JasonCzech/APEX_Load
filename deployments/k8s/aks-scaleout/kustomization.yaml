@@ -53,7 +53,7 @@ patches:
           name: controller-peer-key
           secret:
             secretName: apexload-controller-peer
-            defaultMode: 256
+            defaultMode: 288
             items:
               - key: peer.key
                 path: peer.key

@@ -1199,16 +1199,10 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			}
 			halted, recordErr := tr.recordPlanEntryFailureWithTerm(runID, idx, entry, err.Error(), leaseTerm)
 			if recordErr != nil {
-				// Rewind only this term's own claim: state another term
-				// registered since is that term's (rehydrated from the durable
-				// row), and rewinding it would stall the run.
-				tr.seqMu.Lock()
-				if current := tr.seqPlanRuns[runID]; current != nil && current.leaseTerm == leaseTerm && idx < len(current.statuses) {
-					current.cursor = previousCursor
-					current.timeslotUsed = previousTimeslotUsed
-					current.statuses[idx] = previousEntry
-				}
-				tr.seqMu.Unlock()
+				// claimRun already committed durably; hand off to authoritative
+				// rehydration recovery rather than rewinding claimed state.
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 				return recordErr
 			}
 			if halted {

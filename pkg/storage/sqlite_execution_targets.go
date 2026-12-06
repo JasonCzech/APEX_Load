@@ -199,7 +199,7 @@ func ensureWorkerSlotLeasesExistBeforeTx(ctx context.Context, db *storeDB, worke
 			return fmt.Errorf("invalid target execution slot %d", slot)
 		}
 		if _, err := db.leasePoolFor(leaseName).ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
-			SELECT ?, '', GREATEST(1, COALESCE((SELECT MAX(generation) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'), 0)), clock_timestamp(), clock_timestamp() - INTERVAL '1 second', clock_timestamp(), TRUE
+			SELECT ?, '', GREATEST(1, COALESCE((SELECT MAX(generation) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'), 0) + 1), clock_timestamp(), clock_timestamp() - INTERVAL '1 second', clock_timestamp(), TRUE
 			WHERE set_config('apexload.slot_aware', '1', true) = '1'
 			ON CONFLICT(name) DO NOTHING`,
 			leaseName, ExecutionLeaseName); err != nil {
@@ -272,7 +272,7 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 			for _, slot := range missingSlots {
 				leaseName, _ := ExecutionLeaseNameForSlot(slot)
 				if _, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
-					SELECT ?, '', GREATEST(1, COALESCE((SELECT MAX(generation) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'), 0)), ?, ?, ?, ?
+					SELECT ?, '', GREATEST(1, COALESCE((SELECT MAX(generation) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'), 0) + 1), ?, ?, ?, ?
 					ON CONFLICT(name) DO NOTHING`,
 					leaseName, ExecutionLeaseName, now, pastExpiry, now, true); err != nil {
 					return false, prep, err

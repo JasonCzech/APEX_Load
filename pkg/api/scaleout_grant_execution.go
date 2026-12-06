@@ -400,6 +400,9 @@ func (tr *TestRunner) tryRelayRemoteStopFromPrimary(ctx context.Context, id stri
 		case "owner_slot_mismatch":
 			return true, &wrappedStartErrorMessage{sentinel: errWrongExecutionSlot, message: msg}
 		}
+		if status == http.StatusConflict {
+			return true, &wrappedStartErrorMessage{sentinel: errWrongExecutionSlot, message: msg}
+		}
 		if status == http.StatusServiceUnavailable {
 			return true, &remoteStopUnavailableError{err: errors.New(msg)}
 		}
@@ -936,19 +939,41 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 	voided := s.runner.voidVerifiedGrantRefusal(r.Context(), req.TestID, req.GrantID, primaryTerm)
 	if voided {
 		s.runner.refreshTestProjectionFromStore(req.TestID)
-		if req.Response.ErrorCode == "no_usable_generator" || strings.TrimSpace(req.Response.DeferToPendingReason) != "" {
+		deferReason := strings.TrimSpace(req.Response.DeferToPendingReason)
+		refusalErr := decodeGrantResponseError(req.TestID, &req.Response)
+		if req.Response.ErrorCode == "no_usable_generator" || deferReason != "" {
 			s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
 			s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, req.GrantSlot, primaryTerm)
 		}
-		if strings.TrimSpace(req.Response.DeferToPendingReason) != "" {
+		if deferReason != "" {
 			s.runner.mu.Lock()
 			if cur := s.runner.tests[req.TestID]; cur != nil && testexecIsStartable(cur.Status) {
-				_ = s.runner.markTestPendingLockedWithExpectedTerm(cur, req.Response.DeferToPendingReason, &primaryTerm)
+				_ = s.runner.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm)
 			}
 			s.runner.mu.Unlock()
 			s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, req.GrantSlot, primaryTerm)
+			s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(req.TestID, nil, primaryTerm)
+		} else {
+			var (
+				ciIdentity   queuedStartRecoveryIdentity
+				ciIdentityOK bool
+			)
+			if isRetryableScheduledRemoteRefusal(refusalErr) {
+				s.runner.mu.RLock()
+				if cur := s.runner.tests[req.TestID]; cur != nil && queuedCIStartupRecoveryEligible(cur) {
+					if _, ciErr := decodeCIRunMetadata(cur.MaterializationKey); ciErr == nil {
+						ciIdentity, ciIdentityOK = queuedStartRecoveryIdentityForTest(cur)
+					}
+				}
+				s.runner.mu.RUnlock()
+			}
+			if ciIdentityOK {
+				s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(req.TestID, ciIdentity, primaryTerm)
+			} else {
+				s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(req.TestID, refusalErr, primaryTerm)
+			}
 		}
-		s.runner.notifyPrimaryPromotionWake(req.TestID, "void_refused_grant")
+		s.runner.ReconcilePendingTests()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
@@ -2416,21 +2441,24 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 				s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(row.testID, ciIdentity, primaryTerm)
 			} else if isQueuedScheduled {
 				if occStore, ok := s.runner.scenarioStore.(scenarioScheduleOccurrenceByTestStore); ok && occStore != nil {
-					if occ, occErr := occStore.GetScenarioScheduleOccurrenceByTestID(row.testID); occErr == nil && occ != nil && occ.TestID == row.testID {
-						if strings.EqualFold(strings.TrimSpace(occ.Status), "queued") && strings.EqualFold(strings.TrimSpace(occ.ReasonCode), "start_retrying") {
-							s.runner.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(cur, primaryTerm)
-						} else if strings.EqualFold(strings.TrimSpace(occ.Status), "materialized") {
+					occ, occErr := occStore.GetScenarioScheduleOccurrenceByTestID(row.testID)
+					if occErr == nil && occ != nil && occ.TestID == row.testID &&
+						strings.EqualFold(strings.TrimSpace(occ.Status), "queued") &&
+						strings.EqualFold(strings.TrimSpace(occ.ReasonCode), "start_retrying") {
+						s.runner.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(cur, primaryTerm)
+					} else {
+						var pendingErr error
+						if occErr == nil && occ != nil && occ.TestID == row.testID && strings.EqualFold(strings.TrimSpace(occ.Status), "materialized") {
 							s.runner.mu.Lock()
 							latest := s.runner.tests[row.testID]
-							var pendingErr error
 							if latest == cur && strings.EqualFold(strings.TrimSpace(latest.Status), "QUEUED") {
 								pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(latest, "re-queuing scheduled run after worker slot lease expiry", &primaryTerm)
 							}
 							s.runner.mu.Unlock()
-							if pendingErr == nil {
-								s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(row.testID, nil, primaryTerm)
-								s.runner.ReconcilePendingTests()
-							}
+						}
+						s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(row.testID, nil, primaryTerm)
+						if pendingErr == nil {
+							s.runner.ReconcilePendingTests()
 						}
 					}
 				}

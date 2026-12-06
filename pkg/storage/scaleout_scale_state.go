@@ -416,6 +416,21 @@ func (s *SQLiteStore) HighestActiveWorkerSlotContext(ctx context.Context) (int, 
 	if err := scanMax(`SELECT MAX(grant_slot) FROM tests WHERE grant_slot >= 1 AND placement_state = 'granted'`); err != nil {
 		return 0, err
 	}
+	if err := scanMax(`SELECT MAX(t.execution_slot) FROM tests t
+		WHERE t.execution_slot >= 1
+		  AND (
+			EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = t.id AND COALESCE(j.refresh_token, '') = '')
+			OR EXISTS (
+				SELECT 1 FROM run_archive_collection_intents c
+				WHERE c.test_id = t.id
+				  AND c.project_id = t.project_id
+				  AND c.test_start_time = t.start_time
+				  AND c.resolved = 0
+				  AND c.exhausted = 0
+			)
+		  )`); err != nil {
+		return 0, err
+	}
 	if err := scanMax(`SELECT MAX(execution_slot) FROM test_quota_reservations WHERE execution_slot >= 1`); err != nil {
 		return 0, err
 	}

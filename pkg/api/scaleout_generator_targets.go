@@ -422,14 +422,16 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 	if s == nil || s.runner == nil || !s.scaleOutEnabled {
 		return nil
 	}
+	s.slotTargetBindMu.Lock()
 	partition, err := s.computeSlotTargetPartition(slot)
 	if err != nil {
+		s.slotTargetBindMu.Unlock()
 		return err
 	}
 	if len(partition.conflicts) > 0 {
+		s.slotTargetBindMu.Unlock()
 		return fmt.Errorf("slot %d generator target configuration conflict: %s", slot, strings.Join(partition.conflicts, "; "))
 	}
-	s.slotTargetBindMu.Lock()
 	if !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != slot {
 		s.slotTargetBindMu.Unlock()
 		return nil

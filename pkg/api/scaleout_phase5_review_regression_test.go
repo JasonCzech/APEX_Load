@@ -1495,12 +1495,12 @@ func TestPhase5R1M3ForceFreshLeaseObservationSingleflightAndCooldown(t *testing.
 func TestPhase5R1M4PeerHMACSignsCustomAndScopedRoleHeadersAgainstConnectionSmuggling(t *testing.T) {
 	store, _, _, _, primary, standby := setupWP24PrimaryAndStandbyWithSettings(t, func(auth *AuthSettings) {
 		*auth = normalizeAuthSettings(AuthSettings{
-			Mode:                  authModeTrustedHeaders,
-			TrustedProxyCIDRs:     []string{"0.0.0.0/0", "::/0"},
-			UserHeader:            "X-Custom-User",
-			EmailHeader:           "X-Custom-Email",
-			RolesHeader:           "X-Custom-Roles",
-			ProjectRolesHeader:    "X-Custom-Project-Roles",
+			Mode:               authModeTrustedHeaders,
+			TrustedProxyCIDRs:  []string{"0.0.0.0/0", "::/0"},
+			UserHeader:         "X-Custom-User",
+			EmailHeader:        "X-Custom-Email",
+			RolesHeader:        "X-Custom-Roles",
+			ProjectRolesHeader: "X-Custom-Project-Roles",
 		})
 	})
 	now := time.Now().UTC()
@@ -1720,10 +1720,11 @@ func TestPhase5R3M3RuntimeQuotaRollbackEnqueuesRetry(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error from primary failover during release-run-quota")
 	}
+	retryKey := fmt.Sprintf("quota-release:test-r3-m3:1:%d", wGen)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		tr.terminalRetryMu.Lock()
-		_, queued := tr.terminalRetrying["quota-release:test-r3-m3:1"]
+		_, queued := tr.terminalRetrying[retryKey]
 		tr.terminalRetryMu.Unlock()
 		if !queued && calls.Load() >= 2 {
 			break
@@ -3210,4 +3211,593 @@ func (s *phase5Round5ScaleStateStore) SaveControllerScaleStateIfPrimaryLeaseHeld
 
 func effectiveMaxSlotsHelperCheck(s *Server) int {
 	return s.effectiveMaxSlots()
+}
+
+func TestPhase5Round6ReviewRegressions(t *testing.T) {
+	t.Run("Domain 1 Med 1: ciAuthMiddleware extends write deadline on POST /api/v1/ci/runs in standalone mode", func(t *testing.T) {
+		t.Setenv("APEXLOAD_CI_TOKEN_KEY", ciTestSigningKey)
+		policy := ciTestActionsPolicy()
+		server, store := newCIContractTestServer(t, policy)
+		t.Cleanup(func() { _ = store.Close() })
+		identity := ciTestIdentity()
+		token, _, err := server.issueCIBearerToken("project-ci", policy, identity)
+		if err != nil {
+			t.Fatalf("issueCIBearerToken: %v", err)
+		}
+		var handlerRan bool
+		ciAuth := server.projectMutationCoordinatedAuth(server.ciAuthMiddleware(func(next http.Handler) http.Handler {
+			return next
+		}))
+		wrapped := server.withOwnerRouting("POST /api/v1/ci/runs", ciAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handlerRan = true
+			w.WriteHeader(http.StatusOK)
+		})))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/ci/runs", strings.NewReader(`{"project_id":"project-ci"}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := &deadlineRecordingWriter{ResponseRecorder: httptest.NewRecorder()}
+		before := time.Now()
+		wrapped.ServeHTTP(rec, req)
+		if !handlerRan || rec.Code != http.StatusOK {
+			t.Fatalf("expected authorized handler execution (200), got ran=%v code=%d body=%s", handlerRan, rec.Code, rec.Body.String())
+		}
+		if rec.writeDeadline.IsZero() || rec.writeDeadline.Before(before.Add(5*time.Minute)) {
+			t.Fatalf("expected >=5m write deadline via ciAuthMiddleware in standalone mode, got deadline=%v (before=%v)", rec.writeDeadline, before)
+		}
+	})
+
+	t.Run("Domain 1 Med 2: tryRelayRemoteStopFromPrimary preserves 409 owner_slot_mismatch from real handleInternalStopTest", func(t *testing.T) {
+		store, primary, worker1 := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker1.srv.testMirrorCancel)
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wTerm, err := worker1.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		if err := store.SQLiteStore.SaveProject(&storage.Project{
+			ID: storage.DefaultProjectID, Name: "Default", Settings: storage.ProjectSettings{MaxVUsers: 50, MaxConcurrentTests: 10},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		stopScript := makeWP32LaunchScript(t, primary, worker1, "http://127.0.0.1:1", "r6-stop-script")
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: "r6-stop-mismatch", ProjectID: storage.DefaultProjectID, Name: "Stop Mismatch", Status: "QUEUED",
+			StartTime: now, Duration: int64(time.Minute), TotalVUsers: 2,
+			Groups: []any{map[string]any{"name": "load", "script_id": stopScript.ID, "vusers": 2}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if held, _, err := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: "r6-stop-mismatch", RefKey: "r6-stop-mismatch", ProjectID: storage.DefaultProjectID, StartTime: now,
+			TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, GrantID: "grant-stop-mismatch",
+			ReservedVUsers: 2, WindowStartAt: now, GlobalMaxConcurrentTests: 10,
+		}); err != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, err)
+		}
+		recStop, err := store.GetTest("r6-stop-mismatch")
+		if err != nil {
+			t.Fatal(err)
+		}
+		recStop.Status = "INITIALIZING"
+		wLease, _ := storage.ExecutionLeaseNameForSlot(1)
+		if ok, err := store.SaveTestStartWithGrantAcceptance(recStop, wLease, wTerm.ownerID, storage.TestStartGrantAcceptance{
+			GrantID: "grant-stop-mismatch", ExpectedGeneration: wTerm.generation,
+		}, storage.DefaultDeploymentLeaseName, "", ""); err != nil || !ok {
+			t.Fatalf("SaveTestStartWithGrantAcceptance: ok=%v err=%v", ok, err)
+		}
+		recStop, _ = store.GetTest("r6-stop-mismatch")
+		recStop.Status = "RUNNING"
+		if ok, err := store.SaveTestIfLeaseHeld(recStop, wLease, wTerm.ownerID); err != nil || !ok {
+			t.Fatalf("SaveTestIfLeaseHeld(RUNNING): ok=%v err=%v", ok, err)
+		}
+		// Force owner mismatch on worker1: local projection thinks slot 0 owns the test while primary relays to slot 1.
+		worker1.srv.runner.mu.Lock()
+		worker1.srv.runner.tests["r6-stop-mismatch"] = &ManagedTest{
+			ID: "r6-stop-mismatch", ProjectID: storage.DefaultProjectID, Status: "RUNNING",
+			executionSlot: 0, placementState: "in_window",
+		}
+		worker1.srv.runner.mu.Unlock()
+
+		origCaller := primary.srv.runner.peerCommandCaller
+		defer func() { primary.srv.runner.peerCommandCaller = origCaller }()
+		primary.srv.runner.peerCommandCaller = func(_ context.Context, _ int, cmd string, reqBody any, respOut any, _ int64) (int, error) {
+			store.qmu.Lock()
+			ov := store.placements["r6-stop-mismatch"]
+			ov.ExecutionSlot = 0
+			ov.PlacementState = "unbound"
+			store.placements["r6-stop-mismatch"] = ov
+			store.qmu.Unlock()
+			worker1.srv.runner.refreshTestProjectionFromStore("r6-stop-mismatch")
+			raw, _ := json.Marshal(reqBody)
+			req := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/"+cmd, bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			worker1.srv.handleInternalStopTest(rec, req)
+			if respOut != nil && len(rec.Body.Bytes()) > 0 {
+				_ = json.Unmarshal(rec.Body.Bytes(), respOut)
+			}
+			return rec.Code, nil
+		}
+
+		handled, relayErr := primary.srv.runner.tryRelayRemoteStopFromPrimary(context.Background(), "r6-stop-mismatch", "", testCreationActor{}, false)
+		if !handled || !errors.Is(relayErr, errWrongExecutionSlot) {
+			t.Fatalf("expected handled=true & errWrongExecutionSlot, got handled=%v err=%v", handled, relayErr)
+		}
+		rec := httptest.NewRecorder()
+		writeStopErrorForTest(rec, primary.srv.runner, "RUNNING", relayErr)
+		if rec.Code != http.StatusConflict || rec.Header().Get(ownerMismatchHeader) != "1" {
+			t.Fatalf("expected 409 + %s=1, got %d headers=%v body=%s", ownerMismatchHeader, rec.Code, rec.Header(), rec.Body.String())
+		}
+	})
+
+	t.Run("Domain 1 Low 3: pre-in_window test stream on primary closes when remote placement triggers fanout drop", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r6-ws-pre.db"))
+		now := time.Now().UTC()
+		if err := store.SQLiteStore.SaveProject(&storage.Project{
+			ID: storage.DefaultProjectID, Name: "Default", Settings: storage.ProjectSettings{MaxVUsers: 50, MaxConcurrentTests: 10},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		cache := &hangingFanoutCache{memoryCacheBackend: newMemoryCacheBackend(cacheRuntimeConfig{})}
+		srv := NewServer(ServerConfig{
+			Store:                 store,
+			Cache:                 cache,
+			HAExecutionLeadership: true,
+			ScaleOutEnabled:       true,
+			ScaleOutMaxSlots:      2,
+		})
+		srv.controllerID = "primary-0"
+		leadership := newExecutionLeadership(store, "primary-0")
+		leadership.tick()
+		defer leadership.relinquish()
+		srv.runner.leadership = leadership
+		if _, err := srv.runner.StoreScriptDurable(&dsl.Script{
+			ID: "script-r6-ws", Name: "WS Script", Version: "1", Protocol: "http", ProjectID: storage.DefaultProjectID,
+			Config: dsl.ScriptConfig{BaseURL: "http://example.invalid"}, Actions: []dsl.Action{{Name: "hit", Type: "request", Method: "GET", Target: "/"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		w1Lease, _ := storage.ExecutionLeaseNameForSlot(1)
+		if held, _, err := store.TryAcquireSchedulerLeaseTermContext(context.Background(), w1Lease, "w1", now, 30*time.Second); err != nil || !held {
+			t.Fatalf("acquire w1 lease: held=%v err=%v", held, err)
+		}
+		w1LeaseRec, err := store.GetSchedulerLease(w1Lease)
+		if err != nil || w1LeaseRec == nil {
+			t.Fatalf("GetSchedulerLease(slot 1): %v", err)
+		}
+		pOwner, pGen := leadership.executionLeaseTerm()
+		go srv.hub.Run()
+		defer srv.hub.Stop()
+
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: "r6-ws-pre", ProjectID: storage.DefaultProjectID, Name: "WS Pre", Status: "QUEUED",
+			StartTime: now, Duration: int64(time.Minute), TotalVUsers: 2,
+			Groups: []any{map[string]any{"name": "g", "script_id": "script-r6-ws", "vusers": 2}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		srv.runner.refreshTestProjectionFromStore("r6-ws-pre")
+
+		// Even if fanout is currently down while QUEUED on primary, initial connect succeeds.
+		srv.setFanoutSubscribed(false)
+		hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv.hub.serveTestWSWithDynamicFanout(w, r, "r6-ws-pre", storage.DefaultProjectID, false, func() bool {
+				cur, ok := srv.runner.GetTest("r6-ws-pre")
+				return ok && managedTestEffectiveOwnerSlot(cur) != srv.runner.runnerExecutionSlot()
+			}, func() bool { return true }, nil)
+		}))
+		defer hs.Close()
+
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(hs.URL, "http"), nil)
+		if err != nil {
+			t.Fatalf("dial failed while pre-in_window: %v", err)
+		}
+		defer conn.Close()
+
+		regDeadline := time.Now().Add(2 * time.Second)
+		nClients := 0
+		for time.Now().Before(regDeadline) {
+			srv.hub.clientsMu.RLock()
+			nClients = len(srv.hub.clients)
+			srv.hub.clientsMu.RUnlock()
+			if nClients == 1 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if nClients != 1 {
+			t.Fatalf("expected 1 registered WS client, got %d", nClients)
+		}
+
+		// Transition the durable record in_window onto worker slot 1, refresh projection, then drop fanout.
+		if held, _, err := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pOwner, pGen, storage.TestStartGrantInput{
+			TestID: "r6-ws-pre", RefKey: "r6-ws-pre", ProjectID: storage.DefaultProjectID, StartTime: now,
+			TargetSlot: 1, GrantOwnerID: w1LeaseRec.OwnerID, GrantGeneration: w1LeaseRec.Generation, GrantID: "grant-ws-pre",
+			ReservedVUsers: 2, WindowStartAt: now, GlobalMaxConcurrentTests: 10,
+		}); err != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, err)
+		}
+		wsRec, _ := store.GetTest("r6-ws-pre")
+		wsRec.Status = "INITIALIZING"
+		if ok, err := store.SaveTestStartWithGrantAcceptance(wsRec, w1Lease, w1LeaseRec.OwnerID, storage.TestStartGrantAcceptance{
+			GrantID: "grant-ws-pre", ExpectedGeneration: w1LeaseRec.Generation,
+		}, storage.DefaultDeploymentLeaseName, "", ""); err != nil || !ok {
+			t.Fatalf("SaveTestStartWithGrantAcceptance: ok=%v err=%v", ok, err)
+		}
+		srv.runner.refreshTestProjectionFromStore("r6-ws-pre")
+		if evicted := srv.hub.CloseFanoutBackedClients(); evicted != 1 {
+			t.Fatalf("CloseFanoutBackedClients evicted = %d, want 1", evicted)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, _, readErr := conn.ReadMessage(); readErr == nil {
+			t.Fatal("expected WS connection to close after moving in_window off primary and dropping fanout")
+		}
+	})
+
+	t.Run("Domain 2 High 1: coalesced runtime quota release retry re-runs concurrent merge cleanly and clears map", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r6-q-coal.db")
+		leadership := newSlotExecutionLeadership(store, "worker-1", 1)
+		leadership.tick()
+		if !leadership.IsAdmitted() {
+			t.Fatal("worker-1 did not acquire slot 1 leadership")
+		}
+		defer leadership.relinquish()
+		wOwner, wGen := leadership.executionLeaseTerm()
+		_ = wOwner
+
+		var calls atomic.Int32
+		firstRunning := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		tr := &TestRunner{
+			scaleOutEnabled:       true,
+			leadership:            leadership,
+			durableExecutionFence: true,
+			scenarioStore:         store,
+			testStore:             store,
+			shutdownCh:            make(chan struct{}),
+			tests:                 map[string]*ManagedTest{"r6-q-coal": {ID: "r6-q-coal", Status: "RUNNING", TotalVUsers: 2}},
+			pendingQuotaReleases:  make(map[string]pendingQuotaReleaseRetry),
+			terminalRetrying:      make(map[string]struct{}),
+			peerCommandCaller: func(_ context.Context, _ int, _ string, reqBody any, out any, _ int64) (int, error) {
+				n := calls.Add(1)
+				if n == 1 {
+					return http.StatusServiceUnavailable, errors.New("initial transient failure")
+				}
+				if n == 2 {
+					close(firstRunning)
+					<-releaseFirst
+				}
+				if out != nil {
+					*out.(*runQuotaResponse) = runQuotaResponse{Accepted: true}
+				}
+				return http.StatusOK, nil
+			},
+		}
+		t.Cleanup(func() {
+			tr.mu.Lock()
+			tr.shuttingDown = true
+			tr.mu.Unlock()
+		})
+
+		adj1 := runtimeQuotaAdjustment{applied: true, testID: "r6-q-coal", previousReserved: 8, usedPrimaryRPC: true, workerSlot: 1, executionGeneration: wGen}
+		if err := tr.releaseRuntimeQuotaAdjustmentWithRetry(adj1, 6, true); err == nil {
+			t.Fatal("expected error from first failed release attempt")
+		}
+		<-firstRunning
+		adj2 := runtimeQuotaAdjustment{applied: true, testID: "r6-q-coal", previousReserved: 6, usedPrimaryRPC: true, workerSlot: 1, executionGeneration: wGen}
+		retryKey := fmt.Sprintf("quota-release:r6-q-coal:1:%d", wGen)
+		tr.terminalRetryMu.Lock()
+		e := tr.pendingQuotaReleases[retryKey]
+		e.seq++
+		e.floorVUsers = 2
+		e.adj = adj2
+		tr.pendingQuotaReleases[retryKey] = e
+		tr.terminalRetryMu.Unlock()
+		close(releaseFirst)
+
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			tr.terminalRetryMu.Lock()
+			_, retrying := tr.terminalRetrying[retryKey]
+			_, pending := tr.pendingQuotaReleases[retryKey]
+			tr.terminalRetryMu.Unlock()
+			if !retrying && !pending && calls.Load() >= 3 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("coalesced retry did not finish cleanly: calls=%d retrying=%v pending=%v", calls.Load(), retrying, pending)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+
+	t.Run("Domain 2 High 2: launchNextPlanEntryWithTerm does not rewind claimed state on recordPlanEntryFailureWithTerm error", func(t *testing.T) {
+		f := newPlanGateFixture(t)
+		f.closed.Store(false)
+		runID := "exec-plan-r6-norewind"
+		now := time.Now().UTC()
+		run := &storage.ExecutionPlanRun{
+			ID: runID, PlanID: runID + "-plan", ProjectID: "plan-gate-project", RunMode: "sequential", Status: "running",
+			Entries:   []storage.ExecutionPlanRunEntry{{Order: 0, ScenarioID: "missing-scenario", Status: "pending", RunName: "SkipMe", MaterializationKey: executionPlanEntryMaterializationKey(runID, 0, 0)}},
+			CreatedAt: now, UpdatedAt: now,
+		}
+		if created, err := f.runner.createExecutionPlanRunDurableWithTerm(run, f.term); err != nil || !created {
+			t.Fatalf("create anchor = (%v, %v)", created, err)
+		}
+		f.provisionalState(t, runID, f.term)
+		swap := &stateSwapRunStore{
+			SQLiteStore: f.store,
+			runner:      f.runner,
+			runID:       runID,
+			replacement: nil, // force keeping current in-memory if NOT discarded; replacement replaced when nil via guard? Check!
+		}
+		// Keep state nil replacement only if we preserve pointer; instead wrap store without replacing map entry.
+		failWriteStore := &failPlanFailureWriteStore{SQLiteStore: f.store, runID: runID}
+		_ = swap
+		f.runner.execPlanRunStore = failWriteStore
+		defer func() { f.runner.execPlanRunStore = f.store }()
+
+		if err := f.runner.launchNextPlanEntryWithTerm(runID, f.term); err == nil {
+			t.Fatal("expected recordPlanEntryFailureWithTerm error")
+		}
+		if st := f.sequentialState(runID); st != nil {
+			t.Fatalf("expected stale seqPlanRuns[%q] discarded for recovery rather than rewound, got %+v", runID, st)
+		}
+	})
+
+	t.Run("Domain 2 Med 4: recoverAheadGeneratorEpoch rotates on same-generation different lease owner", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "phase5-r6-samegen.db")
+		runner, _, _ := newAdoptionTestRunner(t)
+		runner.testStore = store
+		leadership := newExecutionLeadership(store, "owner-slot0")
+		_ = leadership.tick()
+		runner.leadership = leadership
+		runner.durableExecutionFence = true
+		slot0Owner, slot0Gen := leadership.executionLeaseTerm()
+		if slot0Owner == "" || slot0Gen == 0 {
+			t.Fatalf("expected slot 0 leadership acquired, got owner=%q gen=%d", slot0Owner, slot0Gen)
+		}
+
+		sameGenErr := &generatorEpochTargetError{
+			target: "gen-0:9090",
+			err: &generatorExecutionEpochRejection{
+				generation:        slot0Gen,
+				currentGeneration: slot0Gen,
+				message:           "execution generation belongs to a different controller lease owner",
+			},
+		}
+		if !runner.recoverAheadGeneratorEpoch(context.Background(), slot0Gen, slot0Owner, sameGenErr) {
+			t.Fatal("expected recoverAheadGeneratorEpoch to rotate on same-gen different-owner rejection")
+		}
+		var nextGen uint64
+		rotDeadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(rotDeadline) {
+			_, nextGen = leadership.executionLeaseTerm()
+			if nextGen > slot0Gen {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if nextGen <= slot0Gen {
+			t.Fatalf("expected generation rotated > %d, got %d", slot0Gen, nextGen)
+		}
+	})
+
+	t.Run("Domain 3 High 1 & Med 3: empty-DeferToPendingReason void & sweepExpiredPrimaryGrants reconcile scheduled QUEUED runs", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r6-d3-sched.db"))
+		_, _, _, primary, _ := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel)
+		tr := primary.srv.runner
+		pTerm, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		scen := &storage.Scenario{ID: "scen-r6-void", ProjectID: storage.DefaultProjectID, Name: "R6 Void Scen", Duration: "1m"}
+		if err := store.SQLiteStore.SaveScenario(scen, nil); err != nil {
+			t.Fatal(err)
+		}
+		sched := &storage.ScenarioSchedule{
+			ID: "sched-r6-void", ScenarioID: scen.ID, ProjectID: storage.DefaultProjectID, Name: "R6 Sched",
+			Enabled: true, CronExpr: "* * * * *", Timezone: "UTC",
+		}
+		if err := store.SQLiteStore.SaveScenarioSchedule(sched); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.scenarios[scen.ID] = &StoredScenario{ID: scen.ID, ProjectID: scen.ProjectID, Name: scen.Name, Duration: scen.Duration, Schedules: []*storage.ScenarioSchedule{sched}}
+		tr.mu.Unlock()
+
+		if err := store.SQLiteStore.SaveProject(&storage.Project{
+			ID: storage.DefaultProjectID, Name: "Default", Settings: storage.ProjectSettings{MaxVUsers: 50, MaxConcurrentTests: 10},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tr.StoreScriptDurable(&dsl.Script{
+			ID: "script-r6-void", Name: "Void Script", Version: "1", Protocol: "http", ProjectID: storage.DefaultProjectID,
+			Config: dsl.ScriptConfig{BaseURL: "http://example.invalid"}, Actions: []dsl.Action{{Name: "hit", Type: "request", Method: "GET", Target: "/"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		w1Lease, _ := storage.ExecutionLeaseNameForSlot(1)
+		held1, term1, err := store.TryAcquireSchedulerLeaseTermContext(context.Background(), w1Lease, "w1", now, 30*time.Second)
+		if err != nil || !held1 {
+			t.Fatalf("acquire slot 1: held=%v err=%v", held1, err)
+		}
+
+		// Sub-case A: retryable no_usable_generator with empty DeferToPendingReason -> PENDING + queued occurrence.
+		testA := &storage.TestRecord{
+			ID: "test-r6-void-retry", RefKey: "test-r6-void-retry", ProjectID: storage.DefaultProjectID, ScenarioID: scen.ID, Name: "Sched Void Retry",
+			Status: "QUEUED", StartTime: now, Duration: int64(time.Minute), TotalVUsers: 2,
+			Groups: []any{map[string]any{"name": "g", "script_id": "script-r6-void", "vusers": 2}},
+		}
+		if err := store.SQLiteStore.SaveTest(testA); err != nil {
+			t.Fatal(err)
+		}
+		if held, _, err := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: testA.ID, RefKey: testA.RefKey, ProjectID: storage.DefaultProjectID, StartTime: now,
+			TargetSlot: 1, GrantOwnerID: term1.OwnerID, GrantGeneration: term1.Generation, GrantID: "grant-a",
+			ReservedVUsers: 2, WindowStartAt: now, GlobalMaxConcurrentTests: 10,
+		}); err != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld(A): held=%v err=%v", held, err)
+		}
+		if _, err := store.SQLiteStore.CreateScenarioScheduleOccurrenceIfAbsent(&storage.ScenarioScheduleOccurrence{
+			ID: "occ-r6-a", ScheduleID: sched.ID, ScenarioID: scen.ID, ProjectID: storage.DefaultProjectID,
+			PlannedAt: now, Status: "materialized", ReasonCode: "started", TestID: testA.ID, MaterializedAt: &now, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tr.refreshTestProjectionFromStore(testA.ID)
+		tr.generatorAvailabilityOverride = func() error { return errNoUsableGenerator }
+		defer func() { tr.generatorAvailabilityOverride = nil }()
+		voidBody, _ := json.Marshal(voidRefusedGrantRequest{
+			TestID: testA.ID, GrantID: "grant-a", GrantSlot: 1,
+			Response: executeStartGrantResponse{Accepted: false, RefusedPreWindow: true, ErrorCode: "no_usable_generator", ErrorMessage: "no generator"},
+		})
+		rec := httptest.NewRecorder()
+		primary.srv.handleInternalVoidRefusedGrant(rec, httptest.NewRequest(http.MethodPost, "/internal/v1/commands/void-refused-grant", bytes.NewReader(voidBody)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("handleInternalVoidRefusedGrant retryable = %d body=%s", rec.Code, rec.Body.String())
+		}
+		gotA, _ := tr.GetTest(testA.ID)
+		occA, _ := store.SQLiteStore.GetScenarioScheduleOccurrenceByTestID(testA.ID)
+		if occA == nil || occA.Status != "queued" || occA.ReasonCode != "quota_pending" {
+			t.Fatalf("expected occurrence A queued/quota_pending (gotA.Status=%v rec=%s), got %+v", gotA, rec.Body.String(), occA)
+		}
+
+		// Sub-case B: non-deferrable script_shakeout_failed with empty DeferToPendingReason -> FAILED + failed occurrence.
+		testB := &storage.TestRecord{
+			ID: "test-r6-void-fail", RefKey: "test-r6-void-fail", ProjectID: storage.DefaultProjectID, ScenarioID: scen.ID, Name: "Sched Void Fail",
+			Status: "QUEUED", StartTime: now, Duration: int64(time.Minute), TotalVUsers: 2,
+			Groups: []any{map[string]any{"name": "g", "script_id": "script-r6-void", "vusers": 2}},
+		}
+		if err := store.SQLiteStore.SaveTest(testB); err != nil {
+			t.Fatal(err)
+		}
+		if held, _, err := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: testB.ID, RefKey: testB.RefKey, ProjectID: storage.DefaultProjectID, StartTime: now,
+			TargetSlot: 1, GrantOwnerID: term1.OwnerID, GrantGeneration: term1.Generation, GrantID: "grant-b",
+			ReservedVUsers: 2, WindowStartAt: now, GlobalMaxConcurrentTests: 10,
+		}); err != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld(B): held=%v err=%v", held, err)
+		}
+		if _, err := store.SQLiteStore.CreateScenarioScheduleOccurrenceIfAbsent(&storage.ScenarioScheduleOccurrence{
+			ID: "occ-r6-b", ScheduleID: sched.ID, ScenarioID: scen.ID, ProjectID: storage.DefaultProjectID,
+			PlannedAt: now.Add(time.Second), Status: "materialized", ReasonCode: "started", TestID: testB.ID, MaterializedAt: &now, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tr.refreshTestProjectionFromStore(testB.ID)
+		voidFailBody, _ := json.Marshal(voidRefusedGrantRequest{
+			TestID: testB.ID, GrantID: "grant-b", GrantSlot: 1,
+			Response: executeStartGrantResponse{Accepted: false, RefusedPreWindow: true, ErrorCode: "script_shakeout_failed", ErrorMessage: "shakeout failed"},
+		})
+		recFail := httptest.NewRecorder()
+		primary.srv.handleInternalVoidRefusedGrant(recFail, httptest.NewRequest(http.MethodPost, "/internal/v1/commands/void-refused-grant", bytes.NewReader(voidFailBody)))
+		if recFail.Code != http.StatusOK {
+			t.Fatalf("handleInternalVoidRefusedGrant non-deferrable = %d body=%s", recFail.Code, recFail.Body.String())
+		}
+		gotB, _ := tr.GetTest(testB.ID)
+		occB, _ := store.SQLiteStore.GetScenarioScheduleOccurrenceByTestID(testB.ID)
+		if occB == nil || occB.Status != "failed" || occB.ReasonCode != "start_failed" {
+			gotBStatus := "<nil>"
+			gotBErr := ""
+			if gotB != nil {
+				gotBStatus = gotB.Status
+				gotBErr = gotB.Error
+			}
+			t.Fatalf("expected occurrence B failed/start_failed (gotB.Status=%s err=%q recFail=%s), got %+v", gotBStatus, gotBErr, recFail.Body.String(), occB)
+		}
+		_ = pTerm
+	})
+
+	t.Run("Domain 3 Med 2: bound_idle allows draining slot >= max_slots", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r6-d3-drain-slot.db")
+		slot2 := 2
+		w2Lead := newSlotExecutionLeadership(store, "worker-2", 2)
+		w2Lead.tick()
+		if !w2Lead.IsAdmitted() {
+			t.Fatal("worker-2 did not acquire slot 2 leadership")
+		}
+		defer w2Lead.relinquish()
+		if _, err := store.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
+			ID: "worker-2", ProcessNonce: "n2", InternalAddr: "127.0.0.1:18082", ExecutionSlot: &slot2, State: "draining",
+			WrappingKeyStatus: "healthy", LoadScoreMilli: 100,
+		}, 30*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		srv := NewServer(ServerConfig{
+			Store:                 store,
+			ScaleOutEnabled:       true,
+			ScaleOutMaxSlots:      1, // max_slots lowered below bound slot 2
+			HAExecutionLeadership: true,
+		})
+		srv.controllerID = "primary-0"
+		leadership := newExecutionLeadership(store, "primary-0")
+		leadership.tick()
+		defer leadership.relinquish()
+		srv.runner.leadership = leadership
+		cands, _, err := srv.listSlotPlacementCandidatesForBoundSlot(context.Background(), 2)
+		if err != nil {
+			t.Fatalf("listSlotPlacementCandidatesForBoundSlot: %v", err)
+		}
+		found2 := false
+		for _, c := range cands {
+			if c.Slot == 2 {
+				found2 = true
+			}
+		}
+		if !found2 {
+			t.Fatalf("expected bound draining slot 2 >= max_slots=1 in candidates, got %+v", cands)
+		}
+	})
+
+	t.Run("Domain 3 Low 5: bindAndValidateSlotGeneratorTargets serializes computeSlotTargetPartition under slotTargetBindMu", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r6-d3-bindmu.db")
+		leadership := newSlotExecutionLeadership(store, "w1", 1)
+		leadership.tick()
+		defer leadership.relinquish()
+		runner := NewTestRunner(1, NewHub(), store)
+		runner.leadership = leadership
+		srv := &Server{
+			store:           store,
+			scaleOutEnabled: true,
+			runner:          runner,
+		}
+		srv.slotTargetBindMu.Lock()
+		done := make(chan error, 1)
+		go func() {
+			done <- srv.bindAndValidateSlotGeneratorTargets(1)
+		}()
+		select {
+		case err := <-done:
+			srv.slotTargetBindMu.Unlock()
+			t.Fatalf("bindAndValidateSlotGeneratorTargets returned %v before slotTargetBindMu unlocked", err)
+		case <-time.After(30 * time.Millisecond):
+		}
+		srv.slotTargetBindMu.Unlock()
+		if err := <-done; err != nil {
+			t.Fatalf("bindAndValidateSlotGeneratorTargets after unlock: %v", err)
+		}
+	})
+}
+
+type failPlanFailureWriteStore struct {
+	*storage.SQLiteStore
+	runID string
+}
+
+func (s *failPlanFailureWriteStore) CompareAndSwapExecutionPlanRunIfLeaseTermHeld(run *storage.ExecutionPlanRun, expectedRevision int64, leaseName, leaseOwnerID string, leaseGeneration uint64) (bool, error) {
+	if run != nil && run.ID == s.runID {
+		for _, entry := range run.Entries {
+			if entry.Status == "failed" {
+				return false, errors.New("injected ambiguous recordPlanEntryFailure write error")
+			}
+		}
+	}
+	return s.SQLiteStore.CompareAndSwapExecutionPlanRunIfLeaseTermHeld(run, expectedRevision, leaseName, leaseOwnerID, leaseGeneration)
 }

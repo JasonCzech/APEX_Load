@@ -129,21 +129,24 @@ func (s *Server) listSlotPlacementCandidatesForBoundSlot(ctx context.Context, al
 	leaseStore, hasLeaseReader := s.store.(leaseReader)
 
 	for _, inst := range instances {
-		if inst.ExecutionSlot == nil || *inst.ExecutionSlot < 0 || *inst.ExecutionSlot >= maxSlots {
+		if inst.ExecutionSlot == nil || *inst.ExecutionSlot < 0 {
 			continue
 		}
 		slot := *inst.ExecutionSlot
+		allowBoundDraining := allowDrainingBoundSlot >= 1 && slot == allowDrainingBoundSlot
+		if !allowBoundDraining && slot >= maxSlots {
+			continue
+		}
 		if slot == 0 {
 			if s.runner.isPrimaryExecutionLeader() && inst.ID != s.controllerID {
 				continue
 			}
 			sawSlotZeroInstance = true
 		}
-		if slot > maxOccupiedSlot {
+		if slot < maxSlots && slot > maxOccupiedSlot {
 			maxOccupiedSlot = slot
 		}
 		state := strings.TrimSpace(inst.State)
-		allowBoundDraining := allowDrainingBoundSlot >= 1 && slot == allowDrainingBoundSlot
 		if !allowBoundDraining && !s.isSlotOpenForPlacement(slot) {
 			continue
 		}

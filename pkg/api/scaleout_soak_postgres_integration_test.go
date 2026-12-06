@@ -88,17 +88,47 @@ func openScaleOutSoakPostgresPools(t *testing.T, poolCount int) ([]*storage.SQLi
 	return stores, rawDB
 }
 
-var soakPausedRenewalServers sync.Map
+type soakRenewalGate struct {
+	mu     sync.Mutex
+	paused bool
+}
+
+var soakRenewalGates sync.Map
+
+func getOrCreateSoakRenewalGate(srv *Server) *soakRenewalGate {
+	if srv == nil {
+		return nil
+	}
+	if gate, ok := soakRenewalGates.Load(srv); ok {
+		return gate.(*soakRenewalGate)
+	}
+	fresh := &soakRenewalGate{}
+	actual, _ := soakRenewalGates.LoadOrStore(srv, fresh)
+	return actual.(*soakRenewalGate)
+}
 
 func setSoakNodeRenewalPaused(srv *Server, paused bool) {
-	if srv == nil {
+	gate := getOrCreateSoakRenewalGate(srv)
+	if gate == nil {
 		return
 	}
-	if paused {
-		soakPausedRenewalServers.Store(srv, struct{}{})
-		return
+	gate.mu.Lock()
+	gate.paused = paused
+	gate.mu.Unlock()
+}
+
+func acquireAndAwaitSoakSlot(t *testing.T, node *wp24TestNode, wantSlot int) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		node.srv.leadership.tick()
+		if node.srv.isExecutionLeader() && node.srv.leadership.slot() == wantSlot {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	soakPausedRenewalServers.Delete(srv)
+	t.Fatalf("%s failed to become admitted on slot %d within 15s (leader=%v admitted=%v slot=%d)",
+		node.srv.controllerID, wantSlot, node.srv.leadership.IsLeader(), node.srv.leadership.IsAdmitted(), node.srv.leadership.slot())
 }
 
 func startScaleOutSoakNode(
@@ -146,9 +176,12 @@ func startScaleOutSoakNode(
 				case <-bgCtx.Done():
 					return
 				case <-ticker.C:
-					if _, paused := soakPausedRenewalServers.Load(srv); !paused && srv.leadership.IsLeader() {
+					gate := getOrCreateSoakRenewalGate(srv)
+					gate.mu.Lock()
+					if !gate.paused && srv.leadership.IsLeader() {
 						srv.leadership.tick()
 					}
+					gate.mu.Unlock()
 				}
 			}
 		}()
@@ -161,6 +194,7 @@ func startScaleOutSoakNode(
 		}()
 	}
 	t.Cleanup(func() {
+		soakRenewalGates.Delete(srv)
 		bgCancel()
 		bgWG.Wait()
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -326,7 +360,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 
 	primary := nodes[0]
 	standby := nodes[totalNodes-1]
-	acquireAndAwaitWP24Slot(t, primary, 0)
+	acquireAndAwaitSoakSlot(t, primary, 0)
 	_ = primary.srv.bindAndValidateSlotGeneratorTargets(0)
 	if err := primary.srv.registerControllerInstanceOnce(ctx); err != nil {
 		t.Fatalf("register primary: %v", err)
@@ -436,7 +470,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 				_, _ = n.srv.refreshScaleOutStateCache(ctx)
 			}
 			nodes[openSlot].srv.leadership.setContendGate(nil)
-			acquireAndAwaitWP24Slot(t, nodes[openSlot], openSlot)
+			acquireAndAwaitSoakSlot(t, nodes[openSlot], openSlot)
 			_ = nodes[openSlot].srv.bindAndValidateSlotGeneratorTargets(openSlot)
 			slotVal := openSlot
 			upsertLoad(nodes[openSlot], &slotVal, "accepting", 100)
@@ -517,7 +551,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 			created, cErr := primary.srv.runner.CreateTest(CreateTestRequest{
 				Name:      fmt.Sprintf("D5 Soak Run c%d-%03d", cycle, i),
 				ProjectID: storage.DefaultProjectID,
-				Duration:  "2m",
+				Duration:  "5m",
 				Assignment: &GeneratorAssignmentSettings{
 					FailoverPolicy: policy,
 				},
@@ -627,7 +661,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		}
 		gens[3].clock.Advance(40 * time.Second)
 		standby.srv.leadership.setContendGate(nil)
-		acquireAndAwaitWP24Slot(t, standby, 3)
+		acquireAndAwaitSoakSlot(t, standby, 3)
 		if cycle >= 2 {
 			oldWorker3.srv.leadership.tick()
 			oldWorker3.srv.leadership.mu.Lock()
@@ -690,7 +724,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		oldPrimary.srv.leadership.relinquish()
 		gens[0].clock.Advance(40 * time.Second)
 		standby.srv.leadership.setContendGate(nil)
-		acquireAndAwaitWP24Slot(t, standby, 0)
+		acquireAndAwaitSoakSlot(t, standby, 0)
 		slot0Val := 0
 		upsertLoad(standby, &slot0Val, "accepting", 150)
 		nodes[0] = standby

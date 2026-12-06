@@ -547,7 +547,7 @@ spec:
         - name: controller-peer-key
           secret:
             secretName: {{ default "apexload-controller-peer" $scaleOut.peerSecretName | quote }}
-            defaultMode: 0400
+            defaultMode: 0440
             items:
               - key: {{ default "peer.key" $scaleOut.peerSecretKey | quote }}
                 path: peer.key
@@ -555,7 +555,7 @@ spec:
         - name: controller-peer-ca
           secret:
             secretName: {{ $scaleOut.peerCASecretName | quote }}
-            defaultMode: 0400
+            defaultMode: 0440
             items:
               - key: {{ default "ca.crt" $scaleOut.peerCASecretKey | quote }}
                 path: ca.crt
@@ -564,6 +564,6 @@ spec:
         - name: controller-tls
           secret:
             secretName: {{ $scaleOut.peerTLSSecretName | quote }}
-            defaultMode: 0400
+            defaultMode: 0440
 {{- end }}
 {{- end }}

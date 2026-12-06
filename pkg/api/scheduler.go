@@ -2354,29 +2354,124 @@ func (tr *TestRunner) reconcileScenarioScheduleShakeoutReviewForIdentityWithTerm
 	return tr.syncScenarioScheduleLifecycleForTest(testID)
 }
 
+func isRetryableScheduledRemoteRefusal(err error) bool {
+	return err == nil ||
+		errors.Is(err, errNoUsableGenerator) ||
+		startAdmissionTemporarilyUnavailable(err) ||
+		retryableStartSecretRequirement(err) ||
+		errors.Is(err, errWrongExecutionSlot) ||
+		errors.Is(err, errPrimarySlotRequired) ||
+		errors.Is(err, errPreparationInProgress) ||
+		errors.Is(err, errPreparationAbortedTermRotation)
+}
+
 func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID string, dispatchErr error, leaseTerm executionLeaseTerm) {
 	if tr == nil || tr.scenarioStore == nil || strings.TrimSpace(testID) == "" || !tr.executionLeaseTermCurrent(leaseTerm) {
 		return
 	}
+	promotePending := false
 	apply := func() error {
 		if !tr.executionLeaseTermCurrent(leaseTerm) {
 			return nil
 		}
+		tr.refreshTestProjectionFromStore(testID)
 		var gateErr *ScriptShakeoutGateError
-		if errors.As(dispatchErr, &gateErr) {
-			return tr.reconcileScenarioScheduleShakeoutReviewWithTerm(testID, "", leaseTerm)
-		}
 		tr.mu.RLock()
 		resolvedID := tr.resolveRefKeyLocked(testID)
 		testSnapshot := tr.tests[resolvedID]
-		var status, testError string
+		var status, testError, ps string
 		var startedAt *time.Time
 		if testSnapshot != nil {
 			status = strings.ToUpper(strings.TrimSpace(testSnapshot.Status))
 			testError = strings.TrimSpace(testSnapshot.Error)
 			startedAt = cloneTimePtr(testSnapshot.StartedAt)
+			ps = managedTestEffectivePlacementState(testSnapshot)
 		}
 		tr.mu.RUnlock()
+		if startedAt != nil {
+			return nil
+		}
+		if status == "SHAKEOUT" {
+			if dispatchErr != nil || ps != "in_window" {
+				return errStartAdmissionEvidenceStale
+			}
+			return nil
+		}
+		if status == "SHAKEOUT_REVIEW" {
+			return tr.reconcileScenarioScheduleShakeoutReviewWithTerm(resolvedID, testError, leaseTerm)
+		}
+		if errors.As(dispatchErr, &gateErr) && status != "QUEUED" && status != "FAILED" && status != "ABORTED" && status != "PENDING" {
+			return tr.reconcileScenarioScheduleShakeoutReviewWithTerm(resolvedID, testError, leaseTerm)
+		}
+		if status == "QUEUED" {
+			if ps == "granted" || ps == "in_window" {
+				return nil
+			}
+			if errors.Is(dispatchErr, errNotExecutionLeader) {
+				return errNotExecutionLeader
+			}
+			occStore, ok := tr.scenarioStore.(scenarioScheduleOccurrenceByTestStore)
+			if !ok || occStore == nil {
+				return nil
+			}
+			occurrence, occErr := occStore.GetScenarioScheduleOccurrenceByTestID(resolvedID)
+			if occErr != nil {
+				return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load async scheduled occurrence: %w", occErr))
+			}
+			if occurrence == nil || occurrence.TestID != resolvedID {
+				return nil
+			}
+			occStatus := strings.ToLower(strings.TrimSpace(occurrence.Status))
+			occReason := strings.ToLower(strings.TrimSpace(occurrence.ReasonCode))
+			if occStatus == "queued" && occReason == "start_retrying" {
+				tr.mu.RLock()
+				cur := tr.tests[resolvedID]
+				tr.mu.RUnlock()
+				if cur != nil {
+					tr.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(cur, leaseTerm)
+				}
+				return nil
+			}
+			if occStatus != "materialized" || (occReason != "started" && occReason != "recovered") {
+				return nil
+			}
+			tr.mu.Lock()
+			cur := tr.tests[resolvedID]
+			if cur == nil || cur.StartedAt != nil || !strings.EqualFold(strings.TrimSpace(cur.Status), "QUEUED") {
+				if cur != nil {
+					status = strings.ToUpper(strings.TrimSpace(cur.Status))
+					testError = strings.TrimSpace(cur.Error)
+					startedAt = cloneTimePtr(cur.StartedAt)
+				}
+				tr.mu.Unlock()
+			} else {
+				curPS := managedTestEffectivePlacementState(cur)
+				if curPS == "granted" || curPS == "in_window" {
+					tr.mu.Unlock()
+					return nil
+				}
+				if isRetryableScheduledRemoteRefusal(dispatchErr) {
+					reason := "re-queuing scheduled run after remote worker handoff"
+					if dispatchErr != nil {
+						reason = dispatchErr.Error()
+					}
+					if pErr := tr.markTestPendingLockedWithExpectedTerm(cur, reason, &leaseTerm); pErr != nil {
+						tr.mu.Unlock()
+						return errors.Join(errStartAdmissionEvidenceStale, pErr)
+					}
+					promotePending = true
+				} else {
+					if _, fErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(cur, time.Now().UTC(), "remote worker refused scheduled start: "+dispatchErr.Error(), "QUEUED", &leaseTerm); fErr != nil {
+						tr.mu.Unlock()
+						return errors.Join(errStartAdmissionEvidenceStale, fErr)
+					}
+				}
+				status = strings.ToUpper(strings.TrimSpace(cur.Status))
+				testError = strings.TrimSpace(cur.Error)
+				startedAt = cloneTimePtr(cur.StartedAt)
+				tr.mu.Unlock()
+			}
+		}
 		if status == "SHAKEOUT_REVIEW" && startedAt == nil {
 			return tr.reconcileScenarioScheduleShakeoutReviewWithTerm(resolvedID, testError, leaseTerm)
 		}
@@ -2403,18 +2498,42 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 			tr.mu.Unlock()
 			return nil
 		}
-		claimedFence, claimErr := tr.claimPassiveExecutionFenceLocked(cur, &leaseTerm)
+		var (
+			claimedFence bool
+			claimErr     error
+		)
+		if curStatus == "FAILED" || curStatus == "ABORTED" {
+			// Terminal pre-launch rows (e.g. just failed by failScheduledTestBeforeLaunch)
+			// retain their lease fence token; only block if another operation holds a
+			// passive operation token, or if a non-current term owns the fence.
+			if cur.passiveOperationToken != "" {
+				claimErr = errStartAdmissionEvidenceStale
+			} else if tr.durableExecutionFence && cur.executionFence != "" &&
+				(cur.executionFence != leaseTerm.ownerID || cur.executionGeneration != leaseTerm.generation) {
+				claimErr = errStartAdmissionEvidenceStale
+			} else if !tr.executionLeaseTermLocallyCurrent(leaseTerm) {
+				claimErr = errNotExecutionLeader
+			} else {
+				cur.passiveOperationToken = uuid.NewString()
+			}
+		} else {
+			claimedFence, claimErr = tr.claimPassiveExecutionFenceLocked(cur, &leaseTerm)
+		}
 		operationToken := cur.passiveOperationToken
 		curCopy := cloneManagedTestForReadLocked(cur)
 		tr.mu.Unlock()
 		if claimErr != nil {
 			return claimErr
 		}
-		if claimedFence {
+		if claimedFence || operationToken != "" {
 			defer func() {
 				tr.mu.Lock()
 				if tr.tests[resolvedID] == cur && cur.passiveOperationToken == operationToken {
-					releasePassiveExecutionFenceLocked(cur)
+					if claimedFence {
+						releasePassiveExecutionFenceLocked(cur)
+					} else {
+						cur.passiveOperationToken = ""
+					}
 				}
 				tr.mu.Unlock()
 			}()
@@ -2508,11 +2627,19 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 			cStatus := strings.ToLower(strings.TrimSpace(current.Status))
 			cReason := strings.ToLower(strings.TrimSpace(current.ReasonCode))
 			if cStatus != "materialized" || (cReason != "started" && cReason != "recovered") || current.TestID != resolvedID {
-				return tr.syncScenarioScheduleLifecycleForTest(resolvedID)
+				syncErr := tr.syncScenarioScheduleLifecycleForTest(resolvedID)
+				if syncErr == nil && promotePending {
+					tr.ReconcilePendingTests()
+				}
+				return syncErr
 			}
 			return errors.Join(errStartAdmissionEvidenceStale, errScheduleConcurrentChange)
 		}
-		return tr.syncScenarioScheduleLifecycleForTest(resolvedID)
+		syncErr := tr.syncScenarioScheduleLifecycleForTest(resolvedID)
+		if syncErr == nil && promotePending {
+			tr.ReconcilePendingTests()
+		}
+		return syncErr
 	}
 
 	if err := apply(); err != nil {

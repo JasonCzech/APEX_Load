@@ -6591,13 +6591,19 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 			dispatchErr         error
 			transitionedPending bool
 		)
+		fallbackOpts := StartTestOptions{
+			SkipLaunchWindowPreflight:   pendingGrant.SkipLaunchWindowPreflight,
+			OverrideCapacityShortfall:   pendingGrant.OverrideCapacityShortfall,
+			OverrideScriptShakeoutError: pendingGrant.OverrideScriptShakeoutError,
+			actor:                       pendingGrant.Actor,
+		}
 		for {
 			retryOther, err := tr.dispatchRemoteStartGrantWithFallback(context.Background(), pendingGrant, leaseTerm, func(refusedSlot int) bool {
 				excludedSlots[refusedSlot] = true
 				if !excludedSlots[0] && slotZeroBlocked() {
 					excludedSlots[0] = true
 				}
-				retrySel, retryErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, StartTestOptions{}, false, excludedSlots)
+				retrySel, retryErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, fallbackOpts, false, excludedSlots)
 				return retryErr == nil && retrySel.Candidate != nil
 			})
 			if !retryOther {
@@ -6607,7 +6613,7 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 			if !excludedSlots[0] && slotZeroBlocked() {
 				excludedSlots[0] = true
 			}
-			altSel, altErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, StartTestOptions{}, false, excludedSlots)
+			altSel, altErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, fallbackOpts, false, excludedSlots)
 			if altErr != nil || altSel.Candidate == nil {
 				dispatchErr = errNoUsableGenerator
 				break
@@ -6617,10 +6623,10 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 					excludedSlots[0] = true
 					continue
 				}
-				dispatchErr = tr.startTestWithOptionsAndExpectedTermCore(test.ID, StartTestOptions{}, &leaseTerm)
+				dispatchErr = tr.startTestWithOptionsAndExpectedTermCore(test.ID, fallbackOpts, &leaseTerm)
 				break
 			}
-			nextGrant, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), test.ID, *altSel.Candidate, StartTestOptions{}, leaseTerm)
+			nextGrant, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), test.ID, *altSel.Candidate, fallbackOpts, leaseTerm)
 			if grantErr != nil || nextGrant == nil {
 				dispatchErr = grantErr
 				if grantErr == nil && nextGrant == nil {
@@ -6631,7 +6637,7 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 			pendingGrant = nextGrant
 		}
 		if dispatchErr != nil {
-			if errors.Is(dispatchErr, errNoUsableGenerator) || startAdmissionTemporarilyUnavailable(dispatchErr) {
+			if isRetryableScheduledRemoteRefusal(dispatchErr) {
 				tr.mu.Lock()
 				latest := tr.tests[test.ID]
 				if latest == test && strings.EqualFold(strings.TrimSpace(latest.Status), "QUEUED") {

@@ -193,6 +193,28 @@ func TestPhase5PostgresWorkerSlotNewRowStartsAboveClusterMaxGen(t *testing.T) {
 	if term2.Generation <= 9 {
 		t.Fatalf("expected brand-new worker slot 2 generation > 9, got %d", term2.Generation)
 	}
+	// Missing worker slot seeded via CreateExecutionTarget (ensureWorkerSlotLeasesExistBeforeTx)
+	// must also start strictly above clusterMaxGen, never equal to it.
+	if err := s.CreateExecutionTarget(&ExecutionTarget{
+		ID:            "pg-r6-slot4-target",
+		Name:          "PG R6 Slot 4",
+		Kind:          ExecutionTargetStatic,
+		Region:        "eastus2",
+		Static:        &StaticExecutionTargetSpec{Targets: []string{"gen-r6-4:9090"}},
+		ExecutionSlot: 4,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}); err != nil {
+		t.Fatalf("CreateExecutionTarget(slot 4): %v", err)
+	}
+	slot4Lease, _ := ExecutionLeaseNameForSlot(4)
+	lease4, err := s.GetSchedulerLease(slot4Lease)
+	if err != nil || lease4 == nil {
+		t.Fatalf("GetSchedulerLease(slot 4): lease=%+v err=%v", lease4, err)
+	}
+	if lease4.Generation <= term2.Generation {
+		t.Fatalf("expected CreateExecutionTarget seeded slot 4 generation > %d, got %d", term2.Generation, lease4.Generation)
+	}
 }
 
 func TestPhase5PostgresWorkerQuotaFencingWindowClampAndHighestSlot(t *testing.T) {
@@ -262,5 +284,23 @@ func TestPhase5PostgresWorkerQuotaFencingWindowClampAndHighestSlot(t *testing.T)
 	held, rel, err := s.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, run.ID, 3, term3.Generation, 4, 4, &win10, true)
 	if err != nil || !held || rel == nil || rel.ReservedVUsers != 4 || rel.WindowEndAt == nil || !rel.WindowEndAt.Equal(win30) {
 		t.Fatalf("expected window_end_at clamped at win30 (%v), got held=%v rel=%+v err=%v", win30, held, rel, err)
+	}
+
+	// Mark run COMPLETE (zero active runs/reservations remaining), verify slot drops to 0, then enqueue an initial
+	// archive_finalization_jobs row on slot 3 and confirm HighestActiveWorkerSlotContext returns 3.
+	if resStatus, err := s.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(run.ID, "COMPLETE", &now, "", "", slot3Lease, term3.OwnerID); err != nil || resStatus != TestStatusTransitionUpdated {
+		t.Fatalf("UpdateTestStatus(COMPLETE): res=%v err=%v", resStatus, err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM test_quota_reservations WHERE test_id = ?`, run.ID); err != nil {
+		t.Fatalf("delete quota reservation: %v", err)
+	}
+	if highest, err := s.HighestActiveWorkerSlotContext(ctx); err != nil || highest != 0 {
+		t.Fatalf("HighestActiveWorkerSlotContext(idle before pending archive) = (%d, %v), want (0, nil)", highest, err)
+	}
+	if err := s.SaveArchiveFinalizationJob(&ArchiveFinalizationJob{TestID: run.ID, ProjectID: DefaultProjectID}); err != nil {
+		t.Fatalf("SaveArchiveFinalizationJob: %v", err)
+	}
+	if highest, err := s.HighestActiveWorkerSlotContext(ctx); err != nil || highest != 3 {
+		t.Fatalf("HighestActiveWorkerSlotContext(pending archive) = (%d, %v), want (3, nil)", highest, err)
 	}
 }

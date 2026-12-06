@@ -235,7 +235,7 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			volOK := false
 			for _, vol := range doc.Spec.Template.Spec.Volumes {
 				if vol.Name == "controller-peer-key" && vol.Secret != nil {
-					if vol.Secret.SecretName != "apexload-controller-peer" || vol.Secret.DefaultMode == nil || *vol.Secret.DefaultMode != 0o400 {
+					if vol.Secret.SecretName != "apexload-controller-peer" || vol.Secret.DefaultMode == nil || *vol.Secret.DefaultMode != 0o440 {
 						t.Fatalf("unexpected peer secret volume: %+v", vol.Secret)
 					}
 					if len(vol.Secret.Items) != 1 || vol.Secret.Items[0].Key != "peer.key" || vol.Secret.Items[0].Path != "peer.key" {

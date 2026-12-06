@@ -342,6 +342,14 @@ func (s *Server) handleInternalStopTest(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err != nil {
+		if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
+			w.Header().Set(ownerMismatchHeader, "1")
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": err.Error(),
+				"code":  "owner_slot_mismatch",
+			})
+			return
+		}
 		writeStopErrorForTest(w, s.runner, s.testStatusForRoutingError(req.TestID), err)
 		return
 	}
@@ -988,10 +996,13 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 		if errors.Is(err, storage.ErrTestQuotaReservationConflict) || errors.Is(err, errNotExecutionLeader) {
 			return err
 		}
-		retryKey := fmt.Sprintf("quota-release:%s:%d", adj.testID, adj.workerSlot)
+		retryKey := fmt.Sprintf("quota-release:%s:%d:%d", adj.testID, adj.workerSlot, adj.executionGeneration)
 		tr.terminalRetryMu.Lock()
 		if tr.pendingQuotaReleases == nil {
 			tr.pendingQuotaReleases = make(map[string]pendingQuotaReleaseRetry)
+		}
+		if tr.terminalRetrying == nil {
+			tr.terminalRetrying = make(map[string]struct{})
 		}
 		entry, exists := tr.pendingQuotaReleases[retryKey]
 		if !exists {
@@ -1026,40 +1037,73 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 			}
 		}
 		tr.pendingQuotaReleases[retryKey] = entry
+		spawn := false
+		if _, running := tr.terminalRetrying[retryKey]; !running {
+			if tr.executionSlotRetryAllowed(retryTerms...) {
+				tr.terminalRetrying[retryKey] = struct{}{}
+				spawn = true
+			} else {
+				delete(tr.pendingQuotaReleases, retryKey)
+			}
+		}
 		tr.terminalRetryMu.Unlock()
+		if !spawn {
+			return err
+		}
 
-		tr.enqueueTerminalRetryForTerms(retryKey, "release runtime quota reservation", func() error {
-			tr.terminalRetryMu.Lock()
-			snap, ok := tr.pendingQuotaReleases[retryKey]
-			if !ok {
-				tr.terminalRetryMu.Unlock()
-				return nil
-			}
-			snap.adj.previousWindowEnd = cloneTimePtr(snap.adj.previousWindowEnd)
-			tr.terminalRetryMu.Unlock()
-
-			curFloor := snap.floorVUsers
-			tr.mu.RLock()
-			if cur := tr.tests[snap.adj.testID]; cur != nil {
-				if liveFloor := activeAndRampFloorVUsersLocked(cur); liveFloor > curFloor {
-					curFloor = liveFloor
-				}
-			}
-			tr.mu.RUnlock()
-			relErr := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), snap.adj, curFloor, snap.updateWindowEnd)
-			if relErr == nil || errors.Is(relErr, storage.ErrTestQuotaReservationConflict) {
-				tr.terminalRetryMu.Lock()
-				if cur, still := tr.pendingQuotaReleases[retryKey]; still && cur.seq == snap.seq {
+		go func() {
+			delay := executionPlanRetryInitialDelay
+			for {
+				if !tr.executionSlotRetryAllowed(retryTerms...) || !tr.waitExecutionSlotRetry(delay, retryTerms...) {
+					tr.terminalRetryMu.Lock()
 					delete(tr.pendingQuotaReleases, retryKey)
+					delete(tr.terminalRetrying, retryKey)
 					tr.terminalRetryMu.Unlock()
-					return nil
+					return
 				}
+				tr.terminalRetryMu.Lock()
+				snap, ok := tr.pendingQuotaReleases[retryKey]
+				if !ok {
+					delete(tr.terminalRetrying, retryKey)
+					tr.terminalRetryMu.Unlock()
+					return
+				}
+				snap.adj.previousWindowEnd = cloneTimePtr(snap.adj.previousWindowEnd)
 				tr.terminalRetryMu.Unlock()
-				// A newer tighter quota release merged while the previous one ran; re-run on next tick.
-				return errors.New("re-running coalesced runtime quota release")
+
+				curFloor := snap.floorVUsers
+				tr.mu.RLock()
+				if cur := tr.tests[snap.adj.testID]; cur != nil {
+					if liveFloor := activeAndRampFloorVUsersLocked(cur); liveFloor > curFloor {
+						curFloor = liveFloor
+					}
+				}
+				tr.mu.RUnlock()
+				relErr := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), snap.adj, curFloor, snap.updateWindowEnd)
+				if relErr == nil || errors.Is(relErr, storage.ErrTestQuotaReservationConflict) {
+					tr.terminalRetryMu.Lock()
+					if cur, still := tr.pendingQuotaReleases[retryKey]; !still || cur.seq == snap.seq {
+						delete(tr.pendingQuotaReleases, retryKey)
+						delete(tr.terminalRetrying, retryKey)
+						tr.terminalRetryMu.Unlock()
+						return
+					}
+					tr.terminalRetryMu.Unlock()
+					// A newer tighter quota release merged while the previous one ran; re-run promptly.
+					delay = executionPlanRetryInitialDelay
+					continue
+				}
+				slog.Warn("terminal transition retry failed", "test_id", retryKey, "transition", "release runtime quota reservation", "error", relErr)
+				if !durableBackgroundRetryable(relErr) || errors.Is(relErr, errNotExecutionLeader) {
+					tr.terminalRetryMu.Lock()
+					delete(tr.pendingQuotaReleases, retryKey)
+					delete(tr.terminalRetrying, retryKey)
+					tr.terminalRetryMu.Unlock()
+					return
+				}
+				delay = min(delay*2, executionPlanRetryMaxDelay)
 			}
-			return relErr
-		}, retryTerms)
+		}()
 	}
 	return err
 }

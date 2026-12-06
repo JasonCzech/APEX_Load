@@ -2554,7 +2554,21 @@ func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "live event fan-out is temporarily unavailable")
 		return
 	}
-	s.hub.serveTestWSWithFanout(w, r, test.ID, projectID, fanoutBacked, func() bool {
+	var fanoutNeeded func() bool
+	if s.scaleOutEnabled {
+		testID := test.ID
+		fanoutNeeded = func() bool {
+			if !s.runner.holdsExecutionLeadership() {
+				return true
+			}
+			cur, ok := s.runner.GetTest(testID)
+			if !ok {
+				return false
+			}
+			return managedTestEffectiveOwnerSlot(cur) != s.runner.runnerExecutionSlot()
+		}
+	}
+	s.hub.serveTestWSWithDynamicFanout(w, r, test.ID, projectID, fanoutBacked, fanoutNeeded, func() bool {
 		return authorize(context.Background(), projectID, false, false)
 	}, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }
