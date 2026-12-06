@@ -101,3 +101,54 @@ test('live run with per-transaction SLA shows SLA misses chart and live complian
   await expect(slaChart).toBeVisible({ timeout: 30_000 })
   await expect(slaChart).toContainText('SLA misses (%)')
 })
+
+// Metric SLAs are judged once when the run ends. While it runs, the dashboard
+// shows a provisional reading: it must say so, and the limit must be drawn on
+// the chart that plots the judged value.
+test('live run with a metric SLA shows its provisional status, its chart limit and the Command Center tab', async ({ page, seedLiveRun }) => {
+  test.setTimeout(TEST_TIMEOUT_MS)
+
+  const run = await seedLiveRun({
+    label: 'tier0-live-metric-sla',
+    readyTimeoutMs: READY_TIMEOUT_MS,
+    goalConfig: {
+      metric_slas: {
+        additional: [{
+          id: 'e2e-probe-total',
+          family: 'network_latency',
+          metric: 'probe_total_ms',
+          unit: 'ms',
+          statistic: 'max',
+          comparator: 'lte',
+          threshold: 5000,
+          severity: 'warning',
+          enabled: true,
+        }],
+      },
+    },
+  })
+
+  await page.goto(`/#/test/${run.testId}?tab=overview`)
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'tier0-live-metric-sla-run', exact: true }),
+  ).toBeVisible({ timeout: 30_000 })
+  const heading = page.getByRole('heading', { name: /Metric SLAs so far/ }).first()
+  await expect(heading, 'a run with a frozen metric SLA shows the live table').toBeVisible({ timeout: 60_000 })
+  await expect(heading).toContainText('Provisional')
+  const table = page.getByRole('region', { name: 'Metric SLAs so far table', exact: true }).first()
+  await expect(table).toContainText('Maximum route probe total time at most 5000 ms')
+  // The probe runs every few seconds; the row must leave "Not enough data yet"
+  // for a judged, still provisional, status.
+  await expect(table, 'the SLA is judged on live probes').toContainText('Within limit so far', { timeout: 90_000 })
+  await expect(page.getByText(/Provisional: judged on the data collected so far/).first()).toBeVisible()
+
+  await page.getByRole('tab', { name: /^Diagnostics/ }).click()
+  const routeLatency = page.locator('[data-chart-id="network_latency"]')
+  await expect(routeLatency).toBeVisible({ timeout: 30_000 })
+  await expect(routeLatency, 'the limit is drawn on the Route Latency chart').toContainText('SLA ≤ 5,000 ms', { timeout: 30_000 })
+
+  await page.goto(`/#/command-center/${run.testId}`)
+  const tables = page.getByRole('region', { name: 'Command center run tables', exact: true })
+  await tables.getByRole('tab', { name: 'Metric SLAs', exact: true }).click({ timeout: 60_000 })
+  await expect(tables.getByRole('heading', { name: /Metric SLAs so far/ })).toBeVisible({ timeout: 30_000 })
+})

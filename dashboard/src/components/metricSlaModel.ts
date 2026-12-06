@@ -11,6 +11,7 @@ import type {
   MetricSLAResult,
   MetricSLASeriesResult,
   MetricSLAStatus,
+  ResolvedMetricSLA,
 } from '../types/metricSla'
 import type { MonitorRuleResult } from '../types/runMonitoring'
 
@@ -310,6 +311,13 @@ export function metricSlaResultsForReport(report: Pick<RunArchiveReport, 'metric
   return metricSlaResultsFromManifest(report.manifest)
 }
 
+/** The SLAs that judged a finished run: every result's SLA except the ones that did not apply. */
+export function judgedMetricSlasForReport(report: Pick<RunArchiveReport, 'metric_sla_results' | 'manifest'> | null | undefined): ResolvedMetricSLA[] {
+  return metricSlaResultsForReport(report)
+    .filter(result => normalizeMetricSlaStatus(result.status) !== 'not_applicable')
+    .map(result => result.sla)
+}
+
 export interface MetricSlaCounts {
   total: number
   failed: number
@@ -367,6 +375,52 @@ export function metricSlaNotApplicableText(results: readonly MetricSLAResult[]):
     ? (count === 1 ? 'system default' : 'system defaults')
     : (count === 1 ? 'metric SLA' : 'metric SLAs')
   return `${count} ${noun} did not apply to this run`
+}
+
+// ---------------------------------------------------------------------------
+// Live preview: results judged on the data collected so far.
+// ---------------------------------------------------------------------------
+
+export const METRIC_SLA_LIVE_FOOTNOTE = 'Provisional: judged on the data collected so far. The verdict in the run report is final. Metric SLAs never stop a run.'
+
+export function metricSlaLiveStatusLabel(status: string | undefined): string {
+  switch (normalizeMetricSlaStatus(status)) {
+    case 'pass': return 'Within limit so far'
+    case 'fail': return 'Breaching so far'
+    case 'warning': return 'Warning so far'
+    case 'not_applicable': return 'Not applicable'
+    default: return 'Not enough data yet'
+  }
+}
+
+/** "2 within limit · 1 breaching · 1 not enough data": only the statuses that occurred. */
+export function metricSlaLiveCountsText(counts: MetricSlaCounts): string {
+  const parts: string[] = []
+  if (counts.failed) parts.push(`${counts.failed} breaching`)
+  if (counts.warned) parts.push(`${counts.warned} ${counts.warned === 1 ? 'warning' : 'warnings'}`)
+  if (counts.notEvaluated) parts.push(`${counts.notEvaluated} not enough data`)
+  if (counts.passed) parts.push(`${counts.passed} within limit`)
+  if (parts.length === 0 && counts.notApplicable) parts.push(`${counts.notApplicable} not applicable`)
+  return parts.join(' · ')
+}
+
+/**
+ * One row per SLA of a running run, worst first: its provisional result, or a
+ * "not enough data yet" placeholder until the controller has judged it.
+ */
+export function metricSlaLiveRows(slas: readonly ResolvedMetricSLA[], results: readonly MetricSLAResult[]): MetricSLAResult[] {
+  const judged = new Set(results.map(result => result.sla.id))
+  const waiting = slas.filter(sla => !judged.has(sla.id)).map<MetricSLAResult>(sla => ({
+    sla,
+    status: 'not_evaluated',
+    unit: sla.unit,
+    series_evaluated: 0,
+    series_breached: 0,
+    series_not_evaluated: 0,
+    coverage_pct: 0,
+    message: '',
+  }))
+  return sortMetricSlaResults([...results, ...waiting])
 }
 
 // ---------------------------------------------------------------------------

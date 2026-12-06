@@ -560,7 +560,7 @@ export const DEFAULT_ROUTE_BUDGETS = Object.freeze([
     entryKey: 'src/components/TestExecution.tsx',
     forbiddenEntryKeys: ['index.html'],
     maxGzipBytes: kib(520),
-    forbiddenAssets: [/codemirror/i, /vendor-three/i, /LoadImpact3DHeatmap/i, /LoadImpactDistributionChart/i, /assets\/Waterfall-/, /vendor-virtual/i, /LiveWaterfallPanel/i, /LiveExemplarDrawer/i, /TestExecutionConnectionHealth/i, /RunMonitorTimeline/i],
+    forbiddenAssets: [/codemirror/i, /vendor-three/i, /LoadImpact3DHeatmap/i, /LoadImpactDistributionChart/i, /assets\/Waterfall-/, /vendor-virtual/i, /LiveWaterfallPanel/i, /LiveExemplarDrawer/i, /TestExecutionConnectionHealth/i, /RunMonitorTimeline/i, /assets\/MetricSlaLiveStatus-/],
   }),
 ])
 

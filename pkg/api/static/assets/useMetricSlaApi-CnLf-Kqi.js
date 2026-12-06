@@ -1,0 +1,1 @@
+import{bt as e}from"./workspace-shared-B4rZvsVy.js";function t(t,n){return e(`/projects/${encodeURIComponent(t)}/metric-slas`,{signal:n})}function n(t,n){return e(`/tests/${encodeURIComponent(t)}/sla-status`,{signal:n})}export{t as n,n as t};

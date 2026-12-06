@@ -19,6 +19,7 @@ vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   LineChart: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   Line: () => null, XAxis: () => null, YAxis: () => null, Tooltip: () => null,
+  ReferenceLine: ({ y, yAxisId, label }: { y?: number; yAxisId?: string; label?: { value?: string } }) => <span data-testid="sla-line" data-y={String(y)} data-axis={yAxisId}>{label?.value}</span>,
 }))
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root; let container: HTMLElement
@@ -56,4 +57,21 @@ it('retains missing evidence in exported population counts and infers the archiv
   await act(async () => root.render(<MonitorTimelinePlot points={[valid, missing]} history={[]} />))
   expect(capture.value!.context).toMatchObject({ run_id: 'archived-run', dimensions: { node: '1' }, valid_monitor_samples: 1, observed_monitor_samples: 2 })
   expect(capture.value!.rows.find(row => row.point?.quality === 'missing')?.monitor).toBeNull()
+})
+
+it('draws metric SLA limits on the monitor axis and names them in the export', async () => {
+  const point: AnalysisPoint = { timestamp_utc: '2026-10-03T12:00:00Z', source: 'source', metric_name: 'cpu_usage', unit: 'percent', value: 40, quality: 'valid' }
+  await act(async () => root.render(<MonitorTimelinePlot runId="run" points={[point]} history={[]} slaLines={[{ y: 80, label: 'SLA < 80%' }]} />))
+  const lines = Array.from(container.querySelectorAll('[data-testid="sla-line"]'))
+  expect(lines.map(line => [line.getAttribute('data-y'), line.getAttribute('data-axis'), line.textContent])).toEqual([['80', 'monitor', 'SLA < 80%']])
+  expect(container.textContent).toContain('Metric SLA limit on this series: SLA < 80%.')
+  expect(capture.value!.context).toMatchObject({ metric_sla_limits: ['SLA < 80%'] })
+})
+
+it('draws no limit and adds nothing to the export without a metric SLA', async () => {
+  const point: AnalysisPoint = { timestamp_utc: '2026-10-03T12:00:00Z', source: 'source', metric_name: 'cpu_usage', unit: 'percent', value: 40, quality: 'valid' }
+  await act(async () => root.render(<MonitorTimelinePlot runId="run" points={[point]} history={[]} />))
+  expect(container.querySelector('[data-testid="sla-line"]')).toBeNull()
+  expect(container.textContent).not.toContain('Metric SLA limit')
+  expect(capture.value!.context).not.toHaveProperty('metric_sla_limits')
 })

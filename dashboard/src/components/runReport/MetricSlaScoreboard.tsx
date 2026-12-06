@@ -5,6 +5,7 @@ import {
   formatMetricSlaCoverage,
   formatMetricSlaValue,
   metricSlaLimitText,
+  metricSlaLiveStatusLabel,
   metricSlaNotApplicableText,
   metricSlaOriginLabel,
   metricSlaScopeText,
@@ -34,17 +35,18 @@ interface Props {
   onSelect?: (result: MetricSLAResult) => void
 }
 
-export function MetricSlaStatus({ status }: { status: string | undefined }) {
+export function MetricSlaStatus({ status, live = false }: { status: string | undefined; live?: boolean }) {
   const normalized = normalizeMetricSlaStatus(status)
   return (
     <span className={`metric-sla-status metric-sla-status-${normalized}`}>
       <span className="sr-only">SLA status: </span>
-      {metricSlaStatusLabel(normalized)}
+      {live ? metricSlaLiveStatusLabel(normalized) : metricSlaStatusLabel(normalized)}
     </span>
   )
 }
 
-function SeriesTable({ result, id }: { result: MetricSLAResult; id: string }) {
+/** The judged series of one metric SLA. `live` words each status as provisional. */
+export function MetricSlaSeriesTable({ result, id, live = false }: { result: MetricSLAResult; id: string; live?: boolean }) {
   const series = result.series ?? []
   const note = metricSlaSeriesNote(result)
   const unit = result.unit || result.sla.unit
@@ -56,10 +58,10 @@ function SeriesTable({ result, id }: { result: MetricSLAResult; id: string }) {
           <thead>
             <tr>
               <th scope="col">Series</th>
-              <th scope="col">Observed</th>
+              <th scope="col">{live ? 'Observed so far' : 'Observed'}</th>
               <th scope="col">Coverage</th>
               <th scope="col">Samples</th>
-              <th scope="col">Result</th>
+              <th scope="col">{live ? 'Status so far' : 'Result'}</th>
             </tr>
           </thead>
           <tbody>
@@ -72,7 +74,7 @@ function SeriesTable({ result, id }: { result: MetricSLAResult; id: string }) {
                 <td>{formatMetricSlaValue(item.observed, unit)}</td>
                 <td>{formatMetricSlaCoverage(item.coverage_pct)}</td>
                 <td>{item.samples}</td>
-                <td><MetricSlaStatus status={item.status} /></td>
+                <td><MetricSlaStatus status={item.status} live={live} /></td>
               </tr>
             ))}
           </tbody>
@@ -259,7 +261,7 @@ export default function MetricSlaScoreboard({
                     {canExpand && (
                       <tr hidden={!isExpanded}>
                         <td className="metric-sla-series-cell" colSpan={columnCount}>
-                          <SeriesTable result={result} id={seriesId} />
+                          <MetricSlaSeriesTable result={result} id={seriesId} />
                         </td>
                       </tr>
                     )}

@@ -130224,6 +130224,13 @@ export interface operations {
         content: {
           "application/json": {
             "details"?: Array<string>;
+            "metric_sla_provisional"?: ({
+              "complete": boolean;
+              "computed_at": string;
+              "evaluated_through"?: (string) | null;
+              "evidence_from"?: (string) | null;
+              "partial_window": boolean;
+            }) | null;
             "metric_sla_results"?: Array<{
               "coverage_pct": number;
               "legacy"?: boolean;

@@ -64,3 +64,18 @@ export type MetricSLAResult = Omit<GeneratedMetricSLAResult, 'sla' | 'status' | 
 
 /** A run's metric SLA outcomes counted by status. */
 export type MetricSLARollup = NonNullable<ArchiveReportBody['metric_sla_rollup']>
+
+/** How far a running run's provisional results reach (tests/{id}/sla-status, active runs only). */
+export type MetricSLAProvisional = NonNullable<
+  NonNullable<JsonSuccessResponseBody<'handleGetTestSLAStatus', '200'>>['metric_sla_provisional']
+>
+
+/** The metric SLA part of a run's SLA status. */
+export interface MetricSLAStatusResponse {
+  /** The run's status when the server answered. */
+  status?: string
+  metric_slas?: ResolvedMetricSLA[]
+  metric_slas_frozen?: boolean
+  metric_sla_results?: MetricSLAResult[]
+  metric_sla_provisional?: MetricSLAProvisional
+}

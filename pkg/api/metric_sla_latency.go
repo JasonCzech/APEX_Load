@@ -70,6 +70,10 @@ type metricSLALatencyEvidence struct {
 	// fault is set when the archived evidence could not be parsed; every SLA
 	// is then not evaluated rather than judged on part of it.
 	fault string
+	// liveUntil is set only for a provisional evaluation of an active run:
+	// each series is judged on the evidence up to it (or the SLA's own window
+	// end, when earlier) instead of the run's end.
+	liveUntil time.Time
 }
 
 func newMetricSLALatencyEvidence(slas []analysis.ResolvedMetricSLA, start, end time.Time, bucket time.Duration) *metricSLALatencyEvidence {
@@ -224,7 +228,11 @@ func (e *metricSLALatencyEvidence) results(budget *analysis.MetricSLASeriesBudge
 				// for it.
 				continue
 			}
-			result := analysis.JudgeMetricSLASamples(sla.MetricSLA, s.acc)
+			acc := s.acc
+			if !e.liveUntil.IsZero() && e.liveUntil.Before(e.until[i]) {
+				acc = acc.WithUntil(e.liveUntil)
+			}
+			result := analysis.JudgeMetricSLASamples(sla.MetricSLA, acc)
 			result.Dimensions = map[string]string{"target": s.target, "endpoint": s.endpoint}
 			series = append(series, result)
 		}
@@ -320,6 +328,12 @@ func scanMetricSLALatencyRows(ctx context.Context, archivePath string, manifest 
 type metricSLAProbeSpacing struct {
 	last map[string]time.Time
 	gaps map[string][]time.Duration
+	// settled marks targets whose bucket is already sized (a provisional
+	// evaluation sizes a target once): their gaps are no longer collected.
+	settled map[string]bool
+	// first is each target's first probe; kept only by a provisional
+	// evaluation (settled is set).
+	first map[string]time.Time
 }
 
 const metricSLAMaxSpacingSamples = 4096
@@ -348,10 +362,19 @@ func (p *metricSLAProbeSpacing) add(row metricSLALatencyRow) {
 			continue
 		}
 		p.last[key] = at
-		if seen && len(p.gaps[key]) < metricSLAMaxSpacingSamples {
+		if !seen && p.settled != nil {
+			p.first[key] = at
+		}
+		if seen && !p.settled[key] && len(p.gaps[key]) < metricSLAMaxSpacingSamples {
 			p.gaps[key] = append(p.gaps[key], at.Sub(last))
 		}
 	}
+}
+
+// roundBound is two worst-case probe rounds for the targets seen so far.
+func (p *metricSLAProbeSpacing) roundBound() time.Duration {
+	rounds := (len(p.last) + maxConcurrentLatencyTargets - 1) / maxConcurrentLatencyTargets
+	return 2 * time.Duration(max(1, rounds)) * metricSLAProbeTargetWorst
 }
 
 // buckets sizes each target's coverage bucket so that only a stall of the
@@ -362,9 +385,7 @@ func (p *metricSLAProbeSpacing) add(row metricSLALatencyRow) {
 // count, and twice the target's median spacing (a uniformly slower
 // cadence). A gap longer than that is a real gap in the evidence.
 func (p *metricSLAProbeSpacing) buckets(floor time.Duration) map[string]time.Duration {
-	targets := len(p.last)
-	rounds := (targets + maxConcurrentLatencyTargets - 1) / maxConcurrentLatencyTargets
-	roundBound := 2 * time.Duration(max(1, rounds)) * metricSLAProbeTargetWorst
+	roundBound := p.roundBound()
 	out := make(map[string]time.Duration, len(p.last))
 	for key := range p.last {
 		bucket := max(floor, roundBound)

@@ -133,11 +133,13 @@ import {
 } from './testExecutionChartModel'
 import { carryForwardPositiveResponseTimes } from './testExecutionMetricsModel'
 import {
+  isRouteLatencyTotalSeriesKey,
   latencySeriesKeyForTarget,
   routeLatencyDetailSeriesKey,
   routeLatencySeriesLabel,
   routeLatencyTargetLabelFromKey,
 } from './latencySeries'
+import { visibleMetricSlaChartLines, type MetricSlaChartLine } from './metricSlaChartLines'
 import { transactionChartSeriesKey, transactionChartSeriesName, transactionChartSeriesNames } from './transactionChartSeries'
 import {
   isExecutionChartClick,
@@ -221,6 +223,13 @@ interface Props {
   liveRetention?: LiveWindowRetention
   /** Resolved per-group SLA policies for active/scoped groups in this view. */
   slaPoliciesByGroup?: TransactionSlaPolicyMap
+  /** Metric SLA limits for the Route Latency chart, precomputed by the caller. */
+  metricSlaLines?: readonly MetricSlaChartLine[]
+  /**
+   * Route latency series key → probed target name, from the run's history or archive, so a limit
+   * pinned to a target by name still finds its series once live metrics are gone.
+   */
+  routeLatencyTargetNames?: ReadonlyMap<string, string>
 }
 
 type ChartDropPosition = 'before' | 'after'
@@ -612,6 +621,8 @@ export default function TestExecutionCharts({
   runFinished = false,
   liveRetention,
   slaPoliciesByGroup,
+  metricSlaLines,
+  routeLatencyTargetNames,
 }: Props) {
   // Some callers provide already-built archive or scoped histories instead of
   // going through buildExecutionChartData. Normalize at the rendering boundary
@@ -1147,6 +1158,14 @@ export default function TestExecutionCharts({
   const activeRouteLatencyTarget = useMemo(
     () => routeLatencyTargetForKey(latestLatency, activeRouteLatencyKey),
     [activeRouteLatencyKey, latestLatency],
+  )
+  // A route latency series' target name: from live metrics, else the run's history or archive,
+  // else the key itself (which is the name when the target has no endpoint).
+  const routeLatencyTargetNameForKey = useCallback(
+    (key: string) => routeLatencyTargetForKey(latestLatency, key)?.name
+      || routeLatencyTargetNames?.get(key)
+      || routeLatencyTargetLabelFromKey(key),
+    [latestLatency, routeLatencyTargetNames],
   )
   const generatorImpactView = useMemo(
     () => buildGeneratorImpactView(latestMetrics, filteredData),
@@ -2870,6 +2889,7 @@ export default function TestExecutionCharts({
     chartTitle: string,
     tableId: string,
     summaries: Record<string, ChartMetricSummary>,
+    slaLimits: ReadonlyArray<{ key: string; label: string }> = [],
   ) => {
     const visibleRows = rows.filter(row => visibleMetricKeys.includes(row.key))
     if (visibleRows.length === 0) return null
@@ -2898,6 +2918,12 @@ export default function TestExecutionCharts({
               </tr>
             )
           })}
+          {slaLimits.map(({ key, label }) => (
+            <tr key={`sla-${key}`}>
+              <th>Metric SLA limit</th>
+              <td colSpan={4}>{label}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
     )
@@ -3666,6 +3692,26 @@ export default function TestExecutionCharts({
               : baseChartMargin
             const metricAxisIdForChart = metricYAxisId(chart, visibleMetricKeys)
             const showMetric = (key: string) => visibleMetricKeys.includes(key)
+            // A limit is drawn only beside the series it judges, and on the success axis only while that axis exists.
+            // Hidden series are dropped before the three-line cap, so they never take a visible line's place.
+            const routeLatencySlaLines = chart.type === 'line-network' && metricSlaLines?.length
+              ? visibleMetricSlaChartLines(
+                  metricSlaLines,
+                  routeLatencyMode,
+                  { key: activeRouteLatencyKey, name: activeRouteLatencyKey ? routeLatencyTargetNameForKey(activeRouteLatencyKey) : undefined },
+                  line => {
+                    if (routeLatencyMode === 'total') {
+                      // A pinned line belongs beside its own target's series, and only while that series is shown.
+                      if (line.targetKey) return visibleMetricKeys.includes(line.targetKey)
+                      if (line.targetName) return visibleMetricKeys.some(key => isRouteLatencyTotalSeriesKey(key) && routeLatencyTargetNameForKey(key) === line.targetName)
+                      return visibleMetricKeys.length > 0
+                    }
+                    if (line.series === 'success') return visibleMetricKeys.includes(routeLatencySuccessRateKey)
+                    if (!activeRouteLatencyKey) return false
+                    return visibleMetricKeys.includes(line.series === 'total' ? activeRouteLatencyKey : routeLatencyDetailSeriesKey(activeRouteLatencyKey, line.series))
+                  },
+                ).map(line => ({ ...line, label: chartTimeUnit === 'seconds' && line.labelSeconds ? line.labelSeconds : line.label }))
+              : []
             const showDetails = expandedChart === chart.id || (commandCenterSurface ? showGraphTableRows : chartDensity === 'standard')
             const accessibleTableId = chartDomIdFor(chart.id, 'data-table')
             const visibleRowsForA11y = metricRows.filter(row => visibleMetricKeys.includes(row.key))
@@ -4194,6 +4240,22 @@ export default function TestExecutionCharts({
                       isAnimationActive={false}
                     />
                   ))}
+                {routeLatencySlaLines.map((line, index) => (
+                  <ReferenceLine
+                    key={`sla-${line.key}`}
+                    yAxisId={line.axis === 'right' ? 'successRate' : metricAxisIdForChart}
+                    y={line.y}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{
+                      value: line.label,
+                      position: index % 2 === 0 ? 'insideTopRight' : 'insideBottomRight',
+                      fill: 'var(--text-secondary)',
+                      fontSize: 11,
+                    }}
+                  />
+                ))}
                 {renderOverlayLines(chart, visibleMetricKeys, displayMetricKey)}
                 {renderSelectedSeriesEmphasis(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}
                 {showRefArea && (
@@ -4232,7 +4294,7 @@ export default function TestExecutionCharts({
                   </ResponsiveContainer>
                   )}
                 </div>
-                {renderAccessibleMetricsTable(metricRows, visibleMetricKeys, chartTitle, accessibleTableId, metricSummaries)}
+                {renderAccessibleMetricsTable(metricRows, visibleMetricKeys, chartTitle, accessibleTableId, metricSummaries, routeLatencySlaLines)}
 
           {(chart.type === 'line-multi' || chart.type === 'line-impact') && renderLineMultiSeriesLegend(chart, metricRows, visibleMetricKeys)}
           {isLoadImpactChart(chart) && (chart.loadImpactGroupNames?.length ?? 0) > 0 && renderLineMultiSeriesLegend(chart, metricRows, visibleMetricKeys)}

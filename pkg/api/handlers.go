@@ -2748,6 +2748,10 @@ func newErrorReference() string {
 
 type SLABreachReport = runcontract.SLABreachReport
 
+// MetricSLAProvisional is the provisional-evaluation block of an active
+// run's SLA status.
+type MetricSLAProvisional = runcontract.MetricSLAProvisional
+
 func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
@@ -2755,6 +2759,9 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 	test, ok := s.runner.GetTest(id)
 	if ok {
 		if isTerminalTestStatus(test.Status) {
+			// A finished run is answered from its archive; drop any
+			// provisional evaluation held for it.
+			s.runner.metricSLALive().evict(id)
 			manifest, err := s.runner.GetRunArchiveManifest(id)
 			if err == nil {
 				s.writeArchivedSLAReport(w, id, manifest)
@@ -2765,7 +2772,16 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		metricSLAs, frozen := metricSLAStatusForTest(test, s.runner.GetSystemSettings())
-		s.writeSLAReport(w, id, test.Status, test.GoalConfig, test.LiveMetrics, metricSLAs, frozen)
+		var metricResults []analysis.MetricSLAResult
+		var provisional *runcontract.MetricSLAProvisional
+		if frozen && !isTerminalTestStatus(test.Status) {
+			// An active run: judge the frozen set on the evidence so far.
+			// Display only; the archive's results are the verdict.
+			if results, state, ok := s.runner.provisionalMetricSLAs(r.Context(), test, metricSLAs); ok {
+				metricResults, provisional = results, state
+			}
+		}
+		s.writeSLAReport(w, id, test.Status, test.GoalConfig, test.LiveMetrics, metricSLAs, frozen, metricResults, provisional)
 		return
 	}
 
@@ -3070,14 +3086,16 @@ func (s *Server) writeArchivedSLAReport(w http.ResponseWriter, id string, manife
 	writeJSON(w, http.StatusOK, report)
 }
 
-func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *GoalConfig, live *LiveMetrics, metricSLAs []analysis.ResolvedMetricSLA, metricSLAsFrozen bool) {
+func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *GoalConfig, live *LiveMetrics, metricSLAs []analysis.ResolvedMetricSLA, metricSLAsFrozen bool, metricResults []analysis.MetricSLAResult, provisional *runcontract.MetricSLAProvisional) {
 	if live == nil {
 		writeJSON(w, http.StatusOK, SLABreachReport{
-			TestID:           id,
-			Status:           status,
-			SLABreached:      false,
-			MetricSLAs:       metricSLAs,
-			MetricSLAsFrozen: metricSLAsFrozen,
+			TestID:               id,
+			Status:               status,
+			SLABreached:          false,
+			MetricSLAs:           metricSLAs,
+			MetricSLAsFrozen:     metricSLAsFrozen,
+			MetricSLAResults:     metricResults,
+			MetricSLAProvisional: provisional,
 		})
 		return
 	}
@@ -3113,6 +3131,8 @@ func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *G
 		TransactionResponseTimeSLAResults: append([]TransactionResponseTimeSLAResult(nil), live.TransactionResponseTimeSLA...),
 		MetricSLAs:                        metricSLAs,
 		MetricSLAsFrozen:                  metricSLAsFrozen,
+		MetricSLAResults:                  metricResults,
+		MetricSLAProvisional:              provisional,
 	})
 }
 

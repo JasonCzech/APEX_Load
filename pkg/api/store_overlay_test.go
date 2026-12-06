@@ -6084,6 +6084,15 @@ func (o *sqliteStoreOverlay) ListRunEvidenceReceipts(a0 string) ([]storage.RunEv
 	return o.base().ListRunEvidenceReceipts(a0)
 }
 
+func (o *sqliteStoreOverlay) ListRunLatencyAfter(a0 context.Context, a1 string, a2 storage.RunLatencyCursor, a3 int) ([]storage.RunLatencyRow, error) {
+	if fake, ok := o.fake.(interface {
+		ListRunLatencyAfter(context.Context, string, storage.RunLatencyCursor, int) ([]storage.RunLatencyRow, error)
+	}); ok {
+		return fake.ListRunLatencyAfter(a0, a1, a2, a3)
+	}
+	return o.base().ListRunLatencyAfter(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) ListRunMonitorJobs(a0 string, a1 string) ([]storage.RunMonitorJob, error) {
 	if fake, ok := o.fake.(interface {
 		ListRunMonitorJobs(string, string) ([]storage.RunMonitorJob, error)
@@ -7615,6 +7624,15 @@ func (o *sqliteStoreOverlay) RotateServiceAccountKeyIfUnchanged(a0 string, a1 st
 		return fake.RotateServiceAccountKeyIfUnchanged(a0, a1, a2, a3)
 	}
 	return o.base().RotateServiceAccountKeyIfUnchanged(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) RunIntervalRowsRetainedFrom(a0 context.Context, a1 string) (time.Time, bool, error) {
+	if fake, ok := o.fake.(interface {
+		RunIntervalRowsRetainedFrom(context.Context, string) (time.Time, bool, error)
+	}); ok {
+		return fake.RunIntervalRowsRetainedFrom(a0, a1)
+	}
+	return o.base().RunIntervalRowsRetainedFrom(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) SampleSealedKeys(a0 context.Context, a1 storage.SealedKeySampleRequest) (storage.SealedKeySampleSet, error) {

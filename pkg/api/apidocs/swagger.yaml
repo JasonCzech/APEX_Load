@@ -701885,6 +701885,29 @@ paths:
                     type: array
                     items:
                       type: string
+                  metric_sla_provisional:
+                    type: object
+                    properties:
+                      complete:
+                        type: boolean
+                      computed_at:
+                        type: string
+                        format: date-time
+                      evaluated_through:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      evidence_from:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      partial_window:
+                        type: boolean
+                    required:
+                      - complete
+                      - computed_at
+                      - partial_window
+                    nullable: true
                   metric_sla_results:
                     type: array
                     items:

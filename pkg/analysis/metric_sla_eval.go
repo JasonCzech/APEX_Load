@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/bits"
 	"sort"
 	"strings"
 	"time"
@@ -43,10 +44,12 @@ type MetricSLASampleAccumulator struct {
 	count       int
 	sum         float64
 	min, max    float64
-	// covered is a bitset over the window's buckets (one bit each, sized
-	// once), so a long run costs bits, not map entries.
-	covered  []uint64
-	coveredN int
+	// covered is a bitset over coverage buckets counted from the window's
+	// start (one bit each), so a long run costs bits, not map entries. A bit
+	// records the bucket a sample really fell in; CoveragePct reads it against
+	// the window's end, so a view with an earlier end (WithUntil) judges the
+	// same marks.
+	covered []uint64
 	// rejectedKind is set when the series carries a measurement kind that is
 	// not a level (a counter, histogram or summary), which an average,
 	// minimum or maximum would misrepresent.
@@ -76,19 +79,69 @@ func (a *MetricSLASampleAccumulator) Add(at time.Time, value float64) {
 
 // mark sets the coverage bit of the bucket containing at.
 func (a *MetricSLASampleAccumulator) mark(at time.Time) {
-	expected := a.expectedBuckets()
-	if a.covered == nil {
-		a.covered = make([]uint64, (expected+63)/64)
-	}
 	index := int64(at.Sub(a.from) / a.bucket)
-	if index >= expected {
-		index = expected - 1
+	if index < 0 {
+		return
 	}
 	word, bit := index/64, uint64(1)<<(index%64)
-	if a.covered[word]&bit == 0 {
-		a.covered[word] |= bit
-		a.coveredN++
+	if word >= int64(len(a.covered)) {
+		grown := make([]uint64, word+1, max(word+1, int64(2*len(a.covered))))
+		copy(grown, a.covered)
+		a.covered = grown
 	}
+	a.covered[word] |= bit
+}
+
+// coveredBuckets counts the marked buckets among the window's expected ones.
+// A sample in the trailing remainder (which expectedBuckets folds into the
+// last full bucket) counts for that last bucket.
+func (a *MetricSLASampleAccumulator) coveredBuckets() int64 {
+	expected := a.expectedBuckets()
+	var n int64
+	for word, bitsInWord := range a.covered {
+		base := int64(word) * 64
+		if base >= expected {
+			break
+		}
+		if base+64 > expected {
+			bitsInWord &= uint64(1)<<(expected-base) - 1
+		}
+		n += int64(bits.OnesCount64(bitsInWord))
+	}
+	marked := func(index int64) bool {
+		word := index / 64
+		return word < int64(len(a.covered)) && a.covered[word]&(uint64(1)<<(index%64)) != 0
+	}
+	if !marked(expected-1) && a.markedAtOrAfter(expected) {
+		n++
+	}
+	return n
+}
+
+// markedAtOrAfter reports a mark in the window's trailing remainder: at an
+// index from first on, inside the window.
+func (a *MetricSLASampleAccumulator) markedAtOrAfter(first int64) bool {
+	last := int64(a.until.Sub(a.from) / a.bucket)
+	for index := first; index <= last; index++ {
+		word := index / 64
+		if word >= int64(len(a.covered)) {
+			return false
+		}
+		if a.covered[word]&(uint64(1)<<(index%64)) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// WithUntil returns a read-only view of the accumulator whose window ends at
+// until, for judging a series on the evidence collected so far. It is valid
+// only while no accepted sample is later than until; the view shares the
+// accumulator's marks and must not be added to.
+func (a *MetricSLASampleAccumulator) WithUntil(until time.Time) *MetricSLASampleAccumulator {
+	view := *a
+	view.until = until
+	return &view
 }
 
 // AddPoint records a collector sample point. Only valid gauge or observation
@@ -141,7 +194,7 @@ func (a *MetricSLASampleAccumulator) expectedBuckets() int64 {
 
 // CoveragePct is the share of the window's buckets that contain a sample.
 func (a *MetricSLASampleAccumulator) CoveragePct() float64 {
-	return math.Min(100, 100*float64(a.coveredN)/float64(a.expectedBuckets()))
+	return math.Min(100, 100*float64(a.coveredBuckets())/float64(a.expectedBuckets()))
 }
 
 // Statistic returns avg, min or max of the accepted samples.

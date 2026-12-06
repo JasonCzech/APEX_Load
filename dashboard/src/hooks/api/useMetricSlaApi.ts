@@ -1,5 +1,6 @@
 import { request } from '../apiClient'
 import type { JsonSuccessResponseBody } from '../../types/generated/openapi'
+import type { MetricSLAStatusResponse } from '../../types/metricSla'
 
 type GeneratedProjectMetricSlas = JsonSuccessResponseBody<'handleProjectMetricSLAs', '200'>
 
@@ -21,4 +22,9 @@ export function fetchProjectMetricSlas(projectId: string, signal?: AbortSignal):
 
 export function fetchScenarioMetricSlas(scenarioId: string, signal?: AbortSignal): Promise<ScenarioMetricSlas> {
   return request<ScenarioMetricSlas>(`/scenarios/${encodeURIComponent(scenarioId)}/metric-slas`, { signal })
+}
+
+/** A run's metric SLA set and, while it runs or once it has ended, its results. */
+export function fetchMetricSlaStatus(testId: string, signal?: AbortSignal): Promise<MetricSLAStatusResponse> {
+  return request<MetricSLAStatusResponse>(`/tests/${encodeURIComponent(testId)}/sla-status`, { signal })
 }
