@@ -35,6 +35,13 @@ func writeRunArchiveReportDOCXForProfile(report *RunArchiveReport, writer io.Wri
 	if err != nil {
 		return err
 	}
+	return writeReportDOCXFromHTML(report, writer, profile, htmlReport)
+}
+
+// writeReportDOCXFromHTML converts an already rendered HTML report of the
+// profile to Word, so a caller that has checked the HTML need not render it
+// twice.
+func writeReportDOCXFromHTML(report *RunArchiveReport, writer io.Writer, profile RunArchiveReportProfile, htmlReport []byte) error {
 	charts, err := buildReportDocumentChartsForProfile(report, profile)
 	if err != nil {
 		return err

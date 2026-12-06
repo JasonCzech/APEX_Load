@@ -98,7 +98,8 @@ func buildReportDocumentCharts(report *RunArchiveReport) ([]reportDocumentChart,
 
 // buildReportDocumentChartsForProfile rasterizes the charts the profile's
 // sections draw: the performance graphs when it includes graphs, and the
-// time anatomy's stacked bars when it includes time_anatomy.
+// time anatomy's stacked bars when it includes time_anatomy; a composed
+// report's captured figures follow.
 func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunArchiveReportProfile) ([]reportDocumentChart, error) {
 	included := reportSectionSet(profile.IncludedSections)
 	var specs []reportDocumentChartSpec
@@ -108,7 +109,16 @@ func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunAr
 	if _, ok := included["time_anatomy"]; ok {
 		specs = append(specs, reportTimeAnatomyChartSpecs(report)...)
 	}
-	return rasterizeReportCharts(specs)
+	charts, err := rasterizeReportCharts(specs)
+	if err != nil {
+		return nil, err
+	}
+	// A composed report's captured figures follow the server's charts, in
+	// document order, under their block-namespaced ids.
+	if captured := profile.definition.capturedCharts(); len(captured) > 0 {
+		charts = append(charts, captured...)
+	}
+	return charts, nil
 }
 
 func rasterizeReportCharts(specs []reportDocumentChartSpec) ([]reportDocumentChart, error) {

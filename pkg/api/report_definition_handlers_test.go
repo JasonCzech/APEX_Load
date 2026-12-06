@@ -52,7 +52,7 @@ func TestRenderDefinitionTitleReplacesNonRegistryHeading(t *testing.T) {
 	}})
 	lines := buildRunArchiveReportPDFLines(report, profile, nil, nil)
 	start := slices.Index(lines, "Requests")
-	if start < 0 || lines[start+1] != "Note: Sorted by volume." {
+	if start < 0 || lines[start+1] != reportPDFPlainLineMarker+"Note: Sorted by volume." {
 		t.Fatalf("PDF lines: %v", lines)
 	}
 	if slices.Contains(lines, "Top actions") || slices.Contains(lines, reportSectionTitle("actions")) {

@@ -30,10 +30,18 @@ func renderRunArchiveReportPDFViaChromium(report *RunArchiveReport, profile RunA
 	if err != nil {
 		return nil, err
 	}
+	return renderReportHTMLDocumentToPDF(body, profile.Label+" Report")
+}
+
+// renderReportHTMLDocumentToPDF prints a finished report HTML document to a
+// paginated Letter PDF through headless Chromium (JavaScript off, network
+// blocked), with a footer naming footerLabel and the page count. It returns
+// an error when Chromium is unavailable.
+func renderReportHTMLDocumentToPDF(body []byte, footerLabel string) ([]byte, error) {
 	doc := strings.Replace(string(body), "<html", "<html class=\""+exportPDFClass+"\"", 1)
 	const style = `font-family:Helvetica,Arial,sans-serif;font-size:8px;color:#5b6875;width:100%;padding:0 14mm;`
 	footer := `<div style="` + style + `display:flex;justify-content:space-between;">` +
-		`<span>APEX Load · ` + html.EscapeString(profile.Label) + ` Report</span>` +
+		`<span>APEX Load · ` + html.EscapeString(footerLabel) + `</span>` +
 		`<span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>`
 	return browser.RenderHTMLToPDF(doc, browser.HTMLPDFOptions{
 		Format:         "Letter",

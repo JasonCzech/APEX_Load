@@ -282,6 +282,12 @@ func normalizeReportBlockRef(ref ReportBlockRef) (ReportBlockRef, error) {
 	if err := reportCheckText("note", out.Note, maxReportBlockNoteBytes); err != nil {
 		return ReportBlockRef{}, err
 	}
+	// A server-only block (verdict, official outcome, integrity, sign-off,
+	// …) states what the archive says: a definition cannot retitle or
+	// annotate it.
+	if spec.ServerOnly && (out.Title != "" || out.Note != "") {
+		return ReportBlockRef{}, fmt.Errorf("%s renders from the archive only and takes no title or note", spec.ID)
+	}
 	if ref.View != nil {
 		view, err := normalizeReportBlockView(*ref.View, spec)
 		if err != nil {

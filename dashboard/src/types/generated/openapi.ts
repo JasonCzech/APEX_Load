@@ -38856,6 +38856,117 @@ export interface operations {
       };
     };
   };
+  "handleComposeTestReport": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "query"?: {
+        "comparison_id"?: string;
+        "format"?: string;
+        "population"?: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "definition"?: {
+            "auto"?: ({
+              "confluence"?: boolean;
+              "formats"?: Array<string>;
+              "on_run_end"?: boolean;
+            }) | null;
+            "base_profile"?: string;
+            "blocks"?: Array<{
+              "block"?: string;
+              "hidden"?: boolean;
+              "id"?: string;
+              "note"?: string;
+              "title"?: string;
+              "view"?: ({
+                "filter"?: string;
+                "graphs"?: Array<string>;
+                "mode"?: string;
+                "sort"?: (Record<string, unknown>) | null;
+                "transactions"?: Array<string>;
+                "window"?: (Record<string, unknown>) | null;
+              }) | null;
+            }>;
+            "id"?: string;
+            "name"?: string;
+            "population"?: string;
+            "schema_version"?: number;
+          };
+          "snapshots"?: Array<{
+            "captured_at"?: string;
+            "facts"?: Array<{
+              "label"?: string;
+              "tone"?: string;
+              "value"?: string;
+            }>;
+            "figures"?: Array<{
+              "alt"?: string;
+              "height"?: number;
+              "id"?: string;
+              "png_b64"?: string;
+              "svg_b64"?: string;
+              "title"?: string;
+              "width"?: number;
+            }>;
+            "notes"?: Array<string>;
+            "ref"?: string;
+            "scope"?: string;
+            "tables"?: Array<{
+              "caption"?: string;
+              "columns"?: Array<Record<string, unknown>>;
+              "rows"?: Array<Array<string>>;
+            }>;
+          }>;
+          "time_zone"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleConfigCatalog": {
     parameters: {
       "query"?: {
@@ -266084,6 +266195,9 @@ export interface paths {
   "/api/v1/tests/{id}/report/annotations": {
     "get": operations["handleGetReportAnnotations"];
     "put": operations["handleSaveReportAnnotations"];
+  };
+  "/api/v1/tests/{id}/report/compose": {
+    "post": operations["handleComposeTestReport"];
   };
   "/api/v1/tests/{id}/resume": {
     "post": operations["handleResumeTest"];

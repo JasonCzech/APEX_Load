@@ -71,7 +71,7 @@ func TestNormalizeReportDefinitionAcceptsAndTrims(t *testing.T) {
 	def.Name = "  Release review  "
 	def.BaseProfile = " Engineer "
 	def.Population = "transaction"
-	def.Blocks[0].Title = "  Outcome "
+	def.Blocks[1].Title = "  Outcome "
 	// Whitespace-only values are unset: no key check, and the view is dropped.
 	def.Blocks[0].View = &ReportBlockView{Filter: "  ", Mode: " "}
 	def.Blocks = append(def.Blocks, ReportBlockRef{ID: "b4", Block: "card.latency_distribution", View: &ReportBlockView{Mode: " heatmap "}})
@@ -80,7 +80,7 @@ func TestNormalizeReportDefinitionAcceptsAndTrims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.SchemaVersion != 1 || out.Name != "Release review" || out.BaseProfile != "engineer" || out.Blocks[0].Title != "Outcome" {
+	if out.SchemaVersion != 1 || out.Name != "Release review" || out.BaseProfile != "engineer" || out.Blocks[1].Title != "Outcome" {
 		t.Fatalf("not trimmed: %+v", out)
 	}
 	if out.Blocks[0].View != nil {
