@@ -4478,8 +4478,8 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 			tr.mu.RUnlock()
 			gateErr := tr.startGeneratorAvailabilityErrorFor(id)
 			if gateErr != nil || localPodBlocked {
-				altSel, altErr := tr.selectEligibleSlotExcludingForTest(context.Background(), id, opts, false, map[int]bool{0: true})
-				if altErr == nil && (altSel.Candidate != nil || altSel.ControllerCapacityWait) {
+				altSel, altErr := tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), id, opts, false, map[int]bool{0: true}, gateErr != nil && !localPodBlocked)
+				if altErr == nil && (altSel.Candidate != nil || (gateErr == nil && altSel.ControllerCapacityWait)) {
 					selection = altSel
 				} else if gateErr != nil {
 					tr.setTestIntendedSlotBestEffort(context.Background(), id, 0, leaseTerm)

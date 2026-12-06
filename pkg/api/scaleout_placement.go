@@ -93,6 +93,10 @@ func (tr *TestRunner) earliestSlotGeneratorWaitBackoffRemaining(now time.Time) (
 }
 
 func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlacementCandidate, int, error) {
+	return s.listSlotPlacementCandidatesForBoundSlot(ctx, -1)
+}
+
+func (s *Server) listSlotPlacementCandidatesForBoundSlot(ctx context.Context, allowDrainingBoundSlot int) ([]slotPlacementCandidate, int, error) {
 	if s == nil || s.runner == nil {
 		return nil, 0, nil
 	}
@@ -139,10 +143,11 @@ func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlaceme
 			maxOccupiedSlot = slot
 		}
 		state := strings.TrimSpace(inst.State)
-		if !s.isSlotOpenForPlacement(slot) {
+		allowBoundDraining := allowDrainingBoundSlot >= 1 && slot == allowDrainingBoundSlot
+		if !allowBoundDraining && !s.isSlotOpenForPlacement(slot) {
 			continue
 		}
-		if state != "accepting" {
+		if state != "accepting" && (!allowBoundDraining || state != "draining") {
 			continue
 		}
 		if !instanceWrappingKeyHealthyForSessions(inst.WrappingKeyStatus) {
@@ -236,6 +241,10 @@ func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID stri
 }
 
 func (tr *TestRunner) selectEligibleSlotExcludingForTest(ctx context.Context, testID string, opts StartTestOptions, skipBackoffSlots bool, excludedSlots map[int]bool) (slotSelectionResult, error) {
+	return tr.selectEligibleSlotExcludingForTestWithOptions(ctx, testID, opts, skipBackoffSlots, excludedSlots, false)
+}
+
+func (tr *TestRunner) selectEligibleSlotExcludingForTestWithOptions(ctx context.Context, testID string, opts StartTestOptions, skipBackoffSlots bool, excludedSlots map[int]bool, suppressDemandOnEmpty bool) (slotSelectionResult, error) {
 	if tr == nil || !tr.scaleOutEnabled {
 		c := slotPlacementCandidate{Slot: 0}
 		if term, err := tr.captureExecutionLeaseTerm(); err == nil {
@@ -244,6 +253,13 @@ func (tr *TestRunner) selectEligibleSlotExcludingForTest(ctx context.Context, te
 		}
 		return slotSelectionResult{Candidate: &c}, nil
 	}
+	boundIdleSlot := -1
+	tr.mu.RLock()
+	if cur := tr.tests[tr.resolveRefKeyLocked(testID)]; cur != nil && managedTestEffectivePlacementState(cur) == "bound_idle" && cur.executionSlot >= 1 {
+		boundIdleSlot = cur.executionSlot
+	}
+	tr.mu.RUnlock()
+
 	pinnedSlot, err := tr.resolveTestSlotConstraint(testID)
 	if err != nil {
 		return slotSelectionResult{}, err
@@ -264,6 +280,25 @@ func (tr *TestRunner) selectEligibleSlotExcludingForTest(ctx context.Context, te
 		candidates, maxOccupiedSlot, err = tr.slotCandidateProvider(ctx)
 		if err != nil {
 			return slotSelectionResult{}, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list slot placement candidates: %w", err))
+		}
+		if boundIdleSlot >= 1 && !excludedSlots[boundIdleSlot] && tr.boundSlotCandidateProvider != nil {
+			hasBound := false
+			for _, cand := range candidates {
+				if cand.Slot == boundIdleSlot {
+					hasBound = true
+					break
+				}
+			}
+			if !hasBound {
+				if boundCands, _, boundErr := tr.boundSlotCandidateProvider(ctx, boundIdleSlot); boundErr == nil {
+					for _, cand := range boundCands {
+						if cand.Slot == boundIdleSlot {
+							candidates = append(candidates, cand)
+							break
+						}
+					}
+				}
+			}
 		}
 	} else {
 		if term, termErr := tr.captureExecutionLeaseTerm(); termErr == nil {
@@ -314,7 +349,7 @@ func (tr *TestRunner) selectEligibleSlotExcludingForTest(ctx context.Context, te
 			AllCandidatesInBackoff: true,
 		}, nil
 	}
-	if tr.scaleOutEnabled && tr.scaleOutDemandHook != nil {
+	if !suppressDemandOnEmpty && tr.scaleOutEnabled && tr.scaleOutDemandHook != nil {
 		tr.scaleOutDemandHook("test_placement")
 	}
 	return slotSelectionResult{

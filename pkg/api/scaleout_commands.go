@@ -21,9 +21,11 @@ type testQuotaReservationPersistence interface {
 }
 
 type reserveRunQuotaRequest struct {
-	TestID            string     `json:"test_id"`
-	NewReservedVUsers int        `json:"new_reserved_vusers"`
-	NewWindowEndAt    *time.Time `json:"new_window_end_at,omitempty"`
+	TestID              string     `json:"test_id"`
+	NewReservedVUsers   int        `json:"new_reserved_vusers"`
+	NewWindowEndAt      *time.Time `json:"new_window_end_at,omitempty"`
+	WorkerSlot          int        `json:"worker_slot,omitempty"`
+	ExecutionGeneration uint64     `json:"execution_generation,omitempty"`
 }
 
 type runQuotaResponse struct {
@@ -42,6 +44,10 @@ type releaseRunQuotaRequest struct {
 	UpdateWindowEnd      bool       `json:"update_window_end"`
 	WorkerSlot           int        `json:"worker_slot,omitempty"`
 	ExecutionGeneration  uint64     `json:"execution_generation,omitempty"`
+}
+
+type workerFencedQuotaResizePersistence interface {
+	ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, newReservedVUsers int, newWindowEndAt *time.Time) (bool, *storage.TestQuotaReservation, error)
 }
 
 type workerFencedQuotaReleasePersistence interface {
@@ -95,8 +101,7 @@ func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	quotaStore, ok := s.store.(testQuotaReservationPersistence)
-	if !ok {
+	if _, ok := s.store.(workerFencedQuotaResizePersistence); !ok {
 		writeError(w, http.StatusServiceUnavailable, "durable quota reservation store unavailable")
 		return
 	}
@@ -110,12 +115,34 @@ func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Re
 		res  *storage.TestQuotaReservation
 	)
 	err := s.runner.trackDurableWrite(func() error {
+		if req.WorkerSlot < 1 {
+			return fmt.Errorf("%w: worker_slot >= 1 is required", storage.ErrTestQuotaReservationConflict)
+		}
+		if req.ExecutionGeneration == 0 {
+			return fmt.Errorf("%w: execution_generation is required", storage.ErrTestQuotaReservationConflict)
+		}
+		workerStore, okW := s.store.(workerFencedQuotaResizePersistence)
+		if !okW || workerStore == nil {
+			return fmt.Errorf("%w: durable store does not support worker-term-fenced quota resize", storage.ErrTestQuotaReservationConflict)
+		}
 		var writeErr error
-		held, res, writeErr = quotaStore.ResizeTestQuotaReservationIfLeaseHeld(r.Context(), term.ownerID, term.generation, req.TestID, req.NewReservedVUsers, req.NewWindowEndAt)
+		held, res, writeErr = workerStore.ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(
+			r.Context(), term.ownerID, term.generation, req.TestID,
+			req.WorkerSlot, req.ExecutionGeneration,
+			req.NewReservedVUsers, req.NewWindowEndAt,
+		)
 		return writeErr
 	})
 	if err != nil {
-		if errors.Is(err, storage.ErrTestQuotaExceeded) || errors.Is(err, storage.ErrTestQuotaReservationConflict) {
+		if errors.Is(err, storage.ErrTestQuotaReservationConflict) {
+			writeJSON(w, http.StatusOK, runQuotaResponse{
+				Accepted:     false,
+				ErrorCode:    "reservation_conflict",
+				ErrorMessage: err.Error(),
+			})
+			return
+		}
+		if errors.Is(err, storage.ErrTestQuotaExceeded) {
 			writeJSON(w, http.StatusOK, runQuotaResponse{
 				Accepted:     false,
 				ErrorCode:    "quota_exceeded",
@@ -161,8 +188,7 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "test_id and non-negative reservation bounds are required")
 		return
 	}
-	quotaStore, ok := s.store.(testQuotaReservationPersistence)
-	if !ok {
+	if _, ok := s.store.(workerFencedQuotaReleasePersistence); !ok {
 		writeError(w, http.StatusServiceUnavailable, "durable quota reservation store unavailable")
 		return
 	}
@@ -184,23 +210,20 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 		}
 	}
 	err := s.runner.trackDurableWrite(func() error {
-		var writeErr error
-		if req.WorkerSlot >= 1 {
-			if req.ExecutionGeneration == 0 {
-				return fmt.Errorf("%w: execution_generation is required", storage.ErrTestQuotaReservationConflict)
-			}
-			if workerStore, okW := s.store.(workerFencedQuotaReleasePersistence); okW && workerStore != nil {
-				held, res, writeErr = workerStore.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(
-					r.Context(), term.ownerID, term.generation, req.TestID,
-					req.WorkerSlot, req.ExecutionGeneration,
-					req.TargetReservedVUsers, req.FloorVUsers, req.RestoredWindowEndAt, req.UpdateWindowEnd,
-				)
-				return writeErr
-			}
+		if req.WorkerSlot < 1 {
+			return fmt.Errorf("%w: worker_slot >= 1 is required", storage.ErrTestQuotaReservationConflict)
+		}
+		if req.ExecutionGeneration == 0 {
+			return fmt.Errorf("%w: execution_generation is required", storage.ErrTestQuotaReservationConflict)
+		}
+		workerStore, okW := s.store.(workerFencedQuotaReleasePersistence)
+		if !okW || workerStore == nil {
 			return fmt.Errorf("%w: durable store does not support worker-term-fenced quota release", storage.ErrTestQuotaReservationConflict)
 		}
-		held, res, writeErr = quotaStore.ReleaseTestQuotaReservationFloorIfLeaseHeld(
+		var writeErr error
+		held, res, writeErr = workerStore.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(
 			r.Context(), term.ownerID, term.generation, req.TestID,
+			req.WorkerSlot, req.ExecutionGeneration,
 			req.TargetReservedVUsers, req.FloorVUsers, req.RestoredWindowEndAt, req.UpdateWindowEnd,
 		)
 		return writeErr
@@ -262,13 +285,19 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 	} else {
 		s.runner.clearSlotGeneratorWaitBackoff(-1)
 	}
-	if strings.TrimSpace(req.TestID) != "" {
-		s.runner.refreshTestProjectionFromStore(strings.TrimSpace(req.TestID))
+	wakeTestID := strings.TrimSpace(req.TestID)
+	if wakeTestID != "" {
+		s.runner.refreshTestProjectionFromStore(wakeTestID)
 	}
 	s.runner.haTestRefresh.expire()
 	s.wakeTestMirror()
 	if s.runner.isPrimaryExecutionLeader() {
 		s.launchBackground(func() {
+			if wakeTestID != "" {
+				if term, termErr := s.runner.captureExecutionLeaseTerm(); termErr == nil {
+					s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(wakeTestID, nil, term)
+				}
+			}
 			s.runner.ReconcilePendingTests()
 		})
 	}
@@ -680,9 +709,11 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 		}
 		var resp runQuotaResponse
 		status, err := tr.peerCommandCaller(ctx, 0, "reserve-run-quota", reserveRunQuotaRequest{
-			TestID:            testID,
-			NewReservedVUsers: max(previousReserved, targetCeiling),
-			NewWindowEndAt:    targetWindowEnd,
+			TestID:              testID,
+			NewReservedVUsers:   max(previousReserved, targetCeiling),
+			NewWindowEndAt:      targetWindowEnd,
+			WorkerSlot:          adj.workerSlot,
+			ExecutionGeneration: adj.executionGeneration,
 		}, &resp, internalCommandMaxBodyBytes)
 		if err != nil || status >= http.StatusInternalServerError || status == http.StatusServiceUnavailable {
 			cause := err
@@ -914,6 +945,13 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentBestEffort(adj runtimeQuotaAd
 	_ = tr.releaseRuntimeQuotaAdjustmentWithRetry(adj, floorVUsers, updateWindowEnd)
 }
 
+type pendingQuotaReleaseRetry struct {
+	adj             runtimeQuotaAdjustment
+	floorVUsers     int
+	updateWindowEnd bool
+	seq             uint64
+}
+
 func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdjustment, floorVUsers int, updateWindowEnd bool) error {
 	if tr == nil || !adj.applied || strings.TrimSpace(adj.testID) == "" {
 		return nil
@@ -951,18 +989,74 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 			return err
 		}
 		retryKey := fmt.Sprintf("quota-release:%s:%d", adj.testID, adj.workerSlot)
+		tr.terminalRetryMu.Lock()
+		if tr.pendingQuotaReleases == nil {
+			tr.pendingQuotaReleases = make(map[string]pendingQuotaReleaseRetry)
+		}
+		entry, exists := tr.pendingQuotaReleases[retryKey]
+		if !exists {
+			entry = pendingQuotaReleaseRetry{
+				adj:             adj,
+				floorVUsers:     floorVUsers,
+				updateWindowEnd: updateWindowEnd,
+				seq:             1,
+			}
+			entry.adj.previousWindowEnd = cloneTimePtr(adj.previousWindowEnd)
+		} else {
+			entry.seq++
+			if adj.executionGeneration > entry.adj.executionGeneration {
+				entry.adj.executionGeneration = adj.executionGeneration
+			}
+			entry.adj.usedPrimaryRPC = entry.adj.usedPrimaryRPC || adj.usedPrimaryRPC
+			if adj.previousReserved >= 0 && (entry.adj.previousReserved < 0 || adj.previousReserved < entry.adj.previousReserved) {
+				entry.adj.previousReserved = adj.previousReserved
+			}
+			if floorVUsers < entry.floorVUsers {
+				entry.floorVUsers = floorVUsers
+			}
+			if updateWindowEnd {
+				if !entry.updateWindowEnd {
+					entry.updateWindowEnd = true
+					entry.adj.previousWindowEnd = cloneTimePtr(adj.previousWindowEnd)
+				} else if adj.previousWindowEnd == nil {
+					entry.adj.previousWindowEnd = nil
+				} else if entry.adj.previousWindowEnd != nil && adj.previousWindowEnd.Before(*entry.adj.previousWindowEnd) {
+					entry.adj.previousWindowEnd = cloneTimePtr(adj.previousWindowEnd)
+				}
+			}
+		}
+		tr.pendingQuotaReleases[retryKey] = entry
+		tr.terminalRetryMu.Unlock()
+
 		tr.enqueueTerminalRetryForTerms(retryKey, "release runtime quota reservation", func() error {
-			curFloor := floorVUsers
+			tr.terminalRetryMu.Lock()
+			snap, ok := tr.pendingQuotaReleases[retryKey]
+			if !ok {
+				tr.terminalRetryMu.Unlock()
+				return nil
+			}
+			snap.adj.previousWindowEnd = cloneTimePtr(snap.adj.previousWindowEnd)
+			tr.terminalRetryMu.Unlock()
+
+			curFloor := snap.floorVUsers
 			tr.mu.RLock()
-			if cur := tr.tests[adj.testID]; cur != nil {
+			if cur := tr.tests[snap.adj.testID]; cur != nil {
 				if liveFloor := activeAndRampFloorVUsersLocked(cur); liveFloor > curFloor {
 					curFloor = liveFloor
 				}
 			}
 			tr.mu.RUnlock()
-			relErr := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), adj, curFloor, updateWindowEnd)
-			if errors.Is(relErr, storage.ErrTestQuotaReservationConflict) {
-				return nil
+			relErr := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), snap.adj, curFloor, snap.updateWindowEnd)
+			if relErr == nil || errors.Is(relErr, storage.ErrTestQuotaReservationConflict) {
+				tr.terminalRetryMu.Lock()
+				if cur, still := tr.pendingQuotaReleases[retryKey]; still && cur.seq == snap.seq {
+					delete(tr.pendingQuotaReleases, retryKey)
+					tr.terminalRetryMu.Unlock()
+					return nil
+				}
+				tr.terminalRetryMu.Unlock()
+				// A newer tighter quota release merged while the previous one ran; re-run on next tick.
+				return errors.New("re-running coalesced runtime quota release")
 			}
 			return relErr
 		}, retryTerms)

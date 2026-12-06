@@ -4,6 +4,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -191,5 +192,75 @@ func TestPhase5PostgresWorkerSlotNewRowStartsAboveClusterMaxGen(t *testing.T) {
 	}
 	if term2.Generation <= 9 {
 		t.Fatalf("expected brand-new worker slot 2 generation > 9, got %d", term2.Generation)
+	}
+}
+
+func TestPhase5PostgresWorkerQuotaFencingWindowClampAndHighestSlot(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "phase5_worker_quota_high_slot")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	held0, term0, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "p-0", now, time.Minute)
+	if err != nil || !held0 {
+		t.Fatalf("acquire slot 0: %v", err)
+	}
+	slot3Lease, _ := ExecutionLeaseNameForSlot(3)
+	held3, term3, err := s.TryAcquireSchedulerLeaseTerm(slot3Lease, "w-3", now, time.Minute)
+	if err != nil || !held3 {
+		t.Fatalf("acquire slot 3: %v", err)
+	}
+	win10 := now.Add(10 * time.Minute)
+	win30 := now.Add(30 * time.Minute)
+	run := &TestRecord{
+		ID: "pg-r5-q-high", ProjectID: DefaultProjectID, Name: "PG R5 Quota & Slot 3",
+		Status: "QUEUED", TotalVUsers: 4, Duration: int64(10 * time.Minute),
+		StartTime: now, CapacityWindowEndAt: &win10,
+	}
+	if err := s.SaveTest(run); err != nil {
+		t.Fatalf("SaveTest: %v", err)
+	}
+	if held, _, err := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID: run.ID, RefKey: run.RefKey, ProjectID: DefaultProjectID, StartTime: now,
+		TargetSlot: 3, GrantOwnerID: term3.OwnerID, GrantGeneration: term3.Generation,
+		GrantID: "grant-pg-r5-3", ReservedVUsers: 4, WindowStartAt: now, WindowEndAt: &win10,
+		GlobalMaxConcurrentTests: 10,
+	}); err != nil || !held {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, err)
+	}
+	// Real SQL HighestActiveWorkerSlotContext picks up grant_slot=3.
+	if highest, err := s.HighestActiveWorkerSlotContext(ctx); err != nil || highest != 3 {
+		t.Fatalf("HighestActiveWorkerSlotContext(granted) = (%d, %v), want (3, nil)", highest, err)
+	}
+	// Accept onto slot 3 -> in_window.
+	loaded, err := s.GetTest(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.Status = "SHAKEOUT"
+	if ok, err := s.SaveTestStartWithGrantAcceptance(loaded, slot3Lease, term3.OwnerID, TestStartGrantAcceptance{
+		GrantID: "grant-pg-r5-3", ExpectedGeneration: term3.Generation,
+	}, DefaultDeploymentLeaseName, "", ""); err != nil || !ok {
+		t.Fatalf("SaveTestStartWithGrantAcceptance: ok=%v err=%v", ok, err)
+	}
+	// Resize worker fence rejects zero/mismatched term, accepts matching term3.
+	if held, _, err := s.ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, run.ID, 0, term3.Generation, 6, nil); !held || !errors.Is(err, ErrTestQuotaReservationConflict) {
+		t.Fatalf("expected slot 0 rejected: held=%v err=%v", held, err)
+	}
+	if held, _, err := s.ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, run.ID, 3, term3.Generation+1, 6, nil); !held || !errors.Is(err, ErrTestQuotaReservationConflict) {
+		t.Fatalf("expected stale gen rejected: held=%v err=%v", held, err)
+	}
+	if held, res, err := s.ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, run.ID, 3, term3.Generation, 6, &win30); err != nil || !held || res.ReservedVUsers != 6 {
+		t.Fatalf("matching worker resize: held=%v res=%+v err=%v", held, res, err)
+	}
+	// Persist tests.capacity_window_end_at = win30, then verify stale win10 rollback cannot move window_end_at backward.
+	loaded, _ = s.GetTest(run.ID)
+	loaded.CapacityWindowEndAt = &win30
+	if ok, err := s.SaveTestIfLeaseHeld(loaded, slot3Lease, term3.OwnerID); err != nil || !ok {
+		t.Fatalf("SaveTestIfLeaseHeld(win30): ok=%v err=%v", ok, err)
+	}
+	held, rel, err := s.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, run.ID, 3, term3.Generation, 4, 4, &win10, true)
+	if err != nil || !held || rel == nil || rel.ReservedVUsers != 4 || rel.WindowEndAt == nil || !rel.WindowEndAt.Equal(win30) {
+		t.Fatalf("expected window_end_at clamped at win30 (%v), got held=%v rel=%+v err=%v", win30, held, rel, err)
 	}
 }

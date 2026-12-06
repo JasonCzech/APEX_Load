@@ -1200,6 +1200,9 @@ func bodyLimitMiddleware(next http.Handler) http.Handler {
 // is authenticated and before authorization, whose project lookup may read
 // the whole body; anonymous requests keep the server's ReadTimeout.
 func grantLargeUploadWindow(w http.ResponseWriter, r *http.Request) {
+	if isLongSyncExecutionRequest(r) {
+		extendLongSyncWriteDeadline(w, r)
+	}
 	if r.Body == nil || !isMutatingMethod(r.Method) || requestMaxBodyBytes(r) <= defaultMaxRequestBodyBytes {
 		return
 	}

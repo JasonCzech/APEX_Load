@@ -19,6 +19,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/keywrap"
 	"github.com/jasonczech/apexload/pkg/runtimetuning"
 	"github.com/jasonczech/apexload/pkg/storage"
+	"github.com/shirou/gopsutil/v3/process"
 )
 
 const (
@@ -99,13 +100,60 @@ func newControllerLoadSampler() *controllerLoadSampler {
 	}
 }
 
-func readProcessCPUSeconds() (float64, bool) {
-	samples := []metrics.Sample{{Name: "/cpu/classes/total:cpu-seconds"}}
-	metrics.Read(samples)
-	if samples[0].Value.Kind() == metrics.KindFloat64 {
-		return samples[0].Value.Float64(), true
+var (
+	currentProcessOnce sync.Once
+	currentProcessHandle *process.Process
+)
+
+func selfProcessHandle() *process.Process {
+	currentProcessOnce.Do(func() {
+		if p, err := process.NewProcess(int32(os.Getpid())); err == nil {
+			currentProcessHandle = p
+		}
+	})
+	return currentProcessHandle
+}
+
+func readProcessCPUSeconds() (cpuSeconds float64, ok bool) {
+	defer func() {
+		if recover() != nil {
+			cpuSeconds, ok = readRuntimeBusyCPUSeconds()
+		}
+	}()
+	if proc := selfProcessHandle(); proc != nil {
+		if times, err := proc.Times(); err == nil && times != nil {
+			total := times.User + times.System
+			if !math.IsNaN(total) && !math.IsInf(total, 0) && total >= 0 {
+				return total, true
+			}
+		}
 	}
-	return 0, false
+	return readRuntimeBusyCPUSeconds()
+}
+
+// readRuntimeBusyCPUSeconds subtracts Go scheduler and GC mark idle time from
+// /cpu/classes/total:cpu-seconds so an idle process does not report ~100% CPU.
+func readRuntimeBusyCPUSeconds() (float64, bool) {
+	samples := []metrics.Sample{
+		{Name: "/cpu/classes/total:cpu-seconds"},
+		{Name: "/cpu/classes/idle:cpu-seconds"},
+		{Name: "/cpu/classes/gc/mark/idle:cpu-seconds"},
+	}
+	metrics.Read(samples)
+	if samples[0].Value.Kind() != metrics.KindFloat64 {
+		return 0, false
+	}
+	busy := samples[0].Value.Float64()
+	if samples[1].Value.Kind() == metrics.KindFloat64 {
+		busy -= samples[1].Value.Float64()
+	}
+	if samples[2].Value.Kind() == metrics.KindFloat64 {
+		busy -= samples[2].Value.Float64()
+	}
+	if math.IsNaN(busy) || busy < 0 {
+		busy = 0
+	}
+	return busy, true
 }
 
 func clampUnitFloat(v float64) float64 {

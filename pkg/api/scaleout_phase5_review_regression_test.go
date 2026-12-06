@@ -2950,3 +2950,264 @@ type phase5Round4BlockingDiscoveryResolver struct {
 func (f phase5Round4BlockingDiscoveryResolver) LookupHost(ctx context.Context, host string) ([]string, error) {
 	return f.fn(ctx, host)
 }
+
+func TestPhase5Round5ReviewRegressions(t *testing.T) {
+	t.Run("long synchronous execution routes and method gating", func(t *testing.T) {
+		longPaths := []string{
+			"/api/v1/tests/t-123/start",
+			"/api/v1/ci/runs",
+			"/api/v1/scripts/import/imp-1/java-compile",
+		}
+		for _, p := range longPaths {
+			if !isLongForwardedSyncRoute(p) {
+				t.Fatalf("expected %q in isLongForwardedSyncRoute", p)
+			}
+			req := httptest.NewRequest(http.MethodPost, p, nil)
+			if !isLongSyncExecutionRequest(req) {
+				t.Fatalf("expected POST %q to be long sync execution request", p)
+			}
+		}
+		if !isLongForwardedSyncRouteForMethod(http.MethodPost, "/api/v1/execution-plans/plan-1/runs") {
+			t.Fatal("expected POST /execution-plans/{id}/runs to be long forwarded sync")
+		}
+		if isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/execution-plans/plan-1/runs") {
+			t.Fatal("expected GET /execution-plans/{id}/runs NOT to be long forwarded sync")
+		}
+	})
+
+	t.Run("remote stop-test error translation preserves 503 and typed sentinels", func(t *testing.T) {
+		tr := NewTestRunner(10, nil, nil)
+		tr.scaleOutEnabled = true
+		tr.tests["t-stop"] = &ManagedTest{ID: "t-stop", Status: "RUNNING", executionSlot: 1, placementState: "in_window"}
+
+		tr.peerCommandCaller = func(ctx context.Context, slot int, cmd string, reqBody any, respOut any, maxBytes int64) (int, error) {
+			return http.StatusServiceUnavailable, errors.New("connection refused")
+		}
+		handled, err := tr.tryRelayRemoteStopFromPrimary(context.Background(), "t-stop", "", testCreationActor{}, false)
+		if !handled || err == nil {
+			t.Fatalf("expected handled error on dial error, got handled=%v err=%v", handled, err)
+		}
+		rec := httptest.NewRecorder()
+		writeStopErrorForTest(rec, tr, "RUNNING", err)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 Service Unavailable for transport error, got %d body=%s", rec.Code, rec.Body.String())
+		}
+
+		tr.peerCommandCaller = func(ctx context.Context, slot int, cmd string, reqBody any, respOut any, maxBytes int64) (int, error) {
+			raw, _ := json.Marshal(map[string]string{
+				"error": "stop retry in progress",
+				"code":  "run_stop_record_retry",
+			})
+			_ = json.Unmarshal(raw, respOut)
+			return http.StatusServiceUnavailable, nil
+		}
+		handled, err = tr.tryRelayRemoteStopFromPrimary(context.Background(), "t-stop", "timeout", testCreationActor{}, true)
+		if !handled || !errors.Is(err, errRunAdoptionHoldStopRetry) {
+			t.Fatalf("expected errRunAdoptionHoldStopRetry preserved, got handled=%v err=%v", handled, err)
+		}
+	})
+
+	t.Run("ResizeTestQuotaReservationForWorkerTermIfLeaseHeld and internal RPC reject zero/stale worker terms", func(t *testing.T) {
+		store, primary, worker1 := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker1.srv.testMirrorCancel)
+		ctx := context.Background()
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wTerm, err := worker1.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		winEnd10 := now.Add(10 * time.Minute)
+		proj := &storage.Project{ID: storage.DefaultProjectID, Name: "Default", Settings: storage.ProjectSettings{MaxVUsers: 50, MaxConcurrentTests: 10}}
+		if err := store.SQLiteStore.SaveProject(proj); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID:                  "r5-quota-test",
+			ProjectID:           storage.DefaultProjectID,
+			Name:                "Quota Fence R5",
+			Status:              "RUNNING",
+			TotalVUsers:         5,
+			Duration:            int64(10 * time.Minute),
+			StartTime:           now,
+			CapacityWindowEndAt: &winEnd10,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		held, _, err := store.IssueTestStartGrantIfLeaseHeld(ctx, pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: "r5-quota-test", RefKey: "r5-quota-test", ProjectID: storage.DefaultProjectID,
+			StartTime: now, TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			GrantID: "grant-r5-q", ReservedVUsers: 5, WindowStartAt: now, WindowEndAt: &winEnd10,
+			GlobalMaxConcurrentTests: 10,
+		})
+		if err != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, err)
+		}
+		// Promote test row directly into in_window on slot 1 with wTerm.generation.
+		loadedR5, gErr := store.SQLiteStore.GetTest("r5-quota-test")
+		if gErr != nil || loadedR5 == nil {
+			t.Fatalf("GetTest: %v", gErr)
+		}
+		loadedR5.Status = "SHAKEOUT"
+		if okAcc, err := store.SaveTestStartWithGrantAcceptance(loadedR5, storage.WorkerExecutionLeasePrefix+"1", wTerm.ownerID, storage.TestStartGrantAcceptance{
+			GrantID: "grant-r5-q", ExpectedGeneration: wTerm.generation,
+		}, storage.DefaultDeploymentLeaseName, "", ""); err != nil || !okAcc {
+			t.Fatalf("SaveTestStartWithGrantAcceptance: ok=%v err=%v", okAcc, err)
+		}
+
+		// Zero/mismatched worker term must be rejected by ResizeTestQuotaReservationForWorkerTermIfLeaseHeld.
+		if held, _, rErr := store.ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(ctx, pTerm.ownerID, pTerm.generation, "r5-quota-test", 0, wTerm.generation, 8, nil); !held || !errors.Is(rErr, storage.ErrTestQuotaReservationConflict) {
+			t.Fatalf("expected workerSlot=0 rejected with conflict, got held=%v err=%v", held, rErr)
+		}
+		if held, _, rErr := store.ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(ctx, pTerm.ownerID, pTerm.generation, "r5-quota-test", 1, wTerm.generation+7, 8, nil); !held || !errors.Is(rErr, storage.ErrTestQuotaReservationConflict) {
+			t.Fatalf("expected stale generation rejected with conflict, got held=%v err=%v", held, rErr)
+		}
+
+		// handleInternalReleaseRunQuota must reject worker_slot=0 cleanly.
+		relBody, _ := json.Marshal(releaseRunQuotaRequest{TestID: "r5-quota-test", WorkerSlot: 0, TargetReservedVUsers: 2, FloorVUsers: 2})
+		relReq := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/release-run-quota", bytes.NewReader(relBody))
+		relRec := httptest.NewRecorder()
+		primary.srv.handleInternalReleaseRunQuota(relRec, relReq)
+		var relResp runQuotaResponse
+		if err := json.Unmarshal(relRec.Body.Bytes(), &relResp); err != nil || relResp.Accepted || relResp.ErrorCode != "reservation_conflict" {
+			t.Fatalf("expected worker_slot=0 rejected with reservation_conflict, got %s (err=%v)", relRec.Body.String(), err)
+		}
+
+		// Out-of-order window rollback must not clobber newer committed tests.capacity_window_end_at.
+		winEnd30 := now.Add(30 * time.Minute)
+		held, _, rErr := store.ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(ctx, pTerm.ownerID, pTerm.generation, "r5-quota-test", 1, wTerm.generation, 8, &winEnd30)
+		if err != nil || !held {
+			t.Fatalf("ResizeTestQuotaReservationForWorkerTermIfLeaseHeld: held=%v err=%v", held, rErr)
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: "r5-quota-test", ProjectID: storage.DefaultProjectID, Name: "Quota Fence R5",
+			Status: "RUNNING", TotalVUsers: 5, Duration: int64(30 * time.Minute), StartTime: now,
+			CapacityWindowEndAt: &winEnd30, ExecutionGeneration: wTerm.generation, ExecutionSlot: 1,
+			PlacementState: "in_window", ReservedVUsers: 8,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		held, resAfter, rErr := store.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(ctx, pTerm.ownerID, pTerm.generation, "r5-quota-test", 1, wTerm.generation, 5, 5, &winEnd10, true)
+		if err != nil || !held || resAfter == nil || resAfter.WindowEndAt == nil || !resAfter.WindowEndAt.Equal(winEnd30) {
+			t.Fatalf("expected window_end_at clamped at winEnd30 (%v), got res=%+v err=%v", winEnd30, resAfter, rErr)
+		}
+	})
+
+	t.Run("highestPinnedPendingWorkerSlot and bound_idle draining placement preserve slot affinity", func(t *testing.T) {
+		_, primary, worker1 := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker1.srv.testMirrorCancel)
+
+		tr := primary.srv.runner
+		tr.mu.Lock()
+		tr.tests["r5-bound-idle"] = &ManagedTest{
+			ID:             "r5-bound-idle",
+			ProjectID:      storage.DefaultProjectID,
+			Status:         "PENDING",
+			executionSlot:  1,
+			placementState: "bound_idle",
+		}
+		tr.mu.Unlock()
+		if got := primary.srv.highestPinnedPendingWorkerSlot(2, nil); got != 1 {
+			t.Fatalf("highestPinnedPendingWorkerSlot with bound_idle = %d, want 1", got)
+		}
+
+		// Mark slot 1 as draining; unbound runs skip it, while bound_idle on slot 1 can still place there.
+		_ = primary.srv.registerControllerInstanceOnce(context.Background())
+		primary.srv.scaleOutStateMu.Lock()
+		primary.srv.scaleOutState.ManualDrainSlots = []int{1}
+		primary.srv.scaleOutState.DrainingSlots = []int{1}
+		primary.srv.scaleOutStateLoaded = true
+		primary.srv.scaleOutStateMu.Unlock()
+
+		worker1.srv.scaleOutStateMu.Lock()
+		worker1.srv.scaleOutState.ManualDrainSlots = []int{1}
+		worker1.srv.scaleOutState.DrainingSlots = []int{1}
+		worker1.srv.scaleOutStateLoaded = true
+		worker1.srv.scaleOutStateMu.Unlock()
+		_ = worker1.srv.registerControllerInstanceOnce(context.Background())
+
+		sel, err := tr.selectEligibleSlotExcludingForTest(context.Background(), "r5-bound-idle", StartTestOptions{}, false, nil)
+		if err != nil {
+			t.Fatalf("selectEligibleSlotExcludingForTest(bound_idle on draining slot 1): %v", err)
+		}
+		if sel.Candidate == nil || sel.Candidate.Slot != 1 {
+			t.Fatalf("expected draining slot 1 candidate for bound_idle run, got %+v", sel)
+		}
+	})
+
+	t.Run("HighestActiveWorkerSlotContext scans orphaned worker slots >= max_slots", func(t *testing.T) {
+		baseStore := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r5-high-slot.db"))
+		store := &phase5Round5ScaleStateStore{wp32LaunchSlotStore: baseStore, scaleState: storage.DefaultControllerScaleState()}
+		_, _, _, primary, _ := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel)
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		slot3Lease, _ := storage.ExecutionLeaseNameForSlot(3)
+		acq3, term3, err := store.TryAcquireSchedulerLeaseTerm(slot3Lease, "dead-worker-3", now, time.Minute)
+		if err != nil || !acq3 || term3 == nil {
+			t.Fatalf("TryAcquireSchedulerLeaseTerm(slot 3): acq=%v err=%v", acq3, err)
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: "r5-orphan-slot3", ProjectID: storage.DefaultProjectID, Name: "Orphan Slot 3",
+			Status: "QUEUED", StartTime: now, Duration: int64(time.Minute), TotalVUsers: 2,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		held, _, err := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: "r5-orphan-slot3", RefKey: "r5-orphan-slot3", ProjectID: storage.DefaultProjectID,
+			StartTime: now, TargetSlot: 3, GrantOwnerID: term3.OwnerID, GrantGeneration: term3.Generation,
+			GrantID: "grant-orphan-3", ReservedVUsers: 2, WindowStartAt: now, GlobalMaxConcurrentTests: 10,
+		})
+		if err != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, err)
+		}
+		gotMax, err := store.HighestActiveWorkerSlotContext(context.Background())
+		if err != nil || gotMax != 3 {
+			t.Fatalf("HighestActiveWorkerSlotContext = (%d, %v), want (3, nil)", gotMax, err)
+		}
+		primary.srv.scaleOutMaxSlots = 1
+		settings := primary.srv.runner.GetSystemSettings()
+		settings.ControllerScaling.MaxSlots = 1
+		_, _ = primary.srv.runner.UpdateSystemSettings(settings)
+		st, err := primary.srv.reconcileFixedModeManualDrains(context.Background())
+		if err != nil {
+			t.Fatalf("reconcileFixedModeManualDrains: %v", err)
+		}
+		foundSlot3 := false
+		for _, s := range st.DrainingSlots {
+			if s == 3 {
+				foundSlot3 = true
+				break
+			}
+		}
+		if !foundSlot3 {
+			t.Fatalf("expected lowered max_slots=1 to mark orphaned slot 3 draining, got %+v", st.DrainingSlots)
+		}
+	})
+}
+
+type phase5Round5ScaleStateStore struct {
+	*wp32LaunchSlotStore
+	scaleState storage.ControllerScaleState
+}
+
+func (s *phase5Round5ScaleStateStore) GetControllerScaleStateContext(context.Context) (storage.ControllerScaleState, error) {
+	return s.scaleState, nil
+}
+
+func (s *phase5Round5ScaleStateStore) SaveControllerScaleStateIfPrimaryLeaseHeld(_ context.Context, _ string, _ uint64, state storage.ControllerScaleState) (bool, storage.ControllerScaleState, error) {
+	s.scaleState = state
+	return true, state, nil
+}
+
+func effectiveMaxSlotsHelperCheck(s *Server) int {
+	return s.effectiveMaxSlots()
+}

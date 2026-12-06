@@ -157,6 +157,10 @@ func (s *Server) cachedScaleOutState() (storage.ControllerScaleState, bool) {
 	return st, true
 }
 
+type highestActiveWorkerSlotReader interface {
+	HighestActiveWorkerSlotContext(ctx context.Context) (int, error)
+}
+
 func (s *Server) refreshScaleOutStateCache(ctx context.Context) (storage.ControllerScaleState, error) {
 	if s == nil || s.store == nil {
 		return storage.DefaultControllerScaleState(), nil
@@ -168,6 +172,15 @@ func (s *Server) refreshScaleOutStateCache(ctx context.Context) (storage.Control
 	state, err := reader.GetControllerScaleStateContext(ctx)
 	if err != nil {
 		return storage.DefaultControllerScaleState(), err
+	}
+	if slotReader, okS := s.store.(highestActiveWorkerSlotReader); okS && slotReader != nil {
+		if highestSlot, slotErr := slotReader.HighestActiveWorkerSlotContext(ctx); slotErr == nil && highestSlot >= 1 {
+			s.scaleOutStateMu.Lock()
+			if highestSlot+1 > s.maxObservedScaleOutSlots {
+				s.maxObservedScaleOutSlots = min(scaleOutMaxSlotsCap, highestSlot+1)
+			}
+			s.scaleOutStateMu.Unlock()
+		}
 	}
 	if !s.setCachedScaleOutStateIfNewer(state) {
 		cached, _ := s.cachedScaleOutState()
@@ -717,6 +730,11 @@ func (s *Server) reconcileFixedModeManualDrains(ctx context.Context) (storage.Co
 						scanCeiling = *inst.ExecutionSlot + 1
 					}
 				}
+			}
+		}
+		if slotReader, okS := s.store.(highestActiveWorkerSlotReader); okS && slotReader != nil {
+			if highestSlot, slotErr := slotReader.HighestActiveWorkerSlotContext(ctx); slotErr == nil && highestSlot >= maxSlots && highestSlot+1 > scanCeiling {
+				scanCeiling = min(64, highestSlot+1)
 			}
 		}
 		if scanCeiling > 64 {
@@ -1375,7 +1393,7 @@ func (s *Server) highestPinnedPendingWorkerSlot(maxSlots int, manualDrain []int)
 			continue
 		}
 		ps := managedTestEffectivePlacementState(test)
-		if ps != "" && ps != "unbound" {
+		if ps != "" && ps != "unbound" && ps != "bound_idle" {
 			continue
 		}
 		ids = append(ids, test.ID)

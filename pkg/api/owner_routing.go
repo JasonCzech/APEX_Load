@@ -165,12 +165,33 @@ func writeControlSlotOrLeaderErrorForTest(w http.ResponseWriter, tr *TestRunner,
 	}
 }
 
+type remoteStopUnavailableError struct {
+	err error
+}
+
+func (e *remoteStopUnavailableError) Error() string {
+	if e == nil || e.err == nil {
+		return "remote controller stop unavailable"
+	}
+	return e.err.Error()
+}
+
+func (e *remoteStopUnavailableError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
 func writeStopErrorForTest(w http.ResponseWriter, tr *TestRunner, testStatus string, err error) {
+	var stopUnavailable *remoteStopUnavailableError
 	switch {
 	case errors.Is(err, errRunAdoptionHoldStopRetry):
 		writeRunStopRecordRetry(w, "", err)
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
+	case errors.As(err, &stopUnavailable):
+		writeScaleOutUnavailable(w, false, "", 0, err.Error())
 	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):
 		if slotMismatchShouldStampHeader(tr, testStatus) {
 			writeOwnerSlotMismatchConflict(w, err.Error())
@@ -1098,6 +1119,17 @@ func isWebSocketUpgradeRequest(r *http.Request) bool {
 	return r != nil && strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket")
 }
 
+func extendLongSyncWriteDeadline(w http.ResponseWriter, r *http.Request) {
+	if w == nil || r == nil {
+		return
+	}
+	writeDeadline := time.Now().Add(forwardedPeerWriteMinWindow)
+	if callerDeadline, ok := r.Context().Deadline(); ok && callerDeadline.Before(writeDeadline) {
+		writeDeadline = callerDeadline
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(writeDeadline)
+}
+
 func extendForwardedPeerDeadlines(w http.ResponseWriter, r *http.Request) {
 	if w == nil || r == nil {
 		return
@@ -1109,11 +1141,7 @@ func extendForwardedPeerDeadlines(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grantLargeUploadWindow(w, r)
-	writeDeadline := time.Now().Add(forwardedPeerWriteMinWindow)
-	if callerDeadline, ok := r.Context().Deadline(); ok && callerDeadline.Before(writeDeadline) {
-		writeDeadline = callerDeadline
-	}
-	_ = http.NewResponseController(w).SetWriteDeadline(writeDeadline)
+	extendLongSyncWriteDeadline(w, r)
 }
 
 type peerDialError struct {
@@ -1136,10 +1164,42 @@ func isLongForwardedSyncRoute(path string) bool {
 		"/api/v1/scripts/import/enterprise-script-archive",
 		"/api/v1/scripts/import/enterprise-script-archive/validate",
 		"/api/v1/scripts/{id}/diagnose-replay",
-		"/api/v1/scripts/browser-to-http/preview":
+		"/api/v1/scripts/browser-to-http/preview",
+		"/api/v1/tests/{id}/start",
+		"/api/v1/ci/runs",
+		"/api/v1/execution-plans/{id}/runs",
+		"/api/v1/scripts/import/{id}/java-compile":
+		return true
+	}
+	if routePathTemplateMatches("/api/v1/tests/{id}/start", path) ||
+		routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) ||
+		routePathTemplateMatches("/api/v1/scripts/import/{id}/java-compile", path) {
 		return true
 	}
 	return strings.HasPrefix(path, "/api/v1/scripts/") && (strings.HasSuffix(path, "/replay") || strings.HasSuffix(path, "/diagnose-replay"))
+}
+
+func isLongForwardedSyncRouteForMethod(method, path string) bool {
+	if path == "" {
+		return false
+	}
+	if method != "" && !strings.EqualFold(strings.TrimSpace(method), http.MethodPost) {
+		if path == "/api/v1/execution-plans/{id}/runs" || routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) {
+			return false
+		}
+	}
+	return isLongForwardedSyncRoute(path)
+}
+
+func isLongSyncExecutionRequest(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	path := r.URL.Path
+	if _, p, ok := splitMethodPath(r.Pattern); ok && p != "" {
+		path = p
+	}
+	return isLongForwardedSyncRouteForMethod(r.Method, path)
 }
 
 func (s *Server) buildPeerHTTPTransport(headerTimeout time.Duration) (*http.Transport, error) {
@@ -1287,7 +1347,11 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 			routeKey = r.URL.Path
 		}
 	}
-	if isLongForwardedSyncRoute(routeKey) {
+	method := ""
+	if r != nil {
+		method = r.Method
+	}
+	if isLongForwardedSyncRouteForMethod(method, routeKey) {
 		tr, trErr = s.getPeerLongHTTPTransport()
 	} else {
 		tr, trErr = s.getPeerHTTPTransport()
@@ -1694,6 +1758,9 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				return false, true
 			}
 			if target.Local || forceLocalDirect {
+				if isLongSyncExecutionRequest(r) {
+					extendLongSyncWriteDeadline(w, r)
+				}
 				wrapped := &ownerRoutingResponseWriter{w: w, state: attemptState}
 				var capture *localOwnerMismatchCaptureBody
 				if !forceLocalDirect && r.GetBody == nil && isRewindableBoundedOwnerRouteBody(r) {

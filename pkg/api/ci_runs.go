@@ -936,12 +936,17 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 	if !ciRunTerminal(test.Status) {
 		actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 		if err := s.runner.AbortCIRunAsActor(test.ID, abortReason, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
+			var stopUnavailable *remoteStopUnavailableError
 			if errors.Is(err, errRunAdoptionHoldStopRetry) {
 				writeRunStopRecordRetry(w, "failed to abort CI run: ", err)
 				return
 			}
 			if errors.Is(err, errNotExecutionLeader) {
 				writeNotExecutionLeader(w, "", err)
+				return
+			}
+			if errors.As(err, &stopUnavailable) {
+				writeScaleOutUnavailable(w, false, "", 0, "failed to abort CI run: "+err.Error())
 				return
 			}
 			if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {

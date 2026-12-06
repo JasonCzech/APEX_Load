@@ -286,6 +286,29 @@ def _scaleout_slot_leases(sample: dict) -> list[dict]:
     return rows if isinstance(rows, list) else []
 
 
+def _infer_slot_from_leases(owner: str, slot_leases: dict[int, dict]) -> int | None:
+    if not owner:
+        return None
+    for slot, row in slot_leases.items():
+        if row.get("owner") == owner:
+            return slot
+    holder_matches: list[tuple[bool, int]] = []
+    for slot, row in slot_leases.items():
+        holder = row.get("holder")
+        if holder and owner.startswith(holder + "/"):
+            exp = row.get("expires_in")
+            live = isinstance(exp, (int, float)) and exp > 0
+            holder_matches.append((live, slot))
+    if not holder_matches:
+        return None
+    live_slots = [slot for live, slot in holder_matches if live]
+    if len(live_slots) == 1:
+        return live_slots[0]
+    if len(holder_matches) == 1:
+        return holder_matches[0][1]
+    return live_slots[0] if live_slots else holder_matches[0][1]
+
+
 def _i2_scaleout_stale_generation(ev: Evidence) -> dict:
     problems: list[str] = []
     last: dict[str, int] = {}
@@ -313,11 +336,9 @@ def _i2_scaleout_stale_generation(ev: Evidence) -> dict:
             owner = state.get("owner") or ""
             gen_slot = inferred_slot.get(name)
             if gen_slot is None and owner:
-                for slot, row in slot_leases.items():
-                    if row.get("owner") == owner or (row.get("holder") and owner.startswith(row["holder"] + "/")):
-                        gen_slot = slot
-                        inferred_slot[name] = slot
-                        break
+                gen_slot = _infer_slot_from_leases(owner, slot_leases)
+                if gen_slot is not None:
+                    inferred_slot[name] = gen_slot
             if gen_slot is None or gen_slot not in slot_leases:
                 continue
             lease = slot_leases[gen_slot]
@@ -1115,10 +1136,7 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
             owner = gstate.get("owner") or ""
             slot = inferred.get(gname)
             if slot is None and owner:
-                for s, row in slot_leases.items():
-                    if row.get("owner") == owner or (row.get("holder") and owner.startswith(row["holder"] + "/")):
-                        slot = s
-                        break
+                slot = _infer_slot_from_leases(owner, slot_leases)
             if slot is None:
                 continue
             if gname in gen_slot_seen and gen_slot_seen[gname] != slot:

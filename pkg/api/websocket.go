@@ -210,6 +210,24 @@ func (h *Hub) SetFanoutActive(active bool) {
 	}
 }
 
+var wsCloseAsyncSem = make(chan struct{}, 32)
+
+func closeWebSocketConnAsync(conn *websocket.Conn, reason string) {
+	if conn == nil {
+		return
+	}
+	select {
+	case wsCloseAsyncSem <- struct{}{}:
+		go func() {
+			defer func() { <-wsCloseAsyncSem }()
+			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseServiceRestart, reason), time.Now().Add(time.Second))
+			_ = conn.Close()
+		}()
+	default:
+		_ = conn.Close()
+	}
+}
+
 func (h *Hub) Run() {
 	for {
 		select {
@@ -230,10 +248,7 @@ func (h *Hub) Run() {
 				if client.authCancel != nil {
 					client.authCancel()
 				}
-				if client.conn != nil {
-					_ = client.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseServiceRestart, "live fanout disconnected; reconnect"), time.Now().Add(time.Second))
-					_ = client.conn.Close()
-				}
+				closeWebSocketConnAsync(client.conn, "live fanout disconnected; reconnect")
 				close(client.send)
 				client.releaseSlot()
 				slog.Info("rejected fanout-backed websocket client during fanout disconnect", "test_filter", client.testID, "project_filter", client.projectID)
@@ -319,10 +334,7 @@ func (h *Hub) CloseFanoutBackedClients() int {
 	h.clientsMu.RUnlock()
 	for _, c := range targets {
 		c.authCancel()
-		if c.conn != nil {
-			_ = c.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseServiceRestart, "live fanout disconnected; reconnect"), time.Now().Add(time.Second))
-			_ = c.conn.Close()
-		}
+		closeWebSocketConnAsync(c.conn, "live fanout disconnected; reconnect")
 	}
 	return len(targets)
 }

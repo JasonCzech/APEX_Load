@@ -166,16 +166,42 @@ func (s *wp32MemorySlotStore) ResizeTestQuotaReservationIfLeaseHeld(ctx context.
 	return true, &out, nil
 }
 
+func (s *wp32MemorySlotStore) ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, newReservedVUsers int, newWindowEndAt *time.Time) (bool, *storage.TestQuotaReservation, error) {
+	if workerSlot < 1 || workerGeneration == 0 {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	leaseName, err := storage.ExecutionLeaseNameForSlot(workerSlot)
+	if err != nil {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	wState, wFound, wErr := s.SchedulerLeaseStateContext(ctx, leaseName)
+	if wErr != nil || !wFound || wState.Expired || wState.Generation != workerGeneration {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	s.qmu.Lock()
+	res, ok := s.quotas[testID]
+	currentSlot := 0
+	if ok && res != nil {
+		currentSlot = res.ExecutionSlot
+	}
+	s.qmu.Unlock()
+	if ok && currentSlot != workerSlot {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	return s.ResizeTestQuotaReservationIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, newReservedVUsers, newWindowEndAt)
+}
+
 func (s *wp32MemorySlotStore) ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, workerSlot int, workerGeneration uint64, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *storage.TestQuotaReservation, error) {
-	if workerSlot >= 1 {
-		leaseName, err := storage.ExecutionLeaseNameForSlot(workerSlot)
-		if err != nil {
-			return true, nil, storage.ErrTestQuotaReservationConflict
-		}
-		wState, wFound, wErr := s.SchedulerLeaseStateContext(ctx, leaseName)
-		if wErr != nil || !wFound || wState.Expired || wState.Generation != workerGeneration {
-			return true, nil, storage.ErrTestQuotaReservationConflict
-		}
+	if workerSlot < 1 || workerGeneration == 0 {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	leaseName, err := storage.ExecutionLeaseNameForSlot(workerSlot)
+	if err != nil {
+		return true, nil, storage.ErrTestQuotaReservationConflict
+	}
+	wState, wFound, wErr := s.SchedulerLeaseStateContext(ctx, leaseName)
+	if wErr != nil || !wFound || wState.Expired || wState.Generation != workerGeneration {
+		return true, nil, storage.ErrTestQuotaReservationConflict
 	}
 	return s.ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx, primaryOwnerID, primaryGeneration, testID, targetReservedVUsers, floorVUsers, restoredWindowEndAt, updateWindowEnd)
 }
@@ -185,6 +211,7 @@ func (s *wp32MemorySlotStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx co
 	if err != nil || !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(primaryOwnerID) || state.Generation != primaryGeneration {
 		return false, nil, nil
 	}
+	rec, _ := s.SQLiteStore.GetTest(testID)
 	s.qmu.Lock()
 	defer s.qmu.Unlock()
 	res, exists := s.quotas[testID]
@@ -195,6 +222,12 @@ func (s *wp32MemorySlotStore) ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx co
 	res.ReservedVUsers = effective
 	if updateWindowEnd {
 		res.WindowEndAt = cloneTimePtr(restoredWindowEndAt)
+		if rec != nil && rec.CapacityWindowEndAt != nil && !rec.CapacityWindowEndAt.IsZero() {
+			persistedEnd := rec.CapacityWindowEndAt.UTC()
+			if res.WindowEndAt == nil || persistedEnd.After(*res.WindowEndAt) {
+				res.WindowEndAt = &persistedEnd
+			}
+		}
 	}
 	res.UpdatedAt = time.Now().UTC()
 	out := *res

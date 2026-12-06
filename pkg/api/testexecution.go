@@ -2831,7 +2831,9 @@ func (tr *TestRunner) ReconcilePendingTests() {
 	if err := tr.recoverSequentialExecutionPlanRunsWithTerm(leaseTerm); err != nil {
 		slog.Error("failed to recover sequential execution-plan runs", "error", err)
 		tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
-		return
+		if !executionPlanOnlyDeferredStarts(err) {
+			return
+		}
 	}
 	tr.promotePendingTests()
 	tr.refreshPendingQueueMetadata()
@@ -3937,7 +3939,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 				adjs = append(adjs, prevAdj)
 			}
 			merged := tr.ensureQuotaShrinkAdjustment(id, floor, true, adjs...)
-			_ = tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), merged, floor, false)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(merged, floor, false)
 		}
 		return nil, nil
 	}
@@ -5432,9 +5434,7 @@ func (tr *TestRunner) rollbackDurationReservation(test *ManagedTest, appliedDura
 		return err
 	}
 	if quotaAdj.applied {
-		if relErr := tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floorVUsers); relErr != nil {
-			return fmt.Errorf("release duration quota reservation: %w", relErr)
-		}
+		tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floorVUsers, true)
 	}
 	return nil
 }
@@ -5988,26 +5988,26 @@ func (tr *TestRunner) ResumeTest(id string) error {
 		tr.mu.Lock()
 		if !tr.isExecutionLeader() {
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, windowExtended)
 			return errNotExecutionLeader
 		}
 		test, ok = tr.tests[id]
 		if !ok {
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, 0, windowExtended)
 			return fmt.Errorf("test not found: %s", id)
 		}
 		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
 			floor := activeAndRampFloorVUsersLocked(test)
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
 			return err
 		}
 		proposal, pauseDelta, err = buildResumeProposalLocked(test)
 		if err != nil {
 			floor := activeAndRampFloorVUsersLocked(test)
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
 			return err
 		}
 	}
@@ -6015,19 +6015,19 @@ func (tr *TestRunner) ResumeTest(id string) error {
 		if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
 			floor := activeAndRampFloorVUsersLocked(test)
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
 			return err
 		}
 		if blocked, reason := tr.evaluateQuotaBlockWithLaunchEvidenceLocked(proposal, test.ID, now, evidence); blocked {
 			floor := activeAndRampFloorVUsersLocked(test)
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
 			return fmt.Errorf("resume admission blocked: %s", reason)
 		}
 		if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
 			floor := activeAndRampFloorVUsersLocked(test)
 			tr.mu.Unlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
 			return err
 		}
 	}
@@ -6039,7 +6039,7 @@ func (tr *TestRunner) ResumeTest(id string) error {
 			tr.mu.RLock()
 			floor := activeAndRampFloorVUsersLocked(test)
 			tr.mu.RUnlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
 		}
 		var uncertain *distributedPauseUncertainError
 		if errors.As(err, &uncertain) {
@@ -6053,7 +6053,7 @@ func (tr *TestRunner) ResumeTest(id string) error {
 		floor := activeAndRampFloorVUsersLocked(test)
 		tr.mu.Unlock()
 		if quotaAdj.applied {
-			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, true)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
 		}
 		if rollbackErr := tr.applyPause(test, multiEngine, backend); rollbackErr != nil {
 			controlErr := errors.Join(errNotExecutionLeader, fmt.Errorf("pause backend after leadership loss: %w", rollbackErr))
@@ -6067,7 +6067,7 @@ func (tr *TestRunner) ResumeTest(id string) error {
 		floor := activeAndRampFloorVUsersLocked(test)
 		tr.mu.Unlock()
 		if quotaAdj.applied {
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
 		}
 		if rollbackErr := tr.applyPause(test, multiEngine, backend); rollbackErr != nil {
 			controlErr := errors.Join(fmt.Errorf("test changed while resume was being applied"), fmt.Errorf("pause backend: %w", rollbackErr))
@@ -6651,9 +6651,8 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 				}
 			}
 		}
-		if dispatchErr != nil || transitionedPending {
-			tr.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(test.ID, dispatchErr, leaseTerm)
-		}
+		_ = transitionedPending
+		tr.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(test.ID, dispatchErr, leaseTerm)
 		return
 	}
 	startable := current == test && test.executionGeneration == leaseTerm.generation &&

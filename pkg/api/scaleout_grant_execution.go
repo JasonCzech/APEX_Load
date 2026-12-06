@@ -378,6 +378,7 @@ func (tr *TestRunner) tryRelayRemoteStopFromPrimary(ctx context.Context, id stri
 	var resp struct {
 		OK    bool   `json:"ok"`
 		Error string `json:"error,omitempty"`
+		Code  string `json:"code,omitempty"`
 	}
 	status, err := tr.peerCommandCaller(ctx, slot, "stop-test", stopTestPeerCommandRequest{
 		TestID: resolvedID,
@@ -387,13 +388,22 @@ func (tr *TestRunner) tryRelayRemoteStopFromPrimary(ctx context.Context, id stri
 	}, &resp, internalCommandMaxBodyBytes)
 	tr.refreshTestProjectionFromStore(resolvedID)
 	if err != nil {
-		return true, err
+		return true, &remoteStopUnavailableError{err: err}
 	}
 	if status >= http.StatusBadRequest {
-		if resp.Error != "" {
-			return true, errors.New(resp.Error)
+		msg := firstNonEmpty(strings.TrimSpace(resp.Error), fmt.Sprintf("remote stop-test on slot %d returned HTTP %d", slot, status))
+		switch strings.TrimSpace(resp.Code) {
+		case "run_stop_record_retry":
+			return true, &wrappedStartErrorMessage{sentinel: errRunAdoptionHoldStopRetry, message: msg}
+		case "not_execution_leader":
+			return true, &wrappedStartErrorMessage{sentinel: errNotExecutionLeader, message: msg}
+		case "owner_slot_mismatch":
+			return true, &wrappedStartErrorMessage{sentinel: errWrongExecutionSlot, message: msg}
 		}
-		return true, fmt.Errorf("remote stop-test on slot %d returned HTTP %d", slot, status)
+		if status == http.StatusServiceUnavailable {
+			return true, &remoteStopUnavailableError{err: errors.New(msg)}
+		}
+		return true, errors.New(msg)
 	}
 	return true, nil
 }
@@ -851,6 +861,11 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 		return false, nil
 	}
 	if !resp.Accepted && resp.ErrorCode != "" {
+		if resp.ErrorCode == "execution_term_ended" {
+			return false, &remoteGrantAdmissionUnavailableError{
+				message: firstNonEmpty(strings.TrimSpace(resp.ErrorMessage), fmt.Sprintf("worker slot %d execution term ended while evaluating grant %s", req.GrantSlot, req.GrantID)),
+			}
+		}
 		if resp.ErrorCode == "no_usable_generator" {
 			tr.setSlotGeneratorWaitBackoff(req.GrantSlot)
 			tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
@@ -1720,7 +1735,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		testID := req.TestID
 		s.launchBackground(func() {
 			delay := 50 * time.Millisecond
-			for tr.executionLeaseTermCurrent(termCopy) {
+			for tr.executionSlotRetryAllowed(termCopy) {
 				retryErr := tr.resumePendingScriptShakeoutOutcome(testID, &termCopy)
 				if retryErr == nil {
 					if clearGrant {
@@ -1745,7 +1760,13 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				if !durableBackgroundRetryable(retryErr) {
 					return
 				}
-				time.Sleep(delay)
+				timer := time.NewTimer(delay)
+				select {
+				case <-tr.shutdownDone():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
 				delay = min(delay*2, time.Second)
 			}
 		})
@@ -2274,6 +2295,7 @@ func (tr *TestRunner) reconcileStaleRemoteGrantForTest(ctx context.Context, test
 	}
 	if voided || voidErr == nil {
 		tr.refreshTestProjectionFromStore(testID)
+		tr.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID, nil, primaryTerm)
 	}
 	tr.mu.RLock()
 	stillGranted := managedTestEffectivePlacementState(tr.tests[testID]) == "granted"
@@ -2406,6 +2428,7 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 							}
 							s.runner.mu.Unlock()
 							if pendingErr == nil {
+								s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(row.testID, nil, primaryTerm)
 								s.runner.ReconcilePendingTests()
 							}
 						}

@@ -429,25 +429,38 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 	if len(partition.conflicts) > 0 {
 		return fmt.Errorf("slot %d generator target configuration conflict: %s", slot, strings.Join(partition.conflicts, "; "))
 	}
+	s.slotTargetBindMu.Lock()
+	if !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != slot {
+		s.slotTargetBindMu.Unlock()
+		return nil
+	}
 	backend, hasDist := s.runner.getExecutionBackend().(*distributedExecutionBackend)
+	shouldRunOnce := false
+	shouldTrigger := false
 	if s.generatorDiscovery != nil {
 		if hasDist && backend != nil && backend.ActivateSlotBinding(slot) {
 			s.generatorDiscovery.invalidateApplied()
 		}
 		if s.generatorDiscovery.reconfigureForSlot(partition.staticTargets, partition.discoverySpecs, partition.otherSlotAddresses) {
-			if hasDist && backend != nil {
+			if hasDist && backend != nil && len(partition.discoverySpecs) == 0 {
 				backend.BindSlotTargets(slot, partition.staticTargets)
 			}
 			if s.runner.holdsExecutionLeadership() {
-				discoverCtx, cancel := context.WithTimeout(context.Background(), generatorDiscoveryResolveTimeout+time.Second)
-				s.generatorDiscovery.runOnce(discoverCtx)
-				cancel()
+				shouldRunOnce = true
 			} else {
-				s.generatorDiscovery.trigger()
+				shouldTrigger = true
 			}
 		}
 	} else if hasDist && backend != nil {
 		backend.BindSlotTargets(slot, partition.staticTargets)
+	}
+	s.slotTargetBindMu.Unlock()
+	if shouldRunOnce {
+		discoverCtx, cancel := context.WithTimeout(context.Background(), generatorDiscoveryResolveTimeout+time.Second)
+		s.generatorDiscovery.runOnce(discoverCtx)
+		cancel()
+	} else if shouldTrigger {
+		s.generatorDiscovery.trigger()
 	}
 	return nil
 }
@@ -456,6 +469,8 @@ func (s *Server) clearBoundSlotGeneratorTargets() {
 	if s == nil {
 		return
 	}
+	s.slotTargetBindMu.Lock()
+	defer s.slotTargetBindMu.Unlock()
 	s.reverseLifecycleMu.Lock()
 	defer s.reverseLifecycleMu.Unlock()
 	if s.reverseGenerators != nil {

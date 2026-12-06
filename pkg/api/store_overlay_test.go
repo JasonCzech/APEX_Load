@@ -4756,6 +4756,15 @@ func (o *sqliteStoreOverlay) HideEvaluationJob(a0 string, a1 string, a2 time.Tim
 	return o.base().HideEvaluationJob(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) HighestActiveWorkerSlotContext(a0 context.Context) (int, error) {
+	if fake, ok := o.fake.(interface {
+		HighestActiveWorkerSlotContext(context.Context) (int, error)
+	}); ok {
+		return fake.HighestActiveWorkerSlotContext(a0)
+	}
+	return o.base().HighestActiveWorkerSlotContext(a0)
+}
+
 func (o *sqliteStoreOverlay) HoldRunArchiveReplicaFloor(a0 string, a1 string, a2 string, a3 string, a4 string, a5 int, a6 string, a7 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		HoldRunArchiveReplicaFloor(string, string, string, string, string, int, string, string) (bool, error)
@@ -7428,6 +7437,15 @@ func (o *sqliteStoreOverlay) ResetUnboundIntendedSlotsContext(a0 context.Context
 		return fake.ResetUnboundIntendedSlotsContext(a0)
 	}
 	return o.base().ResetUnboundIntendedSlotsContext(a0)
+}
+
+func (o *sqliteStoreOverlay) ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int, a5 uint64, a6 int, a7 *time.Time) (bool, *storage.TestQuotaReservation, error) {
+	if fake, ok := o.fake.(interface {
+		ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(context.Context, string, uint64, string, int, uint64, int, *time.Time) (bool, *storage.TestQuotaReservation, error)
+	}); ok {
+		return fake.ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+	}
+	return o.base().ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
 }
 
 func (o *sqliteStoreOverlay) ResizeTestQuotaReservationIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 int, a5 *time.Time) (bool, *storage.TestQuotaReservation, error) {

@@ -226,6 +226,7 @@ type Server struct {
 	capacityHeartbeatProbe            func(string) bool
 	reverseGenerators                 *generatorrpc.ReverseRegistry
 	reverseLifecycleMu                sync.Mutex
+	slotTargetBindMu                  sync.Mutex
 	reverseTargetMu                   sync.RWMutex
 	reverseTargetSessions             map[string]map[string]struct{}
 	reverseEnrollmentMu               sync.Mutex
@@ -978,6 +979,7 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.scaleOutEnabled = cfg.ScaleOutEnabled
 	runner.scaleOutMaxSlots = cfg.ScaleOutMaxSlots
 	runner.slotCandidateProvider = s.listSlotPlacementCandidates
+	runner.boundSlotCandidateProvider = s.listSlotPlacementCandidatesForBoundSlot
 	runner.scaleOutDemandHook = s.noteScaleOutDemand
 	runner.rawGeneratorTargetsFn = func() []string { return append([]string(nil), s.rawGeneratorTargets...) }
 	runner.peerCommandCaller = s.postInternalPeerCommand

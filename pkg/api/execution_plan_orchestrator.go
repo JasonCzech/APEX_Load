@@ -1039,7 +1039,13 @@ func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryHoldingWithTerm(run *sto
 		}
 		delay := executionPlanRetryInitialDelay
 		for allowed() {
-			time.Sleep(delay)
+			timer := time.NewTimer(delay)
+			select {
+			case <-tr.shutdownDone():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 			if !allowed() {
 				return
 			}
@@ -1186,6 +1192,8 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			}
 			if test != nil {
 				if failErr := tr.failExecutionPlanStagedTestWithTerm(testID, err.Error(), leaseTerm, test.MaterializationKey); failErr != nil {
+					tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+					tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 					return errors.Join(err, failErr)
 				}
 			}
@@ -1224,6 +1232,7 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 				return errNotExecutionLeader
 			}
 			cleanupErr := tr.failExecutionPlanStagedTestWithTerm(test.ID, "execution-plan run is no longer active", leaseTerm, test.MaterializationKey)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 			return errors.Join(fmt.Errorf("execution-plan run %s is no longer active", runID), cleanupErr)
 		}
 		if st.leaseTerm != leaseTerm || st.statuses[idx].TestID != test.ID || !tr.executionLeaseTermCurrent(leaseTerm) {
@@ -1237,9 +1246,13 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			tr.seqMu.Unlock()
 			cleanupErr := tr.abortExecutionPlanStagedTestWithTerm(test.ID, stopDetail, leaseTerm, test.MaterializationKey)
 			if err := tr.skipStoppedPlanEntryWithTerm(runID, idx, leaseTerm); err != nil {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 				return errors.Join(err, cleanupErr)
 			}
 			if cleanupErr != nil {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 				return cleanupErr
 			}
 			continue
@@ -1282,15 +1295,14 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			// while the state is this term's.
 			tr.dropSequentialPlanTestMappingWithTerm(runID, test.ID, leaseTerm)
 			if failErr := tr.failExecutionPlanStagedTestWithTerm(test.ID, err.Error(), leaseTerm, test.MaterializationKey); failErr != nil {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 				return errors.Join(err, failErr)
 			}
 			halted, recordErr := tr.recordPlanEntryFailureWithTerm(runID, idx, entry, err.Error(), leaseTerm)
 			if recordErr != nil {
-				tr.seqMu.Lock()
-				if current := tr.seqPlanRuns[runID]; current != nil && current.leaseTerm == leaseTerm && idx < len(current.statuses) {
-					tr.seqPlanByTest[test.ID] = runID
-				}
-				tr.seqMu.Unlock()
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 				return recordErr
 			}
 			if halted {

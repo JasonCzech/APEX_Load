@@ -182,6 +182,7 @@ func (d *generatorDiscovery) clearForStandby() {
 		return
 	}
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.generation++
 	d.static = nil
 	d.specs = nil
@@ -189,7 +190,6 @@ func (d *generatorDiscovery) clearForStandby() {
 	d.lastApplied = ""
 	d.lastComplete = false
 	d.lastResolved = 0
-	d.mu.Unlock()
 	if d.backend != nil {
 		d.backend.SetTargets(nil)
 	}

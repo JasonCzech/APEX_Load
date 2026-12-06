@@ -985,6 +985,65 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(verdicts_m["I6"]["status"], "PASS")
         self.assertEqual(verdicts_m["I7"]["status"], "FAIL")  # extra-0 missing failover despite failover_slots=[0,1]
 
+    def test_s15_expired_slot1_holder_reused_as_slot0_passes_s3_and_i2(self):
+        # Simulate S15 restart: controller-3 held slot 1 in scale-out phase, then
+        # became slot 0 holder on single-slot restart while the expired slot-1
+        # lease row still records holder="controller-3". Generators 3 & 4 keep
+        # slot 1's exact owner and must resolve to slot 1 rather than matching
+        # slot 0 via holder prefix first.
+        slot0_before = "controller-2/old-id/abc/1"
+        slot1_owner = "controller-3/old-slot1/def/2"
+        slot0_after = "controller-3/new-slot0/ghi/1"
+        tl = [
+            {
+                "utc": "2026-12-06T21:06:15Z",
+                "t": T0,
+                "scaleout": {
+                    "at": T0,
+                    "instances": [
+                        {"id": "controller-2/old-id", "slot": 0, "state": "accepting"},
+                        {"id": "controller-3/old-slot1", "slot": 1, "state": "accepting"},
+                    ],
+                    "slot_leases": [
+                        {"slot": 0, "generation": 1, "holder": "controller-2", "owner": slot0_before, "expires_in": 25.0},
+                        {"slot": 1, "generation": 2, "holder": "controller-3", "owner": slot1_owner, "expires_in": 25.0},
+                    ],
+                    "tests": [],
+                },
+                "generators": {
+                    "generator-1": {"generation": 1, "owner": slot0_before},
+                    "generator-3": {"generation": 2, "owner": slot1_owner},
+                },
+            },
+            {
+                "utc": "2026-12-06T21:06:22Z",
+                "t": T0 + 7,
+                "scaleout": {
+                    "at": T0 + 7,
+                    "instances": [
+                        {"id": "controller-3/new-slot0", "slot": 0, "state": "accepting"},
+                    ],
+                    "slot_leases": [
+                        {"slot": 0, "generation": 2, "holder": "controller-3", "owner": slot0_after, "expires_in": 29.0},
+                        {"slot": 1, "generation": 2, "holder": "controller-3", "owner": slot1_owner, "expires_in": -10.8},
+                    ],
+                    "tests": [],
+                },
+                "generators": {
+                    "generator-1": {"generation": 2, "owner": slot0_after},
+                    "generator-3": {"generation": 2, "owner": slot1_owner},
+                },
+            },
+        ]
+        verdicts, _ = self.verdicts(
+            timeline=tl,
+            expect={"scaleout": True, "load": "any", "terminal": ["COMPLETE"]},
+            final_test={"status": "COMPLETE", "execution_slot": 0},
+        )
+        self.assertEqual(verdicts["I2"]["status"], "PASS", verdicts["I2"])
+        self.assertEqual(verdicts["S3"]["status"], "PASS", verdicts["S3"])
+        self.assertEqual(verdicts["S3"]["metrics"]["generator_slots"]["generator-3"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

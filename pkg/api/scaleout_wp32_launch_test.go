@@ -1382,3 +1382,58 @@ func TestScaleOutWP32UnreachableWorkerAvoidedAndPinnedWait(t *testing.T) {
 		t.Fatalf("pinned selection = %+v, want nil Candidate with ControllerCapacityWait=true and IntendedSlot=1", pinnedSel)
 	}
 }
+
+func (s *wp32LaunchSlotStore) CheckWorkerSlotEmptinessContext(ctx context.Context, slot int) (storage.WorkerSlotEmptiness, error) {
+	empty, err := s.SQLiteStore.CheckWorkerSlotEmptinessContext(ctx, slot)
+	if err != nil {
+		return empty, err
+	}
+	leaseName, lErr := storage.ExecutionLeaseNameForSlot(slot)
+	if lErr == nil {
+		if lState, found, _ := s.SchedulerLeaseStateContext(ctx, leaseName); found && !lState.Expired {
+			empty.LiveLease = true
+		}
+	}
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	for tid, p := range s.placements {
+		if p.GrantSlot == slot && p.PlacementState == "granted" {
+			empty.PendingGrants++
+		}
+		if p.ExecutionSlot == slot && (p.PlacementState == "in_window" || p.PlacementState == "bound_idle") {
+			rec, _ := s.SQLiteStore.GetTest(tid)
+			if rec == nil || !isTerminalTestStatus(rec.Status) || p.PlacementState == "in_window" {
+				empty.ActiveTests++
+			}
+		}
+	}
+	for _, q := range s.quotas {
+		if q != nil && q.ExecutionSlot == slot {
+			empty.QuotaReservations++
+		}
+	}
+	return empty, nil
+}
+
+func (s *wp32LaunchSlotStore) HighestActiveWorkerSlotContext(ctx context.Context) (int, error) {
+	maxSlot, err := s.SQLiteStore.HighestActiveWorkerSlotContext(ctx)
+	if err != nil {
+		return 0, err
+	}
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	for _, p := range s.placements {
+		if p.GrantSlot >= 1 && p.PlacementState == "granted" && p.GrantSlot > maxSlot {
+			maxSlot = p.GrantSlot
+		}
+		if p.ExecutionSlot >= 1 && (p.PlacementState == "in_window" || p.PlacementState == "bound_idle") && p.ExecutionSlot > maxSlot {
+			maxSlot = p.ExecutionSlot
+		}
+	}
+	for _, q := range s.quotas {
+		if q != nil && q.ExecutionSlot >= 1 && q.ExecutionSlot > maxSlot {
+			maxSlot = q.ExecutionSlot
+		}
+	}
+	return maxSlot, nil
+}

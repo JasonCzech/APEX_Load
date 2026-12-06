@@ -308,9 +308,10 @@ type TestRunner struct {
 	grantFirstSeenAt          map[string]time.Time
 	wokenGrantIDs             map[string]struct{}
 	refusedWorkerGrants       map[string]executeStartGrantResponse
-	inFlightGrants            map[string]struct{}
-	slotCandidateProvider     func(ctx context.Context) ([]slotPlacementCandidate, int, error)
-	scaleOutDemandHook        func(reason string)
+	inFlightGrants             map[string]struct{}
+	slotCandidateProvider      func(ctx context.Context) ([]slotPlacementCandidate, int, error)
+	boundSlotCandidateProvider func(ctx context.Context, boundSlot int) ([]slotPlacementCandidate, int, error)
+	scaleOutDemandHook         func(reason string)
 	rawGeneratorTargetsFn     func() []string
 	peerCommandCaller         func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
 	// allowRetainedCredentialTransportEdits mirrors
@@ -435,6 +436,7 @@ type TestRunner struct {
 	scriptShakeoutFingerprintKey [32]byte
 	terminalRetryMu              sync.Mutex
 	terminalRetrying             map[string]struct{}
+	pendingQuotaReleases         map[string]pendingQuotaReleaseRetry
 	// stopTeardownRetries records the strongest pending teardown intent per
 	// test. Versioning lets the deduplicated worker detect a force-abort upgrade
 	// that arrives while a graceful attempt is in flight before it retires.
@@ -2539,6 +2541,7 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 		dynatraceOAuthTokens:         make(map[string]dynatraceOAuthToken),
 		scriptShakeoutFingerprintKey: newScriptShakeoutFingerprintKey(),
 		terminalRetrying:             make(map[string]struct{}),
+		pendingQuotaReleases:         make(map[string]pendingQuotaReleaseRetry),
 		stopTeardownRetries:          make(map[string]stopTeardownRetryIntent),
 		fleetStore:                   store,
 		execution:                    localExecutionBackend{},
