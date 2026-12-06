@@ -117,3 +117,34 @@ it('leads with the HTTP version mix only when HTTP/3 was in play', () => {
   expect(container.textContent).not.toContain('HTTP versions')
   act(() => root.unmount())
 })
+
+it('leaves evidence coverage, its findings and the run validity to the header Confidence chip on the page', () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const report = {
+    manifest: { termination_reason: 'completed', completed_at: '2026-09-06T00:05:00Z', provenance: { duration: '5m', started_at: '2026-09-06T00:00:00Z', total_vusers: 10 } },
+    overview: { transactions: 40, peak_active_vusers: 10 },
+    completeness: { score_pct: 85, status: 'needs_review', findings: [{ dimension: 'telemetry_gaps', severity: 'warning', penalty: 15, message: 'Interval summaries do not include telemetry health samples.' }] },
+    validity: { verdict: 'suspect', reasons: ['generator CPU saturated'], rules_version: '1', windows: [], limitations: [] },
+  } as unknown as RunArchiveReport
+  // Without the chip (export preview, command center) the summary keeps them.
+  act(() => root.render(<RunOutcomeSummary report={report} />))
+  expect(container.textContent).toContain('85% of expected captured evidence')
+  expect(container.textContent).toContain('Interval summaries do not include telemetry health samples.')
+  expect(container.textContent).toContain('Run validity is suspect')
+  act(() => root.render(<RunOutcomeSummary report={report} confidenceLevel="review" />))
+  expect(container.textContent).not.toContain('85%')
+  expect(container.textContent).not.toContain('Evidence coverage')
+  expect(container.textContent).not.toContain('Interval summaries do not include telemetry health samples.')
+  expect(container.textContent).not.toContain('Suspect run')
+  expect(container.textContent).not.toContain('Run validity is suspect')
+  // A limitation the chip does not carry stays.
+  expect(container.textContent).toContain('Only 40 archive records were captured.')
+  expect(container.textContent).not.toContain('Confidence is low')
+  // Low confidence keeps one line.
+  act(() => root.render(<RunOutcomeSummary report={report} confidenceLevel="low" />))
+  expect(container.textContent?.split('Confidence is low')).toHaveLength(2)
+  act(() => root.render(<RunOutcomeSummary report={{ ...report, overview: { transactions: 500, peak_active_vusers: 10 } } as unknown as RunArchiveReport} confidenceLevel="review" />))
+  expect(container.querySelector('[aria-label="Evidence limitations"]')).toBeNull()
+  act(() => root.unmount())
+})

@@ -47,8 +47,10 @@ const sameFinding = (a: ReportFinding, b: ReportFinding) => a.title === b.title 
 // keeping every other annotation as it stands; a concurrent save is read
 // again and retried, at most three times. A save the server kept before it
 // refused (the verdict changed meanwhile) is not added twice.
-export async function appendReportFinding(testId: string, lens: string, finding: ReportFinding): Promise<ReportAnnotations> {
-  const path = `/tests/${encodeURIComponent(testId)}/report/annotations?profile=${encodeURIComponent(lens)}`
+// population is the page's metric population, so the narrative read (and
+// resent) is the one the page shows, with the population it was written for.
+export async function appendReportFinding(testId: string, lens: string, finding: ReportFinding, population?: string): Promise<ReportAnnotations> {
+  const path = `/tests/${encodeURIComponent(testId)}/report/annotations?profile=${encodeURIComponent(lens)}${population ? `&population=${encodeURIComponent(population)}` : ''}`
   let latest = (await request<ReportAnnotationsResponse>(path)).annotations
   for (let attempt = 0; ; attempt += 1) {
     if (attempt > 0 && (latest.findings || []).some(existing => sameFinding(existing, finding))) return latest
@@ -62,6 +64,7 @@ export async function appendReportFinding(testId: string, lens: string, finding:
       verdict_explanation: latest.verdict_explanation || '',
       expected_verdict_updated_at: latest.verdict_updated_at,
       findings: [...(latest.findings || []), finding],
+      narrative_population: latest.narrative_population,
     }
     try {
       return (await request<ReportAnnotationsResponse>(path, { method: 'PUT', body: JSON.stringify(body) })).annotations

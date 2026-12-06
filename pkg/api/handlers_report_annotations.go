@@ -33,10 +33,16 @@ type reportAnnotationsRequest struct {
 	// another audience changed it since. Omitted by older clients.
 	ExpectedVerdictUpdatedAt *time.Time      `json:"expected_verdict_updated_at,omitempty"`
 	Findings                 []ReportFinding `json:"findings"`
+	// NarrativePopulation is the population (action, transaction or unknown)
+	// the analyst was reading while writing the narrative. Omitted by older
+	// clients, whose narrative was edited from the run's default population.
+	NarrativePopulation string `json:"narrative_population,omitempty"`
 }
 
 // handleGetReportAnnotations returns the analyst commentary for a test+profile,
 // seeding generated defaults from the archived report when none are saved.
+// population selects the metric population a generated narrative states, with
+// the report route's values; a saved narrative keeps its own population.
 func (s *Server) handleGetReportAnnotations(w http.ResponseWriter, r *http.Request) {
 	testID := r.PathValue("id")
 	if _, ok := s.runner.GetTest(testID); !ok {
@@ -44,8 +50,15 @@ func (s *Server) handleGetReportAnnotations(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	profile := r.URL.Query().Get("profile")
+	population, ok := parseOptionalReportPopulation(w, r)
+	if !ok {
+		return
+	}
 
 	report := s.tryBuildRunArchiveReport(r.Context(), testID)
+	if report != nil {
+		report.SelectedPopulation = population
+	}
 	annotations, err := resolveReportAnnotations(s.store, report, testID, profile)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load report commentary: "+err.Error())
@@ -98,19 +111,73 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	previous, err := loadReportAnnotations(s.store, testID, profile)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load report commentary: "+err.Error())
+		return
+	}
+	// Text already stored stays as stored. Text new to the row that is
+	// generated text sent back unedited is stored empty, so it keeps
+	// regenerating for whichever population a page later asks for. The
+	// archive report is built only when new text needs that comparison;
+	// without it, new text is stored as sent.
+	narrative := strings.TrimSpace(req.ExecutiveNarrative)
+	unchangedNarrative := previous != nil && narrative != "" && previous.ExecutiveNarrative == narrative
+	newComment := func(id, text string) bool {
+		return strings.TrimSpace(text) != "" && (previous == nil || previous.SectionComments[id] != text)
+	}
+	needsReport := narrative != "" && !unchangedNarrative
+	for id, text := range req.SectionComments {
+		needsReport = needsReport || newComment(id, text)
+	}
+	var report *RunArchiveReport
+	var generated []*ReportAnnotations
+	if needsReport {
+		if report = s.tryBuildRunArchiveReport(r.Context(), testID); report != nil {
+			generated = generatedReportAnnotations(report, testID, profile)
+		}
+	}
+	var generatedNarrative *ReportAnnotations
+	if !unchangedNarrative {
+		generatedNarrative = matchGeneratedNarrative(narrative, generated)
+	}
+	storedNarrative, narrativePopulation := narrative, ""
+	switch {
+	case generatedNarrative != nil:
+		storedNarrative = ""
+	case narrative == "" || profile == "audit":
+		// The audit narrative states no population figures.
+	case unchangedNarrative:
+		// An unchanged saved narrative keeps the population it was written
+		// for, whatever population the page shows now.
+		narrativePopulation = previous.NarrativePopulation
+	default:
+		// An older client sends no population: it edited the narrative
+		// generated for the run's default population.
+		narrativePopulation = firstNonEmpty(strings.TrimSpace(req.NarrativePopulation), reportDefaultPopulation(report))
+	}
+	storedComments := make(map[string]string, len(req.SectionComments))
+	for id, text := range req.SectionComments {
+		if newComment(id, text) && isGeneratedSectionComment(id, text, generated) {
+			text = ""
+		}
+		storedComments[id] = text
+	}
+
 	_, actorSubject, actorDisplay := s.resolveAuditActor(r)
 	ann := &ReportAnnotations{
-		TestID:             testID,
-		Profile:            profile,
-		Title:              strings.TrimSpace(req.Title),
-		PreparedBy:         strings.TrimSpace(req.PreparedBy),
-		ExecutiveNarrative: strings.TrimSpace(req.ExecutiveNarrative),
-		SectionComments:    req.SectionComments,
-		VerdictOverride:    verdictOverride,
-		VerdictExplanation: verdictExplanation,
-		Findings:           normalizeReportFindings(req.Findings),
-		UpdatedAt:          time.Now().UTC(),
-		UpdatedBy:          firstNonEmpty(actorDisplay, actorSubject),
+		TestID:              testID,
+		Profile:             profile,
+		Title:               strings.TrimSpace(req.Title),
+		PreparedBy:          strings.TrimSpace(req.PreparedBy),
+		ExecutiveNarrative:  storedNarrative,
+		NarrativePopulation: narrativePopulation,
+		SectionComments:     storedComments,
+		VerdictOverride:     verdictOverride,
+		VerdictExplanation:  verdictExplanation,
+		Findings:            normalizeReportFindings(req.Findings),
+		UpdatedAt:           time.Now().UTC(),
+		UpdatedBy:           firstNonEmpty(actorDisplay, actorSubject),
 	}
 	if _, err := marshalReportAnnotations(ann); err != nil {
 		if errors.Is(err, errReportAnnotationsTooLarge) {
@@ -139,6 +206,12 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusConflict, "report commentary changed since it was loaded; reload the latest revision before saving")
 		return
 	}
+	// The response shows the text the editor sent; generated text stays
+	// generated in storage only.
+	if generatedNarrative != nil {
+		ann.ExecutiveNarrative, ann.NarrativePopulation = narrative, generatedNarrative.NarrativePopulation
+	}
+	ann.SectionComments = req.SectionComments
 
 	if verdictChanged {
 		currentVerdict = &runReportVerdict{

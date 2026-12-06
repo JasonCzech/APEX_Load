@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -318,5 +319,256 @@ func TestReportAnnotationsSaveForDeletedRunIsNotFound(t *testing.T) {
 	server.mux.ServeHTTP(resp, req)
 	if resp.Code != http.StatusNotFound {
 		t.Fatalf("PUT status = %d, want 404 (body=%s)", resp.Code, resp.Body.String())
+	}
+}
+
+// narrativeRouteServer archives a run where every third request is a named
+// transaction, so the two populations state different figures.
+func narrativeRouteServer(t *testing.T) (*Server, *RunArchiveReport) {
+	t.Helper()
+	server, store := baselineTestServer(t)
+	record := exemplarArchiveFixture(t, server, store, "narrative-run", func(i int, tx *TransactionEvent) {
+		if i%3 == 0 {
+			tx.Population, tx.BusinessTransaction, tx.DependencyType, tx.ActionName = "transaction", true, "", "Checkout"
+		}
+	})
+	admitArchiveForTest(t, record)
+	server.runner.mu.Lock()
+	server.runner.tests["narrative-run"] = &ManagedTest{ID: "narrative-run", ProjectID: storage.DefaultProjectID, Name: "narrative-run", Status: "COMPLETE"}
+	server.runner.mu.Unlock()
+	report, err := server.archiveReadCaches().cachedRunArchiveReport(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.MetricPopulations["action"].Transactions == 0 || report.MetricPopulations["transaction"].Transactions == 0 {
+		t.Fatalf("fixture populations %+v", report.MetricPopulations)
+	}
+	return server, report
+}
+
+func getNarrative(t *testing.T, server *Server, query string) (int, *ReportAnnotations, string) {
+	t.Helper()
+	resp := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/api/v1/tests/narrative-run/report/annotations?"+query, nil))
+	var out reportAnnotationsResponse
+	if resp.Code == http.StatusOK {
+		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return resp.Code, out.Annotations, resp.Body.String()
+}
+
+func TestDefaultNarrativeUsesRequestedPopulation(t *testing.T) {
+	server, report := narrativeRouteServer(t)
+	selected := *report
+	selected.SelectedPopulation = "transaction"
+	transactions := reportHeadline(&selected)
+	if transactions.Population != "transaction" || transactions.Label == reportHeadline(report).Label {
+		t.Fatalf("headline for transactions = %+v", transactions)
+	}
+	for _, profile := range []string{"engineer", "executive"} {
+		code, ann, body := getNarrative(t, server, "profile="+profile+"&population=transaction")
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d %s", profile, code, body)
+		}
+		want := defaultReportAnnotations(&selected, "narrative-run", profile).ExecutiveNarrative
+		if ann.ExecutiveNarrative != want || ann.NarrativePopulation != "transaction" {
+			t.Fatalf("%s narrative (%s) = %q, want %q", profile, ann.NarrativePopulation, ann.ExecutiveNarrative, want)
+		}
+		if !strings.Contains(ann.ExecutiveNarrative, transactions.Label) || !strings.Contains(ann.ExecutiveNarrative, fmt.Sprintf("%.1f attempts/s", transactions.PeakTPS)) {
+			t.Fatalf("%s narrative does not state the transaction figures: %q", profile, ann.ExecutiveNarrative)
+		}
+	}
+}
+
+func TestDefaultNarrativeWithoutPopulationIsUnchanged(t *testing.T) {
+	server, report := narrativeRouteServer(t)
+	code, ann, body := getNarrative(t, server, "profile=engineer")
+	if code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	if want := defaultReportAnnotations(report, "narrative-run", "engineer").ExecutiveNarrative; ann.ExecutiveNarrative != want || ann.NarrativePopulation != "action" {
+		t.Fatalf("default narrative (%s) = %q, want %q", ann.NarrativePopulation, ann.ExecutiveNarrative, want)
+	}
+	if !strings.Contains(ann.ExecutiveNarrative, "Requests / actions · whole run") {
+		t.Fatalf("default narrative should state the request population: %q", ann.ExecutiveNarrative)
+	}
+}
+
+func TestReportAnnotationsRejectInvalidPopulation(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	code, _, body := getNarrative(t, server, "profile=engineer&population=requests")
+	report := httptest.NewRecorder()
+	server.mux.ServeHTTP(report, httptest.NewRequest(http.MethodGet, "/api/v1/tests/narrative-run/archive/report?population=requests", nil))
+	if code != http.StatusBadRequest || report.Code != http.StatusBadRequest || body != report.Body.String() {
+		t.Fatalf("annotations %d %s; report route %d %s", code, body, report.Code, report.Body.String())
+	}
+	put := httptest.NewRecorder()
+	payload, _ := json.Marshal(reportAnnotationsRequest{ExecutiveNarrative: "Edited.", NarrativePopulation: "requests"})
+	server.mux.ServeHTTP(put, httptest.NewRequest(http.MethodPut, "/api/v1/tests/narrative-run/report/annotations?profile=engineer", bytes.NewReader(payload)))
+	if put.Code != http.StatusBadRequest || !strings.Contains(put.Body.String(), "narrative_population") {
+		t.Fatalf("PUT invalid narrative_population: %d %s", put.Code, put.Body.String())
+	}
+}
+
+func TestSavedNarrativeKeepsItsPopulation(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	save := func(req reportAnnotationsRequest) *ReportAnnotations {
+		t.Helper()
+		payload, _ := json.Marshal(req)
+		resp := httptest.NewRecorder()
+		server.mux.ServeHTTP(resp, httptest.NewRequest(http.MethodPut, "/api/v1/tests/narrative-run/report/annotations?profile=engineer", bytes.NewReader(payload)))
+		var out reportAnnotationsResponse
+		if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &out) != nil {
+			t.Fatalf("PUT: %d %s", resp.Code, resp.Body.String())
+		}
+		return out.Annotations
+	}
+	saved := save(reportAnnotationsRequest{ExecutiveNarrative: "Checkout held 3 attempts/s.", NarrativePopulation: "transaction"})
+	if saved.NarrativePopulation != "transaction" {
+		t.Fatalf("saved narrative population = %q", saved.NarrativePopulation)
+	}
+	// Read under another population, the saved narrative is shown as saved,
+	// with the population it was written for, not regenerated.
+	for _, query := range []string{"profile=engineer&population=action", "profile=engineer"} {
+		_, ann, _ := getNarrative(t, server, query)
+		if ann.ExecutiveNarrative != "Checkout held 3 attempts/s." || ann.NarrativePopulation != "transaction" {
+			t.Fatalf("%s: narrative (%s) %q", query, ann.NarrativePopulation, ann.ExecutiveNarrative)
+		}
+	}
+	// Saving the same narrative text again keeps its population: an older
+	// client edits only the title and sends no population, and a newer
+	// client sends the population its page shows now.
+	retitled := save(reportAnnotationsRequest{ExpectedUpdatedAt: saved.UpdatedAt, Title: "Retitled", ExecutiveNarrative: "Checkout held 3 attempts/s."})
+	if retitled.NarrativePopulation != "transaction" {
+		t.Fatalf("older client relabelled the narrative as %q", retitled.NarrativePopulation)
+	}
+	resaved := save(reportAnnotationsRequest{ExpectedUpdatedAt: retitled.UpdatedAt, Title: "Retitled", ExecutiveNarrative: "Checkout held 3 attempts/s.", NarrativePopulation: "action"})
+	if resaved.NarrativePopulation != "transaction" {
+		t.Fatalf("unedited narrative relabelled as %q", resaved.NarrativePopulation)
+	}
+	if _, ann, _ := getNarrative(t, server, "profile=engineer&population=action"); ann.NarrativePopulation != "transaction" {
+		t.Fatalf("stored population after resave = %q", ann.NarrativePopulation)
+	}
+	// An older client sends no population: its narrative was edited from the
+	// run's default population.
+	legacy := save(reportAnnotationsRequest{ExpectedUpdatedAt: resaved.UpdatedAt, ExecutiveNarrative: "Edited by an older client."})
+	if legacy.NarrativePopulation != "action" {
+		t.Fatalf("legacy save population = %q, want the default action", legacy.NarrativePopulation)
+	}
+	// Clearing the narrative falls back to one generated for the requested
+	// population.
+	save(reportAnnotationsRequest{ExpectedUpdatedAt: legacy.UpdatedAt, NarrativePopulation: "transaction"})
+	if _, ann, _ := getNarrative(t, server, "profile=engineer&population=transaction"); ann.NarrativePopulation != "transaction" || !strings.Contains(ann.ExecutiveNarrative, "Named transactions") {
+		t.Fatalf("cleared narrative (%s) %q", ann.NarrativePopulation, ann.ExecutiveNarrative)
+	}
+}
+
+func saveNarrative(t *testing.T, server *Server, profile string, req reportAnnotationsRequest) *ReportAnnotations {
+	t.Helper()
+	payload, _ := json.Marshal(req)
+	resp := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp, httptest.NewRequest(http.MethodPut, "/api/v1/tests/narrative-run/report/annotations?profile="+profile, bytes.NewReader(payload)))
+	var out reportAnnotationsResponse
+	if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &out) != nil {
+		t.Fatalf("PUT: %d %s", resp.Code, resp.Body.String())
+	}
+	return out.Annotations
+}
+
+// Narratives saved before populations were recorded were edited from the
+// run's default population; the audit narrative states no population.
+func TestLegacySavedNarrativeShowsDefaultPopulation(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	if err := saveReportAnnotations(server.store, &ReportAnnotations{TestID: "narrative-run", Profile: "engineer", ExecutiveNarrative: "Written before populations."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ann, _ := getNarrative(t, server, "profile=engineer&population=transaction"); ann.ExecutiveNarrative != "Written before populations." || ann.NarrativePopulation != "action" {
+		t.Fatalf("legacy narrative (%s) %q", ann.NarrativePopulation, ann.ExecutiveNarrative)
+	}
+	auditSavedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if err := saveReportAnnotations(server.store, &ReportAnnotations{TestID: "narrative-run", Profile: "audit", ExecutiveNarrative: "Audit text.", NarrativePopulation: "transaction", UpdatedAt: auditSavedAt}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ann, _ := getNarrative(t, server, "profile=audit&population=transaction"); ann.ExecutiveNarrative != "Audit text." || ann.NarrativePopulation != "" {
+		t.Fatalf("audit narrative (%s) %q", ann.NarrativePopulation, ann.ExecutiveNarrative)
+	}
+	saved := saveNarrative(t, server, "audit", reportAnnotationsRequest{ExpectedUpdatedAt: auditSavedAt, ExecutiveNarrative: "Audit note.", NarrativePopulation: "transaction"})
+	if stored, err := loadReportAnnotations(server.store, "narrative-run", "audit"); err != nil || saved.NarrativePopulation != "" || stored.NarrativePopulation != "" {
+		t.Fatalf("audit save kept population %q / %+v %v", saved.NarrativePopulation, stored, err)
+	}
+}
+
+// cachedReportCount is how many archive reports the server has built and
+// kept; a save that never built the report leaves an emptied cache empty.
+func cachedReportCount(server *Server) int {
+	cache := server.archiveReadCaches().reports
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	return len(cache.items) + len(cache.inFlight)
+}
+
+// A row holding the generated narrative verbatim (saved by an older client)
+// is text the analyst already has: a verdict-only save keeps it, and does
+// not build the archive report.
+func TestStoredGeneratedNarrativeSurvivesVerdictOnlySave(t *testing.T) {
+	server, report := narrativeRouteServer(t)
+	defaults := defaultReportAnnotations(report, "narrative-run", "engineer")
+	savedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	comments := map[string]string{"performance": defaults.SectionComments["performance"]}
+	if err := saveReportAnnotations(server.store, &ReportAnnotations{TestID: "narrative-run", Profile: "engineer", ExecutiveNarrative: defaults.ExecutiveNarrative, SectionComments: comments, UpdatedAt: savedAt}); err != nil {
+		t.Fatal(err)
+	}
+	server.archiveReadCaches().reports.deleteTest("narrative-run")
+	saveNarrative(t, server, "engineer", reportAnnotationsRequest{ExpectedUpdatedAt: savedAt, ExecutiveNarrative: defaults.ExecutiveNarrative, SectionComments: comments, VerdictOverride: "Conditional Pass"})
+	if built := cachedReportCount(server); built != 0 {
+		t.Fatalf("verdict-only save built %d archive reports", built)
+	}
+	stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer")
+	if err != nil || stored.ExecutiveNarrative != defaults.ExecutiveNarrative || stored.SectionComments["performance"] != comments["performance"] || stored.NarrativePopulation != "" {
+		t.Fatalf("stored commentary %+v %v", stored, err)
+	}
+	if _, ann, _ := getNarrative(t, server, "profile=engineer&population=transaction"); ann.ExecutiveNarrative != defaults.ExecutiveNarrative || ann.NarrativePopulation != "action" {
+		t.Fatalf("read back (%s) %q", ann.NarrativePopulation, ann.ExecutiveNarrative)
+	}
+}
+
+// Without an archive report nothing is reclassified: new text is stored as
+// sent, even when it equals the no-evidence defaults.
+func TestSaveWithoutArchiveStoresTextAsSent(t *testing.T) {
+	server, testID := newReportAnnotationsTestServer(t)
+	defaults := defaultReportAnnotations(nil, testID, "executive")
+	risks := defaultRiskComment(nil)
+	body, _ := json.Marshal(reportAnnotationsRequest{ExecutiveNarrative: defaults.ExecutiveNarrative, NarrativePopulation: "transaction", SectionComments: map[string]string{"risks": risks}})
+	resp := httptest.NewRecorder()
+	server.mux.ServeHTTP(resp, httptest.NewRequest(http.MethodPut, "/api/v1/tests/"+testID+"/report/annotations?profile=executive", bytes.NewReader(body)))
+	if resp.Code != http.StatusOK {
+		t.Fatalf("PUT: %d %s", resp.Code, resp.Body.String())
+	}
+	stored, err := loadReportAnnotations(server.store, testID, "executive")
+	if err != nil || stored.ExecutiveNarrative != defaults.ExecutiveNarrative || stored.SectionComments["risks"] != risks || stored.NarrativePopulation != "transaction" {
+		t.Fatalf("stored commentary %+v %v", stored, err)
+	}
+}
+
+// Generated text sent back unedited while saving something else is stored
+// empty, so it keeps following the population the page asks for.
+func TestUneditedGeneratedCommentaryKeepsRegenerating(t *testing.T) {
+	server, report := narrativeRouteServer(t)
+	_, shown, _ := getNarrative(t, server, "profile=engineer&population=transaction")
+	sent := map[string]string{"performance": shown.SectionComments["performance"], "overview": "Hand-written overview."}
+	saved := saveNarrative(t, server, "engineer", reportAnnotationsRequest{Title: "Retitled", ExecutiveNarrative: shown.ExecutiveNarrative, NarrativePopulation: "transaction", SectionComments: sent})
+	if saved.ExecutiveNarrative != shown.ExecutiveNarrative || saved.NarrativePopulation != "transaction" || saved.SectionComments["performance"] != sent["performance"] {
+		t.Fatalf("PUT response should show the text sent: %+v", saved)
+	}
+	stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer")
+	if err != nil || stored.ExecutiveNarrative != "" || stored.NarrativePopulation != "" || stored.SectionComments["performance"] != "" || stored.SectionComments["overview"] != "Hand-written overview." || stored.Title != "Retitled" {
+		t.Fatalf("stored commentary %+v %v", stored, err)
+	}
+	want := defaultReportAnnotations(report, "narrative-run", "engineer")
+	_, ann, _ := getNarrative(t, server, "profile=engineer&population=action")
+	if ann.ExecutiveNarrative != want.ExecutiveNarrative || ann.NarrativePopulation != "action" || ann.SectionComments["performance"] != want.SectionComments["performance"] || ann.SectionComments["performance"] == sent["performance"] {
+		t.Fatalf("regenerated for action: (%s) %q / %q", ann.NarrativePopulation, ann.ExecutiveNarrative, ann.SectionComments["performance"])
 	}
 }

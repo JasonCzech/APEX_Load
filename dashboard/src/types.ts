@@ -2579,6 +2579,8 @@ export interface ReportAnnotations {
   verdict_profile?: string
   verdict_updated_at?: string
   verdict_updated_by?: string
+  /** The metric population the saved narrative was written for; absent on a generated one. */
+  narrative_population?: string
 }
 
 export interface ReportAnnotationsResponse {
@@ -2597,6 +2599,8 @@ export interface ReportAnnotationsInput {
   /** Verdict revision the editor loaded; a stale verdict change is refused with 409. */
   expected_verdict_updated_at?: string
   findings: ReportFinding[]
+  /** The population the narrative was written for: resent as loaded so a save never relabels it. */
+  narrative_population?: string
 }
 
 export interface RunArchiveAnalysisStats {

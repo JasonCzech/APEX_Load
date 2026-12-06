@@ -97575,6 +97575,7 @@ export interface operations {
         "id": string;
       };
       "query"?: {
+        "population"?: string;
         "profile"?: string;
       };
     };
@@ -97594,6 +97595,7 @@ export interface operations {
                 "severity": string;
                 "title": string;
               }>;
+              "narrative_population"?: string;
               "prepared_by": string;
               "profile": string;
               "section_comments": Record<string, string>;
@@ -97612,6 +97614,11 @@ export interface operations {
               "label": string;
             }>;
           };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "401": {
@@ -98642,6 +98649,8 @@ export interface operations {
         "name"?: string;
         "offset"?: number;
         "population"?: string;
+        "reason"?: string;
+        "sort"?: string;
       };
     };
     requestBody?: never;
@@ -98673,6 +98682,7 @@ export interface operations {
               "trace_id": string;
             }>;
             "links_unavailable"?: boolean;
+            "sort": string;
             "total": number;
           };
         };
@@ -208864,6 +208874,7 @@ export interface operations {
             "severity"?: string;
             "title"?: string;
           }>;
+          "narrative_population"?: string;
           "prepared_by"?: string;
           "section_comments"?: Record<string, string>;
           "title"?: string;
@@ -208887,6 +208898,7 @@ export interface operations {
                 "severity": string;
                 "title": string;
               }>;
+              "narrative_population"?: string;
               "prepared_by": string;
               "profile": string;
               "section_comments": Record<string, string>;

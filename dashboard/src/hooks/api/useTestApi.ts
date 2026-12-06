@@ -757,7 +757,7 @@ export function useTestApi() {
   )
 
   const getTestArchiveExemplars = useCallback(
-    (id: string, query: { name?: string; group?: string; population?: string; from?: string; to?: string; limit?: number; offset?: number } = {}, options?: ApiCallOptions) =>
+    (id: string, query: { name?: string; group?: string; population?: string; from?: string; to?: string; limit?: number; offset?: number; sort?: 'duration_desc' | 'time'; reason?: string } = {}, options?: ApiCallOptions) =>
       request<ExemplarPage>(`/tests/${encodeURIComponent(id)}/archive/exemplars${buildQuery(query)}`, withCallOptions(undefined, options)),
     [],
   )
@@ -790,9 +790,11 @@ export function useTestApi() {
     [],
   )
 
+  // population names the metric population the page shows; the generated
+  // narrative is computed for it (a saved one keeps its own).
   const getTestReportAnnotations = useCallback(
-    (id: string, profile: string, options?: ApiCallOptions) =>
-      request<ReportAnnotationsResponse>(`/tests/${id}/report/annotations${buildQuery({ profile })}`, withCallOptions(undefined, options)),
+    (id: string, profile: string, query: { population?: string } = {}, options?: ApiCallOptions) =>
+      request<ReportAnnotationsResponse>(`/tests/${id}/report/annotations${buildQuery({ profile, population: query.population })}`, withCallOptions(undefined, options)),
     [],
   )
 

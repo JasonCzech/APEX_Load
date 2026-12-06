@@ -851,6 +851,12 @@
           },
           "population": {
             "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "sort": {
+            "type": "string"
           }
         },
         "type": "object"
