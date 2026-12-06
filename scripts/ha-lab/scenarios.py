@@ -2538,7 +2538,7 @@ def s15_disable_gate(run) -> None:
     os.environ["HALAB_CONTROLLERS"] = "3"
     os.environ["HALAB_GENERATORS"] = "gen-1:9091,gen-2:9092,gen-3:9093,gen-4:9094"
     halab.compose("up", "-d", "--no-build", "--force-recreate",
-                  "controller-1", "controller-2", "controller-3", timeout=120)
+                  "edge", "controller-1", "controller-2", "controller-3", timeout=120)
     lab.wait_for_leader(90)
     if not run.wait_edge(30):
         raise LabError("edge did not recover after restarting with APEXLOAD_CONTROLLER_SCALE_OUT=false")
@@ -2867,70 +2867,113 @@ register(Scenario(
 ))
 
 
-# S23: Two slots scale up simultaneously while a third run starts -> project max_vusers holds strictly.
+# S23: Two workers scale runs of one project up at the same moment while a third start is admitted -> project & pool limits hold strictly.
 def s23_concurrent_quota_race(run) -> None:
-    _wait_slot_holders(run, (0, 1))
-    # Set unassigned default project max_vusers = 30.
+    _wait_slot_holders(run, (0, 1, 2), timeout=120)
+    p0 = _create_slot_pool(run, "s23-slot0", 0, [("halab-generator-1", "slot-0-only:19100")])
+    p1 = _create_slot_pool(run, "s23-slot1", 1, [("halab-generator-2", "slot-1-only:19101")])
+    p2 = _create_slot_pool(run, "s23-slot2", 2, [("halab-generator-3", "slot-2-only:19102")])
+    # Set unassigned default project max_vusers = 30 and explicit pool_quotas caps.
     st_p, b_p = run.api("GET", "/api/v1/projects/unassigned", timeout=10)
     if st_p != 200 or not isinstance(b_p, dict):
         raise LabError(f"GET /api/v1/projects/unassigned failed: HTTP {st_p}")
     proj = dict(b_p)
     proj.setdefault("settings", {})["max_vusers"] = 30
+    proj["settings"]["pool_quotas"] = {
+        p0: {"max_concurrent_tests": 1, "max_vusers": 15},
+        p1: {"max_concurrent_tests": 1, "max_vusers": 20},
+        p2: {"max_concurrent_tests": 1, "max_vusers": 20},
+    }
     st_put, _ = run.api("PUT", "/api/v1/projects/unassigned", proj, timeout=10)
     if st_put != 200:
-        raise LabError(f"PUT /api/v1/projects/unassigned max_vusers=30 failed: HTTP {st_put}")
+        raise LabError(f"PUT /api/v1/projects/unassigned max_vusers=30/pool_quotas failed: HTTP {st_put}")
     run.script_id = run.seed_script()
-    p0 = _create_slot_pool(run, "s23-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
-    p1 = _create_slot_pool(run, "s23-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
-    t0_id = _start_pinned_run(run, "s23-run0", 0, p0, duration=30, groups=1, vusers=10, set_watched=True, ramp_up="0s")
-    t1_id = _start_pinned_run(run, "s23-run1", 1, p1, duration=30, groups=1, vusers=10, ramp_up="0s")
-    time.sleep(2)
-    t2_id = run.create_test("s23-start-race", duration=20, groups=1, vusers=15, ramp_up="0s")
-    run.extra_tests.append(t2_id)
+    t1_id = _start_pinned_run(run, "s23-worker1", 1, p1, duration=45, groups=1, vusers=10, set_watched=True, ramp_up="0s")
+    t2_id = _start_pinned_run(run, "s23-worker2", 2, p2, duration=45, groups=1, vusers=10, ramp_up="0s")
+    # Wait past distributed StartedAt barrier (testLoadReadyLocked) on both worker runs before concurrent scaling.
+    ready_deadline = time.time() + 25
+    for tid in (t1_id, t2_id):
+        ready = False
+        st_r, b_r = 0, None
+        while time.time() < ready_deadline:
+            st_r, b_r = run.api("PATCH", f"/api/v1/tests/{tid}/vusers", {"group": "g1", "target_vusers": 10}, timeout=10)
+            if st_r == 200:
+                ready = True
+                break
+            time.sleep(0.4)
+        if not ready:
+            raise LabError(f"{tid} did not clear load-ready barrier within 25s (last HTTP {st_r} {str(b_r)[:200]})")
+    t3_id = run.create_test("s23-start-race", duration=25, groups=1, vusers=10, ramp_up="0s", assignment={"mode": "pool", "pool_id": p0})
+    run.extra_tests.append(t3_id)
+    t4_id = run.create_test("s23-pool-cap", duration=20, groups=1, vusers=5, ramp_up="0s", assignment={"mode": "pool", "pool_id": p1})
+    run.extra_tests.append(t4_id)
     run.t0 = time.time()
     import threading
     results: dict = {}
     threads = [
-        threading.Thread(target=lambda: results.update(scale0=run.api("PATCH", f"/api/v1/tests/{t0_id}/vusers", {"group": "g1", "target_vusers": 20}, timeout=10))),
         threading.Thread(target=lambda: results.update(scale1=run.api("PATCH", f"/api/v1/tests/{t1_id}/vusers", {"group": "g1", "target_vusers": 20}, timeout=10))),
-        threading.Thread(target=lambda: results.update(start2=run.start_test(t2_id))),
+        threading.Thread(target=lambda: results.update(scale2=run.api("PATCH", f"/api/v1/tests/{t2_id}/vusers", {"group": "g1", "target_vusers": 20}, timeout=10))),
+        threading.Thread(target=lambda: results.update(start3=run.start_test(t3_id))),
+        threading.Thread(target=lambda: results.update(start4=run.start_test(t4_id))),
     ]
     for th in threads:
         th.start()
     for th in threads:
         th.join(15)
-    # Count committed reserved VUsers against limit 30; zero scale-ups may fail with 409 initial ramp!
-    ok_20_count = sum(1 for k in ("scale0", "scale1") if results[k][0] == 200)
-    ramp_409 = [k for k in ("scale0", "scale1") if results[k][0] == 409]
-    s2_code, s2_body = results["start2"]
-    s2_stat = str((s2_body.get("status") if isinstance(s2_body, dict) else "") or "").lower()
-    s2_test_stat = str((((s2_body.get("test") or {}).get("status")) if isinstance(s2_body, dict) else "") or "").upper()
-    start2_admitted = (s2_code in (200, 202)) and (s2_stat != "pending" and s2_test_stat != "PENDING")
-    committed = 20 + ok_20_count * 10 + (15 if start2_admitted else 0)
-    run.notes["s23_quota_race"] = {"results": {k: v[0] for k, v in results.items()}, "start2_admitted": start2_admitted, "committed_vusers": committed}
+    # Count committed reserved VUsers against limit 30 and assert pool concurrency + pool max_vusers limits hold strictly.
+    ok_20_count = sum(1 for k in ("scale1", "scale2") if results[k][0] == 200)
+    ramp_409 = [k for k in ("scale1", "scale2") if results[k][0] == 409]
+    def _is_admitted(resp: tuple) -> bool:
+        code, body = resp
+        stat = str((body.get("status") if isinstance(body, dict) else "") or "").lower()
+        t_stat = str((((body.get("test") or {}).get("status")) if isinstance(body, dict) else "") or "").upper()
+        return (code in (200, 202)) and (stat != "pending" and t_stat != "PENDING")
+    start3_admitted = _is_admitted(results["start3"])
+    start4_admitted = _is_admitted(results["start4"])
+    committed = 20 + ok_20_count * 10 + (10 if start3_admitted else 0)
+    st_over, b_over = run.api("PATCH", f"/api/v1/tests/{t1_id}/vusers", {"group": "g1", "target_vusers": 25}, timeout=10)
+    run.notes["s23_quota_race"] = {
+        "results": {k: v[0] for k, v in results.items()},
+        "start3_admitted": start3_admitted,
+        "start4_admitted": start4_admitted,
+        "committed_vusers": committed,
+        "pool_over_cap_status": st_over,
+    }
     if ramp_409:
-        run.failures.append(f"scale-up calls hit 409 ErrInitialRampInProgress unexpectedly: {ramp_409} ({results})")
-    if committed > 30 or (ok_20_count == 1 and start2_admitted) or ok_20_count == 0:
-        run.failures.append(f"project max_vusers=30 race invariant failed: ok_20={ok_20_count} start2_admitted={start2_admitted} results={results}")
-    if not start2_admitted:
-        run.api("POST", f"/api/v1/tests/{t2_id}/stop", {}, timeout=10)
-        run.api("DELETE", f"/api/v1/tests/{t2_id}", timeout=10)
-        if t2_id in run.extra_tests:
-            run.extra_tests.remove(t2_id)
-    run.wait_terminal(90, t0_id)
+        run.failures.append(f"scale-up calls hit 409 unexpectedly: {ramp_409} ({results})")
+    if committed != 30 or (ok_20_count + (1 if start3_admitted else 0)) != 1:
+        run.failures.append(f"project max_vusers=30 race invariant failed: ok_20={ok_20_count} start3_admitted={start3_admitted} committed={committed} results={results}")
+    if start4_admitted:
+        run.failures.append(f"pool max_concurrent_tests=1 failed to hold for p1: start4={results['start4']}")
+    if st_over != 400:
+        run.failures.append(f"pool max_vusers=20 allowed or failed unexpectedly on target_vusers=25: HTTP {st_over} {str(b_over)[:200]}")
+    if not start3_admitted:
+        run.api("POST", f"/api/v1/tests/{t3_id}/stop", {}, timeout=10)
+        run.api("DELETE", f"/api/v1/tests/{t3_id}", timeout=10)
+        if t3_id in run.extra_tests:
+            run.extra_tests.remove(t3_id)
+    if not start4_admitted:
+        run.api("POST", f"/api/v1/tests/{t4_id}/stop", {}, timeout=10)
+        run.api("DELETE", f"/api/v1/tests/{t4_id}", timeout=10)
+        if t4_id in run.extra_tests:
+            run.extra_tests.remove(t4_id)
     run.wait_terminal(90, t1_id)
-    if start2_admitted:
-        run.wait_terminal(90, t2_id)
-    _assert_combined_archives(run, [t0_id, t1_id] + ([t2_id] if start2_admitted else []))
+    run.wait_terminal(90, t2_id)
+    if start3_admitted:
+        run.wait_terminal(90, t3_id)
+    if start4_admitted:
+        run.wait_terminal(90, t4_id)
+    _assert_combined_archives(run, [t1_id, t2_id] + ([t3_id] if start3_admitted else []))
 
 
 register(Scenario(
     "S23", "Concurrent scale-ups across two slots + third start: project max_vusers holds strictly",
     s23_concurrent_quota_race, policies=("continue",), reps=1, needs_run=False,
-    prepare=prepare_scaleout(max_slots=2, controllers=3),
-    load={"duration": 30, "fault_at": 8, "quiet": 8},
-    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
-            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False},
+    prepare=prepare_scaleout(max_slots=3, standbys=0, controllers=3, generators=SCALEOUT_3SLOT_GENS),
+    load={"duration": 45, "fault_at": 8, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_3SLOT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False,
+            "watched_slot": 1},
 ))
 
 
