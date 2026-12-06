@@ -119,7 +119,7 @@ func (p *archiveRedactionProtocol) HealthCheck(_ context.Context) error { return
 func TestArchiveQueryEndpoints(t *testing.T) {
 	// These subtests assert on the built-in text PDF; Chromium output is compressed.
 	previousPDFRenderer := reportPDFChromiumRenderer
-	reportPDFChromiumRenderer = func(*RunArchiveReport, string, *ReportAnnotations, *TestRunManifest) ([]byte, error) {
+	reportPDFChromiumRenderer = func(*RunArchiveReport, RunArchiveReportProfile, *ReportAnnotations, *TestRunManifest) ([]byte, error) {
 		return nil, errors.New("chromium disabled for text assertions")
 	}
 	t.Cleanup(func() { reportPDFChromiumRenderer = previousPDFRenderer })

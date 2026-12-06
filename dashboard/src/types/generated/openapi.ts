@@ -102040,6 +102040,7 @@ export interface operations {
       };
       "query"?: {
         "comparison_id"?: string;
+        "definition"?: string;
         "download"?: boolean;
         "format"?: string;
         "include_release_trend"?: string;
@@ -128148,6 +128149,7 @@ export interface operations {
       };
       "query"?: {
         "comparison_id"?: string;
+        "definition"?: string;
         "population"?: string;
         "profile"?: string;
       };
@@ -142061,6 +142063,61 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListReportDefinitions": {
+    parameters: {
+      "query"?: {
+        "project_id"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "catalog_version": string;
+            "definitions": Array<{
+              "auto"?: ({
+                "confluence": boolean;
+                "formats": Array<string>;
+                "on_run_end": boolean;
+              }) | null;
+              "base_profile": string;
+              "blocks": Array<{
+                "block": string;
+                "hidden"?: boolean;
+                "id": string;
+                "note"?: string;
+                "title"?: string;
+                "view"?: (Record<string, unknown>) | null;
+              }>;
+              "id": string;
+              "name": string;
+              "population": string;
+              "schema_version": number;
+            }>;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -265048,6 +265105,9 @@ export interface paths {
   };
   "/api/v1/replay/sessions/{session_id}/stop": {
     "post": operations["handleStopScriptDebugSession"];
+  };
+  "/api/v1/reports/definitions": {
+    "get": operations["handleListReportDefinitions"];
   };
   "/api/v1/reports/profiles": {
     "get": operations["handleListReportProfiles"];

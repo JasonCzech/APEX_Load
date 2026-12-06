@@ -201556,6 +201556,120 @@ paths:
       tags:
         - Replay
       x-handler: handleStopScriptDebugSession
+  /api/v1/reports/definitions:
+    get:
+      summary: List Report Definitions
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      operationId: handleListReportDefinitions
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  catalog_version:
+                    type: string
+                  definitions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        auto:
+                          type: object
+                          properties:
+                            confluence:
+                              type: boolean
+                            formats:
+                              type: array
+                              items:
+                                type: string
+                            on_run_end:
+                              type: boolean
+                          required:
+                            - confluence
+                            - formats
+                            - on_run_end
+                          nullable: true
+                        base_profile:
+                          type: string
+                        blocks:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              block:
+                                type: string
+                              hidden:
+                                type: boolean
+                              id:
+                                type: string
+                              note:
+                                type: string
+                              title:
+                                type: string
+                              view:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                            required:
+                              - block
+                              - id
+                        id:
+                          type: string
+                        name:
+                          type: string
+                        population:
+                          type: string
+                        schema_version:
+                          type: integer
+                          format: int64
+                      required:
+                        - base_profile
+                        - blocks
+                        - id
+                        - name
+                        - population
+                        - schema_version
+                required:
+                  - catalog_version
+                  - definitions
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      parameters:
+        - name: project_id
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Reports
+      x-handler: handleListReportDefinitions
   /api/v1/reports/profiles:
     get:
       summary: List Report Profiles
@@ -576061,6 +576175,12 @@ paths:
           required: false
           schema:
             type: string
+        - name: definition
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
         - name: download
           in: query
           description: Handler-defined query parameter.
@@ -703068,6 +703188,12 @@ paths:
           schema:
             type: string
         - name: comparison_id
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: definition
           in: query
           description: Handler-defined query parameter.
           required: false

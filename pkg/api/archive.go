@@ -934,6 +934,10 @@ type RunArchiveReportProfile struct {
 	// RootCauseHypothesisLimit caps the generated hypotheses the rca section
 	// shows; zero shows them all.
 	RootCauseHypothesisLimit int `json:"root_cause_hypothesis_limit,omitempty"`
+	// definition carries a report definition's per-block titles, notes and
+	// not-captured blocks when the profile was resolved from one (EX1.4);
+	// nil for a built-in profile. It is never serialized.
+	definition *reportDefinitionPlan
 }
 
 type RunArchiveNetworkPhaseSummary struct {

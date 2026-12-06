@@ -35,6 +35,12 @@ func writeRunArchiveReportPDFWithProfileAndAnnotations(report *RunArchiveReport,
 	if !ok {
 		return fmt.Errorf("unknown report profile %q", profileID)
 	}
+	return writeRunArchiveReportPDFForProfile(report, writer, profile, annotations, manifest)
+}
+
+// writeRunArchiveReportPDFForProfile is writeRunArchiveReportPDFWithProfileAndAnnotations
+// for a resolved profile, including one resolved from a report definition.
+func writeRunArchiveReportPDFForProfile(report *RunArchiveReport, writer io.Writer, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) error {
 	if !runArchiveReportProfileSupportsFormat(profile, "pdf") {
 		return fmt.Errorf("report profile %q does not support pdf export", profile.ID)
 	}
@@ -75,7 +81,7 @@ func buildRunArchiveReportPDFLines(report *RunArchiveReport, profile RunArchiveR
 	lines := []string{
 		title,
 		"Profile: " + profile.Label,
-		"Generated: " + formatReportDateTime(time.Now()),
+		"Generated: " + formatReportDateTime(reportGeneratedAt()),
 	}
 	if preparedBy := strings.TrimSpace(data.Annotations.PreparedBy); preparedBy != "" {
 		lines = append(lines, "Prepared by: "+preparedBy)

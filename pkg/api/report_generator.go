@@ -212,6 +212,10 @@ var profileHTMLFuncMap = template.FuncMap{
 	},
 }
 
+// reportGeneratedAt is the moment a report states it was generated; a seam
+// so tests can compare two renders byte for byte.
+var reportGeneratedAt = func() time.Time { return time.Now().UTC() }
+
 func renderRunArchiveHTMLReport(report *RunArchiveReport) ([]byte, error) {
 	return renderRunArchiveHTMLReportWithProfile(report, "engineer")
 }
@@ -241,7 +245,16 @@ func renderRunArchiveHTMLReportWithAnnotations(report *RunArchiveReport, profile
 	if !ok {
 		return nil, fmt.Errorf("unknown report profile %q", profileID)
 	}
+	return renderRunArchiveHTMLReportForProfile(report, profile, annotations, manifest)
+}
 
+// renderRunArchiveHTMLReportForProfile is renderRunArchiveHTMLReportWithAnnotations
+// for a resolved profile, including one resolved from a report definition
+// (reportProfileForDefinition).
+func renderRunArchiveHTMLReportForProfile(report *RunArchiveReport, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) ([]byte, error) {
+	if report == nil || report.Manifest == nil {
+		return nil, fmt.Errorf("archive report is incomplete")
+	}
 	data := buildRunArchiveReportRenderData(report, profile, annotations, manifest)
 	data.Charts = buildReportCharts(report)
 
@@ -314,7 +327,7 @@ func buildRunArchiveReportRenderData(report *RunArchiveReport, profile RunArchiv
 	}
 
 	return runArchiveHTMLReportData{
-		GeneratedAt:                       time.Now().UTC(),
+		GeneratedAt:                       reportGeneratedAt(),
 		Report:                            report,
 		Profile:                           profile,
 		Annotations:                       annotations,

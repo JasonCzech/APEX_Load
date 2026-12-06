@@ -764,6 +764,49 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 {{else}}<p class="muted">No LLM inference telemetry was captured for this run.</p>{{end}}
 {{end}}
 
+{{define "insights"}}
+<h2>{{sectionTitle "insights"}}</h2>
+{{with .InsightsView}}
+{{if .Insights}}<p class="section-copy">Rule-based findings the run's data supports, each stated with its numbers.</p>
+<table>
+  <thead><tr><th>Severity</th><th>Finding</th></tr></thead>
+  <tbody>
+  {{range .Insights}}<tr><td class="nowrap"><span class="pill {{sevPill .Severity}}">{{sevLabel .Severity}}</span></td><td>{{.Sentence}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{else}}<p class="muted">No rule-based findings were derived from this run.</p>{{end}}
+{{if .NotEvaluated}}<h3>Not evaluated</h3>
+<ul>{{range .NotEvaluated}}<li><strong>{{.Label}}</strong>: {{.Reason}}</li>{{end}}</ul>{{end}}
+{{end}}
+{{end}}
+
+{{define "scalability"}}
+<h2>{{sectionTitle "scalability"}}</h2>
+{{with .ScalabilityView}}
+<p class="section-copy">{{.Basis}}</p>
+<table>
+  <thead><tr><th class="num">Stage</th><th class="num">VUsers</th><th class="num">Throughput (/s)</th><th class="num">P95 (ms)</th><th>P95 group</th><th>Notes</th></tr></thead>
+  <tbody>
+  {{range .Rows}}<tr><td class="num">{{.Stage}}</td><td class="num">{{.VUsers}}</td><td class="num">{{.Throughput}}</td><td class="num">{{.P95}}</td><td>{{.P95Group}}</td><td>{{.Flags}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{range .Sentences}}<p>{{.}}</p>{{end}}
+{{else}}<p class="muted">No load stages were recorded for this run.</p>{{end}}
+{{end}}
+
+{{define "targets"}}
+<h2>{{sectionTitle "targets"}}</h2>
+{{with .TargetRows}}
+<p class="section-copy">The hosts and ports the run's requests called, by request count.</p>
+<table>
+  <thead><tr><th>Host</th><th class="num">Port</th><th>Protocol</th><th class="num">Requests</th><th class="num">Share</th></tr></thead>
+  <tbody>
+  {{range .}}<tr><td class="mono">{{.Host}}</td><td class="num">{{.Port}}</td><td>{{.Protocol}}</td><td class="num">{{.Requests}}</td><td class="num">{{.Share}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{else}}<p class="muted">No request targets were recorded for this run.</p>{{end}}
+{{end}}
+
 {{define "time_anatomy"}}
 <h2>{{sectionTitle "time_anatomy"}}</h2>
 {{with .TimeAnatomyView}}

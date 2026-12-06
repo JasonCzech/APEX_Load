@@ -74,6 +74,7 @@ var modularAPIRouteCatalogs = []apiRouteCatalog{
 	aiAgentAPIRouteCatalog,
 	adminSupportAPIRouteCatalog,
 	confluenceAPIRouteCatalog,
+	reportsAPIRouteCatalog,
 	scenarioSchedulingAPIRouteCatalog,
 	baselineComparisonAPIRouteCatalog,
 	executionPlanAPIRouteCatalog,

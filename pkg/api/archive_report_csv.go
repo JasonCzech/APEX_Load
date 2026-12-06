@@ -30,6 +30,12 @@ func writeRunArchiveReportCSVWithProfileAndAnnotations(report *RunArchiveReport,
 	if !ok {
 		return fmt.Errorf("unknown report profile %q", profileID)
 	}
+	return writeRunArchiveReportCSVForProfile(report, writer, profile, annotations, manifest)
+}
+
+// writeRunArchiveReportCSVForProfile is writeRunArchiveReportCSVWithProfileAndAnnotations
+// for a resolved profile, including one resolved from a report definition.
+func writeRunArchiveReportCSVForProfile(report *RunArchiveReport, writer io.Writer, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) error {
 	csvWriter := csv.NewWriter(writer)
 	if err := csvWriter.Write([]string{"section", "key", "metric", "value"}); err != nil {
 		return err

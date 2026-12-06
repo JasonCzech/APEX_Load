@@ -20,12 +20,13 @@ var reportPDFChromiumRenderer = renderRunArchiveReportPDFViaChromium
 // renderRunArchiveReportPDFViaChromium prints the HTML report — the same document
 // the HTML export produces — to a paginated PDF. It returns an error when headless
 // Chromium is unavailable so callers can fall back to the built-in text renderer.
-func renderRunArchiveReportPDFViaChromium(report *RunArchiveReport, profileID string, annotations *ReportAnnotations, manifest *TestRunManifest) ([]byte, error) {
-	profile, ok := lookupRunArchiveReportProfile(profileID)
-	if !ok {
-		return nil, fmt.Errorf("unknown report profile %q", profileID)
+// The profile is resolved: a built-in one or one resolved from a report
+// definition.
+func renderRunArchiveReportPDFViaChromium(report *RunArchiveReport, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) ([]byte, error) {
+	if strings.TrimSpace(profile.ID) == "" {
+		return nil, fmt.Errorf("report profile is not resolved")
 	}
-	body, err := renderRunArchiveHTMLReportWithAnnotations(report, profile.ID, annotations, manifest)
+	body, err := renderRunArchiveHTMLReportForProfile(report, profile, annotations, manifest)
 	if err != nil {
 		return nil, err
 	}
