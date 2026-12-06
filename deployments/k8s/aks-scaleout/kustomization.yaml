@@ -3,6 +3,9 @@ kind: Kustomization
 namespace: apexload
 resources:
   - ../aks-ha
+  - slot-controller-endpoints.yaml
+  - slot-generators.yaml
+  - slot-keda-scaledobjects.yaml
 patches:
   - target:
       kind: Deployment
@@ -49,6 +52,55 @@ patches:
       - op: replace
         path: /spec/rules/0/http/paths
         value:
+          - path: /api/v1/generator-gateway/slots/1
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-1
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/2
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-2
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/3
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-3
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/4
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-4
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/5
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-5
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/6
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-6
+                port:
+                  name: http
+          - path: /api/v1/generator-gateway/slots/7
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-slot-7
+                port:
+                  name: http
           - path: /api/v1/generator-gateway
             pathType: Prefix
             backend:
@@ -63,6 +115,36 @@ patches:
                 name: apexload-controller
                 port:
                   name: http
+  - target:
+      kind: ConfigMap
+      name: apexload-data-platform
+    patch: |-
+      - op: replace
+        path: /data/APEXLOAD_GENERATORS
+        value: dns://apexload-generator-slot-{slot}.apexload.svc.cluster.local:9090
+  - target:
+      kind: Role
+      name: apexload-controller-active-endpoint
+    patch: |-
+      - op: replace
+        path: /rules/0/resourceNames
+        value:
+          - apexload-controller-active
+          - apexload-controller-slot-1
+          - apexload-controller-slot-2
+          - apexload-controller-slot-3
+          - apexload-controller-slot-4
+          - apexload-controller-slot-5
+          - apexload-controller-slot-6
+          - apexload-controller-slot-7
+  - target:
+      kind: NetworkPolicy
+      name: apexload-generator-ingress
+    patch: |-
+      - op: replace
+        path: /spec/podSelector/matchLabels
+        value:
+          app.kubernetes.io/component: generator
   - target:
       kind: NetworkPolicy
       name: apexload-controller-ingress

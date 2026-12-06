@@ -86,6 +86,8 @@ export interface FleetPool {
   cluster_id?: string
   /** Provider-neutral placement. PaaS pools do not need pre-associated runtime members. */
   execution_target_id?: string
+  /** Controller execution slot bound to this pool (0 = primary). */
+  execution_slot?: number
   /** The domain this pool is scoped to. Empty/absent means UNSCOPED: the
    *  domain deployment-target constraint does not apply to it. */
   domain_id?: string

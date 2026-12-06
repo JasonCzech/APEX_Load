@@ -165,7 +165,7 @@ func (tr *TestRunner) isRunAdoptionCandidate(test *ManagedTest) bool {
 	if !tr.runAdoptionEnabled() || test == nil || !runAdoptionStatus(test.Status) {
 		return false
 	}
-	if test.executionSlot != tr.runnerExecutionSlot() {
+	if test.executionSlot != tr.runnerExecutionSlot() || managedTestEffectivePlacementState(test) != "in_window" {
 		return false
 	}
 	if effectiveFailoverPolicy(test.Assignment) != failoverPolicyContinue {

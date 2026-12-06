@@ -513,8 +513,11 @@ func TestWorkerSlotSecretRetirementDeferralAndCapacitySweep(t *testing.T) {
 		t.Fatalf("slot 0 retired log = %v, want both secrets recorded", hits)
 	}
 
-	// recoverExecutionLeadership on a worker slot must NOT arm capacitySweep (which stays active forever otherwise).
+	// In Phase 3 (WP3.1/WP3.3), recoverExecutionLeadership on a worker slot arms
+	// capacitySweep for that slot's term, and reconcileOrphanedCapacityForTerm
+	// marks foreign-slot pools ready without sweeping their provider instances.
 	workerServer := &Server{
+		store:       store,
 		runner:      workerRunner,
 		leadership:  workerLeadership,
 		haExecution: true,
@@ -523,8 +526,15 @@ func TestWorkerSlotSecretRetirementDeferralAndCapacitySweep(t *testing.T) {
 		},
 	}
 	workerServer.recoverExecutionLeadership()
+	if ready, _ := workerServer.capacitySweep.poolReady("pool-1"); ready {
+		t.Fatal("expected worker recoverExecutionLeadership to arm capacitySweep before post-admit reconciliation")
+	}
+	_, workerGen := workerLeadership.executionLeaseTerm()
+	if err := workerServer.reconcileOrphanedCapacityForTerm(context.Background(), workerGen); err != nil {
+		t.Fatalf("worker reconcileOrphanedCapacityForTerm: %v", err)
+	}
 	if ready, reason := workerServer.capacitySweep.poolReady("pool-1"); !ready {
-		t.Fatalf("worker capacitySweep.poolReady = (false, %q), want (true, \"\")", reason)
+		t.Fatalf("worker capacitySweep.poolReady after reconciliation = (false, %q), want (true, \"\")", reason)
 	}
 }
 
@@ -1223,7 +1233,7 @@ func TestPrimaryDeleteActiveWorkerCIRunAndOwnSlotTerminalRefresh(t *testing.T) {
 	primaryRunner.mu.Lock()
 	primaryRunner.tests[queuedID] = &ManagedTest{
 		ID: queuedID, RefKey: queuedID, Name: queuedID, ProjectID: storage.DefaultProjectID,
-		MaterializationKey: ciMeta, Status: "QUEUED", executionSlot: 2, CreatedAt: now,
+		MaterializationKey: ciMeta, Status: "QUEUED", executionSlot: 2, placementState: "in_window", CreatedAt: now,
 	}
 	primaryRunner.mu.Unlock()
 	// Also test GetTest returning slot-2 via cache/DB when store has executionSlot: force delete via primarySrv.
@@ -1270,12 +1280,12 @@ func TestPrimaryDeleteActiveWorkerCIRunAndOwnSlotTerminalRefresh(t *testing.T) {
 	workerRunner.mu.Lock()
 	workerRunner.tests[terminalOwnID] = &ManagedTest{
 		ID: terminalOwnID, RefKey: terminalOwnID, Name: terminalOwnID, ProjectID: storage.DefaultProjectID,
-		Status: "COMPLETE", executionSlot: 2,
+		Status: "COMPLETE", executionSlot: 2, placementState: "completed",
 		CreatedAt: now, EndedAt: &now,
 	}
 	workerRunner.tests[activeOwnID] = &ManagedTest{
 		ID: activeOwnID, RefKey: activeOwnID, Name: activeOwnID, ProjectID: storage.DefaultProjectID,
-		Status: "RUNNING", executionSlot: 2,
+		Status: "RUNNING", executionSlot: 2, placementState: "in_window",
 		CreatedAt: now, StartedAt: &now,
 	}
 	workerRunner.mu.Unlock()
@@ -1352,9 +1362,7 @@ func (s *slotOverrideTestStore) CheckTestDeletionAllowedForSlot(id string, slot 
 func (s *slotOverrideTestStore) GetTest(id string) (*storage.TestRecord, error) {
 	rec, err := s.Store.GetTest(id)
 	if err == nil && rec != nil {
-		if slot, ok := s.slotByID[rec.ID]; ok {
-			rec.ExecutionSlot = slot
-		}
+		s.applySlotOverride(rec)
 	}
 	return rec, err
 }
@@ -1367,13 +1375,25 @@ func (s *slotOverrideTestStore) ListTests(projectID string, folderID *string) ([
 	return recs, err
 }
 
-func (s *slotOverrideTestStore) stampSlots(recs []*storage.TestRecord) {
-	for _, rec := range recs {
-		if rec != nil {
-			if slot, ok := s.slotByID[rec.ID]; ok {
-				rec.ExecutionSlot = slot
+func (s *slotOverrideTestStore) applySlotOverride(rec *storage.TestRecord) {
+	if rec == nil {
+		return
+	}
+	if slot, ok := s.slotByID[rec.ID]; ok {
+		rec.ExecutionSlot = slot
+		if slot >= 1 && (rec.PlacementState == "" || rec.PlacementState == "unbound") {
+			if isTerminalTestStatus(rec.Status) {
+				rec.PlacementState = "completed"
+			} else {
+				rec.PlacementState = "in_window"
 			}
 		}
+	}
+}
+
+func (s *slotOverrideTestStore) stampSlots(recs []*storage.TestRecord) {
+	for _, rec := range recs {
+		s.applySlotOverride(rec)
 	}
 }
 

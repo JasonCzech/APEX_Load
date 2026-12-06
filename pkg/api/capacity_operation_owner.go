@@ -152,6 +152,36 @@ func updateOwnedCapacityIntent(store storage.CapacityInstanceIntentStore, intent
 	return store.UpdateCapacityInstanceIntentIfUnchanged(intent, expected)
 }
 
+func (s *Server) updateCapacityIntentUnderExecutionTerm(store storage.CapacityInstanceIntentStore, intent *storage.CapacityInstanceIntent, expected time.Time, owners ...*capacityOperationOwner) (bool, error) {
+	if len(owners) > 0 && owners[0] != nil {
+		return owners[0].updateIntent(intent, expected)
+	}
+	if s != nil && s.runner != nil && s.runner.durableExecutionFence {
+		fencedStore, ok := store.(interface {
+			UpdateCapacityInstanceIntentIfLeaseTermHeld(*storage.CapacityInstanceIntent, time.Time, string, string, uint64) (bool, error)
+		})
+		if !ok {
+			return false, errors.New("storage does not support lease-term fenced capacity intents")
+		}
+		if s.runner.leadership == nil {
+			return false, errNotExecutionLeader
+		}
+		ownerID, generation := s.runner.leadership.executionLeaseTerm()
+		if ownerID == "" || generation == 0 || !s.runner.holdsExecutionLeadership() {
+			return false, errNotExecutionLeader
+		}
+		updated, err := fencedStore.UpdateCapacityInstanceIntentIfLeaseTermHeld(intent, expected, s.runner.executionLeaseName(), ownerID, generation)
+		if err != nil {
+			return false, err
+		}
+		if !updated && !s.runner.holdsExecutionLeadership() {
+			return false, errNotExecutionLeader
+		}
+		return updated, nil
+	}
+	return store.UpdateCapacityInstanceIntentIfUnchanged(intent, expected)
+}
+
 func capacityOwnersCurrent(owners []*capacityOperationOwner) bool {
 	if len(owners) == 0 {
 		return true

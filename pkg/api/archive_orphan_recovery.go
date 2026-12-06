@@ -57,7 +57,7 @@ func (tr *TestRunner) recoverOrphanedLocalRunArchives(ctx context.Context) error
 	ctx, cancel := tr.archiveOperationContext(ctx)
 	defer cancel()
 	tr.orphanArchiveScanMu.Lock()
-	root := resolveArchiveRoot()
+	root := tr.runnerArchiveRoot()
 	if tr.orphanArchiveScan != nil && tr.orphanArchiveScan.rootPath != root {
 		tr.orphanArchiveScan.close()
 		tr.orphanArchiveScan = nil
@@ -138,7 +138,7 @@ func (tr *TestRunner) recoverOrphanedLocalRunArchive(ctx context.Context, store 
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
-	release, err := lockArchivePublicationSource(ctx, filepath.Base(candidate.path))
+	release, err := lockArchivePublicationSourceInRoot(ctx, archiveSlotRootForPath(candidate.path), filepath.Base(candidate.path))
 	if err != nil {
 		return err
 	}
@@ -163,7 +163,7 @@ func (tr *TestRunner) recoverOrphanedLocalRunArchiveUnderSourceFence(ctx context
 	if err != nil {
 		return err
 	}
-	if !isTerminalTestStatus(row.Status) || row.ExecutionSlot != tr.runnerExecutionSlot() {
+	if !isTerminalTestStatus(row.Status) || row.ExecutionSlot != tr.runnerExecutionSlot() || (tr.runnerExecutionSlot() >= 1 && recordEffectivePlacementState(row) != "in_window") {
 		return nil
 	}
 	existing, err := tr.existingCollectedArchive(managedTestFromRecord(row))

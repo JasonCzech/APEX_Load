@@ -229,6 +229,35 @@ func (s *SQLiteStore) PollDirectRunMonitorJobs(now time.Time) ([]RunMonitorJob, 
 	}
 	return readRunMonitorJobs(rows)
 }
+
+// PollDirectRunMonitorJobsForSlot polls direct run monitor jobs owned by the
+// given execution slot (worker slots poll active 'in_window' runs on their own
+// slot; Primary slot 0 polls slot-0 runs and post-window 'completed' runs).
+func (s *SQLiteStore) PollDirectRunMonitorJobsForSlot(now time.Time, slot int) ([]RunMonitorJob, error) {
+	if slot < 0 {
+		return nil, errors.New("slot must be non-negative")
+	}
+	var (
+		slotPred string
+		args     []any
+	)
+	if slot == 0 {
+		slotPred = ` AND (COALESCE(t.execution_slot, 0) = 0 OR COALESCE(t.placement_state, 'unbound') = 'completed')`
+		args = monitorJobLiveArgs
+	} else {
+		slotPred = ` AND t.execution_slot = ? AND COALESCE(t.placement_state, 'unbound') = 'in_window'`
+		args = joinArgs(monitorJobLiveArgs, []any{slot})
+	}
+	rows, err := s.db.Query(`SELECT j.payload, j.state, j.next_sequence
+		FROM run_monitor_jobs j
+		JOIN tests t ON t.id = j.test_id AND t.project_id = j.project_id
+		WHERE j.collector_id = '' AND j.state IN `+monitorJobLiveIn+elasticCleanupReadyPredicate("j")+slotPred+`
+		ORDER BY j.next_sequence, j.id LIMIT 256`, args...)
+	if err != nil {
+		return nil, err
+	}
+	return readRunMonitorJobs(rows)
+}
 func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b MonitorBatchReceipt, payload ProviderMonitorBatch, leaseName, leaseOwner string, leaseGeneration uint64) error {
 	if b.Sequence < 0 || len(b.Digest) != 64 || len(payload.Points) > 512 || len(payload.Evidence) > 100 || len(payload.CleanupContinuations) > 32 || b.SampleCount != len(payload.Points) {
 		return errors.New("invalid provider receipt")

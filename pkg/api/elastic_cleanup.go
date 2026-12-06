@@ -36,11 +36,28 @@ func (s *Server) startElasticCleanup(ctx context.Context) {
 				return
 			case <-ticker.C:
 			}
-			if !s.isPrimaryExecutionLeader() {
+			if s.runner == nil || !s.runner.isExecutionLeader() {
 				continue
 			}
-			s.resumeElasticInspectionCleanup(ctx)
-			jobs, next, err := store.ListElasticContinuationCleanupJobs("", "", after, 4)
+			if s.isPrimaryExecutionLeader() {
+				s.resumeElasticInspectionCleanup(ctx)
+			}
+			var (
+				jobs []storage.RunMonitorJob
+				next string
+				err  error
+			)
+			if s.scaleOutEnabled {
+				slotStore, ok := s.store.(interface {
+					ListElasticContinuationCleanupJobsForSlot(string, string, string, int, int) ([]storage.RunMonitorJob, string, error)
+				})
+				if !ok {
+					continue
+				}
+				jobs, next, err = slotStore.ListElasticContinuationCleanupJobsForSlot("", "", after, 4, s.runner.runnerExecutionSlot())
+			} else {
+				jobs, next, err = store.ListElasticContinuationCleanupJobs("", "", after, 4)
+			}
 			if err != nil {
 				continue
 			}
@@ -94,13 +111,26 @@ func (s *Server) closeElasticOnShutdown(ctx context.Context) {
 	if !ok || s.runner == nil {
 		return
 	}
-	if inspections, ok := s.store.(storage.ElasticInspectionStore); ok {
-		ops, _ := inspections.ListElasticInspectionCleanup("", "", 100)
-		for _, op := range ops {
-			s.closeDirectElasticInspectionCleanup(ctx, inspections, op)
+	if !s.scaleOutEnabled || s.runner.runnerExecutionSlot() == 0 {
+		if inspections, ok := s.store.(storage.ElasticInspectionStore); ok {
+			ops, _ := inspections.ListElasticInspectionCleanup("", "", 100)
+			for _, op := range ops {
+				s.closeDirectElasticInspectionCleanup(ctx, inspections, op)
+			}
 		}
 	}
-	if provider, ok := s.store.(providerMonitorStore); ok {
+	if s.scaleOutEnabled {
+		if slotProvider, ok := s.store.(interface {
+			PollDirectRunMonitorJobsForSlot(time.Time, int) ([]storage.RunMonitorJob, error)
+		}); ok {
+			jobs, _ := slotProvider.PollDirectRunMonitorJobsForSlot(time.Now().UTC(), s.runner.runnerExecutionSlot())
+			for _, job := range jobs {
+				if job.Source.Pack == "elastic" {
+					s.closeDirectElasticContinuation(ctx, store, job, false)
+				}
+			}
+		}
+	} else if provider, ok := s.store.(providerMonitorStore); ok {
 		jobs, _ := provider.PollDirectRunMonitorJobs(time.Now().UTC())
 		for _, job := range jobs {
 			if job.Source.Pack == "elastic" {
@@ -110,7 +140,22 @@ func (s *Server) closeElasticOnShutdown(ctx context.Context) {
 	}
 	after := ""
 	for ctx.Err() == nil {
-		jobs, next, err := store.ListElasticContinuationCleanupJobs("", "", after, 32)
+		var (
+			jobs []storage.RunMonitorJob
+			next string
+			err  error
+		)
+		if s.scaleOutEnabled {
+			slotStore, ok := s.store.(interface {
+				ListElasticContinuationCleanupJobsForSlot(string, string, string, int, int) ([]storage.RunMonitorJob, string, error)
+			})
+			if !ok {
+				return
+			}
+			jobs, next, err = slotStore.ListElasticContinuationCleanupJobsForSlot("", "", after, 32, s.runner.runnerExecutionSlot())
+		} else {
+			jobs, next, err = store.ListElasticContinuationCleanupJobs("", "", after, 32)
+		}
 		if err != nil {
 			return
 		}

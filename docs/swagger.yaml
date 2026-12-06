@@ -77536,6 +77536,10 @@ paths:
                   format: int64
                 domain_id:
                   type: string
+                execution_slot:
+                  type: integer
+                  format: int64
+                  nullable: true
                 execution_target_id:
                   type: string
                 id:
@@ -77785,6 +77789,9 @@ paths:
                     format: int64
                   domain_id:
                     type: string
+                  execution_slot:
+                    type: integer
+                    format: int64
                   execution_target_id:
                     type: string
                   id:
@@ -77850,6 +77857,7 @@ paths:
                 required:
                   - cloud_provider
                   - created_at
+                  - execution_slot
                   - id
                   - name
                   - status
@@ -77953,6 +77961,10 @@ paths:
                   format: int64
                 domain_id:
                   type: string
+                  nullable: true
+                execution_slot:
+                  type: integer
+                  format: int64
                   nullable: true
                 execution_target_id:
                   type: string
@@ -78522,6 +78534,9 @@ paths:
                         type: string
                         format: date-time
                     nullable: true
+                execution_slot:
+                  type: integer
+                  format: int64
                 execution_target_id:
                   type: string
                 failed_count:
@@ -79103,37 +79118,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                description: Upgrades an authenticated generator-originated WebSocket to the reverse gRPC transport.
-                properties:
-                  execution_target_id:
-                    type: string
-                  generator_id:
-                    type: string
-                  transport:
-                    type: string
-                required:
-                  - execution_target_id
-                  - generator_id
-                  - transport
+                type: string
         "101":
           description: Switching Protocols
           content:
             application/json:
               schema:
-                type: object
-                description: Upgrades an authenticated generator-originated WebSocket to the reverse gRPC transport.
-                properties:
-                  execution_target_id:
-                    type: string
-                  generator_id:
-                    type: string
-                  transport:
-                    type: string
-                required:
-                  - execution_target_id
-                  - generator_id
-                  - transport
+                type: string
         "400":
           description: Bad Request
           content:
@@ -79173,6 +79164,69 @@ paths:
       tags:
         - Generator Gateway
       x-handler: handleGeneratorGatewayConnect
+  /api/v1/generator-gateway/slots/{slot}/connect:
+    get:
+      summary: Generator Gateway Slot Connect
+      description: '**Access Control:** Public (no authentication required)'
+      operationId: handleGeneratorGatewaySlotConnect
+      responses:
+        2XX:
+          description: Successful response; exact status is selected by the handler.
+          content:
+            application/json:
+              schema:
+                type: string
+        "101":
+          description: Switching Protocols
+          content:
+            application/json:
+              schema:
+                type: string
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: Public (no authentication required)
+      security: []
+      parameters:
+        - name: slot
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Generator Gateway
+      x-handler: handleGeneratorGatewaySlotConnect
   /api/v1/integrations/admin-support/credentials:
     delete:
       summary: Delete Admin Support Credentials
@@ -122703,6 +122757,18 @@ paths:
                               - shortfall_generators
                               - total_vusers
                             nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
                           script_shakeout:
                             type: object
                             properties:
@@ -131973,6 +132039,18 @@ paths:
                               - shortfall_generators
                               - total_vusers
                             nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
                           script_shakeout:
                             type: object
                             properties:
@@ -141237,6 +141315,18 @@ paths:
                               - recommended_generators
                               - shortfall_generators
                               - total_vusers
+                            nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
                             nullable: true
                           script_shakeout:
                             type: object
@@ -150515,6 +150605,18 @@ paths:
                               - shortfall_generators
                               - total_vusers
                             nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
                           script_shakeout:
                             type: object
                             properties:
@@ -159791,6 +159893,18 @@ paths:
                               - recommended_generators
                               - shortfall_generators
                               - total_vusers
+                            nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
                             nullable: true
                           script_shakeout:
                             type: object
@@ -169069,6 +169183,18 @@ paths:
                               - shortfall_generators
                               - total_vusers
                             nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
                           script_shakeout:
                             type: object
                             properties:
@@ -178345,6 +178471,18 @@ paths:
                               - recommended_generators
                               - shortfall_generators
                               - total_vusers
+                            nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
                             nullable: true
                           script_shakeout:
                             type: object
@@ -466101,6 +466239,18 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
@@ -466145,6 +466295,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -466437,6 +466593,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
@@ -466604,6 +466766,30 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
@@ -466847,6 +467033,18 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
@@ -466885,6 +467083,18 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -467220,6 +467430,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
@@ -467455,8 +467671,32 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "429":
           description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -468854,8 +469094,20 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -469276,6 +469528,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -469366,6 +469622,10 @@ paths:
                     enrollment_token_expires_at:
                       type: string
                       format: date-time
+                      nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
                       nullable: true
                     id:
                       type: string
@@ -469458,6 +469718,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -469535,6 +469799,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -469611,6 +469879,10 @@ paths:
                     enrollment_token_expires_at:
                       type: string
                       format: date-time
+                      nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
                       nullable: true
                     id:
                       type: string
@@ -469793,6 +470065,9 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
                   id:
                     type: string
                   kind:
@@ -469874,6 +470149,7 @@ paths:
                   - connectivity_mode
                   - created_at
                   - enrollment_token_configured
+                  - execution_slot
                   - id
                   - kind
                   - name
@@ -469902,6 +470178,18 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
@@ -469946,6 +470234,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -470082,6 +470376,9 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
                   id:
                     type: string
                   kind:
@@ -470163,6 +470460,7 @@ paths:
                   - connectivity_mode
                   - created_at
                   - enrollment_token_configured
+                  - execution_slot
                   - id
                   - kind
                   - name
@@ -470251,6 +470549,10 @@ paths:
                     enrollment_token_expires_at:
                       type: string
                       format: date-time
+                      nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
                       nullable: true
                     id:
                       type: string
@@ -470343,6 +470645,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -470434,6 +470740,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -470511,6 +470821,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -470587,6 +470901,10 @@ paths:
                     enrollment_token_expires_at:
                       type: string
                       format: date-time
+                      nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
                       nullable: true
                     id:
                       type: string
@@ -470769,6 +471087,9 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
                   id:
                     type: string
                   kind:
@@ -470850,6 +471171,7 @@ paths:
                   - connectivity_mode
                   - created_at
                   - enrollment_token_configured
+                  - execution_slot
                   - id
                   - kind
                   - name
@@ -470880,6 +471202,12 @@ paths:
                 error: Insufficient permissions for this operation.
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -471152,6 +471480,30 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
@@ -471388,6 +471740,9 @@ paths:
                           format: double
                         drain_state:
                           type: string
+                        execution_slot:
+                          type: integer
+                          format: int64
                         fleet_pool_id:
                           type: string
                         gc_count_delta:
@@ -503177,6 +503532,18 @@ paths:
                           - shortfall_generators
                           - total_vusers
                         nullable: true
+                      grant_start_options:
+                        type: object
+                        properties:
+                          grant_id:
+                            type: string
+                          override_capacity_shortfall:
+                            type: boolean
+                          override_script_shakeout_error:
+                            type: boolean
+                          skip_launch_window_preflight:
+                            type: boolean
+                        nullable: true
                       script_shakeout:
                         type: object
                         properties:
@@ -527034,6 +527401,18 @@ paths:
                           - shortfall_generators
                           - total_vusers
                         nullable: true
+                      grant_start_options:
+                        type: object
+                        properties:
+                          grant_id:
+                            type: string
+                          override_capacity_shortfall:
+                            type: boolean
+                          override_script_shakeout_error:
+                            type: boolean
+                          skip_launch_window_preflight:
+                            type: boolean
+                        nullable: true
                       script_shakeout:
                         type: object
                         properties:
@@ -534138,6 +534517,9 @@ paths:
                               format: double
                             drain_state:
                               type: string
+                            execution_slot:
+                              type: integer
+                              format: int64
                             fleet_pool_id:
                               type: string
                             gc_count_delta:
@@ -537867,6 +538249,9 @@ paths:
                               format: double
                             drain_state:
                               type: string
+                            execution_slot:
+                              type: integer
+                              format: int64
                             fleet_pool_id:
                               type: string
                             gc_count_delta:
@@ -561752,6 +562137,9 @@ paths:
                                   format: double
                                 drain_state:
                                   type: string
+                                execution_slot:
+                                  type: integer
+                                  format: int64
                                 fleet_pool_id:
                                   type: string
                                 gc_count_delta:
@@ -563586,6 +563974,9 @@ paths:
                                   format: double
                                 drain_state:
                                   type: string
+                                execution_slot:
+                                  type: integer
+                                  format: int64
                                 fleet_pool_id:
                                   type: string
                                 gc_count_delta:
@@ -609614,6 +610005,18 @@ paths:
                           - shortfall_generators
                           - total_vusers
                         nullable: true
+                      grant_start_options:
+                        type: object
+                        properties:
+                          grant_id:
+                            type: string
+                          override_capacity_shortfall:
+                            type: boolean
+                          override_script_shakeout_error:
+                            type: boolean
+                          skip_launch_window_preflight:
+                            type: boolean
+                        nullable: true
                       script_shakeout:
                         type: object
                         properties:
@@ -610189,6 +610592,18 @@ paths:
                 error: Insufficient permissions for this operation.
         "404":
           description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -633298,6 +633713,18 @@ paths:
                           - shortfall_generators
                           - total_vusers
                         nullable: true
+                      grant_start_options:
+                        type: object
+                        properties:
+                          grant_id:
+                            type: string
+                          override_capacity_shortfall:
+                            type: boolean
+                          override_script_shakeout_error:
+                            type: boolean
+                          skip_launch_window_preflight:
+                            type: boolean
+                        nullable: true
                       script_shakeout:
                         type: object
                         properties:
@@ -633873,6 +634300,18 @@ paths:
                 error: Insufficient permissions for this operation.
         "404":
           description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -666362,6 +666801,18 @@ paths:
                           - shortfall_generators
                           - total_vusers
                         nullable: true
+                      grant_start_options:
+                        type: object
+                        properties:
+                          grant_id:
+                            type: string
+                          override_capacity_shortfall:
+                            type: boolean
+                          override_script_shakeout_error:
+                            type: boolean
+                          skip_launch_window_preflight:
+                            type: boolean
+                        nullable: true
                       script_shakeout:
                         type: object
                         properties:
@@ -672035,6 +672486,9 @@ paths:
                               format: double
                             drain_state:
                               type: string
+                            execution_slot:
+                              type: integer
+                              format: int64
                             fleet_pool_id:
                               type: string
                             gc_count_delta:
@@ -693040,6 +693494,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
           content:
@@ -693102,6 +693562,12 @@ paths:
                 error: Insufficient permissions for this operation.
         "404":
           description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
           content:
             application/json:
               schema:
@@ -713435,6 +713901,18 @@ paths:
                               - recommended_generators
                               - shortfall_generators
                               - total_vusers
+                            nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
                             nullable: true
                           script_shakeout:
                             type: object

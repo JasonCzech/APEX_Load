@@ -13,12 +13,14 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/archive_browser_har.go` | `executionLeaseName` | `slot` | Slot-scoped browser HAR archive write fence. |
 | `pkg/api/archive_cleanup_outbox.go` | `isPrimaryExecutionLeader` | `primary` | Global archive cleanup outbox worker. |
 | `pkg/api/archive_collection_cache.go` | `executionLeaseName` | `slot` | Slot-fenced archive collection state. |
+| `pkg/api/archive_collection_cache_cleanup.go` | `isExecutionLeader` | `slot` | Collection cache retirement scoped to held slot root (`WP3.3`). |
 | `pkg/api/archive_collection_retry.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Retry loop checks slot ownership per run. |
 | `pkg/api/archive_finalization_identity.go` | `executionLeaseName` | `slot` | Fenced finalization identity write. |
-| `pkg/api/archive_finalization_outbox.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `primary` / `slot` | Phase 2 sweeps gated to `isPrimaryExecutionLeader`; write fences carry slot lease name. |
-| `pkg/api/archive_orphan_recovery.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Orphan archive recovery scoped to held slot (`Phase 3 WP3.3`). |
+| `pkg/api/archive_finalization_outbox.go` | `executionLeaseName`, `holdsExecutionLeadership`, `isExecutionLeader`, `isPrimaryExecutionLeader` | `primary` / `slot` | Worker slots process own active-window initial archives; slot 0 processes slot-0 and post-window refreshes (`WP3.3`). |
+| `pkg/api/archive_orphan_recovery.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Orphan archive recovery scoped to held slot (`WP3.3`). |
 | `pkg/api/archive_published_recovery.go` | `isExecutionLeader` | `slot` | Published archive recovery scoped to held slot. |
-| `pkg/api/archive_retention.go` | `isPrimaryExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` | Installation-wide retention policy enforcement. |
+| `pkg/api/archive_retention.go` | `executionLeaseName`, `isPrimaryExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` | Installation-wide retention policy enforcement with slot-0 fenced outbox cancellation (`WP3.3`). |
+| `pkg/api/archive_source_retention.go` | `isExecutionLeader` | `slot` | Published archive source retirement scoped to own slot and idle retired slots (`WP3.3`). |
 | `pkg/api/capacity_operation_owner.go` | `executionLeaseName` | `slot` | Capacity operation owner claim fenced by holding slot. |
 | `pkg/api/capacity_operations.go` | `holdsExecutionLeadership` | `slot` | Capacity operation worker scoped by slot. |
 | `pkg/api/ci_checks.go` | `isPrimaryExecutionLeader` | `primary` | Global GitHub CI check synchronization loop. |
@@ -33,7 +35,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/dynatrace_ingestion.go` | `executionLeaseName` | `slot` | Per-run Dynatrace metric ingestion fenced by owning slot. |
 | `pkg/api/dynatrace_native.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Global Dynatrace inspection / config check on slot 0. |
 | `pkg/api/dynatrace_trace_correlation.go` | `executionLeaseName` | `slot` | Per-run Dynatrace trace correlation fenced by owning slot. |
-| `pkg/api/elastic_cleanup.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Global Elastic inspection cleanup on slot 0. |
+| `pkg/api/elastic_cleanup.go` | `executionLeaseName`, `isExecutionLeader`, `isPrimaryExecutionLeader` | `slot-local` / `primary` | Slot-scoped direct Elastic continuation cleanup per admitted slot leader; global inspection cleanup on primary slot 0. |
 | `pkg/api/elastic_inspections.go` | `isPrimaryExecutionLeader` | `primary` | Elastic telemetry connection inspection on slot 0. |
 | `pkg/api/elastic_monitoring.go` | `executionLeaseName` | `slot` | Per-run Elastic monitoring loop fenced by owning slot. |
 | `pkg/api/entra_graph.go` | `executionLeaseName` | `primary` | Global Entra Graph group membership refresh fenced on slot 0 (`runnerExecutionSlot() == 0` guard in loop). |
@@ -44,11 +46,15 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/execution_plan_orchestrator.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Global execution plan orchestration on slot 0. |
 | `pkg/api/execution_plan_recovery.go` | `holdsExecutionLeadership`, `isExecutionLeader` | `primary` | Execution plan recovery on slot 0. |
 | `pkg/api/execution_plan_scheduler.go` | `executionLeaseName` | `primary` | Scheduled execution plan dispatches fenced by slot 0. |
-| `pkg/api/execution_recovery.go` | `isPrimaryExecutionLeader` | `infra` / `slot` | Phase 2 skips test recovery on `slot >= 1`; slot 0 recovers slot 0 tests and capacity sweeps. |
-| `pkg/api/generator_gateway.go` | `holdsExecutionLeadership` | `slot` | Reverse generator gateway rejects `slot >= 1` in Phase 2 (`runnerExecutionSlot() == 0`). |
+| `pkg/api/execution_recovery.go` | `isExecutionLeader` | `infra` / `slot` | Slot-scoped takeover test and capacity sweep recovery (`WP3.1`/`WP3.3`). |
+| `pkg/api/generator_gateway.go` | `holdsExecutionLeadership` | `slot` | Reverse generator gateway validates `target.ExecutionSlot == ownSlot`, `pool.ExecutionSlot == ownSlot`, and `ClaimReverseGeneratorIdentityIfTargetExists` (`WP3.4`). |
 | `pkg/api/generator_pod_watcher.go` | `isPrimaryExecutionLeader` | `primary` | Pod termination watcher on slot 0 (slot-scoped in Phase 3). |
 | `pkg/api/handlers.go` | `isExecutionLeader`, `requireExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` / `slot` | `handleCreateTest` -> `primary`; per-run controls -> `slot` (`run` route class). |
 | `pkg/api/handlers_browser_replay.go` | `requireExecutionLeader` | `session` | Browser replay session start/control allowed on accepting slot (`0` or `>= 1`). |
+| `pkg/api/handlers_cluster_connections.go` | `requirePrimaryExecutionLeader` | `primary` | Cluster connection CRUD/test/delete gated on slot 0 (`CreateClusterConnectionIfLeaseHeld`, `UpdateClusterConnectionIfUnchangedIfLeaseHeld`, `UpdateClusterConnectionHealthIfLeaseHeld`, `DeleteClusterConnectionIfLeaseHeld`, `WP3.3`). |
+| `pkg/api/handlers_compute_connections.go` | `requirePrimaryExecutionLeader` | `primary` | Cloud connection and execution target CRUD/test/delete gated on slot 0 (`WP3.3`). |
+| `pkg/api/handlers_compute_discovery.go` | `requirePrimaryExecutionLeader` | `primary` | Cloud connection test/health update gated on slot 0 (`UpdateCloudConnectionHealthIfLeaseHeld`). |
+| `pkg/api/handlers_domain_deployment_target.go` | `requirePrimaryExecutionLeader` | `primary` | Domain deployment target update/delete gated on slot 0 (`UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld`, `DeleteDomainDeploymentTargetIfLeaseHeld`). |
 | `pkg/api/handlers_database_orphans.go` | `isPrimaryExecutionLeader` | `primary` | Database orphan inspection/cleanup on slot 0. |
 | `pkg/api/handlers_execution_plan_approvals.go` | `requirePrimaryExecutionLeader` | `primary` | Execution plan approvals on slot 0. |
 | `pkg/api/handlers_execution_plan_schedules.go` | `requirePrimaryExecutionLeader` | `primary` | Execution plan schedule CRUD on slot 0. |
@@ -67,6 +73,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/handlers_script_debug.go` | `requireExecutionLeader` | `session` | Interactive script debug/concurrency preflight allowed on held slot (`0` or `>= 1`). |
 | `pkg/api/handlers_system_restart.go` | `requirePrimaryExecutionLeader` | `primary` | System controller/generator restart on slot 0. |
 | `pkg/api/handlers_test_group_settings.go` | `isExecutionLeader`, `requireExecutionLeader` | `slot` | Per-test group settings mutations on owning slot. |
+| `pkg/api/handlers_test_notes.go` | `executionLeaseName`, `holdsExecutionLeadership`, `requireExecutionLeader` | `slot` | Test note mutations fenced to active-window slot or slot 0 post-window (`WP3.3`). |
 | `pkg/api/handlers_timeslots.go` | `requirePrimaryExecutionLeader` | `primary` | Reserved timeslot CRUD on slot 0. |
 | `pkg/api/interrupted_run_resolution.go` | `isExecutionLeader`, `requireExecutionLeader` | `slot` | Interrupted run resolution gated by slot ownership. |
 | `pkg/api/interval_row_retention.go` | `isPrimaryExecutionLeader` | `primary` | Global interval metric row retention on slot 0. |
@@ -85,9 +92,10 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/preparation.go` | `isPrimaryExecutionLeader`, `requireExecutionLeader` | `primary` | Prepared starts require slot `0` (`A4`/`Q4`). |
 | `pkg/api/prometheus_connections_inspections.go` | `isPrimaryExecutionLeader` | `primary` | Prometheus connection inspection on slot 0. |
 | `pkg/api/provider_monitor_data.go` | `executionLeaseName` | `slot` | Per-run provider monitor persistence fenced by owning slot. |
-| `pkg/api/provider_monitor_scheduler.go` | `isPrimaryExecutionLeader` | `primary` | Provider monitor scheduler on slot 0. |
+| `pkg/api/provider_monitor_scheduler.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `slot-local` / `primary` | Per-slot direct run-monitor polling per admitted slot leader; global provider inspection recovery and AppDynamics retirement on primary slot 0. |
 | `pkg/api/rca_auto_admission.go` | `isPrimaryExecutionLeader` | `primary` | Automatic RCA job admission on slot 0. |
 | `pkg/api/recordbridge_conversion.go` | `requireExecutionLeader` | `session` | Recorder conversion port gated by active slot leadership. |
+| `pkg/api/refkeys.go` | `ownsExecutionSlot(0)`, `runnerExecutionSlot` | `primary` | Scale-out mode restricts boot/acquire durable ref-key backfill to Primary slot `0`; non-scale-out 1-slot HA preserves boot repair (`WP3.1`). |
 | `pkg/api/replay_artifact_cleanup.go` | `isPrimaryExecutionLeader` | `primary` | Global replay artifact storage sweep on slot 0. |
 | `pkg/api/run_adoption_intent.go` | `executionLeaseName` | `slot` | Run adoption intent records fenced by owning slot. |
 | `pkg/api/run_archive_collection.go` | `executionLeaseName` | `slot` | Run archive collection state fenced by owning slot. |
@@ -104,7 +112,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/schedule_occurrence_resolution.go` | `executionLeaseName` | `primary` | Global schedule occurrence resolution on slot 0. |
 | `pkg/api/scheduler.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Scenario scheduler & due schedule triggers on slot 0. |
 | `pkg/api/scheduling_service.go` | `isExecutionLeader` | `infra` | Scheduling health leader flag report. |
-| `pkg/api/server.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `infra` | Admit/loss hooks, periodic primary tasks, inventory refresh (`isPrimaryExecutionLeader` in Phase 2). |
+| `pkg/api/server.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `infra` | Admit/loss hooks, per-slot target refresh, and Primary slot-0 periodic tasks & inventory refresh (`isPrimaryExecutionLeader`). |
 | `pkg/api/start_generator_availability.go` | `requireExecutionLeader` | `infra` | Shared start-refusal helper doc reference. |
 | `pkg/api/telemetry_checkpoint.go` | `executionLeaseName`, `holdsExecutionLeadership` | `slot` | Per-run telemetry checkpoint fenced by owning slot. |
 | `pkg/api/telemetry_client_render.go` | `requireExecutionLeader` | `slot` | Browser client render telemetry ingestion on owning run's slot. |
@@ -122,7 +130,23 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/storage/preparations.go` | `ExecutionLeaseName` | `primary` | Preparations explicitly fence on slot `0` (`execution_slot = 0` check + update). |
 | `pkg/storage/scaleout_state.go` | `ExecutionLeaseName` | `primary` | Startup guard rejecting scale-out disable while worker state exists. |
 | `pkg/storage/sqlite.go` | `ExecutionLeaseName` | `infra` | Canonical constant definition and reserved `leaseDB` routing. |
+| `pkg/storage/sqlite_cloud_connections.go` | `ExecutionLeaseName` | `primary` | Primary slot-0 fenced cloud connection create/update/health/delete (`CreateCloudConnectionIfLeaseHeld`, `UpdateCloudConnectionIfUnchangedIfLeaseHeld`, `UpdateCloudConnectionHealthIfLeaseHeld`, `DeleteCloudConnectionIfUnreferencedIfLeaseHeld`). |
+| `pkg/storage/sqlite_cluster_connections.go` | `ExecutionLeaseName` | `primary` | Primary slot-0 fenced cluster connection create/update/health/delete (`DeleteClusterConnectionIfLeaseHeld` checks worker-slot child targets, `reverse_generator_owners`, pools, domains, and capacity refs). |
+| `pkg/storage/sqlite_domain_deployment_targets.go` | `ExecutionLeaseName` | `primary` | Primary slot-0 fenced domain deployment target upsert/delete (`UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld`, `DeleteDomainDeploymentTargetIfLeaseHeld`). |
+| `pkg/storage/sqlite_execution_lease_rotation.go` | `ExecutionLeaseName` | `infra` | Locks target slot lease (`Rank 1`) -> slot 0 (`Rank 2`) and refuses unaccepted grants before rotation. |
+| `pkg/storage/sqlite_execution_targets.go` | `ExecutionLeaseName` | `primary` / `slot` | Execution target create/update locks source and target worker slot leases (ascending on Rank 1) -> Rank 2 Primary lease -> Rank 4b target row, rejects active slots on move, and advances inactive slot generation past cluster max; health/delete fence on Primary lease before Rank 4b mutation and check `reverse_generator_owners` plus capacity references. |
+| `pkg/storage/sqlite_fleet.go` | `ExecutionLeaseName` | `slot` | Primary slot-0 fenced pool save/update/delete (`SaveFleetPoolIfLeaseHeld`, `UpdateFleetPoolIfUnchangedIfLeaseHeld`, `DeleteFleetPoolIfLeaseHeld`), capacity commit, cross-slot static disjointness, and idle pool rebind (`Rank 1 -> 2 -> 4 -> 7`). |
+| `pkg/storage/sqlite_idle_execution_lease.go` | `ExecutionLeaseName` | `infra` | Slot-idle check (`Rank 1 -> 2 -> 7`) refusing release while slot work or grants remain. |
 | `pkg/storage/sqlite_schedules.go` | `ExecutionLeaseName` | `infra` | `ExecutionLeaseNameForSlot` / `ExecutionSlotForLeaseName` canonical mapping. |
+| `pkg/storage/sqlite_test_quota_reservations.go` | `ExecutionLeaseName` | `primary` | Primary slot-0 fenced run quota ledger (`test_quota_reservations`) transactions. |
+| `pkg/storage/sqlite_tests.go` | `ExecutionLeaseName` | `primary` / `slot` | Fenced test placement, baseline, move, delete, and status transitions by lease slot. |
 | `pkg/storage/storage.go` | `ExecutionLeaseName` | `infra` | Transition option field definitions. |
 | `pkg/storage/test_pending_transition.go` | `ExecutionLeaseName` | `infra` | Pending transition checks parameter `ExecutionLeaseName` matches row's slot. |
 | `pkg/storage/test_shakeout_transition.go` | `ExecutionLeaseName` | `infra` | Shakeout transition checks parameter `ExecutionLeaseName` matches row's slot. |
+| `pkg/api/distributed_epoch.go` | `holdsExecutionLeadership` | `slot-local` | Epoch keeper maintains generator epoch claims for whichever slot holds leadership once targets are bound. |
+| `pkg/api/fleet_autoscaling.go` | `leadership.IsAdmitted`, `runnerExecutionSlot` | `slot-local` | Standby emits no fleet autoscaling metrics; admitted slot holder emits its own `<fleet>` or `<fleet>-slot-<N>` signals without triggering non-leader-route HA classification on `/metrics`. |
+| `pkg/api/generator_scale_limits.go` | `isExecutionLeader` | `slot-local` | Resolves Kubernetes StatefulSet scaling limits for the active controller's slot (`apexload-generator` vs `apexload-generator-slot-<N>`). |
+| `pkg/api/scaleout_commands.go` | `isPrimaryExecutionLeader` | `primary-only` | Primary handles internal `reserve-run-quota`, `release-run-quota`, and pending queue promotion wakes (`promotion-wake`). |
+| `pkg/api/scaleout_generator_targets.go` | `holdsExecutionLeadership`, `isExecutionLeader` | `slot-local` | Validates and binds per-slot generator targets, checks generator-owner slot routing, and handles `drop-pool-targets`. |
+| `pkg/api/scaleout_grant_execution.go` | `isPrimaryExecutionLeader`, `holdsExecutionLeadership`, `executionLeaseName` | `slot-local` / `primary-only` | Primary issues and sweeps remote start grants and voiding; active slots pick up and execute grants for their own slot. |
+| `pkg/api/scaleout_placement.go` | `isPrimaryExecutionLeader` | `primary-only` | Primary selects candidate accepting slots and evaluates placement constraints when admitting or queueing tests. |

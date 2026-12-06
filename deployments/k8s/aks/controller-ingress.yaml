@@ -85,6 +85,34 @@ spec:
                 name: apexload-controller-active
                 port:
                   name: http
+          - path: /api/v1/system/deployment-targets
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-active
+                port:
+                  name: http
+          - path: /api/v1/system/cloud-connections
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-active
+                port:
+                  name: http
+          - path: /api/v1/system/clusters
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-active
+                port:
+                  name: http
+          - path: /api/v1/system/execution-targets
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-active
+                port:
+                  name: http
           # Replay and debugger sessions are process-local. Keep creation,
           # polling, control, and correlation diagnosis on the same admitted
           # controller for the full session lifecycle.

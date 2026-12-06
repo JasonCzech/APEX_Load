@@ -110,9 +110,55 @@ rules:
       - endpointslices
     resourceNames:
       - apexload-controller-active
+{{- if $scaleOut.enabled }}
+{{- range $slot := untilStep 1 (int $scaleOut.maxSlots) 1 }}
+      - apexload-controller-slot-{{ $slot }}
+{{- end }}
+{{- end }}
     verbs:
       - get
       - patch
+{{- if $scaleOut.enabled }}
+{{- $root := . }}
+{{- range $slot := untilStep 1 (int $scaleOut.maxSlots) 1 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apexload-controller-slot-{{ $slot }}
+  namespace: {{ include "apexload.namespace" $root }}
+  labels:
+    app.kubernetes.io/name: apexload-controller
+    app.kubernetes.io/component: active-controller
+    apexload.io/execution-slot: {{ $slot | quote }}
+{{ include "apexload.labels" $root | indent 4 }}
+spec:
+  ports:
+    - name: http
+      port: {{ $controllerHTTPPortInt }}
+      targetPort: http
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: apexload-controller-slot-{{ $slot }}
+  namespace: {{ include "apexload.namespace" $root }}
+  labels:
+    kubernetes.io/service-name: apexload-controller-slot-{{ $slot }}
+    endpointslice.kubernetes.io/managed-by: apexload-controller
+    apexload.io/execution-slot: {{ $slot | quote }}
+{{ include "apexload.labels" $root | indent 4 }}
+  annotations:
+    apexload.io/execution-lease-owner: ""
+    apexload.io/execution-lease-generation: "0"
+addressType: {{ $root.Values.controller.ha.endpointAddressType | quote }}
+ports:
+  - name: http
+    protocol: TCP
+    port: {{ $controllerHTTPPortInt }}
+endpoints: []
+{{- end }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

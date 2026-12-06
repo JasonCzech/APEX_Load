@@ -425,21 +425,38 @@ func TestWP25CrossInstanceSessionControlBodyPeekAndPerSessionWS(t *testing.T) {
 		"project_id":       projectID,
 	})
 	// Now emit real step/resume/pause commands across primary/standby/worker!
-	// Use GET -> step -> resume -> pause (re-stepping/resuming) -> wait completion.
-	for _, tc := range []struct {
-		via    *wp24TestNode
-		method string
-		suffix string
-		body   string
-	}{
-		{primary, http.MethodGet, "", ""},
-		{standby, http.MethodPost, "/step", `{}`},
-		{primary, http.MethodPost, "/resume", ""},
-	} {
-		st, b := doEditorReq(tc.via, tc.method, "/api/v1/script-debug/sessions/"+sid+tc.suffix, tc.body, "editor@example.com")
-		if st != http.StatusOK {
-			t.Fatalf("%s %s via %s = %d %s", tc.method, tc.suffix, tc.via.srv.controllerID, st, b)
+	// Use GET -> wait paused -> step -> wait paused -> resume -> wait completion.
+	waitPaused := func(via *wp24TestNode, minLogs int) {
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			st, b := doEditorReq(via, http.MethodGet, "/api/v1/script-debug/sessions/"+sid, "", "editor@example.com")
+			if st != http.StatusOK {
+				t.Fatalf("GET session via %s = %d %s", via.srv.controllerID, st, b)
+			}
+			var sr ScriptDebugSessionResponse
+			if err := json.Unmarshal(b, &sr); err == nil && sr.Session != nil && sr.Session.Status == "paused" && len(sr.Session.Logs) >= minLogs {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for session %s paused (minLogs=%d) via %s: %s", sid, minLogs, via.srv.controllerID, b)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
+	}
+	waitPaused(primary, 0)
+	var preStep ScriptDebugSessionResponse
+	_, preRaw := doEditorReq(primary, http.MethodGet, "/api/v1/script-debug/sessions/"+sid, "", "editor@example.com")
+	_ = json.Unmarshal(preRaw, &preStep)
+	minAfterStep := 1
+	if preStep.Session != nil {
+		minAfterStep = len(preStep.Session.Logs) + 1
+	}
+	if st, b := doEditorReq(standby, http.MethodPost, "/api/v1/script-debug/sessions/"+sid+"/step", `{}`, "editor@example.com"); st != http.StatusOK {
+		t.Fatalf("POST /step via %s = %d %s", standby.srv.controllerID, st, b)
+	}
+	waitPaused(primary, minAfterStep)
+	if st, b := doEditorReq(primary, http.MethodPost, "/api/v1/script-debug/sessions/"+sid+"/resume", "", "editor@example.com"); st != http.StatusOK {
+		t.Fatalf("POST /resume via %s = %d %s", primary.srv.controllerID, st, b)
 	}
 
 	// Verify both direct and relayed /events streams receive sid's script_debug_* event and never the unrelated session.

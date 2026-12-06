@@ -1335,6 +1335,15 @@ func (l *executionLeadership) refuseOwnLeaseTokenLocked(ownerID string) {
 	l.leaseAttempt = max(l.leaseAttempt, attempt)
 }
 
+func (l *executionLeadership) fenceHeadroom() time.Duration {
+	if l == nil {
+		return defaultExecutionLeaseTTL / 10
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.fenceHeadroomLocked()
+}
+
 // fenceHeadroomLocked is how long before the local deadline this replica's
 // fenced transactions stop: a tenth of the TTL (3 s by default).
 func (l *executionLeadership) fenceHeadroomLocked() time.Duration {

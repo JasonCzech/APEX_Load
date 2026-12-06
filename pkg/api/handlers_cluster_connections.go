@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -315,6 +316,9 @@ func (s *Server) requireClusterStore(w http.ResponseWriter) (storage.ClusterConn
 }
 
 func (s *Server) handleCreateClusterConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireClusterStore(w)
 	if !ok {
 		return
@@ -334,7 +338,24 @@ func (s *Server) handleCreateClusterConnection(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := store.CreateClusterConnection(conn); err != nil {
+	if fencedStore, ok := store.(interface {
+		CreateClusterConnectionIfLeaseHeld(context.Context, string, uint64, *storage.ClusterConnection) (bool, error)
+	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		held, createErr := fencedStore.CreateClusterConnectionIfLeaseHeld(r.Context(), term.ownerID, term.generation, conn)
+		if createErr != nil {
+			writeClusterConnectionWriteError(w, createErr)
+			return
+		}
+		if !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else if err := store.CreateClusterConnection(conn); err != nil {
 		writeClusterConnectionWriteError(w, err)
 		return
 	}
@@ -367,6 +388,9 @@ func (s *Server) handleGetClusterConnection(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleUpdateClusterConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireClusterStore(w)
 	if !ok {
 		return
@@ -395,9 +419,29 @@ func (s *Server) handleUpdateClusterConnection(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	updated, err := store.UpdateClusterConnectionIfUnchanged(conn, req.UpdatedAt)
-	if err != nil {
-		writeClusterConnectionWriteError(w, err)
+	var (
+		updated bool
+		updErr  error
+	)
+	if fencedStore, ok := store.(interface {
+		UpdateClusterConnectionIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.ClusterConnection, time.Time) (bool, bool, error)
+	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		var held bool
+		held, updated, updErr = fencedStore.UpdateClusterConnectionIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, conn, req.UpdatedAt)
+		if updErr == nil && !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else {
+		updated, updErr = store.UpdateClusterConnectionIfUnchanged(conn, req.UpdatedAt)
+	}
+	if updErr != nil {
+		writeClusterConnectionWriteError(w, updErr)
 		return
 	}
 	if !updated {
@@ -411,14 +455,48 @@ func (s *Server) handleUpdateClusterConnection(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleDeleteClusterConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireClusterStore(w)
 	if !ok {
 		return
 	}
 	id := r.PathValue("id")
-	deleted, err := store.DeleteClusterConnectionIfUnreferenced(id)
+	var deleted bool
+	var err error
+	if s.runner != nil && s.runner.durableExecutionFence {
+		fencedStore, ok := store.(interface {
+			DeleteClusterConnectionIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
+		})
+		if !ok {
+			writeError(w, http.StatusServiceUnavailable, "cluster connection store does not support execution-lease fencing")
+			return
+		}
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		var leaseHeld bool
+		leaseHeld, deleted, err = fencedStore.DeleteClusterConnectionIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
+		if err == nil && !leaseHeld {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else {
+		deleted, err = store.DeleteClusterConnectionIfUnreferenced(id)
+	}
 	if err != nil {
-		writeError(w, http.StatusNotFound, "cluster connection not found")
+		if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "cluster connection not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete cluster connection")
 		return
 	}
 	if !deleted {
@@ -431,9 +509,13 @@ func (s *Server) handleDeleteClusterConnection(w http.ResponseWriter, r *http.Re
 				names = append(names, pool.Name)
 			}
 		}
-		writeError(w, http.StatusConflict, fmt.Sprintf(
-			"cluster connection is still used by %d fleet pool(s): %s; repoint them first",
-			len(names), strings.Join(names, ", ")))
+		if len(names) > 0 {
+			writeError(w, http.StatusConflict, fmt.Sprintf(
+				"cluster connection is still used by %d fleet pool(s): %s; repoint them first",
+				len(names), strings.Join(names, ", ")))
+			return
+		}
+		writeError(w, http.StatusConflict, "cluster connection is still referenced by domain policy, worker-slot execution target, enrolled reverse generator, or active capacity operation")
 		return
 	}
 	s.clusterClients.Forget(id)
@@ -442,6 +524,9 @@ func (s *Server) handleDeleteClusterConnection(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleTestClusterConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireClusterStore(w)
 	if !ok {
 		return
@@ -461,10 +546,40 @@ func (s *Server) handleTestClusterConnection(w http.ResponseWriter, r *http.Requ
 
 	// Health is provisioner-owned state, so it is written outside the CAS
 	// window: a probe must never restore stale administrator fields.
-	if err := store.UpdateClusterConnectionHealth(conn.ID, result.Status, result.Summary, result.CheckedAt); err != nil {
-		// A failed health write must not mask the probe result the admin asked for.
-		writeJSON(w, http.StatusOK, result)
-		return
+	if fencedStore, ok := store.(interface {
+		UpdateClusterConnectionHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time) (bool, error)
+	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		held, healthErr := fencedStore.UpdateClusterConnectionHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, conn.ID, result.Status, result.Summary, result.CheckedAt)
+		if errors.Is(healthErr, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "cluster connection not found")
+			return
+		}
+		if healthErr != nil {
+			if errors.Is(healthErr, storage.ErrSchedulerLeaseLocalDeadline) {
+				writeNotExecutionLeader(w, "", healthErr)
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to update cluster connection health")
+			return
+		}
+		if !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else {
+		if healthErr := store.UpdateClusterConnectionHealth(conn.ID, result.Status, result.Summary, result.CheckedAt); healthErr != nil {
+			if errors.Is(healthErr, sql.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "cluster connection not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to update cluster connection health")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }
