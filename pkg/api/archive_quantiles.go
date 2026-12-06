@@ -180,6 +180,25 @@ func (acc *archiveQuantileAccumulator) promote() {
 	acc.exact = nil
 }
 
+// merge adds every observation of other. Exact samples go through Add, so the
+// result stays exact while it fits this accumulator's own limits; a sketch is
+// merged bucket for bucket, as if its samples had been added here.
+func (acc *archiveQuantileAccumulator) merge(other *archiveQuantileAccumulator) {
+	if acc == nil || other == nil {
+		return
+	}
+	if other.sketch == nil {
+		for _, sample := range other.exact {
+			acc.Add(sample)
+		}
+		return
+	}
+	if acc.sketch == nil {
+		acc.promote()
+	}
+	acc.sketch.Merge(other.sketch)
+}
+
 // PercentileQuality is percentileQualityApproximate once the accumulator has
 // moved to the sketch, and empty while its percentiles are exact.
 func (acc *archiveQuantileAccumulator) PercentileQuality() string {

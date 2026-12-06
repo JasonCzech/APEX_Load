@@ -1,13 +1,14 @@
 import { Fragment, useMemo, useState } from 'react'
 
 import type { RunArchiveLoadLevelSummary, RunArchiveReport } from '../../types'
-import { formatFixed } from '../../utils/numberFormat'
 import { formatTimeCompact } from '../../utils/timeUtils'
 import PercentileQualityMark from '../PercentileQualityMark'
 import SegmentedControl from '../ux/SegmentedControl'
 import { groupBreakdown, groupBreakdownLabel, stageSummaryKey, type GroupBreakdownStats } from './groupBreakdownModel'
+import { formatMetric, metricLabel } from './metricVocabulary'
 import { MISSING_VALUE, populationLabels, type MetricPopulation } from './reportPresentation'
-import { formatMsValue, formatNumber, formatPct, type ReportKpi } from './runReportModel'
+import type { ReportViewState } from './reportViewState'
+import { formatMsValue, formatNumber, type ReportKpi } from './runReportModel'
 
 interface Props {
   report: RunArchiveReport
@@ -20,6 +21,10 @@ interface Props {
   onSelectTransaction?: (name: string, group?: string) => void
   selectedStageKey?: string
   onSelectStage?: (stage: RunArchiveLoadLevelSummary) => void
+  /** The report's shareable view state: `stage` shows results by load stage. Without it the choice is local. */
+  viewState?: ReportViewState
+  /** Reports the key a change touched; undefined returns it to its default. */
+  onViewStateChange?: (change: ReportViewState) => void
 }
 
 // Groups start expanded while the whole table stays short.
@@ -30,16 +35,15 @@ const TABLE_KPIS = new Set(['avgLatency', 'p95', 'p99', 'errorRate'])
 
 function StatCells({ stats, deltas }: { stats?: GroupBreakdownStats; deltas?: Partial<Record<'avgLatency' | 'p95' | 'errorRate', ReportKpi>> }) {
   const delta = (kpi?: ReportKpi) => kpi?.delta ? <span className={`run-report-delta run-report-delta-${kpi.deltaTone || 'neutral'}`}>{kpi.delta}</span> : null
-  const rate = stats?.average_rate_per_second
   return <>
-    <td>{formatNumber(stats?.transactions, 0)}</td>
+    <td>{formatMetric('count', stats?.transactions)}</td>
     <td>{formatNumber(stats?.errors, 0)}</td>
-    <td>{formatPct(stats?.error_pct)}{delta(deltas?.errorRate)}</td>
-    <td>{formatMsValue(stats?.avg_response_ms)}{delta(deltas?.avgLatency)}</td>
-    <td>{formatMsValue(stats?.p90_ms)}</td>
-    <td><PercentileQualityMark quality={stats?.percentile_quality} />{formatMsValue(stats?.p95_ms)}{delta(deltas?.p95)}</td>
+    <td>{formatMetric('errorRate', stats?.error_pct, false)}{delta(deltas?.errorRate)}</td>
+    <td>{formatMetric('avgResponseTime', stats?.avg_response_ms, false)}{delta(deltas?.avgLatency)}</td>
+    <td>{formatMetric('p90', stats?.p90_ms, false)}</td>
+    <td><PercentileQualityMark quality={stats?.percentile_quality} />{formatMetric('p95', stats?.p95_ms, false)}{delta(deltas?.p95)}</td>
     <td>{formatMsValue(stats?.max_response_ms)}</td>
-    <td>{rate === undefined ? formatNumber(undefined) : formatNumber(rate, 2)}</td>
+    <td>{formatMetric('throughputAverage', stats?.average_rate_per_second, false)}</td>
   </>
 }
 
@@ -53,12 +57,19 @@ export default function RunReportGroupBreakdown({
   onSelectTransaction,
   selectedStageKey,
   onSelectStage,
+  viewState,
+  onViewStateChange,
 }: Props) {
   const breakdown = useMemo(() => groupBreakdown(report, population), [report, population])
   const itemCount = breakdown.groups.reduce((total, group) => total + group.items.length, 0)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => itemCount > EXPANDED_ROW_LIMIT ? new Set(breakdown.groups.map(group => group.name)) : new Set())
   const [filter, setFilter] = useState('')
-  const [mode, setMode] = useState<'groups' | 'stages'>('groups')
+  const [localMode, setLocalMode] = useState<'groups' | 'stages'>('groups')
+  const mode = viewState ? (viewState.stage ? 'stages' : 'groups') : localMode
+  const setMode = (next: 'groups' | 'stages') => {
+    if (!viewState) setLocalMode(next)
+    onViewStateChange?.({ stage: next === 'stages' ? true : undefined })
+  }
   const stages = loadLevels ?? report.load_level_summaries ?? []
   const hasStages = stages.length > 0
   const effectiveMode = hasStages ? mode : 'groups'
@@ -145,16 +156,16 @@ export default function RunReportGroupBreakdown({
               <tr>
                 <th scope="col">Group</th>
                 <th scope="col">Stage</th>
-                <th scope="col">VUsers</th>
+                <th scope="col">{metricLabel('vusers', 'column')}</th>
                 <th scope="col">Observed</th>
                 <th scope="col">Requests</th>
                 <th scope="col">Errors</th>
-                <th scope="col">Error rate (%)</th>
-                <th scope="col">TPS (/s)</th>
-                <th scope="col">P50 (ms)</th>
-                <th scope="col">P90 (ms)</th>
-                <th scope="col">P95 (ms)</th>
-                <th scope="col">P99 (ms)</th>
+                <th scope="col">{metricLabel('errorRate', 'column')}</th>
+                <th scope="col">{metricLabel('throughput', 'column')}</th>
+                <th scope="col">{metricLabel('p50', 'column')}</th>
+                <th scope="col">{metricLabel('p90', 'column')}</th>
+                <th scope="col">{metricLabel('p95', 'column')}</th>
+                <th scope="col">{metricLabel('p99', 'column')}</th>
               </tr>
             </thead>
             <tbody>
@@ -178,16 +189,16 @@ export default function RunReportGroupBreakdown({
                         <>{level.name}{level.partial ? ' (partial)' : ''}</>
                       )}
                     </th>
-                    <td>{level.target_vusers}</td>
+                    <td>{formatMetric('vusers', level.target_vusers)}</td>
                     <td>{formatTimeCompact(level.observed_duration_seconds)}</td>
                     <td>{level.requests.toLocaleString()}</td>
                     <td>{level.errors.toLocaleString()}</td>
-                    <td>{formatFixed(level.error_rate_pct, 2)}%</td>
-                    <td>{formatFixed(level.throughput, 1)}</td>
-                    <td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p50_ms, 1)}</td>
-                    <td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p90_ms, 1)}</td>
-                    <td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p95_ms, 1)}</td>
-                    <td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p99_ms, 1)}</td>
+                    <td>{formatMetric('errorRate', level.error_rate_pct, false)}</td>
+                    <td>{formatMetric('throughput', level.throughput, false)}</td>
+                    <td><PercentileQualityMark quality={level.percentile_quality} />{formatMetric('p50', level.p50_ms, false)}</td>
+                    <td><PercentileQualityMark quality={level.percentile_quality} />{formatMetric('p90', level.p90_ms, false)}</td>
+                    <td><PercentileQualityMark quality={level.percentile_quality} />{formatMetric('p95', level.p95_ms, false)}</td>
+                    <td><PercentileQualityMark quality={level.percentile_quality} />{formatMetric('p99', level.p99_ms, false)}</td>
                   </tr>
                 )
               })}
@@ -200,14 +211,14 @@ export default function RunReportGroupBreakdown({
             <thead>
               <tr>
                 <th scope="col">Group / {itemNoun.toLowerCase()}</th>
-                <th scope="col">Count</th>
+                <th scope="col">{metricLabel('count', 'column')}</th>
                 <th scope="col">Errors</th>
-                <th scope="col">Error rate</th>
-                <th scope="col">Avg (ms)</th>
-                <th scope="col">P90 (ms)</th>
-                <th scope="col">P95 (ms)</th>
+                <th scope="col">{metricLabel('errorRate', 'column')}</th>
+                <th scope="col">{metricLabel('avgResponseTime', 'column')}</th>
+                <th scope="col">{metricLabel('p90', 'column')}</th>
+                <th scope="col">{metricLabel('p95', 'column')}</th>
                 <th scope="col">Max (ms)</th>
-                <th scope="col">Rate (/s)</th>
+                <th scope="col">{metricLabel('throughputAverage', 'column')}</th>
               </tr>
             </thead>
             <tbody>

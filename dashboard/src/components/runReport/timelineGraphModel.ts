@@ -1,5 +1,6 @@
 import type { MetricsHistoryPoint } from '../../types'
 import { transactionChartSeriesKey, type TransactionChartMetric } from '../transactionChartSeries'
+import { metricLabel, metricUnit } from './metricVocabulary'
 
 export const MAX_TIMELINE_GRAPHS = 6
 export const MAX_TIMELINE_TRANSACTIONS = 12
@@ -22,37 +23,37 @@ export interface TimelineGraph {
 export const TIMELINE_GRAPHS: TimelineGraph[] = [
   {
     id: 'vusers',
-    title: 'VUsers',
+    title: metricLabel('vusers', 'tile'),
     group: 'Performance',
     unit: 'VUsers',
-    series: [{ key: 'vusers', name: 'Active VUsers', baselineKey: 'baselineVusers' }],
+    series: [{ key: 'vusers', name: metricLabel('vusers', 'tile'), baselineKey: 'baselineVusers' }],
   },
   {
     id: 'throughput',
-    title: 'Throughput',
+    title: metricLabel('throughput', 'tile'),
     group: 'Performance',
-    unit: 'TPS',
+    unit: metricUnit('throughput'),
     series: [
-      { key: 'tps', name: 'Actual TPS', transactionMetric: 'tps', baselineKey: 'baselineTps' },
-      { key: 'targetTps', name: 'Target TPS' },
+      { key: 'tps', name: metricLabel('throughput', 'tile'), transactionMetric: 'tps', baselineKey: 'baselineTps' },
+      { key: 'targetTps', name: metricLabel('throughputTarget', 'tile') },
     ],
   },
   {
     id: 'latency',
-    title: 'Response Time',
+    title: 'Response time',
     group: 'Performance',
-    unit: 'ms',
+    unit: metricUnit('avgResponseTime'),
     series: [
-      { key: 'avgMs', name: 'Average', transactionMetric: 'avgMs' },
-      { key: 'p95', name: 'P95', transactionMetric: 'p95', baselineKey: 'baselineP95' },
+      { key: 'avgMs', name: metricLabel('avgResponseTime', 'tile'), transactionMetric: 'avgMs' },
+      { key: 'p95', name: metricLabel('p95', 'tile'), transactionMetric: 'p95', baselineKey: 'baselineP95' },
     ],
   },
   {
     id: 'errors',
-    title: 'Error Rate',
+    title: metricLabel('errorRate', 'tile'),
     group: 'Performance',
-    unit: '%',
-    series: [{ key: 'errorPct', name: 'Error rate', transactionMetric: 'errorPct', baselineKey: 'baselineErrorPct' }],
+    unit: metricUnit('errorRate'),
+    series: [{ key: 'errorPct', name: metricLabel('errorRate', 'tile'), transactionMetric: 'errorPct', baselineKey: 'baselineErrorPct' }],
   },
   {
     id: 'slaMisses',
@@ -63,13 +64,13 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   ...(['p50', 'p90', 'p95', 'p99'] as const).map((metric) => ({
     id: metric,
-    title: `${metric.toUpperCase()} Response Time`,
+    title: metricLabel(metric, 'tile'),
     group: 'Performance' as const,
-    unit: 'ms',
+    unit: metricUnit(metric),
     series: [
       {
         key: metric,
-        name: metric.toUpperCase(),
+        name: metricLabel(metric, 'tile'),
         transactionMetric: metric,
         ...(metric === 'p95' ? { baselineKey: 'baselineP95' } : {}),
       },

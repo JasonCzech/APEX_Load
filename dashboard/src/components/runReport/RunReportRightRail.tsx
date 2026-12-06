@@ -33,6 +33,7 @@ import StatusBadge from '../StatusBadge'
 import { formatTransactionSlaSourceLabel } from '../testExecutionChartModel'
 import WorkspaceCompanionRail, { type WorkspaceHelpTopic } from '../ux/WorkspaceCompanionRail'
 import { executionFacts, recordedNumber } from './executionPresentation'
+import { metricLabel } from './metricVocabulary'
 import { MISSING_VALUE, type MetricPopulation } from './reportPresentation'
 import {
   effectiveReportVerdict,
@@ -788,11 +789,11 @@ export default function RunReportRightRail({
             <dl className="settings-help-kv">
               <div><dt>Transactions</dt><dd>{stats ? stats.transactions.toLocaleString() : MISSING_VALUE}</dd></div>
               <div><dt>Errors</dt><dd>{stats ? `${stats.errors.toLocaleString()} (${formatPct(stats.error_pct)})` : MISSING_VALUE}</dd></div>
-              <div><dt>Avg latency</dt><dd>{stats ? formatMs(stats.avg_response_ms) : MISSING_VALUE}</dd></div>
-              {stats?.min_response_ms !== undefined && <div><dt>Min latency</dt><dd>{formatMs(stats.min_response_ms)}</dd></div>}
-              {stats?.p95_ms !== undefined && <div><dt>P95 latency</dt><dd>{formatMs(stats.p95_ms)}</dd></div>}
-              {stats?.p99_ms !== undefined && <div><dt>P99 latency</dt><dd>{formatMs(stats.p99_ms)}</dd></div>}
-              {stats?.max_response_ms !== undefined && <div><dt>Max latency</dt><dd>{formatMs(stats.max_response_ms)}</dd></div>}
+              <div><dt>{metricLabel('avgResponseTime', 'tile')}</dt><dd>{stats ? formatMs(stats.avg_response_ms) : MISSING_VALUE}</dd></div>
+              {stats?.min_response_ms !== undefined && <div><dt>Min response time</dt><dd>{formatMs(stats.min_response_ms)}</dd></div>}
+              {stats?.p95_ms !== undefined && <div><dt>{metricLabel('p95', 'tile')}</dt><dd>{formatMs(stats.p95_ms)}</dd></div>}
+              {stats?.p99_ms !== undefined && <div><dt>{metricLabel('p99', 'tile')}</dt><dd>{formatMs(stats.p99_ms)}</dd></div>}
+              {stats?.max_response_ms !== undefined && <div><dt>Max response time</dt><dd>{formatMs(stats.max_response_ms)}</dd></div>}
               {stats?.bytes_received !== undefined && <div><dt>Bytes received</dt><dd>{stats.bytes_received.toLocaleString()} B</dd></div>}
               {baseline && (
                 <div>

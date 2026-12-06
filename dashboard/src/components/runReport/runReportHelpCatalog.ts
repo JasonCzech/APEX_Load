@@ -133,7 +133,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Scorecard',
     title: 'Whole-run KPIs and sparklines',
     summary:
-      'Summarizes whole-run latency, error rate, peak throughput, and peak active VUsers for the selected metric population.',
+      'Summarizes whole-run response time, error rate, peak throughput, and peak VUsers for the selected metric population.',
     points: [
       'Approximate marks (≈) indicate mergeable sketch percentiles bounded within 0.5% relative error.',
       'When a comparison baseline is active, delta badges show descriptive change relative to the baseline population.',
@@ -165,6 +165,8 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'Up to six metric lanes share hover cursors, anomaly markers, and zoom windows so throughput shifts, latency spikes, and generator CPU/memory align to the second.',
     points: [
       'Use Time window to bracket steady-state holds or isolate a ramp step.',
+      'The time axis shows elapsed time from the run start. Switch it to clock time to read your local time; hover and CSV export carry elapsed time and the UTC timestamp either way.',
+      'The graphs, transaction scope and time window you choose are part of the address, so a reload or Copy link shows the same view.',
       'Click any root-cause marker below the lanes to jump directly to its hypothesis in Diagnostics.',
     ],
   },

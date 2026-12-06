@@ -11,6 +11,87 @@ import (
 type ArchiveMetricPopulation struct {
 	RunArchiveActionStats
 	AverageRate *float64 `json:"average_rate_per_second,omitempty"`
+	// ScriptOnly is the transaction population without its automatic
+	// per-request rows; omitted when the run has no script transactions, when
+	// its requests went unclassified so automatic rows cannot be recognised,
+	// and on every other population.
+	ScriptOnly *ArchiveScriptOnlyPopulation `json:"script_only,omitempty"`
+}
+
+// ArchiveScriptOnlyPopulation is a population's totals over its script rows
+// only. Percentiles and the peak rate of a subset cannot be had by
+// subtraction, so the report computes them.
+type ArchiveScriptOnlyPopulation struct {
+	RunArchiveActionStats
+	AverageRate *float64 `json:"average_rate_per_second,omitempty"`
+}
+
+// Origins of a named-transaction row (RunArchiveActionStats.Origin).
+const (
+	// archiveTransactionOriginScript: a transaction the script names.
+	archiveTransactionOriginScript = "script"
+	// archiveTransactionOriginAutoRequest: an automatic per-request
+	// transaction, which carries the name of a request of the same run.
+	archiveTransactionOriginAutoRequest = "auto_request"
+)
+
+// archiveTransactionOrigin classifies a named-transaction row: automatic when
+// the run's request population has an action of the same name. A script that
+// names a transaction exactly like its request is therefore automatic too.
+// The caller must first rule out an archive whose requests went unclassified
+// (archiveTransactionOriginsKnown).
+func archiveTransactionOrigin(name string, requests map[string]*archivePopulationAccumulator) string {
+	if requests[name] != nil {
+		return archiveTransactionOriginAutoRequest
+	}
+	return archiveTransactionOriginScript
+}
+
+// archiveTransactionOriginsKnown reports whether the request population can
+// identify the automatic rows. It cannot when the archive has no request
+// population but does have unclassified records: its requests may be among
+// them, and every automatic row would pass for a script transaction. A run
+// with neither recorded no requests at all, so every row is a script one.
+func archiveTransactionOriginsKnown(requests, unknown map[string]*archivePopulationAccumulator) bool {
+	return len(requests) > 0 || len(unknown) == 0
+}
+
+// archiveScriptOnlyPopulation totals the named transactions that are not
+// automatic per-request rows, or returns nil when the run has none. total is
+// the whole transaction population, which is the answer when no row is
+// automatic; otherwise the script rows' accumulators are merged under the
+// report's gate budget, and the peak rate is taken over their summed interval
+// counts.
+func archiveScriptOnlyPopulation(named, requests map[string]*archivePopulationAccumulator, total ArchiveMetricPopulation, budget *archiveQuantileBudget, window time.Duration, summaries []IntervalSummaryRecord, buckets map[string][]archiveActionSummaryBucket) *ArchiveScriptOnlyPopulation {
+	scriptNames := make([]string, 0, len(named))
+	for name := range named {
+		if archiveTransactionOrigin(name, requests) == archiveTransactionOriginScript {
+			scriptNames = append(scriptNames, name)
+		}
+	}
+	if len(scriptNames) == 0 {
+		return nil
+	}
+	if len(scriptNames) == len(named) {
+		return &ArchiveScriptOnlyPopulation{RunArchiveActionStats: total.RunArchiveActionStats, AverageRate: total.AverageRate}
+	}
+	// Merge in name order so the shared budget is spent the same way each time.
+	sort.Strings(scriptNames)
+	acc := newArchiveGatePopulationAccumulator(budget)
+	var combined []archiveActionSummaryBucket
+	for _, name := range scriptNames {
+		acc.merge(named[name])
+		nameBuckets := buckets["transaction\x00"+name]
+		if combined == nil && len(nameBuckets) > 0 {
+			combined = make([]archiveActionSummaryBucket, len(nameBuckets))
+		}
+		for index := range nameBuckets {
+			combined[index].transactions += nameBuckets[index].transactions
+		}
+	}
+	metrics := acc.finish(window)
+	metrics.PeakTPS = archiveActionPeakTPSFromBuckets(summaries, combined)
+	return &ArchiveScriptOnlyPopulation{RunArchiveActionStats: metrics.RunArchiveActionStats, AverageRate: metrics.AverageRate}
 }
 
 // RunArchiveGroupBreakdown is one group's share of a metric population: its
@@ -31,8 +112,13 @@ const maxArchiveGroupBreakdownCells = 2_000
 // and is reported as truncated instead of failing the report; a group's
 // totals still count every event of that group.
 type archiveGroupBreakdownAccumulator struct {
-	totals    map[string]map[string]*archivePopulationAccumulator
-	items     map[string]map[string]map[string]*archivePopulationAccumulator
+	totals map[string]map[string]*archivePopulationAccumulator
+	items  map[string]map[string]map[string]*archivePopulationAccumulator
+	// shared names, per population, the one group whose cell for a name is the
+	// report's own accumulator for that name (see add).
+	shared map[string]map[string]string
+	// budget bounds the exact samples of the cells the breakdown owns.
+	budget    *archiveQuantileBudget
 	cells     map[string]int
 	maxCells  int
 	truncated map[string]bool
@@ -42,18 +128,50 @@ func newArchiveGroupBreakdownAccumulator(maxCells int) *archiveGroupBreakdownAcc
 	return &archiveGroupBreakdownAccumulator{
 		totals:    map[string]map[string]*archivePopulationAccumulator{},
 		items:     map[string]map[string]map[string]*archivePopulationAccumulator{},
+		shared:    map[string]map[string]string{},
+		budget:    newArchiveQuantileBudget(),
 		cells:     map[string]int{},
 		maxCells:  maxCells,
 		truncated: map[string]bool{},
 	}
 }
 
-func (a *archiveGroupBreakdownAccumulator) add(population string, tx TransactionEvent) {
+// ownCell returns a cell for a group and name that cannot share named. It is
+// the same kind of accumulator, so a row of the transaction or request
+// population keeps exact samples as long as a group-scoped transaction SLA
+// rule does. Its exact samples are charged to the breakdown's own budget: a
+// name that runs in several groups is held once per group, which must not
+// push the per-name tables and the overview to the sketch sooner.
+func (a *archiveGroupBreakdownAccumulator) ownCell(named *archivePopulationAccumulator) *archivePopulationAccumulator {
+	if named != nil && named.digest.gate {
+		return newArchiveGatePopulationAccumulator(a.budget)
+	}
+	return &archivePopulationAccumulator{}
+}
+
+// add counts tx under its group and name. named is the report's accumulator
+// for the name across every group (the by_transaction, by_request or
+// by_unknown row), offered before the caller adds tx to it; nil when there is
+// none. While a name has run in one group only, that group's cell is named
+// itself, so the group table, the per-name table and the SLA rows built from
+// it read one set of percentiles and one percentile quality. A name that
+// turns up in a second group is a different population in each, and each
+// group then has a cell of its own.
+func (a *archiveGroupBreakdownAccumulator) add(population string, tx TransactionEvent, named *archivePopulationAccumulator) {
 	groups := a.items[population]
 	if groups == nil {
 		groups = map[string]map[string]*archivePopulationAccumulator{}
 		a.items[population] = groups
 		a.totals[population] = map[string]*archivePopulationAccumulator{}
+		a.shared[population] = map[string]string{}
+	}
+	if owner, shared := a.shared[population][tx.ActionName]; shared && owner != tx.Group {
+		// named is about to count another group's event: the owner keeps what
+		// it has counted so far in a cell of its own.
+		own := a.ownCell(named)
+		own.merge(groups[owner][tx.ActionName])
+		groups[owner][tx.ActionName] = own
+		delete(a.shared[population], tx.ActionName)
 	}
 	names := groups[tx.Group]
 	if names == nil {
@@ -75,10 +193,19 @@ func (a *archiveGroupBreakdownAccumulator) add(population string, tx Transaction
 			return
 		}
 		a.cells[population]++
-		item = &archivePopulationAccumulator{}
+		// Empty means no other group, and no pair past the cell budget, has
+		// counted under this name.
+		if named != nil && named.stats.Transactions == 0 {
+			item = named
+			a.shared[population][tx.ActionName] = tx.Group
+		} else {
+			item = a.ownCell(named)
+		}
 		names[tx.ActionName] = item
 	}
-	item.add(tx)
+	if item != named {
+		item.add(tx)
+	}
 }
 
 // result returns the breakdowns and, sorted, the populations that were cut.
@@ -152,6 +279,23 @@ func (a *archivePopulationAccumulator) add(tx TransactionEvent) {
 		a.stats.MaxResponseMs = tx.DurationMs
 	}
 
+}
+
+// merge adds another accumulator's events, as if each had been added here.
+func (a *archivePopulationAccumulator) merge(other *archivePopulationAccumulator) {
+	if other == nil || other.stats.Transactions == 0 {
+		return
+	}
+	if a.stats.Transactions == 0 || other.stats.MinResponseMs < a.stats.MinResponseMs {
+		a.stats.MinResponseMs = other.stats.MinResponseMs
+	}
+	if other.stats.MaxResponseMs > a.stats.MaxResponseMs {
+		a.stats.MaxResponseMs = other.stats.MaxResponseMs
+	}
+	a.stats.Transactions += other.stats.Transactions
+	a.stats.Errors += other.stats.Errors
+	a.total += other.total
+	a.digest.merge(&other.digest)
 }
 
 func (a *archivePopulationAccumulator) finish(window time.Duration) ArchiveMetricPopulation {

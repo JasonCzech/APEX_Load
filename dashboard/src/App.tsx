@@ -3806,6 +3806,8 @@ function AppShell({
             rev: undefined,
             hypothesis: undefined,
             window: undefined,
+            // What the reader looks at changes with every graph, zoom and sort.
+            reportViewQuery: undefined,
           } : {}),
           // Workspace tabs of a run switch in place; re-keying remounted the run page
           // behind a loading fallback and moved keyboard focus off the tab list.
@@ -4384,6 +4386,19 @@ function AppShell({
                   initialTransaction={view.transaction}
                   initialPopulation={view.population}
                   initialRootCause={{ analysis: view.analysis, rev: view.rev, hypothesis: view.hypothesis, window: view.window }}
+                  viewQuery={view.reportViewQuery}
+                  onViewQueryChange={(testId, reportViewQuery) =>
+                    // What the reader looks at is not a navigation: it never
+                    // asks about unsaved work, and it replaces the entry.
+                    setView((current) => {
+                      if (current.page !== "report" || current.testId !== testId || (current.reportViewQuery || "") === reportViewQuery) return current;
+                      const updated = { ...current };
+                      if (reportViewQuery) updated.reportViewQuery = reportViewQuery;
+                      else delete updated.reportViewQuery;
+                      replaceRouteTargetHash.current = viewToLocationHash(updated);
+                      return updated;
+                    })
+                  }
                   statusOverride={testStatuses[view.testId]}
                   onOpenCommandCenter={navigateToCommandCenter}
                   onBack={() =>
