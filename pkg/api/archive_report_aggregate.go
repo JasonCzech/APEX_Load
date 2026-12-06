@@ -4,8 +4,10 @@ package api
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -97,6 +99,16 @@ type runArchiveNetworkPhaseAccumulator struct {
 	byHTTPVersion map[string]*networkPhaseAccumulator
 	versionMix    protocol.HTTPVersionMix
 	mixByAction   map[string]*protocol.HTTPVersionMix
+	// targets counts request rows per dependency target (operation suffix
+	// removed); targetsOther counts the rows past the distinct-target bound.
+	targets      map[archiveTargetKey]int64
+	targetsOther int64
+}
+
+// archiveTargetKey is one called target: protocol, host and port.
+type archiveTargetKey struct {
+	protocol, host string
+	port           int
 }
 
 func newRunArchiveNetworkPhaseAccumulator() *runArchiveNetworkPhaseAccumulator {
@@ -106,6 +118,7 @@ func newRunArchiveNetworkPhaseAccumulator() *runArchiveNetworkPhaseAccumulator {
 		byDependency:  map[string]*networkPhaseAccumulator{},
 		byHTTPVersion: map[string]*networkPhaseAccumulator{},
 		mixByAction:   map[string]*protocol.HTTPVersionMix{},
+		targets:       map[archiveTargetKey]int64{},
 	}
 }
 
@@ -130,6 +143,7 @@ func (a *runArchiveNetworkPhaseAccumulator) merge(tx TransactionEvent) {
 	if archiveEventPopulation(tx) == "transaction" {
 		return
 	}
+	a.countTarget(tx)
 	// Skip rows with no positive phase measurement. Using <= 0 also discards any
 	// negative "unmeasured" sentinel a future importer/protocol might emit, so it
 	// cannot pull the averages below the real values.
@@ -164,6 +178,164 @@ func (a *runArchiveNetworkPhaseAccumulator) merge(tx TransactionEvent) {
 			a.byDependency[key] = acc
 		}
 		mergeNetworkPhaseAccumulator(acc, tx)
+	}
+}
+
+// countTarget counts one request row against its dependency target.
+func (a *runArchiveNetworkPhaseAccumulator) countTarget(tx TransactionEvent) {
+	key, ok := parseArchiveDependencyTarget(tx.DependencyType, tx.DependencyTarget)
+	if !ok {
+		return
+	}
+	if _, seen := a.targets[key]; !seen && len(a.targets) >= maxArchiveAnalysisDimensions {
+		a.targetsOther++
+		return
+	}
+	a.targets[key]++
+}
+
+// parseArchiveDependencyTarget reduces a recorded dependency target to its
+// host and port. A URL's authority ends at its first '/', '?' or '#' (RFC 3986
+// user information holds none of them unescaped), and its user information is
+// what precedes the authority's last '@'. A target without a scheme
+// ("host:port#operation", as SOAP records) ends at its first '/' or '?'; its
+// operation is the part after its last '#' unless that part holds an '@'
+// (then the '#' belongs to the user information), and its user information
+// goes up to the last '@' before the operation. A URL scheme with no port gives
+// its default port.
+func parseArchiveDependencyTarget(dependencyType, target string) (archiveTargetKey, bool) {
+	target = strings.TrimSpace(target)
+	key := archiveTargetKey{protocol: strings.ToLower(strings.TrimSpace(dependencyType))}
+	scheme := ""
+	if index := strings.Index(target, "://"); index >= 0 {
+		scheme, target = strings.ToLower(target[:index]), target[index+3:]
+	}
+	if scheme != "" {
+		if index := strings.IndexAny(target, "/?#"); index >= 0 {
+			target = target[:index]
+		}
+	} else {
+		if index := strings.IndexAny(target, "/?"); index >= 0 {
+			target = target[:index]
+		}
+		if index := strings.LastIndexByte(target, '#'); index >= 0 && !strings.Contains(target[index+1:], "@") {
+			target = target[:index]
+		}
+	}
+	if at := strings.LastIndexByte(target, '@'); at >= 0 {
+		target = target[at+1:]
+	}
+	if index := strings.IndexByte(target, '#'); index >= 0 {
+		target = target[:index]
+	}
+	target = strings.TrimSpace(target)
+	host := target
+	if splitHost, port, err := net.SplitHostPort(target); err == nil {
+		number, err := strconv.Atoi(port)
+		if err != nil || number <= 0 || number > 65535 {
+			// Not a port: likely part of malformed user information
+			// ("u:p/w@host"), which must not be reported as a host.
+			return archiveTargetKey{}, false
+		}
+		host, key.port = splitHost, number
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	// A zoned IPv6 address (fe80::1%en0) is reported without its zone: the
+	// zone names an interface of the load generator, not the target.
+	if zone := strings.IndexByte(host, '%'); zone >= 0 && strings.Contains(host[:zone], ":") {
+		host = host[:zone]
+	}
+	if host == "" || strings.Contains(host, ":") && net.ParseIP(host) == nil {
+		return archiveTargetKey{}, false
+	}
+	key.host = strings.ToLower(host)
+	if key.port == 0 {
+		switch scheme {
+		case "https", "wss":
+			key.port = 443
+		case "http", "ws":
+			key.port = 80
+		}
+	}
+	if key.protocol == "" {
+		key.protocol = scheme
+	}
+	return key, true
+}
+
+// maxArchiveReportTargets is how many targets the report lists before it
+// sums the rest as "other".
+const maxArchiveReportTargets = 20
+
+// archiveReportTargetOther names the row that sums the targets past the cap;
+// parentheses keep it from being a host name.
+const archiveReportTargetOther = "(other)"
+
+// targetsResult lists the called targets by request count (then protocol,
+// host and port), at most maxArchiveReportTargets plus one "other" row.
+func (a *runArchiveNetworkPhaseAccumulator) targetsResult() []RunArchiveTarget {
+	if a == nil || len(a.targets) == 0 {
+		return nil
+	}
+	var total int64
+	rows := make([]RunArchiveTarget, 0, len(a.targets))
+	for key, requests := range a.targets {
+		rows = append(rows, RunArchiveTarget{Host: key.host, Port: key.port, Protocol: key.protocol, Requests: requests})
+		total += requests
+	}
+	total += a.targetsOther
+	sort.Slice(rows, func(i, j int) bool {
+		left, right := rows[i], rows[j]
+		if left.Requests != right.Requests {
+			return left.Requests > right.Requests
+		}
+		if left.Protocol != right.Protocol {
+			return left.Protocol < right.Protocol
+		}
+		if left.Host != right.Host {
+			return left.Host < right.Host
+		}
+		return left.Port < right.Port
+	})
+	other := a.targetsOther
+	if len(rows) > maxArchiveReportTargets {
+		for _, row := range rows[maxArchiveReportTargets:] {
+			other += row.Requests
+		}
+		rows = rows[:maxArchiveReportTargets]
+	}
+	if other > 0 {
+		rows = append(rows, RunArchiveTarget{Host: archiveReportTargetOther, Requests: other})
+	}
+	assignTargetShares(rows, total)
+	return rows
+}
+
+// assignTargetShares sets each row's share in hundredths of a percent by the
+// largest-remainder method, so the shares add up to exactly 100.
+func assignTargetShares(rows []RunArchiveTarget, total int64) {
+	if total <= 0 {
+		return
+	}
+	units := make([]int64, len(rows))
+	remainders := make([]int, len(rows))
+	var assigned int64
+	for i, row := range rows {
+		scaled := row.Requests * 10000
+		units[i] = scaled / total
+		assigned += units[i]
+		remainders[i] = i
+	}
+	sort.SliceStable(remainders, func(a, b int) bool {
+		left, right := rows[remainders[a]].Requests*10000%total, rows[remainders[b]].Requests*10000%total
+		return left > right
+	})
+	for i := 0; assigned < 10000 && i < len(remainders); i++ {
+		units[remainders[i]]++
+		assigned++
+	}
+	for i := range rows {
+		rows[i].SharePct = float64(units[i]) / 100
 	}
 }
 

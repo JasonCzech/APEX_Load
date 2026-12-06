@@ -16,6 +16,64 @@ func reasonsTestReport(goal *GoalConfig, stats map[string]RunArchiveActionStats,
 	}
 }
 
+func TestReportVerdictReasonsCountScriptTransactionsOnly(t *testing.T) {
+	stats := func(origins bool) map[string]RunArchiveActionStats {
+		out := map[string]RunArchiveActionStats{
+			"InquireCollectionData":      {Transactions: 19523, P95Ms: 818, Origin: archiveTransactionOriginScript},
+			"InquireCollectionData_POST": {Transactions: 19529, P95Ms: 756, Origin: archiveTransactionOriginAutoRequest},
+			"InquireDispatch":            {Transactions: 12440, P95Ms: 1149, Origin: archiveTransactionOriginScript},
+			"InquireDispatch_POST":       {Transactions: 12443, P95Ms: 1076, Origin: archiveTransactionOriginAutoRequest},
+		}
+		if !origins {
+			for name, row := range out {
+				row.Origin = ""
+				out[name] = row
+			}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		origins bool
+		want    string
+	}{
+		// Origins known: the automatic per-request rows are left out.
+		{true, "2 of 2 transactions exceeded P95 ≤ 800 ms. Worst: InquireDispatch at 1,149 ms (44% over)."},
+		// Origins unknown (older archives): every row, as before.
+		{false, "3 of 4 transactions exceeded P95 ≤ 800 ms. Worst: InquireDispatch at 1,149 ms (44% over)."},
+	} {
+		report := reasonsTestReport(&GoalConfig{P95LatencyMs: ptr(800.0)}, nil, true)
+		report.ByTransaction = stats(tc.origins)
+		report.MetricPopulations = map[string]ArchiveMetricPopulation{"transaction": {}}
+		if got := deriveReportVerdict(report).Explanation; got != tc.want {
+			t.Fatalf("origins %v: explanation = %q, want %q", tc.origins, got, tc.want)
+		}
+		if findings := deriveReportFindings(report); len(findings) == 0 || !strings.HasPrefix(findings[0].Observed, tc.want) {
+			t.Fatalf("origins %v: finding = %+v", tc.origins, findings)
+		}
+	}
+
+	// Every script transaction passes but an automatic request row does
+	// not: the verdict still fails (it counts every row) and says why.
+	report := reasonsTestReport(&GoalConfig{P95LatencyMs: ptr(800.0)}, nil, true)
+	report.ByTransaction = map[string]RunArchiveActionStats{
+		"InquireCollectionData":      {Transactions: 100, P95Ms: 700, Origin: archiveTransactionOriginScript},
+		"InquireCollectionData_POST": {Transactions: 100, P95Ms: 650, Origin: archiveTransactionOriginAutoRequest},
+		"Heartbeat_GET":              {Transactions: 100, P95Ms: 1200, Origin: archiveTransactionOriginAutoRequest},
+	}
+	report.MetricPopulations = map[string]ArchiveMetricPopulation{"transaction": {}}
+	verdict := deriveReportVerdict(report)
+	want := "No transaction exceeded P95 ≤ 800 ms, but 1 automatic request row did. Worst: Heartbeat_GET at 1,200 ms (50% over)."
+	if verdict.Status != reportVerdictFail || verdict.Explanation != want {
+		t.Fatalf("automatic-only breach: %s %q, want %q", verdict.Status, verdict.Explanation, want)
+	}
+	if len(verdict.Reasons) != 1 || verdict.Reasons[0].Failed != 1 || verdict.Reasons[0].Evaluated != 2 {
+		t.Fatalf("reasons = %+v", verdict.Reasons)
+	}
+	if findings := deriveReportFindings(report); len(findings) == 0 || !strings.HasPrefix(findings[0].Observed, want) {
+		t.Fatalf("finding = %+v", findings)
+	}
+}
+
 func TestDeriveReportVerdictNamesFailingCriterion(t *testing.T) {
 	report := reasonsTestReport(&GoalConfig{P95LatencyMs: ptr(800.0)}, map[string]RunArchiveActionStats{
 		"InquireDispatchWorkOrderList": {Transactions: 40, P95Ms: 1149},

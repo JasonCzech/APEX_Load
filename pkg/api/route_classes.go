@@ -613,6 +613,7 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/tests/{id}/archive/files/{name}":                                                           true,
 	"GET /api/v1/tests/{id}/archive/iterations/waterfall":                                                   true,
 	"GET /api/v1/tests/{id}/archive/journeys":                                                               true,
+	"GET /api/v1/tests/{id}/archive/latency-distribution":                                                   true,
 	"GET /api/v1/tests/{id}/archive/llm-latency-decomposition":                                              true,
 	"GET /api/v1/tests/{id}/archive/llm-samples":                                                            true,
 	"GET /api/v1/tests/{id}/archive/manifest":                                                               true,

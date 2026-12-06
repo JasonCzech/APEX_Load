@@ -227,7 +227,7 @@ test('a project-only run keeps attachment provenance and links to its table afte
   await expect(page.getByRole('region', { name: 'Project live table details' }).getByRole('heading', { name: 'Shared across runs' })).toBeVisible()
   await json(await request.post(`/api/v1/tests/${run}/abort`))
   await expect.poll(async () => (await json(await request.get(`/api/v1/tests/${run}`))).status).toBe('ABORTED')
-  await page.goto(`/#/report/${run}?section=execution&${scopeQuery(workspace)}`)
+  await page.goto(`/#/report/${run}?section=setup&${scopeQuery(workspace)}`)
   await expect(page.getByRole('region', { name: 'Project table references' })).toContainText('detached')
   await expect(page.getByRole('region', { name: 'Project table references' })).toContainText(table.instance_id)
   const current = await json(await request.get(`/api/v1/projects/${workspace.projectId}/live-tables/${table.id}`)) as unknown as ProjectLiveTableView

@@ -132,9 +132,9 @@ async function runManagedChainUI(page: Page, trackRun: (id: string) => void, eng
     await expect.poll(async () => (await request.get(`/api/v1/tests/${runId}/archive/manifest`)).ok(), { timeout: 60_000 }).toBe(true)
 
     // 4. Inspecting the real archived run in the UI without any page.route stubs.
-    await page.goto(`/#/report/${runId}?section=diagnostics&${scopeQuery(workspace)}`)
+    await page.goto(`/#/report/${runId}?section=time&${scopeQuery(workspace)}`)
     if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
-    await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+    await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
     await page.getByText('Browser evidence', { exact: true }).click()
     await page.getByRole('button', { name: 'Inspect retained archive resources', exact: true }).click()
 
@@ -200,9 +200,9 @@ async function openInspector(page: Page, id: string, workspace: Workspace) {
     value.test_id = id; value.project_id = workspace.projectId
     await route.fulfill({ json: value })
   })
-  await page.goto(`/#/report/${id}?section=diagnostics&${scopeQuery(workspace)}`)
+  await page.goto(`/#/report/${id}?section=time&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+  await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
   await page.getByText('Browser evidence', { exact: true }).click()
   await page.getByRole('button', { name: 'Inspect retained archive resources', exact: true }).click()
   return page.getByRole('region', { name: 'Browser HARs', exact: true })
@@ -326,9 +326,9 @@ test('viewers list HARs but cannot download them, and other projects are denied'
   await expect(panel).toContainText('Downloading a HAR needs editor access')
   await expect(panel.getByRole('button', { name: 'Download synthetic HAR', exact: true })).toBeDisabled()
   await page.unrouteAll({ behavior: 'wait' })
-  await page.goto(`/#/report/${nativeRunId}?section=diagnostics&${scopeQuery(workspace)}`)
+  await page.goto(`/#/report/${nativeRunId}?section=time&${scopeQuery(workspace)}`)
   await page.reload()
-  await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+  await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
   await page.getByText('Browser evidence', { exact: true }).click()
   await page.getByRole('button', { name: 'Inspect retained archive resources', exact: true }).click()
   const nativePanel = page.getByRole('region', { name: 'Browser HARs', exact: true })

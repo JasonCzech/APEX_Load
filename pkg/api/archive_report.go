@@ -718,6 +718,10 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	goalOverview.Transactions = report.MetricPopulations["transaction"].Transactions
 	report.Overview.LoadModelGoals, report.Overview.GoalCompletion = buildRunArchiveGoalCompletion(manifest.Provenance, goalOverview)
 	report.Outcome = buildIntegrationOutcome(report)
+	report.Targets = networkPhases.targetsResult()
+	slaMs, _ := reportInsightLatencyLimit(report)
+	report.Scalability = buildRunArchiveScalability(report.LoadLevelSummaries, archiveScriptStageThroughput(summaries, report.ByTransaction, report.GroupBreakdown), archiveLoadLevelSpans(summaries), slaMs)
+	report.Insights, report.InsightsNotEvaluated = buildReportInsights(report, archiveGeneratorMemoryByStage(resources, summaries))
 	return report, nil
 }
 
@@ -739,7 +743,7 @@ func buildRunArchiveLoadLevelSummaries(summaries []IntervalSummaryRecord) []RunA
 			if level.Warmup {
 				continue
 			}
-			key := fmt.Sprintf("%s\x00%d\x00%d\x00%.4f", level.Group, level.StageIndex, level.TargetVUsers, level.TargetTPS)
+			key := archiveLoadLevelKey(level.Group, level.StageIndex, level.TargetVUsers, level.TargetTPS)
 			accumulator := accumulators[key]
 			if accumulator == nil {
 				accumulator = &archiveLoadLevelAccumulator{level: level, durations: engine.NewDurationDistributionMerge()}

@@ -101,15 +101,15 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
     return route.continue()
   })
 
-  // Summary's Run outcome names the leading hypothesis and opens its
+  // Verdict's Run outcome names the leading hypothesis and opens its
   // investigation.
   await page.goto(`/#/report/${runId}?${scopeQuery(workspace)}`)
   await page.reload()
   const outcome = page.getByRole('region', { name: 'Run outcome', exact: true })
   await expect(outcome).toContainText('#1 Resource pressure (medium confidence)')
   await outcome.getByRole('button', { name: 'Investigate root cause', exact: true }).click()
-  await expect(page.getByRole('tab', { name: 'Diagnostics', exact: true })).toHaveAttribute('aria-selected', 'true')
-  await expect(page).toHaveURL(/section=diagnostics/)
+  await expect(page.getByRole('tab', { name: 'Where time goes', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page).toHaveURL(/section=time/)
   await expect(page).toHaveURL(/analysis=rca-1/)
   await expect(page).toHaveURL(/rev=2/)
   await expect(page).toHaveURL(/hypothesis=hypothesis-cpu/)

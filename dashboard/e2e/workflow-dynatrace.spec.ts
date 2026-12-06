@@ -158,7 +158,7 @@ test('Dynatrace canonical live and archived evidence retain zeros, units, resolu
     await expect.poll(async () => Boolean((await (await request.get(`/api/v1/tests/${run.testId}`)).json()).archive), { timeout: 60000 }).toBe(true)
     await page.route(`**/api/v1/tests/${run.testId}/archive/report*`, async route => { const response = await route.fetch(); const report = await response.json(); Object.assign(report.manifest, { monitoring_status: 'incomplete', monitor_evidence_file: 'monitor_evidence.v1.jsonl', monitor_coverage: [{ job_id: 'job', source_id: 'dt', source_revision: 1, required: true, state: 'incomplete', executor_mode: 'direct', dynatrace: selection, provider_coverage: { metrics: { status: 'partial', truncated: true } } }] }); report.monitor_diagnostics = [{ source_id: 'dt', diagnostic }]; await route.fulfill({ response, json: report }) })
     await page.route(`**/api/v1/tests/${run.testId}/archive/files/monitor_evidence.v1.jsonl`, route => route.fulfill({ contentType: 'application/x-ndjson', body: points.map(point => JSON.stringify(point)).join('\n') + '\n' }))
-    await page.goto(`/#/report/${run.testId}?section=evidence`)
+    await page.goto(`/#/report/${run.testId}?section=infrastructure&focus=monitor-evidence`)
     const archive = page.getByRole('region', { name: 'Archived Dynatrace evidence', exact: true }).first()
     await expect(archive).toContainText('Monitoring: incomplete'); await expect(archive).toContainText('metrics: partial · truncated')
     await archive.getByRole('button', { name: 'Load archived metric timeline' }).click()

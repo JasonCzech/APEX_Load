@@ -128,7 +128,7 @@ export default function BrowserFindingsPanel({ testId, projectId, canEvaluate, b
               const scope = workspaceScopeForAppView(parseAppViewFromHash(window.location.hash))
               return <>
                 {baseline?.baseline_run_id ? <>{' '}<a href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId: baseline.baseline_run_id, section: 'browser' }, scope))}>Baseline run {baseline.baseline_run_id}</a>{baseline.baseline_archive_sha256 ? ` (archive …${baseline.baseline_archive_sha256.slice(-8)})` : ''}</> : null}
-                {baseline?.analysis_id ? <>{' '}· <a href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId, section: 'diagnostics', analysis: baseline.analysis_id }, scope))}>RCA {baseline.analysis_id}</a></> : null}
+                {baseline?.analysis_id ? <>{' '}· <a href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId, section: 'time', analysis: baseline.analysis_id }, scope))}>RCA {baseline.analysis_id}</a></> : null}
               </>
             })()}
             {baseline?.selection_receipt_sha256 ? <>{' '}· selection receipt …{baseline.selection_receipt_sha256.slice(-8)}</> : null}

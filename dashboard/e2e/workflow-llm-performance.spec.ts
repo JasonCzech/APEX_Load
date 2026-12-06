@@ -270,7 +270,7 @@ test('streaming llm_request run verifies goal forms, LLM chart tab, report panel
       })
       await page.goto(`/#/report/${testId}?${scopeQuery(workspace)}`)
       await page.reload()
-      await page.getByRole('tab', { name: 'Workload & SLAs', exact: true }).click()
+      await page.getByRole('tab', { name: 'Performance', exact: true }).click()
       const llmDiagnostics = page.locator('details.llm-diagnostics-panel')
       await expect(llmDiagnostics).toBeVisible({ timeout: 30_000 })
       await expect(llmDiagnostics.locator('summary')).toHaveText('LLM inference diagnostics')

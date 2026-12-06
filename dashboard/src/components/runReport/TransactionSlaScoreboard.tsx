@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 
 import type {
+  MetricsHistoryPoint,
   RunArchiveActionStats,
   RunArchiveSLARow,
   TransactionEvent,
@@ -17,6 +18,9 @@ import FieldHelpTip from '../ux/FieldHelpTip'
 import { formatMetric, metricLabel, SLA_SCOREBOARD_LABEL, SLA_STATUS_KINDS, slaRowStatusKind, slaRowStatusLabel, slaStatusLabel, type SlaStatusKind } from './metricVocabulary'
 import type { ReportScoreboardResult, ReportScoreboardSort, ReportScoreboardSortKey, ReportViewState } from './reportViewState'
 import { otherRequestsLabel, otherRequestsOpenByDefault, shortAutomaticName, type TransactionCollapse } from './transactionCollapseModel'
+import { MarginCell, SparklineCell } from './charts/ScoreboardCells'
+import { SPARKLINE_EAGER_ROWS } from './charts/scoreboardCellsModel'
+import type { ScoreboardGroup } from './charts/scoreboardGroupsModel'
 
 type SortKey = ReportScoreboardSortKey
 type SortDir = 'asc' | 'desc'
@@ -42,7 +46,18 @@ interface Props {
   viewState?: ReportViewState
   /** Reports the key a change touched; undefined returns it to its default. */
   onViewStateChange?: (change: ReportViewState) => void
+  /**
+   * The merged summary history (mergeTimelineHistory): each row's average
+   * response time over the run is drawn from it as a sparkline. Without it
+   * the column is not shown.
+   */
+  history?: readonly MetricsHistoryPoint[]
+  /** Group parents (scoreboardGroups): rows are listed beneath their groups, each collapsible. */
+  groups?: readonly ScoreboardGroup[]
 }
+
+/** Groups open by themselves while the table has no more rows than this. */
+const GROUPS_OPEN_MAX_ROWS = 50
 
 type ScoreboardItem = RunArchiveSLARow & {
   avg_ms?: number
@@ -57,7 +72,41 @@ type ScoreboardItem = RunArchiveSLARow & {
   other?: boolean
   /** The nested request's own SLA row, when it has one. */
   nestedRow?: ScoreboardItem
+  /** A response-time SLA result's share met. */
+  met_pct?: number
+  /** 'share': the row's rule is a share within a threshold (scoreboardMargin). */
+  margin_basis?: 'share'
+  /** Beneath a group: the whole-run row, which the SLA result and margin judge. */
+  whole?: ScoreboardItem
 }
+
+/** A row beneath a group shows the group's own figures; its SLA result and margin stay the run's. */
+function withGroupStats(row: ScoreboardItem, group: ScoreboardGroup): ScoreboardItem {
+  const stats = group.stats?.[row.name]
+  const nestedStats = row.nested ? group.stats?.[row.nested.name] : undefined
+  if (!stats && !nestedStats) return row
+  return {
+    ...row,
+    ...(stats ? {
+      volume: stats.transactions,
+      avg_ms: stats.avg_response_ms,
+      min_ms: stats.min_response_ms,
+      p50_ms: stats.p50_ms,
+      p90_ms: stats.p90_ms,
+      p95_ms: stats.p95_ms ?? 0,
+      p99_ms: stats.p99_ms,
+      max_ms: stats.max_response_ms,
+      percentile_quality: stats.percentile_quality,
+      errors: stats.errors,
+      error_pct: stats.error_pct,
+    } : {}),
+    nested: row.nested && nestedStats ? { ...row.nested, stats: nestedStats } : row.nested,
+    whole: row,
+  }
+}
+
+/** The header of rows that belong to no group. */
+const UNGROUPED: ScoreboardGroup = { name: '\u0000ungrouped', label: 'Ungrouped transactions', members: [] }
 
 type ResultFilter = 'all' | ReportScoreboardResult
 
@@ -127,6 +176,9 @@ function ScoreboardRow({
   row,
   showResponseTimeColumns,
   showMissedColumn,
+  showMargin,
+  sparkHistory,
+  lazySpark,
   selected,
   selectedAction,
   onSelect,
@@ -134,6 +186,10 @@ function ScoreboardRow({
   row: ScoreboardItem
   showResponseTimeColumns: boolean
   showMissedColumn: boolean
+  showMargin: boolean
+  /** Set when the sparkline column is shown. */
+  sparkHistory?: readonly MetricsHistoryPoint[]
+  lazySpark: boolean
   selected?: boolean
   selectedAction?: string
   onSelect?: (action: string, group?: string) => void
@@ -188,6 +244,8 @@ function ScoreboardRow({
         <td>{isNotObserved ? MISSING_VALUE : formatMetric('errorRate', row.error_pct, false)}</td>
         {/* Only a judged result is a status pill; no SLA is plain text. */}
         <td>{row.status === 'no_sla' ? slaStatusLabel('no_sla') : <span className={`run-report-sla-pill run-report-sla-${row.status}`}>{rowStatusLabel(row)}</span>}</td>
+        {showMargin && <MarginCell row={row.whole ?? row} />}
+        {sparkHistory && <SparklineCell history={sparkHistory} name={row.name} lazy={lazySpark} />}
       </tr>
       {nested && (
         // The one request this transaction sends: its own times and SLA result.
@@ -230,6 +288,8 @@ function ScoreboardRow({
           <td>{formatMetric('errorRate', nested.stats.error_pct, false)}</td>
           {/* The request's own SLA result, when it has one; the transaction's is the row above. */}
           <td>{nestedRow && nestedRow.status !== 'no_sla' ? <span className={`run-report-sla-pill run-report-sla-${nestedRow.status}`}>{rowStatusLabel(nestedRow)}</span> : MISSING_VALUE}</td>
+          {showMargin && (nestedRow ? <MarginCell row={nestedRow} /> : <td>{MISSING_VALUE}</td>)}
+          {sparkHistory && <SparklineCell history={sparkHistory} name={nested.name} lazy={lazySpark} />}
         </tr>
       )}
     </>
@@ -250,6 +310,8 @@ export default function TransactionSlaScoreboard({
   collapse,
   viewState,
   onViewStateChange,
+  history,
+  groups,
 }: Props) {
   const [filter, setFilter] = useState('')
   const [localResult, setLocalResult] = useState<ResultFilter>('all')
@@ -326,6 +388,8 @@ export default function TransactionSlaScoreboard({
           response_time_sla_required_met_pct: rt.required_met_pct > 0 ? rt.required_met_pct : 95,
           response_time_sla_threshold_source: rt.threshold_source,
           missed_pct: rt.missed_pct,
+          met_pct: rt.met_pct,
+          margin_basis: 'share' as const,
           result_kind: status,
           status,
           result: slaStatusLabel(status),
@@ -392,13 +456,43 @@ export default function TransactionSlaScoreboard({
   const otherIsOpen = (filtering && otherMatches.length > 0)
     || (otherOpen ?? otherRequestsOpenByDefault(otherTotal.map(row => row.status), otherTotal.some(row => row.name === selectedAction)))
 
-  type Entry = { kind: 'row'; row: ScoreboardItem } | { kind: 'other-header' }
-  const entries = useMemo<Entry[]>(() => [
-    ...mainRows.map(row => ({ kind: 'row' as const, row })),
-    ...(otherMatches.length > 0 || (!filtering && otherTotal.length > 0) ? [{ kind: 'other-header' as const }] : []),
-    ...(otherIsOpen ? otherMatches.map(row => ({ kind: 'row' as const, row })) : []),
-  ], [filtering, mainRows, otherIsOpen, otherMatches, otherTotal.length])
-  const entryKey = (entry: Entry | undefined, index: number) => !entry ? index : entry.kind === 'row' ? `row\n${entry.row.name}` : 'other-header'
+  // Group parents (PT2.8): each group's rows beneath it, in the table's order;
+  // rows in no group follow. A filter holds open the groups it matches in.
+  const groupList = useMemo(() => (population === 'transaction' ? groups ?? [] : []).filter(group => group.members.length > 0), [groups, population])
+  const [groupToggles, setGroupToggles] = useState<Record<string, boolean>>({})
+  const groupsOpenByDefault = mainRows.length <= GROUPS_OPEN_MAX_ROWS
+  type Entry = { kind: 'row'; row: ScoreboardItem; group?: string } | { kind: 'other-header' } | { kind: 'group-header'; group: ScoreboardGroup; rows: number; open: boolean }
+  const entries = useMemo<Entry[]>(() => {
+    const list: Entry[] = []
+    if (groupList.length > 0) {
+      const grouped = new Set<string>()
+      for (const group of groupList) {
+        const members = new Set(group.members)
+        const rows = mainRows.filter(row => members.has(row.name))
+        rows.forEach(row => grouped.add(row.name))
+        if (filtering && rows.length === 0) continue
+        const open = (filtering && rows.length > 0) || (groupToggles[group.name] ?? groupsOpenByDefault)
+        list.push({ kind: 'group-header', group, rows: rows.length, open })
+        // Ordered by the figures shown: the group's own, not the run's.
+        if (open) list.push(...rows.map(row => withGroupStats(row, group)).sort((a, b) => compareRows(a, b, effectiveSortKey, sortDir)).map(row => ({ kind: 'row' as const, row, group: group.name })))
+      }
+      // Rows in no group get a header of their own, so they never read as the last group's.
+      const rest = mainRows.filter(row => !grouped.has(row.name))
+      if (rest.length > 0) {
+        const open = filtering || (groupToggles[UNGROUPED.name] ?? groupsOpenByDefault)
+        list.push({ kind: 'group-header', group: UNGROUPED, rows: rest.length, open })
+        if (open) list.push(...rest.map(row => ({ kind: 'row' as const, row })))
+      }
+    } else {
+      list.push(...mainRows.map(row => ({ kind: 'row' as const, row })))
+    }
+    if (otherMatches.length > 0 || (!filtering && otherTotal.length > 0)) list.push({ kind: 'other-header' })
+    if (otherIsOpen) list.push(...otherMatches.map(row => ({ kind: 'row' as const, row })))
+    return list
+  }, [effectiveSortKey, filtering, groupList, groupToggles, groupsOpenByDefault, mainRows, otherIsOpen, otherMatches, otherTotal.length, sortDir])
+  const entryKey = (entry: Entry | undefined, index: number) => !entry ? index
+    : entry.kind === 'row' ? `row\n${entry.group ?? ''}\n${entry.row.name}`
+      : entry.kind === 'group-header' ? `group\n${entry.group.name}` : 'other-header'
 
   const virtualizeRows = entries.length > 80
   const rowVirtualizer = useVirtualizer({
@@ -422,9 +516,12 @@ export default function TransactionSlaScoreboard({
     () => showResponseTimeColumns && Boolean(responseTimeSlaResults && responseTimeSlaResults.length > 0),
     [responseTimeSlaResults, showResponseTimeColumns],
   )
-  const colCount = !isActionPopulation && showResponseTimeColumns
+  const showMargin = !isActionPopulation
+  const sparkHistory = history && !isActionPopulation ? history : undefined
+  const lazySpark = entries.length > SPARKLINE_EAGER_ROWS
+  const colCount = (!isActionPopulation && showResponseTimeColumns
     ? (showMissedColumn ? 16 : 15)
-    : 13
+    : 13) + (showMargin ? 1 : 0) + (sparkHistory ? 1 : 0)
   const virtualRows = rowVirtualizer.getVirtualItems()
   const virtualTotalSize = rowVirtualizer.getTotalSize()
   const virtualPaddingTop = virtualRows.length > 0 ? virtualRows[0].start : 0
@@ -512,11 +609,27 @@ export default function TransactionSlaScoreboard({
               <SortableTh label="Errors" sortKey="errors" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
               <SortableTh label={metricLabel('errorRate', 'column')} sortKey="error" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
               {isActionPopulation ? <th scope="col">Result</th> : <SortableTh label="Result" sortKey="result" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />}
+              {showMargin && <th scope="col">SLA margin</th>}
+              {sparkHistory && <th scope="col">Avg response time over run</th>}
             </tr>
           </thead>
           <tbody>
             {virtualizeRows && virtualPaddingTop > 0 && <tr aria-hidden="true"><td aria-hidden="true" colSpan={colCount} style={{ height: virtualPaddingTop }} /></tr>}
-            {entriesToRender.map(({ entry, index }) => entry.kind === 'other-header' ? (
+            {entriesToRender.map(({ entry, index }) => entry.kind === 'group-header' ? (
+              <tr key={entryKey(entry, index)} className="rr-score-group" data-group={entry.group.name}>
+                <th scope="rowgroup" colSpan={colCount}>
+                  <button type="button" className="btn btn-ghost btn-sm" aria-expanded={entry.open} disabled={filtering && entry.rows > 0}
+                    onClick={() => setGroupToggles(current => ({ ...current, [entry.group.name]: !entry.open }))}>
+                    <span aria-hidden="true">{entry.open ? '▾' : '▸'}</span> {entry.group.label}
+                  </button>
+                  <small>
+                    {' '}{entry.rows.toLocaleString()} {entry.rows === 1 ? 'transaction' : 'transactions'}
+                    {entry.group.totals && <> · {formatNumber(entry.group.totals.transactions, 0)} samples · {metricLabel('avgResponseTime', 'tile')} {formatMetric('avgResponseTime', entry.group.totals.avg_response_ms)} · {metricLabel('p95', 'tile')} {formatMetric('p95', entry.group.totals.p95_ms)} · {metricLabel('errorRate', 'tile')} {formatMetric('errorRate', entry.group.totals.error_pct)}</>}
+                    {entry.group.stats && ' · rows show this group\u2019s figures; SLA result and margin are across the run'}
+                  </small>
+                </th>
+              </tr>
+            ) : entry.kind === 'other-header' ? (
               <tr key={entryKey(entry, index)} className="run-report-scoreboard-other">
                 <th scope="rowgroup" colSpan={colCount}>
                   <button type="button" className="btn btn-ghost btn-sm" aria-expanded={otherIsOpen} onClick={() => setOtherOpen(!otherIsOpen)} disabled={otherForcedOpen}>
@@ -531,6 +644,9 @@ export default function TransactionSlaScoreboard({
                 row={entry.row}
                 showResponseTimeColumns={!isActionPopulation && showResponseTimeColumns}
                 showMissedColumn={!isActionPopulation && showMissedColumn}
+                showMargin={showMargin}
+                sparkHistory={sparkHistory}
+                lazySpark={lazySpark}
                 selected={selectedAction === entry.row.name}
                 selectedAction={selectedAction}
                 onSelect={onSelectAction}

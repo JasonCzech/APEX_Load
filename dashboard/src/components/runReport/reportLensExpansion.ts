@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import type { ReportLens } from '../../appRouting'
 
 /** The page's result sections, as the audience lens weighs them. */
-export type LensArea = 'Summary' | 'Performance' | 'Comparison' | 'Diagnostics' | 'Browser' | 'Setup'
+export type LensArea = 'Verdict' | 'Performance' | 'Time' | 'Errors' | 'Infrastructure' | 'Comparison' | 'Browser' | 'Setup'
 
 /**
  * How a section's collapsible cards open for an audience: all expanded, all
@@ -13,22 +13,22 @@ export type LensArea = 'Summary' | 'Performance' | 'Comparison' | 'Diagnostics' 
 export type LensCardState = 'expanded' | 'collapsed' | 'as-authored'
 
 /**
- * Executive reads the verdict and workload: Summary and Workload & SLAs show
- * as authored, the rest is collapsed. Engineer expands everything. Audit lands
- * on Setup & evidence with its cards expanded, keeps Summary as authored and
+ * Executive reads the verdict and workload: Verdict and Performance show as
+ * authored, the rest is collapsed. Engineer expands everything. Audit lands
+ * on Setup & evidence with its cards expanded, keeps Verdict as authored and
  * collapses the rest. A collapsed card still holds its data: the lens
  * re-weights the page, it never hides anything.
  */
 export function lensCardState(lens: ReportLens, area: LensArea): LensCardState {
   if (lens === 'engineer') return 'expanded'
-  if (area === 'Summary') return 'as-authored'
+  if (area === 'Verdict') return 'as-authored'
   if (lens === 'audit') return area === 'Setup' ? 'expanded' : 'collapsed'
   return area === 'Performance' ? 'as-authored' : 'collapsed'
 }
 
 /** The section an audience opens on when the address names none. */
-export function lensLandingSection(lens: ReportLens): 'evidence' | undefined {
-  return lens === 'audit' ? 'evidence' : undefined
+export function lensLandingSection(lens: ReportLens): 'setup' | undefined {
+  return lens === 'audit' ? 'setup' : undefined
 }
 
 // The section's result cards. Authoring forms (timeline annotations, a new

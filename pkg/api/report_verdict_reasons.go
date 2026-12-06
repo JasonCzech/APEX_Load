@@ -161,14 +161,27 @@ func reportTransactionVerdictReasons(report *RunArchiveReport, rows map[string]S
 	if len(rows) == 0 || (!hasSLA && !hasErrLimit) {
 		return nil
 	}
+	// When the run's origins are known, an automatic per-request row repeats
+	// its request and the page shows it nested under its script transaction
+	// (PT1.5): the reasons count script transactions only. A run whose every
+	// row is automatic keeps them all. When no script transaction missed a
+	// limit but automatic rows did (the verdict counts every row), the reason
+	// says so instead of going missing.
 	names := make([]string, 0, len(rows))
+	var automatic []string
 	for name := range rows {
+		if report.ByTransaction[name].Origin == archiveTransactionOriginAutoRequest {
+			automatic = append(automatic, name)
+			continue
+		}
 		names = append(names, name)
 	}
+	if len(names) == 0 {
+		names, automatic = automatic, nil
+	}
 	sort.Strings(names)
-	var reasons []ReportVerdictReason
-	if hasSLA {
-		reason := ReportVerdictReason{Kind: reportVerdictReasonLatency, Criterion: "P95 ≤ " + reportReasonNumber(slaMs, 1) + " ms", Limit: slaMs, Unit: "ms"}
+	sort.Strings(automatic)
+	evaluate := func(reason ReportVerdictReason, names []string, value func(SLAComplianceRow) float64) ReportVerdictReason {
 		for _, name := range names {
 			row := rows[name]
 			if !reportSLARowJudged(row) {
@@ -178,41 +191,47 @@ func reportTransactionVerdictReasons(report *RunArchiveReport, rows map[string]S
 			// limit, so it is judged and not failed; an infinite value fails
 			// but cannot be the worst, which must encode as JSON.
 			reason.Evaluated++
-			if !(row.P95Ms > slaMs) {
+			measured := value(row)
+			if !(measured > reason.Limit) {
 				continue
 			}
 			reason.Failed++
-			if reportReasonFinite(row.P95Ms) && (reason.Worst == nil || row.P95Ms > reason.Worst.Value) {
-				reason.Worst = &ReportVerdictReasonWorst{Name: name, Value: row.P95Ms, OverPct: reportReasonOverPct(row.P95Ms, slaMs, true)}
+			if reportReasonFinite(measured) && (reason.Worst == nil || measured > reason.Worst.Value) {
+				reason.Worst = &ReportVerdictReasonWorst{Name: name, Value: measured, OverPct: reportReasonOverPct(measured, reason.Limit, true)}
 			}
 		}
+		return reason
+	}
+	var reasons []ReportVerdictReason
+	add := func(base ReportVerdictReason, value func(SLAComplianceRow) float64, suffix string, decimals int) {
+		reason := evaluate(base, names, value)
 		if reason.Failed > 0 {
-			reason.sentence = reportTransactionReasonSentence(reason, " ms", 1)
+			reason.sentence = reportTransactionReasonSentence(reason, suffix, decimals)
 			reasons = append(reasons, reason)
+			return
 		}
+		if auto := evaluate(base, automatic, value); auto.Failed > 0 {
+			auto.sentence = reportAutomaticRowsReasonSentence(auto, suffix, decimals)
+			reasons = append(reasons, auto)
+		}
+	}
+	if hasSLA {
+		add(ReportVerdictReason{Kind: reportVerdictReasonLatency, Criterion: "P95 ≤ " + reportReasonNumber(slaMs, 1) + " ms", Limit: slaMs, Unit: "ms"}, func(row SLAComplianceRow) float64 { return row.P95Ms }, " ms", 1)
 	}
 	if hasErrLimit {
-		reason := ReportVerdictReason{Kind: reportVerdictReasonErrorRate, Criterion: "error rate ≤ " + reportReasonNumber(maxErrPct, 2) + "%", Limit: maxErrPct, Unit: "percent"}
-		for _, name := range names {
-			row := rows[name]
-			if !reportSLARowJudged(row) {
-				continue
-			}
-			reason.Evaluated++
-			if !(row.ErrorPct > maxErrPct) {
-				continue
-			}
-			reason.Failed++
-			if reportReasonFinite(row.ErrorPct) && (reason.Worst == nil || row.ErrorPct > reason.Worst.Value) {
-				reason.Worst = &ReportVerdictReasonWorst{Name: name, Value: row.ErrorPct, OverPct: reportReasonOverPct(row.ErrorPct, maxErrPct, true)}
-			}
-		}
-		if reason.Failed > 0 {
-			reason.sentence = reportTransactionReasonSentence(reason, "%", 2)
-			reasons = append(reasons, reason)
-		}
+		add(ReportVerdictReason{Kind: reportVerdictReasonErrorRate, Criterion: "error rate ≤ " + reportReasonNumber(maxErrPct, 2) + "%", Limit: maxErrPct, Unit: "percent"}, func(row SLAComplianceRow) float64 { return row.ErrorPct }, "%", 2)
 	}
 	return reasons
+}
+
+// reportAutomaticRowsReasonSentence words a limit that only automatic
+// per-request rows missed.
+func reportAutomaticRowsReasonSentence(reason ReportVerdictReason, suffix string, decimals int) string {
+	sentence := fmt.Sprintf("No transaction exceeded %s, but %s did.", reason.Criterion, reportCountNoun(reason.Failed, "automatic request row", "automatic request rows"))
+	if worst := reason.Worst; worst != nil {
+		sentence += fmt.Sprintf(" Worst: %s at %s%s%s.", worst.Name, reportReasonNumber(worst.Value, decimals), suffix, reportReasonOverText(worst.OverPct, "over"))
+	}
+	return sentence
 }
 
 // reportSLARowJudged is a row the rollup counts as evaluated.

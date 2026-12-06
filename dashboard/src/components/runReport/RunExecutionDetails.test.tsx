@@ -2,7 +2,7 @@
 import { act, StrictMode, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MetricsHistoryPoint, TestSummary } from '../../types'
+import type { MetricsHistoryPoint, RunArchiveReport, TestSummary } from '../../types'
 import RunExecutionDetails, { RetainedRunDiagnostics, RetainedRunMetrics } from './RunExecutionDetails'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -450,5 +450,37 @@ describe('RunExecutionDetails load timeline', () => {
     ))
     await act(async () => resolvePendingCopy?.(true))
     expect(recordsDetails?.textContent).not.toContain('Copied')
+  })
+})
+
+describe('RunExecutionDetails targets', () => {
+  let container: HTMLDivElement
+  let root: Root
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+  afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+  })
+
+  it('lists each host and port the run called, and the summed rest', async () => {
+    const report = { manifest: {}, overview: {}, targets: [
+      { host: 'csi-perf-t3.test.att.com', port: 38443, protocol: 'https', requests: 31972, share_pct: 99.5 },
+      { host: '(other)', requests: 160, share_pct: 0.5 },
+    ] } as unknown as RunArchiveReport
+    await act(async () => root.render(<RunExecutionDetails test={run} report={report} manifestModel={manifestModel} />))
+    const card = container.querySelector('section[aria-label="Targets"]')
+    expect(Array.from(card?.querySelectorAll('tbody tr') ?? [], row => Array.from(row.children, cell => cell.textContent))).toEqual([
+      ['csi-perf-t3.test.att.com:38443', 'https', (31972).toLocaleString(), '99.5%'],
+      ['All other targets', 'Not recorded', '160', '0.5%'],
+    ])
+  })
+
+  it('has no Targets card for an archive without targets', async () => {
+    await act(async () => root.render(<RunExecutionDetails test={run} report={{ manifest: {}, overview: {} } as unknown as RunArchiveReport} manifestModel={manifestModel} />))
+    expect(container.querySelector('section[aria-label="Targets"]')).toBeNull()
   })
 })

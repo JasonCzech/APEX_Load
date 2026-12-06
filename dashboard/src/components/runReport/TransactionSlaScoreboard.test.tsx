@@ -4,7 +4,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { RunArchiveSLARow } from '../../types'
+import type { MetricsHistoryPoint, RunArchiveSLARow } from '../../types'
+import { transactionChartSeriesKey } from '../transactionChartSeries'
+import { sparklineSeries, SPARKLINE_MAX_POINTS } from './charts/scoreboardCellsModel'
+import { csiReport, RUN_START_MS } from './charts/__fixtures__/csi2611'
 import TransactionSlaScoreboard from './TransactionSlaScoreboard'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -37,7 +40,7 @@ describe('TransactionSlaScoreboard', () => {
     const headers = Array.from(container.querySelectorAll('.run-report-table thead th')).map(th => th.textContent?.replace(/[↑↓]/g, '').trim())
     // Units sit in the headers, as in the Action summary beside it; cells are numbers.
     // The metric vocabulary's column forms.
-    expect(headers).toEqual(['Transaction', 'Count', 'Avg response time (ms)', 'Min (ms)', 'P50 (ms)', 'P90 (ms)', 'P95 (ms)', 'P99 (ms)', 'Max (ms)', 'SLA (ms)', 'Errors', 'Error rate (%)', 'Result'])
+    expect(headers).toEqual(['Transaction', 'Count', 'Avg response time (ms)', 'Min (ms)', 'P50 (ms)', 'P90 (ms)', 'P95 (ms)', 'P99 (ms)', 'Max (ms)', 'SLA (ms)', 'Errors', 'Error rate (%)', 'Result', 'SLA margin'])
     expect(container.querySelector('h2')?.textContent).toBe('SLA scoreboard')
     const checkout = Array.from(container.querySelectorAll('.run-report-table tbody tr')).find(row => row.textContent?.startsWith('Checkout'))!
     expect(Array.from(checkout.querySelectorAll('td')).slice(3, 9).map(cell => cell.textContent)).toEqual(['120', '310', '640', '750', '980', '1,450'])
@@ -197,7 +200,8 @@ describe('TransactionSlaScoreboard', () => {
     })
     const resultOf = (name: string) => {
       const row = Array.from(container.querySelectorAll('.run-report-table tbody tr')).find(tr => tr.querySelector('td')?.textContent === name)!
-      return row.querySelectorAll('td')[row.querySelectorAll('td').length - 1].textContent
+      // The Result column sits before the SLA margin.
+      return row.querySelectorAll('td')[row.querySelectorAll('td').length - 2].textContent
     }
     expect(resultOf('Checkout')).toBe('Fail')
     expect(resultOf('ErrorsOnly')).toBe('Fail — error rate')
@@ -407,5 +411,99 @@ describe('TransactionSlaScoreboard', () => {
     const complete = Array.from(container.querySelectorAll('table[aria-label="Complete SLA scoreboard"] td:first-child')).map(td => td.textContent)
     expect(complete).toContain('Request of T000: T000_GET_y')
     expect(complete).toContain('Other requests (1): Other_GET_x')
+  })
+
+  describe('margin, sparkline and group parents (PT2.8)', () => {
+    const csiRows = Object.values(csiReport.sla_rows ?? {}).filter(row => row.name.startsWith('CSI_'))
+    const history: MetricsHistoryPoint[] = Array.from({ length: 600 }, (_, index) => ({
+      time: String(index), timestampMs: RUN_START_MS + index * 1000, vusers: 2, tps: 1, avgMs: 600, errorPct: 0, p50: 0, p90: 0, p95: 0, p99: 0,
+      [transactionChartSeriesKey('CSI_Inquiry', 'avgMs')]: 600 + index,
+    }) as MetricsHistoryPoint)
+    const rowOf = (name: string) => Array.from(container.querySelectorAll('.run-report-table tbody tr')).find(tr => tr.querySelector('td')?.textContent === name)
+
+    it('adds the margin bar and the average sparkline columns; no series is an empty cell', async () => {
+      await act(async () => root.render(<TransactionSlaScoreboard rows={csiRows} history={history} />))
+      const headers = Array.from(container.querySelectorAll('.run-report-table thead th')).map(th => th.textContent?.replace(/[↑↓]/g, '').trim())
+      expect(headers.slice(-2)).toEqual(['SLA margin', 'Avg response time over run'])
+      const inquiry = rowOf('CSI_Inquiry')!
+      expect(inquiry.querySelector('.rr-score-margin-cell')!.textContent).toBe('44% over')
+      expect(inquiry.querySelector('.rr-score-margin-cell rect.rr-chart-kind-fail')).not.toBeNull()
+      expect(inquiry.querySelector('.rr-score-spark-cell')!.getAttribute('data-spark')).toBe(String(SPARKLINE_MAX_POINTS))
+      expect(inquiry.querySelector('.rr-score-spark-cell svg')!.getAttribute('aria-label')).toContain('Average response time')
+      // CSI_Update has no series in this history: an empty cell, not a flat line.
+      const update = rowOf('CSI_Update')!
+      expect(update.querySelector('.rr-score-spark-cell svg')).toBeNull()
+      expect(update.querySelector('.rr-score-spark-cell')!.textContent).toBe('')
+      expect(update.querySelector('.rr-score-margin-cell')!.textContent).toBe('2% over')
+    })
+
+    it('samples a sparkline to at most 60 points and keeps gaps', () => {
+      const series = sparklineSeries(history, 'CSI_Inquiry')!
+      expect(series).toHaveLength(SPARKLINE_MAX_POINTS)
+      expect(sparklineSeries(history, 'Nope')).toBeUndefined()
+      const gappy = history.slice(0, 3).map((point, index) => index === 1 ? { ...point, [transactionChartSeriesKey('CSI_Inquiry', 'avgMs')]: undefined } : point) as MetricsHistoryPoint[]
+      expect(sparklineSeries(gappy, 'CSI_Inquiry')).toEqual([600, null, 602])
+    })
+
+    it('judges a row built from a response-time SLA result by its share, not P95 against the threshold', async () => {
+      const results = [{ transaction: 'CSI_Inquiry', group: 'g1', status: 'fail', threshold_ms: 800, required_met_pct: 95, met_pct: 90, missed_pct: 10, eligible_success_count: 100, excluded_error_count: 0 }] as never
+      await act(async () => root.render(<TransactionSlaScoreboard rows={[]} responseTimeSlaResults={results} />))
+      const cell = rowOf('CSI_Inquiry')!.querySelector('.rr-score-margin-cell')!
+      // 95% required of 90% met: 106% of the way past the floor, "5% below" it, as the SLA margin chart says.
+      expect(cell.getAttribute('data-margin-pct')).toBe('105.6')
+      expect(cell.textContent).toBe('5% below')
+    })
+
+    it('shows each group\'s own figures beneath it, and rows in no group under Ungrouped transactions', async () => {
+      const stat = (transactions: number, p95: number) => ({ transactions, avg_response_ms: p95 * 0.7, p95_ms: p95, errors: 0, error_pct: 0 }) as never
+      const groups = [
+        { name: 'g1', label: 'g1', members: ['CSI_Inquiry'], stats: { CSI_Inquiry: stat(600, 1000) } },
+        { name: 'g2', label: 'g2', members: ['CSI_Inquiry'], stats: { CSI_Inquiry: stat(400, 1300) } },
+      ]
+      await act(async () => root.render(<TransactionSlaScoreboard rows={csiRows} groups={groups} />))
+      const rows = Array.from(container.querySelectorAll('.run-report-table tbody tr'))
+      const counts = rows.filter(tr => tr.querySelector('td')?.textContent === 'CSI_Inquiry').map(tr => tr.querySelectorAll('td')[1].textContent)
+      expect(counts).toEqual(['600', '400'])
+      // The margin is still the transaction's across the run.
+      expect(rows.filter(tr => tr.querySelector('td')?.textContent === 'CSI_Inquiry').map(tr => tr.querySelector('.rr-score-margin-cell')!.textContent)).toEqual(['44% over', '44% over'])
+      const parents = Array.from(container.querySelectorAll('tr.rr-score-group')).map(tr => tr.querySelector('button')!.textContent)
+      expect(parents[parents.length - 1]).toContain('Ungrouped transactions')
+      const otherIndex = rows.findIndex(tr => tr.textContent?.includes('Ungrouped transactions'))
+      expect(rows.findIndex(tr => tr.querySelector('td')?.textContent === 'CSI_Update')).toBeGreaterThan(otherIndex)
+    })
+
+    it('orders rows within a group by the group\'s own figures', async () => {
+      const stat = (transactions: number) => ({ transactions, avg_response_ms: 500, p95_ms: 700, errors: 0, error_pct: 0 }) as never
+      // Across the run CSI_Inquiry has the larger count; in g1 CSI_Update has.
+      const groups = [{ name: 'g1', label: 'g1', members: ['CSI_Inquiry', 'CSI_Update'], stats: { CSI_Inquiry: stat(10), CSI_Update: stat(500) } }]
+      await act(async () => root.render(<TransactionSlaScoreboard rows={csiRows} groups={groups} viewState={{ sort: { key: 'volume', dir: 'desc' } }} />))
+      const names = Array.from(container.querySelectorAll('.run-report-table tbody tr')).map(tr => tr.querySelector('td')?.textContent).filter(name => name?.startsWith('CSI_'))
+      expect(names).toEqual(['CSI_Update', 'CSI_Inquiry'])
+    })
+
+    it('treats an interval with no throughput as a gap in the sparkline', () => {
+      const key = transactionChartSeriesKey('T', 'avgMs')
+      const tps = transactionChartSeriesKey('T', 'tps')
+      const points = [{ [key]: 100, [tps]: 1 }, { [key]: 0, [tps]: 0 }, { [key]: 120, [tps]: 1 }] as unknown as MetricsHistoryPoint[]
+      expect(sparklineSeries(points, 'T')).toEqual([100, null, 120])
+    })
+
+    it('lists rows beneath collapsible group parents', async () => {
+      const groups = [
+        { name: 'g1', label: 'g1', members: ['CSI_Inquiry'], totals: { transactions: 1000, avg_response_ms: 700, p95_ms: 1149, error_pct: 0.2 } as never },
+        { name: 'g2', label: 'g2', members: ['CSI_Update'] },
+      ]
+      await act(async () => root.render(<TransactionSlaScoreboard rows={csiRows} groups={groups} />))
+      const parents = Array.from(container.querySelectorAll('tr.rr-score-group'))
+      expect(parents.map(tr => tr.getAttribute('data-group'))).toEqual(['g1', 'g2'])
+      expect(parents[0].textContent).toContain('1,000 samples')
+      const toggle = parents[0].querySelector('button')!
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      expect(rowOf('CSI_Inquiry')).toBeDefined()
+      await act(async () => toggle.click())
+      expect(container.querySelector('tr.rr-score-group button')!.getAttribute('aria-expanded')).toBe('false')
+      expect(rowOf('CSI_Inquiry')).toBeUndefined()
+      expect(rowOf('CSI_Update')).toBeDefined()
+    })
   })
 })

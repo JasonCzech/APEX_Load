@@ -148,7 +148,7 @@ test('baseline workspace selects pins, investigates resources, shares and preser
   await page.reload()
   await expect(page.getByText('Java heap +50% at 100 VUsers', { exact: true })).toBeVisible()
   await expect(page.getByText('5/5 baselines', { exact: true })).toBeVisible()
-  await page.getByRole('tab', { name: 'Summary', exact: true }).click()
+  await page.getByRole('tab', { name: 'Verdict', exact: true }).click()
   await expect(page).toHaveURL(/comparison_id=saved-comparison-2/)
   await page.getByRole('tab', { name: 'Baseline comparison', exact: true }).click()
   await expect(page.getByText('5/5 baselines', { exact: true })).toBeVisible()

@@ -1,0 +1,31 @@
+/* Latency distribution (PT2.7), exemplar scatter (PT2.12) and the scoreboard's inline cells (PT2.8). */
+.rr-latency-bar { fill: var(--chart-1); fill-opacity: 0.75; }
+.rr-latency-mark line { stroke: var(--text-secondary); }
+.rr-latency-mark text { fill: var(--text-secondary); font-size: 11px; font-weight: 600; }
+.rr-latency-curve, .rr-latency-p95 { stroke: var(--chart-1); }
+.rr-latency-p95 { stroke: var(--text-primary); }
+.rr-latency-curve-point { fill: var(--chart-1); }
+.rr-latency-summary, .rr-latency-caption { margin: 0; font-size: 12px; }
+.rr-latency-mark-swatch, .rr-latency-limit-swatch, .rr-latency-p95-swatch { display: inline-block; width: 14px; height: 0; border-top: 2px dashed var(--text-secondary); }
+.rr-latency-limit-swatch { border-top: 2px solid var(--text-primary); }
+.rr-latency-p95-swatch { border-top: 2px solid var(--text-primary); width: 10px; }
+
+.rr-scatter { position: relative; min-width: 0; }
+.rr-scatter-hit { position: absolute; padding: 0; border: 0; background: transparent; cursor: crosshair; touch-action: none; }
+.rr-scatter-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rr-scatter-brush { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: var(--accent); }
+.rr-scatter-point { stroke-width: 1.5; }
+.rr-scatter-point[data-reason='error'] { fill: none; }
+.rr-scatter-point[data-selected='true'] { stroke: var(--text-primary); stroke-width: 2.5; }
+.rr-scatter-caption { margin: 0; font-size: 12px; color: var(--text-muted); }
+.rr-scatter-list { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 0; padding: 0; list-style: none; max-height: 280px; overflow: auto; }
+.rr-scatter-list button { width: 100%; text-align: left; font-variant-numeric: tabular-nums; }
+.rr-scatter-shape { display: inline-block; width: 12px; height: 12px; }
+
+.rr-score-margin { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rr-score-margin svg { width: 80px; height: 10px; flex: none; overflow: visible; }
+.rr-score-margin small { color: var(--text-muted); }
+.rr-score-spark { display: block; width: 80px; height: 20px; }
+.rr-score-spark path { fill: none; stroke: var(--chart-1); stroke-width: 1.5; }
+.rr-score-group th { text-align: left; background: var(--subtle-fill); }
+.rr-score-group small { color: var(--text-muted); font-weight: 400; }

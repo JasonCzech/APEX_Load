@@ -96,6 +96,14 @@ interface Props {
    * itself, so the owner need not render for them.
    */
   onViewStateChange?: (change: ReportViewState) => void
+  /**
+   * The graphs shown until a choice is made (and on "Restore defaults"). Without
+   * it the timeline opens on DEFAULT_TIMELINE_GRAPHS, plus SLA Misses when the
+   * run recorded them.
+   */
+  defaultGraphs?: readonly string[]
+  /** Hover is shared between charts with the same id; every timeline shares 'metrics' unless told otherwise. */
+  syncId?: string
 }
 
 /** What elapsed time on the axis counts from. */
@@ -127,7 +135,9 @@ const LaneChart = memo(function LaneChart({
   slaTransactionNames = [],
   slaPoliciesByGroup,
   slaResults,
+  syncId,
 }: {
+  syncId: string
   lane: TimelineGraph
   annotations?: TimelineAnnotation[]
   overlayBands?: TimelineOverlayBand<string | number>[]
@@ -207,14 +217,32 @@ const LaneChart = memo(function LaneChart({
     return () => observer.disconnect()
   }, [])
   const keySignature = JSON.stringify(series.map(item => item.key))
+  const stacked = Boolean(lane.stacked) && !transactionScoped
   const chartRows = useMemo(() => {
     const keys: string[] = JSON.parse(keySignature)
     return sampleTimeline(data, keys, Math.max(1, width - 76)).map(point => {
       const row = { ...point }
-      for (const key of keys) if (typeof row[key] !== 'number' || !Number.isFinite(row[key])) row[key] = undefined
+      let any = false
+      for (const key of keys) {
+        if (typeof row[key] !== 'number' || !Number.isFinite(row[key])) row[key] = undefined
+        else any = true
+      }
+      // A stack needs every layer: within a measured interval a missing phase
+      // is zero. An interval with no phase at all stays a gap.
+      if (stacked && any) for (const key of keys) if (row[key] === undefined) row[key] = 0
       return row
     })
-  }, [data, keySignature, width])
+  }, [data, keySignature, width, stacked])
+  // A stacked lane's legend carries each series' mean of interval values over
+  // the window (unweighted: not the run's per-request average).
+  const averages = useMemo(() => {
+    if (!stacked) return null
+    const keys: string[] = JSON.parse(keySignature)
+    return new Map(keys.map(key => {
+      const values = data.map(point => point[key]).filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+      return [key, values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined] as const
+    }))
+  }, [data, keySignature, stacked])
   const singlePoints = new Set(series.filter(item => chartRows.filter(point => Number.isFinite(point[item.key])).length === 1).map(item => item.key))
   // Recharts formats ticks in order; the one before tells a clock axis when midnight has passed.
   const ticks = useRef<number[]>([])
@@ -278,7 +306,7 @@ const LaneChart = memo(function LaneChart({
         ) : (
           <>
             <SeriesChartExport id={`timeline-${lane.id}`} title={lane.title} rows={chartRows} axes={exportAxes} series={series.map(item => ({ key: item.key, label: item.name, unit: lane.unit }))} context={{ time_axis: timeAxisContext, elapsed_from_utc: timeAxisContext ? new Date(origin!).toISOString() : undefined, run_id: runId, baseline_id: showBaseline && !transactionScoped ? baselineId : undefined, scope: transactionScoped ? transactions : "Whole run", baseline_visible: showBaseline && !transactionScoped, sla, breach_windows: transactionScoped ? undefined : breachWindows }}><ResponsiveContainer width="100%" height={138}>
-              <ComposedChart data={chartRows} syncId="metrics" syncMethod={nearestTimelineTick} margin={{ top: 14, right: 24, bottom: 8, left: 4 }}>
+               <ComposedChart data={chartRows} syncId={syncId} syncMethod={nearestTimelineTick} margin={{ top: 14, right: 24, bottom: 8, left: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                 <XAxis dataKey={timed ? 'timestampMs' : 'time'} type={timed ? 'number' : 'category'} domain={timed ? [data[0].timestampMs!, data[data.length - 1].timestampMs!] : undefined} tickFormatter={timed ? tickLabel : undefined} stroke="var(--text-muted)" fontSize={11} minTickGap={28} />
                 <YAxis stroke="var(--text-muted)" fontSize={11} width={48} domain={lane.id === 'slaMisses' ? [0, 100] : [0, 'auto']} />
@@ -367,7 +395,20 @@ const LaneChart = memo(function LaneChart({
                   />
                 )}
                 {series.map((item) =>
-                  item.key === 'vusers' ? (
+                  stacked ? (
+                    <Area
+                      key={item.key}
+                      type="linear"
+                      dataKey={item.key}
+                      name={item.name}
+                      stackId={`${lane.id}-stack`}
+                      stroke={item.color}
+                      fill={item.color}
+                      fillOpacity={0.55}
+                      connectNulls={false}
+                      isAnimationActive={false}
+                    />
+                  ) : item.key === 'vusers' ? (
                     <Area
                       key={item.key}
                       type="linear"
@@ -402,6 +443,7 @@ const LaneChart = memo(function LaneChart({
                 <span key={item.key}>
                   <i style={{ borderColor: item.color, borderTopStyle: item.dash ? 'dashed' : 'solid' }} />
                   {item.name}
+                  {averages && <> · interval mean {averages.get(item.key) === undefined ? MISSING_VALUE : `${averages.get(item.key)!.toFixed(1)} ${lane.unit}`}</>}
                 </span>
               ))}
             </div>
@@ -478,6 +520,8 @@ export default function SynchronizedTimeline({
   slaResults,
   viewState,
   onViewStateChange,
+  defaultGraphs: defaultGraphsProp,
+  syncId = 'metrics',
 }: Props) {
   const controlsId = useId()
   const [zoomState, dispatchZoom] = useReducer(timelineZoomReducer, initialTimelineZoomState)
@@ -530,7 +574,12 @@ export default function SynchronizedTimeline({
     return Boolean(slaGraph && graphHasData(slaGraph, metricKeys))
   }, [metricKeys])
   // With no graph choice made, a run with SLA misses shows them beside the defaults.
-  const defaultGraphs = useMemo(() => hasSlaMissData ? [...DEFAULT_TIMELINE_GRAPHS, 'slaMisses'] : DEFAULT_TIMELINE_GRAPHS, [hasSlaMissData])
+  // A caller's own defaults are taken as given.
+  const defaultGraphSignature = defaultGraphsProp ? defaultGraphsProp.join('\n') : null
+  const defaultGraphs = useMemo(
+    () => defaultGraphSignature !== null ? (defaultGraphSignature ? defaultGraphSignature.split('\n') : []) : hasSlaMissData ? [...DEFAULT_TIMELINE_GRAPHS, 'slaMisses'] : DEFAULT_TIMELINE_GRAPHS,
+    [defaultGraphSignature, hasSlaMissData],
+  )
   // An id the catalog does not have (a link from another version) is not a graph.
   const visibleLanes = useMemo(() => new Set((view.graphs ?? defaultGraphs).filter(id => TIMELINE_GRAPHS.some(graph => graph.id === id))), [view.graphs, defaultGraphs])
   const visibleTransactions = useMemo(() => new Set(view.tx ?? []), [view.tx])
@@ -546,12 +595,12 @@ export default function SynchronizedTimeline({
   // lane. A choice from the report's view state is taken as given, so a link
   // shows the graphs its sender saw.
   useEffect(() => {
-    if (controlled || !hasSlaMissData || userRemovedSlaLane) return
+    if (controlled || !hasSlaMissData || userRemovedSlaLane || defaultGraphSignature !== null) return
     setLocalView(current => {
       if (!current.graphs || current.graphs.includes('slaMisses') || current.graphs.length >= MAX_TIMELINE_GRAPHS) return current
       return { ...current, graphs: [...current.graphs, 'slaMisses'] }
     })
-  }, [controlled, hasSlaMissData, userRemovedSlaLane])
+  }, [controlled, hasSlaMissData, userRemovedSlaLane, defaultGraphSignature])
   const selectedTransactions = useMemo(
     () => transactionNames.filter((name) => visibleTransactions.has(name)),
     [transactionNames, visibleTransactions],
@@ -967,6 +1016,7 @@ export default function SynchronizedTimeline({
             slaTransactionNames={slaTransactionNames}
             slaPoliciesByGroup={slaPoliciesByGroup}
             slaResults={slaResults}
+            syncId={syncId}
           />
         ))}
         {visibleLanes.size === 0 && (
