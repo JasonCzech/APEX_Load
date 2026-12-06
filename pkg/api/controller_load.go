@@ -457,6 +457,22 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 	return err
 }
 
+func (s *Server) triggerControllerInstanceHeartbeat() {
+	if s == nil {
+		return
+	}
+	s.controllerHeartbeatMu.Lock()
+	wake := s.controllerHeartbeatWake
+	s.controllerHeartbeatMu.Unlock()
+	if wake == nil {
+		return
+	}
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
 func (s *Server) startControllerInstanceHeartbeat(parent context.Context) {
 	if s == nil || s.store == nil {
 		return
@@ -469,6 +485,7 @@ func (s *Server) startControllerInstanceHeartbeat(parent context.Context) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
+	wake := make(chan struct{}, 1)
 	s.controllerHeartbeatMu.Lock()
 	if s.controllerHeartbeatCancel != nil {
 		s.controllerHeartbeatMu.Unlock()
@@ -478,6 +495,7 @@ func (s *Server) startControllerInstanceHeartbeat(parent context.Context) {
 	}
 	s.controllerHeartbeatCancel = cancel
 	s.controllerHeartbeatDone = done
+	s.controllerHeartbeatWake = wake
 	s.controllerHeartbeatMu.Unlock()
 
 	if !s.launchBackground(func() {
@@ -498,6 +516,8 @@ func (s *Server) startControllerInstanceHeartbeat(parent context.Context) {
 				return
 			case <-ticker.C:
 				writeOnce()
+			case <-wake:
+				writeOnce()
 			}
 		}
 	}) {
@@ -507,6 +527,7 @@ func (s *Server) startControllerInstanceHeartbeat(parent context.Context) {
 		if s.controllerHeartbeatDone == done {
 			s.controllerHeartbeatCancel = nil
 			s.controllerHeartbeatDone = nil
+			s.controllerHeartbeatWake = nil
 		}
 		s.controllerHeartbeatMu.Unlock()
 	}
@@ -521,6 +542,7 @@ func (s *Server) stopControllerInstanceHeartbeat(ctx context.Context) {
 	done := s.controllerHeartbeatDone
 	s.controllerHeartbeatCancel = nil
 	s.controllerHeartbeatDone = nil
+	s.controllerHeartbeatWake = nil
 	s.controllerHeartbeatMu.Unlock()
 	if cancel != nil {
 		cancel()

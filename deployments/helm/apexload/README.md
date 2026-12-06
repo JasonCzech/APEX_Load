@@ -251,7 +251,7 @@ out of band.
 | Key | Purpose |
 |---|---|
 | `namespace.*`, `image.*` | Target namespace creation/override and registry, repository names, tag, and pull policy for controller and generator images. |
-| `controller.*`, `controller.ha.*`, `restartControls.*` | Controller replicas, resource requests/limits, public URL, HA active Service settings, and Kubernetes restart/scale RBAC controls. |
+| `controller.*`, `controller.ha.*`, `controller.scaleOut.*`, `restartControls.*` | Controller replicas, resource requests/limits, public URL, HA active Service settings, horizontal multi-slot scale-out (`enabled`, `maxSlots`, `standbys`, `autoscaling.*`, `peerSecretName`, `peerSecretKey`, `peerScheme`), and Kubernetes restart/scale RBAC controls. |
 | `generator.*`, `generator.runSupervision.*`, `generator.statePersistence.*` | Generator StatefulSet replicas, resources, node placement, run supervision leases, and fencing/evidence PVC settings. |
 | `dataPlatform.*`, `projectSecrets.*`, `workloadIdentity.*` | PostgreSQL/Redis/gRPC secret bindings, Azure Blob/Key Vault settings, project secret wrapping provider, and Azure Workload Identity bindings. |
 | `importAssets.*`, `archiveStaging.*`, `bruno.*` | Persistent storage for imported script assets, controller archive staging, and protected Bruno HTTP import source artifacts. |

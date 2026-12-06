@@ -1,0 +1,57 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-06T07:38:59.107+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T07:01:28.074432875Z",
+   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
+   "tag": "apexload-halab-controller:72316c149"
+  },
+  "generator": {
+   "created": "2026-12-06T06:05:18.303373718Z",
+   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
+   "tag": "apexload-halab-generator:72316c149"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 45,
+  "fault_at": 12,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "inflight_response_http": 503
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S11",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T07:37:52.925+00:00",
+ "t0": 1796542684.3281631,
+ "test_id": "89e923eb-50fc-4096-a55a-4abd884283a1",
+ "title": "Owner changes while forwarded request is in flight: retryable status, no forwarding loop",
+ "tooling_commit": "72316c149",
+ "tooling_dirty": true,
+ "tooling_sha256": "aec2274fa3e8acf2"
+}

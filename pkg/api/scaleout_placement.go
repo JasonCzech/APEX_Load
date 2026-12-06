@@ -154,6 +154,9 @@ func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlaceme
 		if slot > 0 && (target.ControllerID != inst.ID || !validatePeerInternalAddr(target.PeerAddr)) {
 			continue
 		}
+		if slot > 0 && s.isPeerMarkedUnreachable(inst.ID, target.PeerAddr, time.Now()) {
+			continue
+		}
 		if ownerID == "" {
 			continue
 		}

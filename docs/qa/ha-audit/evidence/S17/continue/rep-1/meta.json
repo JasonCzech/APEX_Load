@@ -1,0 +1,53 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "scaleout": true,
+  "skip": [
+   "I2"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-06T07:47:40.627+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T07:01:28.074432875Z",
+   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
+   "tag": "apexload-halab-controller:72316c149"
+  },
+  "generator": {
+   "created": "2026-12-06T06:05:18.303373718Z",
+   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
+   "tag": "apexload-halab-generator:72316c149"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "forged_direct_http": 401,
+  "trusted_forward_create": {
+   "http": 200,
+   "id": "e3eecbe5-7d41-4ac7-959e-d3845f2a600d",
+   "via": "controller-1"
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S17",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T07:47:21.592+00:00",
+ "t0": 1796543252.585046,
+ "test_id": "",
+ "title": "Trusted-header identity forwarded across instances; unsigned principal header refused",
+ "tooling_commit": "72316c149",
+ "tooling_dirty": true,
+ "tooling_sha256": "d773b5783a20f987"
+}

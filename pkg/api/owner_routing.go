@@ -29,6 +29,9 @@ const (
 	ownerMismatchHeader = "X-APEXLoad-Owner-Mismatch"
 
 	slotPeerCacheTTL                  = time.Second
+	peerUnreachableBackoffTTL         = 15 * time.Second
+	defaultPeerDialTimeout            = 3 * time.Second
+	defaultPeerResponseHeaderTimeout  = 45 * time.Second
 	forwardedPeerWriteMinWindow       = 5*time.Minute + 15*time.Second
 	internalCommandMaxBodyBytes       = 64 << 10
 	executeStartGrantMaxResponseBytes = 4 << 20
@@ -311,6 +314,136 @@ func (s *Server) evictSlotPeerIfController(slot int, controllerID string) {
 	s.invalidateExecutionLeaseForSlot(slot)
 }
 
+func parsePositiveEnvDuration(name string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
+}
+
+func peerDialTimeoutFromEnv() time.Duration {
+	return parsePositiveEnvDuration("APEXLOAD_CONTROLLER_PEER_DIAL_TIMEOUT", defaultPeerDialTimeout)
+}
+
+func peerHeaderTimeoutFromEnv() time.Duration {
+	return parsePositiveEnvDuration("APEXLOAD_CONTROLLER_PEER_HEADER_TIMEOUT", defaultPeerResponseHeaderTimeout)
+}
+
+func (s *Server) markPeerUnreachable(controllerID, peerAddr string) {
+	if s == nil {
+		return
+	}
+	controllerID = strings.TrimSpace(controllerID)
+	peerAddr = strings.TrimSpace(peerAddr)
+	if controllerID == "" && peerAddr == "" {
+		return
+	}
+	until := time.Now().Add(peerUnreachableBackoffTTL)
+	s.peerUnreachableMu.Lock()
+	if s.peerUnreachableUntil == nil {
+		s.peerUnreachableUntil = make(map[string]time.Time)
+	}
+	if controllerID != "" && peerAddr != "" {
+		s.peerUnreachableUntil[controllerID+"|"+peerAddr] = until
+	}
+	if peerAddr != "" {
+		s.peerUnreachableUntil["@"+peerAddr] = until
+	}
+	s.peerUnreachableMu.Unlock()
+}
+
+func (s *Server) clearPeerUnreachable(controllerID, peerAddr string) {
+	if s == nil {
+		return
+	}
+	controllerID = strings.TrimSpace(controllerID)
+	peerAddr = strings.TrimSpace(peerAddr)
+	if controllerID == "" && peerAddr == "" {
+		return
+	}
+	s.peerUnreachableMu.Lock()
+	if s.peerUnreachableUntil != nil {
+		if controllerID != "" && peerAddr != "" {
+			delete(s.peerUnreachableUntil, controllerID+"|"+peerAddr)
+		}
+		if peerAddr != "" {
+			delete(s.peerUnreachableUntil, "@"+peerAddr)
+			suffix := "|" + peerAddr
+			for key := range s.peerUnreachableUntil {
+				if strings.HasSuffix(key, suffix) {
+					delete(s.peerUnreachableUntil, key)
+				}
+			}
+		}
+		if controllerID != "" {
+			prefix := controllerID + "|"
+			for key := range s.peerUnreachableUntil {
+				if strings.HasPrefix(key, prefix) {
+					delete(s.peerUnreachableUntil, key)
+				}
+			}
+		}
+	}
+	s.peerUnreachableMu.Unlock()
+}
+
+func (s *Server) isPeerMarkedUnreachable(controllerID, peerAddr string, now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	controllerID = strings.TrimSpace(controllerID)
+	peerAddr = strings.TrimSpace(peerAddr)
+	if controllerID == "" && peerAddr == "" {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	s.peerUnreachableMu.RLock()
+	if len(s.peerUnreachableUntil) == 0 {
+		s.peerUnreachableMu.RUnlock()
+		return false
+	}
+	expired := false
+	matched := false
+	check := func(key string) {
+		if key == "" {
+			return
+		}
+		until, ok := s.peerUnreachableUntil[key]
+		if !ok {
+			return
+		}
+		if now.Before(until) {
+			matched = true
+		} else {
+			expired = true
+		}
+	}
+	if controllerID != "" && peerAddr != "" {
+		check(controllerID + "|" + peerAddr)
+	}
+	if peerAddr != "" {
+		check("@" + peerAddr)
+	}
+	s.peerUnreachableMu.RUnlock()
+	if expired {
+		s.peerUnreachableMu.Lock()
+		for key, until := range s.peerUnreachableUntil {
+			if !now.Before(until) {
+				delete(s.peerUnreachableUntil, key)
+			}
+		}
+		s.peerUnreachableMu.Unlock()
+	}
+	return matched
+}
+
 func (s *Server) resolveSlotOwner(ctx context.Context, slot int, forceFresh bool) (slotOwnerTarget, bool) {
 	if s == nil || slot < 0 {
 		return slotOwnerTarget{}, false
@@ -453,7 +586,7 @@ func (s *Server) resolveRouteOwnerTarget(ctx context.Context, r *http.Request, s
 	_, isPeer := verifiedPeerFromContext(r.Context())
 	switch spec.Class {
 	case routeClassPrimary:
-		return s.resolveTargetForSlot(ctx, 0, false, spec.LocalFallbackIfPrimaryAbsent, forceFresh)
+		return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
 	case routeClassSessionCreate:
 		return s.pickSessionCreateTarget(ctx, isPeer, forceFresh)
 	case routeClassSessionOwner:
@@ -577,6 +710,9 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 				if !target.Local && !validatePeerInternalAddr(target.PeerAddr) {
 					continue
 				}
+				if !target.Local && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, time.Now()) {
+					continue
+				}
 				if state == "accepting" && float64(inst.LoadScoreMilli)/1000.0 < placementThreshold {
 					sawAcceptingCandidate = true
 				}
@@ -625,6 +761,9 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 			continue
 		}
 		if target, ok := s.resolveSlotOwner(ctx, slot, forceFresh); ok {
+			if !target.Local && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, time.Now()) {
+				continue
+			}
 			return target
 		}
 	}
@@ -965,6 +1104,13 @@ func (s *Server) getPeerHTTPTransport() (*http.Transport, error) {
 		tr.MaxIdleConns = 256
 		tr.MaxIdleConnsPerHost = 64
 		tr.IdleConnTimeout = 90 * time.Second
+		dialTimeout := peerDialTimeoutFromEnv()
+		tr.DialContext = (&net.Dialer{
+			Timeout:   dialTimeout,
+			KeepAlive: 30 * time.Second,
+		}).DialContext
+		tr.TLSHandshakeTimeout = dialTimeout
+		tr.ResponseHeaderTimeout = peerHeaderTimeoutFromEnv()
 		if caPath := strings.TrimSpace(s.scaleOutPeerCAFile); caPath != "" {
 			pemBytes, err := os.ReadFile(caPath)
 			if err != nil {
@@ -1086,6 +1232,7 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 			_ = s.signPeerRequestWithActiveKey(pr.Out, ring.Active, origRemoteAddr, origProto, time.Now().UTC())
 		},
 		ModifyResponse: func(res *http.Response) error {
+			s.clearPeerUnreachable(target.ControllerID, target.PeerAddr)
 			if res.StatusCode == http.StatusConflict && res.Header.Get(ownerMismatchHeader) == "1" {
 				_, _ = io.Copy(io.Discard, res.Body)
 				_ = res.Body.Close()
@@ -1114,6 +1261,9 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 				return
 			}
 			transportErr = err
+			if req == nil || req.Context().Err() == nil {
+				s.markPeerUnreachable(target.ControllerID, target.PeerAddr)
+			}
 			s.evictSlotPeerIfController(target.Slot, target.ControllerID)
 		},
 	}
@@ -1595,7 +1745,14 @@ func (s *Server) postInternalPeerCommand(ctx context.Context, targetSlot int, co
 		return http.StatusServiceUnavailable, fmt.Errorf("slot %d peer unavailable", targetSlot)
 	}
 	statusCode, err := s.postInternalPeerCommandToAddr(ctx, target.PeerAddr, command, reqBody, respOut, maxRespBytes)
-	if err != nil && statusCode == http.StatusServiceUnavailable {
+	if err == nil {
+		s.clearPeerUnreachable(target.ControllerID, target.PeerAddr)
+		return statusCode, nil
+	}
+	if statusCode == http.StatusServiceUnavailable {
+		if ctx == nil || !errors.Is(ctx.Err(), context.Canceled) {
+			s.markPeerUnreachable(target.ControllerID, target.PeerAddr)
+		}
 		s.evictSlotPeerIfController(target.Slot, target.ControllerID)
 	}
 	return statusCode, err
@@ -1655,8 +1812,12 @@ func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr str
 	client := &http.Client{Transport: tr}
 	res, err := client.Do(req)
 	if err != nil {
+		if ctx == nil || !errors.Is(ctx.Err(), context.Canceled) {
+			s.markPeerUnreachable("", peerAddr)
+		}
 		return http.StatusServiceUnavailable, err
 	}
+	s.clearPeerUnreachable("", peerAddr)
 	defer res.Body.Close()
 	if maxRespBytes <= 0 {
 		maxRespBytes = internalCommandMaxBodyBytes

@@ -1,0 +1,58 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "load": "any",
+  "scaleout": true,
+  "skip": [
+   "I6"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-06T07:55:58.076+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T07:01:28.074432875Z",
+   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
+   "tag": "apexload-halab-controller:72316c149"
+  },
+  "generator": {
+   "created": "2026-12-06T06:05:18.303373718Z",
+   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
+   "tag": "apexload-halab-generator:72316c149"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 30,
+  "fault_at": 1,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S22",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T07:54:58.455+00:00",
+ "t0": 1796543709.762424,
+ "test_id": "f09ae25a-784a-4c7f-b9df-38a023354314",
+ "title": "Worker rotates term during start grant: stale grant refused/voided, test runs once",
+ "tooling_commit": "72316c149",
+ "tooling_dirty": true,
+ "tooling_sha256": "11d67fc90a34adfc"
+}

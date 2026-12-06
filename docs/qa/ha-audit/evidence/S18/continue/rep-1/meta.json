@@ -1,0 +1,60 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "load": "any",
+  "scaleout": true,
+  "skip": [
+   "I2",
+   "I6"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-06T07:48:17.975+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T07:01:28.074432875Z",
+   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
+   "tag": "apexload-halab-controller:72316c149"
+  },
+  "generator": {
+   "created": "2026-12-06T06:05:18.303373718Z",
+   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
+   "tag": "apexload-halab-generator:72316c149"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 15,
+  "fault_at": 5,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {
+  "s18_idempotency": {
+   "db_rows": "1",
+   "id1": "c2550391-ff4b-58e7-b09c-2fc75275b143",
+   "id2": "c2550391-ff4b-58e7-b09c-2fc75275b143",
+   "st1": 201,
+   "st2": 201
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S18",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T07:47:42.437+00:00",
+ "t0": 1796543273.5829802,
+ "test_id": "c2550391-ff4b-58e7-b09c-2fc75275b143",
+ "title": "Create request with Idempotency-Key via non-owner + retry: exactly one resource",
+ "tooling_commit": "72316c149",
+ "tooling_dirty": true,
+ "tooling_sha256": "d773b5783a20f987"
+}

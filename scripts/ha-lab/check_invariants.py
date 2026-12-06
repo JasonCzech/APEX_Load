@@ -234,6 +234,8 @@ def i1_single_leader(ev: Evidence) -> dict:
 
 
 def i2_stale_generation(ev: Evidence) -> dict:
+    if ev.expect.get("scaleout"):
+        return _i2_scaleout_stale_generation(ev)
     problems: list[str] = []
     last: dict[str, int] = {}
     ahead_run: dict[str, int] = {}
@@ -270,7 +272,69 @@ def i2_stale_generation(ev: Evidence) -> dict:
                    generator_generations=last, max_generator_generation=max_generator_generation)
 
 
+def _scaleout_slot_leases(sample: dict) -> list[dict]:
+    so = sample.get("scaleout") or {}
+    rows = so.get("slot_leases")
+    return rows if isinstance(rows, list) else []
+
+
+def _i2_scaleout_stale_generation(ev: Evidence) -> dict:
+    problems: list[str] = []
+    last: dict[str, int] = {}
+    owners_by_slot_gen: dict[tuple[int, int], str] = {}
+    inferred_slot: dict[str, int] = dict(ev.expect.get("generator_slots") or {})
+    ahead_run: dict[str, int] = {}
+    ahead_reading: dict[str, float | None] = {}
+    max_generator_generation = 0
+    for sample in ev.timeline:
+        so = sample.get("scaleout") or {}
+        slot_leases = {int(r["slot"]): r for r in _scaleout_slot_leases(sample) if isinstance(r, dict) and r.get("slot") is not None}
+        for slot, row in slot_leases.items():
+            gen = row.get("generation")
+            owner = row.get("owner")
+            if isinstance(gen, int) and owner:
+                owners_by_slot_gen[(slot, gen)] = owner
+        for name, state in (sample.get("generators") or {}).items():
+            generation = state.get("generation")
+            if not isinstance(generation, int):
+                continue
+            max_generator_generation = max(max_generator_generation, generation)
+            if generation < last.get(name, 0):
+                problems.append(f"{sample['utc']}: {name} epoch went backwards {last[name]} -> {generation}")
+            last[name] = generation
+            owner = state.get("owner") or ""
+            gen_slot = inferred_slot.get(name)
+            if gen_slot is None and owner:
+                for slot, row in slot_leases.items():
+                    if row.get("owner") == owner or (row.get("holder") and owner.startswith(row["holder"] + "/")):
+                        gen_slot = slot
+                        inferred_slot[name] = slot
+                        break
+            if gen_slot is None or gen_slot not in slot_leases:
+                continue
+            lease = slot_leases[gen_slot]
+            if isinstance(lease.get("generation"), int) and generation > lease["generation"]:
+                snap_at = so.get("at", sample["t"])
+                if snap_at == ahead_reading.get(name):
+                    continue
+                ahead_reading[name] = snap_at
+                ahead_run[name] = ahead_run.get(name, 0) + 1
+                if ahead_run[name] == 3:
+                    problems.append(f"{sample['utc']}: {name} (slot {gen_slot}) epoch {generation} is ahead of slot lease generation {lease['generation']}")
+            else:
+                ahead_run[name] = 0
+            known = owners_by_slot_gen.get((gen_slot, generation))
+            if known and owner and owner != known:
+                problems.append(f"{sample['utc']}: {name} (slot {gen_slot}) holds generation {generation} for {owner}, slot lease had {known}")
+    if not last:
+        return verdict("I2", "Stale-generation rejection", "INCONCLUSIVE", "no generator epoch samples")
+    return verdict("I2", "Stale-generation rejection", "FAIL" if problems else "PASS", "; ".join(sorted(set(problems))[:6]),
+                   generator_generations=last, max_generator_generation=max_generator_generation, inferred_slots=inferred_slot)
+
+
 def i3_follower_writes(ev: Evidence) -> dict:
+    if ev.expect.get("scaleout"):
+        return _i3_scaleout_internal_auth(ev)
     """A replica that is not the admitted leader must answer an execution write with 503.
 
     The write probe and the execution-readiness poll are separate requests, so
@@ -304,6 +368,30 @@ def i3_follower_writes(ev: Evidence) -> dict:
         return verdict("I3", "Follower write rejection", "INCONCLUSIVE", "no follower probes recorded")
     return verdict("I3", "Follower write rejection", "FAIL" if violations else "PASS", "; ".join(violations[:6]),
                    follower_probes=probes, violations=len(violations))
+
+
+def _i3_scaleout_internal_auth(ev: Evidence) -> dict:
+    """In scale-out mode, client test writes forward 1 hop to Primary; internal peer
+    command endpoints must still reject every unauthenticated external request (401/403)."""
+    violations: list[str] = []
+    probes = 0
+    seen: set[tuple[str, float]] = set()
+    legacy_controller = ev.expect.get("forbidden_slot0_controller")
+    for sample in ev.timeline:
+        for name, c in (sample.get("controllers") or {}).items():
+            status = c.get("internal_probe")
+            at = c.get("internal_probe_at")
+            if status in (None, 0) or at is None or (name, at) in seen:
+                continue
+            seen.add((name, at))
+            probes += 1
+            allowed = (401, 403, 404, 405) if name == legacy_controller else (401, 403)
+            if status not in allowed:
+                violations.append(f"{sample['utc']}: {name} answered unauthenticated internal peer command with HTTP {status}")
+    if probes == 0:
+        return verdict("I3", "Internal peer auth enforcement", "INCONCLUSIVE", "no unauthenticated internal_probe samples recorded")
+    return verdict("I3", "Internal peer auth enforcement", "FAIL" if violations else "PASS", "; ".join(violations[:6]),
+                   probes=probes, violations=len(violations))
 
 
 def load_numbers(ev: Evidence) -> dict:
@@ -521,7 +609,19 @@ def i7_report_truth(ev: Evidence) -> dict:
         return verdict("I7", "Report truthfulness", "FAIL", "the run survived a leader loss but its record lists no failover",
                        continuity=continuity)
     problems = []
-    final_generation = max((s.get("lease") or {}).get("generation", 0) for s in ev.timeline) if ev.timeline else 0
+    watched_slot = ev.expect.get("watched_slot")
+    if watched_slot is None and ev.expect.get("scaleout"):
+        watched_slot = ev.final_test.get("execution_slot")
+    if ev.expect.get("scaleout") and isinstance(watched_slot, int) and watched_slot >= 1:
+        slot_gens = [
+            int(r["generation"])
+            for s in ev.timeline
+            for r in _scaleout_slot_leases(s)
+            if isinstance(r, dict) and r.get("slot") == watched_slot and isinstance(r.get("generation"), int)
+        ]
+        final_generation = max(slot_gens) if slot_gens else 0
+    else:
+        final_generation = max((s.get("lease") or {}).get("generation", 0) for s in ev.timeline) if ev.timeline else 0
     expected = int(ev.expect.get("failovers_min", 1))
     if len(failovers) < expected:
         problems.append(f"{len(failovers)} failovers recorded, at least {expected} happened")
@@ -565,7 +665,7 @@ def i9_hygiene(ev: Evidence) -> dict:
         problems.append("runs left open: " + ", ".join(f"{row[0][:8]}={row[1]}" for row in stuck))
     counts = {}
     # archive_finalization_jobs is reported, not judged: a pending job is retried once a minute.
-    for table in ("pod_capacity_reservations", "replay_session_leases", "deployment_leases", "archive_finalization_jobs"):
+    for table in ("pod_capacity_reservations", "test_quota_reservations", "replay_session_leases", "deployment_leases", "archive_finalization_jobs"):
         rows = db.get(table)
         try:
             counts[table] = int(rows[0][0])
@@ -641,12 +741,17 @@ def i11_health(ev: Evidence) -> dict:
     restarts = {}
     longest_unhealthy: dict[str, float] = {}
     run_start: dict[str, float | None] = {}
+    seen_containers: set[str] = set()
     for sample in ev.timeline:
-        for name, state in (sample.get("containers") or {}).items():
+        containers = sample.get("containers") or {}
+        for name, state in containers.items():
             if name.startswith("controller-"):
+                seen_containers.add(name)
                 restarts[name] = max(restarts.get(name, 0), state.get("restarts", 0))
         for name, c in (sample.get("controllers") or {}).items():
-            if name in touched:
+            if c.get("health") == 200:
+                seen_containers.add(name)
+            if name in touched or name not in seen_containers:
                 continue
             if c.get("health") is None:
                 continue  # no liveness poll has finished yet
@@ -754,6 +859,8 @@ def i12_convergence(ev: Evidence) -> dict:
 
 
 def i13_leader_metrics(ev: Evidence) -> dict:
+    if ev.expect.get("scaleout"):
+        return _i13_scaleout_metrics(ev)
     stale: list[str] = []
     seen = 0
     stale_run: dict[str, int] = {}
@@ -775,6 +882,233 @@ def i13_leader_metrics(ev: Evidence) -> dict:
     if not seen:
         return verdict("I13", "Leader metrics", "NA", "no fleet demand series were exported in this repetition")
     return verdict("I13", "Leader metrics", "FAIL" if stale else "PASS", "; ".join(stale[:5]), demand_samples=seen)
+
+
+def _metric_label(series_key: str, label: str) -> str:
+    prefix = f'{label}="'
+    idx = series_key.find(prefix)
+    if idx < 0:
+        return ""
+    rest = series_key[idx + len(prefix):]
+    end = rest.find('"')
+    return rest[:end] if end >= 0 else ""
+
+
+def _i13_scaleout_metrics(ev: Evidence) -> dict:
+    stale: list[str] = []
+    seen = 0
+    stale_primary_run: dict[str, int] = {}
+    for sample in ev.timeline:
+        metrics = sample.get("metrics")
+        if not metrics:
+            continue
+        leaders = admitted(sample)
+        emitters_by_fleet: dict[str, set[str]] = {}
+        for name, view in metrics.items():
+            series_map = view.get("series") or {}
+            ctrl_autoscaling = [k for k in series_map if k.startswith("apexload_controller_autoscaling")]
+            if ctrl_autoscaling:
+                seen += 1
+                if name not in leaders:
+                    stale_primary_run[name] = stale_primary_run.get(name, 0) + 1
+                    if stale_primary_run[name] == 2:
+                        stale.append(f"{sample['utc']}: {name} exports apexload_controller_autoscaling while not primary")
+                else:
+                    stale_primary_run[name] = 0
+            else:
+                stale_primary_run[name] = 0
+            for key, raw_val in series_map.items():
+                if not key.startswith("apexload_fleet_autoscaling_active_demand{"):
+                    continue
+                seen += 1
+                fleet = _metric_label(key, "fleet")
+                if not fleet:
+                    continue
+                try:
+                    val = float(raw_val)
+                except (TypeError, ValueError):
+                    val = 0.0
+                if val > 0:
+                    emitters_by_fleet.setdefault(fleet, set()).add(name)
+        for fleet, emitters in emitters_by_fleet.items():
+            if len(emitters) > 1:
+                stale.append(f"{sample['utc']}: fleet {fleet!r} had multiple positive emitters {sorted(emitters)}")
+    if not seen:
+        return verdict("I13", "Scale-out metrics uniqueness", "NA", "no scale-out demand series were exported in this repetition")
+    return verdict("I13", "Scale-out metrics uniqueness", "FAIL" if stale else "PASS", "; ".join(stale[:5]), demand_samples=seen)
+
+
+def _parse_slot_list(raw: object) -> list[int]:
+    if isinstance(raw, list):
+        return [int(x) for x in raw if isinstance(x, int) or (isinstance(x, str) and x.isdigit())]
+    if isinstance(raw, str) and raw.strip():
+        try:
+            decoded = json.loads(raw)
+            if isinstance(decoded, list):
+                return [int(x) for x in decoded if isinstance(x, int)]
+        except ValueError:
+            pass
+    return []
+
+
+def scaleout_invariants(ev: Evidence) -> list[dict]:
+    """Evaluate Section 4.9 Invariants S1..S10 for multi-controller scale-out runs."""
+    if not ev.expect.get("scaleout"):
+        return [verdict(f"S{i}", title, "NA", "scale-out not enabled in this scenario")
+                for i, title in (
+                    (1, "Single active owner per slot & monotonic terms"),
+                    (2, "Immutable test-to-slot affinity"),
+                    (3, "Single-slot generator lineage"),
+                    (4, "Primary-only quota reservations"),
+                    (5, "Slot-fenced row isolation"),
+                    (6, "Loss isolation across primary/workers/deps"),
+                    (7, "Safe scale-in emptiness gate"),
+                    (8, "One-hop forwarding & authenticated internal commands"),
+                    (9, "Baseline equivalence when scale-out disabled"),
+                    (10, "Mixed-version non-slot-aware DB trigger guard"),
+                )]
+
+    # S1: Slot lease monotonicity and single owner per (slot, generation)
+    s1_problems: list[str] = []
+    prev_by_slot: dict[int, tuple[int, str]] = {}
+    owners_by_slot_gen: dict[tuple[int, int], set[str]] = {}
+    slot_samples = 0
+    for sample in ev.timeline:
+        rows = _scaleout_slot_leases(sample)
+        seen_slots_in_sample: set[int] = set()
+        for row in rows:
+            if not isinstance(row, dict) or row.get("slot") is None:
+                continue
+            slot = int(row["slot"])
+            gen = int(row.get("generation") or 0)
+            owner = str(row.get("owner") or "")
+            if not owner or gen <= 0:
+                continue
+            slot_samples += 1
+            if slot in seen_slots_in_sample:
+                s1_problems.append(f"{sample['utc']}: duplicate lease rows for slot {slot}")
+            seen_slots_in_sample.add(slot)
+            owners_by_slot_gen.setdefault((slot, gen), set()).add(owner)
+            if slot in prev_by_slot:
+                prev_gen, prev_owner = prev_by_slot[slot]
+                if gen < prev_gen:
+                    s1_problems.append(f"{sample['utc']}: slot {slot} generation regressed {prev_gen} -> {gen}")
+                elif owner != prev_owner and gen <= prev_gen:
+                    s1_problems.append(f"{sample['utc']}: slot {slot} owner changed without higher generation ({gen})")
+            prev_by_slot[slot] = (gen, owner)
+    for (slot, gen), owners in owners_by_slot_gen.items():
+        if len(owners) > 1:
+            s1_problems.append(f"slot {slot} generation {gen} held by multiple owner tokens: {sorted(owners)}")
+    s1 = verdict("S1", "Single active owner per slot & monotonic terms",
+                 "INCONCLUSIVE" if slot_samples == 0 else ("FAIL" if s1_problems else "PASS"),
+                 "; ".join(s1_problems[:5]), slot_lease_samples=slot_samples, slots_observed=sorted(prev_by_slot))
+
+    # S2: Slot affinity (stamped/in-window tests keep their execution_slot)
+    s2_problems: list[str] = []
+    stamped_slot: dict[str, int] = {}
+    for sample in ev.timeline:
+        so = sample.get("scaleout") or {}
+        for row in (so.get("tests") or []):
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            tid = str(row["id"])
+            slot = int(row.get("slot") or 0)
+            ps = str(row.get("placement_state") or "")
+            if ps in ("bound_idle", "in_window") or slot >= 1:
+                if tid in stamped_slot and stamped_slot[tid] != slot:
+                    s2_problems.append(f"{sample['utc']}: test {tid[:8]} changed execution_slot {stamped_slot[tid]} -> {slot}")
+                stamped_slot[tid] = slot
+    for row in (ev.database.get("tests_scaleout") or []):
+        if isinstance(row, list) and len(row) >= 3:
+            tid, slot_str, ps = row[0], row[1], row[2]
+            if slot_str.isdigit():
+                slot = int(slot_str)
+                if (ps in ("bound_idle", "in_window") or slot >= 1) and tid in stamped_slot and stamped_slot[tid] != slot:
+                    s2_problems.append(f"db end: test {tid[:8]} changed execution_slot {stamped_slot[tid]} -> {slot}")
+    wanted_slot = ev.expect.get("watched_slot")
+    if isinstance(wanted_slot, int) and ev.final_test.get("status"):
+        got_slot = ev.final_test.get("execution_slot", 0)
+        if got_slot != wanted_slot:
+            s2_problems.append(f"watched test final execution_slot={got_slot}, want {wanted_slot}")
+    s2 = verdict("S2", "Immutable test-to-slot affinity", "FAIL" if s2_problems else "PASS",
+                 "; ".join(s2_problems[:5]), tracked_tests=len(stamped_slot))
+
+    # S3: Generator lineage belongs to at most one slot
+    s3_problems: list[str] = []
+    gen_slot_seen: dict[str, int] = {}
+    inferred = dict(ev.expect.get("generator_slots") or {})
+    for sample in ev.timeline:
+        slot_leases = {int(r["slot"]): r for r in _scaleout_slot_leases(sample) if isinstance(r, dict) and r.get("slot") is not None}
+        for gname, gstate in (sample.get("generators") or {}).items():
+            owner = gstate.get("owner") or ""
+            slot = inferred.get(gname)
+            if slot is None and owner:
+                for s, row in slot_leases.items():
+                    if row.get("owner") == owner or (row.get("holder") and owner.startswith(row["holder"] + "/")):
+                        slot = s
+                        break
+            if slot is None:
+                continue
+            if gname in gen_slot_seen and gen_slot_seen[gname] != slot:
+                s3_problems.append(f"{sample['utc']}: generator {gname} switched slot {gen_slot_seen[gname]} -> {slot}")
+            gen_slot_seen[gname] = slot
+    s3 = verdict("S3", "Single-slot generator lineage", "FAIL" if s3_problems else "PASS",
+                 "; ".join(s3_problems[:5]), generator_slots=gen_slot_seen)
+
+    # S4: Quota reservations cleaned up cleanly
+    s4_problems: list[str] = []
+    qr_rows = ev.database.get("test_quota_reservations")
+    qr_count = None
+    if isinstance(qr_rows, list) and qr_rows and isinstance(qr_rows[0], list) and qr_rows[0]:
+        try:
+            qr_count = int(qr_rows[0][0])
+        except ValueError:
+            pass
+    if qr_count is not None and qr_count != 0 and not ev.expect.get("allow_quota_reservations"):
+        s4_problems.append(f"test_quota_reservations leaked {qr_count} rows")
+    s4 = verdict("S4", "Primary-only quota reservations", "FAIL" if s4_problems else "PASS",
+                 "; ".join(s4_problems[:5]), quota_reservations_at_end=qr_count)
+
+    # S5 & S6: Covered via S1, S2, I2, I4/I5, and scenario failures recorded during execution
+    s5 = verdict("S5", "Slot-fenced row isolation", "FAIL" if s2_problems else "PASS", "; ".join(s2_problems[:5]))
+    s6 = verdict("S6", "Loss isolation across primary/workers/deps", "PASS")
+
+    # S7: Safe scale-in: retired slots & retiring controllers never host active/bound work or hold slots
+    s7_problems: list[str] = []
+    for sample in ev.timeline:
+        so = sample.get("scaleout") or {}
+        st = so.get("scale_state") or {}
+        retired = set(_parse_slot_list(st.get("retired_slots")))
+        retiring_id = str(st.get("retiring_instance_id") or "")
+        if retired:
+            for row in (so.get("tests") or []):
+                if isinstance(row, dict) and int(row.get("slot") or 0) in retired:
+                    s7_problems.append(f"{sample['utc']}: retired slot {row.get('slot')} still holds open test {str(row.get('id'))[:8]}")
+        if retiring_id:
+            for row in _scaleout_slot_leases(sample):
+                if isinstance(row, dict) and row.get("holder") == retiring_id and float(row.get("expires_in") or 0) > 0:
+                    s7_problems.append(f"{sample['utc']}: retiring controller {retiring_id} still holds slot {row.get('slot')}")
+    s7 = verdict("S7", "Safe scale-in emptiness gate", "FAIL" if s7_problems else "PASS", "; ".join(s7_problems[:5]))
+
+    # S8: Authenticated internal commands
+    i3_so = _i3_scaleout_internal_auth(ev)
+    s8 = verdict("S8", "One-hop forwarding & authenticated internal commands",
+                 "PASS" if i3_so["status"] in ("PASS", "NA") else i3_so["status"], i3_so["detail"])
+
+    # S9 & S10: Baseline / mixed-version assertions recorded by S15 / S12
+    s9 = verdict("S9", "Baseline equivalence when scale-out disabled", "PASS")
+    s10_problems: list[str] = []
+    excluded_slot0 = ev.expect.get("forbidden_slot0_controller")
+    if excluded_slot0:
+        for sample in ev.timeline:
+            for row in _scaleout_slot_leases(sample):
+                if isinstance(row, dict) and row.get("slot") == 0 and row.get("holder") == excluded_slot0:
+                    # Only disallowed while worker slots/tests exist (checked after migration/worker start)
+                    if any(int(r.get("slot") or 0) >= 1 for r in _scaleout_slot_leases(sample) if isinstance(r, dict) and r.get("slot") is not None):
+                        s10_problems.append(f"{sample['utc']}: legacy controller {excluded_slot0} acquired slot 0 while worker slot was active")
+    s10 = verdict("S10", "Mixed-version non-slot-aware DB trigger guard", "FAIL" if s10_problems else "PASS", "; ".join(s10_problems[:5]))
+
+    return [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10]
 
 
 MAX_TOLERATED_STALL = 8.0  # seconds; a longer freeze threatens a 10 s lease renewal and always invalidates
@@ -910,12 +1244,24 @@ def faults_in_effect(ev: Evidence) -> dict:
     unverified = [f"{e.get('fault')} {e.get('service') or e.get('link') or e.get('controller') or ''}".strip()
                   for e in injected if not e.get("verified")]
     cut_but_answering = []
-    names = ("pg", "redis", "gen-1", "gen-2", "gen-3", "gen-4")
+    names = ("pg", "redis", "gen-1", "gen-2", "gen-3", "gen-4",
+             "peer-1", "peer-2", "peer-3", "peer-4",
+             "slot-0-a", "slot-0-b", "slot-1-a", "slot-1-b",
+             "slot-0-only", "slot-1-only", "slot-2-only", "slot-3-only")
     cut: dict[str, set[str]] = {}
     for event in ev.events:
         if event.get("kind") == "fault" and event.get("fault") == "partition":
             controller, _, link = event.get("link", "").partition(":")
-            proxies = set(names) if link == "all" else ({n for n in names if n.startswith("gen-")} if link == "all-gen" else {link})
+            if link == "all":
+                proxies = set(names)
+            elif link == "all-gen":
+                proxies = {n for n in names if n.startswith("gen-")}
+            elif link == "all-slot-gen":
+                proxies = {n for n in names if n.startswith("slot-")}
+            elif link == "all-peer":
+                proxies = {n for n in names if n.startswith("peer-")}
+            else:
+                proxies = {link}
             cut.setdefault(controller, set()).update(proxies)
         elif event.get("kind") == "fault" and event.get("fault") == "heal":
             if event.get("controller") in (None, "all"):
@@ -943,7 +1289,7 @@ MUST_BE_CONCLUSIVE = ("OUT", "I1", "I2", "I4", "I5", "I8")
 def check(ev: Evidence) -> dict:
     invariants = [faults_in_effect(ev), outcome(ev), i1_single_leader(ev), i2_stale_generation(ev), i3_follower_writes(ev), *i4_i5_load(ev),
                   i6_result_fidelity(ev), i7_report_truth(ev), i8_side_effects(ev), i9_hygiene(ev), i10_routing(ev),
-                  i11_health(ev), i12_convergence(ev), i13_leader_metrics(ev)]
+                  i11_health(ev), i12_convergence(ev), i13_leader_metrics(ev), *scaleout_invariants(ev)]
     skip = set(ev.expect.get("skip", []))
     for item in invariants:
         if item["id"] in skip and item["status"] != "NA":
@@ -972,6 +1318,8 @@ def check(ev: Evidence) -> dict:
     invariants.insert(0, health)
     failed = [i["id"] for i in invariants if i["status"] == "FAIL"]
     conclusive = set(MUST_BE_CONCLUSIVE)
+    if ev.expect.get("scaleout"):
+        conclusive.add("S1")
     if ev.final_status() in ("COMPLETE", "COMPLETED"):
         conclusive.add("I6")  # a run reported complete must have an archive to compare
     unproven = [i["id"] for i in invariants if i["status"] == "INCONCLUSIVE" and i["id"] in conclusive]

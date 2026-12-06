@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -599,4 +601,165 @@ func TestWP24StreamFanoutLocalVsDegradedForward(t *testing.T) {
 		t.Fatalf("WS 101 duplicate security headers: %v", got)
 	}
 	_ = connFwd.Close()
+}
+
+func TestWP24PeerUnreachableBackoffAndTimeoutRecovery(t *testing.T) {
+	t.Setenv("APEXLOAD_CONTROLLER_PEER_DIAL_TIMEOUT", "1s")
+	t.Setenv("APEXLOAD_CONTROLLER_PEER_HEADER_TIMEOUT", "1s")
+
+	store, keyPath, _, _, primary, _ := setupWP24PrimaryAndStandby(t)
+
+	var deadSrvMux sync.Mutex
+	var respondSlow bool
+	workerDead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		deadSrvMux.Lock()
+		slow := respondSlow
+		deadSrvMux.Unlock()
+		if slow {
+			select {
+			case <-time.After(3 * time.Second):
+			case <-r.Context().Done():
+			}
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(workerDead.Close)
+
+	// Start worker1 holding slot 1 whose instance record points at workerDead,
+	// and worker2 holding slot 2 pointing at its live test listener.
+	worker1 := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+	acquireAndAwaitWP24Slot(t, worker1, 1)
+	worker2 := startWP24ControllerNode(t, store, "ctrl-worker-2", keyPath)
+	acquireAndAwaitWP24Slot(t, worker2, 2)
+
+	now := time.Now().UTC()
+	slotZero := 0
+	slotOne := 1
+	slotTwo := 2
+	for _, rec := range []storage.ControllerInstanceRecord{
+		{ID: primary.srv.controllerID, ProcessNonce: "n0", InternalAddr: strings.TrimPrefix(primary.http.URL, "http://"), BuildVersion: "dev", ExecutionSlot: &slotZero, State: "accepting", LoadScoreMilli: 500, StartedAt: now, HeartbeatAt: now},
+		{ID: worker1.srv.controllerID, ProcessNonce: "n1", InternalAddr: strings.TrimPrefix(workerDead.URL, "http://"), BuildVersion: "dev", ExecutionSlot: &slotOne, State: "accepting", LoadScoreMilli: 50, StartedAt: now, HeartbeatAt: now},
+		{ID: worker2.srv.controllerID, ProcessNonce: "n2", InternalAddr: strings.TrimPrefix(worker2.http.URL, "http://"), BuildVersion: "dev", ExecutionSlot: &slotTwo, State: "accepting", LoadScoreMilli: 100, StartedAt: now, HeartbeatAt: now},
+	} {
+		if _, err := store.UpsertControllerInstanceContext(context.Background(), rec, 30*time.Second); err != nil {
+			t.Fatalf("UpsertControllerInstanceContext(%s): %v", rec.ID, err)
+		}
+	}
+
+	// Make workerDead hang on response headers (ResponseHeaderTimeout=1s).
+	deadSrvMux.Lock()
+	respondSlow = true
+	deadSrvMux.Unlock()
+
+	code, err := primary.srv.postInternalPeerCommand(context.Background(), 1, "ping", nil, nil, 4096)
+	if err == nil || code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 transport timeout to workerDead, got code=%d err=%v", code, err)
+	}
+	deadAddr := strings.TrimPrefix(workerDead.URL, "http://")
+	if !primary.srv.isPeerMarkedUnreachable(worker1.srv.controllerID, deadAddr, time.Now()) {
+		t.Fatal("expected ctrl-worker-1 to be marked unreachable after 503 timeout")
+	}
+
+	// Session placement avoids unreachable slot 1 and selects reachable slot 2.
+	target := primary.srv.pickSessionCreateTarget(context.Background(), false, false)
+	if target.Slot != 2 || target.ControllerID != worker2.srv.controllerID {
+		t.Fatalf("pickSessionCreateTarget() = %+v, want slot 2 %s", target, worker2.srv.controllerID)
+	}
+
+	// Unbound placement candidates omit unreachable slot 1 cleanly.
+	candidates, _, candErr := primary.srv.listSlotPlacementCandidates(context.Background())
+	if candErr != nil {
+		t.Fatalf("listSlotPlacementCandidates: %v", candErr)
+	}
+	for _, c := range candidates {
+		if c.Slot == 1 {
+			t.Fatalf("unreachable slot 1 appeared in placement candidates: %+v", candidates)
+		}
+	}
+
+	// Recover workerDead -> successful peer response clears backoff immediately.
+	deadSrvMux.Lock()
+	respondSlow = false
+	deadSrvMux.Unlock()
+	code, err = primary.srv.postInternalPeerCommandToAddr(context.Background(), deadAddr, "ping", nil, nil, 4096)
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("expected recovered ping to succeed, got code=%d err=%v", code, err)
+	}
+	if primary.srv.isPeerMarkedUnreachable(worker1.srv.controllerID, deadAddr, time.Now()) {
+		t.Fatal("expected successful peer response to clear unreachable backoff")
+	}
+}
+
+func TestWP24ExecutionReadinessNeverForwardedInScaleOut(t *testing.T) {
+	store, keyPath, _, _, primary, standby := setupWP24PrimaryAndStandby(t)
+	worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+	acquireAndAwaitWP24Slot(t, worker, 1)
+
+	now := time.Now().UTC()
+	slotZero := 0
+	slotOne := 1
+	for _, rec := range []storage.ControllerInstanceRecord{
+		{ID: primary.srv.controllerID, ProcessNonce: "n0", InternalAddr: strings.TrimPrefix(primary.http.URL, "http://"), BuildVersion: "dev", ExecutionSlot: &slotZero, State: "accepting", LoadScoreMilli: 50, StartedAt: now, HeartbeatAt: now},
+		{ID: worker.srv.controllerID, ProcessNonce: "n1", InternalAddr: strings.TrimPrefix(worker.http.URL, "http://"), BuildVersion: "dev", ExecutionSlot: &slotOne, State: "accepting", LoadScoreMilli: 50, StartedAt: now, HeartbeatAt: now},
+		{ID: standby.srv.controllerID, ProcessNonce: "n2", InternalAddr: strings.TrimPrefix(standby.http.URL, "http://"), BuildVersion: "dev", State: "standby", LoadScoreMilli: 0, StartedAt: now, HeartbeatAt: now},
+	} {
+		if _, err := store.UpsertControllerInstanceContext(context.Background(), rec, 30*time.Second); err != nil {
+			t.Fatalf("UpsertControllerInstanceContext(%s): %v", rec.ID, err)
+		}
+	}
+
+	// Primary (slot 0) MUST answer 200 OK; Worker (slot 1) and Standby MUST answer 503 locally without forwarding to slot 0.
+	respPrimary, err := http.Get(primary.http.URL + "/api/v1/system/execution-readiness")
+	if err != nil {
+		t.Fatalf("GET primary execution-readiness: %v", err)
+	}
+	_ = respPrimary.Body.Close()
+	if respPrimary.StatusCode != http.StatusOK {
+		t.Fatalf("primary /api/v1/system/execution-readiness = %d, want 200", respPrimary.StatusCode)
+	}
+
+	for name, node := range map[string]*wp24TestNode{"worker": worker, "standby": standby} {
+		resp, err := http.Get(node.http.URL + "/api/v1/system/execution-readiness")
+		if err != nil {
+			t.Fatalf("GET %s execution-readiness: %v", name, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("%s /api/v1/system/execution-readiness = %d, want 503 (never forwarded to primary)", name, resp.StatusCode)
+		}
+	}
+}
+
+func TestWP24CreateTestSeesScriptCreatedOnStandby(t *testing.T) {
+	_, _, _, _, _, standby := setupWP24PrimaryAndStandby(t)
+
+	// 1. Create a script via standby (routeClassAny — commits locally on standby + shared store).
+	scriptBody := `{"script":{"name":"cross-replica-script","version":"1.0.0","protocol":"http","config":{"base_url":"http://127.0.0.1:8090"},"actions":[{"name":"get","type":"request","method":"GET","target":"/"}]}}`
+	respScript, err := http.Post(standby.http.URL+"/api/v1/scripts", "application/json", strings.NewReader(scriptBody))
+	if err != nil {
+		t.Fatalf("POST /api/v1/scripts via standby: %v", err)
+	}
+	defer respScript.Body.Close()
+	if respScript.StatusCode != http.StatusCreated && respScript.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/v1/scripts via standby = %d, want 200/201", respScript.StatusCode)
+	}
+	var createdScript struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(respScript.Body).Decode(&createdScript); err != nil || createdScript.ID == "" {
+		t.Fatalf("decode standby script create: id=%q err=%v", createdScript.ID, err)
+	}
+
+	// 2. Immediately create a test referencing that script (forwards to Primary, which must refresh before lookup).
+	testBody := fmt.Sprintf(`{"name":"cross-replica-test","duration":"10s","groups":[{"name":"g1","script_id":%q,"vusers":1}]}`, createdScript.ID)
+	respTest, err := http.Post(standby.http.URL+"/api/v1/tests", "application/json", strings.NewReader(testBody))
+	if err != nil {
+		t.Fatalf("POST /api/v1/tests via standby: %v", err)
+	}
+	defer respTest.Body.Close()
+	if respTest.StatusCode != http.StatusCreated && respTest.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(respTest.Body)
+		t.Fatalf("POST /api/v1/tests = %d body=%s, want 200/201", respTest.StatusCode, string(raw))
+	}
 }

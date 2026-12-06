@@ -69,6 +69,7 @@ missing EKS access entry directly.
 | `restart-controls.yaml` | Included by default: namespaced Role (`Role/apexload-restart-controls`) for pod restart, workload scaling, `keda.sh/scaledobjects` and `autoscaling/horizontalpodautoscalers` `list`, and ResourceQuota reads. Generator pods receive no Kubernetes API token or restart RBAC; IRSA may separately inject an AWS STS-audience token. |
 | `node-read.optional.yaml` | Cluster-scoped node read for node-pool discovery and pod-fit checks. Opt-in; the capacity probe degrades gracefully without it. |
 | `../eks-ha` | Multi-replica controller with a single execution owner. Uses `efs-sc` for the ReadWriteMany import-assets volume. |
+| `../eks-scaleout` | Opt-in horizontal multi-controller scale-out (`APEXLOAD_CONTROLLER_SCALE_OUT=true`) layered on `eks-ha`: adds per-slot generator StatefulSets (`slot-generators.yaml`), slot Services/EndpointSlice RBAC (`slot-controller-endpoints.yaml`), KEDA ScaledObjects (`slot-keda-scaledobjects.yaml`), and `peer-secret.example.yaml` for peer HMAC authentication. |
 | `../eks-prometheus` | kube-prometheus-stack ServiceMonitor wiring. |
 
 ## Integration readiness

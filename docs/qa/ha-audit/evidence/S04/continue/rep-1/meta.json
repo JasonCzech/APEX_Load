@@ -1,0 +1,56 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "healthy_keeps_lease": true,
+  "leader_loss": true,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-06T07:05:42.624+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T07:01:28.074432875Z",
+   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
+   "tag": "apexload-halab-controller:72316c149"
+  },
+  "generator": {
+   "created": "2026-12-06T06:05:18.303373718Z",
+   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
+   "tag": "apexload-halab-generator:72316c149"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 70,
+  "fault_at": 12,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S04",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T07:04:03.160+00:00",
+ "t0": 1796540654.765526,
+ "test_id": "56ea01dd-9cb3-442a-ae1f-096914d9516b",
+ "title": "Cut worker from PostgreSQL: worker steps down, successor adopts slot 1 run",
+ "tooling_commit": "72316c149",
+ "tooling_dirty": true,
+ "tooling_sha256": "b7366e70730fdb85"
+}

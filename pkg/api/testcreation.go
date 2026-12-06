@@ -805,6 +805,12 @@ func (tr *TestRunner) managedTestBuildSnapshotLocked(req CreateTestRequest) (*Te
 // from buildManagedTestLocked off the live runner mutex, then fences the result
 // with the captured content revision before a caller consumes or installs it.
 func (tr *TestRunner) buildManagedTestFromSnapshot(req CreateTestRequest, id, status string) (*ManagedTest, *TestRunner, managedTestBuildFence, error) {
+	// Ensure HA/scale-out controllers observe scripts and scenarios committed on
+	// sibling replicas before snapshotting in-memory catalogs for compilation.
+	if tr.leadership != nil {
+		tr.refreshScenariosForHARead(true)
+		tr.refreshScriptsForHARead(true)
+	}
 	tr.mu.RLock()
 	snapshot, req, revision := tr.managedTestBuildSnapshotLocked(req)
 	tr.mu.RUnlock()

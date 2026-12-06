@@ -1,0 +1,63 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "load": "any",
+  "scaleout": true,
+  "skip": [
+   "I2",
+   "I6"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED",
+   "FAILED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-06T07:18:45.740+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T07:01:28.074432875Z",
+   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
+   "tag": "apexload-halab-controller:72316c149"
+  },
+  "generator": {
+   "created": "2026-12-06T06:05:18.303373718Z",
+   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
+   "tag": "apexload-halab-generator:72316c149"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 25,
+  "fault_at": 10,
+  "groups": 4,
+  "quiet": 5,
+  "vusers": 5
+ },
+ "notes": {
+  "pool_overlap": {
+   "body": "{'error': 'generator target \"gen-1:9091\" is already assigned to slot 0 via APEXLOAD_GENERATORS'}",
+   "p0": 201,
+   "p1_dup": 409
+  },
+  "reverse_gateway_wrong_slot_http": {
+   "wrong_listener": 503,
+   "wrong_target": 409
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S06",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T07:17:59.525+00:00",
+ "t0": 1796541490.8625212,
+ "test_id": "5649b089-444d-40bc-9250-49655499d8ae",
+ "title": "Overlapping generator across slots & wrong reverse gateway slot: one owner, conflict refused",
+ "tooling_commit": "72316c149",
+ "tooling_dirty": true,
+ "tooling_sha256": "935cf029033484e7"
+}

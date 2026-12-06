@@ -1,0 +1,65 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 1,
+   "generator-3": 2
+  },
+  "leader_loss": true,
+  "load": "continuous",
+  "scaleout": true,
+  "skip": [
+   "I6"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 0
+ },
+ "extra_tests": [
+  "85edb147-98f0-42b6-b8ad-3e6a317dccec",
+  "c6f5003e-05f9-4e56-a9f6-c06bb5c4a936"
+ ],
+ "finished_utc": "2026-12-06T07:34:06.712+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T07:01:28.074432875Z",
+   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
+   "tag": "apexload-halab-controller:72316c149"
+  },
+  "generator": {
+   "created": "2026-12-06T06:05:18.303373718Z",
+   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
+   "tag": "apexload-halab-generator:72316c149"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 85,
+  "fault_at": 15,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "combined_archive_fidelity": {
+   "archived": 3972,
+   "received": 3972
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S09",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T07:32:11.729+00:00",
+ "t0": 1796542343.952944,
+ "test_id": "e9a86f7e-0bb3-4869-8889-b34cd014592a",
+ "title": "Rolling restart across 3 active slots + 1 standby with continue-policy runs",
+ "tooling_commit": "72316c149",
+ "tooling_dirty": true,
+ "tooling_sha256": "05a760631c53457b"
+}

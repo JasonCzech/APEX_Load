@@ -55,17 +55,16 @@ const (
 )
 
 type routeClassSpec struct {
-	Class                        routeClass
-	AuthProfile                  routeAuthProfile
-	TerminalPolicy               terminalTestRoutingPolicy
-	LocalFallbackIfPrimaryAbsent bool
-	RetainedReadLocalFallback    bool
-	UsesCIRunID                  bool
-	PeeksReplaySessionID         bool
-	PeeksGeneratorTarget         bool
-	PeeksPoolID                  bool
-	RequiresCollectorToken       bool
-	DirectFanoutIfHealthy        bool
+	Class                     routeClass
+	AuthProfile               routeAuthProfile
+	TerminalPolicy            terminalTestRoutingPolicy
+	RetainedReadLocalFallback bool
+	UsesCIRunID               bool
+	PeeksReplaySessionID      bool
+	PeeksGeneratorTarget      bool
+	PeeksPoolID               bool
+	RequiresCollectorToken    bool
+	DirectFanoutIfHealthy     bool
 }
 
 var routeClassificationTable = map[string]routeClassSpec{
@@ -102,7 +101,6 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"GET /api/v1/recorder/status":                                                                     {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"GET /api/v1/recorder/{id}":                                                                       {Class: routeClassPrimary, AuthProfile: routeAuthSpecialized},
 	"GET /api/v1/recorder/{id}/export":                                                                {Class: routeClassPrimary, AuthProfile: routeAuthSpecialized},
-	"GET /api/v1/system/execution-readiness":                                                          {Class: routeClassPrimary, AuthProfile: routeAuthPublic, LocalFallbackIfPrimaryAbsent: true},
 	"GET /api/v1/system/inventory":                                                                    {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"GET /api/v1/system/restarts/capabilities":                                                        {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"GET /api/v1/system/services":                                                                     {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
@@ -577,6 +575,7 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/system/deployment-targets/{id}":                                                            true,
 	"GET /api/v1/system/entitlements":                                                                       true,
 	"GET /api/v1/system/entitlements/usage":                                                                 true,
+	"GET /api/v1/system/execution-readiness":                                                                true,
 	"GET /api/v1/system/execution-targets":                                                                  true,
 	"GET /api/v1/system/execution-targets/{id}":                                                             true,
 	"GET /api/v1/system/execution-targets/{id}/capabilities":                                                true,

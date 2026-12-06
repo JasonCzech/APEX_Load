@@ -1,0 +1,64 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "scaleout": true,
+  "skip": [
+   "I2"
+  ]
+ },
+ "extra_tests": [
+  "43b8f225-20e3-4464-99de-d9ffb2dde6a1"
+ ],
+ "finished_utc": "2026-12-06T07:37:50.680+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T07:01:28.074432875Z",
+   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
+   "tag": "apexload-halab-controller:72316c149"
+  },
+  "generator": {
+   "created": "2026-12-06T06:05:18.303373718Z",
+   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
+   "tag": "apexload-halab-generator:72316c149"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "created_sessions": [
+   [
+    "e55ec441-9fdc-46bb-a523-1e0b6db4283a",
+    1
+   ],
+   [
+    "4af5d476-cfb1-46ff-8469-5065f1d19c66",
+    1
+   ],
+   [
+    "6ae58706-7420-4cfb-acf5-da908201240e",
+    1
+   ]
+  ],
+  "replay_session_leases_after": "0"
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S10",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T07:37:00.485+00:00",
+ "t0": 1796542631.520586,
+ "test_id": "",
+ "title": "Kill worker hosting replay/debug sessions: leases swept and freed cleanly",
+ "tooling_commit": "72316c149",
+ "tooling_dirty": true,
+ "tooling_sha256": "aec2274fa3e8acf2"
+}

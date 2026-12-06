@@ -1,0 +1,73 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "scaleout": true,
+  "skip": [
+   "I6"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [
+  "95483709-68fc-493d-8e86-40ba6a437310"
+ ],
+ "finished_utc": "2026-12-06T07:10:02.320+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T07:01:28.074432875Z",
+   "id": "sha256:9da42c33e0069705fcaa2324081394c9cbed58a51a970e3d53a56740a75761b8",
+   "tag": "apexload-halab-controller:72316c149"
+  },
+  "generator": {
+   "created": "2026-12-06T06:05:18.303373718Z",
+   "id": "sha256:25c8332b2d81c17de3706b5225585451096cf95a3256452e7b3ccdcf672c1f3b",
+   "tag": "apexload-halab-generator:72316c149"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 45,
+  "fault_at": 10,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "combined_archive_fidelity": {
+   "archived": 2748,
+   "received": 2748
+  },
+  "forwarded_during_peer_cut": {
+   "body": "{'code': 'owner_controller_unavailable', 'error': 'owning controller is temporarily unavailable; retry shortly'}",
+   "http": 503
+  },
+  "session_during_peer_cut": {
+   "http": 200,
+   "session_id": "ec9c173f-41a9-4d12-8052-2c4db8c17230"
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S05",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T07:08:47.876+00:00",
+ "t0": 1796540939.651745,
+ "test_id": "128e830c-8fef-4ccb-81e6-67849828f643",
+ "title": "Cut peer link between primary and worker: forwarding returns 503, runs continue, placement avoids unreachable worker",
+ "tooling_commit": "72316c149",
+ "tooling_dirty": true,
+ "tooling_sha256": "6db5a2e33472fd9b"
+}

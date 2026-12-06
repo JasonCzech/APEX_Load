@@ -1329,3 +1329,56 @@ func TestScaleOutWP32CIRunAndScheduledRunOnWorkerSlot(t *testing.T) {
 	}
 	close(backend.release)
 }
+
+func TestScaleOutWP32UnreachableWorkerAvoidedAndPinnedWait(t *testing.T) {
+	store, primary, worker := setupWP32LaunchCluster(t)
+	now := time.Now().UTC()
+	seedWP32ControllerInstanceLoad(t, store, primary, 0, 500)
+	seedWP32ControllerInstanceLoad(t, store, worker, 1, 50)
+
+	// Mark worker slot 1 unreachable on primary -> unbound placement avoids slot 1
+	// and falls back to reachable slot 0; a row already bound to slot 1 remains
+	// pinned (P8) and enters controller capacity wait.
+	workerAddr := strings.TrimPrefix(worker.http.URL, "http://")
+	primary.srv.markPeerUnreachable(worker.srv.controllerID, workerAddr)
+
+	unbound := &ManagedTest{
+		ID:        "wp32-unbound-avoid-unreachable",
+		ProjectID: storage.DefaultProjectID,
+		Name:      "Unbound test",
+		Status:    "QUEUED",
+		CreatedAt: now,
+	}
+	primary.srv.runner.mu.Lock()
+	primary.srv.runner.tests[unbound.ID] = unbound
+	primary.srv.runner.mu.Unlock()
+
+	sel, err := primary.srv.runner.selectEligibleSlotForTest(context.Background(), unbound.ID, StartTestOptions{}, false)
+	if err != nil {
+		t.Fatalf("selectEligibleSlotForTest(unbound): %v", err)
+	}
+	if sel.Candidate == nil || sel.Candidate.Slot != 0 {
+		t.Fatalf("unbound selection = %+v, want reachable slot 0", sel.Candidate)
+	}
+
+	pinned := &ManagedTest{
+		ID:             "wp32-pinned-unreachable",
+		ProjectID:      storage.DefaultProjectID,
+		Name:           "Pinned test",
+		Status:         "QUEUED",
+		CreatedAt:      now,
+		executionSlot:  1,
+		placementState: "bound_idle",
+	}
+	primary.srv.runner.mu.Lock()
+	primary.srv.runner.tests[pinned.ID] = pinned
+	primary.srv.runner.mu.Unlock()
+
+	pinnedSel, err := primary.srv.runner.selectEligibleSlotForTest(context.Background(), pinned.ID, StartTestOptions{}, false)
+	if err != nil {
+		t.Fatalf("selectEligibleSlotForTest(pinned): %v", err)
+	}
+	if pinnedSel.Candidate != nil || !pinnedSel.ControllerCapacityWait || pinnedSel.IntendedSlot != 1 {
+		t.Fatalf("pinned selection = %+v, want nil Candidate with ControllerCapacityWait=true and IntendedSlot=1", pinnedSel)
+	}
+}

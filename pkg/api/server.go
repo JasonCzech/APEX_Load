@@ -141,6 +141,7 @@ type Server struct {
 	controllerHeartbeatMu     sync.Mutex
 	controllerHeartbeatCancel context.CancelFunc
 	controllerHeartbeatDone   chan struct{}
+	controllerHeartbeatWake   chan struct{}
 	haExecution               bool
 	slotTopologyMu            sync.Mutex
 	authoringMu               sync.Mutex
@@ -443,6 +444,8 @@ type Server struct {
 	executionLeaseViews      map[int]*executionLeaseObserver
 	slotPeerCacheMu          sync.Mutex
 	slotPeerCache            map[int]slotPeerCacheEntry
+	peerUnreachableMu        sync.RWMutex
+	peerUnreachableUntil     map[string]time.Time
 	fanoutSubscribed         atomic.Bool
 	peerTransportOnce        sync.Once
 	peerTransport            *http.Transport
@@ -969,6 +972,7 @@ func NewServer(cfg ServerConfig) *Server {
 		leadership.setOnTermLoss(func(lostGeneration uint64) {
 			s.clearActiveExecutionEndpoint()
 			s.clearBoundSlotGeneratorTargets()
+			s.triggerControllerInstanceHeartbeat()
 			// The epoch cancellation stops the scan; closing a slow directory
 			// stream must not delay generator teardown on lease loss.
 			go runner.closeOrphanArchiveScanner()
@@ -986,11 +990,14 @@ func NewServer(cfg ServerConfig) *Server {
 			runner.resumeAdoptedRuns()
 			isPrimary := runner.runnerExecutionSlot() == 0
 			s.publishActiveExecutionEndpoint()
+			s.triggerControllerInstanceHeartbeat()
 			s.generatorDiscovery.trigger()
 			_, generation := leadership.executionLeaseTerm()
 			s.launchBackground(func() {
 				if isPrimary {
 					runner.ReconcilePendingTests()
+				} else if s.scaleOutEnabled {
+					runner.notifyPrimaryPromotionWake("", "worker_slot_admitted")
 				}
 				s.wakeArchiveFinalizationRetry()
 			})
