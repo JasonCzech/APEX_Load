@@ -1,5 +1,3 @@
-import { lazy } from 'react'
-
 import type { MetricsHistoryPoint } from '../../../types'
 import { transactionChartSeriesKey } from '../../transactionChartSeries'
 import type { ReportViewState } from '../reportViewState'
@@ -182,5 +180,5 @@ export const timelineBlock: ReportBlock<TimelineBlockView> = {
   fromDefinitionView: timelineViewFromDefinition,
   available: ctx => ctx.history.length > 0,
   snapshot: (ctx, view, host, options) => snapshotTimeline(ctx, view, host, options),
-  Stage: lazy(() => import('./TimelineStage')),
+  loadStage: () => import('./TimelineStage'),
 }

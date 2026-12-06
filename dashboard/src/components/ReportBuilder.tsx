@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType, type LazyExoticComponent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react'
 
 import type { ReportLens } from '../appRouting'
 import { useModalDialog } from '../hooks/useModalDialog'
@@ -50,7 +50,7 @@ const LIVE = 'live'
 
 interface StageRequest {
   key: number
-  Stage: LazyExoticComponent<ComponentType<{ ctx: BlockContext; view: object }>>
+  Stage: ComponentType<{ ctx: BlockContext; view: object }>
   ctx: BlockContext
   view: object
   onReady: (host: HTMLElement) => void
@@ -195,18 +195,23 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
     options.signal?.addEventListener('abort', onAbort, { once: true })
     timer = window.setTimeout(() => fail(new Error('the card did not finish drawing in time')), stageCaptureTimeoutMs())
     let ran = false
-    setStage({
-      key,
-      Stage: block.Stage as StageRequest['Stage'],
-      ctx,
-      view,
-      onError: error => fail(new Error(`the card could not be drawn (${error.message.replace(/\.$/, '')})`)),
-      onReady: host => {
-        if (ran) return
-        ran = true
-        block.snapshot(ctx, view, host, { ...options, signal: stageAbort.signal }).then(snapshot => finish(() => resolve(snapshot)), fail)
-      },
-    })
+    // The Stage's chunk is loaded first: a load failure fails this block at
+    // once, and nothing mounted on the stage ever suspends.
+    block.loadStage!().then(module => {
+      if (settled) return
+      setStage({
+        key,
+        Stage: module.default as StageRequest['Stage'],
+        ctx,
+        view,
+        onError: error => fail(new Error(`the card could not be drawn (${error.message.replace(/\.$/, '')})`)),
+        onReady: host => {
+          if (ran) return
+          ran = true
+          block.snapshot(ctx, view, host, { ...options, signal: stageAbort.signal }).then(snapshot => finish(() => resolve(snapshot)), fail)
+        },
+      })
+    }, (error: unknown) => fail(new Error(`the card could not be loaded (${getErrorMessage(error, 'chunk load failed').replace(/\.$/, '')})`)))
   }), [])
 
   /** Captures every visible registered card, block by block; a failure falls back to the server section. */
@@ -232,7 +237,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
         }
         try {
           const options: SnapshotOptions = { signal, pixelBudget: REPORT_LIMITS.figurePixelsPerRequest - pixelsUsed }
-          const taken = registered.Stage ? await runOnStage(registered, view, ctx, options) : await registered.snapshot(ctx, view, null, options)
+          const taken = registered.loadStage ? await runOnStage(registered, view, ctx, options) : await registered.snapshot(ctx, view, null, options)
           snapshot = cleanSnapshotText({ ref: block.id, ...taken })
           cache.current.entries.set(key, snapshot)
         } catch (reason) {

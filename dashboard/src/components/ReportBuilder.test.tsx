@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, lazy } from 'react'
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -179,9 +179,12 @@ describe('ReportBuilder', () => {
     expect(files.saved).toEqual(['apexload-archive-report-run-1-engineer.pdf'])
   })
 
-  it('flags a card whose stage fails to draw, and still composes', async () => {
-    const original = timelineBlock.Stage
-    timelineBlock.Stage = lazy(async () => { throw new Error('chunk failed to load') })
+  it.each([
+    ['fails to load', async () => { throw new Error('chunk failed to load') }, /Not captured: the card could not be loaded \(chunk failed to load\)/],
+    ['throws while it draws', async () => ({ default: () => { throw new Error('render broke') } }), /Not captured: the card could not be drawn \(render broke\)/],
+  ])('flags a card whose stage %s, and still composes', async (_case, loadStage, flag) => {
+    const original = timelineBlock.loadStage
+    timelineBlock.loadStage = loadStage as typeof timelineBlock.loadStage
     try {
       await act(async () => root.render(
         <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" sectionLabel="Performance" liveBlocks={[{ block: 'card.timeline' }, { block: 'card.kpi_scorecard' }]} getContext={() => ({ ...context(), history: [{ time: '00:00', timestampMs: 1, vusers: 1 } as never] })} onClose={() => undefined} />,
@@ -191,16 +194,19 @@ describe('ReportBuilder', () => {
         await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
       }
       expect(lastCompose().body.snapshots?.map(snapshot => snapshot.ref)).toEqual(['b2'])
-      expect(dialog().querySelector('.rb-tray-flag')?.textContent).toMatch(/Not captured: the card could not be drawn \(chunk failed to load\)/)
+      expect(dialog().querySelector('.rb-tray-flag')?.textContent).toMatch(flag)
       expect(document.querySelector('[data-testid="report-block-stage"]')).toBeNull()
     } finally {
-      timelineBlock.Stage = original
+      timelineBlock.loadStage = original
     }
   })
 
   it('stops a capture that outlives its stage timeout', async () => {
     const globals = globalThis as { __APEXLOAD_STAGE_TIMEOUT_MS__?: number }
-    globals.__APEXLOAD_STAGE_TIMEOUT_MS__ = 80
+    globals.__APEXLOAD_STAGE_TIMEOUT_MS__ = 150
+    const original = timelineBlock.loadStage
+    // A Stage that loads at once and draws nothing, so the snapshot (which never settles) is what times out.
+    timelineBlock.loadStage = (async () => ({ default: () => null })) as typeof timelineBlock.loadStage
     let seen: AbortSignal | undefined
     vi.spyOn(timelineBlock, 'snapshot').mockImplementation((_ctx, _view, _host, options) => {
       seen = options?.signal
@@ -219,6 +225,7 @@ describe('ReportBuilder', () => {
       expect(lastCompose().body.snapshots?.map(snapshot => snapshot.ref)).toEqual(['b2'])
     } finally {
       delete globals.__APEXLOAD_STAGE_TIMEOUT_MS__
+      timelineBlock.loadStage = original
     }
   })
 

@@ -1,4 +1,4 @@
-import type { LazyExoticComponent, ComponentType } from 'react'
+import type { ComponentType } from 'react'
 
 import type { GoalConfig, MetricsHistoryPoint, RunArchiveActionStats, RunArchiveReport, RunArchiveSLARow, TransactionResponseTimeSLAResult } from '../../../types'
 import type { ReportBlockId, ReportBlockViewKey } from '../../../types/generated/reportBlockCatalog'
@@ -178,8 +178,12 @@ export interface ReportBlock<V extends object = object> {
    * built from the context alone and is given no host.
    */
   snapshot(ctx: BlockContext, view: V, host: HTMLElement | null, options?: SnapshotOptions): Promise<Omit<BlockSnapshot, 'ref'>>
-  /** The card drawn at the stage width, animation off; only blocks with figures have one. */
-  Stage?: LazyExoticComponent<ComponentType<{ ctx: BlockContext; view: V }>>
+  /**
+   * Loads the card as drawn at the stage width, animation off; only blocks
+   * with figures have one. The builder awaits it before mounting the stage,
+   * so a chunk that fails to load fails that block at once (no Suspense).
+   */
+  loadStage?: () => Promise<{ default: ComponentType<{ ctx: BlockContext; view: V }> }>
 }
 
 /** The catalog view keys a view of this block may set. */

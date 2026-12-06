@@ -26,6 +26,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import ReportBlockFrame from './runReport/blocks/ReportBlockFrame'
 import type { BlockContext } from './runReport/blocks/types'
 import LoadingState from './ux/LoadingState'
+import LazyLoadBoundary from './LazyLoadBoundary'
 
 import { isReportLens, type ReportLens } from '../appRouting'
 import { useApi } from '../hooks/useApi'
@@ -2321,6 +2322,7 @@ export default function RunReportPage({
       )}
 
       {showComposer && (
+        <LazyLoadBoundary dialog title="The report composer could not be loaded." onDismiss={() => setShowComposer(false)}>
         <Suspense fallback={<LoadingState what="report composer" />}>
           <ReportComposer
             comparisonId={initialComparisonId}
@@ -2334,9 +2336,11 @@ export default function RunReportPage({
             onClose={() => setShowComposer(false)}
           />
         </Suspense>
+        </LazyLoadBoundary>
       )}
 
       {showBuilder && hasArchive && (
+        <LazyLoadBoundary dialog title="The report builder could not be loaded." onDismiss={() => setShowBuilder(false)}>
         <Suspense fallback={<LoadingState what="report builder" />}>
           <ReportBuilder
             testId={testId}
@@ -2349,6 +2353,7 @@ export default function RunReportPage({
             onClose={() => setShowBuilder(false)}
           />
         </Suspense>
+        </LazyLoadBoundary>
       )}
     </div>
   )

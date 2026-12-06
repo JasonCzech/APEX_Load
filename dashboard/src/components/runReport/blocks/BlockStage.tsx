@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 import { BLOCK_STAGE_WIDTH, lightThemeProperties, stageSettled } from './blockStageModel'
@@ -54,5 +54,7 @@ export default function BlockStage({ width = BLOCK_STAGE_WIDTH, onReady, onError
       live = false
     }
   }, [host])
-  return host ? createPortal(<StageErrorBoundary onError={onError}><Suspense fallback={null}>{children}</Suspense></StageErrorBoundary>, host) : null
+  // The Stage is loaded before the stage mounts, so nothing here suspends; the
+  // boundary catches a Stage that throws while it renders.
+  return host ? createPortal(<StageErrorBoundary onError={onError}>{children}</StageErrorBoundary>, host) : null
 }
