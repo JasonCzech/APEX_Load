@@ -474,6 +474,63 @@ naming the row, and rolls back the whole import: nothing in the bundle is stored
 [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) covers the path
 grammar, the implicit paths, layer order and credential rules.
 
+#### Metric SLAs
+
+Metric SLAs are pass/fail limits on route latency and monitored metrics, judged once
+when a run ends (the user guide's [Metric SLAs](APPLICATION_USER_GUIDE.md#building-a-scenario)
+section has the model). The API carries them in three places:
+
+- **System defaults** — `metric_slas.defaults` in `GET`/`PUT /api/v1/system/settings`.
+  A `PUT` that omits `metric_slas` keeps the stored defaults; `"metric_slas": {}`
+  clears them. A default has no `source_id`, an entry sent with an empty `id` is given
+  one, and a write that changes the `family`, `metric` or `unit` of a stored id is
+  refused. Up to 64 defaults.
+- **Scenario and run layer** — `goal_config.metric_slas` on scenario and test create
+  and update: `overrides` (keyed by a default's id; each may set `disabled`,
+  `threshold`, `comparator`, `severity`) and `additional` (the scenario's own SLAs, up
+  to 64 each). An override id that matches no default is kept and ignored. A scenario
+  save is refused when it introduces an additional `id` that a system default already
+  uses; an id stored before the default existed is set aside instead, as it is on a
+  test or CI run. An additional SLA with a `source_id` needs that source bound to the run, and an enabled
+  additional `monitor` SLA needs run monitoring on for the project; the run is refused
+  otherwise. `goal_config.monitor_rules` is unchanged and its rules are reported as
+  provider-pinned metric SLAs.
+- **CI runs** — `goals.metric_slas` on `POST /api/v1/ci/runs`, the same object; see
+  [CI/CD Integration](CICD_INTEGRATION.md#metric-slas).
+
+An SLA is `{id, name?, family, metric, unit, source_id?, pack?, dimensions?, statistic,
+comparator, threshold, severity, min_coverage_pct?, start_offset_seconds?,
+end_offset_seconds?, enabled}`. `family` is `network_latency` (metrics `latency_ms`,
+`probe_total_ms`, `dns_ms`, `connect_ms`, `tls_ms`, `ttfb_ms`, `jitter_ms` in `ms`, and
+`probe_success_pct` in `percent`; for an HTTP or HTTPS target `latency_ms` is the TCP
+connect time and `probe_total_ms` the whole probe) or `monitor` (any metric a monitor reports; `unit`
+may be empty when the collector reports none). `statistic` is `avg`, `min` or `max`;
+`comparator` is `lt`, `lte`, `gt`, `gte`, `eq` or `neq`; `severity` is `fail` or
+`warning`. `dimensions` filters series: a series matches when it carries every pair.
+`id` is required on an additional SLA (1 to 64 characters of `a-z`, `0-9`, `_` or `-`)
+and `enabled` must be sent as `true`: omitted, the SLA is stored but not applied. A
+`network_latency` SLA cannot carry `source_id` or `pack`. `min_coverage_pct` is 0 to
+100 (omitted or 0 means 95). `start_offset_seconds` and `end_offset_seconds` both count
+from the start of load and bound the judged window; the end offset must be greater
+than the start offset, and without it the window runs to the end of the run.
+
+Two read routes serve editors that cannot read system settings (project Viewer and
+up, service-account scope `read`):
+
+- `GET /api/v1/projects/{id}/metric-slas` — `defaults`, `settings_revision`, `catalog`
+  (`route_latency` metrics and collector `packs`, each `dynamic` or with its fixed
+  `metrics`), `monitoring_enabled`, the project's `sources` with the metrics each
+  declares, and `limits`.
+- `GET /api/v1/scenarios/{id}/metric-slas` — the scenario's resolved set: each entry
+  has the `sla` with its `provenance` (`system_default`, `scenario_override` or
+  `scenario`), an `applicability` (`applies`, `not_applicable`, `not_evaluated`,
+  `blocks_start` or `unknown`), `matching_source_ids` and a `message`; plus
+  `orphaned_overrides` and `shadowed_additional` (added SLAs set aside because a
+  default uses their id).
+
+A run's set is frozen when it starts and stored in its archive manifest; later edits
+to settings or the scenario do not change a started or finished run.
+
 #### IP Spoofing (Source-IP Pool)
 
 Set a pool of local source IP addresses and APEX Load binds each virtual user to one of them
@@ -527,7 +584,7 @@ Control endpoints:
 - `DELETE /api/v1/tests/{id}` — Delete a run record.
 - `GET /api/v1/tests/{id}/metrics` — Current metrics snapshot.
 - `GET /api/v1/tests/{id}/errors/evidence` — Live error evidence for a running test. Query params: `signature` (required — error pattern key), `action` (optional filter), `limit` (1–100, default 20). Response: `{test_id, signature, evidence:[]}` where each item carries `id`, `signature`, `action`, `group`, `timestamp`, `duration_ms`, `status`, `status_code`, `error_message`, and optional `snapshot`.
-- `GET /api/v1/tests/{id}/sla-status` — SLA gate status for a run (includes `transaction_response_time_sla_results` with per-transaction thresholds, `required_met_pct`, provenance sources, and `not_observed` status for explicitly configured zero-sample transactions).
+- `GET /api/v1/tests/{id}/sla-status` — SLA gate status for a run (includes `transaction_response_time_sla_results` with per-transaction thresholds, `required_met_pct`, provenance sources, and `not_observed` status for explicitly configured zero-sample transactions). For [metric SLAs](#metric-slas) it adds `metric_slas` (the run's set: frozen once the run has started, `metric_slas_frozen: true`; before that a preview from current settings) and `metric_sla_results` (each with `status` `pass`, `fail`, `warning`, `not_evaluated` or `not_applicable`, the worst `observed` value, series counts and up to 20 `series`). While a run is active the results are provisional and come with `metric_sla_provisional` (`evaluated_through`, the earliest point up to which every contributing source has been read, which never moves backwards while one controller keeps evaluating the run (a restart or another replica may answer with an earlier value); `evidence_from`, the oldest retained interval row, with `partial_window: true` when the store has trimmed the run's oldest rows so route latency results no longer reach the start of the run; `complete: false` when a refresh was cut short, a source is still being read, or some evidence (including the run's monitor list) could not be read, in which case the affected SLAs are `not_evaluated`; and `computed_at`). A provider source with more points than the provisional budget (or holding far more points than the budget in any metric, or out of time on three consecutive refreshes) is set aside: its SLAs stay `not_evaluated` until the run ends while `complete` stays `true`. Route latency SLAs held while probe spacing is still being learned are also `not_evaluated` with `complete` still `true`. Provisional results never set `sla_breached`, and `apexctl status` labels them provisional. Once the run ends the results are the final ones from the archive. While a finished run's archive is being finalized the endpoint answers `503` with `code: "sla_status_pending"` and `Retry-After`; a finished run whose acceptance evidence is incomplete reports `sla_incomplete: true`.
 - `POST /api/v1/tests/{id}/comparison-baseline/pin` — Pin a run as its release comparison baseline.
 - `DELETE /api/v1/tests/{id}/comparison-baseline/pin` — Remove the pinned comparison baseline.
 
@@ -569,6 +626,13 @@ match what the target received, read `metric_populations` (`action` for requests
 `transaction` for business transactions, `unknown` for older events that recorded
 neither) or the `by_request` and `by_transaction` maps; the dashboard's report pages
 read these.
+
+The archive report JSON also carries `metric_sla_results` (metric SLA results, with a
+run's older monitoring criteria projected as provider-pinned rows marked
+`legacy: true`) and `metric_sla_rollup` (`total`, `passed`, `failed`, `warned`,
+`not_evaluated`, `not_applicable`). The report CSV has the same rows in its SLA
+section, and the `analysis_zip` bundle adds `metric_sla.csv`: one row per SLA and one
+per judged series. `monitor_rule_results` stays as it was for existing consumers.
 
 Percentiles say how they were computed in `percentile_quality`. The archive report's
 `overview`, `metric_populations` and `by_*` rows, its SLA compliance rows and the
@@ -695,7 +759,7 @@ Capacity reservations protect a project/time window and can optionally target a 
 
 Controller-backed GitHub Actions runs require project policy plus either the GitHub OIDC exchange or an approved `ci_runner` service account. Use an `Idempotency-Key` on create so retries recover the same accepted attempt.
 
-- `POST /api/v1/ci/runs` — Create a CI run
+- `POST /api/v1/ci/runs` — Create a CI run (`goals.metric_slas` adds metric SLA overrides and SLAs for the run; the response carries `metric_sla_results`)
 - `GET /api/v1/ci/runs/{id}` — Read a CI run
 - `POST /api/v1/ci/runs/{id}/abort` — Abort a CI run
 

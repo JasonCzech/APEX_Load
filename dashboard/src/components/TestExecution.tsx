@@ -36,6 +36,8 @@ import { useExecutionTestPolling } from './useExecutionTestPolling'
 import { useExecutionViewState } from './useExecutionViewState'
 import TestExecutionCharts from './TestExecutionCharts'
 import TransactionResponseTimeSLATable from './TransactionResponseTimeSLATable'
+import { hasMetricSlaStatus, judgedMetricSlas as judgedMetricSlasFor, useMetricSlaLiveStatus } from './useMetricSlaLiveStatus'
+import { metricSlaRouteLatencyLines } from './metricSlaChartLines'
 import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
 import TestExecutionManifestCard from './TestExecutionManifestCard'
 import type { ReportProfileId } from './reportTypeOptions'
@@ -76,6 +78,7 @@ const ReportComposer = lazy(() => import('./ReportComposer'))
 // Connection health and live tables are optional workspace panels: load them on use.
 const TestExecutionConnectionHealth = lazy(() => import('./TestExecutionConnectionHealth'))
 const LiveTablesPanel = lazy(() => import('./LiveTablesPanel'))
+const MetricSlaLiveStatus = lazy(() => import('./MetricSlaLiveStatus'))
 const RunMonitorTimeline = lazy(() => import('./RunMonitorTimeline').then(module => ({ default: module.RunMonitorTimeline })))
 // The Inputs card brings the inputs panel, its data-source editors and the run
 // inputs dialog; it loads when the card is shown.
@@ -252,6 +255,10 @@ export default function TestExecution({
   } = useExecutionTestManifest(test)
   useExecutionScenarioPreviewModel(test, manifest, manifestLoading, manifestError, api?.getScript, api?.getTestGroupRuntimeSettings)
   const { localMetricsHistory, latestMetrics, liveRetention } = useExecutionMetricsStream(testId, test?.status)
+  const metricSlaStatus = useMetricSlaLiveStatus(testId, test?.status)
+  // The SLAs that judge this run: the frozen set, less any default that did not apply.
+  const judgedMetricSlas = useMemo(() => judgedMetricSlasFor(metricSlaStatus), [metricSlaStatus])
+  const metricSlaChartLines = useMemo(() => metricSlaRouteLatencyLines(judgedMetricSlas), [judgedMetricSlas])
   // Outside a project provider (embedded views, tests) nothing has opted in.
   const projectContext = useContext(ProjectContext)
   const clientRenderEvidence = Boolean(projectContext?.projects.find(project => project.id === test?.project_id)?.settings?.telemetry?.client_render_evidence)
@@ -262,6 +269,7 @@ export default function TestExecution({
   } = useExecutionArchiveResourceHistory(archiveHookTest)
   const {
     archiveSummaryHistory,
+    archiveRouteLatencyTargetNames,
   } = useExecutionArchiveSummaryHistory(archiveHookTest)
   const {
     filteredData,
@@ -569,6 +577,23 @@ export default function TestExecution({
   const transactionSlaRows = archiveReport?.transaction_response_time_sla_results
     ?? statusMetrics?.transaction_response_time_sla
     ?? []
+  // Shown once the run's set is frozen (or its final results exist); the table itself loads on use.
+  const metricSlaTable = hasMetricSlaStatus(metricSlaStatus) ? (
+    <LazyLoadBoundary title="Metric SLAs could not be loaded.">
+      <Suspense fallback={<LoadingState what="metric SLAs" inline />}>
+        <MetricSlaLiveStatus
+          slas={metricSlaStatus.slas}
+          results={metricSlaStatus.results}
+          provisional={metricSlaStatus.provisional}
+          final={metricSlaStatus.final}
+          ended={metricSlaStatus.ended}
+          preparing={metricSlaStatus.preparing}
+          unavailable={metricSlaStatus.unavailable}
+          refreshFailed={Boolean(metricSlaStatus.error)}
+        />
+      </Suspense>
+    </LazyLoadBoundary>
+  ) : null
 
   const executionWorkspaceContext = {
     tokens: buildWorkspaceContextTokens(
@@ -647,6 +672,8 @@ export default function TestExecution({
           latestLatency={latestMetrics?.latency ?? test?.live_metrics?.latency}
           latestMetrics={latestMetrics ?? test?.live_metrics}
           slaPoliciesByGroup={slaPoliciesByGroup}
+          metricSlaLines={metricSlaChartLines}
+          routeLatencyTargetNames={archiveRouteLatencyTargetNames}
           terminalStatus={test?.status === 'FAILED' || test?.status === 'ABORTED' ? test.status : undefined}
           runFinished={runFinished}
           liveRetention={liveRetention}
@@ -685,6 +712,7 @@ export default function TestExecution({
           canChangeTelemetryPolicy={canManageTests}
         />
         <TransactionResponseTimeSLATable rows={transactionSlaRows} />
+        {metricSlaTable}
         {hasLiveTelemetrySegmentSummary && (
           <div className="goal-status-card" data-testid="live-telemetry-segment-view" aria-label="Telemetry segment conditions">
             <div className="goal-status-header">
@@ -917,7 +945,10 @@ export default function TestExecution({
           />
           {/* The selected tab's own content leads; tab-relevant evidence follows cleanly inside that tab. */}
           {activeWorkspaceTab === 'overview' && (
-            <TransactionResponseTimeSLATable rows={transactionSlaRows} />
+            <>
+              <TransactionResponseTimeSLATable rows={transactionSlaRows} />
+              {metricSlaTable}
+            </>
           )}
           {activeWorkspaceTab === 'diagnostics' && (
             <NativeProjectPanels testId={testId} key={`project-panels-${testId}`} definitions={projectDashboardDefinitions} history={filteredData} />
@@ -935,7 +966,7 @@ export default function TestExecution({
             <>
               <LazyLoadBoundary title="Run monitor evidence could not be loaded.">
                 <Suspense fallback={<LoadingState what="run monitor evidence" />}>
-                  <RunMonitorTimeline key={`monitor-${testId}`} projectId={test.project_id} testId={testId} history={filteredData} />
+                  <RunMonitorTimeline key={`monitor-${testId}`} projectId={test.project_id} testId={testId} history={filteredData} metricSlas={judgedMetricSlas} />
                 </Suspense>
               </LazyLoadBoundary>
               <JavaHTTPDiagnostics evidence={archiveReport ? javaHTTPActionsFromArchive(archiveReport.by_action) : test.live_metrics?.java_http} archived={!!archiveReport} />

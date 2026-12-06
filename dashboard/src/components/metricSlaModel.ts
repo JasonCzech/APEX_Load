@@ -6,9 +6,12 @@ import { METRIC_LABELS } from '../metricLabels'
 import type { RunArchiveManifest, RunArchiveReport } from '../types'
 import type {
   MetricSLA,
+  MetricSLAConfig,
+  MetricSLAOverride,
   MetricSLAResult,
   MetricSLASeriesResult,
   MetricSLAStatus,
+  ResolvedMetricSLA,
 } from '../types/metricSla'
 import type { MonitorRuleResult } from '../types/runMonitoring'
 
@@ -308,6 +311,13 @@ export function metricSlaResultsForReport(report: Pick<RunArchiveReport, 'metric
   return metricSlaResultsFromManifest(report.manifest)
 }
 
+/** The SLAs that judged a finished run: every result's SLA except the ones that did not apply. */
+export function judgedMetricSlasForReport(report: Pick<RunArchiveReport, 'metric_sla_results' | 'manifest'> | null | undefined): ResolvedMetricSLA[] {
+  return metricSlaResultsForReport(report)
+    .filter(result => normalizeMetricSlaStatus(result.status) !== 'not_applicable')
+    .map(result => result.sla)
+}
+
 export interface MetricSlaCounts {
   total: number
   failed: number
@@ -365,4 +375,344 @@ export function metricSlaNotApplicableText(results: readonly MetricSLAResult[]):
     ? (count === 1 ? 'system default' : 'system defaults')
     : (count === 1 ? 'metric SLA' : 'metric SLAs')
   return `${count} ${noun} did not apply to this run`
+}
+
+// ---------------------------------------------------------------------------
+// Live preview: results judged on the data collected so far.
+// ---------------------------------------------------------------------------
+
+export const METRIC_SLA_LIVE_FOOTNOTE = 'Provisional: judged on the data collected so far. The verdict in the run report is final. Metric SLAs never stop a run.'
+
+export function metricSlaLiveStatusLabel(status: string | undefined): string {
+  switch (normalizeMetricSlaStatus(status)) {
+    case 'pass': return 'Within limit so far'
+    case 'fail': return 'Breaching so far'
+    case 'warning': return 'Warning so far'
+    case 'not_applicable': return 'Not applicable'
+    default: return 'Not enough data yet'
+  }
+}
+
+/** "2 within limit · 1 breaching · 1 not enough data": only the statuses that occurred. */
+export function metricSlaLiveCountsText(counts: MetricSlaCounts): string {
+  const parts: string[] = []
+  if (counts.failed) parts.push(`${counts.failed} breaching`)
+  if (counts.warned) parts.push(`${counts.warned} ${counts.warned === 1 ? 'warning' : 'warnings'}`)
+  if (counts.notEvaluated) parts.push(`${counts.notEvaluated} not enough data`)
+  if (counts.passed) parts.push(`${counts.passed} within limit`)
+  if (parts.length === 0 && counts.notApplicable) parts.push(`${counts.notApplicable} not applicable`)
+  return parts.join(' · ')
+}
+
+/**
+ * One row per SLA of a running run, worst first: its provisional result, or a
+ * "not enough data yet" placeholder until the controller has judged it.
+ */
+export function metricSlaLiveRows(slas: readonly ResolvedMetricSLA[], results: readonly MetricSLAResult[]): MetricSLAResult[] {
+  const judged = new Set(results.map(result => result.sla.id))
+  const waiting = slas.filter(sla => !judged.has(sla.id)).map<MetricSLAResult>(sla => ({
+    sla,
+    status: 'not_evaluated',
+    unit: sla.unit,
+    series_evaluated: 0,
+    series_breached: 0,
+    series_not_evaluated: 0,
+    coverage_pct: 0,
+    message: '',
+  }))
+  return sortMetricSlaResults([...results, ...waiting])
+}
+
+// ---------------------------------------------------------------------------
+// Authoring (Settings defaults and the scenario layer). The limits and rules
+// mirror pkg/analysis/metric_sla.go; the server validates again on save.
+// ---------------------------------------------------------------------------
+
+export const MAX_METRIC_SLA_DEFAULTS = 64
+export const MAX_METRIC_SLA_ADDITIONAL = 64
+export const MAX_METRIC_SLA_DIMENSIONS = 16
+export const DEFAULT_METRIC_SLA_MIN_COVERAGE_PCT = 95
+
+export const METRIC_SLA_STATISTIC_OPTIONS: ReadonlyArray<{ value: 'avg' | 'min' | 'max'; label: string }> = [
+  { value: 'avg', label: 'Average' },
+  { value: 'min', label: 'Minimum' },
+  { value: 'max', label: 'Maximum' },
+]
+
+export const METRIC_SLA_COMPARATOR_OPTIONS: ReadonlyArray<{ value: MetricSLA['comparator']; label: string }> = [
+  { value: 'lt', label: 'Less than' },
+  { value: 'lte', label: 'At most' },
+  { value: 'gt', label: 'Greater than' },
+  { value: 'gte', label: 'At least' },
+  { value: 'eq', label: 'Equal to' },
+  { value: 'neq', label: 'Not equal to' },
+]
+
+export const METRIC_SLA_SEVERITY_OPTIONS: ReadonlyArray<{ value: MetricSLA['severity']; label: string }> = [
+  { value: 'fail', label: 'Fail the run' },
+  { value: 'warning', label: 'Warning only' },
+]
+
+/** A new route latency SLA: the one family every project can use. A blank id is minted by the server on save. */
+export function newMetricSla(id = ''): MetricSLA {
+  return { id, family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true }
+}
+
+/** The row's one-line summary; an SLA still missing its metric or limit says so instead of printing a broken sentence. */
+export function describeMetricSla(sla: MetricSLA): string {
+  if (!sla.metric.trim()) return 'Choose a metric'
+  if (!Number.isFinite(sla.threshold)) return `${metricSlaStatisticLabel(sla.statistic)} ${truncateMetricSlaText(metricSlaMetricDisplayName(sla), 128)}: enter a limit`
+  return metricSlaSentence(sla)
+}
+
+/** The unit as shown beside a limit input: "%" for percent, the unit itself otherwise. */
+export function metricSlaUnitSuffix(unit: string | undefined): string {
+  const trimmed = (unit ?? '').trim()
+  return trimmed === 'percent' ? '%' : trimmed
+}
+
+export interface MetricSlaIssue { field: string; message: string }
+
+const METRIC_SLA_ID_PATTERN = /^[a-z0-9_-]{1,64}$/
+/** The server bounds text in bytes and window offsets at seven days. */
+const byteLength = (value: string) => new TextEncoder().encode(value).length
+export const MAX_METRIC_SLA_OFFSET_SECONDS = 7 * 24 * 60 * 60
+
+/** Two SLAs that would judge the same series the same way. */
+function metricSlaDuplicateKey(sla: MetricSLA): string {
+  const dimensions = Object.keys(sla.dimensions ?? {}).sort().map(key => [key, sla.dimensions?.[key]])
+  return JSON.stringify([sla.family, sla.metric.trim(), (sla.unit ?? '').trim(), sla.source_id ?? '', sla.pack ?? '', dimensions, sla.statistic, sla.comparator, sla.threshold, sla.severity, sla.start_offset_seconds ?? 0, sla.end_offset_seconds ?? null])
+}
+
+/**
+ * Validates a list of authored metric SLAs. `prefix` is the field path of the
+ * list ("metric_slas.defaults"); `label` names a row in messages ("Metric SLA 2").
+ * System defaults cannot pin a source; scenario SLAs can.
+ */
+export function validateMetricSlas(slas: readonly MetricSLA[], options: { prefix: string; limit: number; scope: 'default' | 'scenario'; label?: (index: number) => string }): MetricSlaIssue[] {
+  const issues: MetricSlaIssue[] = []
+  const label = options.label ?? ((index: number) => `Metric SLA ${index + 1}`)
+  if (slas.length > options.limit) issues.push({ field: options.prefix, message: `Metric SLAs are limited to ${options.limit}.` })
+  const seenIds = new Map<string, number>()
+  const seenKeys = new Map<string, number>()
+  slas.forEach((sla, index) => {
+    const field = `${options.prefix}.${index}`
+    const name = label(index)
+    const push = (prop: string, message: string) => issues.push({ field: `${field}.${prop}`, message: `${name}: ${message}` })
+    const metric = sla.metric.trim()
+    if (sla.family !== 'network_latency' && sla.family !== 'monitor') push('family', 'choose route latency or a monitored metric.')
+    if (!metric) push('metric', 'choose a metric.')
+    else if (byteLength(metric) > 256) push('metric', 'the metric name is too long (256 bytes at most).')
+    if (sla.family === 'network_latency') {
+      const entry = ROUTE_LATENCY_METRICS.find(item => item.metric === metric)
+      if (metric && !entry) push('metric', 'choose a route latency metric from the list.')
+      else if (entry && (sla.unit ?? '') !== entry.unit) push('unit', `this metric is measured in ${entry.unit}.`)
+      if (sla.source_id || sla.pack) push('metric', 'route latency SLAs cannot name a monitor source or pack.')
+    } else if (byteLength(sla.unit ?? '') > 64) {
+      push('unit', 'the unit is too long (64 bytes at most).')
+    }
+    if (options.scope === 'default' && sla.source_id) push('source_id', 'a system default cannot pin a monitor source.')
+    if (!METRIC_SLA_STATISTIC_OPTIONS.some(option => option.value === sla.statistic)) push('statistic', 'choose average, minimum or maximum.')
+    if (!METRIC_SLA_COMPARATOR_OPTIONS.some(option => option.value === sla.comparator)) push('comparator', 'choose a comparison.')
+    if (!METRIC_SLA_SEVERITY_OPTIONS.some(option => option.value === sla.severity)) push('severity', 'choose what a breach does.')
+    if (!Number.isFinite(sla.threshold)) push('threshold', 'enter a limit.')
+    const coverage = sla.min_coverage_pct
+    if (coverage !== undefined && coverage !== 0 && !(Number.isFinite(coverage) && coverage >= 1 && coverage <= 100)) push('min_coverage_pct', 'minimum coverage must be between 1 and 100%.')
+    const start = sla.start_offset_seconds ?? 0
+    if (!Number.isFinite(start) || start < 0 || !Number.isInteger(start)) push('start_offset_seconds', 'start offset must be a whole number of seconds, 0 or more.')
+    else if (start > MAX_METRIC_SLA_OFFSET_SECONDS) push('start_offset_seconds', 'start offset cannot exceed 7 days.')
+    const end = sla.end_offset_seconds
+    if (end !== undefined && end !== null) {
+      if (!Number.isFinite(end) || !Number.isInteger(end) || end < 0) push('end_offset_seconds', 'end offset must be a whole number of seconds.')
+      else if (Number.isFinite(start) && end <= start) push('end_offset_seconds', 'end offset must be after the start offset.')
+      else if (end > MAX_METRIC_SLA_OFFSET_SECONDS) push('end_offset_seconds', 'end offset cannot exceed 7 days.')
+    }
+    if (byteLength(sla.name ?? '') > 128) push('name', 'the name is too long (128 bytes at most).')
+    const dimensionKeys = Object.keys(sla.dimensions ?? {})
+    if (dimensionKeys.length > MAX_METRIC_SLA_DIMENSIONS) push('dimensions', `filters are limited to ${MAX_METRIC_SLA_DIMENSIONS}.`)
+    else if (dimensionKeys.some(key => !key.trim() || byteLength(key) > 128 || byteLength(sla.dimensions?.[key] ?? '') > 128)) push('dimensions', 'each filter needs a name, and names and values of at most 128 bytes.')
+    const id = sla.id ?? ''
+    if (id !== '') {
+      if (!METRIC_SLA_ID_PATTERN.test(id)) push('id', 'the id may use lower-case letters, digits, "-" and "_" (at most 64).')
+      const first = seenIds.get(id)
+      if (first !== undefined) push('id', `uses the same id as ${label(first).toLowerCase()}.`)
+      else seenIds.set(id, index)
+    }
+    const key = metricSlaDuplicateKey(sla)
+    const duplicateOf = seenKeys.get(key)
+    // Reported on the list itself, which is always shown (a row's own fields show issues only once touched).
+    if (duplicateOf !== undefined && metric) issues.push({ field: options.prefix, message: `${name}: another metric SLA already judges this metric the same way.` })
+    else seenKeys.set(key, index)
+  })
+  return issues
+}
+
+export function validateMetricSlaDefaults(defaults: readonly MetricSLA[] | undefined): MetricSlaIssue[] {
+  return validateMetricSlas(defaults ?? [], { prefix: 'metric_slas.defaults', limit: MAX_METRIC_SLA_DEFAULTS, scope: 'default' })
+}
+
+/** "3 defaults, 1 off" for the Settings summary; empty when there are none. */
+export function metricSlaDefaultsSummary(defaults: readonly MetricSLA[] | undefined): string {
+  const list = defaults ?? []
+  if (list.length === 0) return ''
+  const off = list.filter(sla => !sla.enabled).length
+  const count = `${list.length} ${list.length === 1 ? 'default' : 'defaults'}`
+  return off > 0 ? `${count}, ${off} off` : count
+}
+
+// ---------------------------------------------------------------------------
+// The scenario layer: overrides of system defaults, and SLAs a scenario adds.
+// ---------------------------------------------------------------------------
+
+/** A random id for an SLA a scenario adds (defaults get theirs from the server). */
+export function newMetricSlaId(): string {
+  const bytes = new Uint8Array(6)
+  globalThis.crypto.getRandomValues(bytes)
+  return `sla-${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`
+}
+
+/**
+ * The layer as it is saved: empty containers are dropped, so a scenario that
+ * was never touched saves exactly what it saved before metric SLAs existed.
+ */
+export function normalizeMetricSlaConfig(config: MetricSLAConfig | undefined): MetricSLAConfig | undefined {
+  if (!config) return undefined
+  const overrides = Object.fromEntries(Object.entries(config.overrides ?? {}).filter(([, override]) => override && Object.values(override).some(value => value !== undefined)))
+  // The metric, unit and name are saved trimmed: " cpu" would save and then never match a reported metric.
+  // Filters are left exactly as stored: the server matches their names and values exactly.
+  const additional = (config.additional ?? []).map(sla => ({
+    ...sla,
+    metric: sla.metric.trim(),
+    unit: (sla.unit ?? '').trim(),
+    ...(sla.name !== undefined ? { name: sla.name.trim() || undefined } : {}),
+  }))
+  const out: MetricSLAConfig = {
+    ...(Object.keys(overrides).length ? { overrides: structuredClone(overrides) } : {}),
+    ...(additional.length ? { additional: structuredClone(additional) } : {}),
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+const sortedJson = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => (item && typeof item === 'object' && !Array.isArray(item)
+  ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+  : item))
+
+/** Whether two layers save the same thing: empty containers and key order do not count. */
+export function sameMetricSlaConfig(a: MetricSLAConfig | undefined, b: MetricSLAConfig | undefined): boolean {
+  return sortedJson(normalizeMetricSlaConfig(a) ?? null) === sortedJson(normalizeMetricSlaConfig(b) ?? null)
+}
+
+/** Whether two values are equal apart from key order. */
+export function sameMetricSlaValue(a: unknown, b: unknown): boolean {
+  return sortedJson(a ?? null) === sortedJson(b ?? null)
+}
+
+export type MetricSlaOverrideChoice = 'default' | 'override' | 'off'
+
+export function metricSlaOverrideChoice(override: MetricSLAOverride | undefined): MetricSlaOverrideChoice {
+  if (!override) return 'default'
+  if (override.disabled) return 'off'
+  return override.threshold !== undefined || override.comparator !== undefined || override.severity !== undefined ? 'override' : 'default'
+}
+
+/** The override a choice writes: none, the default's own limit as a starting point, or "off". */
+export function metricSlaOverrideForChoice(choice: MetricSlaOverrideChoice, base: MetricSLA, current?: MetricSLAOverride): MetricSLAOverride | undefined {
+  if (choice === 'default') return undefined
+  if (choice === 'off') return { disabled: true }
+  return {
+    comparator: current?.comparator ?? base.comparator,
+    threshold: current?.threshold ?? base.threshold,
+    severity: current?.severity ?? base.severity,
+  }
+}
+
+/** A default with a scenario's override applied (what the run would be judged by). */
+export function applyMetricSlaOverride(base: MetricSLA, override: MetricSLAOverride | undefined): MetricSLA {
+  if (!override || override.disabled) return base
+  return {
+    ...base,
+    ...(override.comparator !== undefined ? { comparator: override.comparator } : {}),
+    ...(override.threshold !== undefined ? { threshold: override.threshold } : {}),
+    ...(override.severity !== undefined ? { severity: override.severity } : {}),
+  }
+}
+
+/** "At most 100 ms, fail the run": a default's own limit, shown beside an override. */
+export function metricSlaDefaultLimitText(sla: MetricSLA): string {
+  const comparison = METRIC_SLA_COMPARATOR_OPTIONS.find(option => option.value === sla.comparator)?.label.toLowerCase() ?? sla.comparator
+  return `${comparison} ${metricSlaLimitText(sla)}, ${metricSlaSeverityLabel(sla.severity).toLowerCase()}`
+}
+
+/** First problem in a scenario's metric SLA layer as one sentence, or null. */
+export function validateMetricSlaConfig(config: MetricSLAConfig | undefined): string | null {
+  if (!config) return null
+  const overrides = Object.entries(config.overrides ?? {})
+  if (overrides.length > 64) return 'Metric SLA overrides are limited to 64.'
+  for (const [, override] of overrides) {
+    if (override.threshold !== undefined && !Number.isFinite(override.threshold)) return 'Metric SLA override: enter a limit, or choose Use default.'
+  }
+  const issues = validateMetricSlas(config.additional ?? [], { prefix: 'metric_slas.additional', limit: MAX_METRIC_SLA_ADDITIONAL, scope: 'scenario' })
+  if (issues.length > 0) return issues[0].message
+  if ((config.additional ?? []).some(sla => !sla.id)) return 'Metric SLA: an id is missing; remove the SLA and add it again.'
+  return null
+}
+
+export interface MetricSlaSourceLike { id: string; name: string; pack: string; dynamic: boolean; enabled?: boolean; metrics: ReadonlyArray<{ metric: string; unit: string }> }
+
+export interface MetricSlaApplicability { state: 'applies' | 'not_applicable' | 'unit_mismatch' | 'not_evaluated' | 'blocks_start' | 'unknown'; text: string }
+
+/**
+ * An advisory hint on whether an SLA would find evidence, from the monitors a
+ * scenario or run attaches. It never blocks a save: the run decides. A system
+ * default that nothing reports simply does not apply; an SLA the scenario
+ * authored expects evidence, so the same gap leaves it unjudged, and a
+ * monitor SLA that cannot run at all stops the run from starting.
+ */
+export function metricSlaApplicability(sla: MetricSLA, context: { sources: readonly MetricSlaSourceLike[]; sourcesLoaded?: boolean; attachedSourceIds?: readonly string[]; monitoringEnabled?: boolean; subject: string; owner?: 'default' | 'scenario' }): MetricSlaApplicability {
+  const owned = context.owner === 'scenario'
+  // An SLA that is switched off is not part of a run at all: nothing to judge and nothing to block.
+  if (owned && !sla.enabled) return { state: 'unknown', text: 'Off: not judged' }
+  if (sla.family === 'network_latency') return { state: 'applies', text: 'Applies to every endpoint the controller probes. Distributed runs are not probed yet.' }
+  const unknown: MetricSlaApplicability = { state: 'unknown', text: 'Applicability is checked when the run starts' }
+  if (!sla.metric.trim()) return unknown
+  if (context.monitoringEnabled === false) return owned ? { state: 'blocks_start', text: 'A run cannot start with this SLA: run monitoring is off for this project' } : { state: 'not_applicable', text: 'Not applicable: run monitoring is off for this project' }
+  // Without the project's monitors (still loading, or the load failed) nothing can be said yet.
+  if (context.attachedSourceIds === undefined || context.sourcesLoaded === false) return unknown
+  const sources = Array.isArray(context.sources) ? context.sources : []
+  const metricsOf = (source: MetricSlaSourceLike) => (Array.isArray(source.metrics) ? source.metrics : [])
+  if (owned && sla.source_id && !context.attachedSourceIds.includes(sla.source_id)) {
+    const pinned = sources.find(source => source.id === sla.source_id)
+    return { state: 'blocks_start', text: `A run cannot start with this SLA: ${pinned?.name || sla.source_id} is not attached to ${context.subject}` }
+  }
+  const attached = sources.filter(source => source.enabled !== false && context.attachedSourceIds?.includes(source.id) && (!sla.source_id || source.id === sla.source_id) && (!sla.pack || source.pack === sla.pack))
+  const unit = sla.unit ?? ''
+  const reporting = attached.filter(source => metricsOf(source).some(entry => entry.metric === sla.metric && entry.unit === unit))
+  if (reporting.length > 0) return { state: 'applies', text: `Reported by ${reporting.map(source => source.name || source.id).join(', ')}` }
+  // A dynamic pack (JMX, a text scrape) names its metrics only when it runs, so it may still report this one.
+  if (attached.some(source => source.dynamic)) return unknown
+  const unjudged = ' It would not be evaluated, which makes the run inconclusive when a breach is set to fail the run.'
+  const otherUnits = [...new Set(attached.flatMap(source => metricsOf(source).filter(entry => entry.metric === sla.metric).map(entry => metricSlaUnitSuffix(entry.unit) || 'no unit')))]
+  if (otherUnits.length > 0) {
+    const mismatch = `attached monitors report this metric in ${otherUnits.join(', ')}, not ${metricSlaUnitSuffix(unit) || 'no unit'}`
+    return owned ? { state: 'not_evaluated', text: `No evidence expected: ${mismatch}.${unjudged}` } : { state: 'unit_mismatch', text: `Not applicable: ${mismatch}` }
+  }
+  const missing = `no attached monitor reports ${sla.metric}${unit ? ` (${metricSlaUnitSuffix(unit)})` : ''}`
+  return owned ? { state: 'not_evaluated', text: `No evidence expected: ${missing}.${unjudged}` } : { state: 'not_applicable', text: `Not applicable to ${context.subject}: ${missing}` }
+}
+
+/** "3 defaults (1 overridden, 1 off) · 2 scenario SLAs" for a scenario summary. */
+export function metricSlaScenarioSummary(defaults: readonly MetricSLA[] | undefined, config: MetricSLAConfig | undefined, pinnedCount = 0): string {
+  const enabled = (defaults ?? []).filter(sla => sla.enabled)
+  const parts: string[] = []
+  if (enabled.length > 0) {
+    const choices = enabled.map(sla => metricSlaOverrideChoice(config?.overrides?.[sla.id]))
+    const overridden = choices.filter(choice => choice === 'override').length
+    const off = choices.filter(choice => choice === 'off').length
+    const detail = [overridden ? `${overridden} overridden` : '', off ? `${off} off` : ''].filter(Boolean).join(', ')
+    parts.push(`${enabled.length} ${enabled.length === 1 ? 'default' : 'defaults'}${detail ? ` (${detail})` : ''}`)
+  }
+  const added = (config?.additional ?? []).length
+  if (added > 0) parts.push(`${added} scenario ${added === 1 ? 'SLA' : 'SLAs'}`)
+  if (pinnedCount > 0) parts.push(`${pinnedCount} provider-pinned`)
+  return parts.join(' · ')
 }

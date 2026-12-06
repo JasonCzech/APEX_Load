@@ -71,7 +71,7 @@ func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlaceme
 	if s == nil || s.runner == nil {
 		return nil, 0, nil
 	}
-	maxSlots := s.scaleOutMaxSlots
+	maxSlots := s.effectiveMaxSlots()
 	if maxSlots < 1 {
 		maxSlots = 1
 	}
@@ -111,6 +111,9 @@ func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlaceme
 			maxOccupiedSlot = slot
 		}
 		state := strings.TrimSpace(inst.State)
+		if !s.isSlotOpenForPlacement(slot) {
+			continue
+		}
 		if state != "accepting" {
 			continue
 		}
@@ -233,9 +236,12 @@ func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID stri
 		}
 	}
 
-	maxSlots := tr.scaleOutMaxSlots
+	maxSlots := tr.effectiveScaleOutMaxSlots()
 	if maxSlots < 1 {
 		maxSlots = 1
+	}
+	if tr.scaleOutEnabled && len(candidates) == 0 && tr.scaleOutDemandHook != nil {
+		tr.scaleOutDemandHook("test_placement")
 	}
 	defaultIntended := maxOccupiedSlot + 1
 	if defaultIntended >= maxSlots {

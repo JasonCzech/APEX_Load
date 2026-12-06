@@ -615,3 +615,104 @@ func TestStuckFinalizationJobStopsBeingPending(t *testing.T) {
 		t.Fatal("a job still failing past collection recovery plus one attempt is stuck, not pending")
 	}
 }
+
+func TestSLAStatusMetricSLAProvisionalAndTerminal(t *testing.T) {
+	server := NewServer(ServerConfig{})
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "live.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	const testID = "live-metric-sla"
+	start := time.Now().Add(-2 * time.Minute).UTC().Truncate(time.Microsecond)
+	if err := store.SaveTest(&storage.TestRecord{ID: testID, Name: testID, ProjectID: storage.DefaultProjectID, Status: "RUNNING", Groups: []any{}, StartTime: start}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 24; i++ {
+		at := start.Add(time.Duration(i) * 5 * time.Second)
+		metrics := map[string]any{"timestamp": at, "latency": NetworkLatency{Targets: []LatencyTarget{probe("api", at, 500, true)}}}
+		if err := store.SaveHistory(testID, at, metrics); err != nil {
+			t.Fatal(err)
+		}
+	}
+	frozen := &analysis.RunMetricSLAFreeze{SLAs: []analysis.ResolvedMetricSLA{resolved(latencyDefault("route", 100), analysis.MetricSLAProvenanceSystemDefault)}}
+	server.runner.mu.Lock()
+	server.runner.testStore = store
+	server.runner.tests[testID] = &ManagedTest{ID: testID, ProjectID: storage.DefaultProjectID, Status: "RUNNING", StartedAt: &start, LiveMetrics: &LiveMetrics{GoalStatus: &GoalStatus{}}, initialArchiveProvenance: &RunArchiveProvenance{MetricSLAs: frozen}}
+	// Not yet started: the preview alone, with no provisional block.
+	server.runner.tests["queued-live"] = &ManagedTest{ID: "queued-live", Status: "QUEUED", GoalConfig: &GoalConfig{MetricSLAs: &analysis.MetricSLAConfig{Additional: []analysis.MetricSLA{latencyDefault("mine", 100)}}}}
+	server.runner.mu.Unlock()
+
+	code, report := getSLAStatus(t, server, "queued-live")
+	if code != http.StatusOK || report.MetricSLAProvisional != nil || report.MetricSLAResults != nil || report.MetricSLAsFrozen {
+		t.Fatalf("pre-start: %d %+v", code, report)
+	}
+
+	// Active: results judged on the evidence so far, marked provisional. A
+	// provisional breach never sets sla_breached or sla_evaluated.
+	code, report = getSLAStatus(t, server, testID)
+	if code != http.StatusOK || !report.MetricSLAsFrozen || len(report.MetricSLAResults) != 1 {
+		t.Fatalf("active: %d %+v", code, report)
+	}
+	provisional := report.MetricSLAProvisional
+	if provisional == nil || !provisional.Complete || provisional.PartialWindow || provisional.EvidenceFrom != nil || provisional.ComputedAt.IsZero() {
+		t.Fatalf("provisional block: %+v", provisional)
+	}
+	if want := start.Add(23 * 5 * time.Second); provisional.EvaluatedThrough == nil || !provisional.EvaluatedThrough.Equal(want) {
+		t.Fatalf("evaluated through %v, want %v", provisional.EvaluatedThrough, want)
+	}
+	result := report.MetricSLAResults[0]
+	if result.Status != "fail" || result.Observed == nil || *result.Observed != 500 || result.SLA.ID != "route" || result.SeriesBreached != 1 {
+		t.Fatalf("provisional result: %+v", result)
+	}
+	if report.SLABreached || report.SLAEvaluated || report.SLAIncomplete {
+		t.Fatalf("a provisional breach must not reach the verdict fields: %+v", report)
+	}
+	var raw map[string]json.RawMessage
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/tests/"+testID+"/sla-status", nil)
+	request.SetPathValue("id", testID)
+	server.handleGetTestSLAStatus(response, request)
+	if err := json.Unmarshal(response.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	var block map[string]json.RawMessage
+	if err := json.Unmarshal(raw["metric_sla_provisional"], &block); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"evaluated_through", "partial_window", "complete", "computed_at"} {
+		if _, ok := block[key]; !ok {
+			t.Fatalf("metric_sla_provisional lacks %q: %s", key, raw["metric_sla_provisional"])
+		}
+	}
+	if server.runner.metricSLALive().len() != 1 {
+		t.Fatalf("provisional cache entries: %d", server.runner.metricSLALive().len())
+	}
+
+	// Terminal: the archive's written-once results only, no provisional
+	// block, and the cache entry is dropped.
+	root := t.TempDir()
+	manifestPath := filepath.Join(root, runArchiveManifestFileName)
+	archived := analysis.MetricSLAResult{SLA: frozen.SLAs[0], Status: "pass", Unit: "ms", Message: "archived"}
+	manifest := RunArchiveManifest{SchemaVersion: archiveSchemaVersion, TestID: testID, Status: "COMPLETE",
+		InitialProvenance: &RunArchiveProvenance{MetricSLAs: frozen}, MetricSLAResults: []analysis.MetricSLAResult{archived},
+		MetricSLAEvaluation: &analysis.MetricSLAEvaluation{EvaluatedAt: time.Now().UTC(), SLAs: 1, Results: 1}}
+	content, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server.runner.mu.Lock()
+	server.runner.tests[testID].Status = "COMPLETE"
+	server.runner.archives[testID] = &storage.RunArchiveRecord{TestID: testID, ArchivePath: root, ManifestPath: manifestPath}
+	server.runner.mu.Unlock()
+	code, report = getSLAStatus(t, server, testID)
+	if code != http.StatusOK || report.MetricSLAProvisional != nil || len(report.MetricSLAResults) != 1 || report.MetricSLAResults[0].Message != "archived" || report.MetricSLAResults[0].Status != "pass" {
+		t.Fatalf("terminal: %d %+v", code, report)
+	}
+	if server.runner.metricSLALive().len() != 0 {
+		t.Fatal("the finished run's provisional entry was kept")
+	}
+}

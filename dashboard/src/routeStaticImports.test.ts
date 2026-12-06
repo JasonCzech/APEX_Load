@@ -138,6 +138,19 @@ describe('route static imports', () => {
     }
   })
 
+  it('keeps the metric SLA table and its model off the Test execution route', () => {
+    // The live metric SLA table loads on use (React.lazy in TestExecution and the Command Center). The
+    // route itself only polls the status and draws chart limits from metricSlaChartLines, which must not
+    // pull in the table, the run report scoreboard it reuses, or the authoring model.
+    for (const lazyOnly of ['MetricSlaLiveStatus.tsx', 'runReport/MetricSlaScoreboard.tsx', 'metricSlaModel.ts']) {
+      expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', `/src/components/${lazyOnly}`)).toBeNull()
+      expect(forbiddenLocalImportChain('/src/components/metricSlaChartLines.ts', `/src/components/${lazyOnly}`)).toBeNull()
+      expect(forbiddenLocalImportChain('/src/components/useMetricSlaLiveStatus.ts', `/src/components/${lazyOnly}`)).toBeNull()
+    }
+    expect(sources['/src/components/MetricSlaLiveStatus.tsx']).toBeTruthy()
+    expect(sources['/src/components/metricSlaChartLines.ts']).toBeTruthy()
+  })
+
   it('keeps the virtual list off the Test execution route', () => {
     expect(forbiddenImportChain('/src/components/TestExecution.tsx', /^@tanstack\/(?:react-virtual|virtual-core)(?:\/|$)/)).toBeNull()
   })

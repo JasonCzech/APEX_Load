@@ -496,3 +496,43 @@ func TestProviderSeriesKeyIsUnambiguous(t *testing.T) {
 		t.Fatalf("distinct provider identities merged into %d series", len(groups))
 	}
 }
+
+func TestMetricSLASampleAccumulatorViewJudgesEvidenceSoFar(t *testing.T) {
+	start := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	horizon := start.Add(24 * 365 * time.Hour)
+	live := NewMetricSLASampleAccumulator(start, horizon, 10*time.Second)
+	whole := NewMetricSLASampleAccumulator(start, start.Add(95*time.Second), 10*time.Second)
+	for i := 0; i < 20; i++ {
+		if i == 7 {
+			continue // one missed sample, inside a covered bucket
+		}
+		at := start.Add(time.Duration(i) * 5 * time.Second)
+		live.Add(at, float64(i))
+		whole.Add(at, float64(i))
+	}
+	// A view ending at the newest sample reads exactly like an accumulator
+	// built for that window, however far the open window reaches.
+	view := live.WithUntil(start.Add(95 * time.Second))
+	if view.CoveragePct() != whole.CoveragePct() || view.CoveragePct() != 100 || view.Samples() != whole.Samples() {
+		t.Fatalf("view %v/%d, whole %v/%d", view.CoveragePct(), view.Samples(), whole.CoveragePct(), whole.Samples())
+	}
+	// The view never changes the accumulator: more samples can follow and a
+	// later view sees them.
+	live.Add(start.Add(300*time.Second), 99)
+	later := live.WithUntil(start.Add(300 * time.Second))
+	if got := later.CoveragePct(); math.Abs(got-100*11.0/30) > 1e-9 {
+		t.Fatalf("coverage after a gap = %v", got)
+	}
+	if max, _ := later.Statistic(MetricSLAStatisticMax); max != 99 {
+		t.Fatalf("max = %v", max)
+	}
+	if view.CoveragePct() != 100 {
+		t.Fatalf("an earlier view changed: %v", view.CoveragePct())
+	}
+	// Marks far beyond the first allocation grow the bitset.
+	far := start.Add(200 * time.Hour)
+	live.MarkCovered(far)
+	if !live.WithUntil(far).markedAtOrAfter(int64(far.Sub(start) / (10 * time.Second))) {
+		t.Fatal("a late mark was lost")
+	}
+}

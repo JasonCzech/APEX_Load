@@ -5,8 +5,9 @@ import { cloneRunPolicySelections, runPolicySelectionProblem, type RunAnalysisPo
 import { countLabel as formatCount } from '../utils/numberFormat'
 import { validateGoalConfig } from './goalConfigValidation'
 import RunMonitorBindingSelector from './RunMonitorBindingSelector'
-import type { MonitorBinding, MonitorRule } from '../types/runMonitoring'
-import MonitorRuleEditor from './MonitorRuleEditor'
+import type { MonitorBinding } from '../types/runMonitoring'
+import MetricSlaScenarioEditor, { type MetricSlaDraft } from './MetricSlaScenarioEditor'
+import { normalizeMetricSlaConfig } from './metricSlaModel'
 import ObjectHistoryDialog from './ObjectHistoryDialog'
 import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import RowActions from './ux/RowActions'
@@ -826,12 +827,12 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const [analysisPolicySelections, setAnalysisPolicySelections] = useState<RunAnalysisPolicySelections | undefined>()
   const analysisPolicyProblem = runPolicySelectionProblem(analysisPolicySelections)
   const traceContextNeedsReview = traceContextErrors(traceContext).length > 0
-  const [monitorRules, setMonitorRules] = useState<MonitorRule[] | undefined>()
-  const [monitorEditorError, setMonitorEditorError] = useState('')
+  // The run's metric SLA layer (overrides, own SLAs, provider-pinned rules); undefined inherits the scenario's.
+  const [metricSlaDraft, setMetricSlaDraft] = useState<MetricSlaDraft | undefined>()
   const [monitorEditorRevision, setMonitorEditorRevision] = useState(0)
   const [elasticMonitorConflict, setElasticMonitorConflict] = useState(false)
   const [inheritedMonitorBindingCount, setInheritedMonitorBindingCount] = useState(0)
-  useEffect(() => { setELKConnectionId(''); setDynatraceConnectionId(''); setMonitorBindings(undefined); setMonitorRules(undefined); setELKConnections([]); setDynatraceConnections([]) }, [activeProjectID])
+  useEffect(() => { setELKConnectionId(''); setDynatraceConnectionId(''); setMonitorBindings(undefined); setMetricSlaDraft(undefined); setELKConnections([]); setDynatraceConnections([]) }, [activeProjectID])
   const captureNeedsReview = captureSelectionNeedsReview(elkConnectionId, elkConnections, elkLoading, elkError) || captureSelectionNeedsReview(dynatraceConnectionId, dynatraceConnections, dynatraceLoading, dynatraceError)
   const [activeApplication, setLaunchApplication] = useState(workspaceApplication)
   const [applications, setApplications] = useState<Application[]>([])
@@ -1936,7 +1937,14 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     () => timeslotValidationError || validateRunSetup(scenario, effectiveScenarioGroups),
     [effectiveScenarioGroups, scenario, timeslotValidationError],
   )
-  const monitorRuleValidationError = monitorEditorError || validateGoalConfig({ monitor_rules: monitorRules ?? scenario?.goal_config?.monitor_rules })
+  const scenarioMetricSlaDraft = useMemo<MetricSlaDraft>(() => ({ metric_slas: scenario?.goal_config?.metric_slas, monitor_rules: scenario?.goal_config?.monitor_rules }), [scenario?.goal_config?.metric_slas, scenario?.goal_config?.monitor_rules])
+  const effectiveMetricSlaDraft = metricSlaDraft ?? scenarioMetricSlaDraft
+  // Storing undefined again when an edit (or "Reset to scenario settings") lands back on the scenario's own layer keeps the run clean.
+  const changeMetricSlaDraft = useCallback((next: MetricSlaDraft) => {
+    const normalized = (draft: MetricSlaDraft) => JSON.stringify([normalizeMetricSlaConfig(draft.metric_slas) ?? null, draft.monitor_rules?.length ? draft.monitor_rules : null])
+    setMetricSlaDraft(normalized(next) === normalized(scenarioMetricSlaDraft) ? undefined : next)
+  }, [scenarioMetricSlaDraft])
+  const monitorRuleValidationError = validateGoalConfig({ metric_slas: effectiveMetricSlaDraft.metric_slas, monitor_rules: effectiveMetricSlaDraft.monitor_rules })
   const hasRunInputsErrorIssue = Boolean(!runInputsCheck.error && runInputsCheck.data?.issues?.some(issue => issue.severity === 'error'))
     || Boolean(runInputsDirty && runInputsCheck.error)
   const hasRunDataBindingError = dataBindingErrors(activeRunBindings).length > 0
@@ -1950,19 +1958,19 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     ...(archivedDependencies.length ? [{ label: 'A script in this scenario is archived' }] : []),
     ...(!canManageTests ? [{ label: 'Your role cannot start runs in this project' }] : []),
     ...(runSetupValidationError ? [{ label: runSetupValidationError }] : []),
-    ...(monitorRuleValidationError ? [{ label: 'Fix the monitor rules', field: 'monitoring' as const }] : []),
+    ...(monitorRuleValidationError ? [{ label: 'Fix the metric SLAs', field: 'monitoring' as const }] : []),
     ...(elasticMonitorConflict ? [{ label: 'Resolve the Elastic capture conflict', field: 'monitoring' as const }] : []),
     ...(captureNeedsReview ? [{ label: 'Review the telemetry capture selection', field: 'monitoring' as const }] : []),
     ...(traceContextNeedsReview ? [{ label: 'Fix the trace context settings', field: 'monitoring' as const }] : []),
     ...(hasRunInputProblem ? [{ label: 'Fix the run inputs', field: 'run-inputs' as const }] : []),
   ]
   const monitoringNeedsReview = elasticMonitorConflict || Boolean(monitorRuleValidationError) || captureNeedsReview || traceContextNeedsReview
-  const monitorRuleCount = (monitorRules ?? scenario?.goal_config?.monitor_rules ?? []).length
+  const metricSlaCount = (effectiveMetricSlaDraft.metric_slas?.additional?.length ?? 0) + Object.keys(effectiveMetricSlaDraft.metric_slas?.overrides ?? {}).length + (effectiveMetricSlaDraft.monitor_rules?.length ?? 0)
   // Bindings left to the scenario still apply, so they count as the run's.
   const monitorBindingCount = monitorBindings === undefined ? inheritedMonitorBindingCount : monitorBindings.length
   const monitoringSummary = monitoringNeedsReview ? 'Needs review' : [
     monitorBindingCount ? `${monitorBindingCount} monitor binding${monitorBindingCount === 1 ? '' : 's'}${monitorBindings === undefined ? ' from the scenario' : ''}` : '',
-    monitorRuleCount ? `${monitorRuleCount} monitor rule${monitorRuleCount === 1 ? '' : 's'}` : '',
+    metricSlaCount ? `${metricSlaCount} metric SLA${metricSlaCount === 1 ? '' : 's'}` : '',
     elkConnectionId ? `Elastic: ${elkConnections.find(connection => connection.id === elkConnectionId)?.name || 'selected'}` : '',
     dynatraceConnectionId ? `Dynatrace: ${dynatraceConnections.find(connection => connection.id === dynatraceConnectionId)?.name || 'selected'}` : '',
     traceContextPayload(traceContext) ? 'Trace context' : '',
@@ -2040,9 +2048,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       ...(monitorBindings !== undefined ? { monitor_bindings: monitorBindings } : {}),
       ...(traceContextPayload(traceContext) ? { trace_context: traceContextPayload(traceContext) } : {}),
       ...(analysisPolicySelections !== undefined ? { analysis_policy_selections: cloneRunPolicySelections(analysisPolicySelections) } : {}),
-      ...(monitorRules !== undefined ? { goal_config: { ...scenario.goal_config, monitor_rules: monitorRules } } : {}),
+      // A whole-layer replacement: a field left undefined is absent from the request, which clears it for this run.
+      ...(metricSlaDraft !== undefined ? { goal_config: { ...scenario.goal_config, metric_slas: normalizeMetricSlaConfig(metricSlaDraft.metric_slas), monitor_rules: metricSlaDraft.monitor_rules?.length ? metricSlaDraft.monitor_rules : undefined } } : {}),
     }
-  }, [activeApplication, activeProject?.id, dynatraceConnectionId, elkConnectionId, monitorBindings, monitorRules, releaseId, runName, scenario, traceContext, analysisPolicySelections])
+  }, [activeApplication, activeProject?.id, dynatraceConnectionId, elkConnectionId, monitorBindings, metricSlaDraft, releaseId, runName, scenario, traceContext, analysisPolicySelections])
   const runCreatePayload = useMemo(
     () => buildCurrentRunCreatePayload(runDefaultOverrides, groupRunOverrides, runDataPools),
     [buildCurrentRunCreatePayload, groupRunOverrides, runDataPools, runDefaultOverrides],
@@ -2465,7 +2474,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
 	setDynatraceConnectionId('')
     setMonitorBindings(undefined)
     setAnalysisPolicySelections(undefined)
-    setMonitorRules(undefined)
+    setMetricSlaDraft(undefined)
     void refreshBindableTimeslots()
   }, [refreshBindableTimeslots])
 
@@ -2530,8 +2539,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
 	setDynatraceConnectionId('')
     setMonitorBindings(undefined)
     setAnalysisPolicySelections(undefined)
-    setMonitorRules(undefined)
-    setMonitorEditorError('')
+    setMetricSlaDraft(undefined)
     setMonitorEditorRevision(value => value + 1)
     scheduledStartBaselineRef.current = ''
     setScheduledStartLocal('')
@@ -2564,8 +2572,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     || monitorBindings !== undefined
     || traceContext !== undefined
     || analysisPolicySelections !== undefined
-    || monitorRules !== undefined
-    || Boolean(monitorEditorError)
+    || metricSlaDraft !== undefined
     || scheduledStartLocal !== scheduledStartBaselineRef.current
     || newReleaseName.trim()
     || pendingDefaultDirty
@@ -2578,13 +2585,14 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       runName, releaseId, runDefaultOverrides: runDefaultOverridesRef.current,
       groupRunOverrides: groupRunOverridesRef.current,
       ...(runDataPoolsRef.current.length > 0 ? { runDataPools: runDataPoolsRef.current } : {}),
-      scheduledStartLocal, selectedTimeslotId, elkConnectionId, dynatraceConnectionId, monitorBindings, traceContext, analysisPolicySelections, monitorRules, newReleaseName, showNewRelease,
+      scheduledStartLocal, selectedTimeslotId, elkConnectionId, dynatraceConnectionId, monitorBindings, traceContext, analysisPolicySelections, metricSlaDraft, newReleaseName, showNewRelease,
       scheduleDraft, editingScheduleId,
     })
   const savedDraftMatches = savedDraft && JSON.stringify({ ...savedDraft, pageMode: null }) === JSON.stringify({ ...buildCurrentDraft(), pageMode: null })
-  const hasUnsavedChanges = Boolean(monitorEditorError) || (newTestDirty || scheduleDraftDirty) && (!savedDraftMatches || pendingDefaultDirty || pendingGroupDirty)
+  const hasUnsavedChanges = (newTestDirty || scheduleDraftDirty) && (!savedDraftMatches || pendingDefaultDirty || pendingGroupDirty)
   saveDraftRef.current = () => {
-    if (monitorEditorError) { setError(monitorEditorError); return false }
+    // An unfinished metric SLA (a blank limit) cannot be stored faithfully; fix it before saving the draft.
+    if (metricSlaDraft !== undefined && monitorRuleValidationError) { setError(monitorRuleValidationError); return false }
     if (!savePendingRunEditorsRef.current() || !activeProjectID || !activeApplication || !scenario) return false
     const draft = buildCurrentDraft()
     try {
@@ -3449,7 +3457,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     setMonitorBindings(restoreDraft.monitorBindings)
     setTraceContext(restoreDraft.traceContext)
     setAnalysisPolicySelections(cloneRunPolicySelections(restoreDraft.analysisPolicySelections))
-    setMonitorRules(restoreDraft.monitorRules)
+    // A draft saved before metric SLAs carried only the run's monitor rules: the scenario's own layer stays as it is.
+    setMetricSlaDraft(restoreDraft.metricSlaDraft ?? (restoreDraft.monitorRules !== undefined ? { metric_slas: scenario.goal_config?.metric_slas, monitor_rules: restoreDraft.monitorRules } : undefined))
     setScheduleDraft(restoreDraft.editingScheduleId ? restoreDraft.scheduleDraft : { ...restoreDraft.scheduleDraft, approval_policy: scheduleDefaults.approval_policy || 'auto', missed_run_policy: scheduleDefaults.missed_run_policy || 'skip' })
     setEditingScheduleId(restoreDraft.editingScheduleId)
     setPageMode(restoreDraft.pageMode)
@@ -4236,7 +4245,16 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   <summary><span>Monitoring for this run</span><small className={monitoringNeedsReview ? 'warning' : undefined}>{monitoringSummary}</small></summary>
                   <div className="new-test-monitoring-body">
                   <RunMonitorBindingSelector projectId={activeProjectID} scenarioId={scenario?.id} legacyELKConnectionId={elkConnectionId} onConflictChange={setElasticMonitorConflict} onInheritedCountChange={setInheritedMonitorBindingCount} value={monitorBindings} onChange={setMonitorBindings} />
-                  <MonitorRuleEditor key={`${activeProjectID}:${scenarioId}:${monitorEditorRevision}`} projectId={activeProjectID} value={monitorRules ?? scenario?.goal_config?.monitor_rules ?? []} onChange={setMonitorRules} onValidationChange={setMonitorEditorError} />
+                  <MetricSlaScenarioEditor
+                    key={`${activeProjectID}:${scenarioId}:${monitorEditorRevision}`}
+                    surface="run"
+                    projectId={activeProjectID}
+                    scenarioId={scenario?.id}
+                    value={effectiveMetricSlaDraft}
+                    inheritedValue={scenarioMetricSlaDraft}
+                    attachedSourceIds={monitorBindings?.map(binding => binding.source_id)}
+                    onChange={changeMetricSlaDraft}
+                  />
                   <div className="setting-row">
                     <div className="setting-info">
                       <span className="setting-label" id="new-test-elk-label">Elastic log capture</span>

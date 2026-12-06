@@ -86,6 +86,53 @@ type RunMonitorCoverage struct {
 	ElasticIngestionWatermark time.Time                             `json:"elastic_ingestion_watermark,omitempty,omitzero"`
 }
 
+// runMonitorCoverageForJob is a monitor job's coverage record: its frozen
+// source facts and selection with per-collection cursors removed.
+func runMonitorCoverageForJob(job storage.RunMonitorJob) RunMonitorCoverage {
+	reason := job.CoverageReason
+	if reason == "" && job.NextSequence == 0 {
+		reason = "no_accepted_samples"
+	}
+	coverage := RunMonitorCoverage{JobID: job.ID, SourceID: job.Source.ID, SourceName: job.Source.Name, Pack: job.Source.Pack, IntervalSeconds: job.Source.IntervalSeconds, SourceRevision: job.Source.Revision, BindingRevision: job.BindingRevision, Required: job.Required, State: job.State, Reason: reason, Batches: job.NextSequence, ExecutorMode: job.Source.ExecutorMode, ConnectionID: job.Source.ConnectionID, ProviderCoverage: job.Coverage, Topology: job.Topology}
+	coverage.QueryWatermark = job.QueryWatermark
+	coverage.ElasticIngestionWatermark = job.ElasticIngestionWatermark
+	if job.ElasticConnectionSnapshot != nil && job.Source.Elastic != nil {
+		coverage.ConnectionRevision = job.ElasticConnectionSnapshot.Revision
+		coverage.Elastic = elasticMonitoringMetadata(*job.Source.Elastic, job.ElasticConnectionSnapshot.Config.Product)
+	}
+	if job.ConnectionSnapshot != nil {
+		coverage.ConnectionRevision = job.ConnectionSnapshot.Revision
+	}
+	if job.PrometheusConnectionSnapshot != nil {
+		coverage.ConnectionRevision = job.PrometheusConnectionSnapshot.Revision
+	}
+	if job.Source.Prometheus != nil {
+		selection := *job.Source.Prometheus
+		selection.QueryOffset = 0
+		selection.QueryTime = nil
+		selection.CollectionID = ""
+		selection.GridAnchor = nil
+		coverage.PrometheusSelection = &selection
+	}
+	if job.DynatraceSnapshot != nil {
+		coverage.ConnectionRevision = job.DynatraceSnapshot.Revision
+	}
+	if job.Source.Dynatrace != nil {
+		selection := *job.Source.Dynatrace
+		selection.QueryOffset = 0
+		selection.Cursor = ""
+		coverage.Dynatrace = &selection
+	}
+	if job.Source.AppDynamics != nil {
+		selection := *job.Source.AppDynamics
+		selection.QueryOffset = 0
+		selection.CollectorValue = ""
+		selection.CollectorHeader = ""
+		coverage.Selection = &selection
+	}
+	return coverage
+}
+
 func (tr *TestRunner) persistRunMonitorArchive(project, run string, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, budget *archiveOutputBudget) error {
 	store, ok := tr.testStore.(storage.RunMonitorStore)
 	if !ok {
@@ -126,47 +173,7 @@ func (tr *TestRunner) persistRunMonitorArchive(project, run string, record *stor
 	for _, job := range jobs {
 		starts[job.ID] = job.StartedAt
 		packs[job.ID] = job.Source.Pack
-		reason := job.CoverageReason
-		if reason == "" && job.NextSequence == 0 {
-			reason = "no_accepted_samples"
-		}
-		coverage := RunMonitorCoverage{JobID: job.ID, SourceID: job.Source.ID, SourceName: job.Source.Name, Pack: job.Source.Pack, IntervalSeconds: job.Source.IntervalSeconds, SourceRevision: job.Source.Revision, BindingRevision: job.BindingRevision, Required: job.Required, State: job.State, Reason: reason, Batches: job.NextSequence, ExecutorMode: job.Source.ExecutorMode, ConnectionID: job.Source.ConnectionID, ProviderCoverage: job.Coverage, Topology: job.Topology}
-		coverage.QueryWatermark = job.QueryWatermark
-		coverage.ElasticIngestionWatermark = job.ElasticIngestionWatermark
-		if job.ElasticConnectionSnapshot != nil && job.Source.Elastic != nil {
-			coverage.ConnectionRevision = job.ElasticConnectionSnapshot.Revision
-			coverage.Elastic = elasticMonitoringMetadata(*job.Source.Elastic, job.ElasticConnectionSnapshot.Config.Product)
-		}
-		if job.ConnectionSnapshot != nil {
-			coverage.ConnectionRevision = job.ConnectionSnapshot.Revision
-		}
-		if job.PrometheusConnectionSnapshot != nil {
-			coverage.ConnectionRevision = job.PrometheusConnectionSnapshot.Revision
-		}
-		if job.Source.Prometheus != nil {
-			selection := *job.Source.Prometheus
-			selection.QueryOffset = 0
-			selection.QueryTime = nil
-			selection.CollectionID = ""
-			selection.GridAnchor = nil
-			coverage.PrometheusSelection = &selection
-		}
-		if job.DynatraceSnapshot != nil {
-			coverage.ConnectionRevision = job.DynatraceSnapshot.Revision
-		}
-		if job.Source.Dynatrace != nil {
-			selection := *job.Source.Dynatrace
-			selection.QueryOffset = 0
-			selection.Cursor = ""
-			coverage.Dynatrace = &selection
-		}
-		if job.Source.AppDynamics != nil {
-			selection := *job.Source.AppDynamics
-			selection.QueryOffset = 0
-			selection.CollectorValue = ""
-			selection.CollectorHeader = ""
-			coverage.Selection = &selection
-		}
+		coverage := runMonitorCoverageForJob(job)
 		if job.State == "incomplete" {
 			manifest.MonitoringStatus = "incomplete"
 		}

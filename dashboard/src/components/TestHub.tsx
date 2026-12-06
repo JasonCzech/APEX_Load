@@ -1,11 +1,11 @@
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
+import { describeMetricSla, metricSlaOverrideChoice, metricSlaScenarioSummary } from './metricSlaModel'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
 import type { ScenarioAuthoringRouteState, ScenarioRunTab } from '../appRouting'
 import { useScenarioRunHistory } from './useScenarioRunHistory'
 import { runtimeConfigField, runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
-import MonitorRuleEditor from './MonitorRuleEditor'
 import LibraryAssignmentFilters from './LibraryAssignmentFilters'
 import { matchesAssignmentFilter } from './libraryAssignmentModel'
 import LibraryAssignmentDialog from './LibraryAssignmentDialog'
@@ -211,6 +211,7 @@ const InputsPanel = lazy(() => import('./InputsPanel'))
 const ScenarioDataReview = lazy(() => import('./scenarioData/ScenarioDataReview'))
 const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 const ScenarioMonitorBindings = lazy(() => import('./ScenarioMonitorBindings'))
+const MetricSlaScenarioEditor = lazy(() => import('./MetricSlaScenarioEditor'))
 const NewTestReadiness = lazy(() => import('./NewTestReadiness'))
 
 interface Props {
@@ -452,6 +453,19 @@ function reconstructedGoalTarget(groups: ScenarioFormGroup[], index: number, tot
   const totalSeed = groups.reduce((sum, group) => sum + Math.max(0, Number(group.vusers) || 0), 0)
   if (totalSeed <= 0) return totalTarget / Math.max(1, groups.length)
   return totalTarget * Math.max(0, Number(groups[index]?.vusers) || 0) / totalSeed
+}
+
+/**
+ * "1 overridden, 1 off · 2 scenario SLAs · 1 provider-pinned": what the scenario
+ * itself sets. (The builder does not load the system defaults it inherits.)
+ */
+function scenarioMetricSlaSummary(config: GoalConfig['metric_slas'], pinnedCount: number): string {
+  const choices = Object.values(config?.overrides ?? {}).map(metricSlaOverrideChoice)
+  const off = choices.filter(choice => choice === 'off').length
+  const overridden = choices.filter(choice => choice === 'override').length
+  const defaultsPart = [overridden ? `${overridden} overridden` : '', off ? `${off} off` : ''].filter(Boolean).join(', ')
+  const rest = metricSlaScenarioSummary(undefined, config, pinnedCount)
+  return [defaultsPart ? `Defaults: ${defaultsPart}` : '', rest].filter(Boolean).join(' · ')
 }
 
 function scenarioFormWithGoalField<K extends keyof GoalConfig>(
@@ -1069,7 +1083,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [csvSourceDirty, setCsvSourceDirty] = useState(false)
   const [monitorBindingsDirty, setMonitorBindingsDirty] = useState(false)
   const [visitedMonitorBindingsKey, setVisitedMonitorBindingsKey] = useState('')
-  const [visitedMonitorRulesKey, setVisitedMonitorRulesKey] = useState('')
   const [expandedPlacementGroups, setExpandedPlacementGroups] = useState<Set<number>>(() => new Set())
   const [frozenVUserSliderMax, setFrozenVUserSliderMax] = useState<number | null>(null)
   const observerRoleSnapshotsRef = useRef(new Map<number, ObserverRoleClampSnapshot<LoadStageDraft>>())
@@ -1257,7 +1270,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   useEffect(() => {
     if (!monitorBindingsDirty) setError(current => current === MONITOR_BINDINGS_DETOUR_ERROR ? '' : current)
   }, [monitorBindingsDirty])
-  const [monitorEditorError, setMonitorEditorError] = useState('')
+  // Metric SLAs and provider-pinned ones are validated purely from the form, so
+  // their editor may unmount with its tab without losing an error.
+  const metricSlaGoalDraft = form.goal_config?.metric_slas
+  const monitorRulesGoalDraft = form.goal_config?.monitor_rules
+  const monitorEditorError = useMemo(
+    () => validateGoalConfig({ metric_slas: metricSlaGoalDraft, monitor_rules: monitorRulesGoalDraft }) || '',
+    [metricSlaGoalDraft, monitorRulesGoalDraft],
+  )
   const [slaDraftState, setSlaDraftState] = useState<TransactionSLADraftState>(emptyTransactionSLADraftState)
   const [slaGroupKeys, setSlaGroupKeys] = useState<string[]>(() => allocateTransactionSlaGroupKeys(1))
   const [savePending, setSavePending] = useState(false)
@@ -1413,7 +1433,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setCsvSourceDirty(false)
     setMonitorBindingsDirty(false)
     setVisitedMonitorBindingsKey('')
-    setVisitedMonitorRulesKey('')
     setExpandedPlacementGroups(new Set())
     observerRoleSnapshotsRef.current.clear()
     setFrozenVUserSliderMax(null)
@@ -1555,6 +1574,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setSlaPanelValidationError(null)
     setRuntimeTabValidationError(null)
   }, [activeProjectId, editingId])
+  // The SLAs of this scenario that are judged from its monitors: its own monitored-metric SLAs and the provider-pinned ones.
+  const scenarioMetricSlaCount = (metricSlaGoalDraft?.additional ?? []).filter(sla => sla.enabled && sla.family === 'monitor').length + (monitorRulesGoalDraft?.length ?? 0)
   const slaEditorError = useMemo(
     () => validateTransactionSLASettings(slaDefaultMs, slaGroupOptions, slaDraftState) || slaPanelValidationError || runtimeTabValidationError || '',
     [runtimeTabValidationError, slaDefaultMs, slaDraftState, slaGroupOptions, slaPanelValidationError],
@@ -1887,12 +1908,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       setVisitedMonitorBindingsKey(currentMonitorBindingsKey)
     }
   }, [currentMonitorBindingsKey, monitoringTabActive, showForm])
-  const currentMonitorRulesKey = showForm ? `${activeProjectId || ''}:${editingId || 'new'}:${scenarioDraftGenerationRef.current}` : ''
-  useEffect(() => {
-    if (showForm && monitoringTabActive && currentMonitorRulesKey) {
-      setVisitedMonitorRulesKey(currentMonitorRulesKey)
-    }
-  }, [currentMonitorRulesKey, monitoringTabActive, showForm])
   useEffect(() => {
     if (!showForm) return
     const panel = wizardPanelRef.current
@@ -3122,7 +3137,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     editingBaselineUpdatedAtRef.current = ''
     observerRoleSnapshotsRef.current.clear()
     setExpandedPlacementGroups(new Set())
-    setVisitedMonitorRulesKey('')
     let keptScripts: ReturnType<typeof mergeCloneWithScriptSelections> | null = null
     if (scriptChoice === 'keep') {
       const merged = mergeCloneWithScriptSelections(currentDraftRef.current.form, clonedForm)
@@ -4214,7 +4228,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const transactionSLAError = monitorEditorError || slaEditorError || validateGoalConfig(goalConfigFromForm(form)) || validateTransactionResponseTimeSLAOverrides(form.groups)
     if (transactionSLAError) {
       setError(transactionSLAError)
-      if (monitorEditorError) openRunSettingsTarget('monitoring')
+      if (monitorEditorError) openRunSettingsTarget('scenario', 'advanced')
       else if (slaEditorError) openSlaErrorTarget()
       return null
     }
@@ -4639,7 +4653,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const saveScenario = async (options?: { syncRoute?: boolean }): Promise<boolean> => {
     if (monitorEditorError) {
       setError(monitorEditorError)
-      if (options?.syncRoute !== false) openRunSettingsTarget('monitoring')
+      if (options?.syncRoute !== false) openRunSettingsTarget('scenario', 'advanced')
       return false
     }
     if (slaEditorError || jointEvidenceBlockingMessage) {
@@ -5105,9 +5119,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       ? (editingId ? Boolean(editingBaselineFormRef.current) : hasNewScenarioProgress)
       : checkpointBaselineRef.current !== checkpointFingerprint && hasUnsavedFormEdits
   )
+  // A metric SLA error is derived from the form, not an edit: a stored value that fails today's validation
+  // must not make a scenario look unsaved the moment it is opened.
   const scenarioBuilderDirty = showForm && (
-    Boolean(monitorEditorError)
-    || Boolean(slaEditorError)
+    Boolean(slaEditorError)
     || monitorBindingsDirty
     || trafficSourceDirty
     || csvSourceDirty
@@ -5446,7 +5461,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     if (steppedRampBlockingMessage) push(steppedRampBlockingMessage, 'Fix ramp', { kind: 'run', tab: 'scenario', section: steppedRampErrorSection(steppedRampBlockingMessage) })
     if (closedVUserBlockingMessage) push(closedVUserBlockingMessage, 'Fix timing', { kind: 'run', tab: 'scenario', section: closedVUserErrorSection(closedVUserBlockingMessage) })
     if (goalDrivenBlockingMessage) push(goalDrivenBlockingMessage, 'Fix goal', { kind: 'run', tab: 'scenario', section: goalDrivenBlockingMessage.includes('Minimum') || goalDrivenBlockingMessage.includes('Maximum') ? 'advanced' : 'composition' })
-    if (monitorEditorError) push(monitorEditorError, 'Fix monitoring', { kind: 'run', tab: 'monitoring' })
+    if (monitorEditorError) push(monitorEditorError, 'Fix metric SLAs', { kind: 'run', tab: 'scenario', section: 'advanced' })
     if (slaEditorError) push(slaEditorError, 'Fix SLAs', { kind: 'run', tab: 'scenario', section: 'advanced' })
     if (jointEvidenceBlockingMessage) push(jointEvidenceBlockingMessage, 'Fix evidence', { kind: 'run', tab: 'scenario', section: 'advanced' })
     if (observerEnvelopeError) {
@@ -5497,6 +5512,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       || !(form.termination_mode === 'iterations' || isValidDurationInput(form.duration))
       || Boolean(blockingStageTimelineMessage || steppedRampBlockingMessage || closedVUserBlockingMessage || goalDrivenBlockingMessage || slaEditorError || jointEvidenceBlockingMessage || (observerEnvelopeError && !observerNeedsBrowserScript) || aggregateEnvelopeError || assignmentValidationError)
     const monitorRuleCount = form.goal_config?.monitor_rules?.length || 0
+    const metricSlaSummary = scenarioMetricSlaSummary(form.goal_config?.metric_slas, monitorRuleCount)
     const parameterOverrideTotal = overrideCount(scenarioParameterOverrides)
     const groupPlacementOverrides = formGroups.filter(group => !isGroupPlacementInherited(group.assignment)).length
     const slaGroupOverrides = formGroups.filter(group => group.transactionResponseTimeSlaMs !== undefined).length
@@ -5600,10 +5616,19 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         jumpLabel: 'Edit SLAs',
       },
       {
+        id: 'metric-slas',
+        label: 'Metric SLAs',
+        value: metricSlaSummary || 'No metric SLAs of its own',
+        status: monitorEditorError ? 'attention' : metricSlaSummary ? 'configured' : 'default',
+        step: 'run',
+        runSection: 'advanced',
+        jumpLabel: 'Edit metric SLAs',
+      },
+      {
         id: 'monitoring',
         label: 'Monitoring',
-        value: monitorRuleCount > 0 ? `${monitorRuleCount} criteri${monitorRuleCount === 1 ? 'on' : 'a'}` : 'No monitoring criteria',
-        status: monitorEditorError ? 'attention' : monitorRuleCount > 0 ? 'configured' : 'default',
+        value: 'Monitor bindings',
+        status: 'default',
         step: 'run',
         runSection: 'monitoring',
         jumpLabel: 'Edit monitoring',
@@ -5993,9 +6018,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         return { currentValueText: rootAssignment.tolerate_generator_loss ? 'Enabled' : 'Disabled', statusBadge: rootAssignment.tolerate_generator_loss ? 'Configured' : 'Default' }
       case 'placement.failover_continuity':
         return { currentValueText: rootAssignment.failover_policy === 'continue' ? 'Enabled' : 'Disabled', statusBadge: rootAssignment.failover_policy === 'continue' ? 'Configured' : 'Default' }
+      case 'run.metric_slas': {
+        const summary = scenarioMetricSlaSummary(form.goal_config?.metric_slas, form.goal_config?.monitor_rules?.length || 0)
+        return { currentValueText: summary || 'No metric SLAs of its own', statusBadge: monitorEditorError ? 'Needs attention' : summary ? 'Configured' : 'Default' }
+      }
       case 'run.monitor_rules': {
         const rules = form.goal_config?.monitor_rules?.length || 0
-        return { currentValueText: `${rules} criterion${rules === 1 ? '' : ' criteria'}`, statusBadge: monitorEditorError ? 'Needs attention' : rules > 0 ? 'Configured' : 'Default' }
+        return { currentValueText: `${rules} provider-pinned ${rules === 1 ? 'SLA' : 'SLAs'}`, statusBadge: monitorEditorError ? 'Needs attention' : rules > 0 ? 'Configured' : 'Default' }
       }
       case 'review.validate_load_model':
         return { currentValueText: validationLabel, statusBadge: loadModelValidationError ? 'Needs attention' : loadModelValidation ? 'Configured' : 'Default' }
@@ -6986,6 +7015,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             onGroupOverrideChange={(index, value) => updateScenarioGroup(index, { transactionResponseTimeSlaMs: value })}
             onValidationChange={setSlaPanelValidationError}
           />
+          {renderMetricSlaEditor()}
         </>}
       </>
 
@@ -7429,6 +7459,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 onGroupOverrideChange={(index, value) => updateScenarioGroup(index, { transactionResponseTimeSlaMs: value })}
                 onValidationChange={setSlaPanelValidationError}
               />
+              {renderMetricSlaEditor()}
             </>}
           </div>
 						</>}
@@ -7793,6 +7824,35 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     </LazyLoadBoundary>
   )
 
+  // Metric SLAs sit with the transaction SLAs under Run settings › Advanced
+  // settings. The draft is stored as typed (a row with an unfinished limit
+  // survives tab and step switches); the save payload drops empty containers.
+  const renderMetricSlaEditor = () => (
+    <LazyLoadBoundary title="Metric SLAs could not be loaded.">
+      <Suspense fallback={<LoadingState what="metric SLAs" inline />}>
+        <MetricSlaScenarioEditor
+          key={`${activeProjectId || ''}:${scenarioDraftGenerationRef.current}:${editingId || 'new'}`}
+          projectId={activeProjectId}
+          scenarioId={editingId || undefined}
+          surface="scenario"
+          canEdit={canManageTests}
+          value={{ metric_slas: form.goal_config?.metric_slas, monitor_rules: form.goal_config?.monitor_rules }}
+          onChange={draft => setForm(previous => {
+            // The editor never writes empty containers. An emptied rule list is stored as "none": a scenario save
+            // replaces the whole goal config, so the stored rules are cleared, and adding then removing a rule
+            // leaves the form as it was.
+            const rules = draft.monitor_rules?.length ? draft.monitor_rules : undefined
+            return scenarioFormWithGoalField(scenarioFormWithGoalField(previous, 'metric_slas', draft.metric_slas), 'monitor_rules', rules)
+          })}
+          onOpenMonitors={() => openRunSettingsTarget('monitoring')}
+        />
+      </Suspense>
+    </LazyLoadBoundary>
+  )
+
+  const reviewMetricSlas = form.goal_config?.metric_slas?.additional ?? []
+  const reviewMetricSlaOverrides = Object.keys(form.goal_config?.metric_slas?.overrides ?? {}).length
+  const reviewPinnedMetricSlas = form.goal_config?.monitor_rules?.length ?? 0
   const renderReviewSummaryGrid = () => (
     <div className="scenario-review-grid">
       <div className="scenario-review-card"><span>Shape</span><strong>{shapeLabel}</strong></div>
@@ -7802,6 +7862,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       <div className="scenario-review-card"><span>Data</span><strong>{scenarioDataLabel}</strong></div>
       <div className="scenario-review-card"><span>Parameter overrides</span><strong>{overrideCount(scenarioParameterOverrides) || 'None'}</strong></div>
       <div className="scenario-review-card"><span>Shakeout</span><strong>{form.script_shakeout ? 'Enabled' : 'Disabled'}</strong></div>
+      {(reviewMetricSlas.length > 0 || reviewMetricSlaOverrides > 0 || reviewPinnedMetricSlas > 0) && (
+        <div className="scenario-review-card" data-review-card="metric-slas">
+          <span>Metric SLAs</span>
+          <strong>{scenarioMetricSlaSummary(form.goal_config?.metric_slas, reviewPinnedMetricSlas)}</strong>
+          {reviewMetricSlas.length > 0 && <ul>{reviewMetricSlas.map((sla, index) => <li key={sla.id || index}>{describeMetricSla(sla)}{sla.enabled ? '' : ' (off)'}</li>)}</ul>}
+        </div>
+      )}
     </div>
   )
 
@@ -8176,7 +8243,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               <ScenarioRuntimeRepairNotice form={form} onFormChange={setForm} disabled={savePending || !canManageTests} />
               {renderWizardStep()}
               {/* Run settings › Monitoring. Kept mounted after a visit so unsaved
-                  bindings and criteria survive other steps; while its tab is
+                  bindings survive other steps; while its tab is
                   selected this is the Run settings tab panel. */}
               <div
                 className="scenario-data-editor scenario-run-settings-monitoring"
@@ -8192,8 +8259,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     </Suspense>
                   </LazyLoadBoundary>
                 )}
-                {(monitoringTabActive || (Boolean(currentMonitorRulesKey) && visitedMonitorRulesKey === currentMonitorRulesKey) || (form.goal_config?.monitor_rules?.length ?? 0) > 0) && (
-                  <MonitorRuleEditor key={`${activeProjectId}:${scenarioDraftGenerationRef.current}`} projectId={activeProjectId} value={form.goal_config?.monitor_rules || []} canEdit={canManageTests} onChange={rules => setForm(previous => scenarioFormWithGoalField(previous, 'monitor_rules', rules))} onValidationChange={setMonitorEditorError} />
+                {scenarioMetricSlaCount > 0 && (
+                  <p className="scenario-assignment-copy secondary" data-scenario-metric-sla-note>
+                    {scenarioMetricSlaCount} metric {scenarioMetricSlaCount === 1 ? 'SLA judges' : 'SLAs judge'} these monitors.{' '}
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => openRunSettingsTarget('scenario', 'advanced')}>Edit metric SLAs</button>
+                  </p>
                 )}
               </div>
             </div>
@@ -8302,7 +8372,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             { message: goalDrivenBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', goalDrivenBlockingMessage.includes('Minimum') || goalDrivenBlockingMessage.includes('Maximum') ? 'advanced' : 'composition') },
             { message: slaEditorError, onResolve: openSlaErrorTarget },
             { message: jointEvidenceBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', 'advanced') },
-            { message: monitorEditorError, onResolve: () => openRunSettingsTarget('monitoring') },
+            { message: monitorEditorError, onResolve: () => openRunSettingsTarget('scenario', 'advanced') },
             { message: observerEnvelopeError, onResolve: () => observerEnvelopeError.toLowerCase().includes('browser-protocol script') ? openScriptComposition() : openRunSettingsTarget('scenario', 'composition') },
             { message: aggregateEnvelopeError, onResolve: () => openRunSettingsTarget('scenario', 'composition') },
             { message: assignmentValidationError, onResolve: () => openRunSettingsTarget('infrastructure') },
@@ -8382,7 +8452,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 onClick={() => {
                   if (monitorEditorError) {
                     setError(monitorEditorError)
-                    openRunSettingsTarget('monitoring')
+                    openRunSettingsTarget('scenario', 'advanced')
                     return
                   }
                   if (slaEditorError || jointEvidenceBlockingMessage) {

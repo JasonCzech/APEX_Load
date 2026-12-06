@@ -74,10 +74,186 @@ type metricSLAMonitorEvidence struct {
 	unitsSeen map[string]map[string]bool
 	windows   [][2]time.Time
 	windowOK  []bool
+	// maxPoints is the provider point bound in force (the run-end bound
+	// unless a provisional evaluation lowers it).
+	maxPoints int
+	// live is set only for a provisional evaluation of an active run.
+	live *metricSLAMonitorLive
+}
+
+const (
+	metricSLALiveProviderBudgetMessage    = "provider evidence exceeds the provisional budget of %d points; this SLA is judged when the run ends"
+	metricSLALiveProviderUnreadMessage    = "provider evidence could not be read for this refresh"
+	metricSLALiveCollectorBehindMessage   = "monitor evidence is still being read; not enough data yet"
+	metricSLALiveCollectorCatchUpMessage  = "monitor evidence collected earlier in the run is still being read; not enough data yet"
+	metricSLALiveCollectorUnreadMessage   = "monitor evidence could not be read for this refresh"
+	metricSLALiveAwaitingMonitorMessage   = "no monitor evidence has arrived yet"
+	metricSLALiveAwaitingProbesMessage    = "no route latency probes have been recorded yet"
+	metricSLALiveLearningProbesMessage    = "the first route latency probes are still being collected; not enough data yet"
+	metricSLALiveLatencyRowUnreadMessage  = "a recorded route latency row could not be read; route latency is judged when the run ends"
+	metricSLALiveWindowLostMessage        = "the evidence still retained for this run starts after the SLA window"
+	metricSLALiveLatencyUnreadMessage     = "route latency evidence could not be read for this refresh"
+	metricSLALiveProviderTimeMessage      = "provider evidence could not be read within the provisional time budget; this SLA is judged when the run ends"
+	metricSLALiveSourceNotInWindowMessage = "this source has not reported evidence inside the SLA window yet"
+)
+
+// metricSLAMonitorLive adapts monitor evidence to a run that is still
+// collecting: each source's series are judged up to that source's own
+// evidence watermark rather than the run's end.
+type metricSLAMonitorLive struct {
+	// watermark is each source's latest accepted evidence time (a provider
+	// job's query watermark, or a collector's newest sample).
+	watermark map[string]time.Time
+	// held[i] says why SLA i is not judged this refresh ("" when it is): a
+	// source it could draw on was cut by a budget, could not be read, or is
+	// still being caught up, so the SLA would be judged on part of its
+	// evidence.
+	held []string
+	// contributed marks the sources whose series the latest results drew on.
+	contributed map[string]bool
+	// awaitUntil is, per source, when the grace period for its first
+	// evidence ends.
+	awaitUntil map[string]time.Time
+	// promUnclean is, per source and Prometheus query, the query windows seen
+	// failed, truncated or warned during the run and not since seen complete.
+	// A job's coverage describes its latest window only, so each refresh
+	// remembers what it saw.
+	promUnclean map[string]map[[2]time.Time]bool
+	// now is the time of the refresh being judged.
+	now time.Time
+}
+
+// metricSLALiveMaxUncleanWindows bounds the windows remembered per query; a
+// query past it is held for the rest of the run.
+const metricSLALiveMaxUncleanWindows = 64
+
+func metricSLAPrometheusQueryKey(sourceID, queryID string) string {
+	return sourceID + "\x00" + queryID
+}
+
+// notePrometheusCoverage remembers each query window a source's coverage
+// reports failed, truncated or warned, and forgets a window once it reports
+// complete and clean (a retried window). A run-end judgement requires every
+// window to have completed cleanly.
+func (l *metricSLAMonitorLive) notePrometheusCoverage(sourceID string, coverage map[string]monitorprovider.Coverage) {
+	for queryID, c := range coverage {
+		key := metricSLAPrometheusQueryKey(sourceID, queryID)
+		window := [2]time.Time{c.From, c.To}
+		unclean := c.Truncated || len(c.Warnings) > 0 || c.Status != "complete" && c.Status != "partial" && c.Status != "no_data"
+		windows := l.promUnclean[key]
+		switch {
+		case unclean:
+			if windows == nil {
+				windows = map[[2]time.Time]bool{}
+				l.promUnclean[key] = windows
+			}
+			if len(windows) < metricSLALiveMaxUncleanWindows {
+				windows[window] = true
+			} else {
+				// Too many to track: the zero window is never cleared.
+				windows[[2]time.Time{}] = true
+			}
+		case c.Status == "complete" && windows != nil:
+			delete(windows, window)
+			// A later clean, complete window of the same query that spans an
+			// unclean one (a retry with different bounds) also clears it. The
+			// zero window (too many to track) is never cleared.
+			if !c.From.IsZero() && !c.To.IsZero() {
+				for w := range windows {
+					if !w[0].IsZero() && !w[0].Before(c.From) && !w[1].After(c.To) {
+						delete(windows, w)
+					}
+				}
+			}
+			if len(windows) == 0 {
+				delete(l.promUnclean, key)
+			}
+		}
+	}
+}
+
+// holdFor keeps every SLA that could draw on a source out of this refresh's
+// judgement: an SLA whose source pin and pack filter admit the source, and
+// which the source may carry (it declares the metric, or does not name its
+// metrics ahead of time) or has already supplied provider points for since
+// firstPoint. An SLA the source cannot report is unaffected.
+func (e *metricSLAMonitorEvidence) holdFor(sourceID, message string, firstPoint int) {
+	for i := range e.slas {
+		if e.live.held[i] == "" && e.mayDrawOn(i, sourceID, firstPoint) {
+			e.live.held[i] = message
+		}
+	}
+	if firstPoint < 0 {
+		return
+	}
+	// The cut source's points are released, so they do not use up the room
+	// the sources read after it need. Every SLA that referenced one is held.
+	for i, indexes := range e.providerPoints {
+		kept := indexes[:0]
+		for _, index := range indexes {
+			if int(index) < firstPoint {
+				kept = append(kept, index)
+			}
+		}
+		e.indexEntries -= len(indexes) - len(kept)
+		e.providerPoints[i] = kept
+	}
+	e.points = e.points[:firstPoint]
+}
+
+// mayDrawOn reports whether SLA i could draw on a source: its source pin and
+// pack filter admit the source, and the source may carry its metric or has
+// supplied provider points for it since firstPoint (when firstPoint >= 0).
+func (e *metricSLAMonitorEvidence) mayDrawOn(i int, sourceID string, firstPoint int) bool {
+	sla := e.slas[i]
+	coverage := e.coverage[sourceID]
+	if sla.SourceID != "" && sla.SourceID != sourceID || sla.Pack != "" && sla.Pack != coverage.Pack {
+		return false
+	}
+	if firstPoint >= 0 {
+		for _, index := range e.providerPoints[i] {
+			if int(index) >= firstPoint {
+				return true
+			}
+		}
+	}
+	return metricSLASourceMayCarry(coverage, sla.MetricSLA)
+}
+
+// awaitingFirstEvidence reports whether an attached source that does not name
+// its metrics ahead of time has delivered nothing yet while it is still
+// collecting and within its grace period: until then, a default cannot be
+// called not applicable. After it, or once the source has stopped, the SLA is
+// decided as at run end.
+func (e *metricSLAMonitorEvidence) awaitingFirstEvidence(sla analysis.MetricSLA, now time.Time) bool {
+	for _, id := range e.candidateSources(sla) {
+		coverage := e.coverage[id]
+		if metricSLASourceMayCarry(coverage, sla) && e.live.watermark[id].IsZero() && coverage.State == "collecting" && now.Before(e.live.awaitUntil[id]) {
+			return true
+		}
+	}
+	return false
+}
+
+// metricSLASourceMayCarry reports whether an attached source could report an
+// SLA's metric: it declares the metric in the SLA's unit, or it does not name
+// all its metrics ahead of time (a dynamic pack, or an Elastic preset, which
+// adds metrics its archived selection does not list).
+func metricSLASourceMayCarry(coverage RunMonitorCoverage, sla analysis.MetricSLA) bool {
+	open := !metricSLACoverageDeclaresAny(coverage) || coverage.Elastic != nil && coverage.Elastic.Preset != ""
+	return open || metricSLACoverageDeclares(coverage, sla.Metric, sla.Unit)
+}
+
+// seriesEnd is the end of the interval a source's series are judged over.
+func (e *metricSLAMonitorEvidence) seriesEnd(sourceID string) time.Time {
+	if e.live == nil {
+		return e.end
+	}
+	return e.live.watermark[sourceID]
 }
 
 func newMetricSLAMonitorEvidence(slas []analysis.ResolvedMetricSLA, manifest *RunArchiveManifest, start, end time.Time) *metricSLAMonitorEvidence {
-	e := &metricSLAMonitorEvidence{slas: slas, start: start, end: end, byMetric: map[string][]int{}, coverage: map[string]RunMonitorCoverage{}, unitsSeen: map[string]map[string]bool{}}
+	e := &metricSLAMonitorEvidence{slas: slas, start: start, end: end, maxPoints: metricSLAMaxProviderPoints, byMetric: map[string][]int{}, coverage: map[string]RunMonitorCoverage{}, unitsSeen: map[string]map[string]bool{}}
 	for _, coverage := range manifest.MonitorCoverage {
 		e.coverage[coverage.SourceID] = coverage
 	}
@@ -145,7 +321,7 @@ func (e *metricSLAMonitorEvidence) addPoint(p analysis.MetricPoint) {
 				continue
 			}
 			if retained < 0 {
-				if len(e.points) >= metricSLAMaxProviderPoints {
+				if len(e.points) >= e.maxPoints {
 					e.pointsDropped[i] = true
 					continue
 				}
@@ -255,8 +431,14 @@ func (e *metricSLAMonitorEvidence) result(i int, sla analysis.ResolvedMetricSLA,
 	if e.sampleRunBudget[i] {
 		return analysis.MetricSLAOverBudgetResult(sla)
 	}
+	if e.live != nil && e.live.held[i] != "" {
+		return notEvaluated(e.live.held[i])
+	}
+	if e.pointsDropped[i] && e.live != nil {
+		return notEvaluated(fmt.Sprintf(metricSLALiveProviderBudgetMessage, e.maxPoints))
+	}
 	if e.pointsDropped[i] {
-		return notEvaluated(fmt.Sprintf("monitor evidence for metric SLAs exceeds the bounded budget of %d points", metricSLAMaxProviderPoints))
+		return notEvaluated(fmt.Sprintf("monitor evidence for metric SLAs exceeds the bounded budget of %d points", e.maxPoints))
 	}
 	matched := make([]analysis.MetricPoint, len(e.providerPoints[i]))
 	for j, index := range e.providerPoints[i] {
@@ -271,7 +453,7 @@ func (e *metricSLAMonitorEvidence) result(i int, sla analysis.ResolvedMetricSLA,
 	reported := map[string]bool{}
 	truncatedUnlisted := false
 	for _, group := range groups {
-		result := analysis.JudgeMetricSLAProviderSeries(sla.MetricSLA, group, e.start, e.end)
+		result := analysis.JudgeMetricSLAProviderSeries(sla.MetricSLA, group, e.start, e.seriesEnd(group.SourceID))
 		result = e.guardSource(result, group.SourceID)
 		result = e.guardPrometheusQuery(result, sla.MetricSLA, group)
 		series = append(series, e.labelSeries(result, group.SourceID))
@@ -279,7 +461,30 @@ func (e *metricSLAMonitorEvidence) result(i int, sla analysis.ResolvedMetricSLA,
 	}
 	for _, key := range e.sampleOrder[i] {
 		s := e.samples[i][key]
-		result := analysis.JudgeMetricSLASamples(sla.MetricSLA, s.acc)
+		acc := s.acc
+		windowPending := false
+		if e.live != nil {
+			until := e.seriesEnd(s.sourceID)
+			// The source's watermark (clamped to its batches' arrival) may not
+			// reach into the window yet: a sample stamped after its batch
+			// arrived would otherwise be judged on an empty view at full
+			// coverage.
+			windowPending = !until.After(e.windows[i][0])
+			if !windowPending && until.Before(e.windows[i][1]) {
+				acc = acc.WithUntil(until)
+			}
+		}
+		var result analysis.MetricSLASeriesResult
+		if windowPending {
+			message := metricSLALiveWindowPendingMessage
+			if e.live.now.After(e.windows[i][0]) {
+				// The window is open; this source's evidence has not reached it.
+				message = metricSLALiveSourceNotInWindowMessage
+			}
+			result = analysis.MetricSLASeriesResult{Status: analysis.MetricSLAStatusNotEvaluated, Message: message}
+		} else {
+			result = analysis.JudgeMetricSLASamples(sla.MetricSLA, acc)
+		}
 		result.Dimensions = maps.Clone(s.dimensions)
 		result = e.guardSource(result, s.sourceID)
 		series = append(series, e.labelSeries(result, s.sourceID))
@@ -287,6 +492,11 @@ func (e *metricSLAMonitorEvidence) result(i int, sla analysis.ResolvedMetricSLA,
 	}
 	if len(series) > 0 && !budget.Take(len(series)) {
 		return analysis.MetricSLAOverBudgetResult(sla)
+	}
+	if e.live != nil {
+		for id := range reported {
+			e.live.contributed[id] = true
+		}
 	}
 	if len(series) > 0 {
 		// A source whose export was cut before any series of this metric
@@ -339,6 +549,14 @@ func (e *metricSLAMonitorEvidence) guardPrometheusQuery(result analysis.MetricSL
 	from, to, _ := analysis.MetricSLAWindow(sla, e.start, e.end)
 	queryCoverage, exists := e.coverage[group.SourceID].ProviderCoverage[group.Points[0].Provider.QueryID]
 	covered := exists && queryCoverage.Status == "complete" && !queryCoverage.Truncated && len(queryCoverage.Warnings) == 0 && !queryCoverage.From.After(from) && !queryCoverage.To.Before(to)
+	if e.live != nil {
+		// While the run collects, a job's coverage describes its latest
+		// query window only, so the whole-window span cannot be required:
+		// the latest window must have completed cleanly, and no window seen
+		// earlier in the run may have failed, been truncated or warned.
+		key := metricSLAPrometheusQueryKey(group.SourceID, group.Points[0].Provider.QueryID)
+		covered = exists && queryCoverage.Status == "complete" && !queryCoverage.Truncated && len(queryCoverage.Warnings) == 0 && len(e.live.promUnclean[key]) == 0
+	}
 	if !covered {
 		result.Status = analysis.MetricSLAStatusNotEvaluated
 		result.Observed = nil
@@ -416,10 +634,7 @@ func (e *metricSLAMonitorEvidence) truncatedCandidateSources(sla analysis.Metric
 	var ids []string
 	for _, id := range e.candidateSources(sla) {
 		coverage := e.coverage[id]
-		// An Elastic preset adds metrics its archived selection does not
-		// list, so such a source may carry any metric too.
-		open := !metricSLACoverageDeclaresAny(coverage) || coverage.Elastic != nil && coverage.Elastic.Preset != ""
-		if coverage.Reason == "archive_evidence_budget" && (open || metricSLACoverageDeclares(coverage, sla.Metric, sla.Unit)) {
+		if coverage.Reason == "archive_evidence_budget" && metricSLASourceMayCarry(coverage, sla) {
 			ids = append(ids, id)
 		}
 	}

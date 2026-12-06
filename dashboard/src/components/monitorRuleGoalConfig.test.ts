@@ -14,11 +14,11 @@ it('retains terminal monitor rules in both scenario modes without changing runti
     expect(buildGoalConfigPayload(mode, { monitor_rules: [] })).toEqual({ monitor_rules: [] })
   }
   expect(validateGoalConfig({ monitor_rules: [rule] })).toBeNull()
-  expect(validateGoalConfig({ monitor_rules: [{ ...rule, metric: '' }] })).toContain('Monitoring criterion 1')
-  expect(validateGoalConfig({ monitor_rules: [{ ...rule, threshold: Number.NaN }] })).toContain('Monitoring criterion 1')
-  expect(validateGoalConfig({ monitor_rules: [{ ...rule, start_offset_seconds: 100, end_offset_seconds: 90 }] })).toContain('Monitoring criterion 1')
-  expect(validateGoalConfig({ monitor_rules: [{ ...rule, dimensions: { node: 123 } as never }] })).toContain('string entity dimensions')
-  expect(validateGoalConfig({ monitor_rules: [{ ...rule, dimensions: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`node_${i}`, '123'])) }] })).toContain('string entity dimensions')
+  expect(validateGoalConfig({ monitor_rules: [{ ...rule, metric: '' }] })).toContain('Provider-pinned metric SLA 1')
+  expect(validateGoalConfig({ monitor_rules: [{ ...rule, threshold: Number.NaN }] })).toContain('Provider-pinned metric SLA 1')
+  expect(validateGoalConfig({ monitor_rules: [{ ...rule, start_offset_seconds: 100, end_offset_seconds: 90 }] })).toContain('Provider-pinned metric SLA 1')
+  expect(validateGoalConfig({ monitor_rules: [{ ...rule, dimensions: { node: 123 } as never }] })).toContain('string filters')
+  expect(validateGoalConfig({ monitor_rules: [{ ...rule, dimensions: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`node_${i}`, '123'])) }] })).toContain('string filters')
 })
 
 it('preserves Prometheus query mode and freshness requirements in run criteria', () => {

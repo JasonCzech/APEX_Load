@@ -202,6 +202,10 @@ type executionLeadership struct {
 	// contendGate, when set, must report true for this replica to contend:
 	// the server refuses while the installation refuses its wrapping key.
 	contendGate func() bool
+	// slotAllowedFn, when set, filters which execution slots (!wasLeader)
+	// may contend for during multi-slot scale-out scans (slot 0 is gated too
+	// only if explicitly rejected, e.g. while retiring).
+	slotAllowedFn func(slot int) bool
 	// leadingRefusalPending and blockLeadingRefusal, when set, carry the
 	// wrapping-key refusal rule into contention (setLeadingRefusalHooks):
 	// leadingRefusalPending reports whether a refusal of this replica's active
@@ -424,6 +428,29 @@ func (l *executionLeadership) setContendGate(gate func() bool) {
 	}
 	l.mu.Lock()
 	l.contendGate = gate
+	l.mu.Unlock()
+}
+
+// setSlotContendFilter installs slotAllowedFn.
+func (l *executionLeadership) setSlotContendFilter(fn func(slot int) bool) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.slotAllowedFn = fn
+	l.mu.Unlock()
+}
+
+// setMaxSlots updates the contention scan bound dynamically.
+func (l *executionLeadership) setMaxSlots(maxSlots int) {
+	if l == nil {
+		return
+	}
+	if maxSlots < 1 {
+		maxSlots = 1
+	}
+	l.mu.Lock()
+	l.maxSlots = maxSlots
 	l.mu.Unlock()
 }
 
@@ -771,10 +798,24 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 	l.registerLocalLeaseDeadline()
 
 	if !canScanSlots {
+		if !wasLeader {
+			l.mu.Lock()
+			allowedFn := l.slotAllowedFn
+			l.mu.Unlock()
+			if allowedFn != nil && !allowedFn(currentSlot) {
+				return false
+			}
+		}
 		_, _, retry := l.tickSlot(currentSlot, wasLeader, requestStartedAt)
 		return retry
 	}
+	l.mu.Lock()
+	allowedFn := l.slotAllowedFn
+	l.mu.Unlock()
 	for candidateSlot := 0; candidateSlot < maxSlots; candidateSlot++ {
+		if allowedFn != nil && !allowedFn(candidateSlot) {
+			continue
+		}
 		acquired, stopScan, retry := l.tickSlot(candidateSlot, false, requestStartedAt)
 		if acquired || stopScan {
 			return retry
@@ -1174,6 +1215,25 @@ func (l *executionLeadership) relinquish() {
 	if err := l.releaseLeaseToken(leaseName, leaseOwnerID); err != nil {
 		slog.Warn("failed to release execution leadership lease", "lease", leaseName, "owner", leaseOwnerID, "err", err)
 	}
+}
+
+// ReleaseSlotIfRetired steps down and releases the durable worker slot lease
+// when holding slot >= 1 and shouldRelease(slot) returns true.
+func (l *executionLeadership) ReleaseSlotIfRetired(shouldRelease func(slot int) bool) bool {
+	if l == nil || shouldRelease == nil {
+		return false
+	}
+	slot := l.slot()
+	if slot < 1 || !l.leader.Load() || !shouldRelease(slot) {
+		return false
+	}
+	l.relinquish()
+	l.mu.Lock()
+	if !l.leader.Load() && l.pendingLoss == 0 && l.pendingReleases == 0 {
+		l.setTargetSlotLocked(0)
+	}
+	l.mu.Unlock()
+	return true
 }
 
 // waitLeadershipCleanupLocked waits until no loss cleanup (when withLoss) and

@@ -15,6 +15,8 @@ import { createPortal } from 'react-dom'
 
 import PageViewToggle from './PageViewToggle'
 import LazyLoadBoundary from './LazyLoadBoundary'
+import { hasMetricSlaStatus, judgedMetricSlas, useMetricSlaLiveStatus, type MetricSlaLiveStatus as MetricSlaLiveStatusState } from './useMetricSlaLiveStatus'
+import { metricSlaRouteLatencyLines, type MetricSlaChartLine } from './metricSlaChartLines'
 import StatusBadge from './StatusBadge'
 import CommandCenterOverview, { type CommandCenterOverviewProps } from './CommandCenterOverview'
 import { useTestApi } from '../hooks/api/useTestApi'
@@ -94,9 +96,10 @@ import {
 } from './commandCenterRightRailState'
 
 const TestExecutionScenarioEditor = lazy(() => import('./TestExecutionScenarioEditor'))
+const MetricSlaLiveStatus = lazy(() => import('./MetricSlaLiveStatus'))
 
 type VariantId = 'ops' | 'grafana'
-type CommandTableTab = 'groups' | 'transactions' | 'errors' | 'infrastructure'
+type CommandTableTab = 'groups' | 'transactions' | 'errors' | 'infrastructure' | 'metric_slas'
 type SortDirection = 'asc' | 'desc'
 type TargetTransitionMode = 'immediate' | 'gradual'
 export type GroupSettingsDialogKind = 'runtime-settings' | 'parameters'
@@ -1105,6 +1108,10 @@ export default function CommandCenterPrototype({
   }, [displayTest, liveMode, viewMemory])
 
   const runStatus = liveMode || hasLiveRoute || emptyMode ? displayTest.status : state.runStatus
+  // One poller for the run's metric SLAs, shared by whichever view shows them, so switching views
+  // (or the first request sample arriving) never restarts it or blanks the table.
+  const metricSlaRunId = emptyMode ? undefined : testId
+  const metricSlaStatus = useMetricSlaLiveStatus(metricSlaRunId, metricSlaRunId ? runStatus : undefined)
   useEffect(() => {
     if (!['QUEUED', 'PENDING', 'RESERVED', 'SHAKEOUT', 'SHAKEOUT_REVIEW'].includes(runStatus)) {
       setStartCapacityConflict(null)
@@ -1217,7 +1224,7 @@ export default function CommandCenterPrototype({
     if (history.length > 0) return history
     return displayTest.live_metrics ? [mapExecutionMetricToHistoryPoint(displayTest.live_metrics)] : []
   }, [displayTest.live_metrics, emptyMode, hasLiveRoute, history, liveMode, prototypeFixtures])
-  const { archiveSummaryHistory } = useExecutionArchiveSummaryHistory(liveMode ? displayTest : null)
+  const { archiveSummaryHistory, archiveRouteLatencyTargetNames } = useExecutionArchiveSummaryHistory(liveMode ? displayTest : null)
   const {
     filteredData: chartData,
     timeRange,
@@ -1507,13 +1514,14 @@ export default function CommandCenterPrototype({
         setStartShakeoutConflict(null)
         setShakeoutBannerDismissed(false)
         if (response.status === 'pending') {
+          const pendingReason = response.test?.pending_reason || response.message || 'Run is waiting for project capacity.'
           setLiveTest(prev => prev ? {
             ...prev,
             status: 'PENDING',
-            pending_reason: response.message || prev.pending_reason,
+            pending_reason: pendingReason || prev.pending_reason,
             pending_since: prev.pending_since || new Date().toISOString(),
           } : prev)
-          setState(prev => ({ ...prev, feedback: response.message || 'Run is waiting for project capacity.' }))
+          setState(prev => ({ ...prev, feedback: pendingReason }))
           return
         }
         setLiveTest(prev => response.test || (prev ? { ...prev, status: 'INITIALIZING' } : prev))
@@ -1900,6 +1908,7 @@ export default function CommandCenterPrototype({
           {!liveRunOptions.some(run => run.id === testId) && <option value={testId || ''}>{displayTest.name} · {displayTest.ref_key || testId}</option>}
           {liveRunOptions.map(run => <option key={run.id} value={run.id}>{run.name} · {run.ref_key || run.id} · {liveMode && run.id === testId ? runStatus : run.status}</option>)}
         </select></label>
+        {typeof displayTest.execution_slot === 'number' && <span className="pill-badge">{`Slot ${displayTest.execution_slot}${displayTest.owner_controller_id ? ` · ${displayTest.owner_controller_id}` : ''}`}</span>}
         {discoveryError && <span role="alert">Run list is stale. <button type="button" className="btn btn-secondary" onClick={() => setDiscoveryRetry(value => value + 1)}>Retry active runs</button></span>}
       </nav>}
       {liveMode && <CommandLoadObservation test={displayTest} />}
@@ -2107,6 +2116,7 @@ export default function CommandCenterPrototype({
       )}
 
       {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && <section className="command-panel" aria-label="No request samples"><h3>No request samples</h3><p>Response times, throughput and error rates are unavailable until requests are captured. Load values describe VUser allocation; they do not establish workload execution.</p><LoadModelPanel runId={testId} groups={groups} test={displayTest} runStatus={runStatus} history={liveMode ? localMetricsHistory : []} /></section>}
+      {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && <NoRequestSamplesMetricSlas status={metricSlaStatus} />}
       {(!noRequestSamples || runStatus === 'RESERVED' || runStatus === 'QUEUED') && (variant === 'ops' || runStatus === 'RESERVED' || runStatus === 'QUEUED') && (
         <OpsCockpitView
           runId={testId}
@@ -2127,6 +2137,7 @@ export default function CommandCenterPrototype({
           evidenceLoading={Boolean(selectedError && evidenceLoadingKey === selectedEvidenceCacheKey)}
           evidenceError={evidenceError}
           runStatus={runStatus}
+          metricSlaStatus={metricSlaStatus}
           readOnly={historicalRun || displayTest.termination_mode === 'iterations' || Boolean(runControlsReadOnlyReason)}
           targetTransitionMode={state.targetTransitionMode}
           targetRampDuration={state.targetRampDuration}
@@ -2158,6 +2169,7 @@ export default function CommandCenterPrototype({
           onGroupVisibilityToggle={toggleGraphWallGroup}
           metrics={displayTest.live_metrics}
           chartData={chartData}
+          routeLatencyTargetNames={archiveRouteLatencyTargetNames}
           groupScopedChartData={graphScopedChartData}
           groupScopedMetrics={graphScopedMetrics}
           prometheusGraphs={prometheusGraphs}
@@ -2192,6 +2204,7 @@ export default function CommandCenterPrototype({
           errorPatterns={errorPatterns}
           selectedError={selectedError}
           runStatus={runStatus}
+          metricSlaStatus={metricSlaStatus}
           totalDurationSeconds={totalDurationSeconds}
           remainingSeconds={remainingSeconds}
           onTargetChange={changeTarget}
@@ -2639,6 +2652,8 @@ interface OpsCockpitViewProps {
   evidenceLoading: boolean
   evidenceError: string
   runStatus: TestStatus
+  /** The run's metric SLA status, polled once by the page. */
+  metricSlaStatus: MetricSlaLiveStatusState
   readOnly?: boolean
   targetTransitionMode: TargetTransitionMode
   targetRampDuration: string
@@ -2682,6 +2697,10 @@ interface GrafanaWallViewProps extends CommonViewProps {
   activeRailTab: CommandCenterRightRailTab
   onSelectRailTab: (tab: CommandCenterRightRailTab) => void
   currentHash?: string
+  /** Route latency series key → probed target name, from the run's archive. */
+  routeLatencyTargetNames?: ReadonlyMap<string, string>
+  /** The run's metric SLA status, polled once by the page. */
+  metricSlaStatus: MetricSlaLiveStatusState
 }
 
 function OpsCockpitView({
@@ -2703,6 +2722,7 @@ function OpsCockpitView({
   evidenceLoading,
   evidenceError,
   runStatus,
+  metricSlaStatus,
   readOnly = false,
   targetTransitionMode,
   targetRampDuration,
@@ -2784,6 +2804,7 @@ function OpsCockpitView({
           onErrorSelect={onErrorSelect}
           evidenceLoading={evidenceLoading}
           evidenceError={evidenceError}
+          metricSlaStatus={metricSlaStatus}
         />
       </div>
       <aside className="command-side-rail" aria-label="Command center sidebar">
@@ -2803,7 +2824,7 @@ function OpsCockpitView({
           )}
           helpContext={{
             variant: 'ops',
-            activeTableTab,
+            activeTableTab: activeTableTab === 'metric_slas' && !hasMetricSlaStatus(metricSlaStatus) ? 'groups' : activeTableTab,
             targetMode: groups[0]?.targetMode ?? 'vusers',
           }}
           currentHash={currentHash}
@@ -2860,7 +2881,10 @@ function GrafanaWallView({
   selectedError,
   onErrorSelect,
   runStatus,
+  routeLatencyTargetNames,
+  metricSlaStatus,
 }: GrafanaWallViewProps) {
+  const metricSlaLines = useMemo(() => metricSlaRouteLatencyLines(judgedMetricSlas(metricSlaStatus)), [metricSlaStatus])
   const [activeGraphGroupTab, setActiveGraphGroupTab] = useCommandViewState<GraphGroupTabId>('graphTab', 'test_results')
   const [underLoadDisplayMode, setUnderLoadDisplayMode] = useCommandViewState<UnderLoadDisplayMode>('underLoadMode', 'graphs')
   const [graphOptionsTarget, setGraphOptionsTarget] = useState<HTMLElement | null>(null)
@@ -2933,6 +2957,8 @@ function GrafanaWallView({
             underLoadDisplayMode={underLoadDisplayMode}
             externalControlsTarget={graphOptionsTarget}
             runFinished={isHistoricalRunStatus(runStatus)}
+            metricSlaLines={metricSlaLines}
+            routeLatencyTargetNames={routeLatencyTargetNames}
           />
         </div>
         <aside className="command-grafana-side" aria-label="Graph wall sidebar">
@@ -3060,6 +3086,15 @@ const COMMAND_TABLE_TABS: Array<{ id: CommandTableTab; label: string }> = [
   { id: 'errors', label: 'Error details' },
   { id: 'infrastructure', label: 'Infrastructure' },
 ]
+const METRIC_SLA_TABLE_TAB: { id: CommandTableTab; label: string } = { id: 'metric_slas', label: 'Metric SLAs' }
+const DEFAULT_COMMAND_TABLE_SORTS: Record<CommandTableTab, CommandSortState> = {
+  groups: { key: 'name', direction: 'asc' },
+  transactions: { key: 'name', direction: 'asc' },
+  errors: { key: 'count', direction: 'desc' },
+  infrastructure: { key: 'type', direction: 'asc' },
+  metric_slas: { key: 'result', direction: 'asc' },
+}
+
 
 type CommandSortState = {
   key: string
@@ -3103,6 +3138,8 @@ interface CommandRunTablesProps {
   onErrorSelect: (errorId: string) => void
   evidenceLoading: boolean
   evidenceError: string
+  /** The run's metric SLA status; its tab shows only when the run has metric SLAs. */
+  metricSlaStatus?: MetricSlaLiveStatusState
 }
 
 function CommandRunTables({
@@ -3113,21 +3150,22 @@ function CommandRunTables({
   selectedEvidence,
   selectedEvidenceId,
   onEvidenceSelect,
-  activeTab,
+  activeTab: requestedTab,
   onTabChange,
   onErrorSelect,
   evidenceLoading,
   evidenceError,
+  metricSlaStatus,
 }: CommandRunTablesProps) {
-  const [filters, setFilters] = useCommandViewState<Record<CommandTableTab, string>>('tableFilters', { groups: '', transactions: '', errors: '', infrastructure: '' })
-  const filter = filters[activeTab]
+  const showMetricSlas = hasMetricSlaStatus(metricSlaStatus)
+  // The Metric SLAs tab exists only for a run that has them; a selection kept from another run falls back.
+  const activeTab: CommandTableTab = requestedTab === 'metric_slas' && !showMetricSlas ? 'groups' : requestedTab
+  const tableTabs = showMetricSlas ? [...COMMAND_TABLE_TABS, METRIC_SLA_TABLE_TAB] : COMMAND_TABLE_TABS
+  const [filters, setFilters] = useCommandViewState<Record<CommandTableTab, string>>('tableFilters', { groups: '', transactions: '', errors: '', infrastructure: '', metric_slas: '' })
+  // View state kept from before a tab existed has no entry for it.
+  const filter = filters[activeTab] ?? ''
   const setFilter = (value: string) => setFilters(previous => ({ ...previous, [activeTab]: value }))
-  const [sorts, setSorts] = useCommandViewState<Record<CommandTableTab, CommandSortState>>('tableSorts', {
-    groups: { key: 'name', direction: 'asc' },
-    transactions: { key: 'name', direction: 'asc' },
-    errors: { key: 'count', direction: 'desc' },
-    infrastructure: { key: 'type', direction: 'asc' },
-  })
+  const [sorts, setSorts] = useCommandViewState<Record<CommandTableTab, CommandSortState>>('tableSorts', DEFAULT_COMMAND_TABLE_SORTS)
   const [transactionSnapshot, setTransactionSnapshot] = useState<Record<string, TxMetrics>>({})
   const [slaSnapshot, setSlaSnapshot] = useState<TransactionResponseTimeSLAResult[]>([])
   const errorRowOrderRef = useRef<{ viewKey: string; ids: string[] }>({ viewKey: '', ids: [] })
@@ -3141,7 +3179,7 @@ function CommandRunTables({
     if (!incoming || incoming.length === 0) return
     setSlaSnapshot(incoming)
   }, [metrics?.transaction_response_time_sla])
-  const activeSort = sorts[activeTab]
+  const activeSort = sorts[activeTab] ?? DEFAULT_COMMAND_TABLE_SORTS[activeTab]
   const basis = useContext(CommandMetricBasisContext)
   const transactionSource = metrics?.transactions && Object.keys(metrics.transactions).length > 0 ? metrics.transactions : transactionSnapshot
   const transactionNamesKey = Object.entries(transactionSource).map(([key, tx]) => tx?.name?.trim() || key).join('\u001f')
@@ -3172,7 +3210,7 @@ function CommandRunTables({
   const [sortAnnouncement, setSortAnnouncement] = useState('')
 
   const updateSort = (key: string, label?: string) => {
-    const current = sorts[activeTab]
+    const current = sorts[activeTab] ?? DEFAULT_COMMAND_TABLE_SORTS[activeTab]
     const direction: SortDirection = current.key === key && current.direction === 'asc' ? 'desc' : 'asc'
     setSorts(prev => ({ ...prev, [activeTab]: { key, direction } }))
     setSortAnnouncement(`Sorted ${activeTab} by ${label || key}, ${direction === 'asc' ? 'ascending' : 'descending'}.`)
@@ -3202,7 +3240,7 @@ function CommandRunTables({
     <section className="command-run-tables" aria-label="Command center run tables">
       <div className="command-table-tabs">
         <TabList className="command-table-tab-buttons" role="tablist" aria-label="OPS data tables" onKeyDown={handleTabKey}>
-          {COMMAND_TABLE_TABS.map(tab => (
+          {tableTabs.map(tab => (
             <button
               key={tab.id}
               type="button"
@@ -3215,7 +3253,7 @@ function CommandRunTables({
             </button>
           ))}
         </TabList>
-        <label className="command-table-filter">
+        {activeTab !== 'metric_slas' && <label className="command-table-filter">
           <span>Filter</span>
           <input
             type="search" autoComplete="off"
@@ -3224,7 +3262,7 @@ function CommandRunTables({
             placeholder="Filter rows"
             onChange={(event) => setFilter(event.target.value)}
           />
-        </label>
+        </label>}
       </div>
 
       <div className="command-table-surface">
@@ -3254,8 +3292,43 @@ function CommandRunTables({
         {activeTab === 'infrastructure' && (
           <InfrastructureTable rows={filteredInfrastructureRows} sort={activeSort} onSort={updateSort} />
         )}
+        {activeTab === 'metric_slas' && showMetricSlas && metricSlaStatus && (
+          <div className="command-metric-sla-panel" role="tabpanel" aria-label="Metric SLAs" tabIndex={0}>
+            <CommandCenterMetricSlaTable status={metricSlaStatus} />
+          </div>
+        )}
       </div>
     </section>
+  )
+}
+
+/** A run's metric SLA table, loaded on use. */
+function CommandCenterMetricSlaTable({ status }: { status: MetricSlaLiveStatusState }) {
+  return (
+    <LazyLoadBoundary title="Metric SLAs could not be loaded.">
+      <Suspense fallback={<LoadingState what="metric SLAs" inline />}>
+        <MetricSlaLiveStatus
+          slas={status.slas}
+          results={status.results}
+          provisional={status.provisional}
+          final={status.final}
+          ended={status.ended}
+          preparing={status.preparing}
+          unavailable={status.unavailable}
+          refreshFailed={Boolean(status.error)}
+        />
+      </Suspense>
+    </LazyLoadBoundary>
+  )
+}
+
+/** Without request samples neither Ops nor the graph wall renders, so a run's metric SLAs are shown on their own. */
+function NoRequestSamplesMetricSlas({ status }: { status: MetricSlaLiveStatusState }) {
+  if (!hasMetricSlaStatus(status)) return null
+  return (
+    <div className="command-panel command-no-samples-metric-slas">
+      <CommandCenterMetricSlaTable status={status} />
+    </div>
   )
 }
 
@@ -4358,6 +4431,10 @@ interface CommandRuntimeGraphsProps {
   externalControlsTarget?: HTMLElement | null
   /** The run has ended: the live waterfall says so instead of "no transactions completed". */
   runFinished?: boolean
+  /** Metric SLA limits for the Route Latency chart. */
+  metricSlaLines?: readonly MetricSlaChartLine[]
+  /** Route latency series key → probed target name, from the run's archive. */
+  routeLatencyTargetNames?: ReadonlyMap<string, string>
 }
 
 function CommandRuntimeGraphs({
@@ -4402,6 +4479,8 @@ function CommandRuntimeGraphs({
   underLoadDisplayMode,
   externalControlsTarget = null,
   runFinished = false,
+  metricSlaLines,
+  routeLatencyTargetNames,
 }: CommandRuntimeGraphsProps) {
   const groupNames = groups.map(group => group.name)
   const groupColors = groups.map(group => group.color)
@@ -4485,6 +4564,8 @@ function CommandRuntimeGraphs({
         latestLatency={activeMetrics?.latency}
         latestMetrics={activeMetrics}
         slaPoliciesByGroup={slaPoliciesByGroup}
+        metricSlaLines={metricSlaLines}
+        routeLatencyTargetNames={routeLatencyTargetNames}
         surface="command-center"
         storageScope={`apexload.commandCenter.${variant}`}
         initialPresetId={variant === 'ops' ? 'run_operator' : 'performance_engineer'}

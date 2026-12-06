@@ -20,6 +20,7 @@ func TestLoadControllerScaleOutConfig(t *testing.T) {
 
 	validEnv := map[string]string{
 		"APEXLOAD_CONTROLLER_SCALE_OUT":     "true",
+		"APEXLOAD_CONTROLLER_AUTOSCALING":   "true",
 		"APEXLOAD_CONTROLLER_MAX_SLOTS":     "12",
 		"APEXLOAD_CONTROLLER_STANDBYS":      "2",
 		"APEXLOAD_CONTROLLER_PEER_KEY_FILE": " /etc/apexload/peer.key ",
@@ -30,7 +31,7 @@ func TestLoadControllerScaleOutConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid LoadControllerScaleOutConfig error = %v", err)
 	}
-	if !cfg.Enabled || cfg.MaxSlots != 12 || cfg.Standbys != 2 || cfg.PeerKeyFile != "/etc/apexload/peer.key" || cfg.PeerScheme != "https" || cfg.PeerCAFile != "/etc/apexload/ca.crt" {
+	if !cfg.Enabled || !cfg.Autoscaling || cfg.MaxSlots != 12 || cfg.Standbys != 2 || cfg.PeerKeyFile != "/etc/apexload/peer.key" || cfg.PeerScheme != "https" || cfg.PeerCAFile != "/etc/apexload/ca.crt" {
 		t.Fatalf("parsed config = %+v", cfg)
 	}
 

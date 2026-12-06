@@ -105,7 +105,7 @@ test('Elastic source workflow supports direct preview and assigned OpenSearch co
   expect((await collectorSaved).postDataJSON()).toMatchObject({ executor_mode: 'collector', collector_id: 'elastic-agent', connection_id: 'opensearch-private' })
 })
 
-test('New Test preserves multiple Elastic bindings, exact-window criteria and draft selections', async ({ page }, testInfo) => {
+test('New Test preserves multiple Elastic bindings and an unfinished provider-pinned SLA across steps', async ({ page }, testInfo) => {
   const workspace = await createWorkspace(page.context().request)
   const script = await seedScript(page.context().request, workspace)
   const scenario = await seedScenario(page.context().request, workspace, script)
@@ -134,50 +134,41 @@ test('New Test preserves multiple Elastic bindings, exact-window criteria and dr
   await bindings.getByRole('checkbox', { name: 'Elastic metrics (elastic)', exact: true }).check()
   await bindings.getByRole('checkbox', { name: 'OpenSearch logs (elastic)', exact: true }).check()
   await bindings.getByRole('checkbox', { name: 'Require Elastic metrics readiness and complete evidence', exact: true }).check()
-  const rules = page.getByRole('group', { name: 'Monitoring performance criteria', exact: true })
-  await rules.getByRole('button', { name: 'Add monitoring performance criterion', exact: true }).click()
-  await rules.getByRole('combobox', { name: 'Criterion 1 source', exact: true }).selectOption('elastic-metrics')
-  await rules.getByRole('combobox', { name: 'Criterion 1 metric', exact: true }).selectOption('p99')
-  await expect(rules.getByRole('combobox', { name: 'Criterion 1 statistic', exact: true })).toHaveValue('value')
-  await expect(rules.getByRole('textbox', { name: 'Criterion 1 unit', exact: true })).toHaveValue('ms')
-  const dimensions = rules.getByRole('textbox', { name: 'Criterion 1 entity dimensions', exact: true })
-  await dimensions.fill('{"host":')
-  await expect(rules.getByRole('alert')).toContainText('before saving or launching')
+  // Limits that need the provider's own evaluation live in the Metric SLAs editor, under a disclosure.
+  const metricSlas = page.getByRole('group', { name: 'Metric SLAs', exact: true })
+  await metricSlas.locator('summary', { hasText: 'Provider-pinned metric SLAs' }).click()
+  const rules = page.locator('fieldset[aria-label="Provider-pinned metric SLAs"]')
+  await rules.getByRole('button', { name: 'Add provider-pinned SLA', exact: true }).click()
+  await rules.getByRole('combobox', { name: 'Pinned SLA 1 source', exact: true }).selectOption('elastic-metrics')
+  await rules.getByRole('combobox', { name: 'Pinned SLA 1 metric', exact: true }).selectOption('p99')
+  await expect(rules.getByRole('combobox', { name: 'Pinned SLA 1 statistic', exact: true })).toHaveValue('value')
+  const unit = rules.getByRole('textbox', { name: 'Pinned SLA 1 unit', exact: true })
+  await expect(unit).toHaveValue('ms')
+  // Filters are name/value rows.
+  await rules.getByRole('button', { name: 'Add filter', exact: true }).click()
+  await rules.getByRole('textbox', { name: 'Pinned SLA 1 filter 1 name', exact: true }).fill('host')
+  // An unfinished pinned SLA (no unit) blocks the launch and survives leaving the step.
+  await unit.fill('')
   await expect(page.getByRole('button', { name: 'Hold for manual start', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'Schedules', exact: true }).click()
-  await expect(dimensions).toBeHidden()
+  await expect(unit).toBeHidden()
   await page.getByRole('button', { name: 'Run setup', exact: true }).click()
-  await expect(dimensions).toHaveValue('{"host":')
-  await expect(rules.getByRole('alert')).toContainText('before saving or launching')
-  await expect(page.getByRole('button', { name: 'Hold for manual start', exact: true })).toBeDisabled()
-  await page.getByRole('button', { name: 'Save draft', exact: true }).click()
-  await expect(page.getByText('Draft saved in this browser tab. No run or recurring trigger was created.', { exact: true })).toHaveCount(0)
-  await dimensions.fill('{"host":"checkout"}')
-  await expect(rules.getByRole('alert')).toHaveCount(0)
-  const legacy = page.getByRole('combobox', { name: 'Elastic log capture', exact: true })
-  await expect(legacy.locator('option')).toHaveText(['Off for this run', 'Legacy capture'])
-  await expect(page.getByRole('combobox', { name: 'Dynatrace SaaS capture', exact: true })).toContainText('Ready Dynatrace')
-  await page.getByRole('button', { name: 'Schedules', exact: true }).click()
-  await page.getByRole('button', { name: 'Run setup', exact: true }).click()
-  await expect(bindings.getByRole('checkbox', { name: 'OpenSearch logs (elastic)', exact: true })).toBeChecked()
-  await page.getByRole('navigation').getByRole('button', { name: 'Dashboard', exact: true }).click()
-  await page.getByRole('dialog', { name: /^Unsaved changes$/i }).getByRole('button', { name: 'Save changes', exact: true }).click()
-  await page.getByRole('navigation').getByRole('button', { name: 'New run', exact: true }).click()
-  await page.getByRole('button', { name: 'Restore saved draft', exact: true }).click()
-  // The folded section says what the restored draft captures, then opens to it.
+  // The unfinished SLA keeps the section open and flagged; completing it restores the summary.
   const monitoringSummary = page.locator('details.new-test-monitoring > summary')
-  await expect(monitoringSummary).toContainText('2 monitor bindings · 1 monitor rule')
-  await monitoringSummary.click()
+  await expect(monitoringSummary).toContainText('Needs review')
+  await expect(unit).toHaveValue('')
+  await unit.fill('ms')
+  await expect(monitoringSummary).toContainText('2 monitor bindings · 1 metric SLA')
   await expect(mode).toHaveValue('custom')
   await expect(bindings.getByRole('checkbox', { name: 'Elastic metrics (elastic)', exact: true })).toBeChecked()
   await expect(bindings.getByRole('checkbox', { name: 'OpenSearch logs (elastic)', exact: true })).toBeChecked()
   await expect(bindings.getByRole('checkbox', { name: 'Require Elastic metrics readiness and complete evidence', exact: true })).toBeChecked()
-  await expect(rules.getByRole('combobox', { name: 'Criterion 1 statistic', exact: true })).toHaveValue('value')
+  await expect(rules.getByRole('combobox', { name: 'Pinned SLA 1 statistic', exact: true })).toHaveValue('value')
   expect((await bindings.boundingBox())?.width).toBeGreaterThan(400)
   await bindings.screenshot({ path: testInfo.outputPath('elastic-test-bindings.png') })
 })
 
-test('Scenario criteria retain invalid drafts across steps and require correction before saving', async ({ page }) => {
+test('Scenario metric SLAs retain unfinished drafts across steps and require correction before saving', async ({ page }) => {
   const request = page.context().request
   const workspace = await createWorkspace(request)
   const script = await seedScript(request, workspace)
@@ -205,24 +196,52 @@ test('Scenario criteria retain invalid drafts across steps and require correctio
   await expect(page).toHaveURL(/[?&]runTab=monitoring(&|$)/)
   await page.reload()
   await expect(monitoringTab).toHaveAttribute('aria-selected', 'true')
-  const rules = page.getByRole('group', { name: 'Monitoring performance criteria', exact: true })
-  await rules.getByRole('button', { name: 'Add monitoring performance criterion', exact: true }).click()
-  await rules.getByRole('combobox', { name: 'Criterion 1 source', exact: true }).selectOption('elastic-metrics')
-  await rules.getByRole('combobox', { name: 'Criterion 1 metric', exact: true }).selectOption('interval_count')
-  const dimensions = rules.getByRole('textbox', { name: 'Criterion 1 entity dimensions', exact: true })
-  await dimensions.fill('{')
+  // Pass/fail limits live under Run settings › Advanced settings, in the Metric SLAs editor.
+  const advancedTab = page.getByRole('tab', { name: 'Advanced settings', exact: true })
+  await advancedTab.click()
+  const metricSlas = page.getByRole('group', { name: 'Metric SLAs', exact: true })
+
+  // System defaults are listed above the scenario's own SLAs (this controller may or may not have any).
+  await expect(metricSlas.getByRole('heading', { name: 'System defaults', exact: true })).toBeVisible()
+  const ownSlas = metricSlas.getByRole('list', { name: 'Scenario metric SLAs', exact: true })
+
+  // The scenario adds an SLA of its own; a blank limit is kept across steps and blocks the save.
+  await metricSlas.getByRole('button', { name: 'Add metric SLA', exact: true }).click()
+  const limit = metricSlas.getByRole('spinbutton', { name: 'Metric SLA 1 limit (ms)', exact: true })
+  await expect(ownSlas.locator('.metric-sla-row-sentence').first()).toHaveText('Average route latency at most 100 ms')
+  await expect(ownSlas.getByText('Applies to every endpoint the controller probes.', { exact: false })).toBeVisible()
+  await limit.fill('')
+  // A provider-pinned SLA sits in its own disclosure.
+  await metricSlas.locator('summary', { hasText: 'Provider-pinned metric SLAs' }).click()
+  const rules = page.locator('fieldset[aria-label="Provider-pinned metric SLAs"]')
+  await rules.getByRole('button', { name: 'Add provider-pinned SLA', exact: true }).click()
+  await rules.getByRole('combobox', { name: 'Pinned SLA 1 source', exact: true }).selectOption('elastic-metrics')
+  await rules.getByRole('combobox', { name: 'Pinned SLA 1 metric', exact: true }).selectOption('interval_count')
+  await rules.getByRole('button', { name: 'Add filter', exact: true }).click()
+  await rules.getByRole('textbox', { name: 'Pinned SLA 1 filter 1 name', exact: true }).fill('host')
+  await rules.getByRole('textbox', { name: 'Pinned SLA 1 filter 1 value', exact: true }).fill('corrected')
+
   await steps.getByRole('button', { name: /^Review/ }).click()
-  await expect(dimensions).toBeHidden()
+  await expect(limit).toBeHidden()
   await page.getByRole('button', { name: 'Save scenario', exact: true }).click()
-  await expect(page.getByRole('alert').first()).toContainText('before saving or launching')
+  await expect(page.getByRole('alert').first()).toContainText('Metric SLA 1: enter a limit.')
   expect(saved).toHaveLength(0)
-  // The refused save opens Run settings › Monitoring on the invalid criterion.
-  await expect(monitoringTab).toHaveAttribute('aria-selected', 'true')
-  await expect(dimensions).toHaveValue('{')
-  await dimensions.fill('{"host":"corrected"}')
+  // The refused save opens Run settings › Advanced settings on the unfinished SLA.
+  await expect(advancedTab).toHaveAttribute('aria-selected', 'true')
+  await expect(limit).toHaveValue('')
+  await limit.fill('250')
+  // The Monitoring tab points back to the limits that judge its monitors.
+  await monitoringTab.click()
+  // Only the SLAs judged from monitors are counted here: the provider-pinned one, not the route latency one.
+  await expect(page.getByText('1 metric SLA judges these monitors.', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: 'Edit metric SLAs', exact: true }).click()
+  await expect(advancedTab).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('button', { name: 'Save scenario', exact: true }).click()
   await expect.poll(() => saved.length).toBe(1)
-  expect(saved[0]).toMatchObject({ goal_config: { monitor_rules: [{ dimensions: { host: 'corrected' } }] } })
+  expect(saved[0]).toMatchObject({ goal_config: {
+    metric_slas: { additional: [{ family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 250, severity: 'fail', enabled: true }] },
+    monitor_rules: [{ source_id: 'elastic-metrics', metric: 'interval_count', dimensions: { host: 'corrected' } }],
+  } })
 })
 
 test('Elastic live and archived evidence preserves canonical paging, truncation and partial traces', async ({ page }, testInfo) => {

@@ -73,7 +73,6 @@
 }
 
 .run-report-export-actions,
-.run-report-compare-controls,
 .run-report-table-controls {
   display: flex;
   align-items: center;
@@ -309,9 +308,7 @@
   gap: 10px;
 }
 
-.run-report-override-compact label,
-.run-report-override-grid label,
-.run-report-compare-controls label {
+.run-report-override-compact label {
   display: grid;
   gap: 4px;
   color: var(--text-muted);
@@ -321,9 +318,6 @@
 
 .run-report-override-compact select,
 .run-report-override-compact textarea,
-.run-report-override-grid select,
-.run-report-override-grid textarea,
-.run-report-compare-controls input,
 .run-report-table-controls input,
 .run-report-table-controls select {
   min-height: 34px;
@@ -743,8 +737,7 @@
   padding: 2px 0;
 }
 
-.transaction-sla-select,
-.run-report-row-link-btn {
+.transaction-sla-select {
   border: 0;
   padding: 0;
   background: transparent;
@@ -755,8 +748,7 @@
   cursor: pointer;
 }
 
-.transaction-sla-select:hover,
-.run-report-row-link-btn:hover {
+.transaction-sla-select:hover {
   text-decoration: underline;
 }
 
@@ -773,15 +765,13 @@
   font-size: 14px;
 }
 
-.run-report-drilldown ul,
-.run-report-diagnostic-list {
+.run-report-drilldown ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.run-report-drilldown li,
-.run-report-diagnostic-list li {
+.run-report-drilldown li {
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -789,8 +779,7 @@
   border-top: 1px solid var(--border);
 }
 
-.run-report-drilldown li:first-child,
-.run-report-diagnostic-list li:first-child {
+.run-report-drilldown li:first-child {
   border-top: 0;
 }
 
@@ -837,32 +826,28 @@
   background: var(--bg-card);
 }
 
-.run-report-diagnostic-grid,
-.run-report-compare-deltas {
+.run-report-diagnostic-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 10px;
   margin-top: 12px;
 }
 
-.run-report-diagnostic-grid div,
-.run-report-compare-delta {
+.run-report-diagnostic-grid div {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 12px;
   background: var(--bg-secondary);
 }
 
-.run-report-diagnostic-grid span,
-.run-report-compare-delta span {
+.run-report-diagnostic-grid span {
   display: block;
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 700;
 }
 
-.run-report-diagnostic-grid strong,
-.run-report-compare-delta strong {
+.run-report-diagnostic-grid strong {
   display: block;
   margin-top: 5px;
   color: var(--text-primary);
@@ -1029,17 +1014,7 @@
   flex-wrap: wrap;
 }
 
-.run-report-pagination-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 10px;
-  flex-wrap: wrap;
-}
-
-.run-report-page select,
-.run-report-compare input {
+.run-report-page select {
   max-width: 100%;
   padding: 6px 8px;
   border: 1px solid var(--border);
@@ -1116,14 +1091,6 @@
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.35;
-}
-
-.run-report-compare-controls label {
-  min-width: 0;
-  max-width: 100%;
-}
-.run-report-compare-controls select {
-  max-width: min(520px, 100%);
 }
 
 #result-panel-performance .tx-table td:first-child {
@@ -1688,7 +1655,6 @@
 
 @media (width <= 760px) {
   .run-report-toolbar,
-  .run-report-verdict-main,
   .run-report-section-heading {
     flex-direction: column;
     align-items: stretch;

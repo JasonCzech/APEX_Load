@@ -144,6 +144,7 @@ func (s *Server) writePrometheusMetrics(w http.ResponseWriter, r *http.Request, 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	var body strings.Builder
 	s.writeFleetAutoscalingMetrics(&body, observedOwner, fleetScalingStats, regionStats, podReplicaFloor, observationComplete)
+	s.writeControllerScaleOutMetrics(&body)
 	body.WriteString("# HELP apexload_up Whether the APEX Load controller is healthy.\n")
 	body.WriteString("# TYPE apexload_up gauge\n")
 	body.WriteString("apexload_up 1\n")

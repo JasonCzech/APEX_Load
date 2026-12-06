@@ -156,6 +156,9 @@ export type {
   BrowserBenchmarkEvidenceResponse,
   BrowserBenchmarkProfile,
   CompetitiveParityArea,
+  ControllerInstanceView,
+  ControllerInstancesResponse,
+  ControllerScaleStateView,
   DeploymentIdentity,
   HealthResponse,
   ParityStatusArea,
@@ -184,6 +187,7 @@ export type {
   DashboardCapacityPlanningSettings,
   DashboardClientAppSettings,
   DashboardClientDownloadsSettings,
+  DashboardControllerScalingSettings,
   DashboardGeneralSettings,
   DashboardGitHubSettings,
   DashboardGrafanaSettings,
@@ -860,6 +864,8 @@ export interface TestSummary {
   pending_since?: string
   pending_reason?: string
   queue_position?: number
+  execution_slot?: number
+  owner_controller_id?: string
   baseline_pinned?: boolean
   baseline_pinned_at?: string
   started_at?: string

@@ -210,6 +210,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuditEvent(r, "test.create", "success", "test", test.ID, test.ProjectID, map[string]any{"name": test.Name, "status": test.Status})
 	markAuthoringReceiptVersion(w, receipt)
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	response := maskManagedTest(test)
 	if response != nil {
 		response.IgnoredRuntimeFields = ignoredRuntimeFields
@@ -336,9 +337,11 @@ func (s *Server) handleListTests(w http.ResponseWriter, r *http.Request) {
 		limit:         limit,
 		offset:        offset,
 	})
+	masked := maskManagedTests(tests)
+	s.decorateManagedTestsScaleOut(r.Context(), masked...)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"tests":   maskManagedTests(tests),
-		"count":   len(tests),
+		"tests":   masked,
+		"count":   len(masked),
 		"total":   total,
 		"limit":   limit,
 		"offset":  offset,
@@ -428,7 +431,9 @@ func (s *Server) handleGetTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, maskManagedTestWithOptions(test, opts))
+	masked := maskManagedTestWithOptions(test, opts)
+	s.decorateManagedTestsScaleOut(r.Context(), masked)
+	writeJSON(w, http.StatusOK, masked)
 }
 
 func (s *Server) handleGetTestManifest(w http.ResponseWriter, r *http.Request) {
@@ -588,15 +593,26 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	switch strings.ToUpper(strings.TrimSpace(test.Status)) {
 	case "PENDING":
 		details := map[string]any{"status": test.Status, "pending_reason": test.PendingReason, "queue_position": test.QueuePosition}
 		s.recordAuditEvent(r, "test.start", "pending", "test", id, test.ProjectID, details)
-		s.recordAuditEvent(r, "capacity.fair_share.defer", "blocked", "test", id, test.ProjectID, details)
+		deferAction := "capacity.fair_share.defer"
+		pendingMsg := "test queued until project capacity is available"
+		if strings.Contains(strings.ToLower(strings.TrimSpace(test.PendingReason)), "controller capacity") {
+			deferAction = "controller_scaleout.capacity.defer"
+			pendingMsg = test.PendingReason
+		} else if reason := strings.TrimSpace(test.PendingReason); reason != "" {
+			pendingMsg = reason
+		}
+		s.recordAuditEvent(r, deferAction, "blocked", "test", id, test.ProjectID, details)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"status":  "pending",
-			"test_id": id,
-			"message": "test queued until project capacity is available",
+			"status":         "pending",
+			"test_id":        id,
+			"pending_reason": test.PendingReason,
+			"message":        pendingMsg,
+			"test":           maskManagedTest(test),
 		})
 		return
 	case "INITIALIZING":
@@ -734,6 +750,7 @@ func (s *Server) handlePinComparisonBaseline(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.recordAuditEvent(r, "test.comparison_baseline.pin", "success", "test", id, test.ProjectID, map[string]any{"name": test.Name, "scenario_id": test.ScenarioID, "baseline_pinned": test.BaselinePinned})
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	writeJSON(w, http.StatusOK, maskManagedTest(test))
 }
 
@@ -749,6 +766,7 @@ func (s *Server) handleUnpinComparisonBaseline(w http.ResponseWriter, r *http.Re
 		return
 	}
 	s.recordAuditEvent(r, "test.comparison_baseline.unpin", "success", "test", id, test.ProjectID, map[string]any{"name": test.Name, "scenario_id": test.ScenarioID, "baseline_pinned": test.BaselinePinned})
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	writeJSON(w, http.StatusOK, maskManagedTest(test))
 }
 
@@ -2748,6 +2766,10 @@ func newErrorReference() string {
 
 type SLABreachReport = runcontract.SLABreachReport
 
+// MetricSLAProvisional is the provisional-evaluation block of an active
+// run's SLA status.
+type MetricSLAProvisional = runcontract.MetricSLAProvisional
+
 func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
@@ -2755,6 +2777,9 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 	test, ok := s.runner.GetTest(id)
 	if ok {
 		if isTerminalTestStatus(test.Status) {
+			// A finished run is answered from its archive; drop any
+			// provisional evaluation held for it.
+			s.runner.metricSLALive().evict(id)
 			manifest, err := s.runner.GetRunArchiveManifest(id)
 			if err == nil {
 				s.writeArchivedSLAReport(w, id, manifest)
@@ -2765,7 +2790,16 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		metricSLAs, frozen := metricSLAStatusForTest(test, s.runner.GetSystemSettings())
-		s.writeSLAReport(w, id, test.Status, test.GoalConfig, test.LiveMetrics, metricSLAs, frozen)
+		var metricResults []analysis.MetricSLAResult
+		var provisional *runcontract.MetricSLAProvisional
+		if frozen && !isTerminalTestStatus(test.Status) {
+			// An active run: judge the frozen set on the evidence so far.
+			// Display only; the archive's results are the verdict.
+			if results, state, ok := s.runner.provisionalMetricSLAs(r.Context(), test, metricSLAs); ok {
+				metricResults, provisional = results, state
+			}
+		}
+		s.writeSLAReport(w, id, test.Status, test.GoalConfig, test.LiveMetrics, metricSLAs, frozen, metricResults, provisional)
 		return
 	}
 
@@ -3070,14 +3104,16 @@ func (s *Server) writeArchivedSLAReport(w http.ResponseWriter, id string, manife
 	writeJSON(w, http.StatusOK, report)
 }
 
-func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *GoalConfig, live *LiveMetrics, metricSLAs []analysis.ResolvedMetricSLA, metricSLAsFrozen bool) {
+func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *GoalConfig, live *LiveMetrics, metricSLAs []analysis.ResolvedMetricSLA, metricSLAsFrozen bool, metricResults []analysis.MetricSLAResult, provisional *runcontract.MetricSLAProvisional) {
 	if live == nil {
 		writeJSON(w, http.StatusOK, SLABreachReport{
-			TestID:           id,
-			Status:           status,
-			SLABreached:      false,
-			MetricSLAs:       metricSLAs,
-			MetricSLAsFrozen: metricSLAsFrozen,
+			TestID:               id,
+			Status:               status,
+			SLABreached:          false,
+			MetricSLAs:           metricSLAs,
+			MetricSLAsFrozen:     metricSLAsFrozen,
+			MetricSLAResults:     metricResults,
+			MetricSLAProvisional: provisional,
 		})
 		return
 	}
@@ -3113,6 +3149,8 @@ func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *G
 		TransactionResponseTimeSLAResults: append([]TransactionResponseTimeSLAResult(nil), live.TransactionResponseTimeSLA...),
 		MetricSLAs:                        metricSLAs,
 		MetricSLAsFrozen:                  metricSLAsFrozen,
+		MetricSLAResults:                  metricResults,
+		MetricSLAProvisional:              provisional,
 	})
 }
 

@@ -10,6 +10,9 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/runcontract"
 )
 
 // ctlArgs holds the flags shared by the status/wait subcommands, which operate
@@ -117,43 +120,13 @@ func statusCmd() {
 	failed := report.SLABreached || report.SLAIncomplete || isFailedTestStatus(report.Status)
 
 	if c.format == "json" {
-		out := map[string]any{
-			"test_id":        report.TestID,
-			"status":         report.Status,
-			"sla_evaluated":  report.SLAEvaluated,
-			"sla_breached":   report.SLABreached,
-			"sla_incomplete": report.SLAIncomplete,
-			"failed":         failed,
-		}
-		if len(report.Details) > 0 {
-			out["sla_details"] = report.Details
-		}
-		if len(report.TransactionRuleResults) > 0 {
-			out["transaction_rule_results"] = report.TransactionRuleResults
-		}
-		if len(report.TransactionResponseTimeSLAResults) > 0 {
-			out["transaction_response_time_sla_results"] = report.TransactionResponseTimeSLAResults
-		}
-		if len(report.MetricSLAResults) > 0 {
-			out["metric_sla_results"] = report.MetricSLAResults
-		}
+		out := statusJSONOutput(report, failed)
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
 	} else {
 		fmt.Printf("Test:   %s\n", report.TestID)
 		fmt.Printf("Status: %s\n", report.Status)
-		sla := "not evaluated"
-		// Metric SLAs (for example system defaults) can be the only judge.
-		if report.SLAEvaluated || metricSLAsJudged(report.MetricSLAResults) {
-			sla = "passing"
-		}
-		if report.SLAIncomplete {
-			sla = "incomplete (acceptance evidence was incomplete)"
-		}
-		if report.SLABreached {
-			sla = "breached"
-		}
-		fmt.Printf("SLA:    %s\n", sla)
+		fmt.Printf("SLA:    %s\n", statusSLALabel(report))
 		for _, d := range report.Details {
 			fmt.Printf("  - %s\n", d)
 		}
@@ -162,6 +135,9 @@ func statusCmd() {
 		}
 		for _, row := range report.TransactionResponseTimeSLAResults {
 			fmt.Printf("  - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
+		}
+		if lines := metricSLAResultLines(report.MetricSLAResults); len(lines) > 0 && report.MetricSLAProvisional != nil {
+			fmt.Println("Metric SLAs so far (provisional; the verdict is given when the run ends):")
 		}
 		for _, line := range metricSLAResultLines(report.MetricSLAResults) {
 			fmt.Printf("  - %s\n", line)
@@ -364,4 +340,65 @@ func ruleMetricLabel(phase, metric string) string {
 		return metric
 	}
 	return phase + " " + metric
+}
+
+// statusSLALabel is the one-line SLA state apexctl status prints. Metric SLA
+// results of a run that is still active are provisional (judged on the
+// evidence so far), so they never make the line read as a verdict.
+func statusSLALabel(report *runcontract.SLABreachReport) string {
+	sla := "not evaluated"
+	// Metric SLAs (for example system defaults) can be the only judge.
+	if report.SLAEvaluated || metricSLAsJudged(finalMetricSLAResults(report)) {
+		sla = "passing"
+	}
+	if report.SLAIncomplete {
+		sla = "incomplete (acceptance evidence was incomplete)"
+	}
+	if report.SLABreached {
+		sla = "breached"
+	}
+	if report.MetricSLAProvisional != nil && len(report.MetricSLAResults) > 0 {
+		sla += "; metric SLAs provisional"
+	}
+	return sla
+}
+
+// statusJSONOutput is apexctl status's JSON document. A provisional metric
+// SLA block is passed through so a script can tell the results beside it are
+// not the run's verdict.
+func statusJSONOutput(report *runcontract.SLABreachReport, failed bool) map[string]any {
+	out := map[string]any{
+		"test_id":        report.TestID,
+		"status":         report.Status,
+		"sla_evaluated":  report.SLAEvaluated,
+		"sla_breached":   report.SLABreached,
+		"sla_incomplete": report.SLAIncomplete,
+		"failed":         failed,
+	}
+	if len(report.Details) > 0 {
+		out["sla_details"] = report.Details
+	}
+	if len(report.TransactionRuleResults) > 0 {
+		out["transaction_rule_results"] = report.TransactionRuleResults
+	}
+	if len(report.TransactionResponseTimeSLAResults) > 0 {
+		out["transaction_response_time_sla_results"] = report.TransactionResponseTimeSLAResults
+	}
+	if len(report.MetricSLAResults) > 0 {
+		out["metric_sla_results"] = report.MetricSLAResults
+	}
+	if report.MetricSLAProvisional != nil {
+		out["metric_sla_provisional"] = report.MetricSLAProvisional
+	}
+	return out
+}
+
+// finalMetricSLAResults returns a run's metric SLA results only when they are
+// its run-end results: provisional results of an active run are not part of
+// any summary or verdict.
+func finalMetricSLAResults(report *runcontract.SLABreachReport) []analysis.MetricSLAResult {
+	if report == nil || report.MetricSLAProvisional != nil {
+		return nil
+	}
+	return report.MetricSLAResults
 }

@@ -67,6 +67,26 @@ function finiteNumber(value: number | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
+/**
+ * Series key → target name for the targets probed over a run, where the name is
+ * not already the key (a target with an endpoint is keyed by its endpoint). The
+ * first name seen for a key is kept.
+ */
+export function routeLatencyTargetNamesByKey(
+  targetLists: Iterable<ReadonlyArray<Pick<LatencyTarget, 'name' | 'endpoint'>> | null | undefined>,
+): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const targets of targetLists) {
+    for (const target of targets ?? []) {
+      const name = target.name?.trim()
+      if (!name || !target.endpoint) continue
+      const key = latencySeriesKeyForTarget(target)
+      if (!names.has(key)) names.set(key, name)
+    }
+  }
+  return names
+}
+
 export function routeLatencySeriesValuesForTarget(target: LatencyTarget): Record<string, number> {
   const values: Record<string, number> = {}
   const total = finiteNumber(target.probe_total_ms) && target.probe_total_ms > 0

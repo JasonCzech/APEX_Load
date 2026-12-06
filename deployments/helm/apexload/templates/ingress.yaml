@@ -196,6 +196,13 @@ spec:
                 name: {{ $activeOrAnyService }}
                 port:
                   name: http
+          - path: /api/v1/system/controllers/slots
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $activeOrAnyService }}
+                port:
+                  name: http
 {{- if $scaleOut.enabled }}
 {{- range $slot := untilStep 1 (int $scaleOut.maxSlots) 1 }}
           - path: /api/v1/generator-gateway/slots/{{ $slot }}

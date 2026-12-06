@@ -544,6 +544,14 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 	}
 
 	var candidates []candidate
+	sawOpenSlotInstance := false
+	sawAcceptingCandidate := false
+	placementThreshold := defaultControllerScalingSettings().PlacementThreshold
+	if s.runner != nil {
+		if t := s.runner.GetSystemSettings().ControllerScaling.PlacementThreshold; t > 0 {
+			placementThreshold = t
+		}
+	}
 	if reader, ok := s.store.(controllerInstanceReader); ok {
 		if instances, err := reader.ListLiveControllerInstancesContext(ctx); err == nil {
 			for _, inst := range instances {
@@ -551,19 +559,26 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 					continue
 				}
 				state := strings.TrimSpace(inst.State)
-				if state == "retiring" || state == "standby" || state == "" {
+				if state == "retiring" || state == "standby" || state == "draining" || state == "" {
 					continue
 				}
 				if !instanceWrappingKeyHealthyForSessions(inst.WrappingKeyStatus) {
 					continue
 				}
 				slot := *inst.ExecutionSlot
+				if !s.isSlotOpenForPlacement(slot) {
+					continue
+				}
+				sawOpenSlotInstance = true
 				target, ownerOK := s.resolveSlotOwner(ctx, slot, forceFresh)
 				if !ownerOK || target.ControllerID != inst.ID {
 					continue
 				}
 				if !target.Local && !validatePeerInternalAddr(target.PeerAddr) {
 					continue
+				}
+				if state == "accepting" && float64(inst.LoadScoreMilli)/1000.0 < placementThreshold {
+					sawAcceptingCandidate = true
 				}
 				candidates = append(candidates, candidate{
 					slot:      slot,
@@ -573,6 +588,10 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 				})
 			}
 		}
+	}
+
+	if sawOpenSlotInstance && !sawAcceptingCandidate {
+		s.recordSessionLoadRefusal(ctx)
 	}
 
 	if len(candidates) > 0 {
@@ -596,12 +615,15 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 		return candidates[0].target
 	}
 
-	// Fallback when registry heartbeats haven't landed yet: prefer any live worker slot >= 1, else primary slot 0.
-	maxSlots := s.scaleOutMaxSlots
+	// Fallback when registry heartbeats haven't landed yet: prefer any open live worker slot >= 1, else primary slot 0.
+	maxSlots := s.effectiveMaxSlots()
 	if maxSlots < 1 {
 		maxSlots = 1
 	}
 	for slot := 1; slot < maxSlots; slot++ {
+		if !s.isSlotOpenForPlacement(slot) {
+			continue
+		}
 		if target, ok := s.resolveSlotOwner(ctx, slot, forceFresh); ok {
 			return target
 		}
@@ -1555,6 +1577,10 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 		s.handleInternalSetGeneratorDrainState(w, r)
 	case "record-clock-observation":
 		s.handleInternalRecordClockObservation(w, r)
+	case "report-scaleout-demand":
+		s.handleInternalReportScaleOutDemand(w, r)
+	case "sync-scale-state":
+		s.handleInternalSyncScaleState(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "unknown internal peer command")
 	}
@@ -1564,13 +1590,28 @@ func (s *Server) postInternalPeerCommand(ctx context.Context, targetSlot int, co
 	if s == nil || !s.scaleOutEnabled {
 		return http.StatusServiceUnavailable, errors.New("scale-out routing unavailable")
 	}
+	target := s.resolveTargetForSlot(ctx, targetSlot, false, false, true)
+	if target.Unavailable || target.Local || strings.TrimSpace(target.PeerAddr) == "" {
+		return http.StatusServiceUnavailable, fmt.Errorf("slot %d peer unavailable", targetSlot)
+	}
+	statusCode, err := s.postInternalPeerCommandToAddr(ctx, target.PeerAddr, command, reqBody, respOut, maxRespBytes)
+	if err != nil && statusCode == http.StatusServiceUnavailable {
+		s.evictSlotPeerIfController(target.Slot, target.ControllerID)
+	}
+	return statusCode, err
+}
+
+func (s *Server) postInternalPeerCommandToAddr(ctx context.Context, peerAddr string, command string, reqBody any, respOut any, maxRespBytes int64) (int, error) {
+	if s == nil || !s.scaleOutEnabled {
+		return http.StatusServiceUnavailable, errors.New("scale-out routing unavailable")
+	}
 	command = strings.TrimSpace(command)
 	if command == "" {
 		return http.StatusBadRequest, errors.New("internal peer command is required")
 	}
-	target := s.resolveTargetForSlot(ctx, targetSlot, false, false, true)
-	if target.Unavailable || target.Local || strings.TrimSpace(target.PeerAddr) == "" {
-		return http.StatusServiceUnavailable, fmt.Errorf("slot %d peer unavailable", targetSlot)
+	peerAddr = strings.TrimSpace(peerAddr)
+	if peerAddr == "" {
+		return http.StatusServiceUnavailable, errors.New("peer address is required")
 	}
 	if s.peerKeyRing == nil {
 		return http.StatusServiceUnavailable, errors.New("peer key ring unavailable")
@@ -1593,7 +1634,7 @@ func (s *Server) postInternalPeerCommand(ctx context.Context, targetSlot int, co
 	}
 	targetURL := &url.URL{
 		Scheme: s.effectivePeerScheme(),
-		Host:   target.PeerAddr,
+		Host:   peerAddr,
 		Path:   "/internal/v1/commands/" + url.PathEscape(command),
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL.String(), bytes.NewReader(bodyBytes))
@@ -1614,7 +1655,6 @@ func (s *Server) postInternalPeerCommand(ctx context.Context, targetSlot int, co
 	client := &http.Client{Transport: tr}
 	res, err := client.Do(req)
 	if err != nil {
-		s.evictSlotPeerIfController(target.Slot, target.ControllerID)
 		return http.StatusServiceUnavailable, err
 	}
 	defer res.Body.Close()

@@ -633,6 +633,7 @@ func (s *Server) handleScenarioResults(w http.ResponseWriter, r *http.Request) {
 		limit:         limit,
 		offset:        offset,
 	})
+	s.decorateManagedTestsScaleOut(r.Context(), tests...)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tests":  maskManagedTests(tests),
 		"count":  len(tests),

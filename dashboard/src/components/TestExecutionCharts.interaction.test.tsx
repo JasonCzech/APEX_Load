@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import type { ImportedDashboardResult, MetricsHistoryPoint } from '../types'
 import { downloadTextFile } from '../utils/fileUtils'
+import { metricSlaRouteLatencyLines, type MetricSlaChartLine } from './metricSlaChartLines'
 import TestExecutionCharts, { BoundedChartTooltipContent, chartTimeAxisPresentation, formatChartTimeMetricValue, formatMetricTableValue, type GraphCursorState } from './TestExecutionCharts'
 import { isDistinctChartZoomSpan, type ChartZoomSpanState } from './commandCenterRightRailState'
 import ContinuousStackedArea from './ContinuousStackedArea'
@@ -2448,6 +2449,152 @@ describe('TestExecutionCharts context menu', () => {
     expect(routeChart()?.querySelector('path[data-testid="mock-line"][data-key="latency_success_rate_edge"][data-name="Success Rate"][data-y-axis-id="successRate"]')).not.toBeNull()
   })
 
+  it('draws metric SLA limits on the route latency view each one judges', async () => {
+    const lines = metricSlaRouteLatencyLines([
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100 },
+      { family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 40 },
+      { family: 'network_latency', metric: 'jitter_ms', unit: 'ms', statistic: 'max', comparator: 'lt', threshold: 5 },
+      { family: 'network_latency', metric: 'probe_success_pct', unit: 'percent', statistic: 'avg', comparator: 'gte', threshold: 99 },
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'max', comparator: 'lte', threshold: 250, dimensions: { endpoint: 'other' } },
+      { family: 'network_latency', metric: 'dns_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 30 },
+    ])
+    await renderCharts(null, true, false, undefined, lines)
+
+    const routeChart = () => Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.textContent?.includes('Route Latency (ms)'))
+    const routeButton = (label: string) => Array.from(routeChart()?.querySelectorAll('button') ?? []).find(button => button.textContent === label)
+    const limits = () => Array.from(routeChart()?.querySelectorAll('[data-testid="mock-reference-line"]') ?? [])
+      .filter(line => line.getAttribute('data-y') !== '')
+      .map(line => `${line.getAttribute('data-y')}@${line.getAttribute('data-y-axis-id')}`)
+    const tableLimits = () => Array.from(routeChart()?.querySelectorAll('.chart-a11y-table tr') ?? [])
+      .filter(row => row.querySelector('th')?.textContent === 'Metric SLA limit')
+      .map(row => row.querySelector('td')?.textContent)
+
+    // All targets plot the whole probe, so only probe total limits belong there (a route latency
+    // limit judges the TCP connect time). The one pinned to an endpoint the chart does not plot is not drawn.
+    expect(limits().map(limit => limit.split('@')[0])).toEqual(['100'])
+    expect(tableLimits()).toEqual(['SLA ≤ 100 ms'])
+
+    await act(async () => {
+      routeButton('Phases')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // One target: a limit pinned to a different endpoint is not drawn, the route latency limit sits
+    // beside the TCP row, and the DNS metric gets no line.
+    expect(limits().map(limit => limit.split('@')[0])).toEqual(['100', '40'])
+    expect(tableLimits()).toEqual(['SLA ≤ 100 ms', 'TCP Connect SLA ≤ 40 ms'])
+
+    await act(async () => {
+      routeButton('Stability')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(limits().find(limit => limit.startsWith('5@'))).toBeDefined()
+    expect(limits()).toContain('99@successRate')
+    expect(tableLimits()).toEqual(['SLA < 5 ms', 'SLA ≥ 99%'])
+  })
+
+  async function renderRouteLatencyCharts(lines: MetricSlaChartLine[], options: { routeLatencyTargetNames?: ReadonlyMap<string, string>; live?: boolean } = {}) {
+    const point = (time: string, offset: number) => ({
+      time, vusers: 2, tps: 1, avgMs: 100, errorPct: 0, p50: 80, p90: 100, p99: 130,
+      'latency_edge.example.test': 20 + offset,
+      'latency_connect_edge.example.test': 8 + offset,
+      'latency_api.example.test': 30 + offset,
+      'latency_connect_api.example.test': 9 + offset,
+    })
+    await act(async () => {
+      root.render(
+        <TestExecutionCharts
+          filteredData={[point('10:00:00', 0), point('10:00:01', 1)]}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="3m"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['#00a3ff']}
+          showLoadImpact={false}
+          metricSlaLines={lines}
+          routeLatencyTargetNames={options.routeLatencyTargetNames}
+          latestLatency={options.live ? {
+            targets: [
+              { name: 'edge', endpoint: 'edge.example.test', latency_ms: 21, sample_count: 2 },
+              { name: 'api', endpoint: 'api.example.test', latency_ms: 31, sample_count: 2 },
+            ],
+          } as never : undefined}
+        />,
+      )
+    })
+  }
+  const routeLatencyChart = () => Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.querySelector('.chart-title')?.textContent?.startsWith('Route Latency ('))
+  const routeLatencyLimits = () => Array.from(routeLatencyChart()?.querySelectorAll('[data-testid="mock-reference-line"]') ?? [])
+    .map(line => line.getAttribute('data-y'))
+    .filter(value => value !== '')
+  const routeLatencyTableLimits = () => Array.from(routeLatencyChart()?.querySelectorAll('.chart-a11y-table tr') ?? [])
+    .filter(row => row.querySelector('th')?.textContent === 'Metric SLA limit')
+    .map(row => row.querySelector('td')?.textContent)
+
+  it('labels metric SLA limits in seconds without moving them when the graphs show seconds', async () => {
+    window.localStorage.setItem('apexload.execution.chartTimeUnit', 'seconds')
+    await renderRouteLatencyCharts(metricSlaRouteLatencyLines([
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 250 },
+      { family: 'network_latency', metric: 'probe_success_pct', unit: 'percent', statistic: 'avg', comparator: 'gte', threshold: 99 },
+    ]))
+    expect(routeLatencyChart()?.querySelector('.chart-title')?.textContent).toBe('Route Latency (s)')
+    // The plotted values stay in milliseconds (only the axis ticks are shown in seconds), so the line does too.
+    expect(routeLatencyLimits()).toEqual(['250'])
+    expect(routeLatencyTableLimits()).toEqual(['SLA ≤ 0.25 s'])
+  })
+
+  it('draws a pinned limit on the all-targets view only while its own target is shown', async () => {
+    const lines = metricSlaRouteLatencyLines([
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100 },
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 200, dimensions: { endpoint: 'edge.example.test' } },
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 300, dimensions: { target: 'api' } },
+      { family: 'network_latency', metric: 'probe_total_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 400, dimensions: { endpoint: 'elsewhere.example.test' } },
+    ])
+    // The api target is keyed by its endpoint: its name comes from the run's archive.
+    await renderRouteLatencyCharts(lines, { routeLatencyTargetNames: new Map([['latency_api.example.test', 'api']]) })
+    expect(routeLatencyLimits()).toEqual(['100', '200', '300'])
+    expect(routeLatencyTableLimits()).toEqual(['SLA ≤ 100 ms', 'SLA ≤ 200 ms · edge.example.test', 'SLA ≤ 300 ms · api'])
+
+    const showSeries = (label: string) => routeLatencyChart()?.querySelector<HTMLInputElement>(`input[aria-label="Show ${label}"]`)
+    await act(async () => { showSeries('edge.example.test')?.click() })
+    expect(routeLatencyLimits()).toEqual(['100', '300'])
+    await act(async () => { showSeries('edge.example.test')?.click() })
+    await act(async () => { showSeries('api.example.test')?.click() })
+    expect(routeLatencyLimits()).toEqual(['100', '200'])
+  })
+
+  it('finds a target pinned by name on the phase view once live metrics are gone', async () => {
+    const lines = metricSlaRouteLatencyLines([
+      { family: 'network_latency', metric: 'connect_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 40, dimensions: { target: 'api' } },
+    ])
+    window.localStorage.setItem('apexload.execution.routeLatencyMode', 'phases')
+    await renderRouteLatencyCharts(lines)
+    const select = () => routeLatencyChart()?.querySelector<HTMLSelectElement>('select[aria-label="Route latency target"]')
+    await act(async () => {
+      const element = select()!
+      element.value = 'latency_api.example.test'
+      element.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    // Without a name for the endpoint-keyed series, the name-pinned limit has nothing to match.
+    expect(routeLatencyLimits()).toEqual([])
+    await renderRouteLatencyCharts(lines, { routeLatencyTargetNames: new Map([['latency_api.example.test', 'api']]) })
+    expect(routeLatencyLimits()).toEqual(['40'])
+    expect(routeLatencyTableLimits()).toEqual(['TCP Connect SLA ≤ 40 ms · api'])
+  })
+
+  it('draws no metric SLA limit without one', async () => {
+    await renderCharts()
+    const routeChart = Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.textContent?.includes('Route Latency (ms)'))
+    expect(Array.from(routeChart?.querySelectorAll('[data-testid="mock-reference-line"]') ?? []).filter(line => line.getAttribute('data-y') !== '')).toEqual([])
+    expect(routeChart?.textContent).not.toContain('Metric SLA limit')
+  })
+
   it('renders generator impact metrics and per-generator verdict rows', async () => {
     await renderCharts()
 
@@ -3131,7 +3278,7 @@ describe('TestExecutionCharts context menu', () => {
     })
   }
 
-  async function renderCharts(expandedChart: string | null = null, showLoadImpact = true, commandCenter = false, runId?: string) {
+  async function renderCharts(expandedChart: string | null = null, showLoadImpact = true, commandCenter = false, runId?: string, metricSlaLines?: MetricSlaChartLine[]) {
     await act(async () => {
       root.render(
         <TestExecutionCharts
@@ -3204,6 +3351,7 @@ describe('TestExecutionCharts context menu', () => {
           groupColors={['#00a3ff']}
           showLoadImpact={showLoadImpact}
           surface={commandCenter ? 'command-center' : 'execution'}
+          metricSlaLines={metricSlaLines}
           latestLatency={{
             targets: [{
               name: 'edge',

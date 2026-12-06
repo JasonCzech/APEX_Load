@@ -332,6 +332,7 @@ export interface SystemReadinessCheck {
 
 export interface SystemReadinessResponse {
   status: 'ready' | 'degraded' | 'not_ready' | string
+  reason?: string
   generated_at: string
   checks: SystemReadinessCheck[]
 }
@@ -388,7 +389,23 @@ export interface ControllerInstanceView {
   expires_at: string
 }
 
+export interface ControllerScaleStateView {
+  desired_slots: number
+  desired_replicas: number
+  held_desired_replicas: number
+  standbys: number
+  max_slots: number
+  draining_slots: number[]
+  manual_drain_slots: number[]
+  retired_slots: number[]
+  retiring_instance_id?: string
+  last_scale_out_at?: string
+  last_scale_in_at?: string
+  updated_at?: string
+}
+
 export interface ControllerInstancesResponse {
   generated_at: string
   controllers: ControllerInstanceView[]
+  scale_state?: ControllerScaleStateView
 }

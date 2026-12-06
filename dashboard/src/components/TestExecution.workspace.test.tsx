@@ -126,6 +126,31 @@ describe('TestExecution advanced details', () => {
     expect(container.textContent).toContain('Run timeline annotations')
   })
 
+  it('shows the run\'s metric SLAs so far on the Overview tab, loaded on use, and nothing without any', async () => {
+    await render()
+    expect(request).toHaveBeenCalledWith('/tests/run-1/sla-status', expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    expect(container.textContent).not.toContain('Metric SLAs so far')
+
+    const sla = { id: 'lat', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true, provenance: 'system_default' }
+    const fallback = request.getMockImplementation()!
+    request.mockImplementation((path: string, ...rest: unknown[]) => path.endsWith('/sla-status')
+      ? Promise.resolve({ metric_slas: [sla], metric_slas_frozen: true, metric_sla_results: [{ sla, status: 'fail', unit: 'ms', observed: 140, series_evaluated: 1, series_breached: 1, series_not_evaluated: 0, coverage_pct: 100, message: '' }], metric_sla_provisional: { complete: true } })
+      : fallback(path, ...rest))
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await render()
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(container.textContent).toContain('Metric SLAs so far')
+    expect(container.textContent).toContain('Breaching so far')
+    expect(container.textContent).toContain('Average route latency at most 100 ms')
+
+    // Diagnostics shows it with the telemetry and capacity card, beside the transaction SLA table's place there.
+    await clickTab('Diagnostics')
+    expect(container.querySelectorAll('.metric-sla-live')).toHaveLength(1)
+    await clickTab('Configuration')
+    expect(container.textContent).not.toContain('Metric SLAs so far')
+  })
+
   it('shows investigation evidence in the appropriate sections', async () => {
     await render()
     await clickTab('Diagnostics')

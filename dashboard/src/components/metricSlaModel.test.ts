@@ -8,9 +8,13 @@ import {
   countMetricSlaResults,
   formatMetricSlaCoverage,
   formatMetricSlaValue,
+  judgedMetricSlasForReport,
   legacyMetricSlaResult,
   metricSlaCountsText,
   metricSlaFindingSentence,
+  metricSlaLiveCountsText,
+  metricSlaLiveRows,
+  metricSlaLiveStatusLabel,
   metricSlaNotApplicableText,
   metricSlaOriginLabel,
   metricSlaResultsForReport,
@@ -246,5 +250,37 @@ describe('metric SLA parity with the controller', () => {
     const sentence = metricSlaSentence({ statistic: 'avg', family: 'monitor', metric: long, comparator: 'lte', threshold: 1, unit: '' })
     expect(sentence).toBe(`Average ${'m'.repeat(127)}… at most 1`)
     expect(truncateMetricSlaText('abc', 3)).toBe('abc')
+  })
+})
+
+describe('live preview wording', () => {
+  const base = { id: 'a', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true, provenance: 'system_default' } as ResolvedMetricSLA
+  const judged = (sla: ResolvedMetricSLA, status: MetricSLAResult['status']) => ({ sla, status, unit: sla.unit, series_evaluated: 1, series_breached: 0, series_not_evaluated: 0, coverage_pct: 100, message: '' } as MetricSLAResult)
+
+  it('labels each status as provisional', () => {
+    expect(['pass', 'fail', 'warning', 'not_evaluated', 'not_applicable', undefined].map(metricSlaLiveStatusLabel)).toEqual([
+      'Within limit so far', 'Breaching so far', 'Warning so far', 'Not enough data yet', 'Not applicable', 'Not enough data yet',
+    ])
+  })
+
+  it('summarises only the statuses that occurred', () => {
+    expect(metricSlaLiveCountsText({ total: 4, failed: 1, warned: 0, notEvaluated: 1, passed: 2, notApplicable: 0 })).toBe('1 breaching · 1 not enough data · 2 within limit')
+    expect(metricSlaLiveCountsText({ total: 3, failed: 0, warned: 2, notEvaluated: 0, passed: 0, notApplicable: 1 })).toBe('2 warnings')
+    expect(metricSlaLiveCountsText({ total: 1, failed: 0, warned: 0, notEvaluated: 0, passed: 0, notApplicable: 1 })).toBe('1 not applicable')
+  })
+
+  it('gives every frozen SLA a row, worst first, with a placeholder until it is judged', () => {
+    const second = { ...base, id: 'b' }
+    const third = { ...base, id: 'c' }
+    const rows = metricSlaLiveRows([base, second, third], [judged(second, 'pass'), judged(third, 'fail')])
+    expect(rows.map(row => [row.sla.id, row.status])).toEqual([['c', 'fail'], ['a', 'not_evaluated'], ['b', 'pass']])
+    expect(rows[1]).toMatchObject({ series_evaluated: 0, series_not_evaluated: 0, unit: 'ms' })
+    expect(metricSlaLiveRows([], [])).toEqual([])
+  })
+
+  it('lists the SLAs that judged a finished run, leaving out the ones that did not apply', () => {
+    const skipped = { ...base, id: 'skip' }
+    expect(judgedMetricSlasForReport({ metric_sla_results: [judged(base, 'pass'), judged(skipped, 'not_applicable')] } as never).map(sla => sla.id)).toEqual(['a'])
+    expect(judgedMetricSlasForReport(undefined)).toEqual([])
   })
 })

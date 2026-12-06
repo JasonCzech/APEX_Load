@@ -698,6 +698,15 @@ func (o *sqliteStoreOverlay) CheckTestDeletionAllowedForSlot(a0 string, a1 int) 
 	return o.base().CheckTestDeletionAllowedForSlot(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) CheckWorkerSlotEmptinessContext(a0 context.Context, a1 int) (storage.WorkerSlotEmptiness, error) {
+	if fake, ok := o.fake.(interface {
+		CheckWorkerSlotEmptinessContext(context.Context, int) (storage.WorkerSlotEmptiness, error)
+	}); ok {
+		return fake.CheckWorkerSlotEmptinessContext(a0, a1)
+	}
+	return o.base().CheckWorkerSlotEmptinessContext(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ClaimAdminSupportRequestDeliveryAttempt(a0 context.Context, a1 string, a2 int, a3 time.Time, a4 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		ClaimAdminSupportRequestDeliveryAttempt(context.Context, string, int, time.Time, time.Time) (bool, error)
@@ -3632,6 +3641,15 @@ func (o *sqliteStoreOverlay) GetConfluencePublication(a0 string, a1 string) (*st
 	return o.base().GetConfluencePublication(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) GetControllerScaleStateContext(a0 context.Context) (storage.ControllerScaleState, error) {
+	if fake, ok := o.fake.(interface {
+		GetControllerScaleStateContext(context.Context) (storage.ControllerScaleState, error)
+	}); ok {
+		return fake.GetControllerScaleStateContext(a0)
+	}
+	return o.base().GetControllerScaleStateContext(a0)
+}
+
 func (o *sqliteStoreOverlay) GetCorrelationRuleset(a0 string) (*storage.CorrelationRuleset, error) {
 	if fake, ok := o.fake.(interface {
 		GetCorrelationRuleset(string) (*storage.CorrelationRuleset, error)
@@ -6084,6 +6102,15 @@ func (o *sqliteStoreOverlay) ListRunEvidenceReceipts(a0 string) ([]storage.RunEv
 	return o.base().ListRunEvidenceReceipts(a0)
 }
 
+func (o *sqliteStoreOverlay) ListRunLatencyAfter(a0 context.Context, a1 string, a2 storage.RunLatencyCursor, a3 int) ([]storage.RunLatencyRow, error) {
+	if fake, ok := o.fake.(interface {
+		ListRunLatencyAfter(context.Context, string, storage.RunLatencyCursor, int) ([]storage.RunLatencyRow, error)
+	}); ok {
+		return fake.ListRunLatencyAfter(a0, a1, a2, a3)
+	}
+	return o.base().ListRunLatencyAfter(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) ListRunMonitorJobs(a0 string, a1 string) ([]storage.RunMonitorJob, error) {
 	if fake, ok := o.fake.(interface {
 		ListRunMonitorJobs(string, string) ([]storage.RunMonitorJob, error)
@@ -7617,6 +7644,15 @@ func (o *sqliteStoreOverlay) RotateServiceAccountKeyIfUnchanged(a0 string, a1 st
 	return o.base().RotateServiceAccountKeyIfUnchanged(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) RunIntervalRowsRetainedFrom(a0 context.Context, a1 string) (time.Time, bool, error) {
+	if fake, ok := o.fake.(interface {
+		RunIntervalRowsRetainedFrom(context.Context, string) (time.Time, bool, error)
+	}); ok {
+		return fake.RunIntervalRowsRetainedFrom(a0, a1)
+	}
+	return o.base().RunIntervalRowsRetainedFrom(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) SampleSealedKeys(a0 context.Context, a1 storage.SealedKeySampleRequest) (storage.SealedKeySampleSet, error) {
 	if fake, ok := o.fake.(interface {
 		SampleSealedKeys(context.Context, storage.SealedKeySampleRequest) (storage.SealedKeySampleSet, error)
@@ -7795,6 +7831,15 @@ func (o *sqliteStoreOverlay) SaveComparisonPolicy(a0 string, a1 string, a2 int64
 		return fake.SaveComparisonPolicy(a0, a1, a2, a3)
 	}
 	return o.base().SaveComparisonPolicy(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) SaveControllerScaleStateIfPrimaryLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 storage.ControllerScaleState) (bool, storage.ControllerScaleState, error) {
+	if fake, ok := o.fake.(interface {
+		SaveControllerScaleStateIfPrimaryLeaseHeld(context.Context, string, uint64, storage.ControllerScaleState) (bool, storage.ControllerScaleState, error)
+	}); ok {
+		return fake.SaveControllerScaleStateIfPrimaryLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().SaveControllerScaleStateIfPrimaryLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) SaveCorrelationRuleset(a0 *storage.CorrelationRuleset) error {

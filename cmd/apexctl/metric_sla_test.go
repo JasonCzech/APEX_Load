@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/runcontract"
 )
 
 func apexctlMetricSLAResult(id, status, severity string, observed float64) analysis.MetricSLAResult {
@@ -294,5 +296,84 @@ func TestMetricSLATextIsCutOnCharacterBoundaries(t *testing.T) {
 	}
 	if got := metricSLAValueText(5, " ms "); got != "5 ms" {
 		t.Fatalf("unit not trimmed: %q", got)
+	}
+}
+
+// Metric SLA results of an active run are provisional: apexctl status must
+// say so and never present them as a verdict, and run/wait summaries must not
+// carry them.
+func TestStatusTreatsProvisionalMetricSLAResultsAsProvisional(t *testing.T) {
+	computed := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	live := &runcontract.SLABreachReport{
+		TestID: "test-1", Status: "RUNNING",
+		MetricSLAResults:     []analysis.MetricSLAResult{apexctlMetricSLAResult("route-latency", analysis.MetricSLAStatusFail, "fail", 180)},
+		MetricSLAProvisional: &runcontract.MetricSLAProvisional{Complete: true, ComputedAt: computed},
+	}
+	label := statusSLALabel(live)
+	if strings.Contains(label, "passing") || strings.Contains(label, "breached") || !strings.Contains(label, "provisional") {
+		t.Fatalf("label for a provisional breach = %q", label)
+	}
+	live.MetricSLAResults[0] = apexctlMetricSLAResult("route-latency", analysis.MetricSLAStatusPass, "fail", 20)
+	if label := statusSLALabel(live); strings.Contains(label, "passing") || !strings.Contains(label, "provisional") {
+		t.Fatalf("label for a provisional pass = %q", label)
+	}
+	out := statusJSONOutput(live, false)
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"metric_sla_provisional":{`) || !strings.Contains(string(encoded), `"metric_sla_results"`) || out["failed"] != false {
+		t.Fatalf("status JSON = %s", encoded)
+	}
+	if finalMetricSLAResults(live) != nil {
+		t.Fatal("provisional results were treated as final")
+	}
+
+	// A finished run: the same results are the verdict.
+	final := &runcontract.SLABreachReport{TestID: "test-1", Status: "COMPLETE", MetricSLAResults: live.MetricSLAResults}
+	if label := statusSLALabel(final); label != "passing" {
+		t.Fatalf("label for a final pass = %q", label)
+	}
+	if _, ok := statusJSONOutput(final, false)["metric_sla_provisional"]; ok {
+		t.Fatal("a final answer carried a provisional block")
+	}
+	if len(finalMetricSLAResults(final)) != 1 {
+		t.Fatal("final results dropped")
+	}
+	// A transaction SLA verdict beside provisional metric results keeps its
+	// own wording.
+	live.SLAEvaluated = true
+	if label := statusSLALabel(live); !strings.HasPrefix(label, "passing") || !strings.Contains(label, "provisional") {
+		t.Fatalf("label with a live transaction verdict = %q", label)
+	}
+}
+
+func TestRunSummaryIgnoresProvisionalMetricSLAResults(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/scripts", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"script-1"}`))
+	})
+	mux.HandleFunc("/api/v1/tests", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"test-1"}`))
+	})
+	mux.HandleFunc("/api/v1/tests/test-1/start", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("/api/v1/tests/test-1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"test-1","status":"COMPLETE"}`))
+	})
+	// A replica that still answers with the live shape after the run ended.
+	mux.HandleFunc("/api/v1/tests/test-1/sla-status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"test_id":"test-1","status":"STOPPING","sla_evaluated":false,"sla_breached":false,"metric_sla_provisional":{"complete":true,"partial_window":false,"computed_at":"2026-12-05T12:00:00Z"},"metric_sla_results":[{"sla":{"id":"route-latency","family":"network_latency","metric":"latency_ms","unit":"ms","statistic":"avg","comparator":"lte","threshold":100,"severity":"fail","enabled":true,"provenance":"system_default"},"status":"fail","observed":180,"unit":"ms","series_evaluated":1,"series_breached":1,"series_not_evaluated":0,"coverage_pct":100,"message":""}]}`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	result, err := NewApiClient(server.URL).runPreparedTestContext(t.Context(), "script.json", []byte(`{"name":"test"}`), 1, "1s", "0s", "json", nil)
+	if err != nil {
+		t.Fatalf("err = %v, want no failure from provisional results", err)
+	}
+	if result == nil || result.SLASummary == nil || len(result.SLASummary.MetricSLAResults) != 0 {
+		t.Fatalf("result = %#v, want no provisional metric SLA results in the summary", result)
 	}
 }
