@@ -132,7 +132,7 @@ func buildPowerBITransactionRows(report *RunArchiveReport, publishID string, pub
 			if sla, ok := report.SLARows[name]; ok {
 				row["has_sla"] = sla.HasSLA
 				row["sla_ms"] = sla.SLAMs
-				row["sla_result"] = sla.ResultKind
+				row["sla_result"] = legacySLAResultKind(sla.ResultKind)
 			}
 			mix = report.NetworkPhases.VersionMixByAction[name]
 		}

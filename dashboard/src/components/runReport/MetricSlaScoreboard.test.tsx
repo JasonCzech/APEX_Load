@@ -58,7 +58,7 @@ describe('MetricSlaScoreboard', () => {
     )
     const section = container.querySelector('section[data-report-focus="metric-slas"]')
     expect(section?.getAttribute('aria-label')).toBe('Metric SLAs')
-    expect(statusTexts()).toEqual(['SLA status: Fail', 'SLA status: Warn', 'SLA status: Not evaluated', 'SLA status: Pass'])
+    expect(statusTexts()).toEqual(['SLA status: Fail', 'SLA status: Missed — warning only', 'SLA status: Not observed', 'SLA status: Pass'])
     const headers = Array.from(container.querySelectorAll('table.run-report-table > thead th')).map(th => th.textContent?.replace(/[↑↓]/g, '').trim())
     expect(headers).toEqual(['Result', 'Metric SLA', 'Observed', 'Limit', 'Series', 'Severity', 'Origin'])
     const failRow = bodyRows()[0]
@@ -86,7 +86,8 @@ describe('MetricSlaScoreboard', () => {
       />,
     )
     const select = container.querySelector<HTMLSelectElement>('select[aria-label="Filter by metric SLA result"]')!
-    expect(Array.from(select.options).map(option => option.textContent)).toEqual(['All results', 'Fail', 'Warn', 'Not evaluated', 'Pass'])
+    // The page's one SLA vocabulary (metricVocabulary slaStatusLabel), as in the result column.
+    expect(Array.from(select.options).map(option => option.textContent)).toEqual(['All results', 'Fail', 'Missed — warning only', 'Not observed', 'Pass'])
     await act(async () => {
       select.value = 'pass'
       select.dispatchEvent(new Event('change', { bubbles: true }))
@@ -103,7 +104,7 @@ describe('MetricSlaScoreboard', () => {
       setter?.call(input, 'cpu')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    expect(statusTexts()).toEqual(['SLA status: Warn'])
+    expect(statusTexts()).toEqual(['SLA status: Missed — warning only'])
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
       setter?.call(input, '')
@@ -111,7 +112,7 @@ describe('MetricSlaScoreboard', () => {
     })
     const resultSort = Array.from(container.querySelectorAll<HTMLButtonElement>('button.run-report-table-sort')).find(button => button.textContent?.startsWith('Result'))!
     await act(async () => resultSort.click())
-    expect(statusTexts()).toEqual(['SLA status: Pass', 'SLA status: Warn', 'SLA status: Fail'])
+    expect(statusTexts()).toEqual(['SLA status: Pass', 'SLA status: Missed — warning only', 'SLA status: Fail'])
     expect(resultSort.closest('th')?.getAttribute('aria-sort')).toBe('descending')
   })
 

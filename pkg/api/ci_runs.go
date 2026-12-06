@@ -2493,6 +2493,13 @@ func ciRunTerminal(status string) bool {
 	}
 }
 
+// The live goal check's latency and error-rate details; the report verdict
+// matches them to its own latency and error-rate reasons.
+const (
+	goalLatencyBreachDetail   = "P95 latency breached threshold"
+	goalErrorRateBreachDetail = "Error percentage breached threshold"
+)
+
 func ciLiveSLABreach(status *GoalStatus) (bool, []string) {
 	if status == nil {
 		return false, nil
@@ -2502,7 +2509,7 @@ func ciLiveSLABreach(status *GoalStatus) (bool, []string) {
 		breached bool
 		detail   string
 	}{
-		{status.LatencyBreached, "P95 latency breached threshold"}, {status.ErrorBreached, "Error percentage breached threshold"},
+		{status.LatencyBreached, goalLatencyBreachDetail}, {status.ErrorBreached, goalErrorRateBreachDetail},
 		{status.ErrorCountBreached, "Total error count breached threshold"}, {status.ServerProcessingBreached, "Server processing time breached threshold"}, {status.TransferBreached, "Transfer time breached threshold"},
 		{status.LCPBreached, "Largest Contentful Paint breached threshold"}, {status.INPBreached, "Interaction to Next Paint breached threshold"}, {status.CLSBreached, "Cumulative Layout Shift breached threshold"},
 		{status.ThrottledRequestsBreached, "Event Hubs throttled requests breached threshold"}, {status.EndToEndLatencyBreached, "Event Hubs end-to-end latency breached threshold"}, {status.PartitionSkewBreached, "Event Hubs partition skew breached threshold"},

@@ -385,6 +385,7 @@ func reportTransactionSLARuleResults(report *RunArchiveReport) []TransactionSLAR
 // status (and optional explanation), recomputing the conditional/failed styling
 // flags from the override label.
 func applyVerdictOverride(status, explanation string, base ReportVerdict) ReportVerdict {
+	// The computed verdict's reasons and note are intentionally not carried over: they explain the computed result, not the analyst's.
 	override := ReportVerdict{Status: strings.TrimSpace(status)}
 	switch strings.ToLower(override.Status) {
 	case "fail", "failed":

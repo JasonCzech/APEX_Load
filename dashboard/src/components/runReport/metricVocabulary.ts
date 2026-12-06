@@ -41,6 +41,86 @@ export const SLA_SCOREBOARD_LABEL = 'SLA scoreboard'
 /** The placeholder for a metric with no value (reportPresentation's MISSING_VALUE). */
 const MISSING = '—'
 
+/**
+ * One SLA status vocabulary for every SLA table on the page: the transaction
+ * scoreboard, the metric SLAs, their filters and the rail. `warn` is a pass
+ * within 10% of the limit (a metric SLA's warning-only limit that was missed
+ * reads as such); `not_observed` had no samples to judge; `no_sla` had no rule.
+ */
+export type SlaStatusKind = 'pass' | 'warn' | 'fail' | 'not_observed' | 'no_sla'
+
+/** Worst first: the scoreboard's default order. */
+export const SLA_STATUS_KINDS: readonly SlaStatusKind[] = ['fail', 'warn', 'pass', 'not_observed', 'no_sla']
+
+export interface SlaStatusDetail {
+  /** `warn`: the observed value as a percentage of the limit ("Pass — near limit (94%)"). */
+  nearLimitPct?: number
+  /** `fail`: only the error-rate limit failed. */
+  errorRate?: boolean
+  /** `warn` on a metric SLA whose limit is warning-only: the limit was missed. */
+  warningOnly?: boolean
+}
+
+/** The one label of an SLA status; without detail it is the filter's word for the kind. */
+export function slaStatusLabel(kind: SlaStatusKind, detail: SlaStatusDetail = {}): string {
+  switch (kind) {
+    case 'pass': return 'Pass'
+    case 'warn':
+      if (detail.warningOnly) return 'Missed — warning only'
+      return typeof detail.nearLimitPct === 'number' && Number.isFinite(detail.nearLimitPct)
+        ? `Pass — near limit (${Math.round(detail.nearLimitPct)}%)`
+        : 'Pass — near limit'
+    case 'fail': return detail.errorRate ? 'Fail — error rate' : 'Fail'
+    case 'not_observed': return 'Not observed'
+    default: return 'No SLA'
+  }
+}
+
+/**
+ * A transaction SLA row's kind. Older archives say `na` for both an SLA with
+ * no samples and no SLA at all; a row with no volume, or the "Not evaluated"
+ * result, had nothing to judge.
+ */
+export function slaRowStatusKind(row: { result_kind?: string; result?: string; volume?: number }): SlaStatusKind {
+  switch (row.result_kind) {
+    case 'pass':
+    case 'warn':
+    case 'fail':
+    case 'not_observed':
+    case 'no_sla':
+      return row.result_kind
+    case 'na':
+      return row.volume === 0 || row.result === 'Not evaluated' ? 'not_observed' : 'no_sla'
+    default:
+      return 'no_sla'
+  }
+}
+
+/**
+ * A transaction SLA row's one label: a near-limit pass carries its P95 as a
+ * percentage of the limit, and a failure of the error-rate limit alone says so.
+ */
+export function slaRowStatusLabel(row: { result_kind?: string; result?: string; volume?: number; p95_ms?: number; sla_ms?: number; has_sla?: boolean; limit_pct?: number | null }): string {
+  const kind = slaRowStatusKind(row)
+  const limit = row.has_sla ? row.sla_ms : undefined
+  // The controller's percentage when it sent one; an older archive's from the row.
+  const nearLimitPct = kind !== 'warn' ? undefined
+    : typeof row.limit_pct === 'number' ? row.limit_pct
+      : limit && limit > 0 && row.p95_ms && row.p95_ms > 0 ? row.p95_ms / limit * 100 : undefined
+  return slaStatusLabel(kind, { nearLimitPct, errorRate: kind === 'fail' && /error rate/i.test(row.result ?? '') })
+}
+
+/** A metric SLA result's kind (pkg/analysis statuses). */
+export function metricSlaStatusKind(status: string | undefined): SlaStatusKind {
+  switch (status) {
+    case 'pass': return 'pass'
+    case 'fail': return 'fail'
+    case 'warning': return 'warn'
+    case 'not_applicable': return 'no_sla'
+    default: return 'not_observed'
+  }
+}
+
 export function metricUnit(id: MetricId): string {
   return METRICS[id][1]
 }

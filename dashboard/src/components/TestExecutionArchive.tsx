@@ -2250,7 +2250,8 @@ export default function TestExecutionArchive({
                 <div className="tx-section archive-drilldown-section">
               <div className="archive-section-header archive-section-header-stack">
                 <div>
-                  <h3 className="chart-title">Transaction drill-down</h3>
+                  {/* Embedded in the Run Results Events card, which carries the title. */}
+                  {!embedded && <h3 className="chart-title">Transaction drill-down</h3>}
                   <p className="archive-section-copy">Sample archived events for the selected {archivePopulation === 'transaction' ? 'named transaction' : archivePopulation === 'unknown' ? 'unclassified legacy record' : 'request / action'}.</p>
                 </div>
                 <div className="archive-filter-bar">

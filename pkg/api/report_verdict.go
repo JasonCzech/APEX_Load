@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -43,6 +44,13 @@ type ReportVerdict struct {
 	Conditional bool   `json:"conditional"`
 	Failed      bool   `json:"failed"`
 	Explanation string `json:"explanation"`
+	// Reasons names each failing criterion behind a Fail verdict, latency
+	// first, then error rate, then metric SLAs; Explanation is built from
+	// them.
+	Reasons []ReportVerdictReason `json:"reasons,omitempty"`
+	// Note flags a disagreement between this verdict and the end-of-run
+	// check.
+	Note string `json:"note,omitempty"`
 }
 
 // deriveReportVerdict separates acceptance from execution and evidence coverage.
@@ -53,35 +61,12 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 			Explanation: "No archived run evidence was available to evaluate this test."}
 	}
 
-	rollup := buildSLARollup(buildSLAComplianceRowMap(report))
-	slaBreached := rollup.Failed > 0
-	var slaDetails []string
-	var panelConfigured, panelEvaluated, panelUnevaluated bool
-	if report.Manifest != nil {
-		slaBreached = slaBreached || report.Manifest.SLABreached
-		slaDetails = report.Manifest.SLADetails
-	}
-	if report.DashboardPanels != nil {
-		for _, dashboard := range report.DashboardPanels.Dashboards {
-			for _, panel := range dashboard.Panels {
-				panelConfigured = panelConfigured || panel.ThresholdConfigured || panel.ThresholdEvaluated
-				panelEvaluated = panelEvaluated || panel.ThresholdEvaluated
-				panelUnevaluated = panelUnevaluated || (panel.ThresholdConfigured && !panel.ThresholdEvaluated)
-				if !panel.ThresholdBreached {
-					continue
-				}
-				slaBreached = true
-				slaDetails = compactNonEmptyStrings(append(slaDetails, importedPanelBreachDetail(dashboard.Title, panel.Title, panel.ThresholdDetail))...)
-			}
-		}
-	}
+	sla := assessReportSLA(report)
+	rollup := sla.rollup
+	panelConfigured, panelEvaluated, panelUnevaluated := sla.panelConfigured, sla.panelEvaluated, sla.panelUnevaluated
 
-	if slaBreached {
-		explanation := "One or more SLA targets were breached during the run."
-		if len(slaDetails) > 0 {
-			explanation = "SLA breached: " + strings.Join(slaDetails, "; ") + "."
-		}
-		return ReportVerdict{Status: reportVerdictFail, Failed: true, Explanation: explanation}
+	if sla.breached {
+		return ReportVerdict{Status: reportVerdictFail, Failed: true, Explanation: sla.explanation(), Reasons: sla.reasons, Note: sla.note}
 	}
 	if report.Manifest != nil && monitoringAcceptanceIncomplete(report.Manifest) {
 		return ReportVerdict{Status: reportVerdictConditional, Conditional: true, Explanation: "Required monitoring evidence or configured monitoring criteria were incomplete."}
@@ -247,15 +232,28 @@ func deriveReportFindings(report *RunArchiveReport) []ReportFinding {
 	}
 	findings := make([]ReportFinding, 0, reportMaxAutoFindings)
 
-	if report.Manifest != nil && report.Manifest.SLABreached {
+	// The SLA breach comes from the same assessment as the verdict, so it is
+	// raised whenever the verdict fails for an SLA reason, and listed first.
+	if sla := assessReportSLA(report); sla.breached {
 		observed := "One or more SLA targets were breached during the run."
-		if len(report.Manifest.SLADetails) > 0 {
-			observed = strings.Join(report.Manifest.SLADetails, "; ") + "."
+		evidence := ""
+		switch {
+		case len(sla.reasons) > 0:
+			observed = sla.explanation()
+			if len(sla.manifestDetails) > 0 {
+				evidence = "End-of-run check: " + strings.Join(sla.manifestDetails, "; ") + "."
+			}
+		case len(sla.manifestDetails) > 0 || len(sla.panelDetails) > 0:
+			observed = strings.Join(compactNonEmptyStrings(append(append([]string(nil), sla.manifestDetails...), sla.panelDetails...)...), "; ") + "."
+		}
+		if sla.note != "" {
+			evidence = strings.TrimSpace(evidence + " " + sla.note)
 		}
 		findings = append(findings, ReportFinding{
 			Title:    "SLA target breached",
 			Severity: "major",
 			Observed: observed,
+			Evidence: evidence,
 			Impact:   "Service-level objectives were not met; remediation is required before certification.",
 		})
 	}
@@ -409,7 +407,10 @@ type SLAComplianceRow struct {
 	HasSLA     bool    `json:"has_sla"`
 	ErrorPct   float64 `json:"error_pct"`
 	Result     string  `json:"result"`
-	ResultKind string  `json:"result_kind"` // "pass" | "warn" | "fail" | "na"
+	ResultKind string  `json:"result_kind"` // "pass" | "warn" | "fail" | "not_observed" | "no_sla"
+	// LimitPct is the p95 as a percentage of the latency SLA, when one was
+	// configured and the transaction was observed.
+	LimitPct *float64 `json:"limit_pct,omitempty"`
 	// PercentileQuality is the transaction row's: "approximate" when its
 	// percentiles came from the duration sketch.
 	PercentileQuality string `json:"percentile_quality,omitempty"`
@@ -481,7 +482,8 @@ func buildSLAComplianceRows(report *RunArchiveReport) []SLAComplianceRow {
 			SLAMs:    slaMs,
 			HasSLA:   hasSLA,
 		}
-		row.Result, row.ResultKind = evaluateSLARow(stats, hasSLA, slaMs, hasErrLimit, maxErrPct)
+		evaluation := evaluateSLARow(stats, hasSLA, slaMs, hasErrLimit, maxErrPct)
+		row.Result, row.ResultKind, row.LimitPct = evaluation.Label, evaluation.Kind, evaluation.LimitPct
 		row.PercentileQuality = stats.PercentileQuality
 		if rt, ok := rtByTx[strings.ToLower(strings.TrimSpace(name))]; ok {
 			thr := rt.ThresholdMs
@@ -514,8 +516,8 @@ func buildSLAComplianceRows(report *RunArchiveReport) []SLAComplianceRow {
 			Volume:                         0,
 			HasSLA:                         hasSLA,
 			SLAMs:                          slaMs,
-			Result:                         "Not observed",
-			ResultKind:                     "not_observed",
+			Result:                         slaRowLabelNotObserved,
+			ResultKind:                     slaRowKindNotObserved,
 			ResponseTimeSLAMs:              &thr,
 			ResponseTimeSLARequiredMetPct:  &reqPct,
 			ResponseTimeSLAStatus:          rt.Status,
@@ -618,32 +620,72 @@ func reportGoalThresholds(report *RunArchiveReport) (slaMs float64, hasSLA bool,
 	return slaMs, hasSLA, maxErrPct, hasErrLimit
 }
 
-// evaluateSLARow returns the per-transaction result pill text and its kind. A
-// transaction fails on a p95 over the SLA or an error rate over the limit;
-// within 10% of the SLA p95 is flagged as a warning; otherwise it passes. With
-// no latency SLA configured the result is "—" unless the error limit is broken.
-func evaluateSLARow(stats RunArchiveActionStats, hasSLA bool, slaMs float64, hasErrLimit bool, maxErrPct float64) (string, string) {
+// SLA row kinds: the closed set every SLA row, on the page and in every
+// export, is labelled from.
+const (
+	slaRowKindPass        = "pass"
+	slaRowKindWarn        = "warn"
+	slaRowKindFail        = "fail"
+	slaRowKindNotObserved = "not_observed"
+	slaRowKindNoSLA       = "no_sla"
+
+	slaRowLabelNotObserved = "Not observed"
+	slaRowLabelNoSLA       = "No SLA"
+
+	// slaRowNearLimitPct is the share of the latency SLA at or above which a
+	// passing row is flagged as near its limit.
+	slaRowNearLimitPct = 90
+)
+
+// slaRowEvaluation is one row's result: its kind, the label every export
+// prints for it, and the p95 as a percentage of the latency SLA.
+type slaRowEvaluation struct {
+	Kind     string
+	Label    string
+	LimitPct *float64
+}
+
+// evaluateSLARow judges one transaction. It fails on a p95 over the SLA or an
+// error rate over the limit; at or above 90% of the SLA it passes near its
+// limit; otherwise it passes. A row with no rule is "No SLA" and a row with a
+// rule but no samples is "Not observed".
+func evaluateSLARow(stats RunArchiveActionStats, hasSLA bool, slaMs float64, hasErrLimit bool, maxErrPct float64) slaRowEvaluation {
+	if !hasSLA && !hasErrLimit {
+		return slaRowEvaluation{Kind: slaRowKindNoSLA, Label: slaRowLabelNoSLA}
+	}
 	if stats.Transactions == 0 {
-		return "Not evaluated", "na"
+		return slaRowEvaluation{Kind: slaRowKindNotObserved, Label: slaRowLabelNotObserved}
 	}
 	errorFail := hasErrLimit && stats.ErrorPct > maxErrPct
-	if !hasSLA {
-		if errorFail {
-			return "Fail — error rate", "fail"
+	// The near-limit cutoff and the label read the same rounded percentage
+	// the row returns, so 89.96% is 90.0% everywhere.
+	var limitPct *float64
+	pct := 0.0
+	if hasSLA {
+		pct = math.Round(stats.P95Ms/slaMs*1000) / 10
+		if reportReasonFinite(pct) {
+			limitPct = &pct
 		}
-		if hasErrLimit {
-			return "Pass", "pass"
-		}
-		return "—", "na"
 	}
-	if stats.P95Ms > slaMs || errorFail {
-		return "Fail", "fail"
+	switch {
+	case hasSLA && stats.P95Ms > slaMs:
+		return slaRowEvaluation{Kind: slaRowKindFail, Label: "Fail", LimitPct: limitPct}
+	case errorFail:
+		return slaRowEvaluation{Kind: slaRowKindFail, Label: "Fail — error rate", LimitPct: limitPct}
+	case hasSLA && pct >= slaRowNearLimitPct:
+		return slaRowEvaluation{Kind: slaRowKindWarn, Label: fmt.Sprintf("Pass — near limit (%.0f%%)", pct), LimitPct: limitPct}
 	}
-	pct := stats.P95Ms / slaMs * 100
-	if pct >= 90 {
-		return fmt.Sprintf("Pass — %.0f%% of SLA", pct), "warn"
+	return slaRowEvaluation{Kind: slaRowKindPass, Label: "Pass", LimitPct: limitPct}
+}
+
+// legacySLAResultKind folds the two "not judged" kinds back into "na" for the
+// published contracts (agent brief, Power BI) that predate the split.
+func legacySLAResultKind(kind string) string {
+	switch kind {
+	case slaRowKindNotObserved, slaRowKindNoSLA:
+		return "na"
 	}
-	return "Pass", "pass"
+	return kind
 }
 
 func reportExecutionLabel(reason string) string {

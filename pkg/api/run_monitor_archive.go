@@ -482,13 +482,19 @@ func (tr *TestRunner) persistRunMonitorArchive(project, run string, record *stor
 		manifest.MonitorRuleResults = append(manifest.MonitorRuleResults, result)
 		if result.Status == "fail" {
 			manifest.SLABreached = true
-			manifest.SLADetails = compactNonEmptyStrings(append(manifest.SLADetails, "Monitoring metric "+rule.Metric+" breached its configured criterion")...)
+			manifest.SLADetails = compactNonEmptyStrings(append(manifest.SLADetails, monitorRuleBreachDetail(rule.Metric))...)
 		}
 		if result.Status == "pass" || result.Status == "fail" || result.Status == "warning" {
 			manifest.SLAEvaluated = true
 		}
 	}
 	return nil
+}
+
+// monitorRuleBreachDetail is the end-of-run detail a failed monitor rule
+// records; the report verdict matches it to the rule's own reason.
+func monitorRuleBreachDetail(metric string) string {
+	return "Monitoring metric " + metric + " breached its configured criterion"
 }
 
 func persistRunMonitorManagementArchive(ctx context.Context, project, run string, store storage.RunMonitorStore, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, budget *archiveOutputBudget, packs map[string]string, reserve int64, truncatedSources map[string]bool) error {

@@ -73,7 +73,6 @@
 }
 
 .run-report-export-actions,
-.run-report-compare-controls,
 .run-report-table-controls {
   display: flex;
   align-items: center;
@@ -281,6 +280,23 @@
   color: var(--text-muted);
 }
 
+.run-report-scoreboard-other th {
+  text-align: left;
+  font-weight: 600;
+}
+
+/* A one-to-one wrapper's request, beneath its transaction. */
+.run-report-scoreboard-nested td,
+.run-report-group-breakdown-nested th,
+.run-report-group-breakdown-nested td {
+  color: var(--text-muted);
+}
+
+.run-report-scoreboard-nested td.tx-name,
+.run-report-group-breakdown-nested th {
+  padding-left: 24px;
+}
+
 .run-report-override {
   margin-top: 10px;
 }
@@ -292,9 +308,7 @@
   gap: 10px;
 }
 
-.run-report-override-compact label,
-.run-report-override-grid label,
-.run-report-compare-controls label {
+.run-report-override-compact label {
   display: grid;
   gap: 4px;
   color: var(--text-muted);
@@ -304,9 +318,6 @@
 
 .run-report-override-compact select,
 .run-report-override-compact textarea,
-.run-report-override-grid select,
-.run-report-override-grid textarea,
-.run-report-compare-controls input,
 .run-report-table-controls input,
 .run-report-table-controls select {
   min-height: 34px;
@@ -726,8 +737,7 @@
   padding: 2px 0;
 }
 
-.transaction-sla-select,
-.run-report-row-link-btn {
+.transaction-sla-select {
   border: 0;
   padding: 0;
   background: transparent;
@@ -738,8 +748,7 @@
   cursor: pointer;
 }
 
-.transaction-sla-select:hover,
-.run-report-row-link-btn:hover {
+.transaction-sla-select:hover {
   text-decoration: underline;
 }
 
@@ -756,15 +765,13 @@
   font-size: 14px;
 }
 
-.run-report-drilldown ul,
-.run-report-diagnostic-list {
+.run-report-drilldown ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.run-report-drilldown li,
-.run-report-diagnostic-list li {
+.run-report-drilldown li {
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -772,8 +779,7 @@
   border-top: 1px solid var(--border);
 }
 
-.run-report-drilldown li:first-child,
-.run-report-diagnostic-list li:first-child {
+.run-report-drilldown li:first-child {
   border-top: 0;
 }
 
@@ -820,32 +826,28 @@
   background: var(--bg-card);
 }
 
-.run-report-diagnostic-grid,
-.run-report-compare-deltas {
+.run-report-diagnostic-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 10px;
   margin-top: 12px;
 }
 
-.run-report-diagnostic-grid div,
-.run-report-compare-delta {
+.run-report-diagnostic-grid div {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 12px;
   background: var(--bg-secondary);
 }
 
-.run-report-diagnostic-grid span,
-.run-report-compare-delta span {
+.run-report-diagnostic-grid span {
   display: block;
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 700;
 }
 
-.run-report-diagnostic-grid strong,
-.run-report-compare-delta strong {
+.run-report-diagnostic-grid strong {
   display: block;
   margin-top: 5px;
   color: var(--text-primary);
@@ -1012,17 +1014,7 @@
   flex-wrap: wrap;
 }
 
-.run-report-pagination-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 10px;
-  flex-wrap: wrap;
-}
-
-.run-report-page select,
-.run-report-compare input {
+.run-report-page select {
   max-width: 100%;
   padding: 6px 8px;
   border: 1px solid var(--border);
@@ -1099,14 +1091,6 @@
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.35;
-}
-
-.run-report-compare-controls label {
-  min-width: 0;
-  max-width: 100%;
-}
-.run-report-compare-controls select {
-  max-width: min(520px, 100%);
 }
 
 #result-panel-performance .tx-table td:first-child {
@@ -1198,19 +1182,18 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.release-readiness ul {
-  margin: 8px 0 0;
+.run-report-findings-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 8px;
   padding-left: 20px;
 }
-.release-readiness ul ul {
-  margin-top: 4px;
+.run-report-findings-list li {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
-.release-readiness li + li {
-  margin-top: 6px;
-}
-.run-report-next-steps p .btn {
+.run-report-findings-list li > * + * {
   margin-left: 8px;
-  vertical-align: baseline;
 }
 .run-execution-outcome {
   border-left: 3px solid var(--border);
@@ -1642,10 +1625,9 @@
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 }
 
-.run-report-commentary-summary {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
+.run-report-review-drawer {
+  display: grid;
+  gap: 14px;
 }
 
 .run-report-commentary-actions {
@@ -1673,7 +1655,6 @@
 
 @media (width <= 760px) {
   .run-report-toolbar,
-  .run-report-verdict-main,
   .run-report-section-heading {
     flex-direction: column;
     align-items: stretch;
@@ -1718,5 +1699,40 @@
 
   .run-report-context label {
     flex-wrap: wrap;
+  }
+}
+
+/* The rail's facts strip: the run's reference and ID, to copy. */
+.run-report-rail-facts {
+  margin: 0 0 12px;
+}
+
+/*
+ * Below the two-column width the details rail overlays the report from the
+ * right edge instead of stacking under it, and its restore control stays
+ * within reach at the bottom right.
+ */
+@media (width <= 1320px) {
+  body .run-report-page .workspace-companion-layout > .settings-right-rail {
+    position: fixed;
+    top: 64px;
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-popover, 120);
+    width: min(360px, 100vw);
+    max-height: none;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    border-left: 1px solid var(--border);
+    background: var(--bg-primary);
+    box-shadow: -8px 0 24px rgb(0 0 0 / 18%);
+  }
+
+  body .run-report-page .workspace-companion-layout > .settings-right-rail-restore {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: var(--z-popover, 120);
+    width: auto;
   }
 }

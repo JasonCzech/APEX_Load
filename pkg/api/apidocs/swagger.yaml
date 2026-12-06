@@ -22377,6 +22377,10 @@ paths:
                             format: double
                           has_sla:
                             type: boolean
+                          limit_pct:
+                            type: number
+                            format: double
+                            nullable: true
                           max_ms:
                             type: number
                             format: double
@@ -23435,6 +23439,33 @@ paths:
                           type: string
                         failed:
                           type: boolean
+                        note:
+                          type: string
+                        reasons:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              criterion:
+                                type: string
+                              evaluated:
+                                type: integer
+                                format: int64
+                              failed:
+                                type: integer
+                                format: int64
+                              kind:
+                                type: string
+                              limit:
+                                type: number
+                                format: double
+                              unit:
+                                type: string
+                              worst:
+                                type: object
+                                description: 'Go type: ReportVerdictReasonWorst'
+                                additionalProperties: true
+                                nullable: true
                         status:
                           type: string
                       nullable: true
@@ -573973,6 +574004,10 @@ paths:
                           format: double
                         has_sla:
                           type: boolean
+                        limit_pct:
+                          type: number
+                          format: double
+                          nullable: true
                         max_ms:
                           type: number
                           format: double
@@ -575452,6 +575487,51 @@ paths:
                         type: string
                       failed:
                         type: boolean
+                      note:
+                        type: string
+                      reasons:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            criterion:
+                              type: string
+                            evaluated:
+                              type: integer
+                              format: int64
+                            failed:
+                              type: integer
+                              format: int64
+                            kind:
+                              type: string
+                            limit:
+                              type: number
+                              format: double
+                            unit:
+                              type: string
+                            worst:
+                              type: object
+                              properties:
+                                name:
+                                  type: string
+                                over_pct:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                value:
+                                  type: number
+                                  format: double
+                              required:
+                                - name
+                                - value
+                              nullable: true
+                          required:
+                            - criterion
+                            - evaluated
+                            - failed
+                            - kind
+                            - limit
+                            - unit
                       status:
                         type: string
                     required:

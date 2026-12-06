@@ -1,21 +1,12 @@
-import { useState, type MouseEvent } from 'react'
-import {
-  parseAppViewFromHash,
-  scopeAppViewToWorkspace,
-  viewToLocationHash,
-  workspaceScopeForAppView,
-} from '../../appRouting'
+import { useEffect, useRef, useState } from 'react'
 import type {
-  ReportAnnotations,
   RunArchiveActionStats,
   RunArchiveAnalysisEdge,
   RunArchiveAnalysisNode,
   RunArchiveAnalysisResponse,
   RunArchiveAnalysisStats,
   RunArchiveLoadLevelSummary,
-  RunArchiveReport,
   RunArchiveSLARow,
-  TestRunManifest,
   TestSummary,
   TransactionEvent,
   TransactionResponseTimeSLAResult,
@@ -24,21 +15,18 @@ import type { MetricSLAResult } from '../../types/metricSla'
 import type { LinkedExemplar } from '../../types/rca'
 import type { RunArchiveAnatomyRequest } from '../../types/timeAnatomy'
 import { formatDateTime } from '../../utils/dateTime'
-import { formatImportProvenanceSummary } from '../../utils/importProvenance'
 import { formatFixed } from '../../utils/numberFormat'
 import type { ComparisonRow, ComparisonSnapshot } from '../baselineComparison/model'
 import { difference, measurementValue, number, withUnit } from '../baselineComparison/model'
 import PercentileQualityMark from '../PercentileQualityMark'
 import ReferenceKeyBadge from '../ReferenceKeyBadge'
-import StatusBadge from '../StatusBadge'
 import { formatTransactionSlaSourceLabel } from '../testExecutionChartModel'
+import EmptyState from '../ux/EmptyState'
 import WorkspaceCompanionRail, { type WorkspaceHelpTopic } from '../ux/WorkspaceCompanionRail'
-import { executionFacts, recordedNumber } from './executionPresentation'
+import { metricLabel, metricSlaStatusKind, slaRowStatusLabel, slaStatusLabel } from './metricVocabulary'
 import {
-  countMetricSlaResults,
   formatMetricSlaCoverage,
   formatMetricSlaValue,
-  metricSlaCountsText,
   metricSlaLimitText,
   metricSlaOriginLabel,
   metricSlaScopeText,
@@ -46,12 +34,9 @@ import {
   metricSlaSeriesNote,
   metricSlaSeriesSummary,
   metricSlaSeverityLabel,
-  metricSlaStatusLabel,
 } from '../metricSlaModel'
-import { metricLabel } from './metricVocabulary'
 import { MISSING_VALUE, type MetricPopulation } from './reportPresentation'
 import {
-  effectiveReportVerdict,
   formatMs,
   formatMsValue,
   formatNumber,
@@ -106,12 +91,14 @@ export type RunReportInspectorSelection =
       details?: string[]
     }
 
+/**
+ * The rail holds what the page does not: the selected row's details and
+ * contextual help, under a facts strip naming the run. The run's verdict,
+ * load, duration, confidence and entry points (export, notes, sign-off) are
+ * the page header's alone. It is collapsed until something is selected.
+ */
 interface Props {
   test: TestSummary
-  resolvedStatus: string
-  report: RunArchiveReport | null
-  manifest?: TestRunManifest | null
-  annotations: ReportAnnotations | null
   selection: RunReportInspectorSelection | null
   onClearSelection: () => void
   slaRows: RunArchiveSLARow[]
@@ -121,26 +108,24 @@ interface Props {
   loadingTransactions?: boolean
   collapsed: boolean
   onToggleCollapsed: () => void
+  /** Opens a collapsed rail: called when a selection asks for its details. */
+  onOpen?: () => void
   detailsFocusTrigger: number
   helpFocusTrigger: number
   defaultHelpTopic: WorkspaceHelpTopic
   activeHelpTopic?: WorkspaceHelpTopic | null
   onClearHelpTopic: () => void
   currentHash?: string
-  onEditScript?: (scriptId: string, projectId?: string, returnTo?: string) => void
-  onOpenScenario?: (scenarioId: string, projectId?: string, returnTo?: string) => void
-  onOpenNotes: () => void
-  onOpenExport: () => void
-  onEditSignOff?: () => void
   onFocusTimeAnatomy?: (transactionName: string) => void
   onOpenExemplars?: (transactionName?: string, population?: MetricPopulation) => void
   onOpenEventDrilldown?: (transactionName?: string, group?: string, population?: MetricPopulation) => void
-  onOpenSetupEvidence?: (subView?: 'runtime' | 'telemetry') => void
-  /** Every metric SLA outcome of the run (provider-pinned rules projected first). */
-  metricSlaResults?: readonly MetricSLAResult[]
-  onOpenMetricSlas?: () => void
   onOpenComparisonDetail?: (row: ComparisonRow) => void
   onSelectAnalysisItem?: (selection: RunReportInspectorSelection) => void
+}
+
+/** The width at which RunReportPage.css turns the rail into an overlay. */
+function railIsOverlay(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(width <= 1320px)').matches
 }
 
 const ANATOMY_PHASES: ReadonlyArray<[keyof RunArchiveAnatomyRequest['phases'], string]> = [
@@ -155,10 +140,6 @@ const ANATOMY_PHASES: ReadonlyArray<[keyof RunArchiveAnatomyRequest['phases'], s
 
 export default function RunReportRightRail({
   test,
-  resolvedStatus,
-  report,
-  manifest,
-  annotations,
   selection,
   onClearSelection,
   slaRows,
@@ -168,27 +149,75 @@ export default function RunReportRightRail({
   loadingTransactions = false,
   collapsed,
   onToggleCollapsed,
+  onOpen,
   detailsFocusTrigger,
   helpFocusTrigger,
   defaultHelpTopic,
   activeHelpTopic,
   onClearHelpTopic,
   currentHash = '',
-  onEditScript,
-  onOpenScenario,
-  onOpenNotes,
-  onOpenExport,
-  onEditSignOff,
   onFocusTimeAnatomy,
   onOpenExemplars,
   onOpenEventDrilldown,
-  onOpenSetupEvidence,
-  metricSlaResults = [],
-  onOpenMetricSlas,
   onOpenComparisonDetail,
   onSelectAnalysisItem,
 }: Props) {
   const [copiedToken, setCopiedToken] = useState('')
+
+  // A selection that asks for its details opens a collapsed rail. Only a new
+  // request does: collapsing the rail afterwards keeps it collapsed.
+  const openRef = useRef(onOpen)
+  openRef.current = onOpen
+  const seenTriggerRef = useRef(detailsFocusTrigger)
+  // Below the two-column width the rail is an overlay: a selection moves the
+  // focus into its details, and Escape closes it and returns the focus to the
+  // row that opened it.
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+  const focusDetailsRef = useRef(false)
+  useEffect(() => {
+    if (seenTriggerRef.current === detailsFocusTrigger) return
+    seenTriggerRef.current = detailsFocusTrigger
+    if (detailsFocusTrigger <= 0) return
+    if (railIsOverlay()) {
+      const active = document.activeElement
+      returnFocusRef.current = active instanceof HTMLElement && active !== document.body ? active : null
+      focusDetailsRef.current = true
+    }
+    if (collapsed) openRef.current?.()
+  }, [collapsed, detailsFocusTrigger])
+  useEffect(() => {
+    if (collapsed || !focusDetailsRef.current) return
+    focusDetailsRef.current = false
+    const details = document.querySelector<HTMLElement>('[data-testid="run-report-right-rail-details"]')
+    if (!details) return
+    if (!details.hasAttribute('tabindex')) details.tabIndex = -1
+    details.focus()
+  })
+  const focusRestoreRef = useRef(false)
+  const toggleRef = useRef(onToggleCollapsed)
+  toggleRef.current = onToggleCollapsed
+  useEffect(() => {
+    if (collapsed) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || !railIsOverlay()) return
+      const target = event.target instanceof Element ? event.target : null
+      if (!target?.closest('[data-testid="run-report-right-rail"]')) return
+      event.preventDefault()
+      const returnTo = returnFocusRef.current
+      returnFocusRef.current = null
+      toggleRef.current()
+      if (returnTo?.isConnected) returnTo.focus()
+      // The row is gone (re-rendered or scrolled away): the rail's own restore control keeps the focus.
+      else focusRestoreRef.current = true
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [collapsed])
+  useEffect(() => {
+    if (!collapsed || !focusRestoreRef.current) return
+    focusRestoreRef.current = false
+    document.querySelector<HTMLElement>('.settings-right-rail-restore')?.focus()
+  }, [collapsed])
 
   const copyText = async (value: string) => {
     if (!value) return
@@ -201,232 +230,32 @@ export default function RunReportRightRail({
   }
 
   const routeHash = currentHash || (typeof window !== 'undefined' ? window.location.hash : '') || `#/report/${encodeURIComponent(test.id)}`
-  const routeScope = workspaceScopeForAppView(parseAppViewFromHash(routeHash))
-  const crossProject = Boolean(test.project_id && routeScope.projectId && test.project_id !== routeScope.projectId)
-  const resolvedScope = {
-    projectId: test.project_id || routeScope.projectId,
-    applicationId: test.application_id || (crossProject ? undefined : routeScope.applicationId),
-    releaseId: test.release_id || (crossProject ? undefined : routeScope.releaseId),
-  }
 
-  const scenarioHref = test.scenario_id
-    ? viewToLocationHash(
-        scopeAppViewToWorkspace(
-          {
-            page: 'tests',
-            scenarioView: 'inspect',
-            scenarioId: test.scenario_id,
-            projectId: resolvedScope.projectId,
-            returnTo: routeHash,
-          },
-          resolvedScope,
-        ),
-      )
-    : ''
-
-  const handlePlainLink = (
-    event: MouseEvent<HTMLAnchorElement>,
-    action?: () => void,
-  ) => {
-    if (!action || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-      return
-    }
-    event.preventDefault()
-    action()
-  }
-
-  const renderDefaultSummary = () => {
-    const facts = executionFacts(test, report, manifest)
-    const verdict = effectiveReportVerdict(report, annotations)
-    const coveragePct = report?.completeness?.score_pct
-    const continueConflicts = manifest?.continue_on_error?.conflicts?.length ?? 0
-    const validityFindings = report?.manifest?.telemetry_validity_findings?.filter(item => !item.compliant) ?? []
-    const metricSlaSummary = metricSlaResults.length > 0 ? metricSlaCountsText(countMetricSlaResults(metricSlaResults)) : ''
-
-    return (
-      <div className="settings-right-rail-panel-body" data-testid="run-report-rail-default">
-        <div className="settings-companion-card">
-          <div className="settings-companion-card-header">
-            <div className="settings-companion-card-heading">
-              <h3 className="settings-companion-eyebrow">Run summary</h3>
-              <strong>{test.name || test.id}</strong>
-            </div>
-            <div className="settings-companion-badges">
-              <StatusBadge
-                status={resolvedStatus}
-                stoppedByOperator={report?.manifest?.termination_reason === 'operator_stopped'}
-              />
-              {test.imported_from && (
-                <span className="ux-type-chip" title={formatImportProvenanceSummary(test.imported_from)}>
-                  Imported
-                </span>
-              )}
-            </div>
-          </div>
-
-          <dl className="settings-help-kv">
-            {test.ref_key && (
-              <div>
-                <dt>Reference</dt>
-                <dd><ReferenceKeyBadge value={test.ref_key} /></dd>
-              </div>
-            )}
-            <div>
-              <dt>Run ID</dt>
-              <dd>
-                <code>{test.id.slice(0, 8)}…</code>{' '}
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => { void copyText(test.id) }}>
-                  {copiedToken === test.id ? 'Copied' : 'Copy'}
-                </button>
-              </dd>
-            </div>
-            <div>
-              <dt>Acceptance gate</dt>
-              <dd>
-                <strong>{verdict.status || MISSING_VALUE}</strong>
-                {annotations?.verdict_override ? ` (analyst: ${annotations.verdict_override})` : ''}
-              </dd>
-            </div>
-            {metricSlaSummary && (
-              <div>
-                <dt>Metric SLAs</dt>
-                <dd>
-                  {onOpenMetricSlas ? (
-                    <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenMetricSlas}>
-                      {metricSlaSummary}
-                    </button>
-                  ) : metricSlaSummary}
-                </dd>
-              </div>
-            )}
-            <div>
-              <dt>Load</dt>
-              <dd>{recordedNumber(facts.vusers)} configured · peak {facts.peak}</dd>
-            </div>
-            <div>
-              <dt>Duration</dt>
-              <dd>Planned {facts.duration || MISSING_VALUE} · elapsed {facts.lifecycleElapsed}</dd>
-            </div>
-            {report && (
-              <div>
-                <dt>Evidence coverage</dt>
-                <dd>{coveragePct !== undefined ? `${formatFixed(coveragePct, 0)}%` : MISSING_VALUE}</dd>
-              </div>
-            )}
-            {validityFindings.length > 0 && (
-              <div>
-                <dt>Telemetry health</dt>
-                <dd>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    onClick={() => onOpenSetupEvidence?.('telemetry')}
-                  >
-                    {validityFindings.length} {validityFindings.length === 1 ? 'stage warning' : 'stage warnings'}
-                  </button>
-                </dd>
-              </div>
-            )}
-            {continueConflicts > 0 && (
-              <div>
-                <dt>Continue on error</dt>
-                <dd>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    onClick={() => onOpenSetupEvidence?.('runtime')}
-                  >
-                    {continueConflicts} {continueConflicts === 1 ? 'override' : 'overrides'}
-                  </button>
-                </dd>
-              </div>
-            )}
-          </dl>
-
-          <div className="settings-inline-actions">
-            {onEditSignOff && (
-              <button type="button" className="btn btn-sm btn-secondary" onClick={onEditSignOff}>
-                {annotations?.verdict_override ? 'Edit sign-off' : 'Sign off'}
-              </button>
-            )}
-            <button type="button" className="btn btn-sm btn-secondary" onClick={onOpenExport}>
-              Export &amp; share
-            </button>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenNotes}>
-              Run notes
-            </button>
-          </div>
+  // The run's identity, to copy: its reference and run ID. Nothing the header states.
+  const factsStrip = (
+    <dl className="settings-help-kv run-report-rail-facts" data-testid="run-report-rail-facts" aria-label="Run identifiers">
+      {test.ref_key && (
+        <div>
+          <dt>Reference</dt>
+          <dd><ReferenceKeyBadge value={test.ref_key} /></dd>
         </div>
-
-        {(scenarioHref || facts.groups.length > 0) && (
-          <div className="settings-companion-card">
-            <div className="settings-companion-card-header">
-              <div className="settings-companion-card-heading">
-                <h3 className="settings-companion-eyebrow">Workload &amp; provenance</h3>
-                <strong>{facts.groups.length} {facts.groups.length === 1 ? 'script group' : 'script groups'}</strong>
-              </div>
-            </div>
-            {scenarioHref && test.scenario_id && (
-              <p className="settings-help-copy">
-                Scenario:{' '}
-                <a
-                  className="related-link"
-                  href={scenarioHref}
-                  onClick={event => handlePlainLink(event, onOpenScenario ? () => onOpenScenario(test.scenario_id!, test.project_id, routeHash) : undefined)}
-                >
-                  Open scenario
-                </a>
-              </p>
-            )}
-            {facts.groups.length > 0 && (
-              <dl className="settings-help-kv">
-                {facts.groups.map((group, idx) => {
-                  const scriptHref = group.script_id
-                    ? viewToLocationHash(
-                        scopeAppViewToWorkspace(
-                          {
-                            page: 'scripts',
-                            mode: 'edit',
-                            scriptId: group.script_id,
-                            projectId: resolvedScope.projectId,
-                            returnTo: routeHash,
-                          },
-                          resolvedScope,
-                        ),
-                      )
-                    : ''
-                  return (
-                    <div key={`${group.name}-${idx}`}>
-                      <dt>{group.name || `Group ${idx + 1}`}</dt>
-                      <dd>
-                        {scriptHref && group.script_id ? (
-                          <a
-                            className="related-link"
-                            href={scriptHref}
-                            onClick={event => handlePlainLink(event, onEditScript ? () => onEditScript(group.script_id!, test.project_id, routeHash) : undefined)}
-                          >
-                            {group.script_name || group.script_id}
-                          </a>
-                        ) : (
-                          <span>{group.script_name || group.protocol || 'Script'}</span>
-                        )}
-                        {' · '}
-                        {recordedNumber(group.vusers)} VUsers
-                        {group.protocol ? ` · ${group.protocol.toUpperCase()}` : ''}
-                      </dd>
-                    </div>
-                  )
-                })}
-              </dl>
-            )}
-          </div>
-        )}
+      )}
+      <div>
+        <dt>Run ID</dt>
+        <dd>
+          <code>{test.id.slice(0, 8)}…</code>{' '}
+          <button type="button" className="btn btn-sm btn-ghost" aria-label="Copy run ID" onClick={() => { void copyText(test.id) }}>
+            {copiedToken === test.id ? 'Copied' : 'Copy'}
+          </button>
+        </dd>
       </div>
-    )
-  }
+    </dl>
+  )
 
   const renderSelection = () => {
-    if (!selection) return renderDefaultSummary()
+    if (!selection) {
+      return <EmptyState compact title="Nothing selected" hint="Select a transaction, load stage, exemplar or path to see its details here." />
+    }
 
     if (selection.kind === 'transaction') {
       const slaRow = slaRows.find(item => item.name === selection.name)
@@ -505,6 +334,12 @@ export default function RunReportRightRail({
                 <div>
                   <dt>SLA missed</dt>
                   <dd>{rtSla.status === 'not_observed' ? MISSING_VALUE : `${rtSla.missed_count.toLocaleString()} (${formatFixed(rtSla.missed_pct, 2)}%)`}</dd>
+                </div>
+              )}
+              {slaRow && (
+                <div>
+                  <dt>SLA result</dt>
+                  <dd>{slaRowStatusLabel(slaRow)}</dd>
                 </div>
               )}
             </dl>
@@ -621,7 +456,7 @@ export default function RunReportRightRail({
               </button>
             </div>
             <dl className="settings-help-kv">
-              <div><dt>Result</dt><dd><span className="sr-only">SLA status: </span>{metricSlaStatusLabel(result.status)}</dd></div>
+              <div><dt>Result</dt><dd><span className="sr-only">SLA status: </span>{slaStatusLabel(metricSlaStatusKind(result.status), { warningOnly: true })}</dd></div>
               {result.sla.name && <div><dt>Name</dt><dd>{result.sla.name}</dd></div>}
               {scope && <div><dt>Scope</dt><dd>{scope}</dd></div>}
               <div><dt>Observed</dt><dd>{formatMetricSlaValue(result.observed, result.unit || result.sla.unit)}</dd></div>
@@ -1006,7 +841,7 @@ export default function RunReportRightRail({
       activeHelpTopic={activeHelpTopic}
       onClearHelpTopic={onClearHelpTopic}
       currentHash={routeHash}
-      detailsSlot={renderSelection()}
+      detailsSlot={<>{factsStrip}{renderSelection()}</>}
     />
   )
 }

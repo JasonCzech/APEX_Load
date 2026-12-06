@@ -1,6 +1,4 @@
 .metric-sla-editor { display: flex; flex-direction: column; gap: 10px; }
-.metric-sla-editor-header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; justify-content: space-between; }
-.metric-sla-editor-header > p { flex: 1 1 320px; margin: 0; }
 .metric-sla-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .metric-sla-row { border: 1px solid var(--border); border-radius: 6px; background: var(--bg-secondary, transparent); }
 .metric-sla-row > summary { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 12px; cursor: pointer; }

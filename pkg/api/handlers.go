@@ -3121,10 +3121,10 @@ func (s *Server) writeSLAReport(w http.ResponseWriter, id, status string, cfg *G
 	breach := live.GoalStatus != nil && live.GoalStatus.BreachActive
 	var details []string
 	if live.GoalStatus != nil && live.GoalStatus.LatencyBreached {
-		details = append(details, "P95 latency breached threshold")
+		details = append(details, goalLatencyBreachDetail)
 	}
 	if live.GoalStatus != nil && live.GoalStatus.ErrorBreached {
-		details = append(details, "Error percentage breached threshold")
+		details = append(details, goalErrorRateBreachDetail)
 	}
 	if live.GoalStatus != nil && live.GoalStatus.ErrorCountBreached {
 		details = append(details, "Total error count breached threshold")

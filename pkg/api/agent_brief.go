@@ -564,7 +564,7 @@ func agentMetricRows(report *RunArchiveReport, comparison *BaselineComparisonSna
 			row.ThroughputPS = agentFloat(float64(stat.Transactions) / seconds)
 		}
 		if sla, ok := slaRows[name]; ok {
-			row.SLAResult = sla.ResultKind
+			row.SLAResult = legacySLAResultKind(sla.ResultKind)
 			if sla.HasSLA {
 				row.SLAMs = agentFloat(sla.SLAMs)
 			}
