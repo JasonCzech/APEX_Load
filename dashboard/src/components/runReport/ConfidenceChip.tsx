@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { RunArchiveReport } from '../../types'
 import { formatFixed } from '../../utils/numberFormat'
@@ -43,34 +43,35 @@ function ConfidencePopover({ report, onOpenEvidence }: { report: RunArchiveRepor
       if (active && active !== summaryRef.current && details.contains(active)) summaryRef.current?.focus()
       details.open = false
     }
+    // Escape belongs to the chip only while focus is in it; elsewhere (another
+    // input, a dialog) it is left alone.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !details.open) return
+      event.preventDefault()
+      summaryRef.current?.focus()
+      details.open = false
+    }
+    // Focus moving elsewhere on the page closes the chip; focus is not pulled back.
+    const onFocusOut = (event: FocusEvent) => {
+      const next = event.relatedTarget
+      if (details.open && next instanceof Node && !details.contains(next)) details.open = false
+    }
     const doc = details.ownerDocument
     doc.addEventListener('pointerdown', onPointerDown)
     doc.addEventListener('mousedown', onPointerDown)
+    details.addEventListener('keydown', onKeyDown)
+    details.addEventListener('focusout', onFocusOut)
     return () => {
       doc.removeEventListener('pointerdown', onPointerDown)
       doc.removeEventListener('mousedown', onPointerDown)
+      details.removeEventListener('keydown', onKeyDown)
+      details.removeEventListener('focusout', onFocusOut)
     }
   }, [open])
 
-  // Escape belongs to the chip only while focus is in it; elsewhere (another
-  // input, a dialog) it is left alone.
-  const onKeyDown = (event: KeyboardEvent<HTMLDetailsElement>) => {
-    const details = detailsRef.current
-    if (event.key !== 'Escape' || !details?.open) return
-    event.preventDefault()
-    summaryRef.current?.focus()
-    details.open = false
-  }
-  // Focus moving elsewhere on the page closes the chip; focus is not pulled back.
-  const onBlur = (event: FocusEvent<HTMLDetailsElement>) => {
-    const details = detailsRef.current
-    const next = event.relatedTarget
-    if (details?.open && next instanceof Node && !details.contains(next)) details.open = false
-  }
-
   const summary = confidenceSummary(report)
   return (
-    <details ref={detailsRef} className="run-report-confidence" data-level={summary.level} onToggle={event => setOpen(event.currentTarget.open)} onKeyDown={onKeyDown} onBlur={onBlur}>
+    <details ref={detailsRef} className="run-report-confidence" data-level={summary.level} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary ref={summaryRef} className="run-report-confidence-chip" tabIndex={0}>{confidenceChipText(summary)}</summary>
       <div className="run-report-confidence-body" aria-label="What qualifies these results" role="group">
         {summary.items.length === 0 ? (
