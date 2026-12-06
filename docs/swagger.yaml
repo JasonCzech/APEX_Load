@@ -532216,12 +532216,15 @@ paths:
                         - trace_id
                   links_unavailable:
                     type: boolean
+                  sort:
+                    type: string
                   total:
                     type: integer
                     format: int64
                 required:
                   - capture_truncated
                   - exemplars
+                  - sort
                   - total
         "400":
           description: Bad Request
@@ -532287,6 +532290,18 @@ paths:
             type: integer
             format: int64
         - name: population
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: reason
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: sort
           in: query
           description: Handler-defined query parameter.
           required: false
@@ -698478,6 +698493,8 @@ paths:
                             - id
                             - severity
                             - title
+                      narrative_population:
+                        type: string
                       prepared_by:
                         type: string
                       profile:
@@ -698532,6 +698549,12 @@ paths:
                 required:
                   - annotations
                   - sections
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Authentication required or invalid.
           content:
@@ -698567,6 +698590,12 @@ paths:
         - name: id
           in: path
           required: true
+          schema:
+            type: string
+        - name: population
+          in: query
+          description: Handler-defined query parameter.
+          required: false
           schema:
             type: string
         - name: profile
@@ -698617,6 +698646,8 @@ paths:
                         type: string
                       title:
                         type: string
+                narrative_population:
+                  type: string
                 prepared_by:
                   type: string
                 section_comments:
@@ -698665,6 +698696,8 @@ paths:
                             - id
                             - severity
                             - title
+                      narrative_population:
+                        type: string
                       prepared_by:
                         type: string
                       profile:

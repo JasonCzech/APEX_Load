@@ -34,6 +34,13 @@ type ReportAnnotations struct {
 	PreparedBy         string            `json:"prepared_by"`
 	ExecutiveNarrative string            `json:"executive_narrative"`
 	SectionComments    map[string]string `json:"section_comments"`
+	// NarrativePopulation is the metric population (action, transaction or
+	// unknown) whose numbers the executive narrative states: the one a
+	// generated narrative was computed for, or the one the analyst was
+	// reading when the narrative was saved. Empty when the narrative states
+	// no population figures or was saved before this was recorded. It is an
+	// additive field of the stored JSON document; no schema change.
+	NarrativePopulation string `json:"narrative_population,omitempty"`
 	// VerdictOverride, when non-empty, replaces the auto-derived headline
 	// verdict (e.g. "Conditional Pass" for a transient, self-recovered breach).
 	// VerdictExplanation accompanies it in the verdict bar.
@@ -224,6 +231,9 @@ func validateReportAnnotationsRequest(profile string, req *reportAnnotationsRequ
 			return fmt.Errorf("section %q exceeds %d bytes", key, reportAnnotationsMaxComment)
 		}
 	}
+	if population := strings.TrimSpace(req.NarrativePopulation); population != "" && !validReportPopulation(population) {
+		return fmt.Errorf("invalid narrative_population")
+	}
 	if len(req.Findings) > reportAnnotationsMaxFindings {
 		return fmt.Errorf("findings exceeds limit of %d", reportAnnotationsMaxFindings)
 	}
@@ -358,8 +368,17 @@ func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveRepo
 	if strings.TrimSpace(saved.Title) == "" {
 		saved.Title = defaults.Title
 	}
-	if strings.TrimSpace(saved.ExecutiveNarrative) == "" {
+	// A saved narrative keeps the population it was written for; a
+	// generated one states the requested population. A narrative saved
+	// before populations were recorded was edited from the run's default.
+	switch {
+	case strings.TrimSpace(saved.ExecutiveNarrative) == "":
 		saved.ExecutiveNarrative = defaults.ExecutiveNarrative
+		saved.NarrativePopulation = defaults.NarrativePopulation
+	case normalizeReportProfileID(profile) == "audit":
+		saved.NarrativePopulation = ""
+	case saved.NarrativePopulation == "":
+		saved.NarrativePopulation = reportDefaultPopulation(report)
 	}
 	saved.TestID = testID
 	saved.Profile = normalizeReportProfileID(profile)
@@ -398,7 +417,8 @@ func defaultReportAnnotations(report *RunArchiveReport, testID, profile string) 
 	}
 
 	ov := report.Overview
-	// Narrative numbers come from the same population as the on-screen KPIs.
+	// Narrative numbers come from the same population as the on-screen KPIs:
+	// report.SelectedPopulation when the caller set one, else the default.
 	headline := reportHeadline(report)
 	verdict := "has not been assessed against acceptance criteria"
 	assessment := deriveReportVerdict(report)
@@ -413,6 +433,7 @@ func defaultReportAnnotations(report *RunArchiveReport, testID, profile string) 
 	}
 	switch profileID {
 	case "executive":
+		ann.NarrativePopulation = headline.Population
 		ann.ExecutiveNarrative = fmt.Sprintf(
 			"This run reached %s active VUsers, peaked at %.1f attempts/s, recorded a %s error rate (%s), and %s.",
 			formatReportCount(ov.PeakActiveVUsers), headline.PeakTPS, formatReportPercentage(headline.ErrorPct), headline.Label, verdict,
@@ -433,6 +454,7 @@ func defaultReportAnnotations(report *RunArchiveReport, testID, profile string) 
 		ann.SectionComments["integrity_notes"] = fmt.Sprintf("Evidence coverage scored %.0f%% with %s.", report.Completeness.ScorePct, reportCountNoun(int64(len(report.Completeness.Findings)), "coverage finding", "coverage findings"))
 		ann.SectionComments["approvals"] = ""
 	default:
+		ann.NarrativePopulation = headline.Population
 		ann.ExecutiveNarrative = fmt.Sprintf(
 			"This run captured %s. %s peaked at %.1f attempts/s with a %s error rate and a %s average response time, reaching %s active VUsers. The test %s.",
 			reportCountNoun(ov.Transactions, "archive record", "archive records"), headline.Label, headline.PeakTPS, formatReportPercentage(headline.ErrorPct), formatReportMs(headline.AvgResponseMs), formatReportCount(ov.PeakActiveVUsers), verdict,
@@ -447,6 +469,61 @@ func defaultReportAnnotations(report *RunArchiveReport, testID, profile string) 
 	}
 
 	return ann
+}
+
+// reportDefaultPopulation is the population the run's headline uses when no
+// population is requested, or "" without populations.
+func reportDefaultPopulation(report *RunArchiveReport) string {
+	if report == nil {
+		return ""
+	}
+	unselected := *report
+	unselected.SelectedPopulation = ""
+	return reportHeadline(&unselected).Population
+}
+
+// generatedReportAnnotations is the generated commentary for the run's
+// default population and for each population a page can request.
+func generatedReportAnnotations(report *RunArchiveReport, testID, profile string) []*ReportAnnotations {
+	if report == nil {
+		return []*ReportAnnotations{defaultReportAnnotations(nil, testID, profile)}
+	}
+	var out []*ReportAnnotations
+	for _, population := range []string{"", "action", "transaction", "unknown"} {
+		selected := *report
+		selected.SelectedPopulation = population
+		out = append(out, defaultReportAnnotations(&selected, testID, profile))
+	}
+	return out
+}
+
+// matchGeneratedNarrative returns the generated commentary whose narrative
+// is the given text, or nil when the text is empty or was written by hand.
+func matchGeneratedNarrative(narrative string, generated []*ReportAnnotations) *ReportAnnotations {
+	if narrative == "" {
+		return nil
+	}
+	for _, g := range generated {
+		if strings.TrimSpace(g.ExecutiveNarrative) == narrative {
+			return g
+		}
+	}
+	return nil
+}
+
+// isGeneratedSectionComment reports whether a section comment is generated
+// text for that section, unedited.
+func isGeneratedSectionComment(id, text string, generated []*ReportAnnotations) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	for _, g := range generated {
+		if strings.TrimSpace(g.SectionComments[id]) == text {
+			return true
+		}
+	}
+	return false
 }
 
 // reportNotProvided is the placeholder older default commentary stored.
