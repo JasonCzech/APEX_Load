@@ -49,6 +49,11 @@ func (tr *TestRunner) beginProjectDeletion(projectID string) error {
 			release()
 			return fmt.Errorf("project has active tests")
 		}
+		if ps := managedTestEffectivePlacementState(test); ps == "granted" || ps == "in_window" {
+			tr.mu.Unlock()
+			release()
+			return fmt.Errorf("project has active tests")
+		}
 	}
 	if tr.projectDeletionUnlock == nil {
 		tr.projectDeletionUnlock = make(map[string]func())

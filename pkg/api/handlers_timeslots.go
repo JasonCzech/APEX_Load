@@ -702,6 +702,10 @@ func (s *Server) handleBindCapacityTimeslot(w http.ResponseWriter, r *http.Reque
 			writeNotExecutionLeader(w, "", err)
 			return
 		}
+		if errors.Is(err, errWrongExecutionSlot) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

@@ -248,6 +248,32 @@ func managedGroupPeakVUsers(groups []TestGroup, scenarioDuration time.Duration) 
 	return launchGroupPeakVUsers(windows)
 }
 
+func separateObserverPeakVUsers(groups []TestGroup, scenarioDuration time.Duration) int {
+	observers := make([]TestGroup, 0, len(groups))
+	for _, group := range groups {
+		if group.Role == GroupRoleObserver || strings.EqualFold(strings.TrimSpace(group.Role), "observer") {
+			observers = append(observers, group)
+		}
+	}
+	if len(observers) == 0 {
+		return 0
+	}
+	return managedGroupPeakVUsers(observers, scenarioDuration)
+}
+
+func admissionVUserCeiling(test *ManagedTest) int {
+	if test == nil {
+		return 0
+	}
+	stagedGroups := stagePeakGroupsForPlacement(test.Groups, test.ScenarioMode)
+	basePeak := max(trafficProfileCapacityVUsers(test.TrafficProfile, stagedGroups, test.Duration, test.GoalConfig), test.TotalVUsers)
+	goalScenarioPeak := 0
+	if test.GoalConfig != nil && test.GoalConfig.MaxVUsers != nil && *test.GoalConfig.MaxVUsers > 0 {
+		goalScenarioPeak = saturatingAddNonNegative(*test.GoalConfig.MaxVUsers, separateObserverPeakVUsers(stagePeakGroupsForPlacement(test.Groups, "vuser_driven"), test.Duration))
+	}
+	return saturatingAddNonNegative(max(basePeak, goalScenarioPeak), recoverySpareVUsers(test))
+}
+
 func managedTestCapacityVUsers(test *ManagedTest) int {
 	if test == nil {
 		return 0
@@ -257,6 +283,13 @@ func managedTestCapacityVUsers(test *ManagedTest) int {
 		peak = test.TotalVUsers
 	}
 	return saturatingAddNonNegative(peak, recoverySpareVUsers(test))
+}
+
+func reservedRuntimeCapacityVUsers(test *ManagedTest) int {
+	if test == nil {
+		return 0
+	}
+	return max(managedTestCapacityVUsers(test), max(test.reservedVUsers, test.inFlightGrantReservationVUsers))
 }
 
 func launchGroupPeakVUsers(groups []launchGroupCapacity) int {
@@ -754,9 +787,12 @@ func (tr *TestRunner) reserveUnreflectedJavaVuserCapacityLocked(candidate *Manag
 		return
 	}
 	active := make([]*ManagedTest, 0)
+	ownSlot := tr.runnerExecutionSlot()
 	for _, test := range tr.tests {
 		if test == nil || test == candidate ||
 			(candidate != nil && strings.TrimSpace(test.ID) != "" && test.ID == candidate.ID) ||
+			test.executionSlot != ownSlot ||
+			managedTestEffectivePlacementState(test) != "in_window" ||
 			!testReservesRuntimeCapacity(test) ||
 			!groupsUseJavaVuserProtocol(test.Groups) {
 			continue

@@ -1,10 +1,12 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -51,7 +53,7 @@ func marshalJSONOrDefault(value any, fallback string) string {
 const executionTargetSelect = `SELECT id, name, COALESCE(description, ''), kind,
 	COALESCE(cloud_connection_id, ''), COALESCE(cluster_connection_id, ''), COALESCE(region, ''),
 	COALESCE(connectivity_mode, 'direct'), COALESCE(standing_owner, 'apex'), COALESCE(burst_owner, 'disabled'),
-	COALESCE(archive_mode, 'controller_pull'), COALESCE(reverse_token_hash, ''), COALESCE(reverse_token_expires_at, ''),
+	COALESCE(archive_mode, 'controller_pull'), COALESCE(execution_slot, 0), COALESCE(reverse_token_hash, ''), COALESCE(reverse_token_expires_at, ''),
 	COALESCE(reverse_previous_token_hash, ''), COALESCE(reverse_previous_token_valid_until, ''), COALESCE(spec_json, '{}'), COALESCE(runtime_profiles_json, '[]'),
 	COALESCE(capabilities_json, '{}'), COALESCE(status, 'active'), last_checked_at,
 	COALESCE(last_check_status, ''), COALESCE(last_check_message, ''), COALESCE(labels_json, ''),
@@ -65,7 +67,7 @@ func scanExecutionTarget(row capacityRowScanner) (*ExecutionTarget, error) {
 	if err := row.Scan(&target.ID, &target.Name, &target.Description, &target.Kind,
 		&target.CloudConnectionID, &target.ClusterConnectionID, &target.Region,
 		&target.ConnectivityMode, &target.StandingOwner, &target.BurstOwner,
-		&target.ArchiveMode, &target.EnrollmentTokenHash, &tokenExpiresAt, &target.PreviousEnrollmentTokenHash, &previousTokenValidUntil,
+		&target.ArchiveMode, &target.ExecutionSlot, &target.EnrollmentTokenHash, &tokenExpiresAt, &target.PreviousEnrollmentTokenHash, &previousTokenValidUntil,
 		&specJSON, &profilesJSON, &capabilitiesJSON,
 		&target.Status, &checked, &target.LastCheckStatus, &target.LastCheckMessage,
 		&labelsJSON, &target.CreatedAt, &target.UpdatedAt); err != nil {
@@ -144,93 +146,347 @@ func validateExecutionTargetReferences(tx *storeTx, target *ExecutionTarget) err
 	return nil
 }
 
+type workerSlotLeaseState struct {
+	leaseName string
+	owner     string
+	gen       int64
+	expires   time.Time
+}
+
+type workerSlotLeasePrep struct {
+	slots      map[int]workerSlotLeaseState
+	now        time.Time
+	pastExpiry time.Time
+}
+
+// prepareWorkerSlotAndPrimaryLeasesTx locks Rank 1 (worker slot leases in
+// ascending slot order) BEFORE Rank 2 (Primary controller-execution-leader
+// lease) and BEFORE any Rank 4 fleet_pools / execution_targets row locks or
+func sortedPositiveExecutionSlots(workerSlots []int) []int {
+	if len(workerSlots) == 0 {
+		return nil
+	}
+	seen := make(map[int]struct{}, len(workerSlots))
+	slots := make([]int, 0, len(workerSlots))
+	for _, slot := range workerSlots {
+		if slot < 1 {
+			continue
+		}
+		if _, dup := seen[slot]; dup {
+			continue
+		}
+		seen[slot] = struct{}{}
+		slots = append(slots, slot)
+	}
+	sort.Ints(slots)
+	return slots
+}
+
+// ensureWorkerSlotLeasesExistBeforeTx seeds missing PostgreSQL worker-slot
+// lease rows in auto-commit statements before BeginTx so in-transaction calls
+// only lock existing slot rows in ascending order (Rank 1) prior to Rank 2.
+func ensureWorkerSlotLeasesExistBeforeTx(ctx context.Context, db *storeDB, workerSlots []int) error {
+	if db == nil || db.dialect != storeDialectPostgres {
+		return nil
+	}
+	slots := sortedPositiveExecutionSlots(workerSlots)
+	if len(slots) == 0 {
+		return nil
+	}
+	for _, slot := range slots {
+		leaseName, err := ExecutionLeaseNameForSlot(slot)
+		if err != nil || leaseName == "" {
+			return fmt.Errorf("invalid target execution slot %d", slot)
+		}
+		if _, err := db.leasePoolFor(leaseName).ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
+			SELECT ?, '', 1, clock_timestamp(), clock_timestamp() - INTERVAL '1 second', clock_timestamp(), TRUE
+			WHERE set_config('apexload.slot_aware', '1', true) = '1'
+			ON CONFLICT(name) DO NOTHING`,
+			leaseName); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// prepareWorkerSlotAndPrimaryLeasesTx locks worker slot lease rows in
+// ascending slot order (Rank 1) and checks/locks the Primary slot-0 execution
+// lease (Rank 2) before returning to any Rank 4+ execution_targets or fleet_pools
+// mutations, preventing Rank 4 -> Rank 2 inversions when
+// apexload_guard_scheduler_leases_slot_aware runs on worker slot lease updates.
+func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, dialect storeDialect, workerSlots []int, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, workerSlotLeasePrep, error) {
+	prep := workerSlotLeasePrep{}
+	slots := sortedPositiveExecutionSlots(workerSlots)
+
+	if len(slots) > 0 {
+		now, err := preciseDatabaseTime(tx, dialect)
+		if err != nil {
+			return false, prep, err
+		}
+		pastExpiry := now.Add(-time.Second)
+		prep.now = now
+		prep.pastExpiry = pastExpiry
+		prep.slots = make(map[int]workerSlotLeaseState, len(slots))
+
+		leaseQuery := `SELECT COALESCE(owner_id, ''), COALESCE(generation, 0), expires_at FROM scheduler_leases WHERE name = ?`
+		if dialect == storeDialectPostgres {
+			leaseQuery += ` FOR UPDATE`
+		}
+		var missingSlots []int
+		for _, slot := range slots {
+			leaseName, lErr := ExecutionLeaseNameForSlot(slot)
+			if lErr != nil || leaseName == "" {
+				return false, prep, fmt.Errorf("invalid target execution slot %d", slot)
+			}
+			var (
+				owner   string
+				gen     int64
+				expires time.Time
+			)
+			if err := tx.QueryRowContext(ctx, leaseQuery, leaseName).Scan(&owner, &gen, &expires); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					if dialect == storeDialectPostgres {
+						missingSlots = append(missingSlots, slot)
+					} else {
+						prep.slots[slot] = workerSlotLeaseState{leaseName: leaseName}
+					}
+					continue
+				}
+				return false, prep, err
+			}
+			prep.slots[slot] = workerSlotLeaseState{
+				leaseName: leaseName,
+				owner:     owner,
+				gen:       gen,
+				expires:   expires,
+			}
+		}
+		if dialect == storeDialectPostgres && len(missingSlots) > 0 {
+			for _, slot := range missingSlots {
+				leaseName, _ := ExecutionLeaseNameForSlot(slot)
+				if _, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
+					VALUES (?, '', 1, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING`,
+					leaseName, now, pastExpiry, now, true); err != nil {
+					return false, prep, err
+				}
+				var (
+					owner   string
+					gen     int64
+					expires time.Time
+				)
+				if err := tx.QueryRowContext(ctx, leaseQuery, leaseName).Scan(&owner, &gen, &expires); err != nil {
+					return false, prep, err
+				}
+				prep.slots[slot] = workerSlotLeaseState{
+					leaseName: leaseName,
+					owner:     owner,
+					gen:       gen,
+					expires:   expires,
+				}
+			}
+		}
+		if fencePrimary {
+			held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+			if err != nil || !held {
+				return false, prep, err
+			}
+			return true, prep, nil
+		}
+		// Even on unfenced compatibility/storage calls, acquire Rank 2 before any
+		// Rank 4 lock so updating a worker lease below never acquires Rank 2 after Rank 4.
+		if dialect == storeDialectPostgres {
+			var leaderName string
+			if err := tx.QueryRowContext(ctx, `SELECT name FROM scheduler_leases WHERE name = ? FOR UPDATE`, ExecutionLeaseName).Scan(&leaderName); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return false, prep, err
+			}
+		}
+		return true, prep, nil
+	}
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, prep, err
+		}
+	}
+	return true, prep, nil
+}
+
+func advanceWorkerSlotLeaseGenerationTx(ctx context.Context, tx *storeTx, dialect storeDialect, prep workerSlotLeasePrep, slot int, rejectIfActive bool) error {
+	if slot < 1 {
+		return nil
+	}
+	state, ok := prep.slots[slot]
+	if !ok {
+		return nil
+	}
+	active := strings.TrimSpace(state.owner) != "" && state.expires.After(prep.now)
+	if active {
+		if rejectIfActive {
+			return fmt.Errorf("%w: slot %d", ErrFleetPoolRebindTargetSlotActive, slot)
+		}
+		return nil
+	}
+	if state.gen <= 0 && dialect != storeDialectPostgres {
+		return nil
+	}
+	var clusterMaxGen int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(generation), 0) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'`,
+		ExecutionLeaseName).Scan(&clusterMaxGen); err != nil {
+		return err
+	}
+	const maxLeaseGen = int64(^uint64(0) >> 1)
+	newGen := max(state.gen, clusterMaxGen) + 1
+	if newGen < 1 || newGen > maxLeaseGen {
+		return errors.New("scheduler lease generation exhausted for execution slot")
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE scheduler_leases
+		SET generation = ?, owner_id = '', expires_at = ?, updated_at = ?, slot_aware = ?
+		WHERE name = ?`, newGen, prep.pastExpiry, prep.now, true, state.leaseName)
+	return err
+}
+
 func (s *SQLiteStore) CreateExecutionTarget(target *ExecutionTarget) error {
+	_, err := s.createExecutionTargetInternal(context.Background(), target, "", 0, false)
+	return err
+}
+
+// CreateExecutionTargetIfLeaseHeld creates an execution target while fenced by
+// Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) CreateExecutionTargetIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, target *ExecutionTarget) (bool, error) {
+	return s.createExecutionTargetInternal(ctx, target, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) createExecutionTargetInternal(ctx context.Context, target *ExecutionTarget, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, error) {
 	if target == nil {
-		return errors.New("execution target is required")
+		return false, errors.New("execution target is required")
 	}
 	if err := target.Validate(); err != nil {
-		return err
+		return false, err
 	}
 	specJSON, err := marshalExecutionTargetSpec(target)
 	if err != nil {
-		return err
+		return false, err
 	}
-	tx, err := s.db.Begin()
+	if err := ensureWorkerSlotLeasesExistBeforeTx(ctx, s.db, []int{target.ExecutionSlot}); err != nil {
+		return false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
+	held, prep, err := prepareWorkerSlotAndPrimaryLeasesTx(ctx, tx, s.db.dialect, []int{target.ExecutionSlot}, primaryOwnerID, primaryGeneration, fencePrimary)
+	if err != nil || !held {
+		return false, err
+	}
 	if err := validateExecutionTargetReferences(tx, target); err != nil {
-		return err
+		return true, err
+	}
+	if strings.EqualFold(strings.TrimSpace(target.Kind), ExecutionTargetStatic) && !strings.EqualFold(strings.TrimSpace(target.Status), "disabled") && target.Static != nil {
+		if err := validateCrossSlotStaticTargetsTx(ctx, tx, s.db.dialect, target.ExecutionSlot, "", target.ID, target.Static.Targets); err != nil {
+			return true, err
+		}
 	}
 	now := localVersionTimestamp()
 	if target.CreatedAt.IsZero() {
 		target.CreatedAt = now
 	}
 	target.UpdatedAt = now
-	_, err = tx.Exec(`INSERT INTO execution_targets (
+	_, err = tx.ExecContext(ctx, `INSERT INTO execution_targets (
 		id, name, description, kind, cloud_connection_id, cluster_connection_id, region,
-		connectivity_mode, standing_owner, burst_owner, archive_mode, reverse_token_hash,
+		connectivity_mode, standing_owner, burst_owner, archive_mode, execution_slot, reverse_token_hash,
 		reverse_token_expires_at, reverse_previous_token_hash, reverse_previous_token_valid_until,
 		spec_json, runtime_profiles_json, capabilities_json, status, labels_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		target.ID, target.Name, target.Description, target.Kind, nullableString(target.CloudConnectionID),
 		nullableString(target.ClusterConnectionID), target.Region, target.ConnectivityMode,
-		target.StandingOwner, target.BurstOwner, target.ArchiveMode, target.EnrollmentTokenHash,
+		target.StandingOwner, target.BurstOwner, target.ArchiveMode, target.ExecutionSlot, target.EnrollmentTokenHash,
 		executionTargetTimeString(target.EnrollmentTokenExpiresAt), target.PreviousEnrollmentTokenHash,
 		executionTargetTimeString(target.PreviousEnrollmentTokenValidUntil), specJSON,
 		marshalJSONOrDefault(target.RuntimeProfiles, "[]"), marshalJSONOrDefault(target.Capabilities, "{}"),
 		target.Status, marshalTags(target.Labels), target.CreatedAt, target.UpdatedAt)
 	if err != nil {
-		return err
+		return true, err
 	}
-	return tx.Commit()
+	if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, target.ExecutionSlot, false); err != nil {
+		return true, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *SQLiteStore) UpdateExecutionTargetIfUnchanged(target *ExecutionTarget, expected time.Time) (bool, error) {
+	held, updated, err := s.updateExecutionTargetIfUnchangedInternal(context.Background(), target, expected, "", 0, false)
+	if !held && err == nil {
+		return false, nil
+	}
+	return updated, err
+}
+
+// UpdateExecutionTargetIfUnchangedIfLeaseHeld updates an execution target while
+// fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) UpdateExecutionTargetIfUnchangedIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, target *ExecutionTarget, expected time.Time) (bool, bool, error) {
+	return s.updateExecutionTargetIfUnchangedInternal(ctx, target, expected, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) updateExecutionTargetIfUnchangedInternal(ctx context.Context, target *ExecutionTarget, expected time.Time, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, bool, error) {
 	if target == nil || expected.IsZero() {
-		return false, errors.New("execution target and expected updated_at are required")
+		return false, false, errors.New("execution target and expected updated_at are required")
 	}
 	if err := target.Validate(); err != nil {
-		return false, err
+		return false, false, err
 	}
 	specJSON, err := marshalExecutionTargetSpec(target)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	runtimeProfilesJSON := marshalJSONOrDefault(target.RuntimeProfiles, "[]")
-	tx, err := s.db.Begin()
+	var preSlot int
+	if scanErr := s.db.QueryRowContext(ctx, `SELECT COALESCE(execution_slot, 0) FROM execution_targets WHERE id = ?`, target.ID).Scan(&preSlot); scanErr != nil && !errors.Is(scanErr, sql.ErrNoRows) {
+		return false, false, scanErr
+	}
+	if err := ensureWorkerSlotLeasesExistBeforeTx(ctx, s.db, []int{preSlot, target.ExecutionSlot}); err != nil {
+		return false, false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback()
+	held, prep, err := prepareWorkerSlotAndPrimaryLeasesTx(ctx, tx, s.db.dialect, []int{preSlot, target.ExecutionSlot}, primaryOwnerID, primaryGeneration, fencePrimary)
+	if err != nil || !held {
+		return false, false, err
+	}
 	locked, err := lockExecutionTargetTx(tx, target.ID)
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	if !locked {
-		return false, nil
+		return true, false, nil
 	}
 	var current time.Time
 	var currentRaw, currentKind, currentCloudConnectionID, currentClusterConnectionID, currentRegion string
 	var currentConnectivityMode, currentStandingOwner, currentBurstOwner, currentArchiveMode string
+	var currentExecutionSlot int
 	var currentSpecJSON, currentRuntimeProfilesJSON string
-	if err := tx.QueryRow(`SELECT updated_at, CAST(updated_at AS TEXT), kind,
+	if err := tx.QueryRowContext(ctx, `SELECT updated_at, CAST(updated_at AS TEXT), kind,
 		COALESCE(cloud_connection_id, ''), COALESCE(cluster_connection_id, ''), COALESCE(region, ''),
 		COALESCE(connectivity_mode, 'direct'), COALESCE(standing_owner, 'apex'),
 		COALESCE(burst_owner, 'disabled'), COALESCE(archive_mode, 'controller_pull'),
-		COALESCE(spec_json, '{}'), COALESCE(runtime_profiles_json, '[]')
+		COALESCE(execution_slot, 0), COALESCE(spec_json, '{}'), COALESCE(runtime_profiles_json, '[]')
 		FROM execution_targets WHERE id = ?`, target.ID).Scan(&current, &currentRaw, &currentKind,
 		&currentCloudConnectionID, &currentClusterConnectionID, &currentRegion, &currentConnectivityMode,
-		&currentStandingOwner, &currentBurstOwner, &currentArchiveMode, &currentSpecJSON,
+		&currentStandingOwner, &currentBurstOwner, &currentArchiveMode, &currentExecutionSlot, &currentSpecJSON,
 		&currentRuntimeProfilesJSON); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+			return true, false, nil
 		}
-		return false, err
+		return true, false, err
 	}
-	if !current.Equal(expected) {
-		return false, nil
+	if !current.Equal(expected) || currentExecutionSlot != preSlot {
+		return true, false, nil
 	}
 	placementChanged := currentKind != target.Kind ||
 		currentCloudConnectionID != target.CloudConnectionID ||
@@ -240,45 +496,62 @@ func (s *SQLiteStore) UpdateExecutionTargetIfUnchanged(target *ExecutionTarget, 
 		currentStandingOwner != target.StandingOwner ||
 		currentBurstOwner != target.BurstOwner ||
 		currentArchiveMode != target.ArchiveMode ||
+		currentExecutionSlot != target.ExecutionSlot ||
 		currentSpecJSON != specJSON ||
 		currentRuntimeProfilesJSON != runtimeProfilesJSON
 	if placementChanged {
-		var references int
-		if err := tx.QueryRow(`SELECT
-			(SELECT COUNT(*) FROM fleet_pools WHERE execution_target_id = ?) +
-			(SELECT COUNT(*) FROM domain_deployment_targets WHERE default_execution_target_id = ?) +
-			(SELECT COUNT(*) FROM domain_execution_target_allowlist WHERE execution_target_id = ?)`,
-			target.ID, target.ID, target.ID).Scan(&references); err != nil {
-			return false, err
+		references, err := countExecutionTargetReferencesTx(ctx, tx, target.ID)
+		if err != nil {
+			return true, false, err
 		}
 		if references > 0 {
-			return false, ErrExecutionTargetReferenced
+			return true, false, ErrExecutionTargetReferenced
 		}
 	}
 	if err := validateExecutionTargetReferences(tx, target); err != nil {
-		return false, err
+		return true, false, err
+	}
+	if strings.EqualFold(strings.TrimSpace(target.Kind), ExecutionTargetStatic) && !strings.EqualFold(strings.TrimSpace(target.Status), "disabled") && target.Static != nil {
+		if err := validateCrossSlotStaticTargetsTx(ctx, tx, s.db.dialect, target.ExecutionSlot, "", target.ID, target.Static.Targets); err != nil {
+			return true, false, err
+		}
 	}
 	target.UpdatedAt = localVersionTimestamp()
-	result, err := tx.Exec(`UPDATE execution_targets SET name = ?, description = ?, kind = ?,
+	result, err := tx.ExecContext(ctx, `UPDATE execution_targets SET name = ?, description = ?, kind = ?,
 		cloud_connection_id = ?, cluster_connection_id = ?, region = ?, connectivity_mode = ?,
-		standing_owner = ?, burst_owner = ?, archive_mode = ?, reverse_token_hash = ?, reverse_token_expires_at = ?,
+		standing_owner = ?, burst_owner = ?, archive_mode = ?, execution_slot = ?, reverse_token_hash = ?, reverse_token_expires_at = ?,
 		reverse_previous_token_hash = ?, reverse_previous_token_valid_until = ?, spec_json = ?, runtime_profiles_json = ?,
 		capabilities_json = ?, status = ?, labels_json = ?, updated_at = ?
 		WHERE id = ? AND CAST(updated_at AS TEXT) = ?`, target.Name, target.Description, target.Kind,
 		nullableString(target.CloudConnectionID), nullableString(target.ClusterConnectionID), target.Region,
-		target.ConnectivityMode, target.StandingOwner, target.BurstOwner, target.ArchiveMode, target.EnrollmentTokenHash,
+		target.ConnectivityMode, target.StandingOwner, target.BurstOwner, target.ArchiveMode, target.ExecutionSlot, target.EnrollmentTokenHash,
 		executionTargetTimeString(target.EnrollmentTokenExpiresAt), target.PreviousEnrollmentTokenHash,
 		executionTargetTimeString(target.PreviousEnrollmentTokenValidUntil), specJSON,
 		runtimeProfilesJSON, marshalJSONOrDefault(target.Capabilities, "{}"),
 		target.Status, marshalTags(target.Labels), target.UpdatedAt, target.ID, currentRaw)
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil || affected != 1 {
-		return false, err
+		return true, false, err
 	}
-	return true, tx.Commit()
+	if currentExecutionSlot != target.ExecutionSlot {
+		if currentExecutionSlot >= 1 {
+			if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, currentExecutionSlot, true); err != nil {
+				return true, false, err
+			}
+		}
+		if target.ExecutionSlot >= 1 {
+			if err := advanceWorkerSlotLeaseGenerationTx(ctx, tx, s.db.dialect, prep, target.ExecutionSlot, true); err != nil {
+				return true, false, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, false, err
+	}
+	return true, true, nil
 }
 
 func executionTargetTimeString(value *time.Time) any {
@@ -289,20 +562,45 @@ func executionTargetTimeString(value *time.Time) any {
 }
 
 func (s *SQLiteStore) UpdateExecutionTargetHealth(id, status, message string, checkedAt time.Time, capabilities TargetCapabilities) error {
-	result, err := s.db.Exec(`UPDATE execution_targets SET last_checked_at = ?, last_check_status = ?,
+	_, err := s.updateExecutionTargetHealthInternal(context.Background(), id, status, message, checkedAt, capabilities, "", 0, false)
+	return err
+}
+
+// UpdateExecutionTargetHealthIfLeaseHeld persists execution target probe
+// health while fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) UpdateExecutionTargetHealthIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, id, status, message string, checkedAt time.Time, capabilities TargetCapabilities) (bool, error) {
+	return s.updateExecutionTargetHealthInternal(ctx, id, status, message, checkedAt, capabilities, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) updateExecutionTargetHealthInternal(ctx context.Context, id, status, message string, checkedAt time.Time, capabilities TargetCapabilities, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, err
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE execution_targets SET last_checked_at = ?, last_check_status = ?,
 		last_check_message = ?, capabilities_json = ? WHERE id = ?`, checkedAt, status, message,
 		marshalJSONOrDefault(capabilities, "{}"), strings.TrimSpace(id))
 	if err != nil {
-		return err
+		return true, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return err
+		return true, err
 	}
 	if affected != 1 {
-		return sql.ErrNoRows
+		return true, sql.ErrNoRows
 	}
-	return nil
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *SQLiteStore) GetExecutionTarget(id string) (*ExecutionTarget, error) {
@@ -327,40 +625,82 @@ func (s *SQLiteStore) ListExecutionTargets() ([]*ExecutionTarget, error) {
 }
 
 func (s *SQLiteStore) DeleteExecutionTargetIfUnreferenced(id string) (bool, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	locked, err := lockExecutionTargetTx(tx, id)
-	if err != nil {
-		return false, err
-	}
-	if !locked {
-		return false, sql.ErrNoRows
-	}
-	var references int
-	if err := tx.QueryRow(`SELECT
-		(SELECT COUNT(*) FROM fleet_pools WHERE execution_target_id = ?) +
-		(SELECT COUNT(*) FROM domain_deployment_targets WHERE default_execution_target_id = ?) +
-		(SELECT COUNT(*) FROM domain_execution_target_allowlist WHERE execution_target_id = ?)`, id, id, id).Scan(&references); err != nil {
-		return false, err
-	}
-	if references > 0 {
+	held, deleted, err := s.deleteExecutionTargetIfUnreferencedInternal(context.Background(), id, "", 0, false)
+	if !held && err == nil {
 		return false, nil
 	}
-	result, err := tx.Exec(`DELETE FROM execution_targets WHERE id = ?`, strings.TrimSpace(id))
+	return deleted, err
+}
+
+// DeleteExecutionTargetIfUnreferencedIfLeaseHeld deletes an unreferenced execution
+// target while fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) DeleteExecutionTargetIfUnreferencedIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, id string) (bool, bool, error) {
+	return s.deleteExecutionTargetIfUnreferencedInternal(ctx, id, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) deleteExecutionTargetIfUnreferencedInternal(ctx context.Context, id, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, bool, error) {
+	trimmedID := strings.TrimSpace(id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
+	}
+	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, false, err
+		}
+	}
+	locked, err := lockExecutionTargetTx(tx, trimmedID)
+	if err != nil {
+		return true, false, err
+	}
+	if !locked {
+		return true, false, sql.ErrNoRows
+	}
+	references, err := countExecutionTargetReferencesTx(ctx, tx, trimmedID)
+	if err != nil {
+		return true, false, err
+	}
+	if references > 0 {
+		return true, false, nil
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM reverse_generator_owners WHERE execution_target_id = ?`, trimmedID); err != nil {
+		return true, false, err
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM execution_targets WHERE id = ?`, trimmedID)
+	if err != nil {
+		return true, false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	if affected != 1 {
-		return false, sql.ErrNoRows
+		return true, false, sql.ErrNoRows
 	}
-	return true, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, false, err
+	}
+	return true, true, nil
+}
+
+func countExecutionTargetReferencesTx(ctx context.Context, tx *storeTx, targetID string) (int, error) {
+	var references int
+	err := tx.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM fleet_pools WHERE execution_target_id = ?) +
+		(SELECT COUNT(*) FROM domain_deployment_targets WHERE default_execution_target_id = ?) +
+		(SELECT COUNT(*) FROM domain_execution_target_allowlist WHERE execution_target_id = ?) +
+		(SELECT COUNT(*) FROM reverse_generator_owners rgo WHERE rgo.execution_target_id = ? AND NOT EXISTS (
+			SELECT 1 FROM capacity_instance_intents ci
+			WHERE ci.execution_target_id = rgo.execution_target_id
+				AND ci.generator_id = rgo.generator_id
+				AND LOWER(TRIM(COALESCE(ci.state, ''))) = ?
+		)) +
+		(SELECT COUNT(*) FROM capacity_instance_intents WHERE execution_target_id = ? AND LOWER(TRIM(COALESCE(state, ''))) <> ?) +
+		(SELECT COUNT(*) FROM provisioning_requests WHERE execution_target_id = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+provisioningRequestFinishedIn+`)`,
+		joinArgs([]any{targetID, targetID, targetID, targetID, CapacityIntentTerminated, targetID, CapacityIntentTerminated, targetID}, provisioningRequestFinishedArgs)...).Scan(&references)
+	return references, err
 }
 
 func (s *SQLiteStore) ListFleetPoolsForExecutionTarget(id string) ([]*FleetPool, error) {

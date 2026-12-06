@@ -306,6 +306,8 @@ type distributedExecutionBackend struct {
 	targets                 []generatorTargetSpec
 	discoveredTargets       []generatorTargetSpec
 	enrolledTargets         map[string]generatorTargetSpec
+	slotTargetsBound        bool
+	boundSlot               int
 	timeout                 time.Duration
 	stopGrace               time.Duration
 	dial                    generatorDial
@@ -549,6 +551,41 @@ func (b *distributedExecutionBackend) SetTargets(targets []string) {
 		}
 	}
 	b.identityMu.Unlock()
+}
+
+// BindSlotTargets activates and replaces the static/discovered targets for an
+// admitted controller execution slot, enabling generator epoch claims for it.
+func (b *distributedExecutionBackend) BindSlotTargets(slot int, targets []string) {
+	if b == nil {
+		return
+	}
+	b.targetsMu.Lock()
+	b.slotTargetsBound = true
+	b.boundSlot = slot
+	b.targetsMu.Unlock()
+	b.SetTargets(targets)
+}
+
+// ClearSlotTargets clears static/discovered targets when stepping down to
+// standby so a non-owning instance never dials or claims any generator.
+func (b *distributedExecutionBackend) ClearSlotTargets() {
+	if b == nil {
+		return
+	}
+	b.targetsMu.Lock()
+	b.slotTargetsBound = false
+	b.boundSlot = -1
+	b.targetsMu.Unlock()
+	b.SetTargets(nil)
+}
+
+func (b *distributedExecutionBackend) hasBoundSlotTargets(slot int) bool {
+	if b == nil {
+		return false
+	}
+	b.targetsMu.RLock()
+	defer b.targetsMu.RUnlock()
+	return len(b.targets) > 0 && (!b.slotTargetsBound || b.boundSlot == slot)
 }
 
 func (b *distributedExecutionBackend) AddTarget(target string) {

@@ -24,6 +24,8 @@ var testStoreWriteCallSitesOffLock = map[string]string{
 	"saveManagedTestRecordSnapshot/SaveTestWithRunMonitors":                                                                "same snapshot path: callers wrap the whole projection and atomic monitor write in trackDurableWrite",
 	"saveManagedTestStartSnapshot/SaveTest":                                                                                "persistManagedTestStartOutsideLockLocked releases tr.mu around this call (testexecution.go)",
 	"saveManagedTestStartSnapshot/SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease":                                   "same start path: tr.mu is released across the durable start transition",
+	"saveManagedTestStartSnapshot/SaveTestStartWithGrantAcceptance":                                                        "same start path: tr.mu is released across the durable grant-acceptance start transition",
+	"saveManagedTestStartSnapshot/SaveTestStartInlineShakeoutLaunch":                                                       "same start path: tr.mu is released across the durable inline-shakeout launch transition",
 	"saveManagedTestStartSnapshot/SaveTestStartIfNoDeploymentLease":                                                        "same start path: tr.mu is released across the durable start transition",
 	"endExecutionPlanStagedTestWithTermAndOrigin/UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld":            "the function takes tr.mu.RLock itself, so no caller can hold the write lock",
 	"endExecutionPlanStagedTestWithTermAndOrigin/UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary": "the function takes tr.mu.RLock itself, so no caller can hold the write lock",

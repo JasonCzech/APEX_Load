@@ -5,13 +5,13 @@
     "source": "pkg/api/server.go"
   },
   "totals": {
-    "routes": 849,
-    "public": 31,
+    "routes": 850,
+    "public": 32,
     "protected": 818,
     "rbac": 813,
     "handler_authenticated": 5,
     "role_metadata_missing": 0,
-    "green": 849,
+    "green": 850,
     "partial": 0,
     "missing": 0
   },
@@ -5956,6 +5956,19 @@
       "method": "GET",
       "path": "/api/v1/generator-gateway/connect",
       "operation_id": "handleGeneratorGatewayConnect",
+      "public": true,
+      "authenticated": false,
+      "state": "GREEN",
+      "enforcement": "public",
+      "access": "Public (no authentication required)",
+      "anonymous_assertion": "route is registered without HTTP auth middleware",
+      "role_assertion": "not applicable to public route",
+      "allowed_roles": {}
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/generator-gateway/slots/{slot}/connect",
+      "operation_id": "handleGeneratorGatewaySlotConnect",
       "public": true,
       "authenticated": false,
       "state": "GREEN",

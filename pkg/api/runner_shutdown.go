@@ -61,7 +61,7 @@ func (tr *TestRunner) stopActiveTests(ctx context.Context) error {
 	slot := tr.runnerExecutionSlot()
 	ids := make([]string, 0)
 	for id, test := range tr.tests {
-		if test == nil || test.executionSlot != slot {
+		if test == nil || test.executionSlot != slot || managedTestEffectivePlacementState(test) != "in_window" {
 			continue
 		}
 		if test.continuityHandoff {
@@ -182,9 +182,11 @@ func (tr *TestRunner) teardownActiveTestsAfterLeadershipLoss(ctx context.Context
 			test.provisionalBrowserIntelligence = nil
 		}
 		activeStatus := false
-		switch test.Status {
-		case "INITIALIZING", "RUNNING", "PAUSED", "STOPPING", "SHAKEOUT":
-			activeStatus = true
+		if managedTestEffectivePlacementState(test) == "in_window" {
+			switch test.Status {
+			case "INITIALIZING", "RUNNING", "PAUSED", "STOPPING", "SHAKEOUT":
+				activeStatus = true
+			}
 		}
 		if !activeStatus && test.cancel == nil && test.multiEngine == nil && test.remoteClient == nil &&
 			len(test.remoteClientsByTarget) == 0 && len(test.remoteArchiveClientsByTarget) == 0 && len(test.remoteSecretSnapshots) == 0 &&

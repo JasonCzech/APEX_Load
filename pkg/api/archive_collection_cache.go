@@ -76,6 +76,7 @@ type collectionOptionalReceipt struct {
 type collectionSourceCache struct {
 	mu           sync.Mutex
 	root         *os.Root
+	archiveRoot  string
 	intent       *storage.RunArchiveCollectionIntent
 	store        collectionCacheStore
 	tr           *TestRunner
@@ -185,7 +186,7 @@ func (c *collectionSourceCache) evictReplacedLocked(ctx context.Context, need in
 		return false, nil
 	}
 	if !capacityLocked {
-		release, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+		release, err := lockArchiveNamespaceInRoot(ctx, c.archiveRoot, "_collection_locks", "capacity.lock")
 		if err != nil {
 			return false, err
 		}
@@ -347,7 +348,8 @@ func (tr *TestRunner) openCollectionSourceCache(ctx context.Context, test *Manag
 	if !ok {
 		return nil, errors.New("archive collection cache was fenced")
 	}
-	rootPath, err := resolveArchiveDirectoryRoot(resolveArchiveRoot(), true)
+	archiveRoot := tr.runnerArchiveRoot()
+	rootPath, err := resolveArchiveDirectoryRoot(archiveRoot, true)
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +366,7 @@ func (tr *TestRunner) openCollectionSourceCache(ctx context.Context, test *Manag
 		_ = cacheRoot.Close()
 		return nil, err
 	}
-	return &collectionSourceCache{root: cacheRoot, intent: intent, store: store, tr: tr, lease: lease, owner: owner, maxBytes: max}, nil
+	return &collectionSourceCache{root: cacheRoot, archiveRoot: rootPath, intent: intent, store: store, tr: tr, lease: lease, owner: owner, maxBytes: max}, nil
 }
 func (c *collectionSourceCache) close() { _ = c.root.Close() }
 func (c *collectionSourceCache) targetRoot(target string, create bool) (*os.Root, error) {
@@ -740,7 +742,7 @@ func (c *collectionSourceCache) save(ctx context.Context, bundle remoteArchiveBu
 	if size > remaining {
 		return errors.New("collection cache exceeds frozen run limit")
 	}
-	release, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+	release, err := lockArchiveNamespaceInRoot(ctx, c.archiveRoot, "_collection_locks", "capacity.lock")
 	if err != nil {
 		return err
 	}
@@ -772,7 +774,7 @@ func (c *collectionSourceCache) save(ctx context.Context, bundle remoteArchiveBu
 		if size > c.maxBytes-used {
 			return errors.New("collection cache capacity exceeded")
 		}
-		available, err := diskspace.AvailablePath(resolveArchiveRoot())
+		available, err := diskspace.AvailablePath(c.archiveRoot)
 		if err != nil {
 			return err
 		}
@@ -971,7 +973,7 @@ func (c *collectionSourceCache) stageOptional(ctx context.Context, destination *
 		if needed > c.intent.CacheLimitBytes-runUsed || needed > c.maxBytes-used {
 			continue
 		}
-		available, availErr := diskspace.AvailablePath(resolveArchiveRoot())
+		available, availErr := diskspace.AvailablePath(c.archiveRoot)
 		if availErr != nil || available < cand.bytes+int64(len(trialReceipt))+(64<<20) {
 			continue
 		}

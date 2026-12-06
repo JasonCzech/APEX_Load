@@ -126,6 +126,89 @@ func resolveArchiveRoot() string {
 	return currentArchiveBackend().LocalRoot
 }
 
+func resolveSlottedArchiveRoot(slot int) string {
+	root := resolveArchiveRoot()
+	if slot <= 0 {
+		return root
+	}
+	return filepath.Join(root, "_slots", fmt.Sprintf("slot-%d", slot))
+}
+
+func parseArchiveSlotDir(name string) (int, bool) {
+	if !strings.HasPrefix(name, "slot-") {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(name, "slot-"))
+	if err != nil || n < 1 || fmt.Sprintf("slot-%d", n) != name {
+		return 0, false
+	}
+	return n, true
+}
+
+func archiveCandidateBaseRoots() []string {
+	roots := []string{resolveArchiveRoot(), resolveFilesystemArchiveRoot()}
+	bases := []string{filepath.Join(resolveFilesystemArchiveRoot(), "_object_staging")}
+	if custom := strings.TrimSpace(os.Getenv("APEXLOAD_ARCHIVE_STAGING_DIR")); custom != "" {
+		bases = append(bases, custom)
+	}
+	for _, base := range bases {
+		for _, backend := range []string{archiveBackendS3, archiveBackendAzureBlob, archiveBackendGCS} {
+			parent, err := resolveArchiveDirectoryRoot(filepath.Join(base, backend), false)
+			if err != nil {
+				continue
+			}
+			entries, readErr := os.ReadDir(parent)
+			if readErr != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if entry.IsDir() {
+					roots = append(roots, filepath.Join(parent, entry.Name()))
+				}
+			}
+		}
+	}
+	return roots
+}
+
+func archiveSlotRootFromBase(base, cleanedPath string) (string, bool) {
+	resolvedBase, err := resolveArchiveDirectoryRoot(base, false)
+	if err != nil {
+		resolvedBase = filepath.Clean(base)
+	}
+	rel, err := filepath.Rel(resolvedBase, cleanedPath)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return "", false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) >= 2 && parts[0] == "_slots" {
+		if _, ok := parseArchiveSlotDir(parts[1]); ok {
+			return filepath.Join(resolvedBase, "_slots", parts[1]), true
+		}
+	}
+	return "", false
+}
+
+func archiveSlotRootForPath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return resolveArchiveRoot()
+	}
+	cleaned, err := resolveArchiveDirectoryRoot(path, false)
+	if err != nil {
+		cleaned, err = filepath.Abs(path)
+		if err != nil {
+			return resolveArchiveRoot()
+		}
+	}
+	for _, base := range archiveCandidateBaseRoots() {
+		if slotRoot, ok := archiveSlotRootFromBase(base, cleaned); ok {
+			return slotRoot
+		}
+	}
+	return resolveArchiveRoot()
+}
+
 func resolveFilesystemArchiveRoot() string {
 	return config.ArchiveDir()
 }

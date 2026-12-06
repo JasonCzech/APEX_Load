@@ -1,0 +1,795 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+var errPrimaryControllerUnavailable = errors.New("primary controller unavailable")
+
+type testQuotaReservationPersistence interface {
+	ResizeTestQuotaReservationIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, newReservedVUsers int, newWindowEndAt *time.Time) (bool, *storage.TestQuotaReservation, error)
+	ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, testID string, targetReservedVUsers, floorVUsers int, restoredWindowEndAt *time.Time, updateWindowEnd bool) (bool, *storage.TestQuotaReservation, error)
+}
+
+type reserveRunQuotaRequest struct {
+	TestID            string     `json:"test_id"`
+	NewReservedVUsers int        `json:"new_reserved_vusers"`
+	NewWindowEndAt    *time.Time `json:"new_window_end_at,omitempty"`
+}
+
+type runQuotaResponse struct {
+	Accepted       bool       `json:"accepted"`
+	ErrorCode      string     `json:"error_code,omitempty"`
+	ErrorMessage   string     `json:"error_message,omitempty"`
+	ReservedVUsers int        `json:"reserved_vusers,omitempty"`
+	WindowEndAt    *time.Time `json:"window_end_at,omitempty"`
+}
+
+type releaseRunQuotaRequest struct {
+	TestID               string     `json:"test_id"`
+	TargetReservedVUsers int        `json:"target_reserved_vusers"`
+	FloorVUsers          int        `json:"floor_vusers"`
+	RestoredWindowEndAt  *time.Time `json:"restored_window_end_at,omitempty"`
+	UpdateWindowEnd      bool       `json:"update_window_end"`
+}
+
+type promotionWakeRequest struct {
+	TestID        string `json:"test_id,omitempty"`
+	ExecutionSlot int    `json:"execution_slot,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+}
+
+type stopTestPeerCommandRequest struct {
+	TestID string            `json:"test_id"`
+	Mode   string            `json:"mode,omitempty"`
+	Reason string            `json:"reason,omitempty"`
+	Actor  testCreationActor `json:"actor,omitempty"`
+}
+
+type clockObservationPeerCommandRequest struct {
+	TestID      string           `json:"test_id"`
+	Observation ClockObservation `json:"observation"`
+}
+
+func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	var req reserveRunQuotaRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	req.TestID = strings.TrimSpace(req.TestID)
+	if req.TestID == "" || req.NewReservedVUsers < 0 {
+		writeError(w, http.StatusBadRequest, "test_id and non-negative new_reserved_vusers are required")
+		return
+	}
+	if err := s.ensureManagedTestHydratedForCommand(req.TestID); err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	if (req.NewWindowEndAt != nil && !req.NewWindowEndAt.IsZero()) ||
+		s.shouldValidatePrimaryVUserQuotaRaise(req.TestID, req.NewReservedVUsers) {
+		if err := s.validatePrimaryWindowExtensionForQuota(req.TestID, req.NewReservedVUsers, req.NewWindowEndAt); err != nil {
+			writeJSON(w, http.StatusOK, runQuotaResponse{
+				Accepted:     false,
+				ErrorCode:    "quota_exceeded",
+				ErrorMessage: err.Error(),
+			})
+			return
+		}
+	}
+	quotaStore, ok := s.store.(testQuotaReservationPersistence)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "durable quota reservation store unavailable")
+		return
+	}
+	term, termErr := s.runner.captureExecutionLeaseTerm()
+	if termErr != nil {
+		writeNotExecutionLeader(w, "", termErr)
+		return
+	}
+	var (
+		held bool
+		res  *storage.TestQuotaReservation
+	)
+	err := s.runner.trackDurableWrite(func() error {
+		var writeErr error
+		held, res, writeErr = quotaStore.ResizeTestQuotaReservationIfLeaseHeld(r.Context(), term.ownerID, term.generation, req.TestID, req.NewReservedVUsers, req.NewWindowEndAt)
+		return writeErr
+	})
+	if err != nil {
+		if errors.Is(err, storage.ErrTestQuotaExceeded) || errors.Is(err, storage.ErrTestQuotaReservationConflict) {
+			writeJSON(w, http.StatusOK, runQuotaResponse{
+				Accepted:     false,
+				ErrorCode:    "quota_exceeded",
+				ErrorMessage: err.Error(),
+			})
+			return
+		}
+		if errors.Is(err, storage.ErrTestQuotaReservationNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !held || res == nil {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	s.runner.mu.Lock()
+	if cur := s.runner.tests[req.TestID]; cur != nil {
+		cur.reservedVUsers = res.ReservedVUsers
+		cur.CapacityWindowEndAt = cloneTimePtr(res.WindowEndAt)
+	}
+	s.runner.mu.Unlock()
+	writeJSON(w, http.StatusOK, runQuotaResponse{
+		Accepted:       true,
+		ReservedVUsers: res.ReservedVUsers,
+		WindowEndAt:    cloneTimePtr(res.WindowEndAt),
+	})
+}
+
+func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	var req releaseRunQuotaRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	req.TestID = strings.TrimSpace(req.TestID)
+	if req.TestID == "" || req.TargetReservedVUsers < 0 || req.FloorVUsers < 0 {
+		writeError(w, http.StatusBadRequest, "test_id and non-negative reservation bounds are required")
+		return
+	}
+	quotaStore, ok := s.store.(testQuotaReservationPersistence)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "durable quota reservation store unavailable")
+		return
+	}
+	term, termErr := s.runner.captureExecutionLeaseTerm()
+	if termErr != nil {
+		writeNotExecutionLeader(w, "", termErr)
+		return
+	}
+	var (
+		held bool
+		res  *storage.TestQuotaReservation
+	)
+	err := s.runner.trackDurableWrite(func() error {
+		var writeErr error
+		held, res, writeErr = quotaStore.ReleaseTestQuotaReservationFloorIfLeaseHeld(
+			r.Context(), term.ownerID, term.generation, req.TestID,
+			req.TargetReservedVUsers, req.FloorVUsers, req.RestoredWindowEndAt, req.UpdateWindowEnd,
+		)
+		return writeErr
+	})
+	if err != nil {
+		if errors.Is(err, storage.ErrTestQuotaReservationNotFound) {
+			writeJSON(w, http.StatusOK, runQuotaResponse{Accepted: true})
+			return
+		}
+		if errors.Is(err, storage.ErrTestQuotaReservationConflict) {
+			writeJSON(w, http.StatusOK, runQuotaResponse{
+				Accepted:     false,
+				ErrorCode:    "reservation_conflict",
+				ErrorMessage: err.Error(),
+			})
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !held || res == nil {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	s.runner.mu.Lock()
+	if cur := s.runner.tests[req.TestID]; cur != nil {
+		cur.reservedVUsers = res.ReservedVUsers
+		cur.CapacityWindowEndAt = cloneTimePtr(res.WindowEndAt)
+	}
+	s.runner.mu.Unlock()
+	writeJSON(w, http.StatusOK, runQuotaResponse{
+		Accepted:       true,
+		ReservedVUsers: res.ReservedVUsers,
+		WindowEndAt:    cloneTimePtr(res.WindowEndAt),
+	})
+}
+
+func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	var req promotionWakeRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if !decodeJSONBody(w, r, &req) {
+			return
+		}
+	}
+	if req.ExecutionSlot > 0 {
+		s.runner.clearSlotGeneratorWaitBackoff(req.ExecutionSlot)
+	} else {
+		s.runner.clearSlotGeneratorWaitBackoff(-1)
+	}
+	if strings.TrimSpace(req.TestID) != "" {
+		s.runner.refreshTestProjectionFromStore(strings.TrimSpace(req.TestID))
+	}
+	s.runner.haTestRefresh.expire()
+	s.wakeTestMirror()
+	if s.runner.isPrimaryExecutionLeader() {
+		s.launchBackground(func() {
+			s.runner.ReconcilePendingTests()
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"controller_id": s.controllerID,
+	})
+}
+
+func (s *Server) handleInternalStopTest(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil || !s.runner.isExecutionLeader() {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	var req stopTestPeerCommandRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	req.TestID = strings.TrimSpace(req.TestID)
+	if req.TestID == "" {
+		writeError(w, http.StatusBadRequest, "test_id is required")
+		return
+	}
+	if err := s.ensureManagedTestHydratedForCommand(req.TestID); err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		mode = "stop"
+	}
+	var err error
+	switch mode {
+	case "stop":
+		err = s.runner.StopTestAsActor(req.TestID, req.Actor)
+	case "abort":
+		err = s.runner.AbortTestAsActor(req.TestID, req.Actor)
+	case "abort_ci":
+		err = s.runner.AbortCIRunAsActor(req.TestID, req.Reason, req.Actor)
+	default:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unsupported stop-test mode %q", req.Mode))
+		return
+	}
+	if err != nil {
+		writeStopErrorForTest(w, s.runner, s.testStatusForRoutingError(req.TestID), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"test_id": req.TestID,
+		"mode":    mode,
+	})
+}
+
+func (s *Server) handleInternalRecordClockObservation(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil || !s.runner.isExecutionLeader() {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	var req clockObservationPeerCommandRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	req.TestID = strings.TrimSpace(req.TestID)
+	if req.TestID == "" {
+		writeError(w, http.StatusBadRequest, "test_id is required")
+		return
+	}
+	s.runner.recordClockObservation(req.TestID, req.Observation)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"test_id": req.TestID,
+	})
+}
+
+func (s *Server) ensureManagedTestHydratedForCommand(idOrRef string) error {
+	if s == nil || s.runner == nil || s.store == nil {
+		return nil
+	}
+	id := strings.TrimSpace(idOrRef)
+	if id == "" {
+		return nil
+	}
+	s.runner.mu.RLock()
+	resolved := s.runner.resolveRefKeyLocked(id)
+	existing := s.runner.tests[resolved]
+	s.runner.mu.RUnlock()
+
+	if existing != nil && managedTestEffectivePlacementState(existing) == "in_window" && existing.executionSlot == s.runner.runnerExecutionSlot() {
+		return nil
+	}
+	record, err := s.store.GetTest(resolved)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if record == nil {
+		return nil
+	}
+	s.runner.testReloadMu.Lock()
+	defer s.runner.testReloadMu.Unlock()
+	_, err = s.runner.applyStoredTestRecordsLocked(
+		[]*storage.TestRecord{record},
+		storedTestApplyScope{limitDeletes: true, readRefresh: true},
+		s.runner.holdsExecutionLeadership(),
+		s.runner.currentExecutionFenceToken(),
+	)
+	return err
+}
+
+func (s *Server) shouldValidatePrimaryVUserQuotaRaise(testID string, newReservedVUsers int) bool {
+	if s == nil || s.runner == nil || strings.TrimSpace(testID) == "" {
+		return false
+	}
+	s.runner.mu.RLock()
+	defer s.runner.mu.RUnlock()
+	test := s.runner.tests[testID]
+	if test == nil {
+		return false
+	}
+	return newReservedVUsers > test.reservedVUsers || newReservedVUsers > test.TotalVUsers
+}
+
+func (s *Server) validatePrimaryWindowExtensionForQuota(testID string, newReservedVUsers int, requestedEndAt *time.Time) error {
+	if s == nil || s.runner == nil {
+		return nil
+	}
+	now := time.Now().UTC()
+	s.runner.mu.RLock()
+	test := s.runner.tests[testID]
+	if test == nil {
+		s.runner.mu.RUnlock()
+		return nil
+	}
+	launchStart := now
+	if test.StartedAt != nil && !test.StartedAt.IsZero() && (test.Status == "RUNNING" || test.Status == "PAUSED" || test.Status == "STOPPING") {
+		launchStart = test.StartedAt.UTC()
+	}
+	conflictStart := now
+	originalStart := calendarTestStart(test)
+	if originalStart.IsZero() {
+		originalStart = conflictStart
+	}
+	if originalStart.After(conflictStart) {
+		conflictStart = originalStart.UTC()
+	}
+	evidenceStart := launchStart
+	if conflictStart.Before(evidenceStart) {
+		evidenceStart = conflictStart
+	}
+	openEnded := false
+	var targetEndAt time.Time
+	if requestedEndAt != nil && !requestedEndAt.IsZero() {
+		targetEndAt = requestedEndAt.UTC()
+	} else if test.CapacityWindowEndAt != nil && !test.CapacityWindowEndAt.IsZero() {
+		targetEndAt = test.CapacityWindowEndAt.UTC()
+	} else {
+		full := launchWindowForTestAt(test, originalStart, now)
+		openEnded = full.OpenEnded
+		targetEndAt = full.EndAt.UTC()
+	}
+	if !openEnded && !targetEndAt.After(evidenceStart) {
+		s.runner.mu.RUnlock()
+		return nil
+	}
+	timeslotID := ""
+	if test.TimeslotID != nil {
+		timeslotID = strings.TrimSpace(*test.TimeslotID)
+	}
+	projectID := test.ProjectID
+	poolID := testAssignedPoolID(test)
+	s.runner.mu.RUnlock()
+
+	evidenceWindow := LaunchWindow{
+		OpenEnded:       openEnded,
+		StartAt:         evidenceStart,
+		EndAt:           targetEndAt,
+		DurationSeconds: int(targetEndAt.Sub(evidenceStart).Seconds()),
+	}
+	evidence := s.runner.loadLaunchWindowEvidenceWithBoundTimeslotForProject(evidenceWindow, timeslotID, projectID, poolID)
+
+	s.runner.mu.Lock()
+	defer s.runner.mu.Unlock()
+	test = s.runner.tests[testID]
+	if test == nil {
+		return nil
+	}
+	proposal := *test
+	proposal.Groups = append([]TestGroup(nil), test.Groups...)
+	if newReservedVUsers > proposal.TotalVUsers {
+		delta := newReservedVUsers - proposal.TotalVUsers
+		proposal.TotalVUsers = newReservedVUsers
+		if len(proposal.Groups) > 0 {
+			proposal.Groups[0].VUsers += delta
+		}
+	}
+	if proposal.TimeslotID != nil && strings.TrimSpace(*proposal.TimeslotID) != "" && s.runner.reservationStore != nil {
+		tsWindow := LaunchWindow{
+			OpenEnded:       openEnded,
+			StartAt:         launchStart,
+			EndAt:           targetEndAt,
+			DurationSeconds: int(targetEndAt.Sub(launchStart).Seconds()),
+		}
+		if err := s.runner.validateExplicitTimeslotWindowLocked(&proposal, tsWindow, evidence); err != nil {
+			return err
+		}
+	}
+	if openEnded || targetEndAt.After(conflictStart) {
+		cWindow := LaunchWindow{
+			OpenEnded:       openEnded,
+			StartAt:         conflictStart,
+			EndAt:           targetEndAt,
+			DurationSeconds: int(targetEndAt.Sub(conflictStart).Seconds()),
+		}
+		if conflicts := s.runner.launchWindowConflictsWithEvidenceLocked(&proposal, cWindow, conflictStart, proposal.ID, "", evidence); len(conflicts) > 0 {
+			return fmt.Errorf("runtime adjustment conflicts with launch window: %s", conflicts[0].Message)
+		}
+	}
+	return nil
+}
+
+func (tr *TestRunner) validateExplicitTimeslotWindowLocked(test *ManagedTest, window LaunchWindow, evidence launchWindowEvidence) error {
+	if test == nil || test.TimeslotID == nil || tr.reservationStore == nil {
+		return nil
+	}
+	slotID := strings.TrimSpace(*test.TimeslotID)
+	if slotID == "" {
+		return nil
+	}
+	if evidence.reservationErr != nil {
+		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load bound capacity timeslot %q: %w", slotID, evidence.reservationErr))
+	}
+	var reservation *storage.CapacityReservation
+	for _, candidate := range evidence.boundTimeslots {
+		if candidate != nil && strings.TrimSpace(candidate.ID) == slotID {
+			reservation = candidate
+			break
+		}
+	}
+	if reservation == nil {
+		return fmt.Errorf("bound capacity timeslot %q is no longer available", slotID)
+	}
+	if reservation.ApprovalState != "approved" {
+		return fmt.Errorf("bound capacity timeslot %q is no longer approved (state %q)", slotID, reservation.ApprovalState)
+	}
+	if reservation.BoundTestID == nil || *reservation.BoundTestID != test.ID {
+		return fmt.Errorf("bound capacity timeslot %q is no longer bound to this run", slotID)
+	}
+	if !evidence.covers(window) {
+		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("bound capacity timeslot evidence is stale because the run window changed"))
+	}
+	if err := reservationFitError(reservation, window.StartAt, window.EndAt, test.TotalVUsers); err != nil {
+		return fmt.Errorf("bound capacity timeslot %q no longer fits this run: %w", slotID, err)
+	}
+	return nil
+}
+
+type runtimeQuotaAdjustment struct {
+	applied           bool
+	testID            string
+	previousReserved  int
+	previousWindowEnd *time.Time
+	usedPrimaryRPC    bool
+}
+
+func mergeRuntimeQuotaAdjustments(adjs ...runtimeQuotaAdjustment) runtimeQuotaAdjustment {
+	var merged runtimeQuotaAdjustment
+	for _, adj := range adjs {
+		if !adj.applied {
+			continue
+		}
+		if !merged.applied {
+			merged = runtimeQuotaAdjustment{
+				applied:           true,
+				testID:            adj.testID,
+				previousReserved:  adj.previousReserved,
+				previousWindowEnd: cloneTimePtr(adj.previousWindowEnd),
+				usedPrimaryRPC:    adj.usedPrimaryRPC,
+			}
+			continue
+		}
+		if merged.testID == "" {
+			merged.testID = adj.testID
+		}
+		if adj.previousReserved < merged.previousReserved {
+			merged.previousReserved = adj.previousReserved
+		}
+		merged.usedPrimaryRPC = merged.usedPrimaryRPC || adj.usedPrimaryRPC
+	}
+	return merged
+}
+
+func (tr *TestRunner) ensureQuotaShrinkAdjustment(testID string, floor int, shrinkToFloor bool, adjs ...runtimeQuotaAdjustment) runtimeQuotaAdjustment {
+	merged := mergeRuntimeQuotaAdjustments(adjs...)
+	if shrinkToFloor {
+		if !merged.applied {
+			return runtimeQuotaAdjustment{
+				applied:          true,
+				testID:           testID,
+				usedPrimaryRPC:   tr != nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1,
+				previousReserved: floor,
+			}
+		}
+		if merged.previousReserved > floor {
+			merged.previousReserved = floor
+		}
+	}
+	return merged
+}
+
+func workerWithinReservedQuotaWindowLocked(test, proposal *ManagedTest, now time.Time) bool {
+	if test == nil || proposal == nil {
+		return false
+	}
+	proposedCeiling := admissionVUserCeiling(proposal)
+	if proposedCeiling > test.reservedVUsers {
+		return false
+	}
+	start := calendarTestStart(proposal)
+	if start.IsZero() {
+		start = now.UTC()
+	}
+	proposedWindow := launchWindowForTestAt(proposal, start, now.UTC())
+	if test.CapacityWindowEndAt != nil && !test.CapacityWindowEndAt.IsZero() {
+		return !proposedWindow.OpenEnded && !proposedWindow.EndAt.After(*test.CapacityWindowEndAt)
+	}
+	if proposedWindow.OpenEnded && launchWindowForTestAt(test, start, now.UTC()).OpenEnded {
+		return true
+	}
+	return proposal.Duration <= test.Duration && proposal.CumulativePause <= test.CumulativePause
+}
+
+func runtimeProposalWindowEnd(proposal *ManagedTest, now time.Time) *time.Time {
+	if proposal == nil {
+		return nil
+	}
+	start := calendarTestStart(proposal)
+	if start.IsZero() {
+		start = now.UTC()
+	}
+	proposedWindow := launchWindowForTestAt(proposal, start, now.UTC())
+	if proposedWindow.OpenEnded || proposedWindow.EndAt.IsZero() {
+		return nil
+	}
+	endUTC := proposedWindow.EndAt.UTC()
+	return &endUTC
+}
+
+func (tr *TestRunner) workerBypassesMirrorQuotaLocked(test, proposal *ManagedTest, now time.Time) bool {
+	if tr == nil || !tr.scaleOutEnabled || tr.runnerExecutionSlot() < 1 {
+		return false
+	}
+	return workerWithinReservedQuotaWindowLocked(test, proposal, now)
+}
+
+func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID string, previousReserved int, previousWindowEnd *time.Time, targetCeiling int, targetWindowEnd *time.Time) (runtimeQuotaAdjustment, error) {
+	adj := runtimeQuotaAdjustment{
+		testID:            testID,
+		previousReserved:  previousReserved,
+		previousWindowEnd: cloneTimePtr(previousWindowEnd),
+	}
+	if tr == nil || testID == "" {
+		return adj, nil
+	}
+	needsRaise := targetCeiling > previousReserved
+	needsWindowExtend := targetWindowEnd != nil && !targetWindowEnd.IsZero() &&
+		(previousWindowEnd == nil || targetWindowEnd.After(*previousWindowEnd))
+	if !needsRaise && !needsWindowExtend {
+		return adj, nil
+	}
+	if tr.runnerExecutionSlot() >= 1 && tr.scaleOutEnabled {
+		if tr.peerCommandCaller == nil {
+			return adj, fmt.Errorf("%w: primary quota peer command caller is not configured", errPrimaryControllerUnavailable)
+		}
+		var resp runQuotaResponse
+		status, err := tr.peerCommandCaller(ctx, 0, "reserve-run-quota", reserveRunQuotaRequest{
+			TestID:            testID,
+			NewReservedVUsers: max(previousReserved, targetCeiling),
+			NewWindowEndAt:    targetWindowEnd,
+		}, &resp, internalCommandMaxBodyBytes)
+		if err != nil || status >= http.StatusInternalServerError || status == http.StatusServiceUnavailable {
+			cause := err
+			if cause == nil {
+				cause = fmt.Errorf("primary controller returned HTTP %d", status)
+			}
+			return adj, fmt.Errorf("%w: %v", errPrimaryControllerUnavailable, cause)
+		}
+		if status >= http.StatusBadRequest {
+			msg := strings.TrimSpace(resp.ErrorMessage)
+			if msg == "" {
+				msg = fmt.Sprintf("quota reservation failed with status %d", status)
+			}
+			return adj, fmt.Errorf("%s", msg)
+		}
+		if !resp.Accepted {
+			return adj, fmt.Errorf("VUser scale admission blocked: %s", firstNonEmpty(resp.ErrorMessage, "project quota limit reached"))
+		}
+		adj.applied = true
+		adj.usedPrimaryRPC = true
+		tr.mu.Lock()
+		if cur := tr.tests[testID]; cur != nil {
+			if resp.ReservedVUsers > cur.reservedVUsers {
+				cur.reservedVUsers = resp.ReservedVUsers
+			} else if targetCeiling > cur.reservedVUsers {
+				cur.reservedVUsers = targetCeiling
+			}
+			if resp.WindowEndAt != nil {
+				cur.CapacityWindowEndAt = cloneTimePtr(resp.WindowEndAt)
+			} else if targetWindowEnd != nil {
+				cur.CapacityWindowEndAt = cloneTimePtr(targetWindowEnd)
+			}
+		}
+		tr.mu.Unlock()
+		return adj, nil
+	}
+	if tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence {
+		quotaStore, ok := tr.testStore.(testQuotaReservationPersistence)
+		if !ok {
+			return adj, nil
+		}
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			return adj, err
+		}
+		var (
+			held bool
+			res  *storage.TestQuotaReservation
+		)
+		err = tr.trackDurableWrite(func() error {
+			var writeErr error
+			held, res, writeErr = quotaStore.ResizeTestQuotaReservationIfLeaseHeld(ctx, term.ownerID, term.generation, testID, max(previousReserved, targetCeiling), targetWindowEnd)
+			return writeErr
+		})
+		if err != nil {
+			if errors.Is(err, storage.ErrTestQuotaReservationNotFound) {
+				// Synthetic test fixtures without a pre-existing quota row do not fail local writes.
+				return adj, nil
+			}
+			return adj, err
+		}
+		if !held {
+			return adj, errNotExecutionLeader
+		}
+		if res != nil {
+			adj.applied = true
+			tr.mu.Lock()
+			if cur := tr.tests[testID]; cur != nil {
+				cur.reservedVUsers = res.ReservedVUsers
+				if res.WindowEndAt != nil {
+					cur.CapacityWindowEndAt = cloneTimePtr(res.WindowEndAt)
+				}
+			}
+			tr.mu.Unlock()
+		}
+	}
+	return adj, nil
+}
+
+func (tr *TestRunner) releaseRuntimeQuotaAdjustmentOffLock(ctx context.Context, adj runtimeQuotaAdjustment, floorVUsers int) error {
+	return tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx, adj, floorVUsers, true)
+}
+
+func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx context.Context, adj runtimeQuotaAdjustment, floorVUsers int, updateWindowEnd bool) error {
+	if tr == nil || !adj.applied || strings.TrimSpace(adj.testID) == "" {
+		return nil
+	}
+	if floorVUsers < 0 {
+		floorVUsers = 0
+	}
+	var restoredWindowEnd *time.Time
+	if updateWindowEnd {
+		restoredWindowEnd = adj.previousWindowEnd
+	}
+	if adj.usedPrimaryRPC && tr.peerCommandCaller != nil {
+		var resp runQuotaResponse
+		status, err := tr.peerCommandCaller(ctx, 0, "release-run-quota", releaseRunQuotaRequest{
+			TestID:               adj.testID,
+			TargetReservedVUsers: max(0, adj.previousReserved),
+			FloorVUsers:          floorVUsers,
+			RestoredWindowEndAt:  restoredWindowEnd,
+			UpdateWindowEnd:      updateWindowEnd,
+		}, &resp, internalCommandMaxBodyBytes)
+		if err != nil {
+			slog.Warn("release-run-quota RPC to primary failed", "test_id", adj.testID, "floor_vusers", floorVUsers, "error", err)
+			return err
+		}
+		if status != http.StatusOK || !resp.Accepted {
+			msg := firstNonEmpty(resp.ErrorMessage, fmt.Sprintf("primary release-run-quota returned HTTP %d", status))
+			slog.Warn("release-run-quota rejected by primary", "test_id", adj.testID, "floor_vusers", floorVUsers, "status", status, "error", msg)
+			return fmt.Errorf("%s", msg)
+		}
+		tr.mu.Lock()
+		if cur := tr.tests[adj.testID]; cur != nil {
+			cur.reservedVUsers = resp.ReservedVUsers
+			if updateWindowEnd {
+				cur.CapacityWindowEndAt = cloneTimePtr(resp.WindowEndAt)
+			}
+		}
+		tr.mu.Unlock()
+		return nil
+	}
+	if tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence {
+		quotaStore, ok := tr.testStore.(testQuotaReservationPersistence)
+		if !ok {
+			return nil
+		}
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			slog.Warn("capture primary lease term failed during quota release", "test_id", adj.testID, "error", err)
+			return err
+		}
+		var (
+			held bool
+			res  *storage.TestQuotaReservation
+		)
+		err = tr.trackDurableWrite(func() error {
+			var writeErr error
+			held, res, writeErr = quotaStore.ReleaseTestQuotaReservationFloorIfLeaseHeld(
+				ctx, term.ownerID, term.generation, adj.testID,
+				max(0, adj.previousReserved), floorVUsers, restoredWindowEnd, updateWindowEnd,
+			)
+			return writeErr
+		})
+		if err != nil {
+			if errors.Is(err, storage.ErrTestQuotaReservationNotFound) {
+				tr.mu.Lock()
+				if cur := tr.tests[adj.testID]; cur != nil {
+					target := max(0, max(adj.previousReserved, floorVUsers))
+					if target < cur.reservedVUsers {
+						cur.reservedVUsers = target
+					}
+					if updateWindowEnd {
+						cur.CapacityWindowEndAt = cloneTimePtr(restoredWindowEnd)
+					}
+				}
+				tr.mu.Unlock()
+				return nil
+			}
+			slog.Warn("durable quota reservation release failed", "test_id", adj.testID, "floor_vusers", floorVUsers, "error", err)
+			return err
+		}
+		if !held {
+			slog.Warn("durable quota reservation release lost primary leadership", "test_id", adj.testID, "floor_vusers", floorVUsers)
+			return errNotExecutionLeader
+		}
+		if res != nil {
+			tr.mu.Lock()
+			if cur := tr.tests[adj.testID]; cur != nil {
+				cur.reservedVUsers = res.ReservedVUsers
+				if updateWindowEnd {
+					cur.CapacityWindowEndAt = cloneTimePtr(res.WindowEndAt)
+				}
+			}
+			tr.mu.Unlock()
+		}
+	}
+	return nil
+}

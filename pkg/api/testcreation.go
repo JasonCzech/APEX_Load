@@ -367,6 +367,14 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 		ExecutionPlanApproval:        cloneRunArchiveExecutionPlanApprovalSnapshot(test.ExecutionPlanApproval),
 		ExecutionPlan:                cloneTestExecutionPlanLink(test.ExecutionPlan),
 		ScenarioMode:                 test.ScenarioMode,
+		executionSlot:                test.executionSlot,
+		placementState:               managedTestEffectivePlacementState(test),
+		intendedSlot:                 test.intendedSlot,
+		grantSlot:                    test.grantSlot,
+		grantOwnerID:                 test.grantOwnerID,
+		grantGeneration:              test.grantGeneration,
+		grantID:                      test.grantID,
+		reservedVUsers:               test.reservedVUsers,
 	}
 }
 
@@ -1542,6 +1550,11 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if err := tr.mergeScriptDeclaredLiveTablesLocked(&req, groups, revisionSource); err != nil {
 		return nil, err
 	}
+	if hasProjectLiveTables(req.DataPools) && req.Assignment != nil && strings.TrimSpace(req.Assignment.PoolID) != "" && tr.fleetStore != nil {
+		if pool, poolErr := tr.fleetStore.GetFleetPool(strings.TrimSpace(req.Assignment.PoolID)); poolErr == nil && pool != nil && pool.ExecutionSlot != 0 {
+			return nil, fmt.Errorf("%w: project-scoped live tables require a primary-slot (slot 0) fleet pool", errSlotPlacementConflict)
+		}
+	}
 	for index := range groups {
 		normalizedOverrides, err := normalizeParameterOverrides(fmt.Sprintf("group[%d]", index), groups[index].ParameterOverrides)
 		if err != nil {
@@ -1850,6 +1863,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		CreatedBySubject:             creationActor.Subject,
 		CreatedByDisplayName:         creationActor.DisplayName,
 		ScheduledStartAt:             cloneTimePtr(req.ScheduledStartAt),
+		placementState:               "unbound",
 		groupSpecs:                   engineGroups,
 		pinnedSecrets:                &runPinnedSecretState{},
 	}

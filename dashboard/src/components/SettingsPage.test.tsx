@@ -915,7 +915,9 @@ describe('SettingsPage', () => {
     })
     const navEntries = () => [...container.querySelectorAll('#settings-task-navigation button')].map(item => item.textContent?.trim())
     await act(async () => root.render(<SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="controllers" />))
-    await flushPromises()
+    for (let attempt = 0; attempt < 20 && !container.textContent?.includes('ctrl-1'); attempt++) {
+      await flushPromises()
+    }
     expect(container.textContent).toContain('ctrl-1')
     expect(navEntries()).toContain('Controllers')
     expect(container.textContent).not.toContain('Return to Fleet monitoring')
