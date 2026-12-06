@@ -281,6 +281,23 @@
   color: var(--text-muted);
 }
 
+.run-report-scoreboard-other th {
+  text-align: left;
+  font-weight: 600;
+}
+
+/* A one-to-one wrapper's request, beneath its transaction. */
+.run-report-scoreboard-nested td,
+.run-report-group-breakdown-nested th,
+.run-report-group-breakdown-nested td {
+  color: var(--text-muted);
+}
+
+.run-report-scoreboard-nested td.tx-name,
+.run-report-group-breakdown-nested th {
+  padding-left: 24px;
+}
+
 .run-report-override {
   margin-top: 10px;
 }

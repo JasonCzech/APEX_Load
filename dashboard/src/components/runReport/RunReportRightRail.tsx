@@ -34,7 +34,7 @@ import StatusBadge from '../StatusBadge'
 import { formatTransactionSlaSourceLabel } from '../testExecutionChartModel'
 import WorkspaceCompanionRail, { type WorkspaceHelpTopic } from '../ux/WorkspaceCompanionRail'
 import { executionFacts, recordedNumber } from './executionPresentation'
-import { metricLabel } from './metricVocabulary'
+import { metricLabel, metricSlaStatusKind, slaRowStatusLabel, slaStatusLabel } from './metricVocabulary'
 import {
   countMetricSlaResults,
   formatMetricSlaCoverage,
@@ -47,7 +47,6 @@ import {
   metricSlaSeriesNote,
   metricSlaSeriesSummary,
   metricSlaSeverityLabel,
-  metricSlaStatusLabel,
 } from '../metricSlaModel'
 import { MISSING_VALUE, type MetricPopulation } from './reportPresentation'
 import {
@@ -507,6 +506,12 @@ export default function RunReportRightRail({
                   <dd>{rtSla.status === 'not_observed' ? MISSING_VALUE : `${rtSla.missed_count.toLocaleString()} (${formatFixed(rtSla.missed_pct, 2)}%)`}</dd>
                 </div>
               )}
+              {slaRow && (
+                <div>
+                  <dt>SLA result</dt>
+                  <dd>{slaRowStatusLabel(slaRow)}</dd>
+                </div>
+              )}
             </dl>
 
             <div className="settings-inline-actions">
@@ -621,7 +626,7 @@ export default function RunReportRightRail({
               </button>
             </div>
             <dl className="settings-help-kv">
-              <div><dt>Result</dt><dd><span className="sr-only">SLA status: </span>{metricSlaStatusLabel(result.status)}</dd></div>
+              <div><dt>Result</dt><dd><span className="sr-only">SLA status: </span>{slaStatusLabel(metricSlaStatusKind(result.status), { warningOnly: true })}</dd></div>
               {result.sla.name && <div><dt>Name</dt><dd>{result.sla.name}</dd></div>}
               {scope && <div><dt>Scope</dt><dd>{scope}</dd></div>}
               <div><dt>Observed</dt><dd>{formatMetricSlaValue(result.observed, result.unit || result.sla.unit)}</dd></div>

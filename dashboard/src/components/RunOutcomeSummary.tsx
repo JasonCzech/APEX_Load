@@ -51,7 +51,13 @@ export default function RunOutcomeSummary({ report, showPopulations = true, show
     <dl>
       <div><dt>Execution</dt><dd>{outcome.execution}</dd></div>
       <div><dt>Workload completion</dt><dd>Planned {formatDurationDisplay(manifest?.provenance?.duration) || 'Unknown'} · elapsed {outcome.elapsed}</dd></div>
-      <div><dt>Acceptance assessment</dt><dd>{assessment || report.verdict?.status || 'Unknown'}</dd><dd>{computed?.assessment.explanation || report.verdict?.explanation || 'No acceptance assessment is available.'}</dd></div>
+      <div className="run-outcome-acceptance">
+        <dt>Acceptance assessment</dt>
+        <dd>{assessment || report.verdict?.status || 'Unknown'}</dd>
+        <dd>{computed?.assessment.explanation || report.verdict?.explanation || 'No acceptance assessment is available.'}</dd>
+        {/* The explanation already states each failing criterion (verdict.reasons); only the disagreement note is added. */}
+        {report.verdict?.note && <dd className="run-report-muted" role="note">{report.verdict.note}</dd>}
+      </div>
       {!inChip && <div><dt>Evidence coverage</dt><dd>{report.completeness?.score_pct === undefined ? 'Unknown' : `${report.completeness.score_pct}% of expected captured evidence`}</dd><dd>Archive coverage does not imply completion of the planned workload.</dd></div>}
       {showVersions && versionMix && <div className="run-outcome-versions">
         <dt>HTTP versions</dt>

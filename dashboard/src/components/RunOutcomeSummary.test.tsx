@@ -5,6 +5,35 @@ import { expect, it } from 'vitest'
 import type { RunArchiveReport } from '../types'
 import RunOutcomeSummary from './RunOutcomeSummary'
 
+it('states the failing criteria once, in the explanation, and notes when the end-of-run check disagrees', () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const report = {
+    manifest: {}, overview: { transactions: 10 },
+    verdict: {
+      status: 'Fail', conditional: false, failed: true,
+      explanation: '3 of 4 transactions exceeded P95 ≤ 800 ms. Worst: InquireDispatchWorkOrderList at 1,149 ms (44% over).',
+      reasons: [
+        { kind: 'latency', criterion: 'P95 ≤ 800 ms', limit: 800, unit: 'ms', failed: 3, evaluated: 4, worst: { name: 'InquireDispatchWorkOrderList', value: 1149, over_pct: 43.6 } },
+        { kind: 'error_rate', criterion: 'error rate ≤ 1%', limit: 1, unit: 'percent', failed: 1, evaluated: 4, worst: { name: 'Checkout', value: 2.5, over_pct: 150 } },
+      ],
+      note: 'The end-of-run check did not flag a breach; this verdict uses per-transaction results.',
+    },
+  } as unknown as RunArchiveReport
+  act(() => root.render(<RunOutcomeSummary report={report} showPopulations={false} />))
+  // The controller's explanation already carries each reason: it is shown once, not restated.
+  expect(container.textContent?.split('3 of 4 transactions exceeded P95 ≤ 800 ms')).toHaveLength(2)
+  expect(container.textContent?.split('InquireDispatchWorkOrderList')).toHaveLength(2)
+  const notes = Array.from(container.querySelectorAll('[role="note"]')).filter(note => note.textContent?.includes('end-of-run check'))
+  expect(notes).toHaveLength(1)
+  expect(container.textContent?.split('end-of-run check')).toHaveLength(2)
+  expect(notes[0].textContent).toBe('The end-of-run check did not flag a breach; this verdict uses per-transaction results.')
+  // A verdict without a note (an older archive, or a pass) shows none.
+  act(() => root.render(<RunOutcomeSummary report={{ ...report, verdict: { status: 'Pass', conditional: false, failed: false, explanation: 'All SLAs met.' } } as unknown as RunArchiveReport} showPopulations={false} />))
+  expect(container.querySelector('.run-outcome-acceptance [role="note"]')).toBeNull()
+  act(() => root.unmount())
+})
+
 it('separates early termination, unevaluated acceptance, and complete captured evidence', () => {
   const container = document.createElement('div')
   const root = createRoot(container)

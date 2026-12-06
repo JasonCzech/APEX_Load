@@ -708,6 +708,10 @@ describe('report view state', () => {
     expect(parseReportViewState('sort=bogus:asc&result=all')).toEqual({})
     expect(parseReportViewState('sort=result:desc')).toEqual({})
     expect(parseReportViewState('sort=result:asc&result=not_observed')).toEqual({ sort: { key: 'result', dir: 'asc' }, result: 'not_observed' })
+    // The SLA status kinds; a link written before `na` split reads as no SLA.
+    expect(parseReportViewState('result=no_sla')).toEqual({ result: 'no_sla' })
+    expect(parseReportViewState('result=na')).toEqual({ result: 'no_sla' })
+    expect(reportViewQuery({ result: 'no_sla' })).toBe('result=no_sla')
     // A window that ends before it starts is no window; one bound alone is kept.
     expect(parseReportViewState('from=5000&to=1000')).toEqual({})
     expect(parseReportViewState('from=5000')).toEqual({ from: 5000 })

@@ -2078,6 +2078,19 @@ export interface RunArchiveActionStats {
   p99_ms?: number
   /** 'approximate' when the percentiles came from the duration sketch. */
   percentile_quality?: string
+  /**
+   * by_transaction rows only: 'script' for a transaction the script names,
+   * 'auto_request' for an automatic per-request row (named after a request of
+   * the same run). Omitted on older archives and when the requests went unclassified.
+   */
+  origin?: 'script' | 'auto_request' | string
+}
+
+/** A metric population's whole-run totals. */
+export type RunArchiveMetricPopulation = RunArchiveActionStats & {
+  average_rate_per_second?: number
+  /** The transaction population without its automatic per-request rows; omitted when there are no script rows. */
+  script_only?: RunArchiveActionStats & { average_rate_per_second?: number }
 }
 
 export interface RunArchiveResourcePeaks {
@@ -2262,11 +2275,30 @@ export interface RunArchiveSummaryPoint {
   transactions?: Record<string, { name?: string; sla_eligible?: number; sla_missed?: number }>
 }
 
+/** One failing criterion of a verdict: the limit, how many transactions missed it, and the worst. */
+export interface RunArchiveVerdictReason {
+  /** Transaction latency, transaction error rate, or a failed metric SLA (counted in series). */
+  kind: 'latency' | 'error_rate' | 'metric_sla' | string
+  /** The criterion as a phrase: "P95 ≤ 800 ms", "error rate ≤ 1%", or the metric SLA's sentence. */
+  criterion: string
+  limit: number
+  /** "ms", "percent", or a metric SLA's unit. */
+  unit: string
+  failed: number
+  evaluated: number
+  /** The item furthest past the limit; over_pct is how far, as a percentage of the limit. */
+  worst?: { name: string; value: number; over_pct?: number | null } | null
+}
+
 export interface RunArchiveVerdict {
   status: string
   conditional: boolean
   failed: boolean
   explanation: string
+  /** Each failing criterion, latency first; `explanation` is built from them. */
+  reasons?: RunArchiveVerdictReason[]
+  /** Set when the per-transaction results fail but the end-of-run check did not flag a breach. */
+  note?: string
 }
 
 export interface RunArchiveSLARow {
@@ -2282,7 +2314,10 @@ export interface RunArchiveSLARow {
   has_sla: boolean
   error_pct: number
   result: string
-  result_kind: 'pass' | 'warn' | 'fail' | 'not_observed' | 'na' | string
+  /** 'na' is the older archives' kind for both not observed and no SLA. */
+  result_kind: 'pass' | 'warn' | 'fail' | 'not_observed' | 'no_sla' | 'na' | string
+  /** The P95 as a percentage of the latency SLA, when one was set (one decimal). */
+  limit_pct?: number | null
   /** 'approximate' when the percentiles came from the duration sketch. */
   percentile_quality?: string
   response_time_sla_ms?: number
@@ -2335,7 +2370,7 @@ export interface RunArchiveReport {
   by_unknown?: Record<string, RunArchiveActionStats>
   by_request?: Record<string, RunArchiveActionStats>
   by_transaction?: Record<string, RunArchiveActionStats>
-  metric_populations?: Record<string, RunArchiveActionStats & { average_rate_per_second?: number }>
+  metric_populations?: Record<string, RunArchiveMetricPopulation>
   /** Per metric population, each group's totals and the transactions (or requests) inside it. */
   group_breakdown?: Record<string, Record<string, RunArchiveGroupBreakdown>>
   /** The populations that had more group and name pairs than the report keeps. */

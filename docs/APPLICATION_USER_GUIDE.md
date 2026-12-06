@@ -1713,6 +1713,7 @@ A run report gives you:
   usage over the run, per transaction and per group.
 - **Verdict / pass-fail** against the scenario's SLA gates and per-transaction response-time SLA scoreboard (showing target, must-meet %, provenance source, eligible/missed counts, and `Not observed` rows). Authorized users can
   override a verdict; overrides are audit-logged with the reason.
+  The **Transactions** population shows one row per script transaction, hides automatic per-request rows (a transaction that sends exactly one request shows it beneath), and counts the headline tiles over script transactions only; choose **All recorded rows** to list every recorded row.
 - **Load comparison** — compare this run against one or more other runs across TPS, ART, percentiles, errors, or **SLA misses (%)** (whole-run or filtered to a single transaction) to see what
   changed.
 - **Release trend** — how this run's key transactions compare across releases of the

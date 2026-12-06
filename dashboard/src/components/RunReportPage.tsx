@@ -28,7 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent 
 import { isReportLens, type ReportLens } from '../appRouting'
 import { useApi } from '../hooks/useApi'
 import { useDatasetApi } from '../hooks/api/useDatasetApi'
-import type { ReportAnnotations, RunArchiveErrorPattern, RunArchiveLoadLevelSummary, RunArchiveReport, TestSummary } from '../types'
+import type { MetricsHistoryPoint, ReportAnnotations, RunArchiveErrorPattern, RunArchiveLoadLevelSummary, RunArchiveReport, TestSummary } from '../types'
 import type { IterationReplayTarget } from '../types/iterationReplay'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
 import { getErrorMessage } from '../utils/errorUtils'
@@ -60,6 +60,7 @@ import RunArchiveCoverageNotice from './runReport/RunArchiveCoverageNotice'
 import RunArchiveAvailabilitySummary from './runReport/RunArchiveAvailabilitySummary'
 import RunReportGroupBreakdown from './runReport/RunReportGroupBreakdown'
 import { linkedTransactionCount, parseReportViewState, reportLinkWithViewState, reportViewQuery, type ReportViewState } from './runReport/reportViewState'
+import { ALL_RECORDED_ROWS_LABEL, COLLAPSED_POPULATION_LABELS, collapseTransactions, scriptOnlyHeadlineReport, scriptTransactionCount } from './runReport/transactionCollapseModel'
 import { stageSummaryKey } from './runReport/groupBreakdownModel'
 import RunReportVerdictBanner from './runReport/RunReportVerdictBanner'
 import SynchronizedTimeline, { type TimelineAnnotation } from './runReport/SynchronizedTimeline'
@@ -71,7 +72,7 @@ import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
 import { metricSlaResultsForReport } from './metricSlaModel'
 import JourneyRiskPanel from './runReport/JourneyRiskPanel'
 import BrowserIntelligenceView from './runReport/BrowserIntelligenceView'
-import { deriveSlaMissPercentages } from './transactionChartSeries'
+import { deriveSlaMissPercentages, transactionChartSeriesKey } from './transactionChartSeries'
 import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
 import TransactionTimeAnatomy from './runReport/TransactionTimeAnatomy'
 import IterationReplay from './runReport/IterationReplay'
@@ -127,6 +128,8 @@ function helpAreaKeyFor(area: ReportArea): RunReportAreaKey {
 
 /** How long a view-state change waits before it is written to the address. */
 const VIEW_STATE_WRITE_DELAY_MS = 200
+/** The population choice for the transaction rows as recorded (the page's own, not a report population). */
+const ALL_RECORDED_ROWS = 'all-recorded-rows'
 
 /** How long the commentary waits for a report that has not started loading before it is requested without one. */
 const ANNOTATION_REPORT_WAIT_MS = 1500
@@ -300,6 +303,29 @@ export default function RunReportPage({
   const [baselineLoading, setBaselineLoading] = useState(false)
 
   const population = populationChoice || defaultReportPopulation(archiveModel.archiveReport)
+  // Transactions read one row per script transaction (PT1.5); "All recorded
+  // rows" is the transaction population as recorded, automatic per-request
+  // rows included. The choice is the page's own, per run.
+  const [allRecordedRows, setAllRecordedRows] = useState(false)
+  useEffect(() => setAllRecordedRows(false), [testId])
+  const transactionCollapse = useMemo(() => collapseTransactions(archiveModel.archiveReport), [archiveModel.archiveReport])
+  const scriptTransactions = scriptTransactionCount(archiveModel.archiveReport)
+  // Without script-only totals (no script rows at all) the recorded rows are the transactions.
+  const canCollapseTransactions = transactionCollapse.basis !== 'none' && scriptTransactions !== undefined
+  const collapsingTransactions = population === 'transaction' && !allRecordedRows && canCollapseTransactions
+  const pageCollapse = collapsingTransactions ? transactionCollapse : undefined
+  const recordedPopulations = archiveModel.archiveReport?.metric_populations
+  // A report that can be collapsed reads Requests / Transactions / All recorded
+  // rows (page-local names); any other keeps the shared population names.
+  const pageLabels: Record<MetricPopulation, string> = canCollapseTransactions ? COLLAPSED_POPULATION_LABELS : populationLabels
+  const populationChoices = (['action', 'transaction', 'unknown'] as const).flatMap(key => {
+    const records = recordedPopulations?.[key]?.transactions
+    return key === 'transaction' && canCollapseTransactions
+      ? [{ value: key, label: pageLabels.transaction, records: scriptTransactions }, { value: ALL_RECORDED_ROWS, label: ALL_RECORDED_ROWS_LABEL, records }]
+      : [{ value: key, label: pageLabels[key], records }]
+  })
+  const populationLabel = collapsingTransactions || population !== 'transaction' || !canCollapseTransactions ? pageLabels[population] : ALL_RECORDED_ROWS_LABEL
+  const populationRecords = collapsingTransactions ? scriptTransactions : recordedPopulations?.[population]?.transactions
   const effectiveCompareId = compareId
   const primaryCompareId = useMemo(() => effectiveCompareId.split(',')[0]?.trim() || '', [effectiveCompareId])
   const baselineReadyTest = useMemo(() => baselineTest && isCompletedTestStatus(baselineTest.status) ? baselineTest : null, [baselineTest])
@@ -509,25 +535,51 @@ export default function RunReportPage({
     return Object.fromEntries((groups ?? []).map(group => [group.name, group.resolved_transaction_sla ?? null]))
   }, [archiveModel.archiveReport?.manifest?.provenance?.groups, test?.groups])
 
-  const baselineDiff = useMemo(
-    () => buildBaselineOverviewDiff(reportPopulationOverview(archiveModel.archiveReport, population), reportPopulationOverview(baselineReport, population)),
-    [archiveModel.archiveReport, baselineReport, population],
+  // The headline tiles count script transactions when they are collapsed: the
+  // archive's script-only totals. A baseline without them has no like figure.
+  const headlineReport = useMemo(
+    () => collapsingTransactions ? scriptOnlyHeadlineReport(archiveModel.archiveReport) : archiveModel.archiveReport,
+    [archiveModel.archiveReport, collapsingTransactions],
   )
+  const headlineBaselineReport = useMemo(
+    () => !collapsingTransactions ? baselineReport : scriptTransactionCount(baselineReport) === undefined ? null : scriptOnlyHeadlineReport(baselineReport),
+    [baselineReport, collapsingTransactions],
+  )
+  const baselineDiff = useMemo(
+    () => buildBaselineOverviewDiff(reportPopulationOverview(headlineReport, population), reportPopulationOverview(headlineBaselineReport, population)),
+    [headlineReport, headlineBaselineReport, population],
+  )
+  // A script-only peak throughput gets a script-only trend: the summed
+  // per-transaction rate of the script transactions, or none at all when the
+  // history has no per-transaction series (never the mixed one beneath it).
+  const scriptThroughputSparkline = useMemo(() => {
+    if (!collapsingTransactions) return undefined
+    const keys = transactionCollapse.rows.map(row => transactionChartSeriesKey(row.name, 'tps'))
+    const present = (point: MetricsHistoryPoint, key: string) => typeof point[key] === 'number' && Number.isFinite(point[key])
+    if (!timelineHistory.some(point => keys.some(key => present(point, key)))) return []
+    // An interval in which no script transaction ran delivered none: 0, not a gap.
+    return timelineHistory
+      .filter(point => point.resourceSampleOnly !== 1)
+      .map(point => keys.reduce((total, key) => total + (present(point, key) ? point[key] as number : 0), 0))
+      .slice(-24)
+  }, [collapsingTransactions, timelineHistory, transactionCollapse.rows])
   const kpis = useMemo(
     () => buildReportKpis(
-      archiveModel.archiveReport,
+      headlineReport,
       timelineHistory,
       baselineDiff,
       population,
       population === 'transaction' || !archiveModel.archiveReport?.metric_populations ? timelineHistory : [],
-    ),
-    [archiveModel.archiveReport, baselineDiff, timelineHistory, population],
+    ).map(kpi => kpi.id === 'peakTps' && scriptThroughputSparkline ? { ...kpi, sparkline: scriptThroughputSparkline } : kpi),
+    [archiveModel.archiveReport?.metric_populations, headlineReport, baselineDiff, timelineHistory, population, scriptThroughputSparkline],
   )
   const slaPopulation: MetricPopulation = archiveModel.archiveReport?.metric_populations ? 'transaction' : 'unknown'
   const slaRows = useMemo(() => slaRowsForReport(archiveModel.archiveReport), [archiveModel.archiveReport])
   const goalConfig = archiveModel.archiveReport?.manifest?.provenance?.goal_config
 
-  const choosePopulation = (next: MetricPopulation) => {
+  const choosePopulation = (choice: MetricPopulation | typeof ALL_RECORDED_ROWS) => {
+    const next: MetricPopulation = choice === ALL_RECORDED_ROWS ? 'transaction' : choice
+    setAllRecordedRows(choice === ALL_RECORDED_ROWS)
     setPopulationChoice(next)
     onNavigateReport({ section: reportSectionForArea(area, setupSubView), lens: activeLens, compare: compareId || undefined, comparisonId: initialComparisonId, population: next })
   }
@@ -1154,21 +1206,18 @@ export default function RunReportPage({
               <section className="run-report-context run-report-population-inline" aria-label="Analysis context" data-help-topic="population">
                 <label>
                   Metric population{' '}
-                  <select value={population} onChange={e => choosePopulation(e.target.value as MetricPopulation)}>
-                    {Object.entries(populationLabels).map(([key, label]) => {
-                      const records = report?.metric_populations?.[key as MetricPopulation]?.transactions
-                      return (
-                        <option key={key} value={key} disabled={records === 0 && key !== population}>
-                          {label}{records !== undefined ? ` (${records.toLocaleString()} records)` : ''}
-                        </option>
-                      )
-                    })}
+                  <select value={collapsingTransactions || population !== 'transaction' || !canCollapseTransactions ? population : ALL_RECORDED_ROWS} onChange={e => choosePopulation(e.target.value as MetricPopulation | typeof ALL_RECORDED_ROWS)}>
+                    {populationChoices.map(({ value, label, records }) => (
+                      <option key={value} value={value} disabled={records === 0 && value !== population}>
+                        {label}{records === undefined ? '' : canCollapseTransactions ? ` (${records.toLocaleString()})` : ` (${records.toLocaleString()} records)`}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <FieldHelpTip label="About metric populations">
-                  {`${populationLabels[population]} · ${report?.metric_populations?.[population]?.transactions?.toLocaleString() ?? 'Unknown'} samples across the whole captured run. ${(report?.metric_populations?.transaction?.transactions || 0) > 0 ? 'Interval graphs show named transaction metrics.' : 'Legacy interval graphs have no identified named transaction population; their values are separate from these KPIs.'} Resource curves show the load generators.`}
+                  {`${populationLabel} · ${populationRecords?.toLocaleString() ?? 'Unknown'} samples across the whole captured run.${collapsingTransactions ? ' Each script transaction is one row; an automatic per-request row is shown beneath the transaction that sends it, or under Other requests.' : ''} ${(report?.metric_populations?.transaction?.transactions || 0) > 0 ? 'Interval graphs show named transaction metrics.' : 'Legacy interval graphs have no identified named transaction population; their values are separate from these KPIs.'} Resource curves show the load generators.`}
                 </FieldHelpTip>
-                <span className="sr-only">{report?.metric_populations?.[population]?.transactions?.toLocaleString() ?? 'Unknown'} samples</span>
+                <span className="sr-only">{populationRecords?.toLocaleString() ?? 'Unknown'} samples</span>
                 {report?.metric_populations?.[population]?.transactions === 0 && (
                   <p role="status" className="run-report-population-empty">
                     <strong>No records in this population.</strong> Choose another population to see results.
@@ -1301,6 +1350,8 @@ export default function RunReportPage({
                     onSelectStage={inspectLoadStage}
                     viewState={viewState}
                     onViewStateChange={changeViewState}
+                    collapse={pageCollapse}
+                    populationLabel={populationLabel}
                   />
                 )}
                 <section className="run-report-panel run-report-next-steps">
@@ -1436,6 +1487,9 @@ export default function RunReportPage({
                       actionsStats={reportPopulationActions(report, population) ?? undefined}
                       responseTimeSlaResults={population === 'transaction' ? report?.transaction_response_time_sla_results : undefined}
                       population={population}
+                      collapse={pageCollapse}
+                      viewState={viewState}
+                      onViewStateChange={changeViewState}
                       reportFocus="action-summary"
                       selectedAction={archiveModel.selectedArchiveAction}
                       drilldownTransactions={archiveModel.archiveTransactions}
@@ -1452,7 +1506,7 @@ export default function RunReportPage({
                 })()}
                 {(perfSubView === 'all' || perfSubView === 'slas') && (
                   <MetricSlaScoreboard
-                    key={testId}
+                    key={`metric-slas-${testId}`}
                     results={metricSlaResults}
                     selectedId={inspectorSelection?.kind === 'metric-sla' ? inspectorSelection.result.sla.id : undefined}
                     onSelect={result => {

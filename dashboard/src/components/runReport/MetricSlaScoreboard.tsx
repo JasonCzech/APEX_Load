@@ -13,11 +13,19 @@ import {
   metricSlaSeriesNote,
   metricSlaSeriesSummary,
   metricSlaSeverityLabel,
-  metricSlaStatusLabel,
   metricSlaStatusRank,
   normalizeMetricSlaStatus,
 } from '../metricSlaModel'
+import { metricSlaStatusKind, slaStatusLabel } from './metricVocabulary'
 import './MetricSlaScoreboard.css'
+
+/**
+ * A metric SLA's status in the page's one SLA vocabulary: a warning-only limit
+ * that was missed reads as such, not as a near pass.
+ */
+function metricSlaResultLabel(status: string | undefined): string {
+  return slaStatusLabel(metricSlaStatusKind(status), { warningOnly: true })
+}
 
 type ResultFilter = 'all' | Exclude<MetricSLAStatus, 'not_applicable'>
 type SortKey = 'result' | 'name'
@@ -39,7 +47,7 @@ export function MetricSlaStatus({ status }: { status: string | undefined }) {
   return (
     <span className={`metric-sla-status metric-sla-status-${normalized}`}>
       <span className="sr-only">SLA status: </span>
-      {metricSlaStatusLabel(normalized)}
+      {metricSlaResultLabel(normalized)}
     </span>
   )
 }
@@ -185,7 +193,7 @@ export default function MetricSlaScoreboard({
               onChange={event => setResultFilter(event.currentTarget.value as ResultFilter)}
             >
               {RESULT_FILTERS.map(value => (
-                <option key={value} value={value}>{value === 'all' ? 'All results' : metricSlaStatusLabel(value)}</option>
+                <option key={value} value={value}>{value === 'all' ? 'All results' : metricSlaResultLabel(value)}</option>
               ))}
             </select>
           </div>

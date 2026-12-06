@@ -629,6 +629,37 @@ describe('RunReportPage', () => {
     expect(assessment.closest('details')).toBeNull()
   })
 
+  it('collapses transactions to one row each, with "All recorded rows" for the rows as recorded', async () => {
+    mocks.polling.test = buildTest('COMPLETE')
+    const auto = 'Login_POST_https_example_com_443_api_v1_session_create'
+    mocks.archiveModel.archiveReport = {
+      manifest: {}, overview: {},
+      metric_populations: { action: { transactions: 20 }, transaction: { transactions: 40, script_only: { transactions: 20 } } },
+      by_request: { [auto]: { transactions: 20 } },
+      by_transaction: { Login: { transactions: 20, origin: 'script' }, [auto]: { transactions: 20, origin: 'auto_request' }, Pay_GET_z: { transactions: 3, origin: 'auto_request' } },
+      sla_rows: { Pay_GET_z: { name: 'Pay_GET_z', volume: 3, p95_ms: 900, sla_ms: 800, has_sla: true, error_pct: 0, result: 'Fail', result_kind: 'fail' } },
+      group_breakdown: { transaction: { Shop: { totals: { transactions: 43 }, items: { Login: { transactions: 20 }, [auto]: { transactions: 20 }, Pay_GET_z: { transactions: 3 } } } } },
+      time_anatomy: { transactions: [{ name: 'Login', decomposition: { avg_requests_per_instance: 1 }, requests: [{ action_name: auto, presence_pct: 100 }] }], truncation: { truncated: false } },
+    } as unknown as RunArchiveReport
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="summary" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    const population = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.startsWith('Metric population'))!
+    expect(Array.from(population.options).map(option => option.textContent)).toEqual(['Requests (20)', 'Transactions (20)', 'All recorded rows (40)', 'Unclassified legacy records'])
+    expect(population.value).toBe('transaction')
+    const names = () => Array.from(container.querySelectorAll('[aria-label="Results by group and transaction"] tbody tr')).map(row => row.querySelector('th')?.textContent?.trim())
+    // A failing automatic row nothing wraps opens Other requests, so the verdict's worst row is in view.
+    expect(names()).toEqual(['Whole run', expect.stringContaining('Shop'), 'Login', '↳ Request: POST …/session_create', expect.stringContaining('Other requests (1)'), 'Pay_GET_z · Shop'])
+    expect(container.querySelector(`[title="${auto}"]`)).not.toBeNull()
+    expect(container.querySelector(`[aria-label="${auto}"]`)).not.toBeNull()
+    // The group table names the population as the dropdown does.
+    expect(container.querySelector('[aria-label="Results by group and transaction"]')?.textContent).toContain('Transactions · whole captured run.')
+
+    await act(async () => { population.value = 'all-recorded-rows'; population.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(population.value).toBe('all-recorded-rows')
+    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ population: 'transaction' }))
+    expect(names()).toEqual(['Whole run', expect.stringContaining('Shop'), 'Login', 'POST …/session_create', 'Pay_GET_z'])
+    expect(container.querySelector('[aria-label="Results by group and transaction"]')?.textContent).toContain('All recorded rows · whole captured run.')
+  })
+
   it('offers empty populations with their count, disabled, and keeps a chosen population in the URL', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 }, unknown: { transactions: 0 } } } as unknown as RunArchiveReport
@@ -637,6 +668,8 @@ describe('RunReportPage', () => {
     const unknown = Array.from(population.options).find(option => option.value === 'unknown')!
     expect(unknown.disabled).toBe(true)
     expect(unknown.textContent).toContain('(0 records)')
+    // A report without transaction origins lists its rows as recorded, by the shared population names: no "All recorded rows" choice.
+    expect(Array.from(population.options).map(option => option.textContent)).toEqual(['Requests / actions (10 records)', 'Named transactions (5 records)', 'Unclassified legacy records (0 records)'])
     await act(async () => { population.value = 'transaction'; population.dispatchEvent(new Event('change', { bubbles: true })) })
     expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'performance', population: 'transaction' }))
     // Choosing a population keeps the reader on the section they were reading.

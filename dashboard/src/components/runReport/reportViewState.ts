@@ -40,7 +40,8 @@ export interface ReportViewState {
 
 /** The SLA scoreboard's sortable columns and result filters (TransactionSlaScoreboard). */
 export const REPORT_SCOREBOARD_SORT_KEYS = ['name', 'volume', 'avg', 'p50', 'p90', 'p95', 'p99', 'errors', 'error', 'result'] as const
-export const REPORT_SCOREBOARD_RESULTS = ['fail', 'warn', 'pass', 'not_observed', 'na'] as const
+/** The SLA status kinds (metricVocabulary's SlaStatusKind); a link's older `na` reads as `no_sla`. */
+export const REPORT_SCOREBOARD_RESULTS = ['fail', 'warn', 'pass', 'not_observed', 'no_sla'] as const
 export type ReportScoreboardSortKey = typeof REPORT_SCOREBOARD_SORT_KEYS[number]
 export type ReportScoreboardResult = typeof REPORT_SCOREBOARD_RESULTS[number]
 export interface ReportScoreboardSort { key: ReportScoreboardSortKey; dir: 'asc' | 'desc' }
@@ -113,7 +114,7 @@ export function parseReportViewState(query: string | undefined | null): ReportVi
   if (REPORT_SCOREBOARD_SORT_KEYS.includes(key as ReportScoreboardSortKey) && (dir === 'asc' || dir === 'desc') && !(key === 'result' && dir === 'desc')) {
     state.sort = { key: key as ReportScoreboardSortKey, dir }
   }
-  const result = params.get('result')
+  const result = params.get('result') === 'na' ? 'no_sla' : params.get('result')
   if (REPORT_SCOREBOARD_RESULTS.includes(result as ReportScoreboardResult)) state.result = result as ReportScoreboardResult
   if (params.get('stage') === '1') state.stage = true
   return state

@@ -886,8 +886,8 @@ describe('TestExecutionArchive', () => {
     expect(scoreboard).not.toBeNull()
     expect(scoreboard?.closest('details')?.open).toBe(true)
     const rows = Array.from(scoreboard?.querySelectorAll<HTMLTableRowElement>(':scope table.advanced-group-table > tbody > tr:not([hidden])') ?? [])
-    // The coverage guard's warning is not a breach: it reads as not evaluated, ahead of the pass.
-    expect(rows.map(row => row.cells[0].textContent)).toEqual(['SLA status: Not evaluated', 'SLA status: Pass'])
+    // The coverage guard's warning is not a breach: it reads as not observed (the page's one SLA vocabulary), ahead of the pass.
+    expect(rows.map(row => row.cells[0].textContent)).toEqual(['SLA status: Not observed', 'SLA status: Pass'])
     expect(rows[1].textContent).toContain('Average cpu at most 80%')
     expect(rows[1].textContent).toContain('0%')
     expect(rows[1].textContent).toContain('Provider-pinned · Fail the run')

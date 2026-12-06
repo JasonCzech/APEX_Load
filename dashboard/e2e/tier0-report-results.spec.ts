@@ -92,6 +92,8 @@ const ROUTE_LATENCY_WARN: MetricSlaDefault = { id: 'e2e-route-latency-max', fami
 const PASS_SENTENCE = 'Average route latency at most 5000 ms'
 const WARN_SENTENCE = 'Maximum route latency less than 0.001 ms'
 const STATUS_LABEL: Record<string, string> = { pass: 'Pass', fail: 'Fail', warning: 'Warn', not_evaluated: 'Not evaluated', not_applicable: 'Not applicable' }
+// The Run Results page reads every SLA status in one vocabulary (metricVocabulary slaStatusLabel).
+const PAGE_STATUS_LABEL: Record<string, string> = { pass: 'Pass', fail: 'Fail', warning: 'Missed — warning only', not_evaluated: 'Not observed', not_applicable: 'No SLA' }
 
 type StoredDefault = { id?: string }
 let metricSlaDefaultsToRestore: StoredDefault[] | null = null
@@ -206,7 +208,7 @@ test('metric SLAs are judged when a run ends and shown in the scoreboard, the ri
   await test.step('scoreboard beside the transaction one, with per-series expansion', async () => {
     await page.goto(`/#/report/${run.testId}?section=performance`)
     await expect(page.getByRole('tab', { name: 'Workload & SLAs', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
-    const transactionScoreboard = page.getByRole('region', { name: 'Transaction SLA scoreboard', exact: true })
+    const transactionScoreboard = page.getByRole('region', { name: 'SLA scoreboard', exact: true })
     const scoreboard = page.getByRole('region', { name: 'Metric SLAs', exact: true })
     await expect(transactionScoreboard).toBeVisible({ timeout: 30_000 })
     await expect(scoreboard).toBeVisible()
@@ -220,7 +222,7 @@ test('metric SLAs are judged when a run ends and shown in the scoreboard, the ri
     const rows = results.locator(':scope > tbody > tr:not([hidden])')
     await expect(rows).toHaveCount(2)
     await expect(rows.nth(0)).toContainText(WARN_SENTENCE)
-    await expect(rows.nth(0).locator('td').first()).toHaveText(`SLA status: ${STATUS_LABEL.warning}`)
+    await expect(rows.nth(0).locator('td').first()).toHaveText(`SLA status: ${PAGE_STATUS_LABEL.warning}`)
     await expect(rows.nth(0)).toContainText('Warning only')
     await expect(rows.nth(0)).toContainText('System default')
     await expect(rows.nth(1)).toContainText(PASS_SENTENCE)
@@ -238,7 +240,7 @@ test('metric SLAs are judged when a run ends and shown in the scoreboard, the ri
     const expectedSeries = judged.find(result => result.sla.id === ROUTE_LATENCY_WARN.id)?.series?.length ?? 0
     expect(expectedSeries, 'the breached SLA must report the series it judged').toBeGreaterThan(0)
     await expect(series.locator('tbody tr')).toHaveCount(expectedSeries)
-    await expect(series.locator('tbody tr').first().locator('td').last()).toHaveText(`SLA status: ${STATUS_LABEL.warning}`)
+    await expect(series.locator('tbody tr').first().locator('td').last()).toHaveText(`SLA status: ${PAGE_STATUS_LABEL.warning}`)
   })
 
   await test.step('right rail row and details', async () => {
@@ -255,7 +257,7 @@ test('metric SLAs are judged when a run ends and shown in the scoreboard, the ri
     const details = page.getByTestId('run-report-rail-metric-sla')
     await expect(details).toBeVisible()
     await expect(details).toContainText(WARN_SENTENCE)
-    await expect(details).toContainText(`SLA status: ${STATUS_LABEL.warning}`)
+    await expect(details).toContainText(`SLA status: ${PAGE_STATUS_LABEL.warning}`)
     await expect(details).toContainText('System default')
   })
 
@@ -520,7 +522,7 @@ test('completed SLA runs surface SLA Misses lane, scoreboard details, and compar
   await expect(page.getByRole('tab', { name: 'Workload & SLAs', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
   const timeline = page.getByRole('region', { name: 'Synchronized run timeline' })
   await expect(timeline.locator('[data-lane="slaMisses"]')).toBeVisible({ timeout: 30_000 })
-  const scoreboard = page.getByRole('region', { name: 'Transaction SLA scoreboard', exact: true })
+  const scoreboard = page.getByRole('region', { name: 'SLA scoreboard', exact: true })
   await expect(scoreboard).toBeVisible()
   await expect(scoreboard.getByRole('columnheader', { name: 'SLA (ms)', exact: true })).toBeVisible()
   await expect(scoreboard).toContainText('500')

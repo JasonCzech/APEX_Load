@@ -135,6 +135,9 @@ describe('RunReportRightRail', () => {
     expect(rail.textContent).toContain('IDWOL_Lookup')
     expect(rail.textContent).toContain('48,000')
     expect(rail.textContent).toContain('1,380 ms')
+    // The row's SLA result in the scoreboard's words.
+    const facts = Object.fromEntries(Array.from(rail.querySelectorAll('dt')).map(term => [term.textContent, term.nextElementSibling?.textContent]))
+    expect(facts['SLA result']).toBe('Pass')
   })
 
   it('names an execution path node\'s response times as the rest of the report does', async () => {
@@ -224,6 +227,12 @@ describe('RunReportRightRail', () => {
     expect(card.textContent).toContain('1 of 4 breached')
     expect(card.textContent).toContain('System default')
     expect(card.textContent).toContain('1 target breached')
+
+    // The one SLA vocabulary: a missed warning-only limit says so.
+    await act(async () => {
+      root.render(<RunReportRightRail {...baseProps} selection={{ kind: 'metric-sla', result: results[1] }} detailsFocusTrigger={2} />)
+    })
+    expect(container.querySelector('[data-testid="run-report-rail-metric-sla"]')!.textContent).toContain('SLA status: Missed — warning only')
   })
 
   it('omits the metric SLA row when the run has none', async () => {

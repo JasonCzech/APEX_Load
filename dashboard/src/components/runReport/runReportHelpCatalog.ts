@@ -124,8 +124,9 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     summary:
       'Switch KPIs, group tables, and SLA scoreboards between named business transactions and individual protocol requests/actions.',
     points: [
-      'Named transactions measure end-to-end business steps wrapping one or more protocol actions.',
-      'Requests / actions measure individual HTTP, SOAP, gRPC, messaging, or database operations.',
+      'Transactions measure end-to-end business steps wrapping one or more protocol actions: one row per script transaction, with the request of a transaction that sends exactly one shown beneath it.',
+      'All recorded rows lists the transaction rows as recorded, automatic per-request rows included.',
+      'Requests measure individual HTTP, SOAP, gRPC, messaging, or database operations.',
     ],
   },
   'kpi-scorecard': {
@@ -185,6 +186,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'Combines response-time SLA compliance targets and missed percentages with full latency percentiles (Avg, Min, P50, P90, P95, P99, Max) and error rates.',
     points: [
       'Click any transaction name to inspect archived samples in Details and synchronize Where the time goes.',
+      'Result reads Pass, Pass — near limit (within 10% of the limit), Fail, Not observed (no samples) or No SLA (no rule); the result filter uses the same words.',
     ],
   },
   'metric-slas': {

@@ -38,4 +38,14 @@ describe('ReleaseReadinessSummary', () => {
     expect(container.textContent).toContain('Connection wait exceeded 400 ms')
     expect(container.textContent).not.toContain('No acceptance criteria are set for this run')
   })
+
+  it('leaves a failed verdict\'s reasons and note to the Run outcome beside it', async () => {
+    const verdict = {
+      status: 'Fail', conditional: false, failed: true, explanation: '3 of 4 transactions exceeded P95 ≤ 800 ms.',
+      reasons: [{ kind: 'latency', criterion: 'P95 ≤ 800 ms', limit: 800, unit: 'ms', failed: 3, evaluated: 4, worst: { name: 'InquireDispatchWorkOrderList', value: 1149, over_pct: 43.6 } }],
+      note: 'The end-of-run check did not flag a breach; this verdict uses per-transaction results.',
+    }
+    await act(async () => root.render(<ReleaseReadinessSummary report={{ verdict } as unknown as RunArchiveReport} />))
+    expect(container.textContent).toBe('')
+  })
 })
