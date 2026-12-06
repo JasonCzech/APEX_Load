@@ -1268,4 +1268,20 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   {{range $section := .CommentarySections}}{{with $comment := index $.Annotations.SectionComments $section.ID}}<p><strong>{{$section.Label}}</strong>: {{$comment}}</p>{{end}}{{end}}
 </div>
 {{end}}
+
+{{/* captured_block renders a dashboard card from a validated browser
+     snapshot (EX2.2). Its data is a capturedBlockView: every field is client
+     text, escaped here like any other value; figures are only ever <img>
+     elements with a server-built data: URI. */}}
+{{define "captured_block"}}
+<h2>{{.Title}}</h2>
+{{range .BlockNotes}}<div class="analyst block-note"><p>{{.}}</p></div>{{end}}
+{{with .Scope}}<p class="section-copy captured-scope">{{.}}</p>{{end}}
+{{if .Facts}}<div class="kpis captured-facts">{{range .Facts}}<div class="kpi{{if or (eq .Tone "warn") (eq .Tone "bad")}} warn{{end}}"><b>{{.Label}}</b><div class="v" style="font-size:18px;overflow-wrap:anywhere">{{.Value}}</div></div>{{end}}</div>{{end}}
+{{range .Tables}}<table class="captured-table">{{with .Caption}}<caption>{{.}}</caption>{{end}}<thead><tr>{{range .Columns}}<th{{if .Numeric}} class="num"{{end}}>{{.Label}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr>{{range .}}<td{{if .Numeric}} class="num"{{end}}>{{.Text}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{len .Columns}}" class="muted">No rows were captured.</td></tr>{{end}}</tbody></table>
+{{end}}
+{{if .Figures}}<div class="charts">{{range .Figures}}<img data-chart-id="{{.ChartID}}" alt="{{.Alt}}"{{with .Title}} title="{{.}}"{{end}} src="{{.Source}}" style="max-width:100%;height:auto">{{end}}</div>{{end}}
+{{if .Notes}}<ul class="captured-notes">{{range .Notes}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<p class="muted captured-provenance">{{.Provenance}}</p>
+{{end}}
 `))

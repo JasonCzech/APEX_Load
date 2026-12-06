@@ -20,6 +20,31 @@ type reportDefinitionPlan struct {
 	// its fallback section when that section does not apply to the run
 	// (card.system_under_test with no imported panels).
 	Caveats map[string]func(*runArchiveHTMLReportData) string
+	// Captured holds, by captured section id, the blocks rendered from a
+	// browser snapshot (EX2.2); Charts are their figures in document order,
+	// added to the chart set the PDF and Word writers embed.
+	Captured map[string]reportSectionRenderer
+	Charts   []reportDocumentChart
+	// Notice is a line stated on the text PDF's first page (a composed PDF
+	// printed without Chromium).
+	Notice string
+}
+
+// capturedSection is the captured block rendered under id, if any.
+func (plan *reportDefinitionPlan) capturedSection(id string) (reportSectionRenderer, bool) {
+	if plan == nil {
+		return reportSectionRenderer{}, false
+	}
+	section, ok := plan.Captured[id]
+	return section, ok
+}
+
+// capturedCharts is the captured figures, in document order.
+func (plan *reportDefinitionPlan) capturedCharts() []reportDocumentChart {
+	if plan == nil {
+		return nil
+	}
+	return plan.Charts
 }
 
 // caveatSection is the section a card's caveat renders in place of a
@@ -68,6 +93,14 @@ type reportSectionOverride struct {
 // declares them, with no titles or notes, resolves to that profile exactly,
 // so definition=builtin:<id> renders byte for byte as profile=<id>.
 func reportProfileForDefinition(def ReportDefinition) (RunArchiveReportProfile, error) {
+	return reportProfileForComposition(def, nil)
+}
+
+// reportProfileForComposition is reportProfileForDefinition with captured
+// blocks (EX2.2): a visible card block with a captured snapshot renders it,
+// under its own section id, in place of its fallback; its figures join the
+// document chart set. Captured blocks are keyed by block ref id.
+func reportProfileForComposition(def ReportDefinition, captured map[string]capturedBlock) (RunArchiveReportProfile, error) {
 	baseID := strings.ToLower(strings.TrimSpace(def.BaseProfile))
 	if !reportBaseProfileKnown(baseID) {
 		return RunArchiveReportProfile{}, fmt.Errorf("report definition %q has an unknown base_profile %q", def.ID, def.BaseProfile)
@@ -92,6 +125,19 @@ func reportProfileForDefinition(def ReportDefinition) (RunArchiveReportProfile, 
 		spec, known := lookupReportBlock(strings.TrimSpace(ref.Block))
 		if !known {
 			addNotCaptured(firstNonEmptyReportText(title, strings.TrimSpace(ref.Block), ref.ID))
+			continue
+		}
+		if block, ok := captured[ref.ID]; ok && spec.Kind == reportBlockKindCard {
+			id := block.Renderer.ID
+			if _, dup := placed[id]; !dup {
+				placed[id] = struct{}{}
+				order = append(order, id)
+				if plan.Captured == nil {
+					plan.Captured = map[string]reportSectionRenderer{}
+				}
+				plan.Captured[id] = block.Renderer
+				plan.Charts = append(plan.Charts, block.Charts...)
+			}
 			continue
 		}
 		mode := ""
@@ -143,7 +189,7 @@ func reportProfileForDefinition(def ReportDefinition) (RunArchiveReportProfile, 
 	if name := strings.TrimSpace(def.Name); name != "" {
 		profile.Label = name
 	}
-	if len(plan.Overrides) > 0 || len(plan.NotCaptured) > 0 || len(plan.Caveats) > 0 {
+	if len(plan.Overrides) > 0 || len(plan.NotCaptured) > 0 || len(plan.Caveats) > 0 || len(plan.Captured) > 0 {
 		profile.definition = plan
 	}
 	return profile, nil
@@ -181,11 +227,11 @@ func (plan *reportDefinitionPlan) decorate(section reportSectionRenderer) report
 				own = []string{reportSectionTitle(section.ID)}
 			}
 			if override.Title != "" {
-				own[0] = override.Title
+				own[0] = pdfClientHeading(override.Title)
 			}
 			notes := make([]string, 0, len(override.Notes))
 			for _, note := range override.Notes {
-				notes = append(notes, "Note: "+note)
+				notes = append(notes, pdfClientLine("Note: "+note))
 			}
 			own = append(own[:1], append(notes, own[1:]...)...)
 			*lines = append(*lines, own...)

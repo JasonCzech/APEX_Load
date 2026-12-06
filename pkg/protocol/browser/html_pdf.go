@@ -1,8 +1,10 @@
 package browser
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	playwright "github.com/mxschmitt/playwright-go"
 )
@@ -15,6 +17,41 @@ type HTMLPDFOptions struct {
 	// (classes pageNumber, totalPages, title, date). Empty disables them.
 	HeaderTemplate string
 	FooterTemplate string
+	// Timeout bounds the print itself (loading has its own 30 s limit);
+	// zero means defaultHTMLPDFPrintTimeout. On timeout the page is closed,
+	// which stops Chromium's work on it, and an error is returned.
+	Timeout time.Duration
+}
+
+// defaultHTMLPDFPrintTimeout bounds a print so content that is costly to
+// paint cannot hold the shared browser indefinitely.
+const defaultHTMLPDFPrintTimeout = 60 * time.Second
+
+// errHTMLPDFPrintTimeout is returned when a print outlives its timeout.
+var errHTMLPDFPrintTimeout = errors.New("print report pdf: timed out")
+
+// runWithDeadline runs printPDF, and when it has not returned within timeout
+// calls abort (which must make printPDF return) and reports a timeout. The
+// result of a print that finishes late is discarded.
+func runWithDeadline(timeout time.Duration, printPDF func() ([]byte, error), abort func()) ([]byte, error) {
+	type result struct {
+		out []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := printPDF()
+		done <- result{out, err}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case r := <-done:
+		return r.out, r.err
+	case <-timer.C:
+		abort()
+		return nil, errHTMLPDFPrintTimeout
+	}
 }
 
 // RenderHTMLToPDF prints a self-contained HTML document to PDF with headless
@@ -75,7 +112,11 @@ func RenderHTMLToPDF(html string, opts HTMLPDFOptions) ([]byte, error) {
 		pdf.HeaderTemplate = playwright.String(opts.HeaderTemplate)
 		pdf.FooterTemplate = playwright.String(opts.FooterTemplate)
 	}
-	out, err := page.PDF(pdf)
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = defaultHTMLPDFPrintTimeout
+	}
+	out, err := runWithDeadline(timeout, func() ([]byte, error) { return page.PDF(pdf) }, func() { _ = page.Close() })
 	if err != nil {
 		return nil, fmt.Errorf("print report pdf: %w", err)
 	}

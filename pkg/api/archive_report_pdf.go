@@ -86,6 +86,9 @@ func buildRunArchiveReportPDFLines(report *RunArchiveReport, profile RunArchiveR
 	if preparedBy := strings.TrimSpace(data.Annotations.PreparedBy); preparedBy != "" {
 		lines = append(lines, "Prepared by: "+preparedBy)
 	}
+	if profile.definition != nil && profile.definition.Notice != "" {
+		lines = append(lines, profile.definition.Notice)
+	}
 	lines = append(lines, "")
 
 	if report.Manifest != nil {
@@ -222,7 +225,15 @@ func appendPDFStatsSection(lines *[]string, title string, stats map[string]RunAr
 	*lines = append(*lines, "")
 }
 
+// reportPDFPlainLineMarker prefixes a text-PDF line that is client text: it
+// is drawn as plain body text, never as a heading, table row, chart or the
+// verdict line. Client text cannot contain it (control characters are
+// refused or replaced), and server lines never start with it.
+const reportPDFPlainLineMarker = "\x1f"
+
 type pdfReportLine struct {
+	// Plain lines are client text drawn as body text only.
+	Plain       bool
 	Text        string
 	Heading     bool
 	Title       bool
@@ -239,6 +250,12 @@ func renderTextPDF(lines []string, headings map[string]struct{}, profileLabel st
 	}
 	wrapped := make([]pdfReportLine, 0, len(lines))
 	for index, line := range lines {
+		if plain, ok := strings.CutPrefix(line, reportPDFPlainLineMarker); ok {
+			for _, part := range wrapPDFLines([]string{pdfASCIIText(plain)}) {
+				wrapped = append(wrapped, pdfReportLine{Text: part, Plain: true})
+			}
+			continue
+		}
 		if strings.HasPrefix(line, reportDocumentChartMarker) {
 			if chart, ok := chartByID[strings.TrimPrefix(line, reportDocumentChartMarker)]; ok {
 				wrapped = append(wrapped, pdfReportLine{ChartID: chart.ID, ChartHeight: chart.Height*504/chart.Width + 18})
@@ -391,7 +408,7 @@ func pdfPageContent(lines []pdfReportLine, profileLabel string, pageNumber, page
 			y -= 8
 			continue
 		}
-		if strings.HasPrefix(line.Text, "Outcome: ") {
+		if !line.Plain && strings.HasPrefix(line.Text, "Outcome: ") {
 			fmt.Fprintf(&out, "0.91 0.97 0.95 rg %d %d 504 26 re f\n", pdfPageLeft, y-9)
 			fmt.Fprintf(&out, "0.06 0.46 0.43 rg\nBT /F2 11 Tf %d %d Td (%s) Tj ET\n", pdfPageLeft+10, y, escapePDFText(line.Text))
 			y -= pdfReportLineHeight(line)
