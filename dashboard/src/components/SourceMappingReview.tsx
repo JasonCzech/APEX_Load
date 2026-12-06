@@ -378,32 +378,72 @@ export default function SourceMappingReview({
     const panels = codePanelsRef.current
     const review = reviewRootRef.current
     if (!panels || !review) return
-    const importReview = panels.closest('.script-import-review-preview-aside')
+    const importReview = panels.closest('.script-import-review-preview-aside, .lr-result')
     if (importReview) {
-      // Import review is a scrolling document rather than a fixed-height editor.
-      // Measure the comparison's top so its code can use the rest of the viewport.
+      // Import review scrolls inside the center pane (.main-content) rather than
+      // a fixed-height editor. Measure the scroll-invariant room from the panels'
+      // unscrolled top down to near the bottom of the center pane so the code
+      // windows fill the available pane by default without stretching on scroll.
       let frame = 0
+      const scroller = panels.closest<HTMLElement>('.main-content')
+      const importRoot = importReview.closest<HTMLElement>('.lr-import, .import-review-layout') || importReview
       const measure = () => {
         frame = 0
         const bounds = panels.getBoundingClientRect()
         if (bounds.width === 0) return
-        const top = `${Math.max(0, Math.round(bounds.top))}px`
-        if (panels.style.getPropertyValue('--source-map-panels-top') !== top) {
-          panels.style.setProperty('--source-map-panels-top', top)
+        let roomPx: number
+        if (scroller) {
+          const scrollerBounds = scroller.getBoundingClientRect()
+          const unscrolledTop = bounds.top - scrollerBounds.top + scroller.scrollTop
+          let trailingBottom = 0
+          let node: HTMLElement | null = panels.parentElement
+          while (node) {
+            const cs = window.getComputedStyle(node)
+            trailingBottom += (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0)
+            if (node === scroller) break
+            trailingBottom += parseFloat(cs.marginBottom) || 0
+            node = node.parentElement
+          }
+          roomPx = Math.max(0, Math.floor(scroller.clientHeight - unscrolledTop - Math.max(24, trailingBottom) - 1))
+        } else {
+          const unscrolledTop = bounds.top + window.scrollY
+          roomPx = Math.max(0, Math.floor(window.innerHeight - unscrolledTop - 24))
+        }
+        const room = `${roomPx}px`
+        if (panels.style.getPropertyValue('--source-map-panels-room') !== room) {
+          panels.style.setProperty('--source-map-panels-room', room)
         }
       }
       const schedule = () => { if (!frame) frame = requestAnimationFrame(measure) }
       const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
-      observer?.observe(review)
-      observer?.observe(importReview.parentElement || importReview)
+      const observeSiblings = () => {
+        if (!observer) return
+        observer.disconnect()
+        if (scroller) observer.observe(scroller)
+        for (const host of [importRoot, review, panels.parentElement]) {
+          if (!host) continue
+          for (const child of Array.from(host.children)) {
+            if (child !== panels && !child.contains(panels)) observer.observe(child)
+          }
+        }
+        if (tableWrapRef.current) observer.observe(tableWrapRef.current)
+      }
+      observeSiblings()
+      const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => {
+        observeSiblings()
+        schedule()
+      })
+      mutations?.observe(review, { childList: true })
+      if (importRoot !== review) mutations?.observe(importRoot, { childList: true })
+      if (panels.parentElement) mutations?.observe(panels.parentElement, { childList: true })
       window.addEventListener('resize', schedule)
-      document.addEventListener('scroll', schedule, true)
       measure()
       return () => {
         observer?.disconnect()
+        mutations?.disconnect()
         window.removeEventListener('resize', schedule)
-        document.removeEventListener('scroll', schedule, true)
         cancelAnimationFrame(frame)
+        panels.style.removeProperty('--source-map-panels-room')
       }
     }
     const editorMetadata = panels.closest('.imported-metadata-section')

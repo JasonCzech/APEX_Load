@@ -196,8 +196,11 @@ test('JMeter review uses the shared six tabs and retains project scope during up
   const expectMappingFillsViewport = async () => {
     await expect.poll(() => mappingPanels.evaluate(element => {
       const bounds = element.getBoundingClientRect()
-      return Math.abs(bounds.bottom - (window.innerHeight - 24))
-    })).toBeLessThan(2)
+      const gapToBottom = window.innerHeight - bounds.bottom
+      const scroller = element.closest<HTMLElement>('.main-content')
+      const noExtraOverflow = !scroller || scroller.scrollHeight <= scroller.clientHeight + 2
+      return gapToBottom >= 16 && gapToBottom <= 64 && noExtraOverflow
+    })).toBe(true)
     const bounds = await mappingPanels.boundingBox()
     expect(bounds!.height).toBeGreaterThan(620)
     for (const editor of await mappingPanels.locator('.source-map-panel:not(.hidden) .cm-editor').all()) {
@@ -216,6 +219,18 @@ test('JMeter review uses the shared six tabs and retains project scope during up
   await controls.getByRole('button', { name: 'Return to comparison', exact: true }).click()
   await expect(mappingPanels.locator('.source-map-panel:not(.hidden)')).toHaveCount(2)
   await page.screenshot({ path: testInfo.outputPath('mapping-height.png') })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect.poll(async () => (await mappingPanels.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(420)
+  const heightBeforeScroll = Math.round((await mappingPanels.boundingBox())!.height)
+  await page.locator('.main-content').evaluate(el => { el.scrollTop = el.scrollHeight })
+  await page.waitForTimeout(100)
+  const afterScroll = await mappingPanels.evaluate(el => {
+    const r = el.getBoundingClientRect()
+    return { height: Math.round(r.height), gapToBottom: Math.round(window.innerHeight - r.bottom) }
+  })
+  expect(afterScroll.height).toBe(heightBeforeScroll)
+  expect(afterScroll.gapToBottom).toBeLessThanOrEqual(64)
+  await page.locator('.main-content').evaluate(el => { el.scrollTop = 0 })
   await page.setViewportSize({ width: 760, height: 900 })
   for (const pane of await mappingPanels.locator('.source-map-panel:not(.hidden)').all()) {
     await pane.scrollIntoViewIfNeeded()

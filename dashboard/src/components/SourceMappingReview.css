@@ -326,11 +326,17 @@
   overflow: hidden;
 }
 
-/* Import review has no fixed-height parent to stretch into. Use its measured
-   viewport offset, retaining room to read code on shorter screens. */
-.script-import-review-preview-aside .source-map-panels {
-  height: max(360px, calc(100dvh - var(--source-map-panels-top, 0px) - 24px));
+/* Import review scrolls inside the center pane (.main-content). Size the code
+   windows from their scroll-invariant available room so they default to near
+   the bottom of the center pane without stretching on scroll. */
+.script-import-review-preview-aside .source-map-panels,
+.lr-result .source-map-panels {
+  height: max(420px, var(--source-map-panels-room, 420px));
   max-height: none;
+}
+
+.import-review-panel .script-import-review-preview-aside > .source-map-review {
+  padding: 6px 4px 0;
 }
 
 .source-map-panel-header {

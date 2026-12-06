@@ -1198,7 +1198,6 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
   const resultScriptButtonRefs = useRef(new Map<number, HTMLButtonElement>())
   const pendingResultScriptFocusRef = useRef<number | null>(null)
   const [validationReviewTab, setValidationReviewTab] = useState<ValidationReviewTab>('overview')
-  const [validationReviewPanelMinHeight, setValidationReviewPanelMinHeight] = useState(0)
   const [repairSourceFocus, setRepairSourceFocus] = useState({ id: '', file: '', revision: 0 })
   const credentialReviewRef = useRef<SecretBindingReviewHandle | null>(null)
   // Shared assets › Secrets open over the review, and which of the preflight's
@@ -1958,18 +1957,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     const scrollingElement = document.scrollingElement
     const scrollLeft = pageScroller?.scrollLeft ?? scrollingElement?.scrollLeft ?? window.scrollX
     const scrollTop = pageScroller?.scrollTop ?? scrollingElement?.scrollTop ?? window.scrollY
-    const reviewPanel = document.getElementById('lr-validation-review-panel')
-    if (reviewPanel && pageScroller) {
-      const panelTop = reviewPanel.getBoundingClientRect().top - pageScroller.getBoundingClientRect().top + pageScroller.scrollTop
-      const minimumPanelHeight = Math.max(
-        reviewPanel.offsetHeight,
-        pageScroller.scrollTop + pageScroller.clientHeight - panelTop,
-      )
-      setValidationReviewPanelMinHeight(currentHeight => Math.max(currentHeight, Math.ceil(minimumPanelHeight)))
-    }
     setValidationReviewTab(tab)
-    // Credentials can be shorter than the issue review, which otherwise
-    // clamps the panel scroller before its position can be restored.
     const restoreScroll = () => {
       if (pageScroller) pageScroller.scrollTo({ left: scrollLeft, top: scrollTop, behavior: 'auto' })
       else window.scrollTo({ left: scrollLeft, top: scrollTop, behavior: 'auto' })
@@ -6199,7 +6187,6 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
             role="tabpanel"
             aria-labelledby={`lr-validation-review-tab-${validationReviewTab}`}
             className="lr-validation-review-panel"
-            style={validationReviewPanelMinHeight ? { minHeight: `${validationReviewPanelMinHeight}px` } : undefined}
           >
             <ScriptImportReview
             title="Review and resolve"
