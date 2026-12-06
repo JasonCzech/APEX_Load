@@ -1,3 +1,4 @@
+import { metricSlaDefaultsSummary } from './metricSlaModel'
 import { contextualHelpHash } from '../contextualHelp'
 import { THEME_OPTIONS, type DashboardThemePreference } from '../hooks/useDashboardTheme'
 import type { PersonalPreferences } from '../hooks/usePersonalPreferences'
@@ -335,10 +336,18 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
   thresholds: makeDestinationHelp(
     'thresholds',
     destinationTitle('thresholds'),
-    'Define deployment-wide SLA quality gates, network phase percentile rules, fleet free-slot alert thresholds, and telemetry pipeline latency budgets.',
+    'Define deployment-wide live alert and stop thresholds, network phase percentile rules, fleet free-slot alert thresholds, and telemetry pipeline latency budgets.',
     'Error-rate and P99 stop thresholds can abort active runs automatically. Telemetry budgets (except browser render lag) govern telemetry health status.',
     true,
     destinationDocsHref('thresholds'),
+  ),
+  'metric-slas': makeDestinationHelp(
+    'metric-slas',
+    destinationTitle('metric-slas'),
+    'Set deployment-wide pass/fail limits on route latency and monitored metrics. Each one is judged when a run ends and shown in the run report; scenarios inherit, override or turn off each default.',
+    'A fail-severity default that a run reports but cannot judge makes that run Inconclusive, in every project. Metric SLAs never alert or stop a run; use Alert & stop policies for that.',
+    true,
+    destinationDocsHref('metric-slas'),
   ),
   notifications: makeDestinationHelp(
     'notifications',
@@ -759,6 +768,15 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     bounds: 'Up to 20 unique phase + percentile rules (> 0 ms)',
     whatItDoes: 'Monitors individual HTTP phase percentiles (DNS, Connect, TLS, Server, Download) across live samples with optional consecutive-breach auto-stop.',
     implications: 'Each phase and percentile combination may appear at most once. Older generators omitting phase timings reset breach counts without false alarms.',
+  },
+  {
+    key: 'metric_slas.defaults',
+    label: 'Metric SLA defaults',
+    destinationId: 'metric-slas',
+    scopeLabel: 'Entire deployment',
+    bounds: 'Up to 64 defaults; a saved default keeps its metric and unit',
+    whatItDoes: 'Pass/fail limits on route latency and monitored metrics that apply to every run reporting the metric. Judged once when the run ends.',
+    implications: 'A fail-severity default fails a run that breaches it and makes a run Inconclusive when the metric is reported but cannot be judged. Scenarios can override the limit or turn a default off.',
   },
   {
     key: 'thresholds.max_avg_server_processing_ms',
@@ -2012,6 +2030,12 @@ function resolveSlugToFieldTarget(slug: string): SelectedSettingTarget | null {
     if (SETTINGS_FIELD_HELP[key]) return { key, rowIndex }
   }
 
+  const metricSlaMatch = slug.match(/^metric_slas-defaults(?:-(\d+))?(?:-(.+))?$/)
+  if (metricSlaMatch) {
+    const rowIndex = metricSlaMatch[1] ? Number(metricSlaMatch[1]) : undefined
+    return { key: 'metric_slas.defaults', rowIndex }
+  }
+
   const phaseMatch = slug.match(/^thresholds-phase_latency(?:-(\d+))?(?:-(.+))?$/)
   if (phaseMatch) {
     const rowIndex = phaseMatch[1] ? Number(phaseMatch[1]) : undefined
@@ -2190,6 +2214,8 @@ function resolveFieldRawForSystem(
       const rules = settings.thresholds.phase_latency ?? []
       return { valueText: rules.length ? `${rules.length} rule${rules.length === 1 ? '' : 's'}` : 'None configured' }
     }
+    case 'metric_slas.defaults':
+      return { valueText: metricSlaDefaultsSummary(settings.metric_slas?.defaults) || 'None configured' }
     case 'thresholds.max_avg_server_processing_ms':
       return { valueText: formatCatalogNumber(settings.thresholds.max_avg_server_processing_ms, 'ms') }
     case 'thresholds.max_avg_transfer_ms':
@@ -2738,7 +2764,9 @@ export function describeSelectedSettingValues(
       && Boolean(currentSettings.capacity_planning.reservations?.[idx])
       && !savedSettings.capacity_planning.reservations?.[idx])
 
-  const rawContentChanged = (target.key === 'thresholds.phase_latency'
+  const rawContentChanged = (target.key === 'metric_slas.defaults'
+    && JSON.stringify(currentSettings.metric_slas?.defaults ?? []) !== JSON.stringify(savedSettings.metric_slas?.defaults ?? []))
+    || (target.key === 'thresholds.phase_latency'
     && normalizePhaseLatencySignature(currentSettings.thresholds.phase_latency)
       !== normalizePhaseLatencySignature(savedSettings.thresholds.phase_latency))
     || (target.key === 'notifications.webhooks.events'

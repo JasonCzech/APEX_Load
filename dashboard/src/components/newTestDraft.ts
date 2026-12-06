@@ -1,5 +1,6 @@
 import { runPolicySelectionProblem, type RunAnalysisPolicySelections } from './analysisPolicies/runPolicySelection'
 import type { MonitorBinding, MonitorRule } from '../types/runMonitoring'
+import type { MetricSLAConfig } from '../types/metricSla'
 import type { ScenarioDataPoolBinding } from '../types/dataPools'
 import type { GroupRunOverride, RunDefaultOverrides } from './newTestRunModel'
 import type { RunTraceContextSettings } from './runTraceContext'
@@ -50,7 +51,10 @@ export interface NewTestDraft {
   monitorBindings?: MonitorBinding[]
   traceContext?: RunTraceContextSettings
   analysisPolicySelections?: RunAnalysisPolicySelections
+  /** Drafts saved before metric SLAs carried only the run's monitor rules; restored as `metricSlaDraft`. */
   monitorRules?: MonitorRule[]
+  /** The run's metric SLA layer (overrides, own SLAs, provider-pinned rules); absent when it inherits the scenario's. */
+  metricSlaDraft?: { metric_slas?: MetricSLAConfig; monitor_rules?: MonitorRule[] }
   newReleaseName: string
   showNewRelease: boolean
   scheduleDraft: ScheduleDraft
@@ -58,6 +62,8 @@ export interface NewTestDraft {
 }
 const key = (project: string, application: string) => `apexload.newTest.draft.v1.${encodeURIComponent(project)}.${encodeURIComponent(application)}`
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
+
+const validMonitorRules = (rules: unknown) => Array.isArray(rules) && rules.length <= 32 && rules.every(rule => record(rule) && typeof rule.source_id === 'string' && typeof rule.metric === 'string' && typeof rule.threshold === 'number')
 
 function validDraft(value: unknown): value is NewTestDraft {
   if (!record(value) || value.version !== 1) return false
@@ -69,7 +75,18 @@ function validDraft(value: unknown): value is NewTestDraft {
   if (value.traceContext !== undefined && (!record(value.traceContext) || typeof value.traceContext.enabled !== 'boolean'
     || (value.traceContext.transaction_marker !== undefined && typeof value.traceContext.transaction_marker !== 'boolean')
     || (value.traceContext.origins !== undefined && (!Array.isArray(value.traceContext.origins) || value.traceContext.origins.length > 64 || !value.traceContext.origins.every(origin => typeof origin === 'string'))))) return false
-  if (value.monitorRules !== undefined && (!Array.isArray(value.monitorRules) || value.monitorRules.length > 32 || !value.monitorRules.every(rule => record(rule) && typeof rule.source_id === 'string' && typeof rule.metric === 'string' && typeof rule.threshold === 'number'))) return false
+  if (value.monitorRules !== undefined && !validMonitorRules(value.monitorRules)) return false
+  if (value.metricSlaDraft !== undefined) {
+    const draft = value.metricSlaDraft
+    if (!record(draft)) return false
+    if (draft.monitor_rules !== undefined && !validMonitorRules(draft.monitor_rules)) return false
+    if (draft.metric_slas !== undefined) {
+      const layer = draft.metric_slas
+      if (!record(layer)) return false
+      if (layer.overrides !== undefined && (!record(layer.overrides) || Object.keys(layer.overrides).length > 64 || !Object.values(layer.overrides).every(record))) return false
+      if (layer.additional !== undefined && (!Array.isArray(layer.additional) || layer.additional.length > 64 || !layer.additional.every(sla => record(sla) && typeof sla.id === 'string' && typeof sla.metric === 'string' && typeof sla.family === 'string'))) return false
+    }
+  }
   if (value.runDataPools !== undefined && (!Array.isArray(value.runDataPools) || value.runDataPools.length > 256 || !value.runDataPools.every(binding => record(binding)
     && typeof binding.alias === 'string' && typeof binding.pool_id === 'string'
     && ['access_mode', 'selection_strategy', 'scope', 'project_table_id', 'pool_name'].every(field => binding[field] === undefined || typeof binding[field] === 'string')

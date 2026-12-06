@@ -119,6 +119,57 @@ describe('CreateTestModal', () => {
     expect(apiMock.createTest).toHaveBeenCalledWith(expect.objectContaining({ monitor_bindings: [{ source_id: 'elastic-metrics', required: true }, { source_id: 'opensearch-logs', required: false }] }))
   })
 
+  it('places the metric SLA editor after the transaction SLAs, judges applicability from the run bindings and submits the layer', async () => {
+    const paths: string[] = []
+    monitorRequest.mockImplementation((path: string) => {
+      paths.push(path)
+      if (path.includes('/analysis/capabilities')) return Promise.resolve({ monitoring_enabled: true })
+      if (path.includes('/metric-slas')) return Promise.resolve({
+        defaults: [{ id: 'cpu', family: 'monitor', metric: 'cpu_usage', unit: 'percent', statistic: 'max', comparator: 'lt', threshold: 80, severity: 'fail', enabled: true }],
+        settings_revision: 'r1', catalog: { route_latency: [], packs: [] }, monitoring_enabled: true,
+        sources: [{ id: 'hosts', name: 'Linux hosts', pack: 'linux-hosts', enabled: true, dynamic: false, metrics: [{ metric: 'cpu_usage', unit: 'percent', display_name: 'CPU usage' }] }],
+        limits: { max_defaults: 64, max_overrides: 64, max_additional: 64, max_reported_series: 20, default_min_coverage_pct: 95 },
+      })
+      return Promise.resolve([])
+    })
+    const initialScenario = weightedScenarioDraft()
+    initialScenario.revisionContext = { projectId: 'p', sourceTestId: 'original', folderId: null, dataPools: [], monitorBindings: [{ source_id: 'hosts', required: false }] }
+    await act(async () => root.render(<CreateTestModal projectId="p" scripts={[{ id: 'script-1', name: 'Checkout', protocol: 'http', created_at: '' } as never]} initialScenario={initialScenario} onClose={vi.fn()} onCreated={vi.fn()} />))
+    await act(async () => { await Promise.resolve() })
+    const editor = container.querySelector('fieldset[aria-label="Metric SLAs"]')!
+    expect(editor).not.toBeNull()
+    expect(paths).toContain('/projects/p/metric-slas')
+    // Directly after the transaction SLA panel, before the run's monitor selection.
+    const bindings = container.querySelector('[aria-label="Run monitor selection"]')
+    if (bindings) expect(editor.compareDocumentPosition(bindings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The hint reads the run's own bindings (the attached "hosts" source reports the metric).
+    expect(editor.textContent).toContain('Reported by Linux hosts')
+    const choice = editor.querySelector<HTMLSelectElement>('[data-metric-sla-default="cpu"] select')!
+    await act(async () => { choice.value = 'off'; choice.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(editor.textContent).toContain('Off in this run')
+    await click('Create queued run')
+    expect(apiMock.createTest).toHaveBeenCalledWith(expect.objectContaining({ goal_config: expect.objectContaining({ metric_slas: { overrides: { cpu: { disabled: true } } } }) }))
+  })
+
+  it('keeps the submit buttons disabled while a metric SLA override has no limit', async () => {
+    monitorRequest.mockImplementation((path: string) => Promise.resolve(path.includes('/analysis/capabilities') ? { monitoring_enabled: false } : path.includes('/metric-slas') ? {
+      defaults: [{ id: 'route', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true }],
+      settings_revision: 'r1', catalog: { route_latency: [], packs: [] }, monitoring_enabled: false, sources: [],
+      limits: { max_defaults: 64, max_overrides: 64, max_additional: 64, max_reported_series: 20, default_min_coverage_pct: 95 },
+    } : []))
+    await act(async () => root.render(<CreateTestModal projectId="p" scripts={[{ id: 'script-1', name: 'Checkout', protocol: 'http', created_at: '' } as never]} initialScenario={weightedScenarioDraft()} onClose={vi.fn()} onCreated={vi.fn()} />))
+    await act(async () => { await Promise.resolve() })
+    const choice = container.querySelector<HTMLSelectElement>('[data-metric-sla-default="route"] select')!
+    await act(async () => { choice.value = 'override'; choice.dispatchEvent(new Event('change', { bubbles: true })) })
+    const limit = container.querySelector<HTMLInputElement>('[aria-label="Default 1 override limit (ms)"]')!
+    expect(limit.value).toBe('100')
+    const submit = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Create queued run'))!
+    expect(submit().disabled).toBe(false)
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(limit, ''); limit.dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(submit().disabled).toBe(true)
+    expect(container.textContent).toContain('Enter a limit.')
+  })
+
   it('submits richer runtime overrides in the create payload', async () => {
     const onCreated = vi.fn()
 

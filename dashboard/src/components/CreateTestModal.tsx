@@ -1,6 +1,6 @@
 import RunPolicySelector from './analysisPolicies/RunPolicySelector'
 import { cloneRunPolicySelections, runPolicySelectionProblem, type RunAnalysisPolicySelections } from './analysisPolicies/runPolicySelection'
-import MonitorRuleEditor from './MonitorRuleEditor'
+import MetricSlaScenarioEditor from './MetricSlaScenarioEditor'
 import RunMonitorBindingSelector from './RunMonitorBindingSelector'
 import type { MonitorBinding } from '../types/runMonitoring'
 import DialogLayer from './ux/DialogLayer'
@@ -92,7 +92,6 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   // A create that replayed the run an earlier attempt of this draft created:
   // no new run was queued, so it is reported rather than opened as new.
   const [replayedRun, setReplayedRun] = useState<TestSummary | null>(null)
-  const [monitorEditorError, setMonitorEditorError] = useState('')
   const [slaEditorError, setSlaEditorError] = useState('')
   const [loading, setLoading] = useState(false)
   const [generatorInventory, setGeneratorInventory] = useState<SystemInventoryGenerator[]>([])
@@ -187,6 +186,8 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   const updateGoalConfig = <K extends keyof ScenarioDraftState['goalConfig']>(field: K, value: ScenarioDraftState['goalConfig'][K]) => {
     dispatchScenarioDraft({ type: 'setGoalConfigField', field, value })
   }
+  // Pure: the metric SLA editor reports nothing, so an invalid layer is read from the draft itself.
+  const monitorEditorError = validateGoalConfig({ metric_slas: goalConfig.metric_slas, monitor_rules: goalConfig.monitor_rules }) || ''
 
   const replaceRuntimeSettings = (value: ScenarioDraftState['runtimeSettings']) => {
     dispatchScenarioDraft({ type: 'replaceRuntimeSettings', value })
@@ -714,6 +715,19 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
 				onGroupOverrideChange={(index, value) => updateGroup(index, { transactionResponseTimeSlaMs: value })}
 				onValidationChange={message => setSlaEditorError(message || '')}
 			/>
+          <MetricSlaScenarioEditor
+            surface="run"
+            projectId={revisionContext?.projectId ?? projectId}
+            scenarioId={revisionContext?.scenarioId}
+            value={{ metric_slas: goalConfig.metric_slas, monitor_rules: goalConfig.monitor_rules }}
+            attachedSourceIds={monitorBindings?.map(binding => binding.source_id)}
+            onChange={next => {
+              if (next.metric_slas !== goalConfig.metric_slas) updateGoalConfig('metric_slas', next.metric_slas)
+              // An emptied list of a run that had none is "none" again, so add-then-remove is not a change.
+              const rules = next.monitor_rules?.length || goalConfig.monitor_rules?.length ? next.monitor_rules : goalConfig.monitor_rules
+              if (rules !== goalConfig.monitor_rules) updateGoalConfig('monitor_rules', rules)
+            }}
+          />
 
           {revisionContext?.jointEvidence && (
             <p className="settings-inline-notice" data-testid="revision-joint-evidence">
@@ -739,7 +753,6 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
             onChange={value => updateScenarioField('telemetryBudgetPolicyId', value || undefined)}
           />
           <RunMonitorBindingSelector projectId={revisionContext?.projectId ?? projectId} scenarioId={revisionContext?.scenarioId} legacyELKConnectionId={elkConnectionId} onConflictChange={setElasticMonitorConflict} value={monitorBindings} onChange={setMonitorBindings} />
-          <MonitorRuleEditor projectId={revisionContext?.projectId ?? projectId} value={goalConfig.monitor_rules || []} onChange={rules => updateGoalConfig('monitor_rules', rules)} onValidationChange={setMonitorEditorError} />
           <CreateTestRuntimeOverrides
             draftScope={`${revisionContext?.projectId ?? projectId ?? ''}:${revisionContext?.scenarioId ?? 'new'}`}
             runtimeSettings={runtimeSettings}
@@ -773,6 +786,8 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
               <button type="button" className="btn btn-sm btn-secondary" disabled={loading || Boolean(monitorEditorError) || Boolean(slaEditorError) || Boolean(runtimeOverrideError)} onClick={saveAsNew}>Save as new</button>
             </p>
           )}
+          {/* The buttons are disabled while a metric SLA is unfinished: say why. */}
+          {monitorEditorError && error !== monitorEditorError && <p className="form-error" role="alert">{monitorEditorError}</p>}
           {error && <p className="form-error" role="alert">
             {error}
             {/* The replay notice above carries its own Save as new. */}

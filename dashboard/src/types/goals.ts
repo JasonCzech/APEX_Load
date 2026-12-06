@@ -1,4 +1,5 @@
 import type { MonitorRule } from './runMonitoring'
+import type { MetricSLAConfig } from './metricSla'
 export type ScenarioMode = 'vuser_driven' | 'goal_oriented'
 
 export interface TransactionSLARule {
@@ -48,6 +49,8 @@ export interface TransactionResponseTimeSLAResult {
 /** Goal-oriented load targets and their live controller status. */
 export interface GoalConfig {
   monitor_rules?: MonitorRule[]
+  /** Scenario layer of metric SLAs: overrides of system defaults and SLAs the scenario adds. */
+  metric_slas?: MetricSLAConfig
 	/** Scenario-wide default SLA for each named business transaction. */
 	transaction_response_time_sla_ms?: number
   target_average_tps?: number

@@ -1,5 +1,6 @@
 import type { DashboardAuthSettings } from './auth'
 import type { CapacityReservation } from './capacity'
+import type { MetricSLA } from './metricSla'
 
 // Persisted dashboard/system settings transport contracts. Runtime form state
 // and secret-entry drafts stay with their owning components.
@@ -303,4 +304,10 @@ export interface DashboardSystemSettings {
   client_app: DashboardClientAppSettings
   client_downloads: DashboardClientDownloadsSettings
   script_imports: DashboardScriptImportSettings
+  /** Deployment-wide metric SLA defaults; scenarios inherit, override or turn off each one. */
+  metric_slas: DashboardMetricSLASettings
+}
+
+export interface DashboardMetricSLASettings {
+  defaults: MetricSLA[]
 }

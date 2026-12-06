@@ -651,11 +651,18 @@ export const SCENARIO_FIELD_HELP: Readonly<Record<string, ScenarioFieldHelpEntry
     scopeLabel: 'Saved scenario · Run settings',
     whatItDoes: 'Attaches telemetry monitor sources directly to the saved scenario so launches capture infrastructure metrics alongside load.',
   },
+  'run.metric_slas': {
+    key: 'run.metric_slas',
+    label: 'Metric SLAs',
+    scopeLabel: 'Scenario · Run settings',
+    whatItDoes: 'Pass/fail limits on route latency and monitored metrics, judged when the run ends and shown in the run report. The scenario inherits the system defaults and can override or turn off each one, and add limits of its own.',
+    implications: 'Metric SLAs never alert or stop a run. A fail-severity SLA that the run reports but cannot judge makes the result inconclusive.',
+  },
   'run.monitor_rules': {
     key: 'run.monitor_rules',
-    label: 'Monitoring performance criteria',
+    label: 'Provider-pinned metric SLAs',
     scopeLabel: 'Scenario · Run settings',
-    whatItDoes: 'Defines optional terminal pass/fail criteria on settled monitor buckets (Prometheus, Elastic, or Dynatrace). These criteria evaluate after collection and never stop load execution early.',
+    whatItDoes: 'Metric SLAs pinned to one monitor source and judged with that provider\'s own rules (an exact series, an exact terminal window or a total) on settled monitor buckets from Prometheus, Elastic, or Dynatrace. They are judged after collection and never stop load execution early.',
   },
   'review.scenario_name': {
     key: 'review.scenario_name',

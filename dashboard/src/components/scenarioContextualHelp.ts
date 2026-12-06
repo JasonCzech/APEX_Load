@@ -275,10 +275,11 @@ export function getScenarioStepHelp(
         return {
           eyebrow: 'Step 3 · Advanced settings',
           title: 'Run protection, guardrails, and SLAs',
-          summary: 'Configure early stop error protection, joint evidence dimensions, and transaction response-time thresholds.',
+          summary: 'Configure early stop error protection, joint evidence dimensions, transaction response-time thresholds, and metric SLAs.',
           points: [
             'Protect the run halts any load model if error rates remain above your threshold for the sustained window.',
             'Transaction response-time SLAs inherit scenario defaults unless overridden per group.',
+            'Metric SLAs set pass/fail limits on route latency and monitored metrics. They are judged when the run ends and never alert or stop a run; each system default can be kept, overridden or turned off.',
           ],
           docsHash: EXECUTION_GUIDE_HASH,
           docsLabel: 'Read Launching a Test',
@@ -303,11 +304,11 @@ export function getScenarioStepHelp(
       if (runSection === 'monitoring') {
         return {
           eyebrow: 'Step 3 · Monitoring',
-          title: 'Monitor sources and pass/fail criteria',
-          summary: 'Bind monitor sources to a saved scenario so its runs collect infrastructure metrics, and add optional pass/fail criteria evaluated after collection.',
+          title: 'Monitor sources for this scenario',
+          summary: 'Bind monitor sources to a saved scenario so its runs collect infrastructure metrics alongside load.',
           points: [
             'Monitor bindings save separately from the scenario: save them here before leaving the builder.',
-            'Criteria never stop load early; missing evidence is not evaluated, and required incomplete monitoring makes the result inconclusive.',
+            'Pass/fail limits on what these monitors report are metric SLAs, under Advanced settings. Required monitoring that stays incomplete makes the result inconclusive.',
           ],
           docsHash: EXECUTION_GUIDE_HASH,
           docsLabel: 'Read Launching a Test',
