@@ -49,7 +49,7 @@ func (s *Server) handleDrainGenerator(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGeneratorLifecycle(w http.ResponseWriter, r *http.Request, state string, auditAction string, eventType string) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !s.requireGeneratorExecutionSlot(w, r, r.PathValue("id")) {
 		return
 	}
 	generatorID, target := s.resolveGeneratorIdentityFromPath(strings.TrimSpace(r.PathValue("id")))
@@ -84,7 +84,7 @@ func (s *Server) handleGeneratorLifecycle(w http.ResponseWriter, r *http.Request
 
 // OpenAPI-Responses: 409, 503
 func (s *Server) handleEvacuateGenerator(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !s.requireGeneratorExecutionSlot(w, r, r.PathValue("id")) {
 		return
 	}
 	var req generatorEvacuateRequest

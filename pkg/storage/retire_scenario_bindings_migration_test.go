@@ -2,6 +2,7 @@ package storage
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -11,17 +12,19 @@ func TestRetireScenarioBindingsMigrationDeletesRows(t *testing.T) {
 }
 
 // exerciseRetireScenarioBindingsMigration seeds scenario data bindings on a
-// database one migration behind, then opens it at head: migration 107 deletes
+// database before migration 107, then opens it at head: migration 107 deletes
 // the rows, records itself, advances the bound scenario's content revision
 // and leaves the pool deletable.
 func exerciseRetireScenarioBindingsMigration(t *testing.T, opener migrationStoreOpener) {
 	t.Helper()
 	full := append([]schemaMigration(nil), schemaMigrations...)
-	last := full[len(full)-1]
-	if last.name != "retire-scenario-data-pool-bindings" {
-		t.Fatalf("last migration = %d %s", last.version, last.name)
+	idx := slices.IndexFunc(full, func(m schemaMigration) bool {
+		return m.name == "retire-scenario-data-pool-bindings"
+	})
+	if idx < 0 {
+		t.Fatalf("missing retire-scenario-data-pool-bindings migration in %d entries", len(full))
 	}
-	withSchemaMigrations(t, full[:len(full)-1]...)
+	withSchemaMigrations(t, full[:idx]...)
 	store, closeStore := mustOpenMigrationStore(t, opener)
 	now := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
 	if err := store.SaveDataPool(&SharedDataPool{ID: "retire-pool", Name: "Retire pool", ProjectID: DefaultProjectID, CreatedAt: now}); err != nil {

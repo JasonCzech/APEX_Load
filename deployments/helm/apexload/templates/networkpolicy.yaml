@@ -98,7 +98,11 @@ metadata:
 spec:
   podSelector:
     matchLabels:
+{{- if $scaleOut.enabled }}
+      app.kubernetes.io/component: generator
+{{- else }}
       app.kubernetes.io/name: apexload-generator
+{{- end }}
   policyTypes:
     - Ingress
   ingress:
@@ -131,7 +135,11 @@ spec:
     - to:
         - podSelector:
             matchLabels:
+{{- if $scaleOut.enabled }}
+              app.kubernetes.io/component: generator
+{{- else }}
               app.kubernetes.io/name: apexload-generator
+{{- end }}
       ports:
         - protocol: TCP
           port: 9090
@@ -158,7 +166,11 @@ metadata:
 spec:
   podSelector:
     matchLabels:
+{{- if $scaleOut.enabled }}
+      app.kubernetes.io/component: generator
+{{- else }}
       app.kubernetes.io/name: apexload-generator
+{{- end }}
   policyTypes:
     - Egress
   egress:

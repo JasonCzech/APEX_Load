@@ -227,23 +227,29 @@ func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphan(job *ArchiveFinalizatio
 	if err := keyShareOwningProjectFirst(tx, job.ProjectID); err != nil {
 		return false, err
 	}
-	projectQuery := `SELECT project_id, start_time, end_time, status, COALESCE(initial_provenance_json, ''), COALESCE(execution_generation, 0), execution_slot FROM tests WHERE id = ?`
+	projectQuery := `SELECT project_id, start_time, end_time, status, COALESCE(initial_provenance_json, ''), COALESCE(execution_generation, 0), execution_slot, COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		projectQuery += ` FOR UPDATE`
 	}
-	var projectID, durableStatus, initialProvenance string
+	var projectID, durableStatus, initialProvenance, durablePlacementState string
 	var durableStart time.Time
 	var durableEnd sql.NullTime
 	var durableExecutionGeneration uint64
 	var currentSlot int
-	if err := tx.QueryRow(projectQuery, job.TestID).Scan(&projectID, &durableStart, &durableEnd, &durableStatus, &initialProvenance, &durableExecutionGeneration, &currentSlot); err != nil {
+	if err := tx.QueryRow(projectQuery, job.TestID).Scan(&projectID, &durableStart, &durableEnd, &durableStatus, &initialProvenance, &durableExecutionGeneration, &currentSlot, &durablePlacementState); err != nil {
 		if status != "" && errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return false, err
 	}
-	if expectedSlot != nil && currentSlot != *expectedSlot {
-		return false, nil
+	if expectedSlot != nil {
+		if *expectedSlot >= 1 {
+			if currentSlot != *expectedSlot || durablePlacementState != "in_window" {
+				return false, nil
+			}
+		} else if currentSlot != 0 && durablePlacementState != "completed" {
+			return false, nil
+		}
 	}
 	if status != "" {
 		incarnation, err := testRunIncarnationJSON(initialProvenance)
@@ -426,8 +432,15 @@ func (s *SQLiteStore) DeleteArchiveFinalizationJob(testID string) error {
 	if testID == "" {
 		return errors.New("archive finalization test id is required")
 	}
-	_, err := s.db.Exec(`DELETE FROM archive_finalization_jobs WHERE test_id = ?`, testID)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := deleteArchiveFinalizationJobTx(tx, s.db.dialect, testID, "", nil); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *SQLiteStore) DeleteArchiveFinalizationJobIfToken(testID string, intentToken string) (bool, error) {
@@ -439,12 +452,128 @@ func (s *SQLiteStore) DeleteArchiveFinalizationJobIfToken(testID string, intentT
 	if intentToken == "" {
 		return false, errors.New("archive finalization intent token is required")
 	}
-	result, err := s.db.Exec(`DELETE FROM archive_finalization_jobs WHERE test_id = ? AND intent_token = ?`, testID, intentToken)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	deleted, err := deleteArchiveFinalizationJobTx(tx, s.db.dialect, testID, intentToken, nil)
+	if err != nil || !deleted {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// DeleteArchiveFinalizationJobIfLeaseHeld cancels/deletes an initial or
+// refresh finalization job under execution-slot fencing and closes the run's
+// placement window if deleting an initial job leaves zero pending archive work.
+func (s *SQLiteStore) DeleteArchiveFinalizationJobIfLeaseHeld(testID, intentToken, leaseName, leaseOwner string) (bool, error) {
+	testID = strings.TrimSpace(testID)
+	intentToken = strings.TrimSpace(intentToken)
+	leaseName = strings.TrimSpace(leaseName)
+	leaseOwner = strings.TrimSpace(leaseOwner)
+	if testID == "" || leaseName == "" || leaseOwner == "" {
+		return false, errors.New("test_id, leaseName, and leaseOwner are required")
+	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return false, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
+	if err != nil || !held {
+		return false, err
+	}
+	deleted, err := deleteArchiveFinalizationJobTx(tx, s.db.dialect, testID, intentToken, &slot)
+	if err != nil || !deleted {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func deleteArchiveFinalizationJobTx(tx *storeTx, dialect storeDialect, testID, intentToken string, expectedSlot *int) (bool, error) {
+	testQuery := `SELECT COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
+	jobQuery := `SELECT COALESCE(refresh_token, ''), COALESCE(intent_token, '') FROM archive_finalization_jobs WHERE test_id = ?`
+	if dialect == storeDialectPostgres {
+		testQuery += ` FOR UPDATE`
+		jobQuery += ` FOR UPDATE`
+	}
+	var (
+		currentSlot    int
+		placementState string
+		testExists     = true
+	)
+	if err := tx.QueryRow(testQuery, testID).Scan(&currentSlot, &placementState); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			testExists = false
+		} else {
+			return false, err
+		}
+	}
+	var refreshToken, currentToken string
+	if err := tx.QueryRow(jobQuery, testID).Scan(&refreshToken, &currentToken); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if intentToken != "" && currentToken != intentToken {
+		return false, nil
+	}
+	isInitial := strings.TrimSpace(refreshToken) == ""
+	if expectedSlot != nil {
+		if *expectedSlot >= 1 {
+			if !testExists || !isInitial || currentSlot != *expectedSlot || placementState != "in_window" {
+				return false, nil
+			}
+		} else if testExists && currentSlot >= 1 && placementState != "completed" {
+			if isInitial {
+				workerLease, leaseErr := ExecutionLeaseNameForSlot(currentSlot)
+				if leaseErr != nil || workerLease == "" {
+					return false, leaseErr
+				}
+				workerAlive, err := schedulerLeaseUnexpiredInTx(tx, dialect, workerLease)
+				if err != nil {
+					return false, err
+				}
+				if workerAlive {
+					return false, nil
+				}
+			} else {
+				return false, nil
+			}
+		}
+	}
+	delQuery := `DELETE FROM archive_finalization_jobs WHERE test_id = ?`
+	delArgs := []any{testID}
+	if intentToken != "" {
+		delQuery += ` AND intent_token = ?`
+		delArgs = append(delArgs, intentToken)
+	}
+	result, err := tx.Exec(delQuery, delArgs...)
 	if err != nil {
 		return false, err
 	}
 	affected, err := result.RowsAffected()
-	return affected > 0, err
+	if err != nil || affected == 0 {
+		return false, err
+	}
+	if testExists && isInitial {
+		if err := closeTestPlacementWindowIfArchiveDoneTx(tx, testID); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // UpdateArchiveFinalizationRecordIfToken persists the exact publication
@@ -576,24 +705,30 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 	if err := keyShareRunProjectFirst(tx, testID); err != nil {
 		return false, err
 	}
-	testQuery := `SELECT project_id, start_time, end_time, status, COALESCE(initial_provenance_json, ''), COALESCE(execution_generation, 0), execution_slot FROM tests WHERE id = ?`
+	testQuery := `SELECT project_id, start_time, end_time, status, COALESCE(initial_provenance_json, ''), COALESCE(execution_generation, 0), execution_slot, COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
 	jobQuery := `SELECT COALESCE(intent_token, ''), project_id, archive_record_json FROM archive_finalization_jobs WHERE test_id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 		jobQuery += ` FOR UPDATE`
 	}
-	var durableProjectID, durableStatus, initialProvenance string
+	var durableProjectID, durableStatus, initialProvenance, durablePlacementState string
 	var durableStart time.Time
 	var durableEnd sql.NullTime
 	var durableExecutionGeneration uint64
 	var currentSlot int
-	if err := tx.QueryRow(testQuery, testID).Scan(&durableProjectID, &durableStart, &durableEnd, &durableStatus, &initialProvenance, &durableExecutionGeneration, &currentSlot); errors.Is(err, sql.ErrNoRows) {
+	if err := tx.QueryRow(testQuery, testID).Scan(&durableProjectID, &durableStart, &durableEnd, &durableStatus, &initialProvenance, &durableExecutionGeneration, &currentSlot, &durablePlacementState); errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	} else if err != nil {
 		return false, err
 	}
-	if expectedSlot != nil && currentSlot != *expectedSlot {
-		return false, nil
+	if expectedSlot != nil {
+		if *expectedSlot == 0 {
+			if currentSlot != 0 && !(durablePlacementState == "completed" && strings.TrimSpace(refreshToken) != "") {
+				return false, nil
+			}
+		} else if currentSlot != *expectedSlot || durablePlacementState != "in_window" {
+			return false, nil
+		}
 	}
 	if identity != nil {
 		incarnation, err := testRunIncarnationJSON(initialProvenance)
@@ -733,10 +868,41 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 	if err := enqueueConfluencePublicationTx(tx, testID, durableProjectID); err != nil {
 		return false, err
 	}
+	if err := closeTestPlacementWindowIfArchiveDoneTx(tx, testID); err != nil {
+		return false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+func closeTestPlacementWindowIfArchiveDoneTx(tx *storeTx, testID string) error {
+	var shouldClose int
+	if err := tx.QueryRow(`SELECT CASE WHEN
+		EXISTS (
+			SELECT 1 FROM tests t
+			WHERE t.id = ?
+			  AND t.status IN `+terminalRunStatusIn+`
+			  AND COALESCE(t.placement_state, 'unbound') = 'in_window'
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM archive_finalization_jobs j
+			WHERE j.test_id = ? AND COALESCE(j.refresh_token, '') = ''
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM run_archive_collection_intents c
+			WHERE c.test_id = ? AND c.resolved = 0 AND c.exhausted = 0
+		)
+		THEN 1 ELSE 0 END`, joinArgs([]any{testID}, terminalRunStatusArgs, []any{testID, testID})...).Scan(&shouldClose); err != nil {
+		return fmt.Errorf("check archive window close eligibility for %q: %w", testID, err)
+	}
+	if shouldClose != 0 {
+		if _, err := tx.Exec(`UPDATE tests SET placement_state = 'completed', reserved_vusers = 0 WHERE id = ? AND COALESCE(placement_state, 'unbound') = 'in_window'`, testID); err != nil {
+			return fmt.Errorf("close archive placement window for %q: %w", testID, err)
+		}
+	}
+	return nil
 }
 
 func archivePublicationPointer(record *RunArchiveRecord) string {

@@ -1513,6 +1513,8 @@ const (
 )
 
 func lockProjectDeletionRows(tx *storeTx, dialect storeDialect, id string, rejectActive bool) (LeaseFencedDeleteResult, error) {
+	// Acquire row locks in ascending Global Lock Order (Rank 5: projects FOR UPDATE
+	// -> Rank 7: tests FOR UPDATE), gating all project-scoped writers before deleting.
 	projectQuery := `SELECT id FROM projects WHERE id = ?`
 	if dialect == storeDialectPostgres {
 		projectQuery += ` FOR UPDATE`
@@ -1528,7 +1530,7 @@ func lockProjectDeletionRows(tx *storeTx, dialect storeDialect, id string, rejec
 	// Lock every project test in deterministic order before deciding whether the
 	// graph is safe to delete. SaveTestIfLeaseHeld takes the execution lease first,
 	// so the fenced caller uses the same lock order and cannot deadlock a takeover.
-	lockQuery := `SELECT id, COALESCE(status, ''), execution_slot FROM tests WHERE project_id = ? ORDER BY id`
+	lockQuery := `SELECT id, COALESCE(status, ''), execution_slot, placement_state FROM tests WHERE project_id = ? ORDER BY id`
 	if dialect == storeDialectPostgres {
 		lockQuery += ` FOR UPDATE`
 	}
@@ -1537,24 +1539,25 @@ func lockProjectDeletionRows(tx *storeTx, dialect storeDialect, id string, rejec
 		return LeaseFencedDeleteFenced, err
 	}
 	type lockedProjectTest struct {
-		id     string
-		status string
-		slot   int
+		id             string
+		status         string
+		slot           int
+		placementState string
 	}
 	var workerSlotTests []lockedProjectTest
 	for lockedRows.Next() {
-		var testID, status string
+		var testID, status, placementState string
 		var slot int
-		if err := lockedRows.Scan(&testID, &status, &slot); err != nil {
+		if err := lockedRows.Scan(&testID, &status, &slot, &placementState); err != nil {
 			lockedRows.Close()
 			return LeaseFencedDeleteFenced, err
 		}
-		if rejectActive && activeTestStatusForDeletion(status) {
+		if rejectActive && (activeTestStatusForDeletion(status) || placementState == "granted") {
 			lockedRows.Close()
 			return LeaseFencedDeleteActive, nil
 		}
-		if rejectActive && slot >= 1 {
-			workerSlotTests = append(workerSlotTests, lockedProjectTest{id: testID, status: status, slot: slot})
+		if rejectActive && (slot >= 1 || placementState == "in_window") {
+			workerSlotTests = append(workerSlotTests, lockedProjectTest{id: testID, status: status, slot: slot, placementState: placementState})
 		}
 	}
 	if err := lockedRows.Err(); err != nil {
@@ -1567,7 +1570,7 @@ func lockProjectDeletionRows(tx *storeTx, dialect storeDialect, id string, rejec
 	if rejectActive {
 		workerAliveCache := make(map[int]bool)
 		for _, workerTest := range workerSlotTests {
-			needsWorkerCheck := !terminalTestStatusForDeletion(workerTest.status)
+			needsWorkerCheck := !terminalTestStatusForDeletion(workerTest.status) || workerTest.placementState == "in_window"
 			if !needsWorkerCheck {
 				unfinishedArchive, err := testHasUnfinishedArchiveWorkTx(tx, workerTest.id)
 				if err != nil {
@@ -1577,6 +1580,9 @@ func lockProjectDeletionRows(tx *storeTx, dialect storeDialect, id string, rejec
 			}
 			if !needsWorkerCheck {
 				continue
+			}
+			if workerTest.slot == 0 {
+				return LeaseFencedDeleteActive, nil
 			}
 			alive, cached := workerAliveCache[workerTest.slot]
 			if !cached {

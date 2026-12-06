@@ -66,7 +66,7 @@ var Domains = []Domain{
 		Tables: []string{"tests", "test_history", "test_interval_summaries", "test_notes", "run_annotations", "preparations",
 			"run_rendezvous", "threshold_evaluations", "threshold_incidents", "baseline_comparison_snapshots",
 			"usage_accounting_snapshots", "test_telemetry_policy_segments", "run_report_annotations", "run_report_verdicts",
-			"run_change_revision", "run_change_log"},
+			"run_change_revision", "run_change_log", "test_quota_reservations"},
 	},
 	{
 		Title:   "Run analysis & live state",
@@ -188,6 +188,7 @@ var LogicalRefs = map[ColumnRef]string{
 	{"run_monitor_jobs", "source_id"}:                        "monitor_sources",
 	{"scenario_schedules", "pending_approval_id"}:            "scenario_schedule_approvals",
 	{"telemetry_notification_publications", "event_id"}:      "telemetry_notification_events",
+	{"test_quota_reservations", "pool_id"}:                   "fleet_pools",
 }
 
 // HubColumns are reference columns named after a tenancy table. Where a table

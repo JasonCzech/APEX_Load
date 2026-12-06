@@ -97,6 +97,7 @@ func TestKEDAQueriesMatchPrometheusFixtures(t *testing.T) {
 			query := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "query:"))
 			query = strings.ReplaceAll(query, "${APEXLOAD_FLEET_ID}", "fleet-a")
 			query = strings.ReplaceAll(query, "apexload-local", "fleet-a")
+			query = strings.ReplaceAll(query, `{{ $fleet }}`, "fleet-a")
 			query = strings.ReplaceAll(query, `{{ include "apexload.fleetID" . }}`, "fleet-a")
 			if !known[query] {
 				t.Errorf("untested query in %s: %s", path, query)

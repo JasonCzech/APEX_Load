@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
 	"time"
@@ -35,6 +36,17 @@ func ValidateReverseGeneratorIdentity(generatorID string) error {
 }
 
 func (s *SQLiteStore) ClaimReverseGeneratorIdentity(executionTargetID, generatorID string) (bool, error) {
+	return s.claimReverseGeneratorIdentityInternal(executionTargetID, generatorID, false)
+}
+
+// ClaimReverseGeneratorIdentityIfTargetExists claims a reverse generator
+// identity while locking the referenced execution_targets row in the same
+// transaction so a concurrent delete cannot leave an orphaned ownership row.
+func (s *SQLiteStore) ClaimReverseGeneratorIdentityIfTargetExists(executionTargetID, generatorID string) (bool, error) {
+	return s.claimReverseGeneratorIdentityInternal(executionTargetID, generatorID, true)
+}
+
+func (s *SQLiteStore) claimReverseGeneratorIdentityInternal(executionTargetID, generatorID string, requireTarget bool) (bool, error) {
 	executionTargetID, generatorID = strings.TrimSpace(executionTargetID), strings.TrimSpace(generatorID)
 	if executionTargetID == "" || generatorID == "" {
 		return false, errors.New("execution target and generator identities are required")
@@ -44,6 +56,15 @@ func (s *SQLiteStore) ClaimReverseGeneratorIdentity(executionTargetID, generator
 		return false, err
 	}
 	defer tx.Rollback()
+	if requireTarget {
+		locked, err := lockExecutionTargetTx(tx, executionTargetID)
+		if err != nil {
+			return false, err
+		}
+		if !locked {
+			return false, sql.ErrNoRows
+		}
+	}
 	claimed, err := claimReverseGeneratorIdentityTx(tx, executionTargetID, generatorID)
 	if err != nil || !claimed {
 		return false, err

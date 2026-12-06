@@ -1,19 +1,29 @@
-
-
+{{- $root := . -}}
+{{- $scaleOut := include "apexload.controllerScaleOut" $root | fromJson -}}
+{{- $slotCount := ternary (int $scaleOut.maxSlots) 1 $scaleOut.enabled -}}
+{{- range $slot := until $slotCount }}
+{{- $genName := ternary "apexload-generator" (printf "apexload-generator-slot-%d" $slot) (eq $slot 0) -}}
+{{- $replicas := ternary $root.Values.generator.replicas (default 0 $root.Values.generator.workerSlotReplicas) (eq $slot 0) -}}
+{{- if gt $slot 0 }}
+---
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
-  name: apexload-generator
-  namespace: {{ include "apexload.namespace" . }}
+  name: {{ $genName }}
+  namespace: {{ include "apexload.namespace" $root }}
   labels:
-    app.kubernetes.io/name: apexload-generator
+    app.kubernetes.io/name: {{ $genName }}
     app.kubernetes.io/component: generator
-{{ include "apexload.labels" . | indent 4 }}
+{{- if gt $slot 0 }}
+    apexload.io/execution-slot: {{ $slot | quote }}
+{{- end }}
+{{ include "apexload.labels" $root | indent 4 }}
 spec:
   clusterIP: None
   publishNotReadyAddresses: false
   selector:
-    app.kubernetes.io/name: apexload-generator
+    app.kubernetes.io/name: {{ $genName }}
   ports:
     - name: grpc
       port: 9090
@@ -22,43 +32,49 @@ spec:
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: apexload-generator
-  namespace: {{ include "apexload.namespace" . }}
+  name: {{ $genName }}
+  namespace: {{ include "apexload.namespace" $root }}
   labels:
-    app.kubernetes.io/name: apexload-generator
+    app.kubernetes.io/name: {{ $genName }}
     app.kubernetes.io/component: generator
-{{ include "apexload.labels" . | indent 4 }}
+{{- if gt $slot 0 }}
+    apexload.io/execution-slot: {{ $slot | quote }}
+{{- end }}
+{{ include "apexload.labels" $root | indent 4 }}
 spec:
-  serviceName: apexload-generator
-  replicas: {{ .Values.generator.replicas }}
+  serviceName: {{ $genName }}
+  replicas: {{ $replicas }}
   podManagementPolicy: Parallel
   selector:
     matchLabels:
-      app.kubernetes.io/name: apexload-generator
+      app.kubernetes.io/name: {{ $genName }}
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: apexload-generator
+        app.kubernetes.io/name: {{ $genName }}
         app.kubernetes.io/component: generator
-{{- if .Values.workloadIdentity.enabled }}
+{{- if gt $slot 0 }}
+        apexload.io/execution-slot: {{ $slot | quote }}
+{{- end }}
+{{- if $root.Values.workloadIdentity.enabled }}
         azure.workload.identity/use: "true"
 {{- end }}
-{{- if and .Values.workloadIdentity.enabled .Values.javaVuser.enabled }}
+{{- if and $root.Values.workloadIdentity.enabled $root.Values.javaVuser.enabled }}
       annotations:
         azure.workload.identity/skip-containers: "java-vuser-runner"
 {{- end }}
     spec:
-      serviceAccountName: {{ .Values.generator.serviceAccountName }}
+      serviceAccountName: {{ $root.Values.generator.serviceAccountName }}
       terminationGracePeriodSeconds: 120
       automountServiceAccountToken: false
-{{- if .Values.javaVuser.enabled }}
+{{- if $root.Values.javaVuser.enabled }}
       enableServiceLinks: false
 {{- end }}
-{{- with .Values.generator.nodeSelector }}
+{{- with $root.Values.generator.nodeSelector }}
       nodeSelector:
 {{ toYaml . | indent 8 }}
 {{- end }}
-{{- with .Values.generator.tolerations }}
+{{- with $root.Values.generator.tolerations }}
       tolerations:
 {{ toYaml . | indent 8 }}
 {{- end }}
@@ -68,7 +84,7 @@ spec:
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels:
-              app.kubernetes.io/name: apexload-generator
+              app.kubernetes.io/name: {{ $genName }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -78,8 +94,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: generator
-          image: {{ include "apexload.generatorImage" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          image: {{ include "apexload.generatorImage" $root | quote }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -90,15 +106,15 @@ spec:
             - name: APEXLOAD_ENV
               value: production
             - name: APEXLOAD_GENERATOR_MAX_VUSERS
-              value: {{ .Values.generator.maxVUsers | quote }}
+              value: {{ $root.Values.generator.maxVUsers | quote }}
             - name: APEXLOAD_GENERATOR_RUN_SUPERVISION_TTL
-              value: {{ .Values.generator.runSupervision.ttl | quote }}
+              value: {{ $root.Values.generator.runSupervision.ttl | quote }}
             - name: APEXLOAD_GENERATOR_ABANDON_DRAIN
-              value: {{ .Values.generator.runSupervision.abandonDrain | quote }}
-{{ include "apexload.http3Env" . | indent 12 }}
+              value: {{ $root.Values.generator.runSupervision.abandonDrain | quote }}
+{{ include "apexload.http3Env" $root | indent 12 }}
             - name: APEXLOAD_JAVA_VUSER_RUNNER_ENABLED
-              value: {{ .Values.javaVuser.enabled | quote }}
-{{- if .Values.javaVuser.enabled }}
+              value: {{ $root.Values.javaVuser.enabled | quote }}
+{{- if $root.Values.javaVuser.enabled }}
             - name: APEXLOAD_JAVA_VUSER_RUNNER_MODE
               value: sidecar
             - name: APEXLOAD_JAVA_VUSER_RUNNER_URL
@@ -122,73 +138,73 @@ spec:
             - name: APEXLOAD_GRPC_AUTH_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.dataPlatform.secretName }}
+                  name: {{ $root.Values.dataPlatform.secretName }}
                   key: APEXLOAD_GRPC_AUTH_TOKEN
-{{- if .Values.tracing.headersSecretName }}
+{{- if $root.Values.tracing.headersSecretName }}
             - name: OTEL_EXPORTER_OTLP_HEADERS
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.tracing.headersSecretName | quote }}
-                  key: {{ .Values.tracing.headersSecretKey | quote }}
+                  name: {{ $root.Values.tracing.headersSecretName | quote }}
+                  key: {{ $root.Values.tracing.headersSecretKey | quote }}
 {{- end }}
             - name: APEXLOAD_AZURE_KEY_VAULT_URL
               valueFrom:
                 configMapKeyRef:
-                  name: {{ .Values.dataPlatform.configMapName }}
+                  name: {{ $root.Values.dataPlatform.configMapName }}
                   key: APEXLOAD_AZURE_KEY_VAULT_URL
                   optional: true
             - name: APEXLOAD_AZURE_KEY_VAULT_AUTH
               valueFrom:
                 configMapKeyRef:
-                  name: {{ .Values.dataPlatform.configMapName }}
+                  name: {{ $root.Values.dataPlatform.configMapName }}
                   key: APEXLOAD_AZURE_KEY_VAULT_AUTH
                   optional: true
             - name: APEXLOAD_AZURE_KEY_VAULT_ALLOWED_SECRETS
               valueFrom:
                 configMapKeyRef:
-                  name: {{ .Values.dataPlatform.configMapName }}
+                  name: {{ $root.Values.dataPlatform.configMapName }}
                   key: APEXLOAD_AZURE_KEY_VAULT_ALLOWED_SECRETS
                   optional: true
             - name: APEXLOAD_AZURE_MESSAGING_ALLOWED_NAMESPACES
               valueFrom:
                 configMapKeyRef:
-                  name: {{ .Values.dataPlatform.configMapName }}
+                  name: {{ $root.Values.dataPlatform.configMapName }}
                   key: APEXLOAD_AZURE_MESSAGING_ALLOWED_NAMESPACES
                   optional: true
             - name: APEXLOAD_OTEL_ENABLED
               valueFrom:
                 configMapKeyRef:
-                  name: {{ .Values.dataPlatform.configMapName }}
+                  name: {{ $root.Values.dataPlatform.configMapName }}
                   key: APEXLOAD_OTEL_ENABLED
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               valueFrom:
                 configMapKeyRef:
-                  name: {{ .Values.dataPlatform.configMapName }}
+                  name: {{ $root.Values.dataPlatform.configMapName }}
                   key: OTEL_EXPORTER_OTLP_ENDPOINT
             - name: OTEL_EXPORTER_OTLP_PROTOCOL
               valueFrom:
                 configMapKeyRef:
-                  name: {{ .Values.dataPlatform.configMapName }}
+                  name: {{ $root.Values.dataPlatform.configMapName }}
                   key: OTEL_EXPORTER_OTLP_PROTOCOL
             - name: OTEL_TRACES_SAMPLER
               valueFrom:
                 configMapKeyRef:
-                  name: {{ .Values.dataPlatform.configMapName }}
+                  name: {{ $root.Values.dataPlatform.configMapName }}
                   key: OTEL_TRACES_SAMPLER
             - name: OTEL_TRACES_SAMPLER_ARG
               valueFrom:
                 configMapKeyRef:
-                  name: {{ .Values.dataPlatform.configMapName }}
+                  name: {{ $root.Values.dataPlatform.configMapName }}
                   key: OTEL_TRACES_SAMPLER_ARG
             - name: APEXLOAD_OTEL_ACTION_SAMPLE_RATIO
               valueFrom:
                 configMapKeyRef:
-                  name: {{ .Values.dataPlatform.configMapName }}
+                  name: {{ $root.Values.dataPlatform.configMapName }}
                   key: APEXLOAD_OTEL_ACTION_SAMPLE_RATIO
             - name: OTEL_RESOURCE_ATTRIBUTES
               valueFrom:
                 configMapKeyRef:
-                  name: {{ .Values.dataPlatform.configMapName }}
+                  name: {{ $root.Values.dataPlatform.configMapName }}
                   key: OTEL_RESOURCE_ATTRIBUTES
           volumeMounts:
             - name: tmp
@@ -215,12 +231,12 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 20
           resources:
-{{ toYaml .Values.generator.resources | indent 12 }}
+{{ toYaml $root.Values.generator.resources | indent 12 }}
 
-{{- if .Values.javaVuser.enabled }}
+{{- if $root.Values.javaVuser.enabled }}
         - name: java-vuser-runner
-          image: {{ include "apexload.javaVuserRunnerImage" . | quote }}
-          imagePullPolicy: {{ .Values.javaVuser.runner.image.pullPolicy }}
+          image: {{ include "apexload.javaVuserRunnerImage" $root | quote }}
+          imagePullPolicy: {{ $root.Values.javaVuser.runner.image.pullPolicy }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -243,10 +259,10 @@ spec:
             - name: APEXLOAD_JAVA_VUSER_DEFAULT_JDK_HOME
               value: /opt/java/openjdk
             - name: APEXLOAD_JAVA_VUSER_MAX_PROCESSES
-              value: {{ .Values.javaVuser.runner.maxProcesses | quote }}
+              value: {{ $root.Values.javaVuser.runner.maxProcesses | quote }}
             - name: APEXLOAD_JAVA_VUSER_WORK_DIR
               value: /tmp
-{{- with .Values.javaVuser.runner.sharedJVM }}
+{{- with $root.Values.javaVuser.runner.sharedJVM }}
 {{- if .enabled }}
             - name: APEXLOAD_JAVA_VUSER_SHARED_JVM
               value: "true"
@@ -272,9 +288,9 @@ spec:
           volumeMounts:
             - name: java-vuser-runner-tmp
               mountPath: /tmp
-{{- if .Values.javaVuser.assets.existingClaim }}
+{{- if $root.Values.javaVuser.assets.existingClaim }}
             - name: java-vuser-assets
-              mountPath: {{ .Values.javaVuser.assets.mountPath | quote }}
+              mountPath: {{ $root.Values.javaVuser.assets.mountPath | quote }}
               readOnly: true
 {{- end }}
           startupProbe:
@@ -294,24 +310,24 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 3
           resources:
-{{ toYaml .Values.javaVuser.runner.resources | indent 12 }}
+{{ toYaml $root.Values.javaVuser.runner.resources | indent 12 }}
 {{- end }}
       volumes:
         - name: tmp
           emptyDir:
-            sizeLimit: {{ .Values.generator.scratch.tmpSizeLimit }}
+            sizeLimit: {{ $root.Values.generator.scratch.tmpSizeLimit }}
         - name: grpc-tls
           secret:
-            secretName: {{ .Values.generator.grpcTlsSecretName }}
+            secretName: {{ $root.Values.generator.grpcTlsSecretName }}
 
-{{- if .Values.javaVuser.enabled }}
+{{- if $root.Values.javaVuser.enabled }}
         - name: java-vuser-runner-tmp
           emptyDir:
-            sizeLimit: {{ .Values.javaVuser.runner.scratch.tmpSizeLimit }}
-{{- if .Values.javaVuser.assets.existingClaim }}
+            sizeLimit: {{ $root.Values.javaVuser.runner.scratch.tmpSizeLimit }}
+{{- if $root.Values.javaVuser.assets.existingClaim }}
         - name: java-vuser-assets
           persistentVolumeClaim:
-            claimName: {{ .Values.javaVuser.assets.existingClaim | quote }}
+            claimName: {{ $root.Values.javaVuser.assets.existingClaim | quote }}
 {{- end }}
 {{- end }}
   persistentVolumeClaimRetentionPolicy:
@@ -322,10 +338,11 @@ spec:
         name: generator-state
       spec:
         accessModes:
-{{ toYaml .Values.generator.statePersistence.accessModes | indent 10 }}
-{{- with .Values.generator.statePersistence.storageClassName }}
+{{ toYaml $root.Values.generator.statePersistence.accessModes | indent 10 }}
+{{- with $root.Values.generator.statePersistence.storageClassName }}
         storageClassName: {{ . | quote }}
 {{- end }}
         resources:
           requests:
-            storage: {{ .Values.generator.statePersistence.size | quote }}
+            storage: {{ $root.Values.generator.statePersistence.size | quote }}
+{{- end }}

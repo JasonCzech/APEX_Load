@@ -2,8 +2,11 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 )
@@ -149,4 +152,194 @@ func postgresInsufficientPrivilege(err error) bool {
 func postgresLockNotAvailable(err error) bool {
 	var coded interface{ SQLState() string }
 	return errors.As(err, &coded) && coded.SQLState() == "55P03"
+}
+
+// postgresEvictExactLeaseHolder terminates tagged fenced writers holding an
+// expired lease matching (name, owner_id, generation, expires_at <= now - headroom).
+// Parameters via rewriteSQL: name, ownerID, generation, headroomMillis, ownerID.
+var postgresEvictExactLeaseHolder = `WITH lease AS MATERIALIZED (
+	SELECT name, ` + postgresFenceLeaseIdentity("name") + ` AS lease_hash
+	FROM scheduler_leases
+	WHERE name = ?
+	  AND owner_id = ?
+	  AND generation = ?
+	  AND expires_at <= clock_timestamp() - (CAST(? AS BIGINT) * INTERVAL '1 millisecond')
+), target_owner AS MATERIALIZED (
+	SELECT left(md5(CAST(? AS TEXT)), 16) AS owner_hash
+), tagged AS MATERIALIZED (
+	SELECT activity.pid,
+		split_part(activity.application_name, '/', 2) AS lease_hash,
+		split_part(activity.application_name, '/', 3) AS owner_hash,
+		CASE WHEN activity.application_name ~ '^` + postgresFenceTagPrefix + `[0-9a-f]{12}/[0-9a-f]{16}/[0-9]{1,18}$'
+			THEN CAST(split_part(activity.application_name, '/', 4) AS BIGINT) END AS deadline_ms
+	FROM pg_stat_activity activity
+	WHERE activity.datid = (SELECT oid FROM pg_database WHERE datname = current_database())
+		AND activity.pid <> pg_backend_pid()
+		AND activity.application_name LIKE '` + postgresFenceTagPrefix + `%'
+)
+SELECT tagged.pid, pg_terminate_backend(tagged.pid)
+FROM tagged, lease, target_owner
+WHERE tagged.lease_hash = lease.lease_hash
+	AND tagged.owner_hash = target_owner.owner_hash
+	AND tagged.deadline_ms IS NOT NULL
+	AND tagged.deadline_ms < CAST(floor(extract(epoch FROM clock_timestamp()) * 1000) AS BIGINT)`
+
+func (s *SQLiteStore) evictExactSchedulerLeaseHolder(ctx context.Context, name, grantOwnerID string, grantGeneration uint64, fenceHeadroom time.Duration) (int, error) {
+	if s == nil || s.db == nil || s.db.dialect != storeDialectPostgres {
+		return 0, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if fenceHeadroom < 0 {
+		fenceHeadroom = 0
+	}
+	rows, err := s.db.QueryContext(ctx, postgresEvictExactLeaseHolder, name, grantOwnerID, int64(grantGeneration), fenceHeadroom.Milliseconds(), grantOwnerID)
+	if err != nil {
+		if postgresInsufficientPrivilege(err) {
+			s.logEvictionRefused(name, err)
+			return 0, nil
+		}
+		return 0, err
+	}
+	defer rows.Close()
+	terminated := 0
+	for rows.Next() {
+		var pid int64
+		var ok bool
+		if err := rows.Scan(&pid, &ok); err != nil {
+			return terminated, err
+		}
+		if ok {
+			terminated++
+			slog.Warn("terminated backend holding expired exact scheduler lease term", "lease", name, "generation", grantGeneration, "pid", pid)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		if postgresInsufficientPrivilege(err) {
+			s.logEvictionRefused(name, err)
+			return terminated, nil
+		}
+		return terminated, err
+	}
+	return terminated, nil
+}
+
+// TerminateExpiredSchedulerLeaseTerm clears owner_id and advances generation on
+// scheduler_leases ONLY when the row still names (grantOwnerID, grantGeneration)
+// and has already expired past fenceHeadroom by the database clock. Keeping
+// expires_at unchanged prevents masking unrelated triggers; PG 55P03 lock-wait
+// on the lease row rolls back, evicts outside the transaction, and retries once.
+func (s *SQLiteStore) TerminateExpiredSchedulerLeaseTerm(ctx context.Context, name, grantOwnerID string, grantGeneration uint64, fenceHeadroom time.Duration) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, errors.New("store is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	name = strings.TrimSpace(name)
+	grantOwnerID = strings.TrimSpace(grantOwnerID)
+	if name == "" || grantOwnerID == "" || grantGeneration == 0 {
+		return false, errors.New("lease name, owner token, and positive generation are required")
+	}
+	if fenceHeadroom < 0 {
+		fenceHeadroom = 0
+	}
+	const maxLeaseGeneration = int64(^uint64(0) >> 1)
+	if grantGeneration >= uint64(maxLeaseGeneration) {
+		return false, nil
+	}
+
+	openAttemptTx := func() (*storeTx, error) {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		if s.db.dialect == storeDialectPostgres {
+			probeMS := postgresTakeoverLockProbe.Milliseconds()
+			if deadline, ok := ctx.Deadline(); ok {
+				if rem := time.Until(deadline).Milliseconds(); rem > 0 && rem < probeMS {
+					probeMS = rem
+				}
+			}
+			if probeMS < 1 {
+				probeMS = 1
+			}
+			if _, err := tx.ExecContext(ctx, `SELECT set_config('lock_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < ? THEN setting ELSE CAST(CAST(? AS BIGINT) AS TEXT) END FROM pg_settings WHERE name = 'lock_timeout'), true)`, probeMS, probeMS); err != nil {
+				_ = tx.Rollback()
+				return nil, err
+			}
+		}
+		return tx, nil
+	}
+
+	step1SQL := `SELECT COALESCE(owner_id, ''), COALESCE(generation, 0), expires_at FROM scheduler_leases WHERE name = ?`
+	if s.db.dialect == storeDialectPostgres {
+		step1SQL += ` FOR UPDATE`
+	}
+
+	tx, err := openAttemptTx()
+	if err != nil {
+		return false, err
+	}
+	var (
+		ownerID   string
+		gen       int64
+		expiresAt time.Time
+	)
+	err = tx.QueryRowContext(ctx, step1SQL, name).Scan(&ownerID, &gen, &expiresAt)
+	if err != nil && s.db.dialect == storeDialectPostgres && postgresLockNotAvailable(err) {
+		_ = tx.Rollback()
+		if _, evictErr := s.evictExactSchedulerLeaseHolder(ctx, name, grantOwnerID, grantGeneration, fenceHeadroom); evictErr != nil {
+			return false, evictErr
+		}
+		tx, err = openAttemptTx()
+		if err != nil {
+			return false, err
+		}
+		err = tx.QueryRowContext(ctx, step1SQL, name).Scan(&ownerID, &gen, &expiresAt)
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer tx.Rollback()
+
+	now, err := preciseDatabaseTimeContext(ctx, tx, s.db.dialect)
+	if err != nil {
+		return false, fmt.Errorf("read scheduler database clock: %w", err)
+	}
+	cutoff := now.Add(-fenceHeadroom)
+	if strings.TrimSpace(ownerID) != grantOwnerID || gen <= 0 || uint64(gen) != grantGeneration || expiresAt.After(cutoff) {
+		return false, nil
+	}
+
+	result, err := tx.ExecContext(ctx, `UPDATE scheduler_leases
+		SET owner_id = '',
+			generation = generation + 1,
+			updated_at = ?
+		WHERE name = ?
+		  AND owner_id = ?
+		  AND generation = ?
+		  AND generation < ?
+		  AND expires_at <= ?`,
+		now, name, grantOwnerID, int64(grantGeneration), maxLeaseGeneration, cutoff,
+	)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if affected != 1 {
+		return false, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }

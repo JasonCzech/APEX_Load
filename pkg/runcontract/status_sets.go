@@ -104,6 +104,12 @@ var (
 	// plus STOPPED and CANCELLED, which runs do not take today.
 	CapacityReleasingRunStatuses = newStatusSet("capacity-releasing",
 		"COMPLETE", "FAILED", "ABORTED", "STOPPED", "CANCELLED")
+
+	// PreExecutionRunStatuses are ActiveRunStatuses prior to controller
+	// execution (RESERVED, PENDING, SCHEDULED, SHAKEOUT_REVIEW, QUEUED).
+	// Runs with execution_generation > 0 in these statuses are 'bound_idle'.
+	PreExecutionRunStatuses = newStatusSet("pre-execution",
+		"RESERVED", "PENDING", "SCHEDULED", "SHAKEOUT_REVIEW", "QUEUED")
 )
 
 // RegisteredRunStatusSets lists every exported set, for registry tests.
@@ -119,5 +125,6 @@ func RegisteredRunStatusSets() []StatusSet {
 		IdleLeaseReleasableRunStatuses,
 		ThresholdIncidentClosingRunStatuses,
 		CapacityReleasingRunStatuses,
+		PreExecutionRunStatuses,
 	}
 }

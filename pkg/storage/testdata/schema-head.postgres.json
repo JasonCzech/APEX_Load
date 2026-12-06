@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 107,
-  "fingerprint": "15b9ee924272a5c0a1e5c1851296bb83dfdc87e66165b822940040f41cfc7968",
+  "version": 111,
+  "fingerprint": "f2e9fd7ca94df75316c1a01d7f68db0cca83045350cfe691f59a15070fdd68b1",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -659,6 +659,7 @@
         {"name":"cleanup_deadline","type":"timestamp with time zone"},
         {"name":"client_token","type":"text","not_null":true},
         {"name":"created_at","type":"timestamp with time zone","not_null":true},
+        {"name":"execution_slot","type":"bigint","not_null":true,"default":"0"},
         {"name":"execution_target_id","type":"text","not_null":true},
         {"name":"fleet_pool_id","type":"text","not_null":true},
         {"name":"generator_id","type":"text","not_null":true},
@@ -672,7 +673,14 @@
       ],
       "indexes": [
         {"name":"capacity_instance_intents_execution_target_id_client_token_key","columns":["execution_target_id","client_token"],"unique":true,"origin":"unique_constraint","definition":"USING btree (execution_target_id, client_token)"},
-        {"name":"capacity_instance_intents_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+        {"name":"capacity_instance_intents_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
+        {"name":"idx_capacity_instance_intents_execution_slot","columns":["execution_slot"],"origin":"index","definition":"USING btree (execution_slot)"}
+      ],
+      "checks": [
+        "capacity_instance_intents_execution_slot_nonnegative CHECK ((execution_slot >= 0))"
+      ],
+      "triggers": [
+        {"name":"apexload_capacity_instance_intents_slot_guard","definition":"CREATE TRIGGER apexload_capacity_instance_intents_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON capacity_instance_intents FOR EACH ROW EXECUTE FUNCTION apexload_guard_capacity_instance_intents_slot()"}
       ]
     },
     {
@@ -1579,6 +1587,7 @@
         {"name":"connectivity_mode","type":"text","not_null":true,"default":"'direct'::text"},
         {"name":"created_at","type":"timestamp with time zone","not_null":true},
         {"name":"description","type":"text"},
+        {"name":"execution_slot","type":"bigint","not_null":true,"default":"0"},
         {"name":"id","type":"text","not_null":true},
         {"name":"kind","type":"text","not_null":true},
         {"name":"labels_json","type":"text"},
@@ -1604,7 +1613,14 @@
       "indexes": [
         {"name":"execution_targets_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_execution_targets_cloud_connection_id","columns":["cloud_connection_id"],"origin":"index","definition":"USING btree (cloud_connection_id)"},
-        {"name":"idx_execution_targets_cluster_connection_id","columns":["cluster_connection_id"],"origin":"index","definition":"USING btree (cluster_connection_id)"}
+        {"name":"idx_execution_targets_cluster_connection_id","columns":["cluster_connection_id"],"origin":"index","definition":"USING btree (cluster_connection_id)"},
+        {"name":"idx_execution_targets_execution_slot","columns":["execution_slot"],"origin":"index","definition":"USING btree (execution_slot)"}
+      ],
+      "checks": [
+        "execution_targets_execution_slot_nonnegative CHECK ((execution_slot >= 0))"
+      ],
+      "triggers": [
+        {"name":"apexload_execution_targets_slot_guard","definition":"CREATE TRIGGER apexload_execution_targets_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON execution_targets FOR EACH ROW EXECUTE FUNCTION apexload_guard_execution_targets_slot()"}
       ]
     },
     {
@@ -1768,6 +1784,7 @@
         {"name":"description","type":"text"},
         {"name":"desired_size","type":"bigint","default":"0"},
         {"name":"domain_id","type":"text","not_null":true,"default":"''::text"},
+        {"name":"execution_slot","type":"bigint","not_null":true,"default":"0"},
         {"name":"execution_target_id","type":"text","not_null":true,"default":"''::text"},
         {"name":"id","type":"text","not_null":true},
         {"name":"idle_grace_seconds","type":"bigint","not_null":true,"default":"300"},
@@ -1786,7 +1803,14 @@
       "indexes": [
         {"name":"fleet_pools_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"idx_fleet_pools_cluster","columns":["cluster_id"],"origin":"index","definition":"USING btree (cluster_id)"},
-        {"name":"idx_fleet_pools_domain","columns":["domain_id"],"origin":"index","definition":"USING btree (domain_id)"}
+        {"name":"idx_fleet_pools_domain","columns":["domain_id"],"origin":"index","definition":"USING btree (domain_id)"},
+        {"name":"idx_fleet_pools_execution_slot","columns":["execution_slot"],"origin":"index","definition":"USING btree (execution_slot)"}
+      ],
+      "checks": [
+        "fleet_pools_execution_slot_nonnegative CHECK ((execution_slot >= 0))"
+      ],
+      "triggers": [
+        {"name":"apexload_fleet_pools_slot_guard","definition":"CREATE TRIGGER apexload_fleet_pools_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON fleet_pools FOR EACH ROW EXECUTE FUNCTION apexload_guard_fleet_pools_slot()"}
       ]
     },
     {
@@ -2855,6 +2879,7 @@
         {"name":"deadline_at","type":"timestamp with time zone"},
         {"name":"desired_count","type":"bigint","not_null":true,"default":"0"},
         {"name":"draining_count","type":"bigint","not_null":true,"default":"0"},
+        {"name":"execution_slot","type":"bigint","not_null":true,"default":"0"},
         {"name":"execution_target_id","type":"text"},
         {"name":"failed_count","type":"bigint","not_null":true,"default":"0"},
         {"name":"fleet_pool_id","type":"text","not_null":true},
@@ -2876,12 +2901,17 @@
         {"name":"apexload_fk_provisioning_requests_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
+        {"name":"idx_provisioning_requests_execution_slot","columns":["execution_slot"],"origin":"index","definition":"USING btree (execution_slot)"},
         {"name":"idx_provisioning_requests_pool","columns":["fleet_pool_id"],"origin":"index","definition":"USING btree (fleet_pool_id)"},
         {"name":"idx_provisioning_requests_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"provisioning_requests_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ],
       "checks": [
+        "provisioning_requests_execution_slot_nonnegative CHECK ((execution_slot >= 0))",
         "provisioning_requests_project_id_check CHECK ((project_id <> ''::text))"
+      ],
+      "triggers": [
+        {"name":"apexload_provisioning_requests_slot_guard","definition":"CREATE TRIGGER apexload_provisioning_requests_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON provisioning_requests FOR EACH ROW EXECUTE FUNCTION apexload_guard_provisioning_requests_slot()"}
       ]
     },
     {
@@ -4373,6 +4403,41 @@
       ]
     },
     {
+      "name": "test_quota_reservations",
+      "primary_key": ["test_id"],
+      "columns": [
+        {"name":"created_at","type":"timestamp with time zone","not_null":true,"default":"CURRENT_TIMESTAMP"},
+        {"name":"execution_slot","type":"bigint","not_null":true,"default":"0"},
+        {"name":"grant_id","type":"text","not_null":true,"default":"''::text"},
+        {"name":"pool_id","type":"text","not_null":true,"default":"''::text"},
+        {"name":"project_id","type":"text","not_null":true},
+        {"name":"recommended_generators_json","type":"text","not_null":true,"default":"'[]'::text"},
+        {"name":"reserved_vusers","type":"bigint","not_null":true},
+        {"name":"state","type":"text","not_null":true},
+        {"name":"test_id","type":"text","not_null":true},
+        {"name":"updated_at","type":"timestamp with time zone","not_null":true,"default":"CURRENT_TIMESTAMP"},
+        {"name":"window_end_at","type":"timestamp with time zone"},
+        {"name":"window_start_at","type":"timestamp with time zone","not_null":true}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_test_quota_reservations_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"name":"apexload_fk_test_quota_reservations_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_test_quota_reservations_execution_slot","columns":["execution_slot"],"origin":"index","definition":"USING btree (execution_slot)"},
+        {"name":"idx_test_quota_reservations_project_id_state","columns":["project_id","state"],"origin":"index","definition":"USING btree (project_id, state)"},
+        {"name":"test_quota_reservations_pkey","columns":["test_id"],"unique":true,"origin":"primary_key","definition":"USING btree (test_id)"}
+      ],
+      "checks": [
+        "test_quota_reservations_execution_slot_nonnegative CHECK ((execution_slot >= 0))",
+        "test_quota_reservations_reserved_vusers_nonnegative CHECK ((reserved_vusers >= 0))",
+        "test_quota_reservations_state_valid CHECK ((state = ANY (ARRAY['granted'::text, 'active'::text])))"
+      ],
+      "triggers": [
+        {"name":"apexload_test_quota_reservations_slot_guard","definition":"CREATE TRIGGER apexload_test_quota_reservations_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON test_quota_reservations FOR EACH ROW EXECUTE FUNCTION apexload_guard_test_quota_reservations_slot()"}
+      ]
+    },
+    {
       "name": "test_telemetry_policy_segments",
       "primary_key": ["test_id","sequence"],
       "columns": [
@@ -4422,9 +4487,14 @@
         {"name":"execution_slot","type":"bigint","not_null":true,"default":"0"},
         {"name":"folder_id","type":"text"},
         {"name":"goal_config_json","type":"text"},
+        {"name":"grant_generation","type":"bigint","not_null":true,"default":"0"},
+        {"name":"grant_id","type":"text","not_null":true,"default":"''::text"},
+        {"name":"grant_owner_id","type":"text","not_null":true,"default":"''::text"},
+        {"name":"grant_slot","type":"bigint","not_null":true,"default":"0"},
         {"name":"groups_json","type":"text"},
         {"name":"id","type":"text","not_null":true},
         {"name":"initial_provenance_json","type":"text"},
+        {"name":"intended_slot","type":"bigint","not_null":true,"default":"0"},
         {"name":"interval_rows_deleted_at","type":"timestamp with time zone"},
         {"name":"interval_rows_pruned_at","type":"timestamp with time zone"},
         {"name":"joint_evidence_json","type":"text"},
@@ -4433,9 +4503,11 @@
         {"name":"name","type":"text"},
         {"name":"paused_at","type":"timestamp with time zone"},
         {"name":"pending_since","type":"timestamp with time zone"},
+        {"name":"placement_state","type":"text","not_null":true,"default":"'unbound'::text"},
         {"name":"project_id","type":"text","not_null":true},
         {"name":"ref_key","type":"text"},
         {"name":"release_id","type":"text"},
+        {"name":"reserved_vusers","type":"bigint","not_null":true,"default":"0"},
         {"name":"resource_baseline_enabled","type":"boolean","default":"false"},
         {"name":"runtime_settings_json","type":"text"},
         {"name":"scenario_auto_assigned","type":"boolean","not_null":true,"default":"false"},
@@ -4474,8 +4546,11 @@
       "indexes": [
         {"name":"idx_tests_application_id","columns":["application_id"],"origin":"index","definition":"USING btree (application_id)"},
         {"name":"idx_tests_browser_baseline_inventory_v2","columns":["project_id","","","status","id"],"expressions":["","COALESCE(application_id, ''::text)","COALESCE(scenario_id, ''::text)","",""],"origin":"index","definition":"USING btree (project_id, COALESCE(application_id, ''::text), COALESCE(scenario_id, ''::text), status, id)"},
+        {"name":"idx_tests_execution_slot_placement_state","columns":["execution_slot","placement_state"],"origin":"index","definition":"USING btree (execution_slot, placement_state)"},
         {"name":"idx_tests_folder_id","columns":["folder_id"],"origin":"index","definition":"USING btree (folder_id)"},
+        {"name":"idx_tests_grant_slot_placement_state","columns":["grant_slot","placement_state"],"origin":"index","definition":"USING btree (grant_slot, placement_state)"},
         {"name":"idx_tests_interval_rows_pruned_at_id","columns":["interval_rows_pruned_at","id"],"predicate":"((interval_rows_pruned_at IS NOT NULL) AND (interval_rows_deleted_at IS NULL))","origin":"index","definition":"USING btree (interval_rows_pruned_at, id) WHERE ((interval_rows_pruned_at IS NOT NULL) AND (interval_rows_deleted_at IS NULL))"},
+        {"name":"idx_tests_placement_state_status","columns":["placement_state","status"],"origin":"index","definition":"USING btree (placement_state, status)"},
         {"name":"idx_tests_project_id_start_time_id","columns":["project_id","start_time","id"],"descending":[false,true,false],"origin":"index","definition":"USING btree (project_id, start_time DESC, id)"},
         {"name":"idx_tests_ref_key","columns":["ref_key"],"unique":true,"predicate":"((ref_key IS NOT NULL) AND (ref_key <> ''::text))","origin":"index","definition":"USING btree (ref_key) WHERE ((ref_key IS NOT NULL) AND (ref_key <> ''::text))"},
         {"name":"idx_tests_release_id","columns":["release_id"],"origin":"index","definition":"USING btree (release_id)"},
@@ -4487,10 +4562,16 @@
       ],
       "checks": [
         "tests_execution_slot_nonnegative CHECK ((execution_slot >= 0))",
-        "tests_project_id_check CHECK ((project_id <> ''::text))"
+        "tests_grant_generation_nonnegative CHECK ((grant_generation >= 0))",
+        "tests_grant_slot_nonnegative CHECK ((grant_slot >= 0))",
+        "tests_intended_slot_nonnegative CHECK ((intended_slot >= 0))",
+        "tests_placement_state_valid CHECK ((placement_state = ANY (ARRAY['unbound'::text, 'bound_idle'::text, 'granted'::text, 'in_window'::text, 'completed'::text])))",
+        "tests_project_id_check CHECK ((project_id <> ''::text))",
+        "tests_reserved_vusers_nonnegative CHECK ((reserved_vusers >= 0))"
       ],
       "triggers": [
         {"name":"apexload_run_change_tests","definition":"CREATE CONSTRAINT TRIGGER apexload_run_change_tests AFTER INSERT OR DELETE OR UPDATE OF id, ref_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, scenario_auto_assigned, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, continuity_checkpoint_json, execution_generation, runtime_settings_json, materialization_key, terminal_summary_json, interval_rows_pruned_at ON tests DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_log_run_change()"},
+        {"name":"apexload_run_change_tests_placement","definition":"CREATE CONSTRAINT TRIGGER apexload_run_change_tests_placement AFTER UPDATE OF execution_slot, placement_state, intended_slot, grant_slot, grant_owner_id, grant_generation, grant_id, reserved_vusers ON tests DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_log_run_change_placement()"},
         {"name":"apexload_tests_slot_guard","definition":"CREATE TRIGGER apexload_tests_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON tests FOR EACH ROW EXECUTE FUNCTION apexload_guard_tests_slot()"}
       ]
     },

@@ -512,7 +512,29 @@ func (s *SQLiteStore) ExhaustRunArchiveCollection(testID, token string, attempts
 	slotCond := ""
 	var slotArgs []any
 	if expectedSlot != nil {
-		slotCond = ` AND t.execution_slot = ?`
+		testQuery := `SELECT COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
+		if s.db.dialect == storeDialectPostgres {
+			testQuery += ` FOR UPDATE`
+		}
+		var currentSlot int
+		var placementState string
+		if err := tx.QueryRow(testQuery, testID).Scan(&currentSlot, &placementState); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			return false, err
+		}
+		if *expectedSlot >= 1 {
+			if currentSlot != *expectedSlot || placementState != "in_window" {
+				return false, nil
+			}
+			slotCond = ` AND t.execution_slot = ? AND COALESCE(t.placement_state, 'unbound') = 'in_window'`
+		} else {
+			if currentSlot != 0 {
+				return false, nil
+			}
+			slotCond = ` AND t.execution_slot = ?`
+		}
 		slotArgs = []any{*expectedSlot}
 	}
 	result, err := tx.Exec(`UPDATE run_archive_collection_intents SET exhausted = 1, updated_at = ? WHERE test_id = ? AND intent_token = ? AND attempts = ? AND exhausted = 0 AND resolved = 0 AND EXISTS(SELECT 1 FROM tests t WHERE t.id = run_archive_collection_intents.test_id AND t.start_time = run_archive_collection_intents.test_start_time
@@ -533,6 +555,9 @@ func (s *SQLiteStore) ExhaustRunArchiveCollection(testID, token string, attempts
 		if _, err := tx.Exec(`UPDATE run_archive_failures SET reason = ?, recorded_at = ?
 			WHERE test_id = ? AND reason = ?`, RunArchiveFailureRemoteCollection,
 			time.Now().UTC(), testID, RunArchiveFailureUnconfirmed); err != nil {
+			return false, err
+		}
+		if err := closeTestPlacementWindowIfArchiveDoneTx(tx, testID); err != nil {
 			return false, err
 		}
 	}

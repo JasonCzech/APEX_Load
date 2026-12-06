@@ -30,7 +30,11 @@ func (s *Server) cachedGeneratorScaleLimit(ctx context.Context) kubeops.Stateful
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ns, name := s.k8sRestart.Namespace, s.k8sRestart.GeneratorStatefulSet
+	slot := 0
+	if s.scaleOutEnabled && s.runner != nil && s.isExecutionLeader() {
+		slot = s.runner.runnerExecutionSlot()
+	}
+	ns, name := s.k8sRestart.Namespace, s.generatorStatefulSetForSlot(slot)
 	for {
 		s.kubeScaleLimitMu.Lock()
 		cached := s.kubeScaleLimitCache
