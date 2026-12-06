@@ -70,7 +70,11 @@ chart default while explicit false values remain false.
 {{- range $key := keys $effective -}}
 {{- if hasKey $cfg $key -}}
 {{- $val := get $cfg $key -}}
-{{- if or (ne $key "prometheusServerAddress") (ne (trim (toString $val)) "") -}}
+{{- if or (eq $key "minReplicaCount") (eq $key "maxReplicaCount") -}}
+{{- if and (not (kindIs "invalid" $val)) (gt (int $val) 0) -}}
+{{- $_ := set $effective $key (int $val) -}}
+{{- end -}}
+{{- else if or (ne $key "prometheusServerAddress") (ne (trim (toString $val)) "") -}}
 {{- $_ := set $effective $key $val -}}
 {{- end -}}
 {{- end -}}

@@ -293,8 +293,8 @@ func TestWP4AutoscalerScaleOutAutoDrainCancelAndQ2Gate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tick retire Q2 blocked: %v", err)
 	}
-	if st.DesiredSlots != 1 || st.RetiringInstanceID != "ctrl-standby-b" || st.HeldDesiredReplicas < 3 {
-		t.Fatalf("expected RetiringInstanceID=ctrl-standby-b and HeldDesiredReplicas>=3 while Q2 blocked, got %+v", st)
+	if st.DesiredSlots != 1 || st.RetiringInstanceID != "ctrl-standby-b" || st.HeldDesiredReplicas != 4 {
+		t.Fatalf("expected RetiringInstanceID=ctrl-standby-b and HeldDesiredReplicas=4 (kube pods incl Pending) while Q2 blocked, got %+v", st)
 	}
 
 	// Pending pod finishes starting, but ctrl-standby-b is STILL Ready=true -> Q2 must STILL hold!
@@ -310,7 +310,7 @@ func TestWP4AutoscalerScaleOutAutoDrainCancelAndQ2Gate(t *testing.T) {
 		t.Fatalf("expected HeldDesiredReplicas>=3 while retiring pod still Ready=true, got %+v err=%v", st, err)
 	}
 
-	// Retiring pod flips /readiness to 503 (Ready=false) and zero Pending pods -> Q2 releases HeldDesiredReplicas to 2!
+	// Retiring pod flips /readiness to 503 (Ready=false) and zero Pending pods -> Q2 releases HeldDesiredReplicas step by step (3 -> 2)!
 	kube.mu.Lock()
 	kube.pods[2].Ready = false
 	kube.mu.Unlock()
@@ -321,6 +321,193 @@ func TestWP4AutoscalerScaleOutAutoDrainCancelAndQ2Gate(t *testing.T) {
 	if st.HeldDesiredReplicas != 2 || st.RetiringInstanceID != "ctrl-standby-b" {
 		t.Fatalf("expected HeldDesiredReplicas=2 after Q2 passes, got %+v", st)
 	}
+}
+
+func TestWP4AdversarialRegressionsMetricsQ2MaxSlotsAndSync(t *testing.T) {
+	t.Setenv("APEXLOAD_FLEET_ID", "cluster-wp4-reg")
+	baseStore, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "wp4-reg.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer baseStore.Close()
+
+	slot0, slot1, slot2, slot3 := 0, 1, 2, 3
+	kube := &wp4FakeKubeRestarter{}
+	fakeStore := &wp4ScaleOutFakeStore{
+		SQLiteStore: baseStore,
+		scaleState: storage.ControllerScaleState{
+			DesiredSlots:  3,
+			DrainingSlots: []int{2},
+		},
+		slotEmptiness: map[int]storage.WorkerSlotEmptiness{
+			1: {Slot: 1, ActiveTests: 1, FleetPools: 2, LiveLease: true},
+			2: {Slot: 2, ActiveTests: 0, FleetPools: 1, LiveLease: true},
+			3: {Slot: 3, ActiveTests: 1, LiveLease: true},
+		},
+		liveControllers: []storage.ControllerInstanceRecord{
+			{ID: "ctrl-0-pod/uuid0", ExecutionSlot: &slot0, State: "accepting", LoadScoreMilli: 100},
+			{ID: "ctrl-1-pod/uuid1", ExecutionSlot: &slot1, State: "accepting", LoadScoreMilli: 100},
+			{ID: "ctrl-2-pod/uuid2", ExecutionSlot: &slot2, State: "draining", LoadScoreMilli: 100},
+		},
+	}
+
+	leader := newExecutionLeadership(baseStore, "ctrl-0-pod/uuid0")
+	leader.mu.Lock()
+	leader.leader.Store(true)
+	leader.reconciling.Store(false)
+	leader.durableGeneration = 10
+	leader.leaseOwnerID = "ctrl-0-pod/uuid0/nonce/10"
+	leader.localLeaseDeadline = time.Now().Add(20 * time.Second)
+	leader.mu.Unlock()
+
+	srv := NewServer(ServerConfig{
+		Addr:                  "127.0.0.1:0",
+		Store:                 fakeStore,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutAutoscaling:   true,
+		ScaleOutMaxSlots:      4,
+		ScaleOutStandbys:      0,
+		KubeRestarter:         kube,
+		K8sRestart: K8sRestartSettings{
+			Enabled:   true,
+			Namespace: "apexload",
+		},
+	})
+	srv.controllerID = "ctrl-0-pod/uuid0"
+	srv.leadership = leader
+	srv.runner.leadership = leader
+
+	// High #2: HeldDesiredReplicas==0 while RetiredSlots=[2] still holds a live worker lease -> metrics must include extraHeld=1 (desired_replicas=3, desired_slots=2).
+	fakeStore.mu.Lock()
+	fakeStore.scaleState = storage.ControllerScaleState{
+		DesiredSlots:        2,
+		HeldDesiredReplicas: 0,
+		RetiredSlots:        []int{2},
+	}
+	fakeStore.mu.Unlock()
+	srv.setCachedScaleOutState(fakeStore.scaleState)
+	rec := httptest.NewRecorder()
+	srv.handlePrometheusMetrics(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.Contains(rec.Body.String(), `apexload_controller_autoscaling{fleet="cluster-wp4-reg",signal="desired_replicas"} 3`) {
+		t.Fatalf("expected desired_replicas=3 including extraHeld worker pod, got:\n%s", rec.Body.String())
+	}
+
+	// Medium #3a: stale sync-scale-state with older UpdatedAt is ignored without overwriting newer cache.
+	newer := time.Now().UTC()
+	older := newer.Add(-10 * time.Second)
+	srv.setCachedScaleOutState(storage.ControllerScaleState{DesiredSlots: 3, UpdatedAt: newer})
+	staleBody := `{"scale_state":{"desired_slots":1,"retiring_instance_id":"ctrl-0-pod/uuid0","updated_at":"` + older.Format(time.RFC3339Nano) + `"}}`
+	recSync := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recSync, httptest.NewRequest(http.MethodPost, "/internal/v1/controllers/sync-scale-state", strings.NewReader(staleBody)))
+	if cached, ok := srv.cachedScaleOutState(); !ok || cached.DesiredSlots != 3 || cached.RetiringInstanceID != "" {
+		t.Fatalf("stale sync-scale-state overwrote newer state: ok=%v cached=%+v", ok, cached)
+	}
+
+	// Medium #4: hasDueUnboundQueuedRun ignores QUEUED drafts, SHAKEOUT_REVIEW, and project quota PENDING; matches controller capacity PENDING.
+	now := time.Now().UTC()
+	srv.runner.mu.Lock()
+	srv.runner.tests["draft"] = &ManagedTest{ID: "draft", Status: "QUEUED", executionSlot: 0}
+	srv.runner.tests["shakeout"] = &ManagedTest{ID: "shakeout", Status: "SHAKEOUT_REVIEW", executionSlot: 0}
+	srv.runner.tests["proj-pend"] = &ManagedTest{ID: "proj-pend", Status: "PENDING", PendingReason: "waiting for project test slot", executionSlot: 0}
+	srv.runner.mu.Unlock()
+	if srv.hasDueUnboundQueuedRun(now) {
+		t.Fatal("draft/shakeout/project-quota waits must not trigger controller capacity demand")
+	}
+	srv.runner.mu.Lock()
+	srv.runner.tests["ctrl-pend"] = &ManagedTest{ID: "ctrl-pend", Status: "PENDING", PendingReason: "waiting for controller capacity", executionSlot: 0}
+	srv.runner.mu.Unlock()
+	if !srv.hasDueUnboundQueuedRun(now) {
+		t.Fatal("controller capacity PENDING wait must trigger controller demand")
+	}
+	// Low #1: unbound QUEUED/PENDING runs do not report fake execution_slot=0 in API projections.
+	srv.decorateManagedTestsScaleOut(context.Background(), srv.runner.tests["draft"], srv.runner.tests["ctrl-pend"])
+	if srv.runner.tests["draft"].ExecutionSlot != nil || srv.runner.tests["ctrl-pend"].ExecutionSlot != nil {
+		t.Fatalf("unbound pre-execution runs must omit execution_slot, got draft=%v pending=%v", srv.runner.tests["draft"].ExecutionSlot, srv.runner.tests["ctrl-pend"].ExecutionSlot)
+	}
+
+	// High #3: pod-name prefix match & fail-closed on missing pod & 1-by-1 step-down.
+	srv.controllerID = "ctrl-0-pod/uuid0"
+	fakeStore.mu.Lock()
+	fakeStore.liveControllers = []storage.ControllerInstanceRecord{
+		{ID: "ctrl-0-pod/uuid0", ExecutionSlot: &slot0, State: "accepting", LoadScoreMilli: 100, StartedAt: now},
+		{ID: "ctrl-sb-a/uuidA", State: "standby", LoadScoreMilli: 10, StartedAt: now.Add(time.Second)},
+		{ID: "ctrl-sb-b/uuidB", State: "standby", LoadScoreMilli: 10, StartedAt: now.Add(2 * time.Second)},
+	}
+	fakeStore.scaleState = storage.ControllerScaleState{DesiredSlots: 1, RetiringInstanceID: "ctrl-sb-b/uuidB"}
+	fakeStore.mu.Unlock()
+	// Live heartbeat present in instances, pod not listed in Kube -> must fail closed (ready=false)!
+	kube.mu.Lock()
+	kube.pods = []KubePodRef{{Name: "ctrl-0-pod", Phase: "Running", Ready: true}}
+	kube.mu.Unlock()
+	if srv.retiringPodReadyToTerminateQ2("ctrl-sb-b/uuidB", fakeStore.liveControllers, kube.pods, true, nil) {
+		t.Fatal("retiringPodReadyToTerminateQ2 must fail closed when live instance has no matched pod yet")
+	}
+	// Pod name prefix matches "ctrl-sb-b/uuidB" -> once Ready=false, Q2 returns true and steps down 1 by 1 (3 -> 2).
+	kube.mu.Lock()
+	kube.pods = []KubePodRef{
+		{Name: "ctrl-0-pod", Phase: "Running", Ready: true},
+		{Name: "ctrl-sb-a", Phase: "Running", Ready: true},
+		{Name: "ctrl-sb-b", Phase: "Running", Ready: false},
+	}
+	kube.mu.Unlock()
+	if !srv.retiringPodReadyToTerminateQ2("ctrl-sb-b/uuidB", fakeStore.liveControllers, kube.pods, true, nil) {
+		t.Fatal("expected pod-name prefix match ctrl-sb-b for ctrl-sb-b/uuidB with Ready=false to pass Q2")
+	}
+	stQ2, err := srv.evaluateScaleOutOnce(context.Background(), now)
+	if err != nil || stQ2.HeldDesiredReplicas != 2 {
+		t.Fatalf("expected 1-by-1 step down HeldDesiredReplicas=2, got %+v err=%v", stQ2, err)
+	}
+
+	// Medium #1: lowering max_slots closes all >= maxSlots immediately and allows out-of-order draining to pop cleanly.
+	cs := srv.runner.GetSystemSettings()
+	cs.ControllerScaling.MaxSlots = 1
+	if _, err := srv.runner.UpdateSystemSettings(cs); err != nil {
+		t.Fatalf("UpdateSystemSettings(MaxSlots=1): %v", err)
+	}
+	fakeStore.mu.Lock()
+	fakeStore.scaleState = storage.ControllerScaleState{
+		DesiredSlots:  4,
+		DrainingSlots: []int{1, 2, 3},
+	}
+	fakeStore.slotEmptiness = map[int]storage.WorkerSlotEmptiness{
+		1: {Slot: 1, ActiveTests: 0, LiveLease: false}, // lower slot finishes first
+		2: {Slot: 2, ActiveTests: 0, LiveLease: false},
+		3: {Slot: 3, ActiveTests: 1, LiveLease: true}, // top slot still draining
+	}
+	_ = slot3
+	fakeStore.mu.Unlock()
+	srv.setCachedScaleOutState(fakeStore.scaleState)
+	if srv.isSlotOpenForPlacement(1) || srv.isSlotOpenForPlacement(2) || srv.isControllerSlotContentionAllowed(1) {
+		t.Fatal("slots >= lowered max_slots must immediately close for placement and contention")
+	}
+	stPop1, err := srv.evaluateScaleOutOnce(context.Background(), now.Add(time.Second))
+	if err != nil || stPop1.DesiredSlots != 4 || !slicesContainAll(stPop1.RetiredSlots, 1, 2) {
+		t.Fatalf("out-of-order completion while slot 3 busy = (%+v, %v)", stPop1, err)
+	}
+	fakeStore.mu.Lock()
+	fakeStore.slotEmptiness[3] = storage.WorkerSlotEmptiness{Slot: 3, ActiveTests: 0, LiveLease: false}
+	fakeStore.mu.Unlock()
+	stPop2, err := srv.evaluateScaleOutOnce(context.Background(), now.Add(2*time.Second))
+	if err != nil || stPop2.DesiredSlots != 1 || len(stPop2.RetiredSlots) != 0 {
+		t.Fatalf("expected full top-down pop DesiredSlots=1 RetiredSlots=[] after slot 3 empties, got %+v err=%v", stPop2, err)
+	}
+}
+
+func slicesContainAll(haystack []int, needles ...int) bool {
+	for _, n := range needles {
+		found := false
+		for _, v := range haystack {
+			if v == n {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 func TestWP4ControllerAndVacantSlotPrometheusMetrics(t *testing.T) {

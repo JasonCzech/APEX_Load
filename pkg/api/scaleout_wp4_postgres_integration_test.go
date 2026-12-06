@@ -27,6 +27,14 @@ func TestScaleOutWP4PostgresAutoscalerDrainRetireAndStandbyLifecycle(t *testing.
 	if _, err := primary.srv.runner.UpdateSystemSettings(cs); err != nil {
 		t.Fatalf("UpdateSystemSettings: %v", err)
 	}
+	// Step worker down to standby before enabling autoscaling so DesiredSlots=1
+	// starts cleanly with only slot 0 active.
+	worker.srv.leadership.relinquish()
+	worker.srv.leadership.setContendGate(func() bool { return false })
+	if err := worker.srv.registerControllerInstanceOnce(ctx); err != nil {
+		t.Fatalf("register worker as initial standby: %v", err)
+	}
+
 	primary.srv.scaleOutStandbys = 1
 	primary.srv.scaleOutAutoscaling = true
 	worker.srv.scaleOutAutoscaling = true
@@ -37,7 +45,7 @@ func TestScaleOutWP4PostgresAutoscalerDrainRetireAndStandbyLifecycle(t *testing.
 		t.Fatalf("register standby: %v", err)
 	}
 
-	// Simulate sustained high load on Primary (slot 0) and worker (slot 1 -> standby initially, only slot 0 open).
+	// Simulate sustained high load on Primary (slot 0) while standbys hold no slot.
 	slot0 := 0
 	if _, err := store.UpsertControllerInstanceContext(ctx, storage.ControllerInstanceRecord{
 		ID:                primary.srv.controllerID,
@@ -58,6 +66,13 @@ func TestScaleOutWP4PostgresAutoscalerDrainRetireAndStandbyLifecycle(t *testing.
 	st, err = primary.srv.evaluateScaleOutOnce(ctx, now.Add(5*time.Second))
 	if err != nil || st.DesiredSlots != 2 {
 		t.Fatalf("eval 2 sustained high load = (%+v, %v), want DesiredSlots=2", st, err)
+	}
+
+	// Slot 1 is now open; re-enable worker contention and acquire slot 1 dynamically.
+	worker.srv.leadership.setContendGate(nil)
+	acquireAndAwaitWP24Slot(t, worker, 1)
+	if err := worker.srv.registerControllerInstanceOnce(ctx); err != nil {
+		t.Fatalf("register worker on slot 1: %v", err)
 	}
 
 	// Verify /api/v1/system/controllers exposes scale_state cleanly.
@@ -98,11 +113,18 @@ func TestScaleOutWP4PostgresAutoscalerDrainRetireAndStandbyLifecycle(t *testing.
 		t.Fatalf("upsert worker low load: %v", err)
 	}
 
-	// Two sustained low-load ticks retire empty slot 1 -> DesiredSlots drops back to 1.
+	// Two sustained low-load ticks place slot 1 into DrainingSlots first, then next eval empties DrainingSlots -> RetiredSlots and drops DesiredSlots to 1.
 	_, _ = primary.srv.evaluateScaleOutOnce(ctx, now.Add(10*time.Second))
 	st, err = primary.srv.evaluateScaleOutOnce(ctx, now.Add(15*time.Second))
 	if err != nil {
-		t.Fatalf("eval scale-in: %v", err)
+		t.Fatalf("eval scale-in drain entry: %v", err)
+	}
+	if len(st.DrainingSlots) != 1 || st.DrainingSlots[0] != 1 {
+		t.Fatalf("expected DrainingSlots=[1] before retirement, got %+v", st)
+	}
+	st, err = primary.srv.evaluateScaleOutOnce(ctx, now.Add(16*time.Second))
+	if err != nil {
+		t.Fatalf("eval scale-in retire: %v", err)
 	}
 	if st.DesiredSlots != 1 || len(st.RetiredSlots) == 0 || st.RetiredSlots[0] != 1 {
 		t.Fatalf("expected DesiredSlots=1 and RetiredSlots=[1], got %+v", st)

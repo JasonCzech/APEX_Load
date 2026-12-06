@@ -46,15 +46,14 @@ type WorkerSlotEmptiness struct {
 
 // WorkEmpty reports whether the worker slot holds zero scheduled/active runs,
 // pending grants, quota reservations, unresolved archives, live sessions,
-// open live tables, bound pools/targets, or provisioning/capacity intents.
+// open live tables, or provisioning/capacity intents. Static fleet_pools and
+// execution_targets bindings do not hold runtime work and do not block drain.
 func (e WorkerSlotEmptiness) WorkEmpty() bool {
 	return e.ActiveTests == 0 &&
 		e.PendingGrants == 0 &&
 		e.QuotaReservations == 0 &&
 		e.PendingArchives == 0 &&
 		e.ActiveSessions == 0 &&
-		e.FleetPools == 0 &&
-		e.ExecutionTargets == 0 &&
 		e.ProvisioningReqs == 0 &&
 		e.CapacityIntents == 0 &&
 		e.OpenLiveTables == 0

@@ -66,4 +66,14 @@ func TestControllerScaleStateSQLiteSeedAndGuards(t *testing.T) {
 	if !emptiness.WorkEmpty() || emptiness.LiveLease {
 		t.Fatalf("expected empty worker slot 1 on fresh SQLite store, got %+v", emptiness)
 	}
+	if !(WorkerSlotEmptiness{Slot: 1, FleetPools: 2, ExecutionTargets: 1}).WorkEmpty() {
+		t.Fatalf("static fleet pools / execution targets must not block WorkEmpty()")
+	}
+	if (WorkerSlotEmptiness{Slot: 1, ActiveTests: 1}).WorkEmpty() ||
+		(WorkerSlotEmptiness{Slot: 1, PendingGrants: 1}).WorkEmpty() ||
+		(WorkerSlotEmptiness{Slot: 1, PendingArchives: 1}).WorkEmpty() ||
+		(WorkerSlotEmptiness{Slot: 1, ActiveSessions: 1}).WorkEmpty() ||
+		(WorkerSlotEmptiness{Slot: 1, OpenLiveTables: 1}).WorkEmpty() {
+		t.Fatalf("runtime work fields must keep WorkEmpty() false")
+	}
 }

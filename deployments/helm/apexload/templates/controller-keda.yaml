@@ -2,9 +2,11 @@
 {{- $autoscaling := include "apexload.controllerAutoscaling" . | fromJson -}}
 {{- if and $scaleOut.enabled $autoscaling.enabled }}
 {{- $fleet := include "apexload.fleetID" . -}}
-{{- $serverAddress := $autoscaling.prometheusServerAddress -}}
+{{- $serverAddress := "" -}}
 {{- if .Values.keda.azureMonitor.enabled -}}
 {{- $serverAddress = include "apexload.requiredCleanValue" (list "keda.azureMonitor.serverAddress" .Values.keda.azureMonitor.serverAddress) -}}
+{{- else -}}
+{{- $serverAddress = include "apexload.requiredCleanValue" (list "controller.scaleOut.autoscaling.prometheusServerAddress" $autoscaling.prometheusServerAddress) -}}
 {{- end }}
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
@@ -24,6 +26,11 @@ spec:
   maxReplicaCount: {{ int $autoscaling.maxReplicaCount }}
   pollingInterval: {{ int $autoscaling.pollingInterval }}
   cooldownPeriod: {{ int $autoscaling.cooldownPeriod }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 60
   triggers:
     - type: prometheus
       metadata:

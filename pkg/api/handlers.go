@@ -210,6 +210,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuditEvent(r, "test.create", "success", "test", test.ID, test.ProjectID, map[string]any{"name": test.Name, "status": test.Status})
 	markAuthoringReceiptVersion(w, receipt)
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	response := maskManagedTest(test)
 	if response != nil {
 		response.IgnoredRuntimeFields = ignoredRuntimeFields
@@ -592,15 +593,26 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	switch strings.ToUpper(strings.TrimSpace(test.Status)) {
 	case "PENDING":
 		details := map[string]any{"status": test.Status, "pending_reason": test.PendingReason, "queue_position": test.QueuePosition}
 		s.recordAuditEvent(r, "test.start", "pending", "test", id, test.ProjectID, details)
-		s.recordAuditEvent(r, "capacity.fair_share.defer", "blocked", "test", id, test.ProjectID, details)
+		deferAction := "capacity.fair_share.defer"
+		pendingMsg := "test queued until project capacity is available"
+		if strings.Contains(strings.ToLower(strings.TrimSpace(test.PendingReason)), "controller capacity") {
+			deferAction = "controller_scaleout.capacity.defer"
+			pendingMsg = test.PendingReason
+		} else if reason := strings.TrimSpace(test.PendingReason); reason != "" {
+			pendingMsg = reason
+		}
+		s.recordAuditEvent(r, deferAction, "blocked", "test", id, test.ProjectID, details)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"status":  "pending",
-			"test_id": id,
-			"message": "test queued until project capacity is available",
+			"status":         "pending",
+			"test_id":        id,
+			"pending_reason": test.PendingReason,
+			"message":        pendingMsg,
+			"test":           maskManagedTest(test),
 		})
 		return
 	case "INITIALIZING":
@@ -738,6 +750,7 @@ func (s *Server) handlePinComparisonBaseline(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.recordAuditEvent(r, "test.comparison_baseline.pin", "success", "test", id, test.ProjectID, map[string]any{"name": test.Name, "scenario_id": test.ScenarioID, "baseline_pinned": test.BaselinePinned})
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	writeJSON(w, http.StatusOK, maskManagedTest(test))
 }
 
@@ -753,6 +766,7 @@ func (s *Server) handleUnpinComparisonBaseline(w http.ResponseWriter, r *http.Re
 		return
 	}
 	s.recordAuditEvent(r, "test.comparison_baseline.unpin", "success", "test", id, test.ProjectID, map[string]any{"name": test.Name, "scenario_id": test.ScenarioID, "baseline_pinned": test.BaselinePinned})
+	s.decorateManagedTestsScaleOut(r.Context(), test)
 	writeJSON(w, http.StatusOK, maskManagedTest(test))
 }
 

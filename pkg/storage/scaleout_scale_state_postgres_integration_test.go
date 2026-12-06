@@ -152,8 +152,8 @@ func TestPostgresPhase4ControllerScaleStateAndEmptiness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckWorkerSlotEmptinessContext(execution_target): %v", err)
 	}
-	if emptiness.WorkEmpty() || emptiness.ExecutionTargets != 1 {
-		t.Fatalf("expected ExecutionTargets=1 and WorkEmpty=false, got %+v", emptiness)
+	if !emptiness.WorkEmpty() || emptiness.ExecutionTargets != 1 {
+		t.Fatalf("expected ExecutionTargets=1 while WorkEmpty() stays true for static target bindings, got %+v", emptiness)
 	}
 	if heldDel, deleted, err := store.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, et.ID); err != nil || !heldDel || !deleted {
 		t.Fatalf("DeleteExecutionTargetIfUnreferencedIfLeaseHeld: held=%v deleted=%v err=%v", heldDel, deleted, err)

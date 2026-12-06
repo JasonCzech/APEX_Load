@@ -114,8 +114,8 @@ controller:
       enabled: false
       pollingInterval: 15
       cooldownPeriod: 120
-      minReplicaCount: 2
-      maxReplicaCount: 9
+      minReplicaCount: null
+      maxReplicaCount: null
       prometheusServerAddress: ""
     peerSecretName: apexload-controller-peer
     peerSecretKey: peer.key

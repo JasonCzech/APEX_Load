@@ -450,6 +450,7 @@ type Server struct {
 	scaleOutStateMu          sync.RWMutex
 	scaleOutState            storage.ControllerScaleState
 	scaleOutStateLoaded      bool
+	maxObservedScaleOutSlots int
 	scaleOutAutoscalerCancel context.CancelFunc
 	scaleOutDemandMu         sync.Mutex
 	scaleOutSessionRefusalAt time.Time

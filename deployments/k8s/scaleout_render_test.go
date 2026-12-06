@@ -313,6 +313,15 @@ func TestKustomizeScaleOutOverlaysRenderAndKeepHABaselineIntact(t *testing.T) {
 				t.Fatalf("kubectl kustomize %s: %v\n%s", overlay, err, out)
 			}
 			assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 3, "")
+			raw := string(out)
+			if strings.Contains(raw, "minAvailable: 1") {
+				t.Fatalf("%s controller PDB must not keep minAvailable: 1", overlay)
+			}
+			for _, want := range []string{"maxUnavailable: 1", "maxSurge: 1"} {
+				if !strings.Contains(raw, want) {
+					t.Fatalf("%s missing %q in rendered manifests", overlay, want)
+				}
+			}
 		})
 	}
 	// Baseline HA overlays must remain completely free of scale-out configuration.
@@ -387,6 +396,7 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		out, err := exec.Command(helm, baseArgs(
 			"--set", "controller.ha.enabled=true",
 			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.maxSlots=8",
 			"--set", "controller.scaleOut.standbys=2",
 			"--set", "controller.scaleOut.autoscaling.enabled=true",
 			"--set", "pdb.enabled=true",
@@ -398,6 +408,9 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		raw := string(out)
 		for _, want := range []string{
 			"name: apexload-controller",
+			"minReplicaCount: 3",
+			"maxReplicaCount: 10",
+			"stabilizationWindowSeconds: 60",
 			"metricName: apexload_controller_desired_replicas",
 			"apexload_controller_autoscaling_valid_until",
 			"apexload_controller_fleet_member",
@@ -406,6 +419,41 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 			if !strings.Contains(raw, want) {
 				t.Fatalf("expected %q in rendered controller autoscaling manifests:\n%s", want, raw)
 			}
+		}
+
+		out16, err := exec.Command(helm, baseArgs(
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.maxSlots=16",
+			"--set", "controller.scaleOut.standbys=2",
+			"--set", "controller.scaleOut.autoscaling.enabled=true",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template (maxSlots=16): %v\n%s", err, out16)
+		}
+		for _, want := range []string{"minReplicaCount: 3", "maxReplicaCount: 18"} {
+			if !strings.Contains(string(out16), want) {
+				t.Fatalf("expected %q when maxSlots=16 standbys=2", want)
+			}
+		}
+	})
+
+	t.Run("controller autoscaling renders TriggerAuthentication when generator keda disabled", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs(
+			"--set", "keda.enabled=false",
+			"--set", "keda.azureMonitor.enabled=true",
+			"--set", "keda.azureMonitor.serverAddress=https://amw.eastus.prometheus.monitor.azure.com",
+			"--set", "keda.azureMonitor.identityId=11111111-1111-1111-1111-111111111111",
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.autoscaling.enabled=true",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		raw := string(out)
+		if !strings.Contains(raw, "kind: TriggerAuthentication") || !strings.Contains(raw, "kind: ScaledObject") {
+			t.Fatalf("expected both TriggerAuthentication and controller ScaledObject:\n%s", raw)
 		}
 	})
 
@@ -428,6 +476,17 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 			name: "requires redis",
 			args: []string{"--set", "controller.ha.enabled=true", "--set", "controller.scaleOut.enabled=true", "--set", "dataPlatform.cacheBackend=memory"},
 			want: "dataPlatform.cacheBackend=redis",
+		},
+		{
+			name: "requires prometheusServerAddress when autoscaling enabled without azureMonitor",
+			args: []string{
+				"--set", "controller.ha.enabled=true",
+				"--set", "controller.scaleOut.enabled=true",
+				"--set", "controller.scaleOut.autoscaling.enabled=true",
+				"--set", "keda.prometheusServerAddress=",
+				"--set", "controller.scaleOut.autoscaling.prometheusServerAddress=",
+			},
+			want: "controller.scaleOut.autoscaling.prometheusServerAddress must be set to a non-placeholder value",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

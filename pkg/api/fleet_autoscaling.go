@@ -105,8 +105,21 @@ func (s *Server) writeVacantWorkerSlotAutoscalingZeros(body *strings.Builder, no
 	if !hasReader || reader == nil {
 		return
 	}
-	maxSlots := s.effectiveMaxSlots()
-	if maxSlots <= 1 {
+	upperSlot := s.effectiveMaxSlots()
+	s.scaleOutStateMu.RLock()
+	if s.maxObservedScaleOutSlots > upperSlot {
+		upperSlot = s.maxObservedScaleOutSlots
+	}
+	for _, retiredSlot := range s.scaleOutState.RetiredSlots {
+		if retiredSlot+1 > upperSlot {
+			upperSlot = retiredSlot + 1
+		}
+	}
+	s.scaleOutStateMu.RUnlock()
+	if upperSlot > 64 {
+		upperSlot = 64
+	}
+	if upperSlot <= 1 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -120,7 +133,7 @@ func (s *Server) writeVacantWorkerSlotAutoscalingZeros(body *strings.Builder, no
 		"saturated_generators",
 	}
 	_ = now
-	for slot := 1; slot < maxSlots; slot++ {
+	for slot := 1; slot < upperSlot; slot++ {
 		leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
 		if err != nil {
 			continue
