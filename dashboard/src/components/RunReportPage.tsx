@@ -21,9 +21,11 @@ import SegmentedControl from './ux/SegmentedControl'
 import TestExecutionArchive from './TestExecutionArchive'
 import LiveTablesPanel from './LiveTablesPanel'
 import RunOutcomeSummary, { RunMetricPopulations } from './RunOutcomeSummary'
-import ReportComposer from './ReportComposer'
 import { defaultReportPopulation, reportPopulationActions, reportPopulationOverview, populationLabels, type MetricPopulation } from './runReport/reportPresentation'
-import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import ReportBlockFrame from './runReport/blocks/ReportBlockFrame'
+import type { BlockContext } from './runReport/blocks/types'
+import LoadingState from './ux/LoadingState'
 
 import { isReportLens, type ReportLens } from '../appRouting'
 import { useApi } from '../hooks/useApi'
@@ -111,6 +113,11 @@ import {
 import { formatImportProvenanceSummary } from '../utils/importProvenance'
 import './RunReportDisclosures.css'
 import './RunReportPage.css'
+
+// Opened on request only: the composer's editor and the report builder (with
+// its capture stage) stay out of the page chunk.
+const ReportComposer = lazy(() => import('./ReportComposer'))
+const ReportBuilder = lazy(() => import('./ReportBuilder'))
 
 // A section's area is its id capitalized (time → Time).
 type ReportArea = LensArea
@@ -238,6 +245,8 @@ export default function RunReportPage({
   const [showExport, setShowExport] = useState(false)
   const [showNotes, setShowNotes] = useState(false)
   const [showComposer, setShowComposer] = useState(false)
+  const [showBuilder, setShowBuilder] = useState(false)
+  const [builderLiveBlocks, setBuilderLiveBlocks] = useState<Array<{ block: string; view?: object }>>([])
   // The Review & sign-off drawer: the assessment form, commentary and timeline
   // annotations, off the reading surface. Not part of the address.
   const [showReview, setShowReview] = useState(false)
@@ -382,6 +391,7 @@ export default function RunReportPage({
     setShowCompareSettings(false)
     setComparisonMounted(false)
     setShowComposer(false)
+    setShowBuilder(false)
     setShowExport(false)
     setShowReview(false)
     setAnnotationDraftDirty(false)
@@ -1187,6 +1197,47 @@ export default function RunReportPage({
   // Collapsed transactions are the script transactions: automatic per-request rows stay out.
   const distributionPopulation = collapsingTransactions ? 'script' : population
   const distributionAll = population === 'action' ? 'All requests' : 'All transactions'
+  // The report builder (EX3) captures the cards from what the page has
+  // already worked out; the scoreboard and timeline inputs are the ones drawn below.
+  const actionPopulationStats = reportPopulationActions(report, 'action')
+  const scoreboardRows = population === 'action' && actionPopulationStats && Object.keys(actionPopulationStats).length > 0 ? [] : slaRows
+  const timelineShowsBaseline = overlaysOn && Boolean(primaryCompareId && timelineHistory.some(point => point.baselineTps !== undefined))
+  const blockContext = (): BlockContext => ({
+    testId,
+    report,
+    history: timelineHistory,
+    kpis,
+    population,
+    populationLabel,
+    comparisonId: initialComparisonId,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    startedAt: test.started_at,
+    goalConfig,
+    showBaseline: timelineShowsBaseline,
+    baselineId: primaryCompareId || undefined,
+    slaPoliciesByGroup,
+    slaResults: report?.transaction_response_time_sla_results,
+    scoreboard: {
+      rows: scoreboardRows,
+      actionsStats: reportPopulationActions(report, population) ?? undefined,
+      responseTimeSlaResults: population === 'transaction' ? report?.transaction_response_time_sla_results : undefined,
+      collapse: pageCollapse,
+      groups: scoreboardGroups(report, population, pageCollapse),
+    },
+  })
+  // "Exactly what I see": the section's registered cards with their live views.
+  // Read when the builder opens, so a zoom still on its way to the address is included.
+  const liveReportBlocks = () => area === 'Performance' && report
+    ? [
+        ...(kpis.length ? [{ block: 'card.kpi_scorecard' }] : []),
+        ...(timelineHistory.length ? [{ block: 'card.timeline', view: viewStateRef.current }] : []),
+        { block: 'card.sla_scoreboard', view: viewStateRef.current },
+      ]
+    : []
+  const openReportBuilder = () => {
+    setBuilderLiveBlocks(liveReportBlocks())
+    setShowBuilder(true)
+  }
   // A click on the run-shape strip opens Performance on that window (PT1.13):
   // the window is the page's view state at once, so the timeline opens on it.
   const openRunWindow = (span: { from: number; to: number }) => {
@@ -1535,8 +1586,20 @@ export default function RunReportPage({
 
             {area === 'Performance' && hasArchive && (
               <>
-                {report && <RunReportKpiScorecard kpis={kpis} />}
+                {report && (
+                  <ReportBlockFrame testId={testId} block="card.kpi_scorecard" label="KPI scorecard" base={activeLens} unavailable={kpis.length === 0}>
+                    <RunReportKpiScorecard kpis={kpis} />
+                  </ReportBlockFrame>
+                )}
                 <div data-timeline="performance">
+                <ReportBlockFrame
+                  testId={testId}
+                  block="card.timeline"
+                  label="Synchronized timeline"
+                  base={activeLens}
+                  unavailable={!report || timelineHistory.length === 0}
+                  getView={() => viewStateRef.current}
+                >
                 <SynchronizedTimeline
                   startedAt={test.started_at}
                   key={testId}
@@ -1551,10 +1614,11 @@ export default function RunReportPage({
                   slaResults={archiveModel.archiveReport?.transaction_response_time_sla_results}
                   loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading}
                   error={archiveSummaryError || archiveResourceError}
-                  showBaseline={overlaysOn && Boolean(primaryCompareId && timelineHistory.some(point => point.baselineTps !== undefined))}
+                  showBaseline={timelineShowsBaseline}
                   viewState={viewState}
                   onViewStateChange={changeViewState}
                 />
+                </ReportBlockFrame>
                 </div>
                 {/* PT2.7: follows the timeline's transaction scope and zoom window, not a row selection.
                     Mounted once the report is in, so its first request follows the report's. */}
@@ -1575,12 +1639,16 @@ export default function RunReportPage({
                     runStartMs={runStartMs}
                   />
                 </div>}
-                {(() => {
-                  const actionPopStats = reportPopulationActions(report, 'action')
-                  const hasActionPopStats = Boolean(actionPopStats && Object.keys(actionPopStats).length > 0)
-                  return (
+                <ReportBlockFrame
+                  testId={testId}
+                  block="card.sla_scoreboard"
+                  label="SLA scoreboard"
+                  base={activeLens}
+                  unavailable={!report}
+                  getView={() => viewStateRef.current}
+                >
                     <TransactionSlaScoreboard
-                      rows={population === 'action' && hasActionPopStats ? [] : slaRows}
+                      rows={scoreboardRows}
                       actionsStats={reportPopulationActions(report, population) ?? undefined}
                       responseTimeSlaResults={population === 'transaction' ? report?.transaction_response_time_sla_results : undefined}
                       population={population}
@@ -1602,8 +1670,7 @@ export default function RunReportPage({
                         setExemplarFilterName(name)
                       }}
                     />
-                  )
-                })()}
+                </ReportBlockFrame>
                 <MetricSlaScoreboard
                   key={`metric-slas-${testId}`}
                   results={metricSlaResults}
@@ -2143,6 +2210,7 @@ export default function RunReportPage({
           canIncludeHar={canManageTests}
           canPublishConfluence={canPublishConfluence}
           onOpenComposer={() => setShowComposer(true)}
+          onOpenBuilder={openReportBuilder}
           downloadHTML={(id, lens) => api.downloadTestReport(id, lens, { comparisonId: initialComparisonId, population })}
           downloadFormat={(id, lens, format) => api.downloadTestReportFormat(id, lens, format, { comparisonId: initialComparisonId, population })}
           downloadDataset={(id, options) => datasetApi.downloadTestDataset(id, options)}
@@ -2253,17 +2321,34 @@ export default function RunReportPage({
       )}
 
       {showComposer && (
-        <ReportComposer
-          comparisonId={initialComparisonId}
-          population={population}
-          testId={testId}
-          testName={test.name}
-          profile={activeLens}
-          onAnnotationsSaved={saved => {
-            if (activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved)
-          }}
-          onClose={() => setShowComposer(false)}
-        />
+        <Suspense fallback={<LoadingState what="report composer" />}>
+          <ReportComposer
+            comparisonId={initialComparisonId}
+            population={population}
+            testId={testId}
+            testName={test.name}
+            profile={activeLens}
+            onAnnotationsSaved={saved => {
+              if (activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved)
+            }}
+            onClose={() => setShowComposer(false)}
+          />
+        </Suspense>
+      )}
+
+      {showBuilder && hasArchive && (
+        <Suspense fallback={<LoadingState what="report builder" />}>
+          <ReportBuilder
+            testId={testId}
+            testName={test.name}
+            projectId={test.project_id || 'default'}
+            lens={activeLens}
+            sectionLabel={AREA_LABELS[area] ?? area}
+            liveBlocks={builderLiveBlocks}
+            getContext={blockContext}
+            onClose={() => setShowBuilder(false)}
+          />
+        </Suspense>
       )}
     </div>
   )

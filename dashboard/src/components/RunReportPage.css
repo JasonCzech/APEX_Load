@@ -129,6 +129,20 @@
   gap: 16px;
 }
 
+.run-report-export-builder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 10px 0;
+}
+
+.run-report-export-builder p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
 .run-report-export-audience-row {
   display: flex;
   flex-wrap: wrap;
