@@ -2523,7 +2523,8 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeErrWithTerm(testI
 	}
 	needsPendingReconcile := false
 	shouldReconcilePending := false
-	apply := func() error {
+	var apply func() error
+	apply = func() error {
 		shouldReconcilePending = false
 		if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
 			return err
@@ -2545,8 +2546,28 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeErrWithTerm(testI
 		if startedAt != nil {
 			return nil
 		}
-		if status == "SHAKEOUT" {
-			if dispatchErr != nil || ps != "in_window" {
+		if status == "SHAKEOUT" || status == "INITIALIZING" {
+			if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && ps == "in_window" {
+				tr.mu.Lock()
+				cur := tr.tests[resolvedID]
+				alive, aliveErr := tr.recoveredRemoteWorkerRunAliveLocked(cur)
+				if aliveErr != nil {
+					tr.mu.Unlock()
+					return aliveErr
+				}
+				if !alive && cur != nil {
+					causeMsg := "worker controller lost slot lease during " + strings.ToLower(status)
+					_, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(cur, time.Now().UTC(), causeMsg, status, &leaseTerm)
+					tr.mu.Unlock()
+					if failErr != nil {
+						return failErr
+					}
+					dispatchErr = errors.New(causeMsg)
+					return apply()
+				}
+				tr.mu.Unlock()
+			}
+			if status == "SHAKEOUT" && (dispatchErr != nil || ps != "in_window") {
 				return errStartAdmissionEvidenceStale
 			}
 			return nil
@@ -4873,18 +4894,19 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 			tr.mu.RUnlock()
 			gateErr := tr.startGeneratorAvailabilityErrorFor(id)
 			if gateErr != nil || localPodBlocked {
-				altSel, altErr := tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), id, opts, false, map[int]bool{0: true}, gateErr != nil && !localPodBlocked)
+				suppressDemand := (gateErr != nil && !localPodBlocked) || !canLeavePrimarySlotZero(selection.PinnedSlot, tr.effectiveScaleOutMaxSlots())
+				altSel, altErr := tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), id, opts, false, map[int]bool{0: true}, suppressDemand)
 				if altErr != nil {
 					tr.mu.Lock()
 					return nil, releaseLifecycle, altErr
 				}
-				if altSel.Candidate != nil || (gateErr == nil && altSel.ControllerCapacityWait) {
+				if altSel.Candidate != nil {
 					selection = altSel
 				} else if gateErr != nil {
 					tr.setTestIntendedSlotBestEffort(context.Background(), id, 0, leaseTerm)
 					tr.mu.Lock()
 					return nil, releaseLifecycle, gateErr
-				} else if localPodBlocked && (selection.PinnedSlot == nil || *selection.PinnedSlot != 0) && tr.effectiveScaleOutMaxSlots() > 1 {
+				} else if localPodBlocked && canLeavePrimarySlotZero(selection.PinnedSlot, tr.effectiveScaleOutMaxSlots()) {
 					if altSel.IntendedSlot < 1 {
 						altSel.IntendedSlot = 1
 					}

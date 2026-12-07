@@ -10,6 +10,7 @@ package api
 // so an in-flight sequence can be rehydrated after restart or HA takeover.
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -1534,8 +1535,9 @@ func (tr *TestRunner) reconcileSequentialExecutionPlansFromStore() {
 		return
 	}
 	type candidate struct {
-		testID    string
-		leaseTerm executionLeaseTerm
+		testID             string
+		materializationKey string
+		leaseTerm          executionLeaseTerm
 	}
 	tr.seqMu.Lock()
 	var candidates []candidate
@@ -1552,15 +1554,47 @@ func (tr *TestRunner) reconcileSequentialExecutionPlansFromStore() {
 			continue
 		}
 		candidates = append(candidates, candidate{
-			testID:    testID,
-			leaseTerm: st.leaseTerm,
+			testID:             testID,
+			materializationKey: strings.TrimSpace(entry.MaterializationKey),
+			leaseTerm:          st.leaseTerm,
 		})
 	}
 	tr.seqMu.Unlock()
 	ownSlot := tr.runnerExecutionSlot()
 	for _, item := range candidates {
 		rec, err := tr.testStore.GetTest(item.testID)
-		if err != nil || rec == nil || !isTerminalTestStatus(rec.Status) {
+		if err != nil || rec == nil {
+			continue
+		}
+		recStatus := strings.ToUpper(strings.TrimSpace(rec.Status))
+		matKey := firstNonEmpty(item.materializationKey, strings.TrimSpace(rec.MaterializationKey))
+		if recStatus == "SHAKEOUT_REVIEW" && rec.StartedAt == nil {
+			detail := firstNonEmpty(strings.TrimSpace(rec.Error), "script shakeout evidence failed; full load test has not started")
+			if failErr := tr.failExecutionPlanStagedTestWithTerm(rec.ID, detail, item.leaseTerm, matKey); failErr != nil && !errors.Is(failErr, errExecutionPlanTestOwnership) {
+				if !errors.Is(failErr, errNotExecutionLeader) {
+					slog.Warn("sequential execution-plan SHAKEOUT_REVIEW cleanup failed", "test_id", item.testID, "error", failErr)
+				}
+				continue
+			}
+			rec.Status = "FAILED"
+			rec.Error = detail
+		} else if tr.scaleOutEnabled && ownSlot == 0 && rec.ExecutionSlot >= 1 &&
+			strings.EqualFold(strings.TrimSpace(rec.PlacementState), "in_window") &&
+			(recStatus == "SHAKEOUT" || recStatus == "INITIALIZING") {
+			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), rec.ExecutionSlot, rec.ExecutionGeneration)
+			if leaseErr != nil || active {
+				continue
+			}
+			causeMsg := "worker controller lost slot lease during " + strings.ToLower(recStatus)
+			if failErr := tr.failExecutionPlanStagedTestWithTerm(rec.ID, causeMsg, item.leaseTerm, matKey); failErr != nil && !errors.Is(failErr, errExecutionPlanTestOwnership) {
+				if !errors.Is(failErr, errNotExecutionLeader) {
+					slog.Warn("sequential execution-plan orphaned worker cleanup failed", "test_id", item.testID, "error", failErr)
+				}
+				continue
+			}
+			rec.Status = "FAILED"
+			rec.Error = causeMsg
+		} else if !isTerminalTestStatus(rec.Status) {
 			continue
 		}
 		// Slot-0 runs advance synchronously via their own onTerminalTransition hook;

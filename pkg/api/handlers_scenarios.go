@@ -530,6 +530,7 @@ func (s *Server) handleSizeScenarioFromGoal(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if baselineID != "" {
+		clearArchiveWriteDeadline(w)
 		if _, ok := s.runner.GetTest(baselineID); !ok {
 			writeError(w, http.StatusNotFound, "baseline test not found")
 			return

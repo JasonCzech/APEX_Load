@@ -85,6 +85,7 @@ type RemoteRunProxyResponse struct {
 }
 
 func (s *Server) handleCreateRemoteRun(w http.ResponseWriter, r *http.Request) {
+	extendLongSyncWriteDeadline(w, r)
 	var req RemoteRunCreateRequest
 	// The runtime settings are forwarded as decoded, so a key this controller
 	// does not know would reach the remote already dropped.

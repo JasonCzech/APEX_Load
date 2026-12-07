@@ -80,6 +80,7 @@ func parseLibraryCatalogPage(w http.ResponseWriter, r *http.Request) (limit int,
 }
 
 func (s *Server) handleLibraryExport(w http.ResponseWriter, r *http.Request) {
+	clearArchiveWriteDeadline(w)
 	if s.runner != nil {
 		s.runner.refreshScriptsForHARead(true)
 		s.runner.refreshScenariosForHARead(true)
@@ -910,6 +911,7 @@ func requireServiceAccountLibraryBundleScopesContext(ctx context.Context, bundle
 }
 
 func (s *Server) handleLibraryRemoteDiff(w http.ResponseWriter, r *http.Request) {
+	clearArchiveWriteDeadline(w)
 	if s.runner != nil {
 		s.runner.refreshScriptsForHARead(true)
 		s.runner.refreshScenariosForHARead(true)

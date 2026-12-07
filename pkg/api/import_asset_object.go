@@ -32,7 +32,11 @@ func (r *importAssetObjectReader) Close() error {
 }
 
 func (s *Server) configureImportAssetObjectStore() {
-	if s == nil || s.importAssets == nil || currentArchiveBackend().Backend == archiveBackendFilesystem {
+	if s == nil {
+		return
+	}
+	fileasset.RegisterMissingFileResolver(s.resolveMissingImportAssetFile)
+	if s.importAssets == nil || currentArchiveBackend().Backend == archiveBackendFilesystem {
 		return
 	}
 	if err := fileasset.RegisterStorageRefOpener("asset", s.openImportAssetStorageRef); err != nil {

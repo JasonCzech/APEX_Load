@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -388,8 +389,9 @@ func browserRecordingNavigationFailure(err error, startURL string) (string, bool
 }
 
 const (
-	browserStorageStateEnvelopeHeader = "APEXBSS1:"
-	maxBrowserStorageStateBytes       = 16 << 20
+	browserStorageStateEnvelopeHeader   = "APEXBSS1:"
+	maxBrowserStorageStateBytes         = 16 << 20
+	maxBrowserStorageStateEnvelopeBytes = 24 << 20
 )
 
 type sealedBrowserStorageStateEnvelope struct {
@@ -414,9 +416,6 @@ func (s *Server) browserStorageStateKeyWrapper() keywrap.KeyWrapper {
 	if s.brunoArtifactWrapper != nil {
 		return s.brunoArtifactWrapper
 	}
-	if s.receiptCredentialKeyWrapper != nil {
-		return s.receiptCredentialKeyWrapper
-	}
 	return s.clusterSecretWrapper
 }
 
@@ -430,6 +429,9 @@ func (s *Server) sealBrowserStorageStatePayload(ctx context.Context, projectDir,
 	}
 	wrapper := s.browserStorageStateKeyWrapper()
 	if wrapper == nil {
+		if productionMode() || keywrap.WrappingKeyConfigured() {
+			return nil, fmt.Errorf("browser storage state wrapping key is unavailable")
+		}
 		return append([]byte(nil), raw...), nil
 	}
 	key := make([]byte, 32)
@@ -471,10 +473,13 @@ func (s *Server) sealBrowserStorageStatePayload(ctx context.Context, projectDir,
 }
 
 func (s *Server) openBrowserStorageStatePayload(ctx context.Context, projectDir, stateFile string, stored []byte) ([]byte, error) {
-	if len(stored) > maxBrowserStorageStateBytes+4096 {
+	if len(stored) > maxBrowserStorageStateEnvelopeBytes {
 		return nil, fmt.Errorf("browser storage state payload exceeds bounds")
 	}
 	if !bytes.HasPrefix(stored, []byte(browserStorageStateEnvelopeHeader)) {
+		if len(stored) > maxBrowserStorageStateBytes {
+			return nil, fmt.Errorf("browser storage state exceeds size bounds")
+		}
 		return stored, nil
 	}
 	wrapper := s.browserStorageStateKeyWrapper()
@@ -514,7 +519,14 @@ func (s *Server) openBrowserStorageStatePayload(ctx context.Context, projectDir,
 	if len(nonce) != aead.NonceSize() {
 		return nil, fmt.Errorf("invalid browser storage state nonce length")
 	}
-	return aead.Open(nil, nonce, ciphertext, aad)
+	plain, err := aead.Open(nil, nonce, ciphertext, aad)
+	if err != nil {
+		return nil, err
+	}
+	if len(plain) > maxBrowserStorageStateBytes {
+		return nil, fmt.Errorf("browser storage state exceeds size bounds")
+	}
+	return plain, nil
 }
 
 func (s *Server) browserRecorderPeerSlots(ctx context.Context, includePrimary bool) []int {
@@ -636,8 +648,10 @@ func (s *Server) handleInternalListBrowserStorageStates(w http.ResponseWriter, r
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	dirPath := filepath.Dir(probe)
+	cutoff := time.Now().Add(-defaultBrowserRecordingRetention)
 	var out []recordbridge.BrowserStorageStateReplicatedEntry
-	dirEntries, readErr := os.ReadDir(filepath.Dir(probe))
+	dirEntries, readErr := os.ReadDir(dirPath)
 	if readErr == nil {
 		for _, de := range dirEntries {
 			if de.IsDir() || !recordbridge.ValidBrowserStorageStateFileName(de.Name()) {
@@ -645,6 +659,10 @@ func (s *Server) handleInternalListBrowserStorageStates(w http.ResponseWriter, r
 			}
 			info, infoErr := de.Info()
 			if infoErr != nil {
+				continue
+			}
+			if defaultBrowserRecordingRetention > 0 && info.ModTime().Before(cutoff) {
+				_ = os.Remove(filepath.Join(dirPath, de.Name()))
 				continue
 			}
 			out = append(out, recordbridge.BrowserStorageStateReplicatedEntry{
@@ -672,6 +690,11 @@ func (s *Server) handleInternalGetBrowserStorageState(w http.ResponseWriter, r *
 	}
 	info, statErr := os.Stat(resolved)
 	if statErr != nil {
+		writeError(w, http.StatusNotFound, "browser storage state not found")
+		return
+	}
+	if defaultBrowserRecordingRetention > 0 && info.ModTime().Before(time.Now().Add(-defaultBrowserRecordingRetention)) {
+		_ = os.Remove(resolved)
 		writeError(w, http.StatusNotFound, "browser storage state not found")
 		return
 	}
@@ -847,10 +870,13 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 				savedAt = attrs.ModTime.UTC()
 			}
 			if data, readErr := bucket.ReadAll(opCtx, key); readErr == nil {
-				if plain, openPayloadErr := s.openBrowserStorageStatePayload(opCtx, projectDir, stateFile, data); openPayloadErr == nil {
-					raw = plain
-					found = true
+				plain, openPayloadErr := s.openBrowserStorageStatePayload(opCtx, projectDir, stateFile, data)
+				if openPayloadErr != nil {
+					slog.Warn("failed to decrypt or decode shared browser storage state", "project_dir", projectDir, "state_file", stateFile, "error", openPayloadErr)
+					return openPayloadErr
 				}
+				raw = plain
+				found = true
 			}
 		}
 	} else if strings.TrimSpace(backend.LocalRoot) != "" {
@@ -858,10 +884,13 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 		if info, statErr := os.Stat(mirrorPath); statErr == nil {
 			savedAt = info.ModTime().UTC()
 			if data, readErr := os.ReadFile(mirrorPath); readErr == nil {
-				if plain, openPayloadErr := s.openBrowserStorageStatePayload(ctx, projectDir, stateFile, data); openPayloadErr == nil {
-					raw = plain
-					found = true
+				plain, openPayloadErr := s.openBrowserStorageStatePayload(ctx, projectDir, stateFile, data)
+				if openPayloadErr != nil {
+					slog.Warn("failed to decrypt or decode mirrored browser storage state", "project_dir", projectDir, "state_file", stateFile, "error", openPayloadErr)
+					return openPayloadErr
 				}
+				raw = plain
+				found = true
 			}
 		}
 	}
@@ -884,12 +913,12 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 				status, err := caller(fanoutCtx, slot, "get-browser-storage-state", internalGetBrowserStorageStateRequest{
 					ProjectDir: projectDir,
 					StateFile:  stateFile,
-				}, &resp, maxBrowserStorageStateBytes+4096)
+				}, &resp, maxBrowserStorageStateEnvelopeBytes)
 				if err != nil || status != http.StatusOK || strings.TrimSpace(resp.DataBase64) == "" {
 					continue
 				}
 				decoded, decErr := base64.StdEncoding.DecodeString(resp.DataBase64)
-				if decErr != nil {
+				if decErr != nil || len(decoded) > maxBrowserStorageStateBytes {
 					continue
 				}
 				raw = decoded

@@ -491,7 +491,7 @@ func (s *Server) handleRecorderStatus(w http.ResponseWriter, r *http.Request) {
 		"browser": map[string]any{
 			"availability": s.browserRecordingAvailability(),
 			"active":       browserActive,
-			"install":      s.browserInstall.snapshot(),
+			"install":      s.aggregateBrowserRecorderInstall(r.Context(), s.browserInstall.snapshot()),
 		},
 	}
 	// The CA file's path is only useful, and only shown, to a browser on the

@@ -8,6 +8,7 @@ package api
 // starting N+1) is a follow-up tracked under the execution_planning dimension.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -785,7 +786,8 @@ func (tr *TestRunner) resumeParallelExecutionPlanRunsAwaitingGenerator(leaseTerm
 			continue
 		}
 		status := strings.ToUpper(strings.TrimSpace(test.Status))
-		if status != "QUEUED" && status != "SHAKEOUT_REVIEW" && status != "FAILED" && status != "ABORTED" {
+		unstartedShakeout := (status == "SHAKEOUT" || status == "INITIALIZING") && test.StartedAt == nil
+		if status != "QUEUED" && status != "SHAKEOUT_REVIEW" && status != "FAILED" && status != "ABORTED" && !unstartedShakeout {
 			continue
 		}
 		if runID := strings.TrimSpace(test.ExecutionPlan.PlanRunID); runID != "" {
@@ -960,6 +962,33 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			} else {
 				neverRan = append(neverRan, neverRanEntry{index: i, detail: msg})
 			}
+		case status == "SHAKEOUT" || status == "INITIALIZING":
+			if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && test != nil && test.executionSlot >= 1 && ps == "in_window" {
+				active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), test.executionSlot, effectiveRemoteWorkerExecutionGeneration(test))
+				if leaseErr != nil {
+					return errors.Join(errStartAdmissionEvidenceStale, leaseErr)
+				}
+				if !active {
+					causeMsg := "worker controller lost slot lease during " + strings.ToLower(strings.TrimSpace(status))
+					if failErr := tr.failExecutionPlanStagedTestWithTerm(testID, causeMsg, leaseTerm, entry.MaterializationKey); failErr != nil && !errors.Is(failErr, errExecutionPlanTestOwnership) {
+						return errors.Join(errors.New(causeMsg), failErr)
+					}
+					if waiting {
+						failEntry(i, causeMsg)
+					} else {
+						neverRan = append(neverRan, neverRanEntry{index: i, detail: causeMsg})
+					}
+					continue
+				}
+			}
+			if waiting {
+				inFlightGrants = append(inFlightGrants, i)
+				if grantUnavailableErr == nil {
+					grantUnavailableErr = &remoteGrantAdmissionUnavailableError{
+						message: fmt.Sprintf("parallel execution-plan test %s is in %s; awaiting outcome", testID, status),
+					}
+				}
+			}
 		case waiting && isTerminalTestStatus(status):
 			// Aborted (or otherwise ended) while it waited, without running:
 			// only this entry fails.
@@ -1011,7 +1040,7 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 	collected := make([]admissionOutcome, 0, len(candidates))
 	deferred := make([]admissionOutcome, 0)
 	for outcome := range outcomes {
-		if errors.Is(outcome.err, errNotExecutionLeader) || errors.Is(outcome.err, errStartAdmissionEvidenceStale) {
+		if errors.Is(outcome.err, errNotExecutionLeader) {
 			return outcome.err
 		}
 		var grantUnavailable *remoteGrantAdmissionUnavailableError
@@ -1029,6 +1058,9 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			// promotion retry.
 			deferred = append(deferred, outcome)
 			continue
+		}
+		if errors.Is(outcome.err, errStartAdmissionEvidenceStale) {
+			return outcome.err
 		}
 		if outcome.err != nil {
 			switch {

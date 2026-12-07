@@ -6647,7 +6647,7 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 		}
 		unlockLifecycle()
 		excludedSlots := map[int]bool{}
-		slotZeroBlocked := func() bool {
+		slotZeroState := func() (bool, error) {
 			tr.mu.RLock()
 			cur := tr.tests[test.ID]
 			localPodBlocked := cur != nil
@@ -6655,7 +6655,11 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 				localPodBlocked, _ = tr.evaluateLocalPodPlacementBlockLocked(cur)
 			}
 			tr.mu.RUnlock()
-			return localPodBlocked || tr.startGeneratorAvailabilityErrorFor(test.ID) != nil
+			return localPodBlocked, tr.startGeneratorAvailabilityErrorFor(test.ID)
+		}
+		slotZeroBlocked := func() bool {
+			localPodBlocked, gateErr := slotZeroState()
+			return localPodBlocked || gateErr != nil
 		}
 		if slotZeroBlocked() {
 			excludedSlots[0] = true
@@ -6678,10 +6682,11 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 		for {
 			retryOther, err := tr.dispatchRemoteStartGrantWithFallback(context.Background(), pendingGrant, leaseTerm, func(refusedSlot int) bool {
 				excludedSlots[refusedSlot] = true
-				if !excludedSlots[0] && slotZeroBlocked() {
+				localZeroBlocked, gateZeroErr := slotZeroState()
+				if !excludedSlots[0] && (localZeroBlocked || gateZeroErr != nil) {
 					excludedSlots[0] = true
 				}
-				retrySel, retryErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, fallbackOpts, false, excludedSlots)
+				retrySel, retryErr := tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), test.ID, fallbackOpts, false, excludedSlots, gateZeroErr != nil && !localZeroBlocked)
 				return retryErr == nil && retrySel.Candidate != nil
 			})
 			if !retryOther {
@@ -6692,29 +6697,38 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 			var nextGrant *executeStartGrantRequest
 			dispatchedSlotZero := false
 			for {
-				if !excludedSlots[0] && slotZeroBlocked() {
+				localZeroBlocked, gateZeroErr := slotZeroState()
+				if !excludedSlots[0] && (localZeroBlocked || gateZeroErr != nil) {
 					excludedSlots[0] = true
 				}
-				altSel, altErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, fallbackOpts, false, excludedSlots)
+				altSel, altErr := tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), test.ID, fallbackOpts, false, excludedSlots, gateZeroErr != nil && !localZeroBlocked)
 				if altErr != nil {
 					dispatchErr = altErr
 					break
 				}
 				if altSel.Candidate == nil {
-					if slotZeroBlocked() && (altSel.PinnedSlot == nil || *altSel.PinnedSlot != 0) && tr.effectiveScaleOutMaxSlots() > 1 && (altSel.ControllerCapacityWait || altSel.AllCandidatesInBackoff) {
-						intended := altSel.IntendedSlot
-						if intended < 1 {
-							intended = 1
-						}
-						if markErr := tr.markTestWaitingForControllerCapacity(test.ID, intended, &leaseTerm); markErr != nil {
-							dispatchErr = markErr
-						} else {
-							transitionedPending = true
-							if altSel.AllCandidatesInBackoff {
-								tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+					if localZeroBlocked && gateZeroErr == nil {
+						if canLeavePrimarySlotZero(altSel.PinnedSlot, tr.effectiveScaleOutMaxSlots()) {
+							if altSel.ControllerCapacityWait || altSel.AllCandidatesInBackoff {
+								intended := altSel.IntendedSlot
+								if intended < 1 {
+									intended = 1
+								}
+								if markErr := tr.markTestWaitingForControllerCapacity(test.ID, intended, &leaseTerm); markErr != nil {
+									dispatchErr = markErr
+								} else {
+									transitionedPending = true
+									if altSel.AllCandidatesInBackoff {
+										tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+									}
+								}
+								break
 							}
+						} else {
+							dispatchErr = tr.startTestWithOptionsAndExpectedTermCore(test.ID, fallbackOpts, &leaseTerm)
+							dispatchedSlotZero = true
+							break
 						}
-						break
 					}
 					dispatchErr = errNoUsableGenerator
 					break
@@ -7409,6 +7423,40 @@ func (tr *TestRunner) checkManagedTestArchivedExecutionByID(id string) error {
 	return tr.checkArchivedExecution(archiveScenario, archiveScripts)
 }
 
+func canLeavePrimarySlotZero(pinnedSlot *int, maxSlots int) bool {
+	return (pinnedSlot == nil || *pinnedSlot != 0) && maxSlots > 1
+}
+
+func (tr *TestRunner) advanceActiveSequentialPlanShakeoutReview(testID, detail string, leaseTerm executionLeaseTerm) error {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return nil
+	}
+	var matKey string
+	tr.seqMu.Lock()
+	runID := tr.seqPlanByTest[testID]
+	st := tr.seqPlanRuns[runID]
+	matched := st != nil && st.status == "running" && st.leaseTerm == leaseTerm &&
+		st.cursor >= 0 && st.cursor < len(st.statuses) && st.statuses[st.cursor].TestID == testID
+	if matched {
+		matKey = strings.TrimSpace(st.statuses[st.cursor].MaterializationKey)
+	}
+	tr.seqMu.Unlock()
+	if !matched {
+		return nil
+	}
+	resolvedDetail := firstNonEmpty(strings.TrimSpace(detail), "script shakeout evidence failed; full load test has not started")
+	if failErr := tr.failExecutionPlanStagedTestWithTerm(testID, resolvedDetail, leaseTerm, matKey); failErr != nil {
+		return failErr
+	}
+	tr.mu.RLock()
+	test := tr.tests[testID]
+	tr.mu.RUnlock()
+	if test == nil {
+		test = &ManagedTest{ID: testID, Status: "FAILED", Error: resolvedDetail}
+	}
+	return tr.advanceExecutionPlanForTestWithTerm(test, "FAILED", leaseTerm)
+}
+
 func (tr *TestRunner) enqueuePendingPromotionRetryWithTerm(term executionLeaseTerm) {
 	if tr == nil || tr.executionLeaseTermEnded(term) {
 		return
@@ -7665,7 +7713,8 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 							excludedSlots = make(map[int]bool)
 						}
 						excludedSlots[0] = true
-						altSel, altErr = tr.selectEligibleSlotExcludingForTest(context.Background(), pendingID, StartTestOptions{}, true, excludedSlots)
+						suppressDemand := (gateErr != nil && !localPodBlocked) || !canLeavePrimarySlotZero(selection.PinnedSlot, tr.effectiveScaleOutMaxSlots())
+						altSel, altErr = tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), pendingID, StartTestOptions{}, true, excludedSlots, suppressDemand)
 						if altErr != nil {
 							if errors.Is(altErr, errSlotPlacementConflict) {
 								if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, altErr.Error(), leaseTerm); terminalErr != nil {
@@ -7686,18 +7735,22 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 						continue
 					}
-					reason := "waiting for controller capacity"
-					if trimmed := strings.TrimSpace(localPodReason); trimmed != "" {
-						reason = "waiting for controller capacity: " + trimmed
+					leaveSlotZero := canLeavePrimarySlotZero(selection.PinnedSlot, tr.effectiveScaleOutMaxSlots())
+					reason := firstNonEmpty(strings.TrimSpace(localPodReason), "waiting for peak pod capacity")
+					if leaveSlotZero {
+						reason = "waiting for controller capacity"
+						if trimmed := strings.TrimSpace(localPodReason); trimmed != "" {
+							reason = "waiting for controller capacity: " + trimmed
+						}
 					}
 					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, reason, leaseTerm); deferErr != nil {
 						return deferErr
 					}
 					intended := altSel.IntendedSlot
-					if (selection.PinnedSlot == nil || *selection.PinnedSlot != 0) && tr.effectiveScaleOutMaxSlots() > 1 && intended < 1 {
+					if leaveSlotZero && intended < 1 {
 						intended = 1
 					}
-					if altSel.ControllerCapacityWait || intended >= 1 {
+					if leaveSlotZero && (altSel.ControllerCapacityWait || intended >= 1) {
 						tr.setTestIntendedSlotBestEffort(context.Background(), pendingID, intended, leaseTerm)
 					}
 					if altSel.AllCandidatesInBackoff {
@@ -7804,6 +7857,8 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					tr.mu.RUnlock()
 					if stillPending {
 						deferredPending[pendingID] = struct{}{}
+						deferredRetryable = true
+						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 					}
 					continue
 				}
@@ -7828,6 +7883,9 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					message := pendingScriptShakeoutManualReviewReasonPrefix + " " + verdictErr.Error()
 					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
 						return deferErr
+					}
+					if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pendingID, verdictErr.Error(), leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+						slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed during promotion", "test_id", pendingID, "error", advErr)
 					}
 					deferredPending[pendingID] = struct{}{}
 					continue
@@ -8058,6 +8116,9 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					}
 				}
 				tr.recordSystemTestAudit("test.script_shakeout.review", "blocked", pending, map[string]any{"report": report})
+				if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pending.ID, formatScriptShakeoutEvidence(report), leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+					slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed during local shakeout promotion", "test_id", pending.ID, "error", advErr)
+				}
 				continue
 			}
 

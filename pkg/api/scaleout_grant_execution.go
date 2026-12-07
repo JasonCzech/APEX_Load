@@ -984,16 +984,17 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 			tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
 		}
 		if deferReason != "" {
+			effectiveReason, intendedSlot := tr.workerPodDeferReasonAndIntendedSlot(req.TestID, req.GrantSlot, deferReason)
 			var pendingErr error
 			tr.mu.Lock()
 			if cur := tr.tests[req.TestID]; cur != nil && testexecIsStartable(cur.Status) {
-				pendingErr = tr.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm)
+				pendingErr = tr.markTestPendingLockedWithExpectedTerm(cur, effectiveReason, &primaryTerm)
 			}
 			tr.mu.Unlock()
 			if pendingErr != nil {
 				return false, pendingErr
 			}
-			tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
+			tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, intendedSlot, primaryTerm)
 			return false, nil
 		}
 		if decoded := decodeGrantResponseError(req.TestID, &resp); decoded != nil {
@@ -1012,16 +1013,17 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 		if canFallbackToOtherSlot != nil && canFallbackToOtherSlot(req.GrantSlot) {
 			return true, nil
 		}
+		effectiveReason, intendedSlot := tr.workerPodDeferReasonAndIntendedSlot(req.TestID, req.GrantSlot, deferReason)
 		var pendingErr error
 		tr.mu.Lock()
 		if cur := tr.tests[req.TestID]; cur != nil && cur.Status == "QUEUED" {
-			pendingErr = tr.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm)
+			pendingErr = tr.markTestPendingLockedWithExpectedTerm(cur, effectiveReason, &primaryTerm)
 		}
 		tr.mu.Unlock()
 		if pendingErr != nil {
 			return false, pendingErr
 		}
-		tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
+		tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, intendedSlot, primaryTerm)
 		return false, nil
 	}
 	if !resp.Accepted && resp.ErrorCode != "" {
@@ -1119,11 +1121,11 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 		if refusalErr == nil && deferReason == "" && (req.Response.RefusedPreWindow || strings.TrimSpace(req.Response.ErrorMessage) != "") {
 			refusalErr = errors.New(firstNonEmpty(strings.TrimSpace(req.Response.ErrorMessage), "worker refused start grant before execution"))
 		}
-		if req.Response.ErrorCode == "no_usable_generator" || deferReason != "" {
-			s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
-			s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, req.GrantSlot, primaryTerm)
-		}
 		if deferReason != "" {
+			effectiveReason, intendedSlot := s.runner.workerPodDeferReasonAndIntendedSlot(req.TestID, req.GrantSlot, deferReason)
+			if req.Response.ErrorCode == "no_usable_generator" || deferReason != "" {
+				s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, intendedSlot, primaryTerm)
+			}
 			var (
 				pendingErr error
 				wasQueued  bool
@@ -1131,7 +1133,7 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 			s.runner.mu.Lock()
 			if cur := s.runner.tests[req.TestID]; cur != nil && testexecIsStartable(cur.Status) {
 				wasQueued = true
-				pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm)
+				pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(cur, effectiveReason, &primaryTerm)
 			}
 			s.runner.mu.Unlock()
 			if errors.Is(pendingErr, errNotExecutionLeader) {
@@ -1146,12 +1148,12 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 						s.runner.mu.Unlock()
 						return nil
 					}
-					err := s.runner.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm)
+					err := s.runner.markTestPendingLockedWithExpectedTerm(cur, effectiveReason, &primaryTerm)
 					s.runner.mu.Unlock()
 					if err != nil {
 						return err
 					}
-					s.runner.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
+					s.runner.setTestIntendedSlotBestEffort(context.Background(), req.TestID, intendedSlot, primaryTerm)
 					s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(req.TestID, nil, primaryTerm)
 					s.runner.ReconcilePendingTests()
 					return nil
@@ -1160,7 +1162,7 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 					s.runner.enqueueTerminalRetryForTerms("void-defer-pending:"+req.TestID, "defer refused remote start to pending", retryFn, []executionLeaseTerm{primaryTerm})
 				}
 			} else {
-				s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, req.GrantSlot, primaryTerm)
+				s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, intendedSlot, primaryTerm)
 				s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(req.TestID, nil, primaryTerm)
 			}
 		} else {
@@ -1383,6 +1385,40 @@ func (tr *TestRunner) startTestViaPrimaryPlacement(id string, opts StartTestOpti
 		}
 		return err
 	}
+}
+
+func (tr *TestRunner) workerPodDeferReasonAndIntendedSlot(testID string, grantSlot int, rawReason string) (string, int) {
+	trimmed := strings.TrimSpace(rawReason)
+	if tr == nil || trimmed == "" || grantSlot < 1 {
+		return trimmed, grantSlot
+	}
+	maxSlots := tr.effectiveScaleOutMaxSlots()
+	if maxSlots <= 1 {
+		return trimmed, grantSlot
+	}
+	pinned, pinErr := tr.resolveTestSlotConstraint(testID)
+	if pinErr != nil || pinned != nil {
+		return trimmed, grantSlot
+	}
+	intended := grantSlot + 1
+	if tr.slotCandidateProvider != nil {
+		if _, maxOccupied, err := tr.slotCandidateProvider(context.Background()); err == nil && maxOccupied+1 > intended {
+			intended = maxOccupied + 1
+		}
+	}
+	if intended >= maxSlots {
+		intended = maxSlots - 1
+	}
+	if intended < 1 {
+		intended = 1
+	}
+	if tr.scaleOutDemandHook != nil {
+		tr.scaleOutDemandHook("test_placement")
+	}
+	if !strings.Contains(strings.ToLower(trimmed), "controller capacity") {
+		trimmed = "waiting for controller capacity: " + trimmed
+	}
+	return trimmed, intended
 }
 
 func (tr *TestRunner) trackInFlightGrantStart(testID string) func() {
@@ -2819,8 +2855,8 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 			} else if isQueuedScheduled {
 				if occStore, ok := s.runner.scenarioStore.(scenarioScheduleOccurrenceByTestStore); ok && occStore != nil {
 					reconcileVoidedQueuedScheduled := func() error {
-						if !s.runner.executionLeaseTermCurrent(primaryTerm) {
-							return errNotExecutionLeader
+						if err := s.runner.requireExecutionLeaseTermCurrent(primaryTerm); err != nil {
+							return err
 						}
 						s.runner.refreshTestProjectionFromStore(row.testID)
 						occ, occErr := occStore.GetScenarioScheduleOccurrenceByTestID(row.testID)
@@ -2859,7 +2895,7 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 					}
 					if recErr := reconcileVoidedQueuedScheduled(); recErr != nil &&
 						(!errors.Is(recErr, errNotExecutionLeader) || errors.Is(recErr, errStartAdmissionEvidenceStale)) {
-						s.runner.enqueueTermFencedRetry("voided-grant-scheduled:"+row.testID+":"+row.grantID, "reconcile voided scheduled grant", reconcileVoidedQueuedScheduled)
+						s.runner.enqueueTerminalRetryForTerms("voided-grant-scheduled:"+row.testID+":"+row.grantID, "reconcile voided scheduled grant", reconcileVoidedQueuedScheduled, []executionLeaseTerm{primaryTerm})
 					}
 				}
 			}

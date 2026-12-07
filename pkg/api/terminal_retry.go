@@ -59,6 +59,9 @@ func durableBackgroundRetryable(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, errNotExecutionLeader) && !errors.Is(err, errStartAdmissionEvidenceStale) {
+		return false
+	}
 	if errors.Is(err, sql.ErrConnDone) {
 		return false
 	}

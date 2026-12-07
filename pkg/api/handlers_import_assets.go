@@ -103,6 +103,10 @@ func (s *Server) handleUploadImportAsset(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusInternalServerError, "failed to store uploaded asset: "+storeErr.Error())
 			return
 		}
+		if mirrorErr := s.mirrorImportAssetCapability(projectID, path, data); mirrorErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to mirror uploaded asset: "+mirrorErr.Error())
+			return
+		}
 		storageRef = (&url.URL{Scheme: "file", Path: path}).String()
 	}
 	sourceType := "file"
@@ -164,6 +168,92 @@ func storeImportAssetCapability(root, projectID, importID, digest string, data [
 	}
 	written = true
 	return path, nil
+}
+
+func (s *Server) mirrorImportAssetCapability(projectID, storedPath string, data []byte) error {
+	backend := currentArchiveBackend()
+	if s == nil || backend.Backend != archiveBackendFilesystem || strings.TrimSpace(backend.LocalRoot) == "" {
+		return nil
+	}
+	projectDir, err := fileasset.ProjectAssetDir(s.importAssetDir, normalizeProjectID(projectID))
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(projectDir, filepath.Clean(storedPath))
+	if err != nil || filepath.IsAbs(rel) || strings.HasPrefix(rel, "..") {
+		return fmt.Errorf("invalid import asset path")
+	}
+	namespace, err := fileasset.ProjectAssetNamespace(normalizeProjectID(projectID))
+	if err != nil {
+		return err
+	}
+	mirrorPath := filepath.Join(backend.LocalRoot, "_import_assets", namespace, rel)
+	return writeAtomicFileBytes(mirrorPath, data, 0o600)
+}
+
+func isLowerHexLen(s string, wantLen int) bool {
+	if len(s) != wantLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) resolveMissingImportAssetFile(rawPath string) (string, error) {
+	if s == nil || strings.TrimSpace(s.importAssetDir) == "" {
+		return "", nil
+	}
+	backend := currentArchiveBackend()
+	if backend.Backend != archiveBackendFilesystem || strings.TrimSpace(backend.LocalRoot) == "" {
+		return "", nil
+	}
+	slash := filepath.ToSlash(filepath.Clean(strings.TrimSpace(rawPath)))
+	idx := strings.LastIndex(slash, "/projects/")
+	if idx < 0 {
+		return "", nil
+	}
+	parts := strings.Split(strings.TrimPrefix(slash[idx+len("/projects/"):], "/"), "/")
+	// Expected relative layout: <namespace>/<importID>/<digest[:2]>/<capabilityHex64>/<digest64>
+	if len(parts) != 5 {
+		return "", nil
+	}
+	namespace, importID, prefix, capHex, digest := parts[0], parts[1], parts[2], parts[3], parts[4]
+	if namespace == "" || strings.Contains(namespace, "..") ||
+		importID == "" || safeImportAssetSegment(importID) != importID ||
+		!isLowerHexLen(digest, 64) || prefix != digest[:2] || !isLowerHexLen(capHex, 64) {
+		return "", nil
+	}
+	localPath := filepath.Join(s.importAssetDir, "projects", namespace, importID, prefix, capHex, digest)
+	if info, statErr := os.Stat(localPath); statErr == nil && info.Mode().IsRegular() {
+		_ = fileasset.RegisterProjectRoot(s.importAssetDir)
+		return localPath, nil
+	}
+	mirrorPath := filepath.Join(backend.LocalRoot, "_import_assets", namespace, importID, prefix, capHex, digest)
+	f, err := os.Open(mirrorPath)
+	if err != nil {
+		return "", nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, fileasset.MaxBytes+1))
+	if err != nil || int64(len(data)) > fileasset.MaxBytes {
+		return "", nil
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != digest {
+		return "", nil
+	}
+	if regErr := fileasset.RegisterProjectRoot(s.importAssetDir); regErr != nil {
+		return "", regErr
+	}
+	if writeErr := writeAtomicFileBytes(localPath, data, 0o600); writeErr != nil {
+		return "", writeErr
+	}
+	return localPath, nil
 }
 
 func safeImportAssetSegment(value string) string {

@@ -90,11 +90,19 @@ func (s *Service) confineStorageStatePathContext(ctx context.Context, raw, proje
 	if err != nil {
 		return "", fmt.Errorf("storage_state_path is not allowed: %w", err)
 	}
-	if _, statErr := os.Stat(resolved); statErr != nil {
+	statInfo, statErr := os.Stat(resolved)
+	if statErr == nil && s != nil && s.retention() > 0 && statInfo.ModTime().Before(time.Now().Add(-s.retention())) {
+		_ = os.Remove(resolved)
+		statErr = os.ErrNotExist
+	}
+	if statErr != nil {
 		if errors.Is(statErr, os.ErrNotExist) && s != nil && s.MaterializeBrowserStorageState != nil && ValidBrowserStorageStateFileName(file) && dir == browserStorageStateProjectDir(projectID) {
 			if matErr := s.MaterializeBrowserStorageState(ctx, dir, file, resolved, s.retention()); matErr == nil {
-				if _, reStatErr := os.Stat(resolved); reStatErr == nil {
-					return resolved, nil
+				if reInfo, reStatErr := os.Stat(resolved); reStatErr == nil {
+					if s.retention() <= 0 || !reInfo.ModTime().Before(time.Now().Add(-s.retention())) {
+						return resolved, nil
+					}
+					_ = os.Remove(resolved)
 				}
 			}
 		}
@@ -812,16 +820,22 @@ func (s *Service) HandleExportBrowserRecordingStorageState(w http.ResponseWriter
 	savedAt := time.Now().UTC()
 	pruneBrowserStorageStateExports(savedAt, s.retention())
 	persisted := false
+	confinedPath := ""
 	if confined, err := resolveConfinedExportPath(exportBaseDir(), filepath.Dir(relativePath), filepath.Base(relativePath)); err == nil {
 		if mkErr := os.MkdirAll(filepath.Dir(confined), 0o755); mkErr == nil {
 			if writeErr := os.WriteFile(confined, artifact.StorageState, 0o600); writeErr == nil {
 				_ = os.Chtimes(confined, savedAt, savedAt)
+				confinedPath = confined
 				persisted = true
 			}
 		}
 	}
 	if s.ReplicateBrowserStorageState != nil {
 		if repOK, repErr := s.ReplicateBrowserStorageState(r.Context(), browserStorageStateProjectDir(info.ProjectID), stateFile, artifact.StorageState, savedAt); repErr != nil {
+			if confinedPath != "" {
+				_ = os.Remove(confinedPath)
+				confinedPath = ""
+			}
 			if persisted {
 				s.logServerError(w, http.StatusInternalServerError, repErr, "action", "replicate_browser_storage_state", "recording_id", info.ID)
 			}

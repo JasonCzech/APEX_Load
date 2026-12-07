@@ -1181,10 +1181,13 @@ func isLongForwardedSyncRoute(path string) bool {
 		"/api/v1/scripts/import/jmeter/save",
 		"/api/v1/scripts/{id}/diagnose-replay",
 		"/api/v1/scripts/browser-to-http/preview",
+		"/api/v1/browser-replay/sessions/{session_id}/har",
+		"/api/v1/browser-replay/sessions/{session_id}/evidence",
 		"/api/v1/tests/import",
 		"/api/v1/tests/{id}/start",
 		"/api/v1/ci/runs",
 		"/api/v1/execution-plans/{id}/runs",
+		"/api/v1/remotes/{id}/runs",
 		"/api/v1/library/import",
 		"/api/v1/library/import/archive",
 		"/api/v1/library/remotes/{id}/pull",
@@ -1199,6 +1202,9 @@ func isLongForwardedSyncRoute(path string) bool {
 	}
 	if routePathTemplateMatches("/api/v1/tests/{id}/start", path) ||
 		routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) ||
+		routePathTemplateMatches("/api/v1/remotes/{id}/runs", path) ||
+		routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/har", path) ||
+		routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/evidence", path) ||
 		routePathTemplateMatches("/api/v1/library/remotes/{id}/pull", path) ||
 		routePathTemplateMatches("/api/v1/library/remotes/{id}/push", path) ||
 		routePathTemplateMatches("/api/v1/scripts/{id}/github/push", path) ||
@@ -1217,8 +1223,20 @@ func isLongForwardedSyncRouteForMethod(method, path string) bool {
 	if path == "" {
 		return false
 	}
-	if method != "" && !strings.EqualFold(strings.TrimSpace(method), http.MethodPost) {
-		if path == "/api/v1/execution-plans/{id}/runs" || routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) {
+	trimmedMethod := strings.TrimSpace(method)
+	if trimmedMethod != "" && !strings.EqualFold(trimmedMethod, http.MethodPost) {
+		if path == "/api/v1/execution-plans/{id}/runs" ||
+			routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) ||
+			path == "/api/v1/remotes/{id}/runs" ||
+			routePathTemplateMatches("/api/v1/remotes/{id}/runs", path) {
+			return false
+		}
+	}
+	if trimmedMethod != "" && !strings.EqualFold(trimmedMethod, http.MethodGet) {
+		if path == "/api/v1/browser-replay/sessions/{session_id}/har" ||
+			routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/har", path) ||
+			path == "/api/v1/browser-replay/sessions/{session_id}/evidence" ||
+			routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/evidence", path) {
 			return false
 		}
 	}

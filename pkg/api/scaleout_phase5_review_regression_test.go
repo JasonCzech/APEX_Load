@@ -7385,4 +7385,322 @@ func (s *r18VoidOccFailStore) GetScenarioScheduleOccurrenceByTestID(testID strin
 	return s.wp32LaunchSlotStore.GetScenarioScheduleOccurrenceByTestID(testID)
 }
 
+func TestPhase5Round19ReviewRegressions(t *testing.T) {
+	t.Run("isLongForwardedSyncRouteForMethod_covers_replay_har_and_remote_runs", func(t *testing.T) {
+		if !isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/browser-replay/sessions/sess-1/har") {
+			t.Fatal("GET /browser-replay/sessions/sess-1/har should be long forwarded")
+		}
+		if !isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/browser-replay/sessions/sess-1/evidence") {
+			t.Fatal("GET /browser-replay/sessions/sess-1/evidence should be long forwarded")
+		}
+		if isLongForwardedSyncRouteForMethod(http.MethodPost, "/api/v1/browser-replay/sessions/sess-1/har") {
+			t.Fatal("POST /browser-replay/sessions/sess-1/har should not be long forwarded")
+		}
+		if !isLongForwardedSyncRouteForMethod(http.MethodPost, "/api/v1/remotes/rem-1/runs") {
+			t.Fatal("POST /remotes/rem-1/runs should be long forwarded")
+		}
+		if isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/remotes/rem-1/runs") {
+			t.Fatal("GET /remotes/rem-1/runs should not be long forwarded")
+		}
+	})
+
+	t.Run("browserRecorder_storageState_keySkew_envelope_retention_and_recorder_status", func(t *testing.T) {
+		t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+		t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+		exportDir := t.TempDir()
+		t.Setenv("APEXLOAD_EXPORT_DIR", exportDir)
+
+		sharedWrapper, err := keywrap.NewLocalAESKeyWrapper(keywrap.LocalKeyOptions{
+			Key:   bytes.Repeat([]byte("s"), 32),
+			KeyID: "shared-state-v1",
+		})
+		if err != nil {
+			t.Fatalf("NewLocalAESKeyWrapper: %v", err)
+		}
+		rotatedReceiptWrapper, err := keywrap.NewLocalAESKeyWrapper(keywrap.LocalKeyOptions{
+			Key:   bytes.Repeat([]byte("r"), 32),
+			KeyID: "receipt-only-v2",
+		})
+		if err != nil {
+			t.Fatalf("NewLocalAESKeyWrapper: %v", err)
+		}
+
+		// Node A has receiptCredentialKeyWrapper rotated locally + shared clusterSecretWrapper;
+		// Node B has only clusterSecretWrapper -> sealing must ignore receiptCredentialKeyWrapper.
+		nodeA := NewServer(ServerConfig{HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
+		nodeA.brunoArtifactWrapper = nil
+		nodeA.receiptCredentialKeyWrapper = rotatedReceiptWrapper
+		nodeA.clusterSecretWrapper = sharedWrapper
+		nodeB := NewServer(ServerConfig{HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
+		nodeB.brunoArtifactWrapper = nil
+		nodeB.clusterSecretWrapper = sharedWrapper
+
+		// ~13 MiB JSON state: >12 MiB (tests >16 MiB base64 expansion ceiling) and <=16 MiB.
+		largeCookie := strings.Repeat("x", 13<<20)
+		largePayload := []byte(fmt.Sprintf(`{"cookies":[{"name":"big","value":"%s"}]}`, largeCookie))
+		savedAt := time.Now().UTC().Truncate(time.Second)
+		if ok, repErr := nodeA.replicateBrowserStorageState(context.Background(), "unassigned", "big-state.json", largePayload, savedAt); repErr != nil || !ok {
+			t.Fatalf("replicateBrowserStorageState(13MiB): ok=%v err=%v", ok, repErr)
+		}
+		dest := filepath.Join(t.TempDir(), "big-state.json")
+		if matErr := nodeB.materializeBrowserStorageState(context.Background(), "unassigned", "big-state.json", dest, time.Hour); matErr != nil {
+			t.Fatalf("materializeBrowserStorageState(13MiB) across key-skewed node: %v", matErr)
+		}
+
+		// Expired local file under APEXLOAD_EXPORT_DIR must be removed and rejected.
+		expiredRel := filepath.Join(browserStorageStateDir, "unassigned", "expired-state.json")
+		expiredAbs := filepath.Join(exportDir, expiredRel)
+		if mkErr := os.MkdirAll(filepath.Dir(expiredAbs), 0o755); mkErr != nil {
+			t.Fatal(mkErr)
+		}
+		if wErr := os.WriteFile(expiredAbs, []byte(`{"cookies":[]}`), 0o600); wErr != nil {
+			t.Fatal(wErr)
+		}
+		oldMod := time.Now().Add(-48 * time.Hour)
+		_ = os.Chtimes(expiredAbs, oldMod, oldMod)
+		startReq := httptest.NewRequest(http.MethodPost, "/api/v1/browser-recorder/sessions", strings.NewReader(`{"start_url":"https://example.com","project_id":"unassigned","storage_state_path":"unassigned/expired-state.json"}`))
+		startRec := httptest.NewRecorder()
+		nodeB.recordingHTTPService().HandleStartBrowserRecording(startRec, startReq)
+		if _, statErr := os.Stat(expiredAbs); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected expired local storage state removed on start attempt, statErr=%v", statErr)
+		}
+
+		// GET /api/v1/recorder/status aggregates peer install state.
+		st, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r19-status.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		now := time.Now().UTC()
+		slot1 := 1
+		_, _ = st.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
+			ID: "ctrl-w1", ProcessNonce: "nw1", ExecutionSlot: &slot1, State: "accepting", UpdatedAt: now,
+		}, time.Minute)
+		primary := NewServer(ServerConfig{Store: st, HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
+		primary.runner.peerCommandCaller = func(ctx context.Context, slot int, command string, reqBody any, respOut any, maxBytes int64) (int, error) {
+			if command == "get-browser-recorder-install" && slot == 1 {
+				out := respOut.(*internalBrowserRecorderInstallResponse)
+				out.Install.Status = "installing"
+				return http.StatusOK, nil
+			}
+			return http.StatusOK, nil
+		}
+		statusReq := httptest.NewRequest(http.MethodGet, "/api/v1/recorder/status", nil)
+		statusReq.RemoteAddr = "127.0.0.1:12345"
+		statusRec := httptest.NewRecorder()
+		primary.handleRecorderStatus(statusRec, statusReq)
+		if statusRec.Code != http.StatusOK {
+			t.Fatalf("GET /recorder/status = %d body=%s", statusRec.Code, statusRec.Body.String())
+		}
+		var statusBody struct {
+			Browser struct {
+				Install struct {
+					Status string `json:"status"`
+				} `json:"install"`
+			} `json:"browser"`
+		}
+		if err := json.Unmarshal(statusRec.Body.Bytes(), &statusBody); err != nil {
+			t.Fatalf("unmarshal /recorder/status: %v", err)
+		}
+		if statusBody.Browser.Install.Status != "installing" {
+			t.Fatalf("GET /recorder/status browser.install.status = %q, want installing", statusBody.Browser.Install.Status)
+		}
+	})
+
+	t.Run("importAsset_LocalRoot_mirror_and_readGovernedExternalCSVFirstRecord", func(t *testing.T) {
+		t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+		t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+
+		dirA := t.TempDir()
+		dirB := t.TempDir()
+		nodeA := NewServer(ServerConfig{ImportAssetDir: dirA})
+		_ = fileasset.RegisterProjectRoot(dirA)
+		nodeB := NewServer(ServerConfig{ImportAssetDir: dirB})
+		_ = fileasset.RegisterProjectRoot(dirB)
+		_ = nodeB
+
+		csvBytes := []byte("user_id,token\n42,abc\n")
+		sum := sha256.Sum256(csvBytes)
+		digest := hex.EncodeToString(sum[:])
+		storedA, err := storeImportAssetCapability(dirA, storage.DefaultProjectID, "imp-r19", digest, csvBytes)
+		if err != nil {
+			t.Fatalf("storeImportAssetCapability: %v", err)
+		}
+		if err := nodeA.mirrorImportAssetCapability(storage.DefaultProjectID, storedA, csvBytes); err != nil {
+			t.Fatalf("mirrorImportAssetCapability: %v", err)
+		}
+		if err := os.RemoveAll(dirA); err != nil {
+			t.Fatalf("RemoveAll(dirA): %v", err)
+		}
+
+		headers, err := readGovernedExternalCSVFirstRecord(storage.DefaultProjectID, dsl.DataSource{
+			Name: "users",
+			Type: "file",
+			Path: storedA,
+		})
+		if err != nil {
+			t.Fatalf("readGovernedExternalCSVFirstRecord after nodeA removal: %v", err)
+		}
+		if !slices.Equal(headers, []string{"user_id", "token"}) {
+			t.Fatalf("CSV headers = %v, want [user_id token]", headers)
+		}
+		headersFileURL, err := readGovernedExternalCSVFirstRecord(storage.DefaultProjectID, dsl.DataSource{
+			Name:       "users",
+			Type:       "file",
+			StorageRef: "file://" + filepath.ToSlash(storedA),
+		})
+		if err != nil || !slices.Equal(headersFileURL, []string{"user_id", "token"}) {
+			t.Fatalf("readGovernedExternalCSVFirstRecord(file:// after nodeA removal) = (%v, %v), want [user_id token]", headersFileURL, err)
+		}
+
+		// Also verify asset:// storage_ref opens through fileasset.OpenStorageRef rather than OpenPath.
+		assetRef, err := importAssetStorageRef(storage.DefaultProjectID, "csv-r19")
+		if err != nil {
+			t.Fatalf("importAssetStorageRef: %v", err)
+		}
+		_ = fileasset.RegisterStorageRefOpener("asset", func(ref string, maxBytes int64) (io.ReadCloser, error) {
+			if ref == assetRef {
+				return io.NopCloser(bytes.NewReader(csvBytes)), nil
+			}
+			return nodeB.openImportAssetStorageRef(ref, maxBytes)
+		})
+		headersAsset, err := readGovernedExternalCSVFirstRecord(storage.DefaultProjectID, dsl.DataSource{
+			Name:       "users",
+			Type:       "file",
+			StorageRef: assetRef,
+		})
+		if err != nil || !slices.Equal(headersAsset, []string{"user_id", "token"}) {
+			t.Fatalf("readGovernedExternalCSVFirstRecord(asset://) = (%v, %v), want [user_id token]", headersAsset, err)
+		}
+	})
+
+	t.Run("execution_plan_reconcile_SHAKEOUT_REVIEW_and_durableBackgroundRetryable", func(t *testing.T) {
+		if durableBackgroundRetryable(errNotExecutionLeader) {
+			t.Fatal("durableBackgroundRetryable(errNotExecutionLeader) = true, want false")
+		}
+		if !durableBackgroundRetryable(errors.Join(errStartAdmissionEvidenceStale, errNotExecutionLeader)) {
+			t.Fatal("durableBackgroundRetryable(stale+notLeader) = false, want true")
+		}
+		if canLeavePrimarySlotZero(intPtr(0), 4) {
+			t.Fatal("canLeavePrimarySlotZero(slot0, 4) = true, want false")
+		}
+		if canLeavePrimarySlotZero(nil, 1) {
+			t.Fatal("canLeavePrimarySlotZero(nil, 1) = true, want false")
+		}
+		if !canLeavePrimarySlotZero(nil, 2) {
+			t.Fatal("canLeavePrimarySlotZero(nil, 2) = false, want true")
+		}
+
+		st := newMultiSlotMemoryLeaseStore(t, "r19-seq-reconcile.db")
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		sc := &storage.Scenario{ID: "sc-r19-live", ProjectID: storage.DefaultProjectID, Name: "Live Sc", Duration: "1m", CreatedAt: now, UpdatedAt: now}
+		_ = st.SaveScenario(sc, nil)
+		plan := &storage.ExecutionPlan{
+			ID: "plan-r19-live", ProjectID: storage.DefaultProjectID, Name: "Live Plan",
+			RunMode: "sequential", CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: sc.ID, FailurePolicy: "halt"}},
+		}
+		_ = st.SaveExecutionPlan(plan)
+		ql := newExecutionLeadership(st, "ctrl-r19-live")
+		ql.tick()
+		defer ql.relinquish()
+		tr := NewTestRunner(10, NewHub(), st, WithExecutionLeadership(ql))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.projectStore = st
+		tr.scenarioStore = st
+		tr.execPlanRunStore = st
+		tr.execPlanScheduleStore = st
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		matKey := "mat-r19-live"
+		testRec := &storage.TestRecord{
+			ID: "t-r19-live", RefKey: "RUN-1901", ProjectID: storage.DefaultProjectID,
+			Name: "Live Review", Status: "SHAKEOUT_REVIEW", Error: "threshold breached",
+			TotalVUsers: 2, Duration: 30, StartTime: now, Groups: []any{}, MaterializationKey: matKey,
+		}
+		_ = st.SaveTest(testRec)
+		runRec := &storage.ExecutionPlanRun{
+			ID: "epr-r19-live", PlanID: plan.ID, ProjectID: storage.DefaultProjectID,
+			RunMode: "sequential", Status: "running", Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanRunEntry{{
+				Order: 1, ScenarioID: sc.ID, ScenarioName: sc.Name, RunName: plan.Name,
+				FailurePolicy: "halt", Status: "running", TestID: testRec.ID, MaterializationKey: matKey,
+			}},
+		}
+		_ = st.SaveExecutionPlanRun(runRec)
+		tr.seqMu.Lock()
+		tr.seqPlanRuns = map[string]*seqPlanRunState{
+			runRec.ID: {
+				runID: runRec.ID, planID: plan.ID, planName: plan.Name, projectID: storage.DefaultProjectID,
+				status: "running", revision: 1, cursor: 0, entries: plan.Entries,
+				statuses: append([]storage.ExecutionPlanRunEntry(nil), runRec.Entries...),
+				createdAt: now, leaseTerm: term, rehydrated: false,
+			},
+		}
+		tr.seqPlanByTest = map[string]string{testRec.ID: runRec.ID}
+		tr.seqMu.Unlock()
+
+		tr.reconcileSequentialExecutionPlansFromStore()
+
+		gotTest, _ := st.GetTest(testRec.ID)
+		if gotTest == nil || gotTest.Status != "FAILED" {
+			t.Fatalf("live SHAKEOUT_REVIEW test after reconcile = %+v, want FAILED", gotTest)
+		}
+		gotRun, _ := st.GetExecutionPlanRun(runRec.ID)
+		if gotRun == nil || gotRun.Status != "halted" {
+			t.Fatalf("live SHAKEOUT_REVIEW sequential run after reconcile = %+v, want halted", gotRun)
+		}
+
+		// Parallel handoff must preserve awaiting-generator markers while a remote
+		// in_window worker lease is alive during SHAKEOUT and return
+		// *remoteGrantAdmissionUnavailableError instead of clearing markers.
+		slot1 := 1
+		_, _ = st.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
+			ID: "ctrl-w1", ProcessNonce: "nw1", ExecutionSlot: &slot1, State: "accepting", UpdatedAt: now,
+		}, time.Minute)
+		leaseSvc := newSlotExecutionLeadership(st, "ctrl-w1", 1)
+		leaseSvc.tick()
+		if !leaseSvc.IsAdmitted() {
+			t.Fatal("slot 1 lease was not admitted")
+		}
+		defer leaseSvc.relinquish()
+		leaseName, _ := storage.ExecutionLeaseNameForSlot(1)
+		leaseState, found, leaseErr := st.SchedulerLeaseStateContext(context.Background(), leaseName)
+		if leaseErr != nil || !found {
+			t.Fatalf("SchedulerLeaseStateContext(%q): found=%v err=%v", leaseName, found, leaseErr)
+		}
+		parTest := &ManagedTest{
+			ID: "t-par-r19", RefKey: "RUN-1902", ProjectID: storage.DefaultProjectID,
+			Name: "Parallel Remote Shakeout", Status: "SHAKEOUT", TotalVUsers: 2, Duration: 30,
+			executionSlot: 1, placementState: "in_window", executionGeneration: leaseState.Generation,
+		}
+		tr.mu.Lock()
+		tr.tests[parTest.ID] = parTest
+		tr.mu.Unlock()
+		parRun := &storage.ExecutionPlanRun{
+			ID: "epr-par-r19", PlanID: plan.ID, ProjectID: storage.DefaultProjectID,
+			RunMode: "parallel", Status: "running", Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanRunEntry{{
+				Order: 1, ScenarioID: sc.ID, ScenarioName: sc.Name, RunName: plan.Name,
+				FailurePolicy: "halt", Status: "created", Detail: executionPlanEntryAwaitingGenerator,
+				TestID: parTest.ID, MaterializationKey: "mat-par-r19",
+			}},
+		}
+		_ = st.SaveExecutionPlanRun(parRun)
+		handoffErr := tr.handoffParallelExecutionPlanTestsOnceWithTerm(parRun, term)
+		var grantUnavailable *remoteGrantAdmissionUnavailableError
+		if !errors.As(handoffErr, &grantUnavailable) {
+			t.Fatalf("handoffParallelExecutionPlanTestsOnceWithTerm error = %v, want *remoteGrantAdmissionUnavailableError", handoffErr)
+		}
+		gotParRun, _ := st.GetExecutionPlanRun(parRun.ID)
+		if gotParRun == nil || len(gotParRun.Entries) != 1 || gotParRun.Entries[0].Detail != executionPlanEntryAwaitingGenerator {
+			t.Fatalf("parallel run entry after live SHAKEOUT handoff = %+v, want detail=%q preserved", gotParRun, executionPlanEntryAwaitingGenerator)
+		}
+	})
+}
+
+
 
