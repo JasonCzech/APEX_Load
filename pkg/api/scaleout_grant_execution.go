@@ -136,7 +136,7 @@ func encodeStartErrorForGrantResponse(err error, resp *executeStartGrantResponse
 		resp.ErrorCode = "slot_placement_conflict"
 	case errors.Is(err, storage.ErrDeploymentLeaseActive):
 		resp.ErrorCode = "deployment_lease_active"
-	case startAdmissionTemporarilyUnavailable(err):
+	case errors.Is(err, errRunnerShuttingDown), startAdmissionTemporarilyUnavailable(err):
 		resp.ErrorCode = "start_admission_temporarily_unavailable"
 		resp.RetryAfterSeconds = 1
 	}
@@ -452,6 +452,7 @@ func (tr *TestRunner) applyRemoteWorkerTestOverlay(testID string, remoteTest *Ma
 	tr.mu.Lock()
 	cur := tr.tests[testID]
 	if cur != nil && !isTerminalTestStatus(cur.Status) {
+		prevStatus := cur.Status
 		curRank := overlayTestStatusRank(cur.Status)
 		remoteStatus := strings.TrimSpace(remoteTest.Status)
 		remoteRank := overlayTestStatusRank(remoteStatus)
@@ -459,6 +460,10 @@ func (tr *TestRunner) applyRemoteWorkerTestOverlay(testID string, remoteTest *Ma
 			updated = true
 			if remoteStatus != "" {
 				cur.Status = remoteTest.Status
+			}
+			if !strings.EqualFold(strings.TrimSpace(prevStatus), strings.TrimSpace(cur.Status)) &&
+				cur.durableExecutionGeneration > 0 && !isTerminalTestStatus(cur.Status) {
+				cur.grantStateSeq = tr.grantStateSeq.Add(1)
 			}
 			cur.Error = remoteTest.Error
 			if remoteTest.StartedAt != nil {
@@ -530,6 +535,8 @@ func (tr *TestRunner) tryRelayRemoteStopFromPrimary(ctx context.Context, id stri
 		switch strings.TrimSpace(resp.Code) {
 		case "run_stop_record_retry":
 			return true, &wrappedStartErrorMessage{sentinel: errRunAdoptionHoldStopRetry, message: msg}
+		case "test_lifecycle_transition_in_progress":
+			return true, &wrappedStartErrorMessage{sentinel: errStartAdmissionEvidenceStale, message: msg}
 		case "not_execution_leader":
 			return true, &wrappedStartErrorMessage{sentinel: errNotExecutionLeader, message: msg}
 		case "owner_slot_mismatch":
@@ -1656,9 +1663,20 @@ func (s *Server) handleInternalExecuteStartGrant(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) resolvePostCommitOwnershipLossGrantResponse(testID, contextPrefix string, persistErr error) executeStartGrantResponse {
+	return s.resolvePostCommitOwnershipLossGrantResponseWithPhase(testID, contextPrefix, persistErr, false, false)
+}
+
+func (s *Server) resolvePostCommitOwnershipLossGrantResponseWithPhase(
+	testID, contextPrefix string,
+	persistErr error,
+	requirePostShakeout bool,
+	alreadyInWindow bool,
+) executeStartGrantResponse {
 	var resp executeStartGrantResponse
-	if s != nil && s.store != nil {
-		if rec, err := s.store.GetTest(testID); err == nil && rec != nil && strings.EqualFold(strings.TrimSpace(rec.PlacementState), "in_window") {
+	if !errors.Is(persistErr, storage.ErrTestStartIdentityChanged) && s != nil && s.store != nil {
+		if rec, err := s.store.GetTest(testID); err == nil && rec != nil &&
+			recordEffectivePlacementState(rec) == "in_window" &&
+			(!requirePostShakeout || !strings.EqualFold(strings.TrimSpace(rec.Status), "SHAKEOUT")) {
 			resp.Accepted = true
 			resp.CommittedInWindow = true
 			resp.RefusedPreWindow = false
@@ -1672,6 +1690,7 @@ func (s *Server) resolvePostCommitOwnershipLossGrantResponse(testID, contextPref
 		}
 	}
 	encodeStartErrorForGrantResponse(fmt.Errorf("%s: %w", contextPrefix, persistErr), &resp)
+	resp.CommittedInWindow = alreadyInWindow
 	resp.RefusedPreWindow = false
 	return resp
 }
@@ -2150,7 +2169,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				continue
 			}
 			if !owned {
-				return s.resolvePostCommitOwnershipLossGrantResponse(req.TestID, "persist initializing grant state", persistErr)
+				return s.resolvePostCommitOwnershipLossGrantResponseWithPhase(req.TestID, "persist initializing grant state", persistErr, true, false)
 			}
 			encodeStartErrorForGrantResponse(fmt.Errorf("persist initializing grant state: %w", persistErr), &resp)
 			resp.RefusedPreWindow = resp.ErrorCode != "start_admission_temporarily_unavailable" && resp.ErrorCode != "execution_term_ended"
@@ -2669,10 +2688,9 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			}
 			if owned {
 				exitShakeoutWindowAfterLaunchFailure(fmt.Errorf("persist inline shakeout launch: %w", initErr))
-			} else {
-				encodeStartErrorForGrantResponse(fmt.Errorf("persist inline shakeout launch: %w", initErr), &resp)
+				return resp
 			}
-			return resp
+			return s.resolvePostCommitOwnershipLossGrantResponseWithPhase(req.TestID, "persist inline shakeout launch", initErr, true, true)
 		}
 		if launchPrevCancel != nil {
 			launchPrevCancel()

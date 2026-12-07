@@ -627,13 +627,14 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 				transitioned = false
 				owed = nil
 			}
+			prevStatus := test.Status
 			test.Status = terminalStatus
 			test.Error = detail
 			test.EndedAt = &now
 			test.PendingSince = nil
 			test.PendingReason = ""
 			test.QueuePosition = 0
-			ownerSlotChanged = applyTerminalPlacementCleanupLocked(test, durable != nil && recordEffectivePlacementState(durable) == "in_window")
+			ownerSlotChanged = applyTerminalPlacementCleanupFromStatusLocked(test, prevStatus, durable != nil && recordEffectivePlacementState(durable) == "in_window")
 			if terminalStatus == "ABORTED" && transitioned {
 				if test.abortOrigin == "" {
 					test.abortOrigin = abortOrigin

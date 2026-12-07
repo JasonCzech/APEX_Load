@@ -2931,7 +2931,8 @@ func managedTestExclusivelyOwnedBySlot(test *ManagedTest, ownSlot int) bool {
 	if managedTestEffectiveOwnerSlot(test) != ownSlot {
 		return false
 	}
-	if ownSlot == 0 && managedTestEffectivePlacementState(test) == "granted" && test.grantSlot != 0 {
+	effPS := managedTestEffectivePlacementState(test)
+	if ownSlot == 0 && (test.executionSlot != 0 || effPS == "bound_idle" || (effPS == "granted" && test.grantSlot != 0)) {
 		return false
 	}
 	return true
@@ -2944,7 +2945,8 @@ func recordExclusivelyOwnedBySlot(record *storage.TestRecord, ownSlot int) bool 
 	if recordEffectiveOwnerSlot(record) != ownSlot {
 		return false
 	}
-	if ownSlot == 0 && recordEffectivePlacementState(record) == "granted" && record.GrantSlot != 0 {
+	effPS := recordEffectivePlacementState(record)
+	if ownSlot == 0 && (record.ExecutionSlot != 0 || effPS == "bound_idle" || (effPS == "granted" && record.GrantSlot != 0)) {
 		return false
 	}
 	return true

@@ -975,6 +975,9 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 		}
 	}
 	tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
+	if test.durableExecutionGeneration > 0 {
+		test.grantStateSeq = tr.grantStateSeq.Add(1)
+	}
 	tr.broadcastEvent("test_pending", cloneManagedTestLifecycleEvent(test))
 	return nil
 }
@@ -2061,6 +2064,9 @@ func (tr *TestRunner) persistManagedTestStartOutsideLockLocked(test *ManagedTest
 		test.durableExecutionGeneration = snapshot.record.ExecutionGeneration
 	}
 	test.Status = durableStatus
+	if test.durableExecutionGeneration > 0 && !isTerminalTestStatus(test.Status) {
+		test.grantStateSeq = tr.grantStateSeq.Add(1)
+	}
 	return true, nil
 }
 
@@ -2682,6 +2688,8 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 	}
 
 	report := cloneScriptShakeoutReport(outcome.Report)
+	prevStatusBeforeOutcome := test.Status
+	prevOwnerSlot := effectiveOwnerSlotForPlacement(test.placementState, prevStatusBeforeOutcome, test.executionSlot)
 	test.Status = desiredStatus
 	test.PendingSince = desiredPendingSince
 	test.PendingReason = desiredPendingReason
@@ -2690,26 +2698,45 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 	test.StartAuthorization = desiredStartAuthorization
 	test.validatedScriptShakeoutPass = desiredValidatedPass
 	test.validatedScriptShakeoutTerm = desiredValidatedTerm
-	if outcome.Report.Passed && outcome.ReleaseSlotPlacement {
+	releaseSlot := outcome.Report.Passed && outcome.ReleaseSlotPlacement &&
+		(strings.EqualFold(strings.TrimSpace(desiredStatus), "QUEUED") || strings.EqualFold(strings.TrimSpace(desiredStatus), "PENDING"))
+	if releaseSlot {
 		test.executionSlot = 0
 		test.durableExecutionGeneration = 0
 		test.intendedSlot = 0
 		test.placementState = "unbound"
-		test.grantSlot = 0
-		test.grantOwnerID = ""
-		test.grantGeneration = 0
-		test.grantID = ""
-		test.reservedVUsers = 0
+	} else if test.durableExecutionGeneration > 0 || test.executionSlot >= 1 {
+		test.placementState = "bound_idle"
+	} else {
+		test.placementState = "unbound"
 	}
+	test.grantSlot = 0
+	test.grantOwnerID = ""
+	test.grantGeneration = 0
+	test.grantID = ""
+	test.reservedVUsers = 0
+	if test.durableExecutionGeneration > 0 {
+		test.grantStateSeq = tr.grantStateSeq.Add(1)
+	}
+	ownerSlotChanged := managedTestEffectiveOwnerSlot(test) != prevOwnerSlot
 	test.pendingScriptShakeoutOutcome = nil
 	clearScriptShakeoutContextLocked(test)
 	releasePassiveExecutionFenceLocked(test)
 	tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, executionFence, executionGeneration)
 	if report.Passed {
 		tr.broadcastEvent("script_shakeout_passed", cloneManagedTestLifecycleEvent(test))
+	} else {
+		tr.broadcastEvent("script_shakeout_failed", cloneManagedTestLifecycleEvent(test))
+	}
+	if ownerSlotChanged && tr.fanoutStateChanged != nil {
+		hook := tr.fanoutStateChanged
+		tr.mu.Unlock()
+		hook()
+		tr.mu.Lock()
+	}
+	if report.Passed {
 		return nil
 	}
-	tr.broadcastEvent("script_shakeout_failed", cloneManagedTestLifecycleEvent(test))
 	return &ScriptShakeoutGateError{TestID: test.ID, Report: &report}
 }
 
@@ -3100,16 +3127,6 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		forceAbort = tr.upgradeExistingStopTeardownRetryIntent(id, forceAbort)
 	}
 
-	openInitialArchiveWindow := false
-	tr.mu.RLock()
-	if cur := tr.tests[id]; cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "INITIALIZING") {
-		openInitialArchiveWindow = true
-	}
-	tr.mu.RUnlock()
-	if openInitialArchiveWindow {
-		openInitialArchiveWindow = tr.hasOpenInitialArchiveWindow(id)
-	}
-
 	tr.mu.Lock()
 	test, ok := tr.tests[id]
 	if !ok {
@@ -3234,7 +3251,8 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		if test.Error == "" {
 			test.Error = "test cancelled before start"
 		}
-		ownerSlotChanged := applyTerminalPlacementCleanupLocked(test, openInitialArchiveWindow && strings.EqualFold(strings.TrimSpace(status), "INITIALIZING"))
+		wasInitializing := strings.EqualFold(strings.TrimSpace(status), "INITIALIZING")
+		ownerSlotChanged := applyTerminalPlacementCleanupFromStatusLocked(test, status, wasInitializing)
 		if err := tr.saveManagedTestRecord(test); err != nil {
 			test.Status = status
 			test.PendingSince = previousPendingSince
@@ -3275,7 +3293,9 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		eventSnapshot := cloneManagedTestFieldsLocked(test)
 		compactTerminalManagedTestLocked(test)
 		tr.mu.Unlock()
-		if ownerSlotChanged {
+		if wasInitializing {
+			tr.closeTerminalArchivePlacementWindowIfResolved(test.ID)
+		} else if ownerSlotChanged {
 			tr.notifyFanoutStateChanged()
 		}
 		if err := tr.syncScenarioScheduleLifecycleForTest(test.ID); err != nil {
@@ -7257,10 +7277,6 @@ func (tr *TestRunner) startManagedTestRun(test *ManagedTest, mge *engine.MultiGr
 
 func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error {
 	now := atMicrosecond(time.Now())
-	openInitialArchiveWindow := false
-	if test != nil {
-		openInitialArchiveWindow = tr.hasOpenInitialArchiveWindow(test.ID)
-	}
 	tr.mu.Lock()
 	// Startup work runs asynchronously. A stop or leadership-loss cleanup may
 	// have won while a backend was compiling scripts, dialing generators, or
@@ -7291,13 +7307,11 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 	test.EndedAt = &now
 	test.cancel = nil
 	test.executionCtx = nil
-	ownerSlotChanged := applyTerminalPlacementCleanupLocked(test, openInitialArchiveWindow)
+	applyTerminalPlacementCleanupFromStatusLocked(test, "INITIALIZING", true)
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	compactTerminalManagedTestLocked(test)
 	tr.mu.Unlock()
-	if ownerSlotChanged {
-		tr.notifyFanoutStateChanged()
-	}
+	tr.closeTerminalArchivePlacementWindowIfResolved(eventSnapshot.ID)
 	tr.finishLiveTables(test, "FAILED")
 	releaseErr := tr.releaseCapacityReservationForTerminalStatus(eventSnapshot.ID, "FAILED")
 	if releaseErr != nil && eventSnapshot.TimeslotID != nil {
@@ -7386,6 +7400,7 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 		return retryErr
 	}
 	tr.cancelAllVUserScaleRampsLocked(test)
+	prevStatus := test.Status
 	test.Status = finalStatus
 	test.PendingSince = nil
 	test.PendingReason = ""
@@ -7394,7 +7409,7 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	test.EndedAt = &endTime
 	test.cancel = nil
 	test.executionCtx = nil
-	ownerSlotChanged := applyTerminalPlacementCleanupLocked(test, keepWindowForArchive)
+	ownerSlotChanged := applyTerminalPlacementCleanupFromStatusLocked(test, prevStatus, keepWindowForArchive)
 	releasePassiveOperationTokenLocked(test)
 	clearDistributedRunSecretSnapshotsLocked(test)
 	// A local run's archive is published before the run is terminal in

@@ -2943,6 +2943,8 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	operationToken := current.passiveOperationToken
 	executionFence := current.executionFence
 	executionGeneration := current.executionGeneration
+	prevStatus := current.Status
+	wasInitializing := strings.EqualFold(strings.TrimSpace(prevStatus), "INITIALIZING")
 	now = atMicrosecond(now)
 	failedSnapshot := cloneManagedTestForReadLocked(current)
 	failedSnapshot.Status = "FAILED"
@@ -2974,6 +2976,10 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 		// use the missing-row-safe partial transition above.
 		persistErr = tr.saveManagedTestRecord(failedSnapshot)
 	}
+	openInitialArchiveWindow := false
+	if persistErr == nil && wasInitializing {
+		openInitialArchiveWindow = tr.hasOpenInitialArchiveWindow(testID)
+	}
 	var releaseErr error
 	if persistErr == nil && tr.reservationStore != nil && slotID != "" {
 		if clearErr := tr.releaseCapacityReservationBinding(testID, slotID); clearErr != nil {
@@ -3002,20 +3008,13 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 		tr.enqueueScheduledTestFailureRetry(test, now, message)
 		return true, retryErr
 	}
-	prevOwnerSlot := managedTestEffectiveOwnerSlot(current)
 	current.Status = "FAILED"
 	current.PendingSince = nil
 	current.PendingReason = ""
 	current.QueuePosition = 0
 	current.Error = message
 	current.EndedAt = cloneTimePtr(&now)
-	current.placementState = "completed"
-	current.grantSlot = 0
-	current.grantOwnerID = ""
-	current.grantGeneration = 0
-	current.grantID = ""
-	current.reservedVUsers = 0
-	ownerSlotChanged := managedTestEffectiveOwnerSlot(current) != prevOwnerSlot
+	ownerSlotChanged := applyTerminalPlacementCleanupFromStatusLocked(current, prevStatus, openInitialArchiveWindow)
 	if current.cancel != nil {
 		current.cancel()
 	}

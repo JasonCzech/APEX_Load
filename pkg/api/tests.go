@@ -246,7 +246,11 @@ func terminalOwnSlotMetadataStale(current *ManagedTest, record *storage.TestReco
 func ownSlotNonRunningPlacementStale(current *ManagedTest, record *storage.TestRecord) bool {
 	return current != nil && record != nil &&
 		current.cancel == nil && current.executionCtx == nil &&
-		cachedRunPlacementStale(current, record)
+		current.passiveOperationToken == "" && strings.TrimSpace(current.inFlightGrantToken) == "" &&
+		(cachedRunPlacementStale(current, record) ||
+			current.executionSlot != record.ExecutionSlot ||
+			current.durableExecutionGeneration != record.ExecutionGeneration ||
+			(current.Status != record.Status && isPreExecutionTestStatus(current.Status) && isPreExecutionTestStatus(record.Status)))
 }
 
 func (tr *TestRunner) populateForeignActiveLiveMetrics(managed *ManagedTest, includeHistory bool) {
@@ -308,7 +312,7 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 		current := tr.tests[record.ID]
 		ownedSlot := tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record))
 		preGrantRead := current != nil && sameStoredTestIdentity(current, record) && !isTerminalTestStatus(record.Status) &&
-			(current.inFlightGrantReservationVUsers > 0 || strings.TrimSpace(current.inFlightGrantToken) != "" || stalePreGrantStoredTestRead(current, record, readSeq))
+			(current.inFlightGrantReservationVUsers > 0 || strings.TrimSpace(current.inFlightGrantToken) != "" || current.passiveOperationToken != "" || stalePreGrantStoredTestRead(current, record, readSeq))
 		stale := !preGrantRead && ((!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && (terminalOwnSlotMetadataStale(current, record) || ownSlotNonRunningPlacementStale(current, record))))
 		if same := sameStoredTestIdentity(current, record); (same && !stale) || cachedRunOutranksStoredReadForSlotWithReadSeq(current, record, ownedSlot, readSeq) {
 			bindingChanged := same && !preGrantRead && applyStoredCapacityBindingLocked(current, record)
@@ -359,7 +363,7 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	ownedRecordSlot := tr.ownsExecutionSlot(record.ExecutionSlot)
 	ownedSlot := tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record))
 	preGrantRead := current != nil && sameStoredTestIdentity(current, record) && !isTerminalTestStatus(record.Status) &&
-		(current.inFlightGrantReservationVUsers > 0 || strings.TrimSpace(current.inFlightGrantToken) != "" || stalePreGrantStoredTestRead(current, record, readSeq))
+		(current.inFlightGrantReservationVUsers > 0 || strings.TrimSpace(current.inFlightGrantToken) != "" || current.passiveOperationToken != "" || stalePreGrantStoredTestRead(current, record, readSeq))
 	stale := !preGrantRead && ((!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && (terminalOwnSlotMetadataStale(current, record) || ownSlotNonRunningPlacementStale(current, record))))
 	if same := sameStoredTestIdentity(current, record); (same && !stale) || cachedRunOutranksStoredReadForSlotWithReadSeq(current, record, ownedSlot, readSeq) {
 		canonical = current
@@ -367,9 +371,15 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 		if same && !preGrantRead && !stringPtrEqual(current.FolderID, record.FolderID) {
 			current.FolderID = cloneStringPtr(record.FolderID)
 		}
-	} else if current == nil || (current.cancel == nil && current.executionCtx == nil && (!ownedRecordSlot || !runAdoptionPassInFlightLocked(current))) {
+	} else if current == nil || (current.cancel == nil && current.executionCtx == nil && current.passiveOperationToken == "" && strings.TrimSpace(current.inFlightGrantToken) == "" && (!ownedRecordSlot || !runAdoptionPassInFlightLocked(current))) {
 		prevOwnerSlot := -1
+		prevStatus, prevSlot, prevDurGen, prevPS, prevGrantID := "", -1, uint64(0), "", ""
 		if current != nil {
+			prevStatus = current.Status
+			prevSlot = current.executionSlot
+			prevDurGen = current.durableExecutionGeneration
+			prevPS = managedTestEffectivePlacementState(current)
+			prevGrantID = current.grantID
 			preserveLastGrantIDLocked(managed, current, record)
 			prevOwnerSlot = managedTestEffectiveOwnerSlot(current)
 			tr.removeRefKeyLocked(current.RefKey)
@@ -380,9 +390,7 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 			managed.lastGrantID = strings.TrimSpace(managed.grantID)
 			recordObservedGrantIDLocked(managed, managed.grantID)
 		}
-		if strings.EqualFold(strings.TrimSpace(managed.Status), "SHAKEOUT") && managed.durableExecutionGeneration > 0 && managed.grantStateSeq == 0 {
-			managed.grantStateSeq = tr.grantStateSeq.Add(1)
-		}
+		tr.bumpGrantStateSeqIfGenerationTrackedLocked(managed, prevStatus, prevSlot, prevDurGen, prevPS, prevGrantID)
 		if tr.storedHistoryCache != nil {
 			tr.storedHistoryCache.deleteTest(managed.ID)
 		}

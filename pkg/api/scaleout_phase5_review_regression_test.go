@@ -11737,3 +11737,408 @@ func TestPhase5Round29ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestPhase5Round30ReviewRegressions(t *testing.T) {
+	t.Run("staleStoredTestRead_converges_across_bound_idle_cross_slot_and_non_shakeout_sources", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r30-stale-read-bound-idle.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker1 := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		worker2 := startWP24ControllerNode(t, store, "ctrl-worker-2", keyPath)
+		acquireAndAwaitWP24Slot(t, worker1, 1)
+		acquireAndAwaitWP24Slot(t, worker2, 2)
+		defer cancelBackgroundSlots(
+			&primary.srv.testMirrorCancel,
+			&standby.srv.testMirrorCancel,
+			&worker1.srv.testMirrorCancel,
+			&worker2.srv.testMirrorCancel,
+		)
+
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		baseRec := func(status string) *storage.TestRecord {
+			var pendingSince *time.Time
+			if status == "PENDING" {
+				pendingSince = &now
+			}
+			return &storage.TestRecord{
+				ID:           "t-r30-bound-idle",
+				RefKey:       "ref-r30-bound-idle",
+				ProjectID:    storage.DefaultProjectID,
+				Name:         "R30 Bound Idle Convergence",
+				Status:       status,
+				TotalVUsers:  2,
+				Duration:     60,
+				StartTime:    now,
+				PendingSince: pendingSince,
+				Groups:       []any{map[string]any{"name": "g1", "vusers": 2}},
+			}
+		}
+
+		// 1) Cache has SHAKEOUT on slot 1 (gen=5), then slot 2 (gen=2 < 5) exits to SHAKEOUT_REVIEW bound_idle.
+		if err := store.SQLiteStore.SaveTest(baseRec("SHAKEOUT")); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[baseRec("SHAKEOUT").ID] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: 5, PlacementState: "in_window", GrantID: "g-r30-1",
+		}
+		store.qmu.Unlock()
+		primary.srv.runner.refreshTestProjectionFromStore("t-r30-bound-idle")
+
+		primary.srv.runner.mu.RLock()
+		preSeq := primary.srv.runner.tests["t-r30-bound-idle"].grantStateSeq
+		primary.srv.runner.mu.RUnlock()
+		if preSeq == 0 {
+			t.Fatal("expected initial SHAKEOUT snapshot to assign grantStateSeq > 0")
+		}
+
+		// Stale lower-gen read taken BEFORE preSeq must still be rejected.
+		staleBeforeSeq := baseRec("PENDING")
+		staleBeforeSeq.ExecutionSlot = 2
+		staleBeforeSeq.ExecutionGeneration = 1
+		staleBeforeSeq.PlacementState = "bound_idle"
+		primary.srv.runner.mu.RLock()
+		cur := primary.srv.runner.tests["t-r30-bound-idle"]
+		if !staleStoredTestReadWithReadSeq(cur, staleBeforeSeq, preSeq-1, true) {
+			primary.srv.runner.mu.RUnlock()
+			t.Fatal("expected pre-seq read (readSeq < grantStateSeq) to be rejected as stale")
+		}
+		primary.srv.runner.mu.RUnlock()
+
+		// DB moves to slot 2 gen=2 SHAKEOUT_REVIEW bound_idle; GetTest/refresh must converge cleanly.
+		if err := store.SQLiteStore.SaveTest(baseRec("SHAKEOUT_REVIEW")); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements["t-r30-bound-idle"] = wp32PlacementOverlay{
+			ExecutionSlot: 2, ExecutionGeneration: 2, PlacementState: "bound_idle",
+		}
+		store.qmu.Unlock()
+		snapReview, ok := primary.srv.runner.GetTest("t-r30-bound-idle")
+		if !ok || snapReview == nil || snapReview.Status != "SHAKEOUT_REVIEW" || snapReview.executionSlot != 2 || snapReview.durableExecutionGeneration != 2 {
+			t.Fatalf("expected SHAKEOUT -> cross-slot lower-gen bound_idle SHAKEOUT_REVIEW convergence, got ok=%v snap=%+v", ok, snapReview)
+		}
+
+		// 2) Cached SHAKEOUT_REVIEW with higher gen=5 moving to PENDING !ReleaseSlotPlacement bound_idle on slot 1 gen=1 (<5).
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests["t-r30-bound-idle"].durableExecutionGeneration = 5
+		primary.srv.runner.tests["t-r30-bound-idle"].grantStateSeq = primary.srv.runner.grantStateSeq.Add(1)
+		primary.srv.runner.mu.Unlock()
+		if err := store.SQLiteStore.SaveTest(baseRec("PENDING")); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements["t-r30-bound-idle"] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: 1, PlacementState: "bound_idle",
+		}
+		store.qmu.Unlock()
+		primary.srv.runner.refreshTestProjectionFromStore("t-r30-bound-idle")
+		primary.srv.runner.mu.RLock()
+		afterPending := primary.srv.runner.tests["t-r30-bound-idle"]
+		gotStatus, gotSlot, gotGen, gotPS := afterPending.Status, afterPending.executionSlot, afterPending.durableExecutionGeneration, afterPending.placementState
+		primary.srv.runner.mu.RUnlock()
+		if gotStatus != "PENDING" || gotSlot != 1 || gotGen != 1 || gotPS != "bound_idle" {
+			t.Fatalf("expected SHAKEOUT_REVIEW(slot2,gen5) -> PENDING(slot1,gen1,bound_idle), got status=%q slot=%d gen=%d ps=%q", gotStatus, gotSlot, gotGen, gotPS)
+		}
+
+		// 3) Cached PENDING(slot1,gen5) moving to QUEUED unbound (slot0,gen0).
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests["t-r30-bound-idle"].durableExecutionGeneration = 5
+		primary.srv.runner.tests["t-r30-bound-idle"].grantStateSeq = primary.srv.runner.grantStateSeq.Add(1)
+		primary.srv.runner.mu.Unlock()
+		if err := store.SQLiteStore.SaveTest(baseRec("QUEUED")); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements["t-r30-bound-idle"] = wp32PlacementOverlay{
+			ExecutionSlot: 0, ExecutionGeneration: 0, PlacementState: "unbound",
+		}
+		store.qmu.Unlock()
+		primary.srv.runner.refreshTestProjectionFromStore("t-r30-bound-idle")
+		primary.srv.runner.mu.RLock()
+		afterQueued := primary.srv.runner.tests["t-r30-bound-idle"]
+		gotStatus, gotSlot, gotGen, gotPS = afterQueued.Status, afterQueued.executionSlot, afterQueued.durableExecutionGeneration, afterQueued.placementState
+		primary.srv.runner.mu.RUnlock()
+		if gotStatus != "QUEUED" || gotSlot != 0 || gotGen != 0 || gotPS != "unbound" {
+			t.Fatalf("expected PENDING(slot1,gen5) -> QUEUED(slot0,gen0,unbound), got status=%q slot=%d gen=%d ps=%q", gotStatus, gotSlot, gotGen, gotPS)
+		}
+
+		// 4) Follower cache holding RUNNING must still reject stale pre-execution PENDING read even when readSeq >= grantStateSeq.
+		runningCache := &ManagedTest{
+			ID: "t-r30-running", RefKey: "ref-r30-running", ProjectID: storage.DefaultProjectID,
+			CreatedAt: now, Status: "RUNNING", executionSlot: 1, durableExecutionGeneration: 5,
+			placementState: "in_window", grantStateSeq: 1,
+		}
+		stalePendingRec := &storage.TestRecord{
+			ID: "t-r30-running", RefKey: "ref-r30-running", ProjectID: storage.DefaultProjectID,
+			StartTime: now, Status: "PENDING", ExecutionSlot: 0, ExecutionGeneration: 0, PlacementState: "unbound",
+		}
+		if !staleStoredTestReadWithReadSeq(runningCache, stalePendingRec, 100, true) {
+			t.Fatal("expected cached RUNNING run to reject stale unbound PENDING row")
+		}
+	})
+
+	t.Run("phase2_inline_shakeout_launch_unowned_post_commit_resolves_accepted_and_shutting_down_retryable", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r30-phase2-unowned.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		mt := &ManagedTest{
+			ID: "t-r30-phase2-unowned", RefKey: "ref-r30-phase2-unowned", ProjectID: storage.DefaultProjectID,
+			Name: "R30 Phase2 Unowned", Status: "INITIALIZING", TotalVUsers: 2, Duration: time.Minute,
+			CreatedAt: now, placementState: "in_window", executionSlot: 1, durableExecutionGeneration: wTerm.generation,
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name,
+			Status: "INITIALIZING", TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[mt.ID] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: wTerm.generation, PlacementState: "in_window",
+		}
+		store.qmu.Unlock()
+		worker.srv.runner.mu.Lock()
+		worker.srv.runner.tests[mt.ID] = mt
+		worker.srv.runner.mu.Unlock()
+
+		// 1) Phase 2 !owned after DB committed INITIALIZING/in_window must return Accepted=true, CommittedInWindow=true.
+		respCommitted := worker.srv.resolvePostCommitOwnershipLossGrantResponseWithPhase(mt.ID, "persist inline shakeout launch", errRunnerShuttingDown, true, true)
+		if !respCommitted.Accepted || !respCommitted.CommittedInWindow || respCommitted.RefusedPreWindow || respCommitted.OutcomeStatus != "INITIALIZING" {
+			t.Fatalf("expected Accepted=true CommittedInWindow=true OutcomeStatus=INITIALIZING, got %+v", respCommitted)
+		}
+
+		// 2) Phase 2 !owned when DB was rolled back/still SHAKEOUT and worker encountered errRunnerShuttingDown must remain retryable (never start_rejected).
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name,
+			Status: "SHAKEOUT", TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		respShuttingDown := worker.srv.resolvePostCommitOwnershipLossGrantResponseWithPhase(mt.ID, "persist inline shakeout launch", errRunnerShuttingDown, true, true)
+		if respShuttingDown.Accepted || !respShuttingDown.CommittedInWindow || respShuttingDown.ErrorCode != "start_admission_temporarily_unavailable" || respShuttingDown.RetryAfterSeconds != 1 {
+			t.Fatalf("expected retryable start_admission_temporarily_unavailable after errRunnerShuttingDown, got %+v", respShuttingDown)
+		}
+	})
+
+	t.Run("handleAbortCIRun_maps_stale_admission_evidence_to_503_retry_after", func(t *testing.T) {
+		server, store := newCIContractTestServer(t, ciRunSourceTestPolicy())
+		script := ciTestScript("https://api.example.test")
+		script.ID = "ci-abort-503-script"
+		script.ProjectID = "project-ci"
+		if _, err := server.runner.StoreScriptDurable(script); err != nil {
+			t.Fatalf("StoreScriptDurable: %v", err)
+		}
+		metadata := ciRunMetadata{
+			SchemaVersion: ciRunSchemaVersion, Source: ciTestRunSource("1"), ScriptIdentity: "script_id:" + script.ID,
+			PolicyRevision: ciRunSourceTestPolicy().Revision, IdempotencySHA: sha256String("abort-503-stale"),
+		}
+		materializationKey, err := encodeCIRunMetadata(metadata)
+		if err != nil {
+			t.Fatalf("encodeCIRunMetadata: %v", err)
+		}
+		testRun, err := server.runner.CreateTest(CreateTestRequest{
+			RequestedTestID: "d8ecf9b5-3a1b-4b4d-97a8-8c6f9f7aef33",
+			Name:            "CI abort 503 transition",
+			ProjectID:       "project-ci",
+			ScriptID:        script.ID,
+			VUsers:          1,
+			Duration:        "1m",
+			MaterializationKey: materializationKey,
+		})
+		if err != nil {
+			t.Fatalf("CreateTest: %v", err)
+		}
+		expiresAt := time.Now().Add(time.Hour)
+		account := &storage.ServiceAccount{
+			ID: "ci-abort-503-key", Name: "CI abort 503 key", Active: true, KeyHash: "ci-abort-503-key-hash",
+			ProjectRoles: map[string][]string{"project-ci": {RoleCIRunner}},
+			Scopes:       []string{"tests:run", "results:read"}, ExpiresAt: &expiresAt,
+		}
+		if err := store.SaveServiceAccount(account); err != nil {
+			t.Fatalf("SaveServiceAccount: %v", err)
+		}
+
+		server.runner.mu.Lock()
+		server.runner.tests[testRun.ID].inFlightGrantToken = "tok-r30-abort-503"
+		server.runner.mu.Unlock()
+		defer func() {
+			server.runner.mu.Lock()
+			if mt := server.runner.tests[testRun.ID]; mt != nil {
+				mt.inFlightGrantToken = ""
+			}
+			server.runner.mu.Unlock()
+		}()
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/ci/runs/"+testRun.ID+"/abort", strings.NewReader(`{"reason":"cancelled"}`))
+		req = withAuthenticatedContext(req, authResolution{ServiceAccount: &AuthenticatedServiceAccount{ID: account.ID, Scopes: append([]string(nil), account.Scopes...)}})
+		req.SetPathValue("id", testRun.ID)
+		resp := httptest.NewRecorder()
+		server.handleAbortCIRun(resp, req)
+
+		if resp.Code != http.StatusServiceUnavailable || resp.Header().Get("Retry-After") != "1" {
+			t.Fatalf("handleAbortCIRun status=%d Retry-After=%q body=%s, want 503 with Retry-After=1",
+				resp.Code, resp.Header().Get("Retry-After"), resp.Body.String())
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(resp.Body.Bytes(), &parsed); err != nil {
+			t.Fatalf("decode abort 503 response: %v", err)
+		}
+		if parsed["code"] != "test_lifecycle_transition_in_progress" {
+			t.Fatalf("expected code=test_lifecycle_transition_in_progress, got %#v", parsed)
+		}
+	})
+
+	t.Run("stopTest_initializing_concurrent_archive_intent_preserves_in_window_until_resolved", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r30-stop-init-intent.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		mt := &ManagedTest{
+			ID: "t-r30-stop-init", RefKey: "ref-r30-stop-init", ProjectID: storage.DefaultProjectID,
+			Name: "R30 Stop Init Intent", Status: "INITIALIZING", TotalVUsers: 2, Duration: time.Minute,
+			CreatedAt: now, placementState: "in_window", executionSlot: 1, durableExecutionGeneration: wTerm.generation,
+			executionFence: wTerm.ownerID, executionGeneration: wTerm.generation,
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name,
+			Status: "INITIALIZING", TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[mt.ID] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: wTerm.generation, PlacementState: "in_window",
+		}
+		store.qmu.Unlock()
+		if intent, created, err := store.PrepareRunArchiveCollection(mt.ID, mt.ProjectID, now, map[string]string{"gen-1:9090": strings.Repeat("a", 64)}, "", ""); err != nil || !created || intent == nil {
+			t.Fatalf("PrepareRunArchiveCollection: created=%v intent=%v err=%v", created, intent, err)
+		}
+		worker.srv.runner.mu.Lock()
+		worker.srv.runner.tests[mt.ID] = mt
+		worker.srv.runner.mu.Unlock()
+
+		var completedGap atomic.Bool
+		worker.srv.runner.mu.Lock()
+		prevHook := worker.srv.runner.fanoutStateChanged
+		worker.srv.runner.fanoutStateChanged = func() {
+			worker.srv.runner.mu.RLock()
+			if cur := worker.srv.runner.tests[mt.ID]; cur != nil && cur.placementState != "in_window" {
+				completedGap.Store(true)
+			}
+			worker.srv.runner.mu.RUnlock()
+			if prevHook != nil {
+				prevHook()
+			}
+		}
+		worker.srv.runner.mu.Unlock()
+
+		if err := worker.srv.runner.StopTest(mt.ID); err != nil {
+			t.Fatalf("first StopTest on worker INITIALIZING with open archive intent: %v", err)
+		}
+		if completedGap.Load() {
+			t.Fatal("observed fanoutStateChanged while placementState dropped from in_window during open archive window")
+		}
+		worker.srv.runner.mu.RLock()
+		gotStatus, gotPS, gotOwner := mt.Status, mt.placementState, managedTestEffectiveOwnerSlot(mt)
+		worker.srv.runner.mu.RUnlock()
+		if gotStatus != "ABORTED" || gotPS != "in_window" || gotOwner != 1 {
+			t.Fatalf("expected ABORTED in_window on slot 1, got status=%q ps=%q owner=%d", gotStatus, gotPS, gotOwner)
+		}
+		// Idempotent repeat StopTest on worker slot must succeed (no errWrongExecutionSlot).
+		if err := worker.srv.runner.StopTest(mt.ID); err != nil {
+			t.Fatalf("repeat StopTest on worker slot while archive window open: %v", err)
+		}
+	})
+
+	t.Run("failScheduledTestBeforeLaunch_initializing_preserves_open_archive_window", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r30-failsched-init.db"))
+		_, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel)
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		mtOpen := &ManagedTest{
+			ID: "t-r30-failsched-open", RefKey: "ref-r30-failsched-open", ProjectID: storage.DefaultProjectID,
+			Name: "R30 FailSched Open", Status: "INITIALIZING", TotalVUsers: 2, Duration: time.Minute,
+			CreatedAt: now, placementState: "in_window", executionSlot: 1, durableExecutionGeneration: 2,
+			executionFence: "dead-worker-owner",
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mtOpen.ID, RefKey: mtOpen.RefKey, ProjectID: mtOpen.ProjectID, Name: mtOpen.Name,
+			Status: "INITIALIZING", TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[mtOpen.ID] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: 2, PlacementState: "in_window",
+		}
+		store.qmu.Unlock()
+		if intent, created, err := store.PrepareRunArchiveCollection(mtOpen.ID, mtOpen.ProjectID, now, map[string]string{"gen-1:9090": strings.Repeat("a", 64)}, "", ""); err != nil || !created || intent == nil {
+			t.Fatalf("PrepareRunArchiveCollection: created=%v intent=%v err=%v", created, intent, err)
+		}
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[mtOpen.ID] = mtOpen
+		failedOpen, failErr := primary.srv.runner.failScheduledTestBeforeLaunchIfStatusAndTermLocked(mtOpen, now, "orphaned worker INITIALIZING", "INITIALIZING", &pTerm)
+		gotPSOpen, gotOwnerOpen := mtOpen.placementState, managedTestEffectiveOwnerSlot(mtOpen)
+		primary.srv.runner.mu.Unlock()
+		if failErr != nil || !failedOpen {
+			t.Fatalf("failScheduledTestBeforeLaunchIfStatusAndTermLocked open: failed=%v err=%v", failedOpen, failErr)
+		}
+		if gotPSOpen != "in_window" || gotOwnerOpen != 1 {
+			t.Fatalf("expected orphaned INITIALIZING with open archive window to retain placementState=in_window owner=1, got ps=%q owner=%d", gotPSOpen, gotOwnerOpen)
+		}
+	})
+
+	t.Run("getTestSnapshot_preserves_inflight_passiveOperationToken_handle_over_lagging_db_row", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r30-passive-token-snap.db"))
+		_, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel)
+
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: "t-r30-passive-tok", RefKey: "ref-r30-passive-tok", ProjectID: storage.DefaultProjectID,
+			Name: "R30 Passive Token", Status: "QUEUED", TotalVUsers: 2, Duration: 60, StartTime: now,
+			Groups: []any{map[string]any{"name": "g1", "vusers": 2}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		mt := &ManagedTest{
+			ID: "t-r30-passive-tok", RefKey: "ref-r30-passive-tok", ProjectID: storage.DefaultProjectID,
+			Name: "R30 Passive Token", Status: "PENDING", TotalVUsers: 2, Duration: time.Minute,
+			CreatedAt: now, placementState: "unbound", passiveOperationToken: "tok-passive-pending",
+		}
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[mt.ID] = mt
+		primary.srv.runner.mu.Unlock()
+
+		snap, ok := primary.srv.runner.GetTest(mt.ID)
+		if !ok || snap == nil || snap.Status != "PENDING" {
+			t.Fatalf("expected GetTest snapshot to preserve in-flight PENDING state, got ok=%v snap=%+v", ok, snap)
+		}
+		primary.srv.runner.mu.RLock()
+		cur := primary.srv.runner.tests[mt.ID]
+		primary.srv.runner.mu.RUnlock()
+		if cur != mt || cur.passiveOperationToken != "tok-passive-pending" {
+			t.Fatalf("expected in-flight passiveOperationToken handle pointer preserved in tr.tests, cur=%p mt=%p", cur, mt)
+		}
+	})
+}

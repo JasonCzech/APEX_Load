@@ -994,6 +994,10 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 				writeRunStopRecordRetry(w, "failed to abort CI run: ", err)
 				return
 			}
+			if errors.Is(err, errStartAdmissionEvidenceStale) {
+				writeScaleOutUnavailable(w, true, "test_lifecycle_transition_in_progress", 1, "failed to abort CI run: "+err.Error())
+				return
+			}
 			if errors.Is(err, errNotExecutionLeader) {
 				writeNotExecutionLeader(w, "", err)
 				return
