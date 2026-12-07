@@ -27,6 +27,9 @@ func (s *Server) buildAIExplainResponse(req AIExplainRequest, provider string, p
 	case "script":
 		script := req.Script
 		if script == nil {
+			if s.runner != nil {
+				s.runner.refreshScriptsForHARead(true)
+			}
 			stored, ok := s.runner.GetScript(strings.TrimSpace(req.TargetID))
 			if !ok || stored == nil || stored.Script == nil {
 				return response, fmt.Errorf("script not found")
@@ -40,6 +43,9 @@ func (s *Server) buildAIExplainResponse(req AIExplainRequest, provider string, p
 		if req.Scenario != nil {
 			response.Summary, response.Sections, response.Citations, response.NextActions = explainScenarioDraft(*req.Scenario)
 		} else {
+			if s.runner != nil {
+				s.runner.refreshScenariosForHARead(true)
+			}
 			scenario, ok := s.runner.GetScenario(strings.TrimSpace(req.TargetID))
 			if !ok || scenario == nil {
 				return response, fmt.Errorf("scenario not found")

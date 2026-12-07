@@ -3981,6 +3981,9 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 				adjs = append(adjs, prevAdj)
 			}
 			merged := tr.ensureQuotaShrinkAdjustment(id, floor, true, adjs...)
+			// Floor is computed under lockTestScaleQuota; clear any stale raiseSeq so
+			// another group's intervening scale-up does not block this shrink.
+			merged.raiseSeq = 0
 			tr.releaseRuntimeQuotaAdjustmentBestEffort(merged, floor, false)
 		}
 		return nil, nil
@@ -4071,6 +4074,9 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 				adjs = append(adjs, prevAdj)
 			}
 			merged := tr.ensureQuotaShrinkAdjustment(id, floor, true, adjs...)
+			// Floor is computed under lockTestScaleQuota; clear any stale raiseSeq so
+			// another group's intervening scale-up does not block this shrink.
+			merged.raiseSeq = 0
 			tr.releaseRuntimeQuotaAdjustmentBestEffort(merged, floor, false)
 		}
 		return nil, nil
@@ -4879,6 +4885,7 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 	projectID := normalizeProjectID(test.ProjectID)
 	tr.mu.Unlock()
 	if hasPrevRampAdj && floorAfter < curReserved && !opts.deferQuotaRelease {
+		prevRampAdj.raiseSeq = 0
 		tr.releaseRuntimeQuotaAdjustmentBestEffort(prevRampAdj, floorAfter, false)
 	}
 	releaseQuotaLock()
@@ -4926,6 +4933,7 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 				if hasPrevRampAdj && releaseAdj.previousReserved > floor {
 					releaseAdj.previousReserved = floor
 				}
+				releaseAdj.raiseSeq = 0
 				tr.releaseRuntimeQuotaAdjustmentBestEffort(releaseAdj, floor, false)
 				unlockRelQuota()
 			}
@@ -5345,6 +5353,9 @@ func (tr *TestRunner) finishVUserScaleRamp(id string, groupName string, ramp *vu
 		if needShrink && adj.previousReserved > floor {
 			adj.previousReserved = floor
 		}
+		// Recompute shrink against the live sequence so another group's ramp
+		// increase does not reject this ramp's completion release.
+		adj.raiseSeq = 0
 	}
 	tr.mu.Unlock()
 	if needShrink {
@@ -7676,6 +7687,13 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				}
 				grantReq, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), pendingID, *selection.Candidate, StartTestOptions{excludeScheduleID: sourceScheduleID}, leaseTerm)
 				if grantErr != nil {
+					var grantUnavailable *remoteGrantAdmissionUnavailableError
+					if errors.As(grantErr, &grantUnavailable) {
+						deferredPending[pendingID] = struct{}{}
+						deferredRetryable = true
+						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+						continue
+					}
 					if errors.Is(grantErr, errNotExecutionLeader) || errors.Is(grantErr, errStartAdmissionEvidenceStale) {
 						return grantErr
 					}
@@ -8009,6 +8027,9 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			continue
 		}
 		if err := tr.refreshTestCapacityBindingFromStore(pendingID); err != nil {
+			if errors.Is(err, errStoredTestMissing) || errors.Is(err, errStoredTestTransitionFenced) {
+				continue
+			}
 			return err
 		}
 		sourceScheduleID, sourceScheduleErr := tr.scenarioScheduleIDForTest(pendingID)

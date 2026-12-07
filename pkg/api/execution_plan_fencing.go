@@ -679,8 +679,8 @@ func executionPlanStagedRunAbortedEvent(record *storage.TestRecord, abortOrigin 
 }
 
 func (tr *TestRunner) startExecutionPlanTestWithTerm(testID string, term executionLeaseTerm) error {
-	if !tr.executionLeaseTermCurrent(term) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	if tr.beforeExecutionPlanStartMutation != nil {
 		tr.beforeExecutionPlanStartMutation()
@@ -701,8 +701,11 @@ func (tr *TestRunner) startExecutionPlanTestWithTerm(testID string, term executi
 	if err := tr.startTestUnlessNoUsableGenerator(testID, opts, &term); err != nil {
 		return err
 	}
-	if !tr.executionLeaseTermCurrent(term) {
-		return errNotExecutionLeader
+	// The run has already started cleanly on this term: only hand off to recovery
+	// when the lease term has genuinely ended; a transient lease-read error while
+	// local leadership still holds must not discard seqPlanRuns/seqPlanByTest.
+	if err := tr.requireExecutionLeaseTermCurrent(term); errors.Is(err, errNotExecutionLeader) {
+		return err
 	}
 	return nil
 }

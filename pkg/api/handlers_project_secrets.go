@@ -569,6 +569,9 @@ func (s *Server) handleRotateProjectSecret(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleScriptSecretStatus(w http.ResponseWriter, r *http.Request) {
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(r.PathValue("id"))
 	if !ok || stored == nil || stored.Script == nil {
 		writeError(w, http.StatusNotFound, "script not found")

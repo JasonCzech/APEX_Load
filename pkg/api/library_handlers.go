@@ -647,6 +647,10 @@ func (s *Server) handleLibraryRemoteCatalog(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	if s.runner != nil && len(catalog.Items) > 0 {
+		s.runner.refreshScriptsForHARead(true)
+		s.runner.refreshScenariosForHARead(true)
+	}
 	for i := range catalog.Items {
 		// Synchronization links are owned by the local destination project. The
 		// remote project ID is only the outbound catalog scope and may differ.

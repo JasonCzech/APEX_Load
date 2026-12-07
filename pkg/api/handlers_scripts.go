@@ -499,6 +499,9 @@ func writePrivateScriptExport(path string, data []byte) error {
 // Returns the script JSON as a downloadable file.
 func (s *Server) handleDownloadScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")

@@ -1283,12 +1283,22 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 		}
 		tr.AttributeTestExecutionPlanApproval(test.ID, approval)
 
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return errNotExecutionLeader
+		if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+			if errors.Is(err, errNotExecutionLeader) {
+				return errNotExecutionLeader
+			}
+			tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return errExecutionPlanRunRecoveryHandoff{err: err}
 		}
 		if err := tr.startExecutionPlanTestWithTerm(test.ID, leaseTerm); err != nil {
-			if errors.Is(err, errNotExecutionLeader) || !tr.executionLeaseTermCurrent(leaseTerm) {
+			if errors.Is(err, errNotExecutionLeader) {
 				return errNotExecutionLeader
+			}
+			if errors.Is(err, errStartAdmissionEvidenceStale) && !executionPlanStartDeferred(err) {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: err}
 			}
 			if executionPlanStartDeferred(err) {
 				// Refused before admission for a passing reason (no usable

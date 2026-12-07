@@ -158,6 +158,9 @@ func bindDraftReplayRequestScript(w http.ResponseWriter, script *dsl.Script, pro
 
 func (s *Server) loadAuthorizedReplayStoredScript(w http.ResponseWriter, r *http.Request) (*StoredScript, bool) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")

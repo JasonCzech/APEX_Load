@@ -1986,6 +1986,16 @@ func (tr *TestRunner) GetSystemSettings() SystemSettings {
 	return cloneSystemSettings(tr.settings)
 }
 
+// GetSystemSettingsDurable forces a store refresh before returning settings so
+// settings reads, diagnostics, and credential operations on any HA replica do
+// not observe the 2-second auth-middleware throttle window.
+func (tr *TestRunner) GetSystemSettingsDurable() SystemSettings {
+	tr.refreshSystemSettingsFromStore(true)
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	return cloneSystemSettings(tr.settings)
+}
+
 // systemSettingsFromStoredValue decodes the durable value observed inside a
 // capacity-fenced transaction. It mirrors the HA refresh compatibility defaults
 // so the transaction evaluates exactly the settings snapshot that will govern

@@ -439,8 +439,8 @@ func (tr *TestRunner) rollBackAbandonedParallelExecutionPlanRun(run *storage.Exe
 	if run == nil {
 		return nil
 	}
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return err
 	}
 	if run.Status == "running" && run.TransitionToken != abandonedParallelMaterializationTransitionToken {
 		marked := cloneExecutionPlanRunRecord(run)
@@ -496,8 +496,8 @@ func (tr *TestRunner) closeStoppedParallelExecutionPlanRun(run *storage.Executio
 	if run == nil {
 		return nil
 	}
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return err
 	}
 	detail := firstNonEmpty(executionPlanRunStopDetailOf(run.Entries), executionPlanRunStopDetail)
 	stopped := cloneExecutionPlanRunRecord(run)
@@ -537,8 +537,8 @@ func (tr *TestRunner) failInterruptedParallelExecutionPlanRun(run *storage.Execu
 	if run == nil {
 		return nil
 	}
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return err
 	}
 	if run.TransitionToken == abandonedParallelMaterializationTransitionToken || tr.parallelMaterializationAbandoned(run.ID) {
 		return tr.rollBackAbandonedParallelExecutionPlanRun(run, leaseTerm)
@@ -798,8 +798,11 @@ func (tr *TestRunner) rehydrateSequentialExecutionPlanRun(run *storage.Execution
 		}
 	}
 
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return sequentialPlanRecoveryAction{}, false, err
+	}
 	tr.seqMu.Lock()
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	if !tr.holdsExecutionLeadership() {
 		// A pass of an ended term never replaces state: the state may be the
 		// current term's.
 		tr.seqMu.Unlock()
@@ -1049,10 +1052,10 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 			return tr.failRecoveredSequentialEntry(action, "recovered test governance validation failed: "+validationErr.Error())
 		}
 		if err := tr.startExecutionPlanTestWithTerm(action.test.ID, action.leaseTerm); err != nil {
-			if errors.Is(err, errNotExecutionLeader) || executionPlanStartDeferred(err) {
-				// A deferred start (no usable generator, or the fence
-				// headroom) is retryable: the test stays QUEUED and the outer
-				// recovery retry rehydrates and starts it again.
+			if errors.Is(err, errNotExecutionLeader) || errors.Is(err, errStartAdmissionEvidenceStale) || executionPlanStartDeferred(err) {
+				// A deferred start (no usable generator, fence headroom, or
+				// transient lease-read retry) keeps the test QUEUED so the
+				// outer recovery retry rehydrates and starts it again.
 				return err
 			}
 			if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.test.ID, err.Error(), action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {

@@ -70,6 +70,8 @@ func validateAndApplyTimeslotEvidenceLocked(reservation *storage.CapacityReserva
 	return nil
 }
 
+var errCapacityBindingRejected = errors.New("capacity timeslot binding rejected")
+
 func capacityBindingResultError(result storage.CapacityBindingResult) error {
 	switch result {
 	case storage.CapacityBindingBound:
@@ -77,27 +79,27 @@ func capacityBindingResultError(result storage.CapacityBindingResult) error {
 	case storage.CapacityBindingFenced:
 		return errNotExecutionLeader
 	case storage.CapacityBindingReservationMissing:
-		return fmt.Errorf("timeslot not found")
+		return fmt.Errorf("%w: timeslot not found", errCapacityBindingRejected)
 	case storage.CapacityBindingTestMissing:
-		return fmt.Errorf("test not found")
+		return fmt.Errorf("%w: test not found", errCapacityBindingRejected)
 	case storage.CapacityBindingReservationUnapproved:
-		return fmt.Errorf("timeslot must be approved before it can be bound")
+		return fmt.Errorf("%w: timeslot must be approved before it can be bound", errCapacityBindingRejected)
 	case storage.CapacityBindingReservationBound:
-		return fmt.Errorf("timeslot is no longer bindable (already bound or not approved)")
+		return fmt.Errorf("%w: timeslot is no longer bindable (already bound or not approved)", errCapacityBindingRejected)
 	case storage.CapacityBindingTestBound:
-		return fmt.Errorf("test is already bound to a capacity timeslot")
+		return fmt.Errorf("%w: test is already bound to a capacity timeslot", errCapacityBindingRejected)
 	case storage.CapacityBindingProjectMismatch:
-		return fmt.Errorf("test belongs to a different project than the timeslot")
+		return fmt.Errorf("%w: test belongs to a different project than the timeslot", errCapacityBindingRejected)
 	case storage.CapacityBindingWindowMismatch:
-		return fmt.Errorf("the run window does not fit within the reserved timeslot")
+		return fmt.Errorf("%w: the run window does not fit within the reserved timeslot", errCapacityBindingRejected)
 	case storage.CapacityBindingCapacityExceeded:
-		return fmt.Errorf("the run requests more VUsers than the timeslot allows (the slot reserves only its approved VUser capacity)")
+		return fmt.Errorf("%w: the run requests more VUsers than the timeslot allows (the slot reserves only its approved VUser capacity)", errCapacityBindingRejected)
 	case storage.CapacityBindingTestNotBindable:
-		return fmt.Errorf("test status cannot be bound to a capacity timeslot")
+		return fmt.Errorf("%w: test status cannot be bound to a capacity timeslot", errCapacityBindingRejected)
 	case storage.CapacityBindingTestExists:
-		return fmt.Errorf("test already exists")
+		return fmt.Errorf("%w: test already exists", errCapacityBindingRejected)
 	default:
-		return fmt.Errorf("capacity timeslot binding failed (%s)", result)
+		return fmt.Errorf("%w: capacity timeslot binding failed (%s)", errCapacityBindingRejected, result)
 	}
 }
 
@@ -173,8 +175,8 @@ func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseT
 	if test == nil {
 		return fmt.Errorf("test is required")
 	}
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return err
 	}
 	if test.TimeslotID == nil || strings.TrimSpace(*test.TimeslotID) == "" {
 		if tr.testStore == nil {
@@ -205,8 +207,10 @@ func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseT
 				if lookupErr == nil && stored != nil {
 					return fmt.Errorf("%w: test %s", errTestIdentityCollision, test.ID)
 				}
-				if lastErr == nil && errors.Is(lookupErr, sql.ErrNoRows) && !tr.executionLeaseTermCurrent(leaseTerm) {
-					return errNotExecutionLeader
+				if lastErr == nil && errors.Is(lookupErr, sql.ErrNoRows) {
+					if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+						return termErr
+					}
 				}
 				if lastErr == nil {
 					lastErr = lookupErr
@@ -214,6 +218,12 @@ func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseT
 				if attempt+1 < durableTransitionAttempts {
 					time.Sleep(durableTransitionRetryDelay)
 				}
+			}
+			if lastErr == nil {
+				if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+					return termErr
+				}
+				return errNotExecutionLeader
 			}
 			return lastErr
 		}

@@ -320,6 +320,7 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error())
 		return
 	}
+	targetMovesWithPool := false
 	if oldSlot != existing.ExecutionSlot && existing.ExecutionTargetID != "" {
 		targetStore, tOk := s.store.(storage.ExecutionTargetStore)
 		if !tOk {
@@ -331,20 +332,23 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("execution target %q could not be loaded", existing.ExecutionTargetID))
 			return
 		}
-		if existing.ExecutionTargetID != oldTargetID || et.ExecutionSlot != oldSlot {
-			writeError(w, http.StatusConflict, fmt.Sprintf("fleet pool execution_slot %d does not match execution target %q execution_slot %d", existing.ExecutionSlot, et.Name, et.ExecutionSlot))
-			return
-		}
-		sharedPools, lErr := targetStore.ListFleetPoolsForExecutionTarget(existing.ExecutionTargetID)
-		if lErr != nil {
-			writeError(w, http.StatusInternalServerError, fmt.Sprintf("list pools for execution target %q: %v", existing.ExecutionTargetID, lErr))
-			return
-		}
-		for _, p := range sharedPools {
-			if p != nil && p.ID != existing.ID {
-				writeError(w, http.StatusConflict, fmt.Sprintf("execution target %q is shared with fleet pool %q and cannot move across execution slots", existing.ExecutionTargetID, p.Name))
+		if et.ExecutionSlot != existing.ExecutionSlot {
+			if existing.ExecutionTargetID != oldTargetID || et.ExecutionSlot != oldSlot {
+				writeError(w, http.StatusConflict, fmt.Sprintf("fleet pool execution_slot %d does not match execution target %q execution_slot %d", existing.ExecutionSlot, et.Name, et.ExecutionSlot))
 				return
 			}
+			sharedPools, lErr := targetStore.ListFleetPoolsForExecutionTarget(existing.ExecutionTargetID)
+			if lErr != nil {
+				writeError(w, http.StatusInternalServerError, fmt.Sprintf("list pools for execution target %q: %v", existing.ExecutionTargetID, lErr))
+				return
+			}
+			for _, p := range sharedPools {
+				if p != nil && p.ID != existing.ID {
+					writeError(w, http.StatusConflict, fmt.Sprintf("execution target %q is shared with fleet pool %q and cannot move across execution slots", existing.ExecutionTargetID, p.Name))
+					return
+				}
+			}
+			targetMovesWithPool = true
 		}
 	}
 	if status, err := s.validatePoolColocation(existing); err != nil {
@@ -387,7 +391,7 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 	}
 	if oldSlot != existing.ExecutionSlot {
 		movedTargetID := ""
-		if oldTargetID != "" && existing.ExecutionTargetID == oldTargetID {
+		if targetMovesWithPool {
 			movedTargetID = oldTargetID
 		}
 		rebindStatus, rebindErr := s.updateAndRebindIdleFleetPoolSlot(r, existing, expectedUpdatedAt, oldSlot, movedTargetID, req.Members != nil, req.Members)

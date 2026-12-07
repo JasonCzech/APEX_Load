@@ -21,6 +21,9 @@ func (s *Server) resolveAIRepairScript(req AIRepairRequest) (*dsl.Script, AIRepa
 		return session.Draft, AIRepairTarget{Type: "authoring_session", ID: session.ID, Name: session.Name}, nil
 	}
 	if strings.TrimSpace(req.ScriptID) != "" {
+		if s.runner != nil {
+			s.runner.refreshScriptsForHARead(true)
+		}
 		stored, ok := s.runner.GetScript(strings.TrimSpace(req.ScriptID))
 		if !ok || stored == nil || stored.Script == nil {
 			return nil, AIRepairTarget{}, fmt.Errorf("script not found")

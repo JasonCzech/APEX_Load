@@ -120,7 +120,7 @@ func (s *Server) libraryCatalogPage(projectID string, kind string, offset int, l
 	}
 	s.runner.mu.RUnlock()
 	scripts, scenarios = s.runner.filterPublishedLibraryAssets(scripts, scenarios, projectID, nil)
-	s.runner.refreshTestsForHARead()
+	s.runner.refreshTestsForHAReadMode(kind == "" || kind == "result")
 	s.runner.refreshReadMetadataForTestList()
 
 	selected, total := func() ([]libraryCatalogCandidate, int) {

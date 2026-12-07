@@ -415,6 +415,10 @@ func (tr *TestRunner) cloneTestSnapshotLocked(test *ManagedTest, includeHistory 
 }
 
 func (tr *TestRunner) refreshTestsForHARead() {
+	tr.refreshTestsForHAReadMode(false)
+}
+
+func (tr *TestRunner) refreshTestsForHAReadMode(force bool) {
 	if tr == nil || tr.leadership == nil || tr.testStore == nil {
 		return
 	}
@@ -426,7 +430,11 @@ func (tr *TestRunner) refreshTestsForHARead() {
 	// polling cadence. testReloadMu is still taken around the reload itself so a
 	// follower read cannot interleave with the full reconciliation leadership
 	// acquisition performs through reloadStoredTests.
-	if err := tr.haTestRefresh.refresh(haTestRefreshInterval, func() error {
+	interval := haTestRefreshInterval
+	if force {
+		interval = 0
+	}
+	if err := tr.haTestRefresh.refresh(interval, func() error {
 		tr.testReloadMu.Lock()
 		defer tr.testReloadMu.Unlock()
 		return tr.refreshStoredTestsForFollowerLocked()

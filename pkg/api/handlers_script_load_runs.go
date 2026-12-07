@@ -48,6 +48,9 @@ func (s *Server) handleListScriptLoadRuns(w http.ResponseWriter, r *http.Request
 		}
 		limit = parsed
 	}
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(r.PathValue("id"))
 	if !ok || stored == nil || stored.Script == nil {
 		writeError(w, http.StatusNotFound, "script not found")

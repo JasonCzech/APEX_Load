@@ -77,8 +77,8 @@ func (tr *TestRunner) recoverQueuedCIRuns() error {
 	}
 	var recoveryErr error
 	for _, candidate := range scheduled {
-		if !tr.executionLeaseTermCurrent(term) {
-			return errNotExecutionLeader
+		if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+			return err
 		}
 		occurrence, err := occurrenceStore.GetScenarioScheduleOccurrenceByTestID(candidate.id)
 		if err != nil {
@@ -106,8 +106,11 @@ func (tr *TestRunner) recoverQueuedCIRun(id string) error {
 }
 
 func (tr *TestRunner) recoverQueuedCIRunWithTerm(id string, term executionLeaseTerm) error {
-	if tr == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil {
 		return errNotExecutionLeader
+	}
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)

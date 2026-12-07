@@ -225,7 +225,7 @@ func newTestRunnerSystemSettingsService(runner *TestRunner) systemSettingsServic
 }
 
 func (s *testRunnerSystemSettingsService) Get() SystemSettings {
-	return s.runner.GetSystemSettings()
+	return s.runner.GetSystemSettingsDurable()
 }
 
 func (s *testRunnerSystemSettingsService) Update(requested SystemSettings, rawBody []byte, expectedRevision string, beforeCommit systemSettingsBeforeCommit) (systemSettingsUpdateResult, error) {

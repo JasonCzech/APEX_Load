@@ -439,6 +439,9 @@ func (s *Server) handleAIAgentChat(w http.ResponseWriter, r *http.Request) {
 	if req.Script != nil {
 		sourceScript = req.Script
 	} else if id := strings.TrimSpace(req.ScriptID); id != "" {
+		if s.runner != nil {
+			s.runner.refreshScriptsForHARead(true)
+		}
 		stored, ok := s.runner.GetScript(id)
 		if !ok || stored == nil || stored.Script == nil {
 			writeError(w, http.StatusNotFound, "script not found")

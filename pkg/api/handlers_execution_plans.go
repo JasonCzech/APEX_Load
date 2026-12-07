@@ -997,7 +997,7 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 	collected := make([]admissionOutcome, 0, len(candidates))
 	deferred := make([]admissionOutcome, 0)
 	for outcome := range outcomes {
-		if errors.Is(outcome.err, errNotExecutionLeader) {
+		if errors.Is(outcome.err, errNotExecutionLeader) || errors.Is(outcome.err, errStartAdmissionEvidenceStale) {
 			return outcome.err
 		}
 		var grantUnavailable *remoteGrantAdmissionUnavailableError

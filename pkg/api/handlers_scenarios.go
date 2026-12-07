@@ -151,6 +151,9 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	s.recordAuditEvent(r, "scenario.create", "success", "scenario", scenario.ID, scenario.ProjectID, map[string]any{"name": scenario.Name, "duration": scenario.Duration})
 	markAuthoringReceiptVersion(w, receipt)
 	response := maskStoredScenarioForEditor(scenario)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	response.IgnoredRuntimeFields = ignoredRuntimeFields
 	// The created baseline and its strong tag let an editor save next without
@@ -219,13 +222,10 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 		s.writeScenarioAuthoringView(w, r, views)
 		return
 	}
-	scenario, ok := s.runner.GetScenario(r.PathValue("id"))
-	if !ok {
-		// Force an authoritative refresh before reporting 404 in case another
-		// controller created or updated this scenario within the 250ms HA window.
+	if s.runner != nil {
 		s.runner.refreshScenariosForHARead(true)
-		scenario, ok = s.runner.GetScenario(r.PathValue("id"))
 	}
+	scenario, ok := s.runner.GetScenario(r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "scenario not found")
 		return
@@ -256,6 +256,9 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := maskStoredScenarioForEditor(scenario)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	if snapshot != nil {
 		attachScenarioAuthoringValidator(w, response, scenario, snapshot)
@@ -400,6 +403,9 @@ func (s *Server) handleUpdateScenario(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := maskStoredScenarioForEditor(scenario)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	response.IgnoredRuntimeFields = ignoredRuntimeFields
 	if committed != nil {
@@ -422,6 +428,9 @@ func (s *Server) scenarioRequestProjectID(req CreateScenarioRequest) (string, er
 	hasExplicitProject := projectID != ""
 	if projectID != "" {
 		projectID = normalizeProjectID(projectID)
+	}
+	if s.runner != nil && len(req.Groups) > 0 {
+		s.runner.refreshScriptsForHARead(true)
 	}
 	for _, group := range req.Groups {
 		script, ok := s.runner.GetScript(strings.TrimSpace(group.ScriptID))
@@ -446,6 +455,9 @@ func (s *Server) resolveScenarioValidationContextProjectID(r *http.Request, req 
 	}
 	if strings.TrimSpace(req.ProjectID) != "" {
 		return normalizeProjectID(req.ProjectID)
+	}
+	if s.runner != nil && len(req.Groups) > 0 {
+		s.runner.refreshScriptsForHARead(true)
 	}
 	for _, group := range req.Groups {
 		if script, ok := s.runner.GetScript(strings.TrimSpace(group.ScriptID)); ok && script != nil {

@@ -2826,12 +2826,14 @@ func (tr *TestRunner) durableExecutionLeaseStillHeld(leaseName, expectedOwnerID 
 	type schedulerLeaseReader interface {
 		GetSchedulerLease(name string) (*storage.SchedulerLease, error)
 	}
-	if stateReader, ok := tr.leadership.store.(schedulerLeaseStateReader); tr.leadership != nil && ok && stateReader != nil {
-		state, found, err := stateReader.SchedulerLeaseStateContext(context.Background(), leaseName)
-		if err != nil || !found {
-			return false
+	if tr.leadership != nil {
+		if stateReader, ok := tr.leadership.store.(schedulerLeaseStateReader); ok && stateReader != nil {
+			state, found, err := stateReader.SchedulerLeaseStateContext(context.Background(), leaseName)
+			if err != nil || !found {
+				return false
+			}
+			return strings.TrimSpace(state.OwnerID) == expectedOwnerID && !state.Expired
 		}
-		return strings.TrimSpace(state.OwnerID) == expectedOwnerID && !state.Expired
 	}
 	if stateReader, ok := tr.testStore.(schedulerLeaseStateReader); ok && stateReader != nil {
 		state, found, err := stateReader.SchedulerLeaseStateContext(context.Background(), leaseName)

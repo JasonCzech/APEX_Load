@@ -1153,9 +1153,11 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		}
 	}
 	canOpenNextSlot := nextOpenSlot >= 1
+	clearScaleOutDemandSignals := false
 	if (demandNeedsScaleOut && (restorableDraining || (canOpenNextSlot && scaleOutCooldownElapsed))) ||
 		(pinnedNeedsAutoCancel && restorableDraining) ||
 		(pinnedNeedsNextSlot && canOpenNextSlot && scaleOutCooldownElapsed) {
+		clearScaleOutDemandSignals = true
 		if pinnedNeedsAutoCancel {
 			state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, pinnedTargetSlot)
 			state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, pinnedTargetSlot)
@@ -1205,11 +1207,6 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 				state.LastScaleOutAt = &t
 			}
 		}
-		s.scaleOutDemandMu.Lock()
-		s.scaleOutHighLoadTicks = 0
-		s.scaleOutPlacementDemand = time.Time{}
-		s.scaleOutSessionRefusalAt = time.Time{}
-		s.scaleOutDemandMu.Unlock()
 	}
 
 	if state.DesiredSlots > maxSlots && maxSlots >= 1 {
@@ -1231,6 +1228,13 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	activeSlots, activeErr := s.activeWorkerSlotsContext(ctx)
 	if activeErr != nil {
 		return state, activeErr
+	}
+	if clearScaleOutDemandSignals {
+		s.scaleOutDemandMu.Lock()
+		s.scaleOutHighLoadTicks = 0
+		s.scaleOutPlacementDemand = time.Time{}
+		s.scaleOutSessionRefusalAt = time.Time{}
+		s.scaleOutDemandMu.Unlock()
 	}
 	for slot := range activeSlots {
 		if slot >= state.DesiredSlots &&

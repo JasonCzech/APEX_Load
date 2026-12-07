@@ -134,6 +134,8 @@ func encodeStartErrorForGrantResponse(err error, resp *executeStartGrantResponse
 		resp.ErrorCode = "execution_term_ended"
 	case errors.Is(err, errSlotPlacementConflict):
 		resp.ErrorCode = "slot_placement_conflict"
+	case errors.Is(err, storage.ErrDeploymentLeaseActive):
+		resp.ErrorCode = "deployment_lease_active"
 	case startAdmissionTemporarilyUnavailable(err):
 		resp.ErrorCode = "start_admission_temporarily_unavailable"
 		resp.RetryAfterSeconds = 1
@@ -217,6 +219,8 @@ func decodeGrantResponseError(testID string, resp *executeStartGrantResponse) er
 		return &wrappedStartErrorMessage{sentinel: errNotExecutionLeader, message: firstNonEmpty(msg, errNotExecutionLeader.Error())}
 	case "slot_placement_conflict":
 		return &wrappedStartErrorMessage{sentinel: errSlotPlacementConflict, message: firstNonEmpty(msg, errSlotPlacementConflict.Error())}
+	case "deployment_lease_active":
+		return &wrappedStartErrorMessage{sentinel: storage.ErrDeploymentLeaseActive, message: firstNonEmpty(msg, storage.ErrDeploymentLeaseActive.Error())}
 	default:
 		if msg == "" {
 			msg = "remote worker refused start grant"
@@ -1185,43 +1189,11 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 					s.runner.enqueueTerminalRetryForTerms(retryKey, "update pending state after refused remote start", fn, []executionLeaseTerm{primaryTerm})
 				}
 			}
-			if ciIdentityOK {
-				if isRetryableScheduledRemoteRefusal(refusalErr) {
-					if isPendingStatus {
-						s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
-						if errors.Is(refusalErr, errNoUsableGenerator) || retryableStartSecretRequirement(refusalErr) {
-							reason := refusalErr.Error()
-							if retryableStartSecretRequirement(refusalErr) {
-								reason = pendingSecretRequirementsReasonPrefix + " " + reason
-							}
-							deferFn := func() error {
-								return s.runner.deferPendingPromotionGateWithTerm(req.TestID, reason, primaryTerm)
-							}
-							deferErr := deferFn()
-							if errors.Is(deferErr, errNotExecutionLeader) {
-								writeNotExecutionLeader(w, "", deferErr)
-								return
-							}
-							enqueueDeferRetry("ci-void-defer:"+req.TestID, deferFn, deferErr)
-						}
-						s.runner.enqueuePendingPromotionRetryWithTerm(primaryTerm)
-					} else if ciStartupEligible {
-						s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(req.TestID, ciIdentity, primaryTerm)
-					}
-				} else {
-					message := "remote worker refused queued CI start: " + refusalErr.Error()
-					failFn := func() error {
-						return s.runner.failCIRunBeforeExecutionForIdentityWithTerm(req.TestID, message, true, &primaryTerm, &ciIdentity)
-					}
-					if failErr := failFn(); failErr != nil && !errors.Is(failErr, errNotExecutionLeader) && (durableBackgroundRetryable(failErr) || errors.Is(failErr, errStartAdmissionEvidenceStale)) {
-						s.runner.enqueueTerminalRetryForTerms("ci-void-refusal:"+req.TestID, "fail queued CI run after remote refusal", failFn, []executionLeaseTerm{primaryTerm})
-					}
-				}
-			} else if isPendingStatus {
+			if isPendingStatus {
 				var (
-					gateErr     *ScriptShakeoutGateError
+					gateErr      *ScriptShakeoutGateError
 					capShortfall *CapacityShortfallError
-					pendingErr  error
+					pendingErr   error
 				)
 				switch {
 				case errors.Is(refusalErr, errNoUsableGenerator):
@@ -1280,6 +1252,20 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 				if errors.Is(pendingErr, errNotExecutionLeader) {
 					writeNotExecutionLeader(w, "", pendingErr)
 					return
+				}
+			} else if ciIdentityOK {
+				if isRetryableScheduledRemoteRefusal(refusalErr) {
+					if ciStartupEligible {
+						s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(req.TestID, ciIdentity, primaryTerm)
+					}
+				} else {
+					message := "remote worker refused queued CI start: " + refusalErr.Error()
+					failFn := func() error {
+						return s.runner.failCIRunBeforeExecutionForIdentityWithTerm(req.TestID, message, true, &primaryTerm, &ciIdentity)
+					}
+					if failErr := failFn(); failErr != nil && !errors.Is(failErr, errNotExecutionLeader) && (durableBackgroundRetryable(failErr) || errors.Is(failErr, errStartAdmissionEvidenceStale)) {
+						s.runner.enqueueTerminalRetryForTerms("ci-void-refusal:"+req.TestID, "fail queued CI run after remote refusal", failFn, []executionLeaseTerm{primaryTerm})
+					}
 				}
 			} else {
 				s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(req.TestID, refusalErr, primaryTerm)

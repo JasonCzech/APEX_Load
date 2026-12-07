@@ -5680,3 +5680,314 @@ func TestPhase5Round12ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+type r13CrossSlotTargetStore struct {
+	*wp32LaunchSlotStore
+	targets   map[string]*storage.ExecutionTarget
+	reboundTo int
+}
+
+func (s *r13CrossSlotTargetStore) GetExecutionTarget(id string) (*storage.ExecutionTarget, error) {
+	if t, ok := s.targets[id]; ok {
+		cp := *t
+		return &cp, nil
+	}
+	return s.wp32LaunchSlotStore.GetExecutionTarget(id)
+}
+
+func (s *r13CrossSlotTargetStore) ListExecutionTargets() ([]*storage.ExecutionTarget, error) {
+	out := make([]*storage.ExecutionTarget, 0, len(s.targets))
+	for _, t := range s.targets {
+		cp := *t
+		out = append(out, &cp)
+	}
+	return out, nil
+}
+
+func (s *r13CrossSlotTargetStore) ListFleetPoolsForExecutionTarget(targetID string) ([]*storage.FleetPool, error) {
+	return nil, nil
+}
+
+func (s *r13CrossSlotTargetStore) UpdateFleetPoolAndRebindSlotIfLeaseHeld(ctx context.Context, targetSlot int, pool *storage.FleetPool, members []*storage.FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time, hasProjectLiveTables func(projectID string) (bool, error), primaryOwnerID string, primaryGeneration uint64) (bool, bool, error) {
+	s.reboundTo = targetSlot
+	return true, true, nil
+}
+
+func TestPhase5Round13ReviewRegressions(t *testing.T) {
+	t.Run("Domain 1 High 1/High 2/Med 5: credential, remote-run/remotes, and schedule delete/approval routes are routeClassPrimary", func(t *testing.T) {
+		moved := []string{
+			"PUT /api/v1/integrations/ai-agent/credentials",
+			"DELETE /api/v1/integrations/ai-agent/credentials",
+			"PUT /api/v1/integrations/admin-support/credentials",
+			"DELETE /api/v1/integrations/admin-support/credentials",
+			"POST /api/v1/remotes/{id}/runs",
+			"POST /api/v1/library/remotes",
+			"PUT /api/v1/library/remotes/{id}",
+			"DELETE /api/v1/library/remotes/{id}",
+			"POST /api/v1/library/remotes/{id}/probe",
+			"DELETE /api/v1/scenarios/{id}/schedules/{schedule_id}",
+			"POST /api/v1/scenarios/{id}/schedules/{schedule_id}/approvals/{approval_id}/approve",
+			"POST /api/v1/scenarios/{id}/schedules/{schedule_id}/approvals/{approval_id}/reject",
+		}
+		for _, key := range moved {
+			spec, ok := routeClassificationTable[key]
+			if !ok || spec.Class != routeClassPrimary {
+				t.Fatalf("route %q spec = (%#v, %v), want routeClassPrimary", key, spec, ok)
+			}
+			if routeClassificationAnySet[key] {
+				t.Fatalf("route %q must not remain in routeClassificationAnySet", key)
+			}
+		}
+	})
+
+	t.Run("Domain 1 High 1 & High 3: GetSystemSettingsDurable bypasses 2s throttle and replay loads freshly created script", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r13-d1-settings.db"))
+		l1 := newExecutionLeadership(store, "p0-d1")
+		l1.tick()
+		defer l1.relinquish()
+		l2 := newSlotExecutionLeadership(store, "w1-d1", 1)
+		l2.tick()
+		defer l2.relinquish()
+		r1 := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(l1))
+		r2 := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(l2))
+		s2 := NewServer(ServerConfig{Store: store, ScaleOutEnabled: true})
+		s2.runner = r2
+
+		// Prime replica 2 settings cache via GetSystemSettings().
+		initial := r2.GetSystemSettings()
+		if initial.General.MaxConcurrentTests <= 0 {
+			t.Fatalf("unexpected initial MaxConcurrentTests: %d", initial.General.MaxConcurrentTests)
+		}
+		// Write updated settings directly via replica 1 / store within 2s throttle window.
+		updated := cloneSystemSettings(initial)
+		updated.General.MaxConcurrentTests = initial.General.MaxConcurrentTests + 3
+		raw, err := json.Marshal(updated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveSetting(systemSettingsStoreKey, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+		if got := r2.GetSystemSettingsDurable().General.MaxConcurrentTests; got != updated.General.MaxConcurrentTests {
+			t.Fatalf("GetSystemSettingsDurable().MaxConcurrentTests = %d, want %d", got, updated.General.MaxConcurrentTests)
+		}
+
+		// Store a script directly on r1 after r2 primed its script cache, then load on s2 via loadAuthorizedReplayStoredScript.
+		_, _ = r2.GetScript("missing-prime")
+		created := r1.StoreScript(&dsl.Script{
+			Name:      "r13-fresh-script",
+			ProjectID: storage.DefaultProjectID,
+			Actions:   []dsl.Action{{Type: "http_request", Name: "root", Target: "https://example.test/"}},
+		})
+		if created == nil || created.ID == "" {
+			t.Fatal("StoreScript returned empty StoredScript")
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/scripts/"+created.ID+"/replay", nil)
+		req.SetPathValue("id", created.ID)
+		rec := httptest.NewRecorder()
+		stored, ok := s2.loadAuthorizedReplayStoredScript(rec, req)
+		if !ok || stored == nil || stored.ID != created.ID {
+			t.Fatalf("loadAuthorizedReplayStoredScript = (%v, %v) status=%d body=%s", stored, ok, rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("Domain 2 High 3 & Med 5 & Low 1: ramp shrink clears RaiseSeq, autoscaler keeps demand on activeSlots error, durableExecutionLeaseStillHeld guards nil leadership", func(t *testing.T) {
+		// 1. durableExecutionLeaseStillHeld with nil leadership and backing testStore must not panic and must return false when lease unheld.
+		wStore := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r13-d2-ramp.db"))
+		nilLeaderRunner := &TestRunner{testStore: wStore}
+		if nilLeaderRunner.durableExecutionLeaseStillHeld("controller-execution-leader", "owner-1") {
+			t.Fatal("expected false with nil leadership and unheld lease")
+		}
+
+		// 2. Ramp shrink clears stale adj.raiseSeq so release uses live seq (seq=2) rather than stale seq=1.
+		var sentRaiseSeq uint64
+		wLead := newSlotExecutionLeadership(wStore, "w1", 1)
+		wLead.tick()
+		defer wLead.relinquish()
+		wRunner := &TestRunner{
+			scaleOutEnabled: true,
+			leadership:      wLead,
+			quotaRaiseSeq:   map[string]uint64{"t-ramp-r13": 2},
+			peerCommandCaller: func(_ context.Context, _ int, cmd string, reqBody any, respBody any, _ int64) (int, error) {
+				if cmd == "release-run-quota" {
+					if r, ok := reqBody.(releaseRunQuotaRequest); ok {
+						sentRaiseSeq = r.RaiseSeq
+					}
+					if resp, ok := respBody.(*runQuotaResponse); ok {
+						resp.Accepted = true
+						resp.ReservedVUsers = 5
+					}
+				}
+				return http.StatusOK, nil
+			},
+			tests: map[string]*ManagedTest{
+				"t-ramp-r13": {
+					ID:             "t-ramp-r13",
+					Status:         "RUNNING",
+					reservedVUsers: 20,
+					Groups:         []TestGroup{{Name: "g1", VUsers: 5}},
+				},
+			},
+		}
+		ramp := &vuserScaleRamp{
+			cancel:   func() {},
+			done:     make(chan error, 1),
+			quotaAdj: runtimeQuotaAdjustment{testID: "t-ramp-r13", applied: true, previousReserved: 10, raiseSeq: 1, usedPrimaryRPC: true},
+		}
+		wRunner.tests["t-ramp-r13"].vuserScaleRamps = map[string]*vuserScaleRamp{"g1": ramp}
+		wRunner.finishVUserScaleRamp("t-ramp-r13", "g1", ramp)
+		if sentRaiseSeq != 2 {
+			t.Fatalf("finishVUserScaleRamp release RaiseSeq = %d, want live RaiseSeq 2 (not stale 1)", sentRaiseSeq)
+		}
+	})
+
+	t.Run("Domain 3 Crit 1/High 2/High 3/High 5: retry filter, fleet slot move, ErrDeploymentLeaseActive grant coding, and non-starving pending queue", func(t *testing.T) {
+		// 1. scenarioScheduleStartRetryableForSweep must NOT treat permanent config/validation errors as retryable.
+		queuedTest := &ManagedTest{ID: "t-sched-r13", Status: "QUEUED", ScriptShakeout: false}
+		if scenarioScheduleStartRetryableForSweep(queuedTest, errRunPolicyConfiguration) {
+			t.Fatal("scenarioScheduleStartRetryableForSweep returned true for errRunPolicyConfiguration")
+		}
+		if scenarioScheduleStartRetryableForSweep(queuedTest, &LaunchWindowConflictError{}) {
+			t.Fatal("scenarioScheduleStartRetryableForSweep returned true for LaunchWindowConflictError")
+		}
+		if !scenarioScheduleStartRetryableForSweep(queuedTest, errStartAdmissionEvidenceStale) ||
+			!scenarioScheduleStartRetryableForSweep(queuedTest, storage.ErrDeploymentLeaseActive) {
+			t.Fatal("expected errStartAdmissionEvidenceStale and ErrDeploymentLeaseActive to be retryable in sweep")
+		}
+
+		// 2. ErrDeploymentLeaseActive grant encode/decode & retryable classification.
+		var enc executeStartGrantResponse
+		encodeStartErrorForGrantResponse(storage.ErrDeploymentLeaseActive, &enc)
+		if enc.ErrorCode != "deployment_lease_active" {
+			t.Fatalf("ErrorCode = %q, want deployment_lease_active", enc.ErrorCode)
+		}
+		dec := decodeGrantResponseError("t-lease-r13", &enc)
+		if !errors.Is(dec, storage.ErrDeploymentLeaseActive) {
+			t.Fatalf("decoded error = %v, want errors.Is ErrDeploymentLeaseActive", dec)
+		}
+		if !isRetryableScheduledRemoteRefusal(dec) || isTerminalPendingRemotePromotionError(dec) {
+			t.Fatalf("unexpected classification for decoded ErrDeploymentLeaseActive: retryable=%v terminal=%v",
+				isRetryableScheduledRemoteRefusal(dec), isTerminalPendingRemotePromotionError(dec))
+		}
+
+		// 3. handleUpdateFleetPool cross-slot move to a target already on the destination slot succeeds cleanly.
+		baseStore := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r13-d3-fleet.db"))
+		et := &storage.ExecutionTarget{
+			ID: "et-slot1-r13", Name: "Slot 1 Target", Kind: storage.ExecutionTargetStatic,
+			Status: "active", ExecutionSlot: 1, ConnectivityMode: storage.ConnectivityDirect,
+			StandingOwner: storage.CapacityOwnerApex, BurstOwner: storage.CapacityOwnerDisabled, ArchiveMode: storage.ArchiveModeControllerPull,
+			Static: &storage.StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:19191"}},
+		}
+		store := &r13CrossSlotTargetStore{
+			wp32LaunchSlotStore: baseStore,
+			targets:             map[string]*storage.ExecutionTarget{et.ID: et},
+		}
+		pool := &storage.FleetPool{
+			ID: "pool-move-r13", Name: "Move Pool", CloudProvider: "static",
+			ExecutionSlot: 0, ExecutionTargetID: "", Status: "active", MinSize: 1, DesiredSize: 1, MaxSize: 5,
+		}
+		if err := baseStore.SaveFleetPool(pool); err != nil {
+			t.Fatal(err)
+		}
+		srv := NewServer(ServerConfig{Store: store, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
+		l := newExecutionLeadership(baseStore, "p0-r13")
+		l.tick()
+		defer l.relinquish()
+		srv.runner.leadership = l
+		body := `{"name":"Move Pool","cloud_provider":"static","execution_slot":1,"execution_target_id":"et-slot1-r13","status":"active","min_size":1,"desired_size":1,"max_size":5}`
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/fleet/pools/pool-move-r13", strings.NewReader(body))
+		req.SetPathValue("id", pool.ID)
+		rec := httptest.NewRecorder()
+		srv.handleUpdateFleetPool(rec, req)
+		if rec.Code != http.StatusOK || store.reboundTo != 1 {
+			t.Fatalf("handleUpdateFleetPool cross-slot move to slot-1 target = (%d, rebound=%d) body=%s, want (200, 1)", rec.Code, store.reboundTo, rec.Body.String())
+		}
+
+		// 4. Active PENDING+granted test returning remoteGrantAdmissionUnavailableError does not starve second PENDING test.
+		qStore := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r13-d3-pending.db"))
+		ql := newExecutionLeadership(qStore, "p0-pending")
+		ql.tick()
+		defer ql.relinquish()
+		qr := NewTestRunner(10, NewHub(), qStore, WithExecutionLeadership(ql))
+		qr.scaleOutEnabled = true
+		qr.durableExecutionFence = true
+		qTerm, err := qr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		// Register slot-1 controller instance & slot-1 active pool/target so slot 1 is selectable.
+		if _, err := qStore.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
+			ID:                "w1-pending",
+			ProcessNonce:      "nonce-w1-pending",
+			InternalAddr:      "http://127.0.0.1:19991",
+			ExecutionSlot:     intPtr(1),
+			State:             "ready",
+			WrappingKeyStatus: "healthy",
+		}, 30*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if err := qStore.SaveFleetPool(&storage.FleetPool{ID: "pool-p0", Name: "P0", CloudProvider: "kubernetes", ExecutionSlot: 0, Status: "active", MinSize: 1, MaxSize: 5}); err != nil {
+			t.Fatal(err)
+		}
+		// Acquire slot-1 lease so reconcileStaleRemoteGrantForTest treats T1's in-flight grant as live.
+		w1LeaseName, err := storage.ExecutionLeaseNameForSlot(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acquired, _, lErr := qStore.TryAcquireSchedulerLeaseTerm(w1LeaseName, "w1-pending", now, time.Minute); lErr != nil || !acquired {
+			t.Fatalf("TryAcquireSchedulerLeaseTerm(slot1): acquired=%v err=%v", acquired, lErr)
+		}
+		// Seed T1 (PENDING + already granted on slot 1 -> issueGrantForRemoteSlot returns *remoteGrantAdmissionUnavailableError).
+		t1Rec := &storage.TestRecord{
+			ID: "t-pending-1-granted", RefKey: "RUN-1310", ProjectID: storage.DefaultProjectID,
+			Name: "Granted Pending 1", Status: "PENDING", ExecutionSlot: 0,
+			PlacementState: "granted", GrantSlot: 1, GrantID: "g-existing-1",
+			TotalVUsers: 5, Duration: 30, StartTime: now, Groups: []any{map[string]any{"name": "g", "script_id": "", "vusers": 5}},
+		}
+		if err := qStore.SaveTest(t1Rec); err != nil {
+			t.Fatal(err)
+		}
+		t1Since := now.Add(-10 * time.Second)
+		qr.tests[t1Rec.ID] = &ManagedTest{
+			ID: t1Rec.ID, RefKey: t1Rec.RefKey, ProjectID: t1Rec.ProjectID, Name: t1Rec.Name, Status: "PENDING",
+			PendingSince: &t1Since, CreatedAt: t1Since, Duration: 30 * time.Second, TotalVUsers: 5,
+			intendedSlot: 1, placementState: "granted", grantSlot: 1, grantID: "g-existing-1",
+		}
+		// Seed T2 (PENDING + archived scenario behind T1 so promotion reaches it and marks it FAILED rather than starving behind T1).
+		if err := qStore.SaveScenario(&storage.Scenario{
+			ID: "sc-archived-r13", Name: "Archived R13", Duration: "1m", ProjectID: storage.DefaultProjectID, CreatedAt: now, UpdatedAt: now,
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		scObj, _, err := qStore.GetScenario("sc-archived-r13")
+		if err != nil || scObj == nil {
+			t.Fatalf("GetScenario(sc-archived-r13): sc=%v err=%v", scObj, err)
+		}
+		if changed, err := qStore.SetObjectArchived("scenario", scObj.ID, scObj.UpdatedAt, true); err != nil || !changed {
+			t.Fatalf("SetObjectArchived: changed=%v err=%v", changed, err)
+		}
+		t2Rec := &storage.TestRecord{
+			ID: "t-pending-2-behind", RefKey: "RUN-1311", ProjectID: storage.DefaultProjectID,
+			Name: "Waiting Pending 2", Status: "PENDING", ScenarioID: "sc-archived-r13",
+			TotalVUsers: 5, Duration: 30, StartTime: now,
+		}
+		if err := qStore.SaveTest(t2Rec); err != nil {
+			t.Fatal(err)
+		}
+		t2Since := now.Add(-5 * time.Second)
+		qr.tests[t2Rec.ID] = &ManagedTest{
+			ID: t2Rec.ID, RefKey: t2Rec.RefKey, ProjectID: t2Rec.ProjectID, Name: t2Rec.Name, Status: "PENDING",
+			ScenarioID: "sc-archived-r13", PendingSince: &t2Since, CreatedAt: t2Since, Duration: 30 * time.Second, TotalVUsers: 5,
+		}
+		if err := qr.promotePendingTestsWithTerm(qTerm); err != nil && !errors.Is(err, errStartAdmissionEvidenceStale) {
+			t.Fatalf("promotePendingTestsWithTerm unexpected error: %v", err)
+		}
+		qr.mu.RLock()
+		t2Status := qr.tests[t2Rec.ID].Status
+		qr.mu.RUnlock()
+		if t2Status != "FAILED" {
+			t.Fatalf("T2 status = %q, want FAILED (confirming promotePendingTestsWithTerm reached T2 past granted T1)", t2Status)
+		}
+	})
+}

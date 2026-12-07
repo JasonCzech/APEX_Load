@@ -398,6 +398,10 @@ func (s *scenarioScheduler) RunDueSchedules() (runErr error) {
 			if existing == nil {
 				if handled, err := s.runner.applyMissedRunPolicyLocked(schedule, now, leaseTerm); err != nil {
 					scenarioSweep.err = errors.Join(scenarioSweep.err, err)
+					if errors.Is(err, errNotExecutionLeader) {
+						scheduleSweepExhausted = true
+						break
+					}
 					schedule.LastError = err.Error()
 					schedule.UpdatedAt = now
 					if saveErr := s.runner.saveScenarioScheduleForSweepLocked(schedule, leaseTerm); saveErr != nil {
@@ -416,6 +420,10 @@ func (s *scenarioScheduler) RunDueSchedules() (runErr error) {
 			test, err := s.runner.runScenarioScheduleLocked(schedule, now, leaseTerm)
 			if err != nil {
 				scenarioSweep.err = errors.Join(scenarioSweep.err, err)
+				if errors.Is(err, errNotExecutionLeader) {
+					scheduleSweepExhausted = true
+					break
+				}
 				schedule.LastError = err.Error()
 				schedule.UpdatedAt = now
 				if saveErr := s.runner.saveScenarioScheduleForSweepLocked(schedule, leaseTerm); saveErr != nil {
@@ -1836,7 +1844,7 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 		return nil, tr.skipArchivedScheduleOccurrenceLocked(schedule, occurrence, now, leaseTerm)
 	}
 	if err != nil {
-		if errors.Is(err, errNotExecutionLeader) || errors.Is(err, errStartAdmissionEvidenceStale) || durableBackgroundRetryable(err) {
+		if errors.Is(err, errNotExecutionLeader) || errors.Is(err, errStartAdmissionEvidenceStale) || errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
 			return nil, err
 		}
 		occurrence.Status = "failed"
@@ -1858,7 +1866,7 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 	// not yet registered, so it does not self-conflict; the "materializing"
 	// occurrence already dedups this schedule's own projection.
 	if windowErr := tr.launchStartWindowErrorForScheduleSweepLockedWithTerm(test, now, test.ID, schedule.ID, leaseTerm); windowErr != nil {
-		if errors.Is(windowErr, errNotExecutionLeader) || errors.Is(windowErr, errStartAdmissionEvidenceStale) || durableBackgroundRetryable(windowErr) {
+		if errors.Is(windowErr, errNotExecutionLeader) || errors.Is(windowErr, errStartAdmissionEvidenceStale) || errors.Is(windowErr, storage.ErrSchedulerLeaseLocalDeadline) {
 			return nil, windowErr
 		}
 		schedule.ConflictSummary = windowErr.Error()
@@ -1876,11 +1884,18 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 	if strings.TrimSpace(schedule.TimeslotID) != "" {
 		tr.mu.Unlock()
 		timeslotEvidence, bindErr := tr.loadCapacityTimeslotEvidence(strings.TrimSpace(schedule.TimeslotID))
+		termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm)
 		tr.mu.Lock()
+		if termErr != nil {
+			return nil, termErr
+		}
 		if bindErr == nil {
 			bindErr = validateAndApplyTimeslotEvidenceLocked(timeslotEvidence, test)
 		}
 		if bindErr != nil {
+			if errors.Is(bindErr, errStartAdmissionEvidenceStale) || errors.Is(bindErr, storage.ErrSchedulerLeaseLocalDeadline) {
+				return nil, bindErr
+			}
 			schedule.ConflictSummary = bindErr.Error()
 			if err := tr.blockScheduleOccurrenceLocked(schedule, plannedAt, "timeslot_unavailable", bindErr.Error(), "resolve_conflict", bindErr.Error(), now, nil, leaseTerm); err != nil {
 				return nil, err
@@ -1890,7 +1905,16 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 	}
 	tr.mu.Unlock()
 	saveTestErr := tr.saveNewManagedTestRecordWithTerm(test, leaseTerm)
+	saveTermErr := tr.requireExecutionLeaseTermCurrent(leaseTerm)
 	tr.mu.Lock()
+	if saveTermErr != nil {
+		if saveTestErr != nil {
+			return nil, errors.Join(saveTermErr, saveTestErr)
+		}
+		if errors.Is(saveTermErr, errNotExecutionLeader) {
+			return nil, saveTermErr
+		}
+	}
 	if saveTestErr != nil {
 		if errors.Is(saveTestErr, storage.ErrObjectArchived) {
 			occurrence.Status = "skipped"
@@ -1898,6 +1922,13 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 			occurrence.ConflictSummary = saveTestErr.Error()
 			occurrence.UpdatedAt = now
 			return nil, tr.skipArchivedScheduleOccurrenceLocked(schedule, occurrence, now, leaseTerm)
+		}
+		if errors.Is(saveTestErr, errNotExecutionLeader) ||
+			errors.Is(saveTestErr, errStartAdmissionEvidenceStale) ||
+			errors.Is(saveTestErr, storage.ErrSchedulerLeaseLocalDeadline) ||
+			errors.Is(saveTestErr, errDurableActiveTestRequiresReconciliation) ||
+			!isDeterministicScheduleTestPersistError(saveTestErr) {
+			return nil, saveTestErr
 		}
 		occurrence.Status = "failed"
 		occurrence.ReasonCode = "create_persist_failed"
@@ -1996,6 +2027,7 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 		}
 		return nil, err
 	}
+	prevSchedule := cloneScenarioSchedule(schedule)
 	schedule.LastRunTestID = test.ID
 	if occurrence.MaterializedAt != nil {
 		materializedAt := occurrence.MaterializedAt.UTC()
@@ -2010,7 +2042,15 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 	}
 	next, err := nextScenarioScheduleRun(schedule, advanceFrom)
 	if err != nil {
+		if prevSchedule != nil {
+			*schedule = *prevSchedule
+		}
 		if deferredStartRecovery {
+			if !errors.Is(err, errNotExecutionLeader) {
+				tr.mu.Unlock()
+				tr.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(test, leaseTerm)
+				tr.mu.Lock()
+			}
 			return nil, err
 		}
 		occurrence.Status = "failed"
@@ -2031,7 +2071,15 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 	schedule.NextRunAt = next
 	schedule.UpdatedAt = now
 	if err := tr.saveScenarioScheduleForSweepLocked(schedule, leaseTerm); err != nil {
+		if prevSchedule != nil {
+			*schedule = *prevSchedule
+		}
 		if deferredStartRecovery {
+			if !errors.Is(err, errNotExecutionLeader) {
+				tr.mu.Unlock()
+				tr.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(test, leaseTerm)
+				tr.mu.Lock()
+			}
 			return nil, err
 		}
 		occurrence.Status = "failed"
@@ -2055,12 +2103,31 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 		// continue admission and dispatch the backend.
 		tr.mu.Unlock()
 		tr.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(test, leaseTerm)
+		termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm)
 		tr.mu.Lock()
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return nil, errNotExecutionLeader
+		if errors.Is(termErr, errNotExecutionLeader) {
+			return nil, termErr
 		}
 	}
 	return prepared, nil
+}
+
+func isDeterministicScheduleTestPersistError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, storage.ErrObjectArchived) ||
+		errors.Is(err, errTestIdentityCollision) ||
+		errors.Is(err, errCapacityBindingRejected) ||
+		storeAnswerDeterministic(err) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "belongs to ") ||
+		strings.Contains(msg, "changed while the run was being prepared") ||
+		strings.Contains(msg, "release is archived") ||
+		strings.Contains(msg, "must be approved") ||
+		strings.Contains(msg, "does not support")
 }
 
 func scenarioScheduleStartRetryableAfterOneShot(test *ManagedTest, err error) bool {
@@ -2092,9 +2159,8 @@ func scenarioScheduleStartRetryableForSweep(test *ManagedTest, err error) bool {
 		return false
 	}
 	return errors.Is(err, errStartAdmissionEvidenceStale) ||
-		retryableStartSecretRequirement(err) ||
-		durableBackgroundRetryable(err) ||
-		errors.Is(err, storage.ErrDeploymentLeaseActive)
+		errors.Is(err, storage.ErrDeploymentLeaseActive) ||
+		errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline)
 }
 
 func markScenarioScheduleOccurrenceStartRetrying(occurrence *storage.ScenarioScheduleOccurrence, test *ManagedTest, err error) {
@@ -2217,6 +2283,19 @@ func (tr *TestRunner) failRecoveredScenarioScheduleStartForIdentityWithTerm(
 		return true, failErr
 	}
 	if !failed {
+		if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+			return true, termErr
+		}
+		tr.refreshTestProjectionFromStore(testID)
+		tr.mu.RLock()
+		cur := tr.tests[testID]
+		stillRecoverable := cur != nil &&
+			(expectedIdentity == nil || expectedIdentity.matches(cur)) &&
+			!isTerminalTestStatus(cur.Status)
+		tr.mu.RUnlock()
+		if stillRecoverable {
+			return true, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("scheduled test %s remained non-terminal after fenced transition", testID))
+		}
 		// A concurrent lifecycle winner changed the exact test after the durable
 		// occurrence read. It owns any subsequent calendar projection.
 		return true, nil
@@ -2245,8 +2324,8 @@ func (tr *TestRunner) reconcileScenarioScheduleShakeoutReviewForIdentityWithTerm
 	if tr == nil || tr.scenarioStore == nil || strings.TrimSpace(testID) == "" {
 		return nil
 	}
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return err
 	}
 	tr.mu.RLock()
 	testID = tr.resolveRefKeyLocked(testID)
@@ -2256,8 +2335,8 @@ func (tr *TestRunner) reconcileScenarioScheduleShakeoutReviewForIdentityWithTerm
 		return err
 	}
 	defer unlockLifecycle()
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return err
 	}
 
 	tr.mu.Lock()
@@ -2392,6 +2471,7 @@ func isRetryableScheduledRemoteRefusal(err error) bool {
 		errors.Is(err, errNoUsableGenerator) ||
 		startAdmissionTemporarilyUnavailable(err) ||
 		retryableStartSecretRequirement(err) ||
+		errors.Is(err, storage.ErrDeploymentLeaseActive) ||
 		errors.Is(err, errWrongExecutionSlot) ||
 		errors.Is(err, errPrimarySlotRequired) ||
 		errors.Is(err, errPreparationInProgress) ||
@@ -3267,6 +3347,7 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 	if scenarioScheduleOccurrenceProjectionUnchanged(schedule, existing, status) {
 		return true, nil, nil, nil
 	}
+	prevSchedule := cloneScenarioSchedule(schedule)
 	schedule.LastOccurrence = cloneScenarioScheduleOccurrence(existing)
 	schedule.UpdatedAt = now
 	switch status {
@@ -3284,6 +3365,14 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 		}
 		next, err := nextScenarioScheduleRun(schedule, advanceFrom)
 		if err != nil {
+			if prevSchedule != nil {
+				*schedule = *prevSchedule
+			}
+			if deferredStartRecoveryTest != nil && !errors.Is(err, errNotExecutionLeader) {
+				tr.mu.Unlock()
+				tr.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(deferredStartRecoveryTest, leaseTerm)
+				tr.mu.Lock()
+			}
 			if recoveredPrepared != nil {
 				releaseRecoveredStartLifecycle()
 				return true, nil, nil, tr.failRecoveredScenarioSchedulePreparationLocked(schedule, existing, recoveredPrepared, now, "recovery_schedule_calculation_failed", "calculate next run for recovered schedule: "+err.Error(), err, leaseTerm)
@@ -3296,6 +3385,9 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 	case "skipped":
 		next, err := nextScenarioScheduleRun(schedule, now)
 		if err != nil {
+			if prevSchedule != nil {
+				*schedule = *prevSchedule
+			}
 			return true, nil, nil, err
 		}
 		schedule.NextRunAt = next
@@ -3327,6 +3419,14 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 		return false, nil, nil, nil
 	}
 	if err := tr.saveScenarioScheduleForSweepLocked(schedule, leaseTerm); err != nil {
+		if prevSchedule != nil {
+			*schedule = *prevSchedule
+		}
+		if deferredStartRecoveryTest != nil && !errors.Is(err, errNotExecutionLeader) {
+			tr.mu.Unlock()
+			tr.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(deferredStartRecoveryTest, leaseTerm)
+			tr.mu.Lock()
+		}
 		if recoveredPrepared != nil {
 			releaseRecoveredStartLifecycle()
 			return true, nil, nil, tr.failRecoveredScenarioSchedulePreparationLocked(schedule, existing, recoveredPrepared, now, "recovery_schedule_persist_failed", "save recovered schedule: "+err.Error(), err, leaseTerm)
@@ -3336,9 +3436,10 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 	if deferredStartRecoveryTest != nil {
 		tr.mu.Unlock()
 		tr.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(deferredStartRecoveryTest, leaseTerm)
+		termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm)
 		tr.mu.Lock()
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return true, nil, nil, errNotExecutionLeader
+		if errors.Is(termErr, errNotExecutionLeader) {
+			return true, nil, nil, termErr
 		}
 	}
 	return true, nil, recoveredPrepared, nil
@@ -3861,8 +3962,9 @@ type ScenarioSchedulePreview struct {
 // date-range pause exactly as the scheduler will at runtime — the preview cannot
 // drift from real behavior.
 func (tr *TestRunner) PreviewScenarioScheduleRuns(scenarioID string, req CreateScenarioScheduleRequest, count int) (*ScenarioSchedulePreview, error) {
-	if _, ok := tr.GetScenario(scenarioID); !ok {
+	if tr != nil {
 		tr.refreshScenariosForHARead(true)
+		tr.refreshScriptsForHARead(true)
 	}
 	if _, ok := tr.GetScenario(scenarioID); !ok {
 		return nil, fmt.Errorf("scenario not found: %s", scenarioID)
@@ -4871,6 +4973,9 @@ func (tr *TestRunner) scenarioScheduleConflictSummaryForSweepLocked(schedule *st
 		quotaAt, activeSlots, reservationErr, projectQuota, evidenceErr := tr.loadScheduleQuotaEvidenceForSweepLocked(leaseTerm, preview)
 		if evidenceErr != nil {
 			return "", evidenceErr
+		}
+		if reservationErr != nil {
+			return "", errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load capacity reservation evidence: %w", reservationErr))
 		}
 		quota, quotaOK := projectQuota.quotaFor(preview)
 		if !quotaOK {

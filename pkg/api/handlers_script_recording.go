@@ -17,6 +17,9 @@ import (
 // a script, so the debugger can show the auto-diagnose affordance.
 func (s *Server) handleGetScriptRecordingStatus(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok || stored == nil || stored.Script == nil {
 		writeError(w, http.StatusNotFound, "script not found")

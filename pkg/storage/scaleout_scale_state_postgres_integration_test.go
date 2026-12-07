@@ -321,12 +321,24 @@ func TestPostgresPrimaryReclaimsDeadWorkerInWindowButFencesLiveWorker(t *testing
 		StartTime:   now,
 		Groups:      []any{map[string]any{"name": "g", "vusers": 5}},
 	}
-	targetStatus := map[string]string{
-		matTest.ID:    "SHAKEOUT",
-		leaseTest.ID:  "SHAKEOUT",
-		superseded.ID: "INITIALIZING",
+	runningWorker := &TestRecord{
+		ID:                 "t-pg-running-inwindow",
+		RefKey:             "R13-4",
+		ProjectID:          proj.ID,
+		Name:               "PG Running in-window",
+		Status:             "QUEUED",
+		TotalVUsers:        5,
+		StartTime:          now,
+		Groups:             []any{map[string]any{"name": "g", "vusers": 5}},
+		MaterializationKey: "pg-plan/running-entry",
 	}
-	for _, rec := range []*TestRecord{matTest, leaseTest, superseded} {
+	targetStatus := map[string]string{
+		matTest.ID:       "SHAKEOUT",
+		leaseTest.ID:     "SHAKEOUT",
+		superseded.ID:    "INITIALIZING",
+		runningWorker.ID: "INITIALIZING",
+	}
+	for _, rec := range []*TestRecord{matTest, leaseTest, superseded, runningWorker} {
 		if err := store.SaveTest(rec); err != nil {
 			t.Fatalf("SaveTest(%s): %v", rec.ID, err)
 		}
@@ -359,6 +371,9 @@ func TestPostgresPrimaryReclaimsDeadWorkerInWindowButFencesLiveWorker(t *testing
 		if err != nil || !accepted {
 			t.Fatalf("SaveTestStartWithGrantAcceptance(%s): accepted=%v err=%v", rec.ID, accepted, err)
 		}
+	}
+	if res, err := store.UpdateTestStatusIfActiveAndLeaseHeld(runningWorker.ID, "RUNNING", nil, "", workerLeaseName, term1.OwnerID); err != nil || res != TestStatusTransitionUpdated {
+		t.Fatalf("promote worker run to RUNNING = (%q, %v), want (%q, nil)", res, err, TestStatusTransitionUpdated)
 	}
 
 	endedAt := now.Add(time.Second)
@@ -425,11 +440,25 @@ func TestPostgresPrimaryReclaimsDeadWorkerInWindowButFencesLiveWorker(t *testing
 	if err != nil || leaseRes != TestStatusTransitionUpdated {
 		t.Fatalf("superseded gen lease reclaim = (%q, %v), want (%q, nil)", leaseRes, err, TestStatusTransitionUpdated)
 	}
+	// Primary must NEVER kill an in_window RUNNING run even when its slot generation was superseded (adoption preserves RUNNING runs).
+	runningMatRes, err := store.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(
+		runningWorker.ID, runningWorker.MaterializationKey, "FAILED", &endedAt, "must not reclaim RUNNING",
+		primaryLeaseName, term0.OwnerID, term0.Generation,
+	)
+	if err != nil || runningMatRes != TestStatusTransitionFenced {
+		t.Fatalf("Primary reclaim on RUNNING worker run (mat) = (%q, %v), want (%q, nil)", runningMatRes, err, TestStatusTransitionFenced)
+	}
+	runningLeaseRes, err := store.UpdateTestStatusIfActiveAndLeaseHeld(
+		runningWorker.ID, "FAILED", &endedAt, "must not reclaim RUNNING", primaryLeaseName, term0.OwnerID,
+	)
+	if err != nil || runningLeaseRes != TestStatusTransitionFenced {
+		t.Fatalf("Primary reclaim on RUNNING worker run (lease) = (%q, %v), want (%q, nil)", runningLeaseRes, err, TestStatusTransitionFenced)
+	}
 	emptiness, err := store.CheckWorkerSlotEmptinessContext(ctx, 1)
 	if err != nil {
 		t.Fatalf("CheckWorkerSlotEmptinessContext: %v", err)
 	}
-	if emptiness.ActiveTests != 0 || emptiness.QuotaReservations != 0 {
-		t.Fatalf("expected ActiveTests=0 QuotaReservations=0 after Primary reclaim, got %+v", emptiness)
+	if emptiness.ActiveTests != 1 || emptiness.QuotaReservations != 1 {
+		t.Fatalf("expected ActiveTests=1 QuotaReservations=1 (only live RUNNING test preserved) after Primary reclaim, got %+v", emptiness)
 	}
 }
