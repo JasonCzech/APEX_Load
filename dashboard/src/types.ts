@@ -1893,6 +1893,8 @@ export interface IntervalSummaryRecord {
   error_pct: number
   total_transactions: number
   total_errors: number
+  /** How many seconds the interval's counts cover, ending at `timestamp` (absent on older archives). */
+  sample_window_seconds?: number
   sla_eligible?: number
   sla_missed?: number
   p50_ms: number
@@ -3809,19 +3811,40 @@ export interface MetricsHistoryPoint {
   timestampMs?: number
   relativeMs?: number
   vusers: number
-  tps: number
+  /**
+   * Completions per second in the interval. 0 is a measured interval with
+   * none; null is an interval whose rate is not known (a lost window, or a
+   * population the interval cannot be split into).
+   */
+  tps: number | null
   /** Requests per second in the window (zero when it sent none). */
   requestRate?: number
+  /**
+   * Archived intervals: requests per second, requests sent and how many
+   * failed, summed from the groups' counters (absent when no group carries
+   * them). Not requestRate, which the Test execution charts draw.
+   */
+  archiveRequestRate?: number
+  archiveRequests?: number
+  archiveRequestErrors?: number
+  /** Archived intervals: how many seconds the interval's counts cover (its end is `timestampMs`). */
+  sampleWindowSeconds?: number
+  /** Archived intervals: 1 when the interval carries its per-transaction breakdown. */
+  transactionBreakdown?: number
+  /** 1 when the interval's script-only throughput is unknown: its transaction names overflowed the per-window cap. */
+  countBasisUnsplit?: number
   targetTps?: number
-  avgMs: number
-  errorPct: number
+  /** Response times and percentiles: null when the interval measured no response (a gap, never 0 ms). */
+  avgMs: number | null
+  /** Errors over attempts; null when the interval had no attempts. */
+  errorPct: number | null
   slaEligible?: number
   slaMissed?: number
   slaMissPct?: number
-  p50: number
-  p90: number
-  p95?: number
-  p99: number
+  p50: number | null
+  p90: number | null
+  p95?: number | null
+  p99: number | null
   resourceSampleOnly?: number
   // System Resources
   cpuProcess?: number
@@ -3881,7 +3904,7 @@ export interface MetricsHistoryPoint {
   // Marks an unobserved interval with a value-less spacer row. Runtime graphs
   // may connect its surrounding samples without filling the missing values.
   isGapBoundary?: number
-  [key: string]: string | number | number[] | undefined
+  [key: string]: string | number | number[] | null | undefined
 }
 
 export interface APMIntegrationProfile {

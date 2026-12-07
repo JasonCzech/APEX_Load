@@ -1,7 +1,9 @@
 import type { MetricsHistoryPoint } from '../../../types'
 import { transactionChartSeriesKey } from '../../transactionChartSeries'
 import type { ReportViewState } from '../reportViewState'
-import { graphSupportsTransactions, TIMELINE_GRAPHS, type TimelineGraph } from '../timelineGraphModel'
+import type { TimelineCountBasis } from '../metricVocabulary'
+import { graphSupportsTransactions, TIMELINE_GRAPHS, timelineLaneCounts, timelineSeriesName, type TimelineGraph } from '../timelineGraphModel'
+import { historyHasUnsplitIntervals, scopedTransactionValue, UNSPLIT_INTERVALS_NOTE } from '../timelinePopulationModel'
 import { captureFigure, FigureCaptureError, figureFrameLayout, type CaptureFigureOptions, type FigureLegendItem } from './captureFigure'
 import { throwIfAborted, waitForStableStage } from './stageWait'
 import {
@@ -39,10 +41,10 @@ function laneLegend(lane: Element): FigureLegendItem[] {
   }).filter(item => item.label)
 }
 
-/** The series a lane draws for this view (as SynchronizedTimeline's LaneChart picks them). */
-function laneSeries(lane: TimelineGraph, view: ReportViewState): Array<{ key: string; name: string }> {
+/** The series a lane draws for this view (as SynchronizedTimeline's LaneChart picks them and names them). */
+function laneSeries(lane: TimelineGraph, view: ReportViewState, basis?: TimelineCountBasis): Array<{ key: string; name: string }> {
   const scoped = view.txOnly === true && graphSupportsTransactions(lane)
-  if (!scoped) return lane.series.map(item => ({ key: item.key, name: item.name }))
+  if (!scoped) return lane.series.map(item => ({ key: item.key, name: timelineSeriesName(item, basis) }))
   return lane.series.flatMap(item => item.transactionMetric
     ? (view.tx ?? []).map(name => ({ key: transactionChartSeriesKey(name, item.transactionMetric!), name: `${name} · ${item.name}` }))
     : [])
@@ -59,12 +61,19 @@ function formatStat(value: number): string {
   return Math.abs(value) >= 100 ? Math.round(value).toLocaleString('en-US') : Number(value.toFixed(2)).toLocaleString('en-US')
 }
 
-/** Min, mean and max of each drawn series over the window. */
-export function timelineSummaryTable(lanes: readonly TimelineGraph[], view: ReportViewState, points: readonly MetricsHistoryPoint[]): SnapshotTable | undefined {
+/**
+ * Min, mean and max of each drawn series over the window, over the intervals
+ * that measured it: an interval with no value (null: nothing measured, or a
+ * lost interval) is not a 0, and Samples counts only the measured ones.
+ */
+export function timelineSummaryTable(lanes: readonly TimelineGraph[], view: ReportViewState, points: readonly MetricsHistoryPoint[], basis?: TimelineCountBasis): SnapshotTable | undefined {
   const rows: string[][] = []
   for (const lane of lanes) {
-    for (const series of laneSeries(lane, view)) {
-      const values = points.map(point => point[series.key]).filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+    // A selected transaction is read as the scoped lane draws it: 0 where an
+    // observed interval had no attempts of it.
+    const scoped = view.txOnly === true && graphSupportsTransactions(lane)
+    for (const series of laneSeries(lane, view, basis)) {
+      const values = points.map(point => scoped ? scopedTransactionValue(point, series.key) : point[series.key]).filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
       if (!values.length) continue
       const mean = values.reduce((sum, value) => sum + value, 0) / values.length
       rows.push([laneHeading(lane), series.name, formatStat(Math.min(...values)), formatStat(mean), formatStat(Math.max(...values)), values.length.toLocaleString('en-US')].map(cell => clipText(cell, REPORT_LIMITS.cellBytes)))
@@ -158,7 +167,9 @@ export async function snapshotTimeline(ctx: BlockContext, view: TimelineBlockVie
       notes.push(`${lane.title}: ${error.message.replace(/\.$/, '')}; left out.`)
     }
   }
-  const table = timelineSummaryTable(drawn, resolved, windowPoints(ctx.history, resolved, timelineOrigin(ctx.history, ctx.startedAt)))
+  const points = windowPoints(ctx.history, resolved, timelineOrigin(ctx.history, ctx.startedAt))
+  const table = timelineSummaryTable(drawn, resolved, points, ctx.timelineBasis)
+  if (ctx.timelineBasis === 'script' && !scoped && drawn.some(timelineLaneCounts) && historyHasUnsplitIntervals(points)) notes.push(UNSPLIT_INTERVALS_NOTE)
   if (!figures.length && !table) {
     throw new Error(notes.length ? `nothing could be captured (${notes[0].replace(/\.$/, '')})` : 'the timeline had nothing to draw in this window')
   }

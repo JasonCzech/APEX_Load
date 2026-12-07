@@ -963,3 +963,87 @@ describe('recentGroupJourneyRates', () => {
     expect(archived[0][transactionChartSeriesKey('Checkout', 'slaMissed')]).toBe(0)
   })
 })
+
+describe('missing values are gaps, not zeros', () => {
+  type Summary = NonNullable<Parameters<typeof mapArchiveSummarySamples>[0]>[number]
+  const summary = (values: Record<string, unknown> = {}) => ({
+    timestamp: '2026-05-12T20:00:01Z',
+    test_id: 'test-1',
+    test_name: 'Checkout',
+    active_vusers: 4,
+    tps: 4,
+    avg_response_ms: 250,
+    error_pct: 0,
+    total_transactions: 4,
+    total_errors: 0,
+    p50_ms: 200,
+    p90_ms: 300,
+    p95_ms: 320,
+    p99_ms: 400,
+    ...values,
+  }) as Summary
+
+  it('maps an archived interval that completed nothing to a measured 0 rate and no response time', () => {
+    // The controller writes 0 ms for an interval with no completions.
+    const [point] = mapArchiveSummarySamples([summary({ tps: 0, total_transactions: 0, avg_response_ms: 0, p50_ms: 0, p90_ms: 0, p95_ms: 0, p99_ms: 0 })])
+    expect(point.tps).toBe(0)
+    expect(point.avgMs).toBeNull()
+    expect([point.p50, point.p90, point.p95, point.p99]).toEqual([null, null, null, null])
+    expect(point.errorPct).toBeNull()
+  })
+
+  it('keeps a present zero where the interval measured responses', () => {
+    const [point] = mapArchiveSummarySamples([summary({ error_pct: 0, sample_window_seconds: 1.5 })])
+    expect(point.errorPct).toBe(0)
+    expect(point.avgMs).toBe(250)
+    expect(point.sampleWindowSeconds).toBe(1.5)
+  })
+
+  it('keeps per-transaction counts and the groups\' request counters for population-aware lanes', () => {
+    const [point] = mapArchiveSummarySamples([summary({
+      groups: {
+        A: { name: 'A', vusers: 2, transactions: 4, errors: 0, tps: 4, requests: 2, request_errors: 1, request_rate: 2 },
+        B: { name: 'B', vusers: 2, transactions: 0, errors: 0, tps: 0 },
+      },
+      transactions: { Login: { name: 'Login', tps: 2, count: 3, errors: 1, avg_ms: 300 } },
+    })])
+    expect(point.archiveRequestRate).toBe(2)
+    expect(point.archiveRequests).toBe(2)
+    expect(point.archiveRequestErrors).toBe(1)
+    expect(point.transactionBreakdown).toBe(1)
+    expect(point['transaction-count:Login:attempts']).toBe(3)
+    expect(point['transaction-count:Login:errors']).toBe(1)
+    // Not requestRate: the Test execution charts draw that one.
+    expect(point.requestRate).toBeUndefined()
+  })
+
+  it('maps a live point missing its response times to null and keeps a present 0', () => {
+    const base = { timestamp: '2026-05-12T20:00:01Z', active_vusers: 2, tps: 0, avg_response_ms: 0, error_pct: 0, p50_ms: 0, p90_ms: 0, p95_ms: 0, p99_ms: 0, total_transactions: 0, total_errors: 0 } as unknown as LiveMetrics
+    const present = mapExecutionMetricToHistoryPoint(base)
+    expect([present.tps, present.avgMs, present.p50, present.p95, present.p99]).toEqual([0, 0, 0, 0, 0])
+    const missing = mapExecutionMetricToHistoryPoint({ ...base, tps: undefined, avg_response_ms: undefined, p50_ms: undefined, p90_ms: undefined, p95_ms: undefined, p99_ms: undefined } as unknown as LiveMetrics)
+    expect([missing.tps, missing.avgMs, missing.p50, missing.p90, missing.p95, missing.p99]).toEqual([null, null, null, null, null, null])
+  })
+
+  it('leaves the Test execution charts as they were for live points', () => {
+    // A live run: an idle interval reports 0 ms, which the charts carry forward.
+    const live = [
+      { timestamp: '2026-05-12T20:00:00Z', active_vusers: 2, tps: 10, avg_response_ms: 200, error_pct: 1, p50_ms: 150, p90_ms: 250, p95_ms: 300, p99_ms: 400 },
+      { timestamp: '2026-05-12T20:00:01Z', active_vusers: 2, tps: 0, avg_response_ms: 0, error_pct: 0, p50_ms: 0, p90_ms: 0, p95_ms: 0, p99_ms: 0 },
+      { timestamp: '2026-05-12T20:00:02Z', active_vusers: 2, tps: 20, avg_response_ms: 100, error_pct: 0, p50_ms: 90, p90_ms: 120, p95_ms: 150, p99_ms: 200 },
+    ] as unknown as LiveMetrics[]
+    const chart = buildExecutionChartData({ mappedBackendHistory: mapExecutionHistory(live), localMetricsHistory: [], fallbackHistory: [] })
+    expect(chart.map(point => point.tps)).toEqual([10, 0, 20])
+    expect(chart.map(point => point.avgMs)).toEqual([200, 200, 100])
+    expect(chart.map(point => point.p95)).toEqual([300, 300, 150])
+    expect(chart.map(point => point.errorPct)).toEqual([1, 0, 0])
+    expect(summarizeExecutionChartData(chart)).toEqual({ avgTps: 10, avgRequestRate: 0, avgLatency: 500 / 3, avgError: 1 / 3, maxVusers: 2 })
+  })
+
+  it('averages each figure over the intervals that measured it', () => {
+    const point = (tps: number, avgMs: number | null, errorPct: number | null): MetricsHistoryPoint => ({ time: 't', vusers: 1, tps, avgMs, errorPct, p50: avgMs, p90: avgMs, p99: avgMs })
+    // An interval with no response still delivered its (zero) throughput.
+    expect(summarizeExecutionChartData([point(10, 100, 2), point(0, null, null)])).toEqual({ avgTps: 5, avgLatency: 100, avgError: 2, maxVusers: 1 })
+    expect(summarizeExecutionChartData([point(0, null, null)])).toBeNull()
+  })
+})

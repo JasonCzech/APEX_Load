@@ -38,4 +38,12 @@ describe('aggregateDashboardTpsHistory', () => {
     })
     expect(result.map(point => point.tps)).toEqual([10, 50])
   })
+
+  it('sums the tests that reported a rate and leaves a bucket no test measured as a gap', () => {
+    const result = aggregateDashboardTpsHistory(['a', 'b'], {
+      a: [{ ...point(1_000, 10), tps: null }, { ...point(2_000, 10), tps: null }],
+      b: [point(1_050, 20)],
+    })
+    expect(result.map(item => item.tps)).toEqual([20, null])
+  })
 })

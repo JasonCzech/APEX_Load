@@ -31,7 +31,7 @@ import LazyLoadBoundary from './LazyLoadBoundary'
 import { isReportLens, type ReportLens } from '../appRouting'
 import { useApi } from '../hooks/useApi'
 import { useDatasetApi } from '../hooks/api/useDatasetApi'
-import type { MetricsHistoryPoint, ReportAnnotations, RunArchiveErrorPattern, RunArchiveLoadLevelSummary, RunArchiveReport, TestSummary } from '../types'
+import type { ReportAnnotations, RunArchiveErrorPattern, RunArchiveLoadLevelSummary, RunArchiveReport, TestSummary } from '../types'
 import type { IterationReplayTarget } from '../types/iterationReplay'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
 import { getErrorMessage } from '../utils/errorUtils'
@@ -96,7 +96,7 @@ import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
 import { metricSlaResultsForReport } from './metricSlaModel'
 import JourneyRiskPanel from './runReport/JourneyRiskPanel'
 import BrowserIntelligenceView from './runReport/BrowserIntelligenceView'
-import { deriveSlaMissPercentages, transactionChartSeriesKey } from './transactionChartSeries'
+import { deriveSlaMissPercentages } from './transactionChartSeries'
 import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
 import TransactionTimeAnatomy from './runReport/TransactionTimeAnatomy'
 import IterationReplay from './runReport/IterationReplay'
@@ -108,9 +108,11 @@ import {
   alignBaselineTimeline,
   buildBaselineOverviewDiff,
   buildReportKpis,
+  markLostIntervals,
   mergeTimelineHistory,
   slaRowsForReport,
 } from './runReport/runReportModel'
+import { baselineTimelineHistory, populationTimelineHistory, timelineCountBasis } from './runReport/timelinePopulationModel'
 import { formatImportProvenanceSummary } from '../utils/importProvenance'
 import './RunReportDisclosures.css'
 import './RunReportPage.css'
@@ -293,7 +295,7 @@ export default function RunReportPage({
   const manifestModel = useExecutionTestManifest(archivedTest)
   // The report's release trend feeds Release readiness (and the exports read it too), so it is requested here.
   const archiveModel = useExecutionArchiveModel(archivedTest, true, compareId, populationChoice)
-  const { archiveSummaryHistory, archiveSummaryError, archiveSummariesLoading } = useExecutionArchiveSummaryHistory(archivedTest)
+  const { archiveSummaryHistory, archiveSummarySampled, archiveSummaryError, archiveSummariesLoading } = useExecutionArchiveSummaryHistory(archivedTest)
   const { archiveResourceHistory, archiveResourceError, archiveResourcesLoading } = useExecutionArchiveResourceHistory(archivedTest)
   const rootCause = useRootCauseAnalysis(testId, initialRootCause?.analysis, Boolean(archivedTest?.archive))
   const reportRootCauseSummary = archiveModel.archiveReport?.root_cause_summary
@@ -568,11 +570,39 @@ export default function RunReportPage({
     }
   }, [api, primaryCompareId, testId])
 
+  // The timeline's throughput and error rate count what the population counts
+  // (audit N9): an archived interval's own rate counts each request twice,
+  // as its script transaction and as the automatic per-request row.
+  const timelineBasis = useMemo(
+    () => timelineCountBasis(population, collapsingTransactions, archiveSummaryHistory),
+    [archiveSummaryHistory, collapsingTransactions, population],
+  )
+  const scriptTransactionNames = useMemo(
+    () => transactionCollapse.basis === 'none' ? [] : transactionCollapse.rows.map(row => row.name),
+    [transactionCollapse],
+  )
+  const baselineScriptTransactionNames = useMemo(() => {
+    const collapse = collapseTransactions(baselineReport)
+    return collapse.basis === 'none' ? [] : collapse.rows.map(row => row.name)
+  }, [baselineReport])
   const timelineHistory = useMemo(() => {
-    const merged = mergeTimelineHistory(archiveSummaryHistory, archiveResourceHistory)
-    const aligned = (archiveModel.archiveReport?.metric_populations?.transaction?.transactions || 0) > 0 && (baselineReport?.metric_populations?.transaction?.transactions || 0) > 0 ? alignBaselineTimeline(merged, baselineSummaryHistory) : merged
+    // Lost intervals are marked before the resource samples join, so the
+    // marking reads the summaries' own spacing.
+    const summaries = populationTimelineHistory(markLostIntervals(archiveSummaryHistory, archiveSummarySampled), timelineBasis, scriptTransactionNames)
+    const merged = mergeTimelineHistory(summaries, archiveResourceHistory)
+    const aligned = (archiveModel.archiveReport?.metric_populations?.transaction?.transactions || 0) > 0 && (baselineReport?.metric_populations?.transaction?.transactions || 0) > 0
+      ? alignBaselineTimeline(merged, baselineTimelineHistory(baselineSummaryHistory, timelineBasis, baselineScriptTransactionNames))
+      : merged
     return deriveSlaMissPercentages(aligned)
-  }, [archiveResourceHistory, archiveSummaryHistory, baselineSummaryHistory, archiveModel.archiveReport, baselineReport])
+  }, [archiveResourceHistory, archiveSummaryHistory, archiveSummarySampled, baselineSummaryHistory, archiveModel.archiveReport, baselineReport, timelineBasis, scriptTransactionNames, baselineScriptTransactionNames])
+  // The history as recorded (every transaction row, no lost-interval markers)
+  // for the cards that read it on their own terms and do not follow the
+  // population: Load impact's TPS by load level, the root cause analysis, the
+  // project's monitor panels and the execution details.
+  const recordedTimelineHistory = useMemo(
+    () => deriveSlaMissPercentages(mergeTimelineHistory(archiveSummaryHistory, archiveResourceHistory)),
+    [archiveResourceHistory, archiveSummaryHistory],
+  )
 
   const slaPoliciesByGroup = useMemo<TransactionSlaPolicyMap>(() => {
     const groups = archiveModel.archiveReport?.manifest?.provenance?.groups?.length
@@ -603,20 +633,9 @@ export default function RunReportPage({
     () => buildBaselineOverviewDiff(reportPopulationOverview(headlineReport, population), reportPopulationOverview(headlineBaselineReport, population)),
     [headlineReport, headlineBaselineReport, population],
   )
-  // A script-only peak throughput gets a script-only trend: the summed
-  // per-transaction rate of the script transactions, or none at all when the
-  // history has no per-transaction series (never the mixed one beneath it).
-  const scriptThroughputSparkline = useMemo(() => {
-    if (!collapsingTransactions) return undefined
-    const keys = transactionCollapse.rows.map(row => transactionChartSeriesKey(row.name, 'tps'))
-    const present = (point: MetricsHistoryPoint, key: string) => typeof point[key] === 'number' && Number.isFinite(point[key])
-    if (!timelineHistory.some(point => keys.some(key => present(point, key)))) return []
-    // An interval in which no script transaction ran delivered none: 0, not a gap.
-    return timelineHistory
-      .filter(point => point.resourceSampleOnly !== 1)
-      .map(point => keys.reduce((total, key) => total + (present(point, key) ? point[key] as number : 0), 0))
-      .slice(-24)
-  }, [collapsingTransactions, timelineHistory, transactionCollapse.rows])
+  // The timeline history's throughput already counts the population's rows,
+  // so a script-only peak throughput gets a script-only trend (none at all
+  // when the history has no per-transaction series, never the mixed one).
   const kpis = useMemo(
     () => buildReportKpis(
       headlineReport,
@@ -624,8 +643,8 @@ export default function RunReportPage({
       baselineDiff,
       population,
       population === 'transaction' || !archiveModel.archiveReport?.metric_populations ? timelineHistory : [],
-    ).map(kpi => kpi.id === 'peakTps' && scriptThroughputSparkline ? { ...kpi, sparkline: scriptThroughputSparkline } : kpi),
-    [archiveModel.archiveReport?.metric_populations, headlineReport, baselineDiff, timelineHistory, population, scriptThroughputSparkline],
+    ),
+    [archiveModel.archiveReport?.metric_populations, headlineReport, baselineDiff, timelineHistory, population],
   )
   const slaPopulation: MetricPopulation = archiveModel.archiveReport?.metric_populations ? 'transaction' : 'unknown'
   const slaRows = useMemo(() => slaRowsForReport(archiveModel.archiveReport), [archiveModel.archiveReport])
@@ -968,7 +987,7 @@ export default function RunReportPage({
     errorPatternHypotheses={errorPatternHypotheses}
     onOpenHypothesis={openHypothesis}
     runInputs={manifestModel.manifest?.inputs}
-    loadImpactData={timelineHistory}
+    loadImpactData={recordedTimelineHistory}
     loadImpactLoading={archiveSummariesLoading || archiveResourcesLoading}
     loadImpactError={archiveSummaryError || archiveResourceError}
     deduplicateExecutionMetadata={extra?.deduplicateExecutionMetadata}
@@ -1207,6 +1226,7 @@ export default function RunReportPage({
     testId,
     report,
     history: timelineHistory,
+    timelineBasis,
     kpis,
     population,
     populationLabel,
@@ -1616,6 +1636,7 @@ export default function RunReportPage({
                   loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading}
                   error={archiveSummaryError || archiveResourceError}
                   showBaseline={timelineShowsBaseline}
+                  countBasis={timelineBasis}
                   viewState={viewState}
                   onViewStateChange={changeViewState}
                 />
@@ -1733,7 +1754,7 @@ export default function RunReportPage({
                     key={`${testId}-${test.project_id}`}
                     testId={testId}
                     projectId={test.project_id}
-                    history={timelineHistory}
+                    history={recordedTimelineHistory}
                     properties={Object.keys(report?.by_property || {}).sort()}
                     canManage={canManageTests}
                   />
@@ -1779,7 +1800,7 @@ export default function RunReportPage({
                   testId={testId}
                   model={rootCause}
                   report={report}
-                  history={timelineHistory}
+                  history={recordedTimelineHistory}
                   historyLoading={archiveSummariesLoading || archiveResourcesLoading}
                   canAnalyze={canPublishConfluence}
                   baselineTestId={primaryCompareId || undefined}
@@ -1933,6 +1954,7 @@ export default function RunReportPage({
                   <SectionTimeline
                     section="errors"
                     lanes={['errorTypes', 'errors']}
+                    countBasis={timelineBasis}
                     startedAt={test.started_at}
                     key={testId}
                     runId={testId}
@@ -2043,7 +2065,7 @@ export default function RunReportPage({
                       manifestModel={manifestModel}
                       test={test}
                       report={report}
-                      history={timelineHistory}
+                      history={recordedTimelineHistory}
                       historyLoading={archiveSummariesLoading}
                       historyError={archiveSummaryError}
                       hideFacts={Boolean(hasArchive)}

@@ -46,7 +46,10 @@ export function runShapeHistory(history: readonly MetricsHistoryPoint[]): Metric
  */
 export function runShapePoints(history: readonly MetricsHistoryPoint[], metric: RunShapeMetric): RunShapePoint[] {
   const timed = runShapeHistory(history)
-  const missing = (point: MetricsHistoryPoint | undefined, key: 'vusers' | RunShapeMetric) => point !== undefined && !finite(point[key])
+  // VUsers is a level the run held, not a per-interval measurement: a lost
+  // interval's marker carries no count but does not break the VUser area
+  // (the level before it holds until the next sample, as on the timeline).
+  const missing = (point: MetricsHistoryPoint | undefined, key: 'vusers' | RunShapeMetric) => point !== undefined && !(key === 'vusers' && point.isGapBoundary === 1) && !finite(point[key])
   const gapStarts = new Set(timed.filter((point, index) =>
     (missing(point, 'vusers') && !missing(timed[index - 1], 'vusers') && index > 0)
     || (missing(point, metric) && !missing(timed[index - 1], metric) && index > 0)
@@ -60,11 +63,15 @@ export function runShapePoints(history: readonly MetricsHistoryPoint[], metric: 
     const stride = sampled.length / RUN_SHAPE_MAX_POINTS
     sampled = Array.from({ length: RUN_SHAPE_MAX_POINTS }, (_, index) => sampled[Math.min(sampled.length - 1, Math.round(index * stride))])
   }
-  return sampled.map(point => ({
-    t: point.timestampMs!,
-    vusers: finite(point.vusers) ? point.vusers : null,
-    value: finite(point[metric]) ? point[metric] as number : null,
-  }))
+  let level: number | null = null
+  return sampled.map(point => {
+    if (point.isGapBoundary !== 1) level = finite(point.vusers) ? point.vusers : null
+    return {
+      t: point.timestampMs!,
+      vusers: level,
+      value: finite(point[metric]) ? point[metric] as number : null,
+    }
+  })
 }
 
 /** More level changes than this is a continuous ramp, not stages: no ticks. */
@@ -137,33 +144,47 @@ export function sustainedWindowMs(history: readonly MetricsHistoryPoint[]): numb
  * epoch milliseconds of samples.
  */
 export function sustainedBreachWindows(history: readonly MetricsHistoryPoint[], metric: RunShapeMetric, limit: number, windowMs = sustainedWindowMs(history)): TimelineBreachWindow<number>[] {
-  const samples = runShapeHistory(history).flatMap(point => finite(point[metric]) ? [{ t: point.timestampMs!, value: point[metric] as number }] : [])
-  const half = windowMs / 2
-  const windows: TimelineBreachWindow<number>[] = []
-  let left = 0
-  let right = 0
-  let open: TimelineBreachWindow<number> | undefined
-  samples.forEach(sample => {
-    while (samples[left].t < sample.t - half) left += 1
-    while (right + 1 < samples.length && samples[right + 1].t <= sample.t + half) right += 1
-    const around = samples.slice(left, right + 1).map(item => item.value).sort((a, b) => a - b)
-    const middle = around.length / 2
-    const median = around.length % 2 ? around[Math.floor(middle)] : (around[middle - 1] + around[middle]) / 2
-    if (median > limit) {
-      if (open) open.end = sample.t
-      else open = { start: sample.t, end: sample.t }
-    } else if (open) {
-      windows.push(open)
-      open = undefined
+  // A lost interval (markLostIntervals' marker) splits the run into
+  // segments: no median reaches across one, and no period spans or merges
+  // across it.
+  const segments: Array<Array<{ t: number; value: number }>> = [[]]
+  for (const point of runShapeHistory(history)) {
+    if (point.isGapBoundary === 1) {
+      if (segments[segments.length - 1].length) segments.push([])
+      continue
     }
-  })
-  if (open) windows.push(open)
-  // Periods separated by less than the window are one.
+    if (finite(point[metric])) segments[segments.length - 1].push({ t: point.timestampMs!, value: point[metric] as number })
+  }
+  const half = windowMs / 2
   const merged: TimelineBreachWindow<number>[] = []
-  for (const window of windows) {
-    const last = merged[merged.length - 1]
-    if (last && window.start - last.end < windowMs) last.end = window.end
-    else merged.push({ ...window })
+  for (const samples of segments) {
+    const windows: TimelineBreachWindow<number>[] = []
+    let left = 0
+    let right = 0
+    let open: TimelineBreachWindow<number> | undefined
+    samples.forEach(sample => {
+      while (samples[left].t < sample.t - half) left += 1
+      while (right + 1 < samples.length && samples[right + 1].t <= sample.t + half) right += 1
+      const around = samples.slice(left, right + 1).map(item => item.value).sort((a, b) => a - b)
+      const middle = around.length / 2
+      const median = around.length % 2 ? around[Math.floor(middle)] : (around[middle - 1] + around[middle]) / 2
+      if (median > limit) {
+        if (open) open.end = sample.t
+        else open = { start: sample.t, end: sample.t }
+      } else if (open) {
+        windows.push(open)
+        open = undefined
+      }
+    })
+    if (open) windows.push(open)
+    // Periods in one segment separated by less than the window are one.
+    let first = true
+    for (const window of windows) {
+      const last = merged[merged.length - 1]
+      if (!first && last && window.start - last.end < windowMs) last.end = window.end
+      else merged.push({ ...window })
+      first = false
+    }
   }
   return merged
 }

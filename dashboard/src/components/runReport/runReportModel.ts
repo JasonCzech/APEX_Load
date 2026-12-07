@@ -212,6 +212,125 @@ export function effectiveReportVerdict(report: RunArchiveReport | null, annotati
   return reportAcceptance(report)
 }
 
+function median(values: number[]): number | undefined {
+  if (!values.length) return undefined
+  const sorted = [...values].sort((left, right) => left - right)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+}
+
+/**
+ * The typical length of one interval in a summary history, in milliseconds:
+ * the median recorded window, or the median spacing when the archive does
+ * not record windows. Undefined for an untimed or unordered history.
+ */
+function typicalIntervalMs(summaryHistory: readonly MetricsHistoryPoint[]): number | undefined {
+  if (summaryHistory.length < 2) return undefined
+  const timed = summaryHistory.every((point, index) => finite(point.timestampMs) && (index === 0 || point.timestampMs! >= summaryHistory[index - 1].timestampMs!))
+  if (!timed) return undefined
+  const windows = summaryHistory.flatMap(point => finite(point.sampleWindowSeconds) && point.sampleWindowSeconds > 0 ? [point.sampleWindowSeconds * 1000] : [])
+  const spacings = summaryHistory.slice(1).map((point, index) => point.timestampMs! - summaryHistory[index].timestampMs!).filter(spacing => spacing > 0)
+  const typical = windows.length >= summaryHistory.length / 2 ? median(windows) : median(spacings)
+  return typical && typical > 0 ? typical : undefined
+}
+
+/**
+ * The time telemetry did not observe between two consecutive intervals: the
+ * later one's window start minus the earlier one's end. An interval's counts
+ * cover `sampleWindowSeconds` up to its timestamp (the typical interval when
+ * not recorded).
+ */
+function unobservedMs(previous: MetricsHistoryPoint, point: MetricsHistoryPoint, typical: number): number {
+  const window = finite(point.sampleWindowSeconds) && point.sampleWindowSeconds > 0 ? point.sampleWindowSeconds * 1000 : typical
+  return point.timestampMs! - window - previous.timestampMs!
+}
+
+/** A sampled history's spacing past this many times its 99th-percentile spacing is an outage. */
+export const SAMPLED_OUTAGE_FACTOR = 3
+/** Fewer kept intervals than this give no reliable spacing percentile: nothing is marked. */
+const SAMPLED_OUTAGE_MIN_POINTS = 50
+
+/**
+ * The spacing past which a downsampled history lost time. A normal spacing is
+ * at most about one bucket, and buckets are equal, so the 99th percentile is
+ * about a bucket while one outage (or a few, under 1% of spacings) does not
+ * move it; three times that leaves a wide margin for unevenly placed extremes.
+ */
+export function sampledOutageThresholdMs(summaryHistory: readonly MetricsHistoryPoint[]): number | undefined {
+  if (summaryHistory.length < SAMPLED_OUTAGE_MIN_POINTS) return undefined
+  if (!summaryHistory.every((point, index) => finite(point.timestampMs) && (index === 0 || point.timestampMs! >= summaryHistory[index - 1].timestampMs!))) return undefined
+  const spacings = summaryHistory.slice(1).map((point, index) => point.timestampMs! - summaryHistory[index].timestampMs!).sort((left, right) => left - right)
+  const p99 = spacings[Math.floor(0.99 * (spacings.length - 1))]
+  return p99 > 0 ? p99 * SAMPLED_OUTAGE_FACTOR : undefined
+}
+
+function lostIntervalMarker(at: number): MetricsHistoryPoint {
+  return {
+    time: new Date(at).toLocaleTimeString(),
+    timestampMs: at,
+    vusers: Number.NaN,
+    tps: null,
+    avgMs: null,
+    errorPct: null,
+    p50: null,
+    p90: null,
+    p95: null,
+    p99: null,
+    isGapBoundary: 1,
+  }
+}
+
+function markSampledOutages(summaryHistory: MetricsHistoryPoint[]): MetricsHistoryPoint[] {
+  const threshold = sampledOutageThresholdMs(summaryHistory)
+  if (threshold === undefined) return summaryHistory
+  const result: MetricsHistoryPoint[] = [summaryHistory[0]]
+  for (let index = 1; index < summaryHistory.length; index++) {
+    const previous = summaryHistory[index - 1]
+    const point = summaryHistory[index]
+    if (point.timestampMs! - previous.timestampMs! > threshold) result.push(lostIntervalMarker((previous.timestampMs! + point.timestampMs!) / 2))
+    result.push(point)
+  }
+  return result.length === summaryHistory.length ? summaryHistory : result
+}
+
+/** At least one whole typical interval went unobserved between the two. */
+function intervalLostBetween(previous: MetricsHistoryPoint, point: MetricsHistoryPoint, typical: number | undefined): boolean {
+  return typical !== undefined && finite(previous.timestampMs) && finite(point.timestampMs) && unobservedMs(previous, point, typical) >= typical
+}
+
+/**
+ * The run's interval summaries with a marker where telemetry lost a whole
+ * interval: a row with no measured values (`isGapBoundary`, every performance
+ * value null, VUsers NaN) that every performance lane breaks at.
+ *
+ * A lost interval is unobserved time of at least one typical interval
+ * (typicalIntervalMs); shorter slips between windows are left as they are. A
+ * paused run publishes no intervals while paused, so a pause reads as lost
+ * time too: nothing was measured then either, and a gap says no more than that.
+ *
+ * A downsampled history (`sampled`) is a selection of intervals: the server
+ * splits the run into equal-count buckets and keeps each bucket's first and
+ * last interval and its extremes, so kept intervals are normally up to one
+ * bucket apart and spaced unevenly. There a gap is marked only where the
+ * spacing exceeds SAMPLED_OUTAGE_FACTOR times the 99th-percentile spacing, an
+ * outage far longer than any bucket (sampledOutageThresholdMs).
+ */
+export function markLostIntervals(summaryHistory: MetricsHistoryPoint[], sampled = false): MetricsHistoryPoint[] {
+  if (sampled) return markSampledOutages(summaryHistory)
+  const typical = typicalIntervalMs(summaryHistory)
+  if (typical === undefined) return summaryHistory
+  const result: MetricsHistoryPoint[] = [summaryHistory[0]]
+  for (let index = 1; index < summaryHistory.length; index++) {
+    const previous = summaryHistory[index - 1]
+    const point = summaryHistory[index]
+    if (intervalLostBetween(previous, point, typical)) {
+      result.push(lostIntervalMarker(previous.timestampMs! + unobservedMs(previous, point, typical) / 2))
+    }
+    result.push(point)
+  }
+  return result.length === summaryHistory.length ? summaryHistory : result
+}
+
 export function mergeTimelineHistory(summaryHistory: MetricsHistoryPoint[], resourceHistory: MetricsHistoryPoint[]): MetricsHistoryPoint[] {
   const byTimestamp = new Map<number, MetricsHistoryPoint>()
   summaryHistory.forEach(point => {
@@ -306,8 +425,23 @@ export function buildBreachWindows(history: MetricsHistoryPoint[], p95SlaMs?: nu
   let activeStart: string | number | undefined
   let activeEnd: string | number | undefined
 
+  // A lost interval ends a window: nothing says the breach held through it.
+  // Loss is read from markLostIntervals' markers, not from the spacing here:
+  // a downsampled history is spaced unevenly without losing anything, and is
+  // left unmarked for that reason. An interval that was observed but measured
+  // no response says nothing either way, and a window continues across it.
+  const close = () => {
+    if (activeStart !== undefined && activeEnd !== undefined) windows.push({ start: activeStart, end: activeEnd })
+    activeStart = undefined
+    activeEnd = undefined
+  }
   history.forEach(point => {
     if (point.resourceSampleOnly === 1) return
+    if (point.isGapBoundary === 1) {
+      close()
+      return
+    }
+    if (!finite(point.p95) && !finite(point.errorPct)) return
     const breached = (finite(p95SlaMs) && finite(point.p95) && point.p95 > p95SlaMs) ||
       (finite(maxErrorPct) && finite(point.errorPct) && point.errorPct > maxErrorPct)
     if (breached) {

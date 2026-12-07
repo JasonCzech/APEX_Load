@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 import type { MetricsHistoryPoint, RunArchiveAnalysisResponse, RunArchiveReport, TestSummary } from '../types'
+import { transactionChartSeriesKey } from './transactionChartSeries'
 import RunReportPage from './RunReportPage'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useActiveTopbarContribution, type TopbarContribution } from '../hooks/TopbarContributionProvider'
@@ -22,6 +23,8 @@ vi.mock('../hooks/apiClient', async (importOriginal) => ({
 
 const mocks = vi.hoisted(() => ({
   outcomeProps: {} as Record<string, unknown>,
+  /** The Performance timeline's history and count basis, as the page last drew it. */
+  timeline: { data: [] as MetricsHistoryPoint[], countBasis: undefined as string | undefined },
   summaryHistory: [] as MetricsHistoryPoint[],
   api: {
     getTestReportAnnotations: vi.fn(),
@@ -166,13 +169,14 @@ vi.mock('./RunOutcomeSummary', () => ({
 vi.mock('./runReport/RunReportKpiScorecard', () => ({ default: () => <section data-testid="kpis" /> }))
 // The timeline shows the view state it was given, and reports a zoom window or a graph choice.
 vi.mock('./runReport/SynchronizedTimeline', () => ({
-  default: ({ viewState, onViewStateChange }: { viewState?: Record<string, unknown>; onViewStateChange?: (change: Record<string, unknown>) => void }) => (
-    <section data-testid="timeline" data-view-state={JSON.stringify(viewState ?? null)}>
+  default: ({ viewState, onViewStateChange, data, countBasis }: { viewState?: Record<string, unknown>; onViewStateChange?: (change: Record<string, unknown>) => void; data?: MetricsHistoryPoint[]; countBasis?: string }) => {
+    mocks.timeline = { data: data ?? [], countBasis }
+    return <section data-testid="timeline" data-view-state={JSON.stringify(viewState ?? null)}>
       <button type="button" onClick={() => onViewStateChange?.({ from: 60000, to: 120000 })}>Zoom timeline</button>
       <button type="button" onClick={() => onViewStateChange?.({ graphs: ['errors'], stage: undefined })}>Choose graphs</button>
       <button type="button" onClick={() => onViewStateChange?.({ txOnly: true, tx: Array.from({ length: 6 }, (_, index) => `Transaction ${index + 1} ${'x'.repeat(300)}`) })}>Select long transactions</button>
     </section>
-  ),
+  },
 }))
 vi.mock('./runReport/TransactionSlaScoreboard', () => ({ default: ({ onSelectAction, reportFocus }: { onSelectAction: (name: string) => void; reportFocus?: string }) => <section data-testid="scoreboard" data-report-focus={reportFocus}><button onClick={() => onSelectAction('Checkout')}>Inspect Checkout SLA</button></section> }))
 vi.mock('./runReport/RunReportDiagnostics', () => ({ default: ({ error, part }: { error?: string; part: string }) => <section data-testid={`diagnostics-${part}`} data-report-focus={part === 'network' ? 'network-diagnostics' : 'load-generators'}>{error || ''}</section> }))
@@ -669,6 +673,32 @@ describe('RunReportPage', () => {
     expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ population: 'transaction' }))
     expect(names()).toEqual(['Whole run', expect.stringContaining('Shop'), 'Login', 'POST …/session_create', 'Pay_GET_z'])
     expect(container.querySelector('[aria-label="Results by group and transaction"]')?.textContent).toContain('All recorded rows · whole captured run.')
+  })
+
+  it('draws the timeline throughput the population counts: script transactions, then all recorded rows', async () => {
+    mocks.polling.test = buildTest('COMPLETE')
+    const auto = 'Login_POST_https_example_com_443_api_v1_session_create'
+    mocks.archiveModel.archiveReport = {
+      manifest: {}, overview: {},
+      metric_populations: { action: { transactions: 20 }, transaction: { transactions: 40, script_only: { transactions: 20, peak_tps: 10 } } },
+      by_request: { [auto]: { transactions: 20 } },
+      by_transaction: { Login: { transactions: 20, origin: 'script' }, [auto]: { transactions: 20, origin: 'auto_request' } },
+    } as unknown as RunArchiveReport
+    // Each interval's own rate counts Login twice: as itself and as its automatic request row.
+    mocks.summaryHistory = [1, 2, 3].map(second => ({
+      time: String(second), timestampMs: Date.parse('2026-05-12T20:00:00Z') + second * 1000, vusers: 2,
+      tps: 2 * second * 4, avgMs: 100, errorPct: 0, p50: 90, p90: 100, p95: 110, p99: 120, sampleWindowSeconds: 1, transactionBreakdown: 1,
+      [transactionChartSeriesKey('Login', 'tps')]: second * 4,
+      [transactionChartSeriesKey(auto, 'tps')]: second * 4,
+    }))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    const peak = () => Math.max(...mocks.timeline.data.map(point => point.tps ?? Number.NEGATIVE_INFINITY))
+    expect(mocks.timeline.countBasis).toBe('script')
+    expect(peak()).toBe(12)
+    const population = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.startsWith('Metric population'))!
+    await act(async () => { population.value = 'all-recorded-rows'; population.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(mocks.timeline.countBasis).toBe('recorded')
+    expect(peak()).toBe(24)
   })
 
   it('offers empty populations with their count, disabled, and keeps a chosen population in the URL', async () => {
