@@ -184,7 +184,7 @@ func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generat
 		oldStaticSet := make(map[string]struct{}, len(d.static))
 		for _, s := range d.static {
 			if addr := strings.TrimSpace(strings.SplitN(s, "|", 2)[0]); addr != "" {
-				oldStaticSet[addr] = struct{}{}
+				oldStaticSet[canonicalGeneratorTargetKey(addr)] = struct{}{}
 			}
 		}
 		for _, line := range strings.Split(d.lastApplied, "\n") {
@@ -195,10 +195,11 @@ func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generat
 			if addr == "" {
 				continue
 			}
-			if _, wasOldStatic := oldStaticSet[addr]; wasOldStatic {
+			key := canonicalGeneratorTargetKey(addr)
+			if _, wasOldStatic := oldStaticSet[key]; wasOldStatic {
 				continue
 			}
-			if _, blocked := clonedDisallowed[canonicalGeneratorTargetKey(addr)]; blocked {
+			if _, blocked := clonedDisallowed[key]; blocked {
 				continue
 			}
 			preservedResolved = append(preservedResolved, line)
@@ -219,13 +220,14 @@ func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generat
 			if addr == "" {
 				return
 			}
-			if _, blocked := clonedDisallowed[canonicalGeneratorTargetKey(addr)]; blocked {
+			key := canonicalGeneratorTargetKey(addr)
+			if _, blocked := clonedDisallowed[key]; blocked {
 				return
 			}
-			if _, dup := seen[addr]; dup {
+			if _, dup := seen[key]; dup {
 				return
 			}
-			seen[addr] = struct{}{}
+			seen[key] = struct{}{}
 			merged = append(merged, entry)
 		}
 		for _, entry := range static {
@@ -310,10 +312,10 @@ func (d *generatorDiscovery) resolveTargetsWithGeneration(ctx context.Context) (
 			slog.Warn("ignoring generator discovery target assigned to another controller slot", "target", address)
 			return
 		}
-		if _, dup := seen[address]; dup {
+		if _, dup := seen[key]; dup {
 			return
 		}
-		seen[address] = struct{}{}
+		seen[key] = struct{}{}
 		targets = append(targets, entry)
 	}
 	for _, entry := range staticCopy {

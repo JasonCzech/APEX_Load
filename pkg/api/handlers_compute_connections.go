@@ -544,6 +544,9 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		slog.Warn("failed to rebind slot 0 generator targets after execution target creation", "target_id", target.ID, "error", err)
 	}
+	if target.ExecutionSlot >= 1 {
+		s.rebindSlotGeneratorTargetsBestEffort(r.Context(), target.ExecutionSlot)
+	}
 	writeJSON(w, http.StatusCreated, target)
 }
 
@@ -684,6 +687,8 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	} else if (oldMode == storage.ConnectivityReverse && target.ConnectivityMode != storage.ConnectivityReverse) ||
 		(target.ConnectivityMode == storage.ConnectivityReverse && !executionTargetIsEnabled(target)) {
 		s.dropPoolTargetsOnSlot(r.Context(), target.ExecutionSlot, dropPoolTargetsRequest{ExecutionTargetID: target.ID}, target.ID, false)
+	} else if target.ExecutionSlot >= 1 {
+		s.rebindSlotGeneratorTargetsBestEffort(r.Context(), target.ExecutionSlot)
 	}
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		slog.Warn("failed to rebind slot 0 generator targets after execution target update", "target_id", target.ID, "error", err)
@@ -700,6 +705,7 @@ func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	id := r.PathValue("id")
+	s.slotTopologyMu.Lock()
 	oldTarget, _ := store.GetExecutionTarget(id)
 	var (
 		deleted bool
@@ -710,17 +716,20 @@ func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Requ
 	}); ok && s.runner != nil && s.runner.durableExecutionFence {
 		term, termErr := s.runner.captureExecutionLeaseTerm()
 		if termErr != nil {
+			s.slotTopologyMu.Unlock()
 			writeNotExecutionLeader(w, "", termErr)
 			return
 		}
 		var held bool
 		held, deleted, err = fencedStore.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
+		s.slotTopologyMu.Unlock()
 		if err == nil && !held {
 			writeNotExecutionLeader(w, "", errNotExecutionLeader)
 			return
 		}
 	} else {
 		deleted, err = store.DeleteExecutionTargetIfUnreferenced(id)
+		s.slotTopologyMu.Unlock()
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "execution target not found")

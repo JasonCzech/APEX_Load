@@ -396,13 +396,19 @@ func (s *Server) maybeReleaseRetiredWorkerSlot() {
 		if currentSlot < 1 {
 			return false
 		}
-		if slices.Contains(st.RetiredSlots, currentSlot) {
+		latestState := st
+		if reader, okR := s.store.(controllerScaleStateReader); okR && reader != nil {
+			if freshState, freshErr := reader.GetControllerScaleStateContext(context.Background()); freshErr == nil {
+				latestState = freshState
+			}
+		}
+		if slices.Contains(latestState.RetiredSlots, currentSlot) {
 			return !s.hasLocalActiveSlotWork(currentSlot)
 		}
 		if currentSlot >= maxSlots {
 			return !s.hasLocalActiveSlotWork(currentSlot)
 		}
-		if currentSlot >= 1 && s.scaleOutAutoscaling && currentSlot >= st.DesiredSlots && !slices.Contains(st.DrainingSlots, currentSlot) && !slices.Contains(st.ManualDrainSlots, currentSlot) {
+		if currentSlot >= 1 && s.scaleOutAutoscaling && currentSlot >= latestState.DesiredSlots && !slices.Contains(latestState.DrainingSlots, currentSlot) && !slices.Contains(latestState.ManualDrainSlots, currentSlot) {
 			return !s.hasLocalActiveSlotWork(currentSlot)
 		}
 		return false

@@ -4727,8 +4727,8 @@ func TestPhase5Round9ReviewRegressions(t *testing.T) {
 		}
 
 		now := time.Now().UTC()
-		// Existing running test consumes all project quota (10/10), while a future scheduled test
-		// also saturates now+30s (triggering a launch-window conflict unless quotaBlocked queues first).
+		// Existing running test consumes all project quota (10/10); suppressImmediateBaseline=true allows
+		// immediate overlap while quotaBlocked queues the queued run to PENDING cleanly.
 		runningRec := &storage.TestRecord{
 			ID:          "t-running-cap",
 			ProjectID:   storage.DefaultProjectID,
@@ -4747,16 +4747,6 @@ func TestPhase5Round9ReviewRegressions(t *testing.T) {
 			TotalVUsers: 10,
 			Duration:    600 * time.Second,
 			CreatedAt:   runningRec.StartTime,
-		}
-		futureStart := now.Add(30 * time.Second)
-		runner.tests["t-future-sched"] = &ManagedTest{
-			ID:               "t-future-sched",
-			ProjectID:        storage.DefaultProjectID,
-			Status:           "SCHEDULED",
-			TotalVUsers:      10,
-			Duration:         60 * time.Second,
-			ScheduledStartAt: &futureStart,
-			CreatedAt:        now,
 		}
 
 		candidateRec := &storage.TestRecord{
@@ -4982,6 +4972,293 @@ func TestPhase5Round9ReviewRegressions(t *testing.T) {
 		srv := &Server{store: store}
 		if srv.executionTargetStillOwnedBySlot("et-direct-1", 0) {
 			t.Fatal("expected ConnectivityDirect execution target not to count as reverse-owned by slot 0")
+		}
+	})
+}
+
+type failingProjectStore struct{}
+
+func (failingProjectStore) GetProject(string) (*storage.Project, error) {
+	return nil, errors.New("injected project store read failure")
+}
+
+func TestPhase5Round10ReviewRegressions(t *testing.T) {
+	t.Run("Domain 1 High 1: >64KiB attach-import-draft-attestation passes peer body hash while ordinary commands stay capped at 64KiB", func(t *testing.T) {
+		largePayload := bytes.Repeat([]byte("a"), 96*1024)
+		reqAttach := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/attach-import-draft-attestation", bytes.NewReader(largePayload))
+		sum, err := computePeerBodySHA256AndRewind(reqAttach)
+		if err != nil || sum == "" {
+			t.Fatalf("computePeerBodySHA256AndRewind(attach >64KiB) = (%q, %v), want valid digest", sum, err)
+		}
+		if reqAttach.ContentLength != int64(len(largePayload)) {
+			t.Fatalf("rewound ContentLength = %d, want %d", reqAttach.ContentLength, len(largePayload))
+		}
+
+		reqWake := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/promotion-wake", bytes.NewReader(largePayload))
+		if _, err := computePeerBodySHA256AndRewind(reqWake); err == nil {
+			t.Fatal("expected >64KiB promotion-wake body to fail computePeerBodySHA256AndRewind")
+		}
+	})
+
+	t.Run("Domain 1 High 2: newly classified scenario & github sync routes require primary without duplicate keys", func(t *testing.T) {
+		for _, tc := range []struct {
+			method string
+			path   string
+		}{
+			{http.MethodPost, "/api/v1/integrations/github/sync-jobs"},
+			{http.MethodPost, "/api/v1/scenarios/{id}/archive"},
+			{http.MethodPost, "/api/v1/scenarios/{id}/restore"},
+			{http.MethodPost, "/api/v1/scenarios/{id}/runtime/apply-to-groups"},
+			{http.MethodPut, "/api/v1/scenarios/{id}/comparison-policy"},
+		} {
+			spec, ok := classifyRoute(tc.method, tc.path)
+			if !ok || spec.Class != routeClassPrimary {
+				t.Fatalf("classifyRoute(%s %s) = (%+v, %v), want routeClassPrimary", tc.method, tc.path, spec, ok)
+			}
+			key := tc.method + " " + tc.path
+			if routeClassificationAnySet[key] {
+				t.Fatalf("route %q must not remain in routeClassificationAnySet", key)
+			}
+		}
+	})
+
+	t.Run("Domain 1 Medium 3: foreign-slot newly-terminal transition loads archive and updates tr.archives", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r10-d1-foreign-term.db"))
+		runner := NewTestRunner(1, NewHub(), store)
+		runner.scaleOutEnabled = true
+		runner.archiveStore = store
+		now := time.Now().UTC().Truncate(time.Second)
+
+		archiveDir := t.TempDir()
+		manifestPath := filepath.Join(archiveDir, runArchiveManifestFileName)
+		manifestBytes := []byte(`{"test_id":"t-worker-term","schema_version":"1"}`)
+		if err := os.WriteFile(manifestPath, manifestBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		activeRec := &storage.TestRecord{
+			ID:             "t-worker-term",
+			RefKey:         "RUN-1003",
+			ProjectID:      storage.DefaultProjectID,
+			Status:         "RUNNING",
+			StartTime:      now,
+			ExecutionSlot:  1,
+			PlacementState: "in_window",
+		}
+		if err := store.SQLiteStore.SaveTest(activeRec); err != nil {
+			t.Fatal(err)
+		}
+		runner.testReloadMu.Lock()
+		if _, err := runner.applyStoredTestRecordsLocked([]*storage.TestRecord{activeRec}, storedTestApplyScope{readRefresh: true}, runner.holdsExecutionLeadership(), runner.currentExecutionFenceToken()); err != nil {
+			runner.testReloadMu.Unlock()
+			t.Fatal(err)
+		}
+		runner.testReloadMu.Unlock()
+
+		endTime := now.Add(5 * time.Second)
+		termRec := &storage.TestRecord{
+			ID:             activeRec.ID,
+			RefKey:         activeRec.RefKey,
+			ProjectID:      storage.DefaultProjectID,
+			Status:         "COMPLETE",
+			StartTime:      now,
+			EndTime:        &endTime,
+			ExecutionSlot:  1,
+			PlacementState: "bound_idle",
+		}
+		if err := store.SQLiteStore.SaveTest(termRec); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SQLiteStore.SaveRunArchive(&storage.RunArchiveRecord{
+			TestID:         activeRec.ID,
+			RefKey:         activeRec.RefKey,
+			SchemaVersion:  "1",
+			ArchivePath:    archiveDir,
+			ManifestPath:   manifestPath,
+			ManifestSHA256: sha256BytesHex(manifestBytes),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		runner.testReloadMu.Lock()
+		if _, err := runner.applyStoredTestRecordsLocked([]*storage.TestRecord{termRec}, storedTestApplyScope{readRefresh: true}, runner.holdsExecutionLeadership(), runner.currentExecutionFenceToken()); err != nil {
+			runner.testReloadMu.Unlock()
+			t.Fatal(err)
+		}
+		runner.testReloadMu.Unlock()
+
+		runner.mu.RLock()
+		mt := runner.tests[activeRec.ID]
+		arch := runner.archives[activeRec.ID]
+		runner.mu.RUnlock()
+		if mt == nil || mt.Archive == nil || arch == nil {
+			t.Fatalf("expected newly terminal foreign-slot test to load Archive (%v) and tr.archives (%v)", mt.Archive, arch)
+		}
+	})
+
+	t.Run("Domain 2 High 2: durable retries survive transient GetSchedulerLease read errors", func(t *testing.T) {
+		rawStore := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r10-d2-flaky-lease.db"))
+		flaky := &flakyLeaseReadStore{SQLiteStore: rawStore.SQLiteStore}
+		leadership := newExecutionLeadership(flaky, "p0")
+		leadership.tick()
+		defer leadership.relinquish()
+		runner := NewTestRunner(1, NewHub(), flaky, WithExecutionLeadership(leadership))
+		runner.durableExecutionFence = true
+		term, err := runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		flaky.failing.Store(true)
+		if !runner.executionSlotRetryAllowed(term) {
+			t.Fatal("expected executionSlotRetryAllowed to preserve retry on transient GetSchedulerLease failure")
+		}
+		if !runner.executionPlanRetryAllowed(term) {
+			t.Fatal("expected executionPlanRetryAllowed to preserve retry on transient GetSchedulerLease failure")
+		}
+		wrongTerm := executionLeaseTerm{ownerID: term.ownerID, generation: term.generation + 1}
+		flaky.failing.Store(false)
+		if runner.executionSlotRetryAllowed(wrongTerm) || runner.executionPlanRetryAllowed(wrongTerm) {
+			t.Fatal("expected ended wrong generation to fail executionSlotRetryAllowed/executionPlanRetryAllowed")
+		}
+	})
+
+	t.Run("Domain 2 Medium 3: stale release-run-quota RaiseSeq is rejected after newer reserve", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r10-d2-quota-seq.db"))
+		leadership := newExecutionLeadership(store, "p0")
+		leadership.tick()
+		defer leadership.relinquish()
+		w1 := newSlotExecutionLeadership(store, "w1", 1)
+		w1.tick()
+		defer w1.relinquish()
+		_, wGen := w1.executionLeaseTerm()
+
+		runner := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(leadership))
+		runner.scaleOutEnabled = true
+		runner.durableExecutionFence = true
+		runner.recordPrimaryQuotaRaiseSeq("t-seq", 2)
+		srv := &Server{store: store, runner: runner, hub: runner.hub, scaleOutEnabled: true, leadership: leadership}
+
+		body, _ := json.Marshal(releaseRunQuotaRequest{
+			TestID:               "t-seq",
+			TargetReservedVUsers: 5,
+			FloorVUsers:          1,
+			WorkerSlot:           1,
+			ExecutionGeneration:  wGen,
+			RaiseSeq:             1,
+		})
+		rec := httptest.NewRecorder()
+		srv.handleInternalReleaseRunQuota(rec, httptest.NewRequest(http.MethodPost, "/internal/v1/commands/release-run-quota", bytes.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+		}
+		var resp runQuotaResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Accepted || resp.ErrorCode != "reservation_conflict" {
+			t.Fatalf("unexpected response = %+v, want Accepted=false & reservation_conflict", resp)
+		}
+	})
+
+	t.Run("Domain 2 Medium 5: SlotStepDownPending rejects executeWorkerStartGrant before start", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r10-d2-stepdown.db"))
+		w1 := newSlotExecutionLeadership(store, "w1", 1)
+		w1.tick()
+		defer w1.relinquish()
+		wOwner, wGen := w1.executionLeaseTerm()
+		runner := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(w1))
+		srv := &Server{store: store, runner: runner, hub: runner.hub, scaleOutEnabled: true, leadership: w1}
+
+		w1.slotStepDownPending.Store(true)
+		defer w1.slotStepDownPending.Store(false)
+		resp := srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID:          "t-stepdown",
+			GrantID:         "g-stepdown",
+			GrantSlot:       1,
+			GrantOwnerID:    wOwner,
+			GrantGeneration: wGen,
+		})
+		if !resp.RefusedPreWindow || resp.ErrorCode != "execution_term_ended" {
+			t.Fatalf("unexpected executeWorkerStartGrant response = %+v, want RefusedPreWindow & execution_term_ended", resp)
+		}
+	})
+
+	t.Run("Domain 3 High 1: issueGrantForRemoteSlot fails closed with stale-evidence error on missing project quota", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r10-d3-stale-ev.db"))
+		leadership := newExecutionLeadership(store, "p0")
+		leadership.tick()
+		defer leadership.relinquish()
+		w1 := newSlotExecutionLeadership(store, "w1", 1)
+		w1.tick()
+		defer w1.relinquish()
+		wOwner, wGen := w1.executionLeaseTerm()
+
+		runner := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(leadership))
+		runner.scaleOutEnabled = true
+		runner.durableExecutionFence = true
+		runner.projectStore = failingProjectStore{}
+		term, err := runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		rec := &storage.TestRecord{
+			ID:        "t-missing-proj",
+			RefKey:    "RUN-1004",
+			ProjectID: storage.DefaultProjectID,
+			Status:    "QUEUED",
+			Duration:  60,
+			StartTime: now,
+		}
+		if err := store.SQLiteStore.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		runner.tests[rec.ID] = &ManagedTest{
+			ID:        rec.ID,
+			RefKey:    rec.RefKey,
+			ProjectID: rec.ProjectID,
+			Status:    "QUEUED",
+			Duration:  60 * time.Second,
+			CreatedAt: now,
+		}
+		_, _, grantErr := runner.issueGrantForRemoteSlot(
+			context.Background(),
+			rec.ID,
+			slotPlacementCandidate{Slot: 1, OwnerID: wOwner, Generation: wGen},
+			StartTestOptions{},
+			term,
+		)
+		if !errors.Is(grantErr, errStartAdmissionEvidenceStale) {
+			t.Fatalf("expected issueGrantForRemoteSlot errStartAdmissionEvidenceStale on project lookup error, got %v", grantErr)
+		}
+	})
+
+	t.Run("Domain 3 Medium 7: applyRemoteWorkerTestOverlay never regresses terminal or higher active states", func(t *testing.T) {
+		runner := &TestRunner{tests: map[string]*ManagedTest{
+			"t-term": {ID: "t-term", Status: "COMPLETE", Error: "done"},
+			"t-run":  {ID: "t-run", Status: "RUNNING"},
+		}}
+		runner.applyRemoteWorkerTestOverlay("t-term", &ManagedTest{Status: "RUNNING"})
+		if runner.tests["t-term"].Status != "COMPLETE" {
+			t.Fatalf("terminal status regressed to %q", runner.tests["t-term"].Status)
+		}
+		runner.applyRemoteWorkerTestOverlay("t-run", &ManagedTest{Status: "QUEUED"})
+		if runner.tests["t-run"].Status != "RUNNING" {
+			t.Fatalf("active status regressed to %q", runner.tests["t-run"].Status)
+		}
+		runner.applyRemoteWorkerTestOverlay("t-run", &ManagedTest{Status: "COMPLETE"})
+		if runner.tests["t-run"].Status != "COMPLETE" {
+			t.Fatalf("forward transition status = %q, want COMPLETE", runner.tests["t-run"].Status)
+		}
+	})
+
+	t.Run("Domain 3 Low 12: generatorDiscovery deduplicates mixed-case static targets", func(t *testing.T) {
+		backend := newDistributedExecutionBackend(nil, time.Second, nil)
+		disc := newGeneratorDiscovery([]string{"Gen-1.local:9090", "gen-1.local:9090"}, nil, backend)
+		disc.runOnce(context.Background())
+		if got := len(backend.configuredTargets()); got != 1 {
+			t.Fatalf("configured targets = %d (%v), want 1 deduplicated target", got, backend.configuredTargets())
 		}
 	})
 }

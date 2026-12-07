@@ -1855,6 +1855,9 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 	// not yet registered, so it does not self-conflict; the "materializing"
 	// occurrence already dedups this schedule's own projection.
 	if windowErr := tr.launchStartWindowErrorForScheduleSweepLockedWithTerm(test, now, test.ID, schedule.ID, leaseTerm); windowErr != nil {
+		if errors.Is(windowErr, errNotExecutionLeader) || errors.Is(windowErr, errStartAdmissionEvidenceStale) || durableBackgroundRetryable(windowErr) {
+			return nil, windowErr
+		}
 		schedule.ConflictSummary = windowErr.Error()
 		if err := tr.blockScheduleOccurrenceLocked(schedule, plannedAt, "schedule_conflict", schedule.ConflictSummary, "resolve_conflict", schedule.ConflictSummary, now, nil, leaseTerm); err != nil {
 			return nil, err
@@ -4532,7 +4535,7 @@ func (tr *TestRunner) launchStartWindowErrorForScheduleSweepLockedWithTerm(test 
 		return errNotExecutionLeader
 	}
 	if err == nil && tr.contentRevision != revision {
-		return fmt.Errorf("controller content changed while scheduled launch window was being evaluated; retry next sweep")
+		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("controller content changed while scheduled launch window was being evaluated; retry next sweep"))
 	}
 	return err
 }

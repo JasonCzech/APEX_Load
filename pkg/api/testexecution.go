@@ -2922,7 +2922,47 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		return fmt.Errorf("reload scenarios: %w", err)
 	}
 	tr.backfillPrimaryRefKeys()
+	if tr.runnerExecutionSlot() == 0 {
+		tr.reconcileStaleMaterializedScheduleOccurrences()
+	}
 	return tr.reconcilePendingTestsDuringAcquire()
+}
+
+func (tr *TestRunner) reconcileStaleMaterializedScheduleOccurrences() {
+	if tr == nil || tr.scenarioStore == nil {
+		return
+	}
+	term, err := tr.captureExecutionLeaseTerm()
+	if err != nil {
+		return
+	}
+	occStore, ok := tr.scenarioStore.(scenarioScheduleOccurrenceByTestStore)
+	if !ok || occStore == nil {
+		return
+	}
+	tr.mu.RLock()
+	candidates := make([]string, 0)
+	for id, test := range tr.tests {
+		if test == nil || strings.TrimSpace(test.ScenarioID) == "" {
+			continue
+		}
+		switch strings.ToUpper(strings.TrimSpace(test.Status)) {
+		case "PENDING", "FAILED", "ABORTED", "SHAKEOUT_REVIEW":
+			candidates = append(candidates, id)
+		}
+	}
+	tr.mu.RUnlock()
+	for _, id := range candidates {
+		occ, occErr := occStore.GetScenarioScheduleOccurrenceByTestID(id)
+		if occErr != nil || occ == nil || occ.TestID != id {
+			continue
+		}
+		occStatus := strings.ToLower(strings.TrimSpace(occ.Status))
+		occReason := strings.ToLower(strings.TrimSpace(occ.ReasonCode))
+		if occStatus == "materialized" && (occReason == "started" || occReason == "recovered") {
+			tr.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(id, nil, term)
+		}
+	}
 }
 
 // resolveBackend returns the test's execution backend, falling back to the
@@ -7642,6 +7682,11 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					if pCur != nil {
 						tr.recordSystemTestAudit("test.script_shakeout.review", "blocked", pCur, map[string]any{"report": gateErr.Report})
 					}
+					message := pendingScriptShakeoutManualReviewReasonPrefix + " " + verdictErr.Error()
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					deferredPending[pendingID] = struct{}{}
 					continue
 				}
 				if startAdmissionTemporarilyUnavailable(verdictErr) {

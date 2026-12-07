@@ -1139,10 +1139,10 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		// Rich history and archive materialization can be large and may touch
 		// object storage. Hydrate them only for a genuinely new/reused identity;
 		// unchanged replicas retain their already-loaded immutable snapshots.
-		if !reuseReplicaState {
+		if !reuseReplicaState || decision.newlyTerminal {
 			if isTerminalTestStatus(managedTest.Status) {
 				tr.loadStoredTerminalTestSummary(managedTest)
-			} else {
+			} else if !reuseReplicaState {
 				tr.loadStoredTestHistoryFrom(managedTest, prefetch)
 			}
 			if archive, found, loadErr := tr.loadRunArchiveFrom(managedTest.ID, prefetch); loadErr != nil {
@@ -1223,6 +1223,19 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 				// controller stored, not the window it last saw.
 				if !isTerminalTestStatus(status) {
 					applyStoredTerminalRunSummary(current, managedTest.storedTerminalSummary)
+					if managedTest.Archive != nil {
+						current.Archive = managedTest.Archive
+						if tr.archives == nil {
+							tr.archives = make(map[string]*storage.RunArchiveRecord)
+						}
+						tr.archives[record.ID] = managedTest.Archive
+					}
+					tr.forgetRunSnapshotWriteStateLocked(record.ID)
+					tr.archiveReadCaches().forgetRunArchiveCache(record.ID)
+					deleteGroupMetricsHistoryCache(record.ID)
+					if tr.storedHistoryCache != nil {
+						tr.storedHistoryCache.deleteTest(record.ID)
+					}
 				}
 				compactTerminalManagedTestLocked(current)
 			}
@@ -1327,8 +1340,9 @@ type storedTestReloadDecision struct {
 	pendingStopProof                      bool
 	// reuseReplicaState keeps the copy's loaded history and archive; any other
 	// row is hydrated from the store.
-	reuseReplicaState bool
-	retryHydration    bool
+	reuseReplicaState        bool
+	retryHydration           bool
+	newlyTerminal            bool
 }
 
 // storedTestReloadDecisionLocked decides how a reload treats record. The caller
@@ -1348,12 +1362,14 @@ func (tr *TestRunner) storedTestReloadDecisionLocked(record *storage.TestRecord,
 	lostTermFence := sameIdentity && lostTermExecutionFence(existing, executionFence)
 	foreignConfigChanged := sameIdentity && !tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record)) && !isTerminalTestStatus(record.Status) && foreignSlotCachedTestConfigStale(existing, record)
 	reuseReplicaState := sameIdentity && !staleRuntimeHandle && !passiveOperationInFlight && !priorEpochPassiveFence && !lostTermFence && !foreignConfigChanged
+	newlyTerminal := sameIdentity && !isTerminalTestStatus(existing.Status) && isTerminalTestStatus(record.Status)
 	return storedTestReloadDecision{
 		liveLocally:              liveLocally,
 		passiveOperationInFlight: passiveOperationInFlight,
 		pendingStopProof:         pendingStopProof,
 		reuseReplicaState:        reuseReplicaState,
 		retryHydration:           reuseReplicaState && (existing.runtimeHydrationError != "" || existing.runtimeSnapshotRepairRequired),
+		newlyTerminal:            newlyTerminal,
 	}
 }
 
@@ -1374,7 +1390,7 @@ func (tr *TestRunner) reloadHydrationCandidates(records []*storage.TestRecord, e
 			}
 		}
 		decision := tr.storedTestReloadDecisionLocked(record, executionFence)
-		if decision.liveLocally || decision.passiveOperationInFlight || decision.reuseReplicaState {
+		if decision.liveLocally || decision.passiveOperationInFlight || (decision.reuseReplicaState && !decision.newlyTerminal) {
 			continue
 		}
 		candidates = append(candidates, record)

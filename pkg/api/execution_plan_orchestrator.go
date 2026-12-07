@@ -1606,7 +1606,7 @@ func (tr *TestRunner) enqueueExecutionPlanTestAdvanceRetry(testID, terminalStatu
 }
 
 func (tr *TestRunner) enqueueExecutionPlanTestAdvanceRetryWithTerm(testID, terminalStatus string, leaseTerm executionLeaseTerm) {
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	if tr == nil || tr.executionLeaseTermEnded(leaseTerm) {
 		return
 	}
 	key := executionPlanTestAdvanceRetryKey(testID, leaseTerm)
@@ -1659,7 +1659,7 @@ func isExecutionPlanRecoveryHandoff(err error) bool {
 }
 
 func (tr *TestRunner) enqueueExecutionPlanRunAdvanceRetryWithTerm(runID string, leaseTerm executionLeaseTerm) {
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	if tr == nil || tr.executionLeaseTermEnded(leaseTerm) {
 		return
 	}
 	key := executionPlanRunAdvanceRetryKey(runID, leaseTerm)
@@ -1695,7 +1695,7 @@ func (tr *TestRunner) enqueueExecutionPlanRunAdvanceRetryWithTerm(runID string, 
 // the same immutable lease term; a successor promotes them during ordinary
 // pending-test reconciliation instead of an old goroutine adopting a new term.
 func (tr *TestRunner) enqueueParallelExecutionPlanPromotionRetryWithTerm(runID string, leaseTerm executionLeaseTerm) {
-	if strings.TrimSpace(runID) == "" || !tr.executionLeaseTermCurrent(leaseTerm) {
+	if tr == nil || strings.TrimSpace(runID) == "" || tr.executionLeaseTermEnded(leaseTerm) {
 		return
 	}
 	// Keyed by term as well: a worker still draining for an earlier term (its
@@ -1767,7 +1767,7 @@ func (tr *TestRunner) executionPlanRetryAllowed(leaseTerms ...executionLeaseTerm
 	if tr == nil || !tr.isPrimaryExecutionLeader() {
 		return false
 	}
-	if len(leaseTerms) > 0 && !tr.executionLeaseTermCurrent(leaseTerms[0]) {
+	if len(leaseTerms) > 0 && tr.executionLeaseTermEnded(leaseTerms[0]) {
 		return false
 	}
 	tr.mu.RLock()

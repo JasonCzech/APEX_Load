@@ -380,17 +380,7 @@ func (s *Server) handleInternalDiscardImportDraftAttestation(w http.ResponseWrit
 	}
 	token := strings.TrimSpace(req.Token)
 	if token != "" {
-		if s.scaleOutEnabled && s.runner != nil && s.runner.runnerExecutionSlot() != 0 {
-		ctx := context.Background()
-		if r != nil && r.Context() != nil {
-			ctx = r.Context()
-		}
-		_, _ = s.postInternalPeerCommand(ctx, 0, "discard-import-draft-attestation", discardImportDraftAttestationRequest{
-			Token: token,
-		}, nil, internalCommandMaxBodyBytes)
-		return
-	}
-	s.memoryImportDraftOwner().Discard(token)
+		s.memoryImportDraftOwner().Discard(token)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

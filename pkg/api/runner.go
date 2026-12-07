@@ -442,6 +442,7 @@ type TestRunner struct {
 	terminalRetrying             map[string]struct{}
 	pendingQuotaReleases         map[string]pendingQuotaReleaseRetry
 	quotaRaiseSeq                map[string]uint64
+	primaryQuotaRaiseSeq         map[string]uint64
 	fanoutStateChanged           func()
 	// stopTeardownRetries records the strongest pending teardown intent per
 	// test. Versioning lets the deduplicated worker detect a force-abort upgrade

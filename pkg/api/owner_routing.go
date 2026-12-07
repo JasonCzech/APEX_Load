@@ -1848,6 +1848,15 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 	})
 }
 
+func internalPeerCommandMaxBodyBytes(command string) int64 {
+	switch strings.TrimSpace(command) {
+	case "attach-import-draft-attestation":
+		return 16 << 20
+	default:
+		return internalCommandMaxBodyBytes
+	}
+}
+
 func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Request) {
 	peer, verified := verifiedPeerFromContext(r.Context())
 	if s == nil || !s.scaleOutEnabled || !verified || peer.SourceController == "" {
@@ -1855,10 +1864,7 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	command := strings.TrimSpace(r.PathValue("command"))
-	maxBody := int64(internalCommandMaxBodyBytes)
-	if command == "attach-import-draft-attestation" {
-		maxBody = 16 << 20
-	}
+	maxBody := internalPeerCommandMaxBodyBytes(command)
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	switch command {
 	case "ping":
@@ -2009,7 +2015,9 @@ func (s *Server) postInternalPeerCommandToControllerAddr(ctx context.Context, co
 	if origRemote == "" {
 		origRemote = "127.0.0.1"
 	}
-	_ = s.signPeerRequestWithActiveKey(req, ring.Active, origRemote, s.effectivePeerScheme(), time.Now().UTC())
+	if signErr := s.signPeerRequestWithActiveKey(req, ring.Active, origRemote, s.effectivePeerScheme(), time.Now().UTC()); signErr != nil {
+		return http.StatusBadGateway, false, fmt.Errorf("sign internal peer command %s: %w", command, signErr)
+	}
 	client := &http.Client{Transport: tr}
 	res, err := client.Do(req)
 	if err != nil {

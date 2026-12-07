@@ -1048,6 +1048,9 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 				// recovery retry rehydrates and starts it again.
 				return err
 			}
+			if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.test.ID, err.Error(), action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
+				return stagedTestCleanupFailedError{cause: err, cleanup: cleanupErr}
+			}
 			return tr.failRecoveredSequentialEntry(action, "recovered test could not be started: "+err.Error())
 		}
 		return nil

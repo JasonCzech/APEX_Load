@@ -134,8 +134,9 @@ type executionLeadership struct {
 	// clock, so a wall-clock step can neither extend nor shorten a lease.
 	now func() time.Time
 
-	leader      atomic.Bool
-	reconciling atomic.Bool
+	leader              atomic.Bool
+	reconciling         atomic.Bool
+	slotStepDownPending atomic.Bool
 
 	// callbackMu guards the ordered leadership-transition callback worker.
 	// Loss cleanup and acquire-time reconciliation share this queue so a loss
@@ -1230,6 +1231,10 @@ func (l *executionLeadership) relinquish() {
 	}
 }
 
+func (l *executionLeadership) SlotStepDownPending() bool {
+	return l != nil && l.slotStepDownPending.Load()
+}
+
 // ReleaseSlotIfRetired steps down and releases the durable worker slot lease
 // when holding slot >= 1 and shouldRelease(slot) returns true.
 func (l *executionLeadership) ReleaseSlotIfRetired(shouldRelease func(slot int) bool) bool {
@@ -1237,7 +1242,12 @@ func (l *executionLeadership) ReleaseSlotIfRetired(shouldRelease func(slot int) 
 		return false
 	}
 	slot := l.slot()
-	if slot < 1 || !l.leader.Load() || !shouldRelease(slot) {
+	if slot < 1 || !l.leader.Load() {
+		return false
+	}
+	l.slotStepDownPending.Store(true)
+	if !shouldRelease(slot) || l.slot() != slot || !l.leader.Load() {
+		l.slotStepDownPending.Store(false)
 		return false
 	}
 	l.relinquish()
@@ -1245,6 +1255,7 @@ func (l *executionLeadership) ReleaseSlotIfRetired(shouldRelease func(slot int) 
 	if !l.leader.Load() && l.pendingLoss == 0 && l.pendingReleases == 0 {
 		l.setTargetSlotLocked(0)
 	}
+	l.slotStepDownPending.Store(false)
 	l.mu.Unlock()
 	return true
 }

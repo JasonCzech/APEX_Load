@@ -275,6 +275,10 @@ func (tr *TestRunner) markTestWaitingForControllerCapacity(testID string, intend
 }
 
 func (tr *TestRunner) notifyPrimaryPromotionWake(testID string, reason string) {
+	tr.notifyPrimaryPromotionWakeWithTerminalError(testID, reason, "")
+}
+
+func (tr *TestRunner) notifyPrimaryPromotionWakeWithTerminalError(testID string, reason string, terminalError string) {
 	if tr == nil || !tr.scaleOutEnabled || tr.runnerExecutionSlot() < 1 || tr.peerCommandCaller == nil {
 		return
 	}
@@ -287,6 +291,7 @@ func (tr *TestRunner) notifyPrimaryPromotionWake(testID string, reason string) {
 			TestID:        testID,
 			ExecutionSlot: slot,
 			Reason:        reason,
+			TerminalError: strings.TrimSpace(terminalError),
 		}, &resp, internalCommandMaxBodyBytes)
 	}()
 }
@@ -348,6 +353,25 @@ func (tr *TestRunner) notifyFanoutStateChanged() {
 	}
 }
 
+func overlayTestStatusRank(status string) int {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "QUEUED", "PENDING", "SCHEDULED", "RESERVED":
+		return 1
+	case "SHAKEOUT", "SHAKEOUT_REVIEW":
+		return 2
+	case "INITIALIZING":
+		return 3
+	case "RUNNING", "PAUSED":
+		return 4
+	case "STOPPING":
+		return 5
+	case "COMPLETE", "FAILED", "ABORTED", "CANCELLED":
+		return 6
+	default:
+		return 0
+	}
+}
+
 func (tr *TestRunner) applyRemoteWorkerTestOverlay(testID string, remoteTest *ManagedTest) {
 	if tr == nil || remoteTest == nil || strings.TrimSpace(testID) == "" {
 		return
@@ -355,24 +379,29 @@ func (tr *TestRunner) applyRemoteWorkerTestOverlay(testID string, remoteTest *Ma
 	updated := false
 	tr.mu.Lock()
 	cur := tr.tests[testID]
-	if cur != nil {
-		updated = true
-		if strings.TrimSpace(remoteTest.Status) != "" {
-			cur.Status = remoteTest.Status
-		}
-		cur.Error = remoteTest.Error
-		if remoteTest.StartedAt != nil {
-			cur.StartedAt = cloneTimePtr(remoteTest.StartedAt)
-		}
-		if remoteTest.EndedAt != nil {
-			cur.EndedAt = cloneTimePtr(remoteTest.EndedAt)
-		}
-		if remoteTest.PendingSince != nil {
-			cur.PendingSince = cloneTimePtr(remoteTest.PendingSince)
-		}
-		cur.PendingReason = remoteTest.PendingReason
-		if len(remoteTest.GeneratorShards) > 0 {
-			cur.GeneratorShards = append([]GeneratorShardSummary(nil), remoteTest.GeneratorShards...)
+	if cur != nil && !isTerminalTestStatus(cur.Status) {
+		curRank := overlayTestStatusRank(cur.Status)
+		remoteStatus := strings.TrimSpace(remoteTest.Status)
+		remoteRank := overlayTestStatusRank(remoteStatus)
+		if remoteStatus == "" || remoteRank >= curRank {
+			updated = true
+			if remoteStatus != "" {
+				cur.Status = remoteTest.Status
+			}
+			cur.Error = remoteTest.Error
+			if remoteTest.StartedAt != nil {
+				cur.StartedAt = cloneTimePtr(remoteTest.StartedAt)
+			}
+			if remoteTest.EndedAt != nil {
+				cur.EndedAt = cloneTimePtr(remoteTest.EndedAt)
+			}
+			if remoteTest.PendingSince != nil {
+				cur.PendingSince = cloneTimePtr(remoteTest.PendingSince)
+			}
+			cur.PendingReason = remoteTest.PendingReason
+			if len(remoteTest.GeneratorShards) > 0 {
+				cur.GeneratorShards = append([]GeneratorShardSummary(nil), remoteTest.GeneratorShards...)
+			}
 		}
 	}
 	tr.mu.Unlock()
@@ -570,6 +599,14 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			tr.mu.Unlock()
 			return nil, nil, errPreparationInProgress
 		}
+		if test.runtimeHydrationError != "" {
+			tr.mu.Unlock()
+			return nil, nil, fmt.Errorf("test runtime could not be restored: %s", test.runtimeHydrationError)
+		}
+		if err := tr.projectDeletionErrorLocked(test.ProjectID); err != nil {
+			tr.mu.Unlock()
+			return nil, nil, err
+		}
 		if err := recoverySpareSettingsError(test, tr.settings); err != nil {
 			tr.mu.Unlock()
 			return nil, nil, err
@@ -586,6 +623,22 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			if errors.Is(err, errStartAdmissionEvidenceStale) {
 				continue
 			}
+			return nil, nil, err
+		}
+		test.expectedProjectUpdatedAt = evidence.launchWindow.projectQuota.updatedAt
+		test.expectedStartAdmissionRevision = evidence.startAdmissionRevision
+		if err := startLaunchEvidenceRetryError(test, now, evidence.launchWindow); err != nil {
+			tr.mu.Unlock()
+			return nil, nil, err
+		}
+		if !opts.SkipLaunchWindowPreflight {
+			if err := tr.launchStartWindowErrorWithEvidenceLocked(test, now, id, opts.excludeScheduleID, evidence.launchWindow); err != nil {
+				tr.mu.Unlock()
+				return nil, nil, err
+			}
+		}
+		if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(test, now, evidence.launchWindow); err != nil {
+			tr.mu.Unlock()
 			return nil, nil, err
 		}
 		quota, quotaOK := evidence.launchWindow.projectQuota.quotaFor(test)
@@ -615,16 +668,6 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			tr.mu.Unlock()
 			tr.setTestIntendedSlotBestEffort(ctx, id, candidate.Slot, primaryTerm)
 			return nil, nil, nil
-		}
-		if !opts.SkipLaunchWindowPreflight {
-			if err := tr.launchStartWindowErrorWithEvidenceLocked(test, now, id, opts.excludeScheduleID, evidence.launchWindow); err != nil {
-				tr.mu.Unlock()
-				return nil, nil, err
-			}
-		}
-		if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(test, now, evidence.launchWindow); err != nil {
-			tr.mu.Unlock()
-			return nil, nil, err
 		}
 
 		// Snapshot grant inputs under lock and stage in-flight capacity reservation.
@@ -1144,6 +1187,12 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 					if pCur != nil {
 						s.runner.recordSystemTestAudit("test.script_shakeout.review", "blocked", pCur, map[string]any{"report": gateErr.Report})
 					}
+					message := pendingScriptShakeoutManualReviewReasonPrefix + " " + gateErr.Error()
+					deferFn := func() error {
+						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, message, primaryTerm)
+					}
+					pendingErr = deferFn()
+					enqueueDeferRetry("pending-void-shakeout:"+req.TestID, deferFn, pendingErr)
 				case startAdmissionTemporarilyUnavailable(refusalErr):
 					s.runner.enqueuePendingPromotionRetryWithTerm(primaryTerm)
 				case errors.As(refusalErr, &capShortfall):
@@ -1447,6 +1496,12 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 
 	releaseInFlight := tr.trackInFlightGrantStart(req.TestID)
 	defer releaseInFlight()
+	if s.leadership != nil && s.leadership.SlotStepDownPending() {
+		resp.RefusedPreWindow = true
+		resp.ErrorCode = "execution_term_ended"
+		resp.ErrorMessage = "worker slot is stepping down"
+		return resp
+	}
 	defer func() {
 		if resp.RefusedPreWindow && !resp.CommittedInWindow && req.GrantID != "" &&
 			resp.ErrorCode != "start_admission_temporarily_unavailable" &&
@@ -1536,6 +1591,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		OverrideCapacityShortfall:   req.OverrideCapacityShortfall,
 		OverrideScriptShakeoutError: req.OverrideScriptShakeoutError,
 		SkipLaunchWindowPreflight:   req.SkipLaunchWindowPreflight,
+		excludeScheduleID:           req.ExcludeScheduleID,
 		actor:                       req.Actor,
 	}
 	if _, err := tr.validateScriptShakeoutPassForStart(req.TestID, opts, &workerTerm); err != nil {
@@ -1927,6 +1983,56 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		tr.notifyPrimaryMirrorWake()
 		return resp
 	}
+	schedulePendingShakeoutOutcomeRetry := func(clearGrant bool, promoteOnSuccess bool, terminalError string) {
+		if s == nil {
+			return
+		}
+		termCopy := workerTerm
+		testID := req.TestID
+		s.launchBackground(func() {
+			delay := 50 * time.Millisecond
+			for tr.executionSlotRetryAllowed(termCopy) {
+				retryErr := tr.resumePendingScriptShakeoutOutcome(testID, &termCopy)
+				var gateErr *ScriptShakeoutGateError
+				if retryErr == nil || errors.As(retryErr, &gateErr) {
+					fanoutDirty := false
+					if clearGrant {
+						tr.mu.Lock()
+						if cur := tr.tests[testID]; cur != nil {
+							cur.placementState = "bound_idle"
+							cur.grantSlot = 0
+							cur.grantOwnerID = ""
+							cur.grantGeneration = 0
+							cur.grantID = ""
+							cur.reservedVUsers = 0
+							fanoutDirty = true
+						}
+						tr.mu.Unlock()
+					}
+					if fanoutDirty {
+						tr.notifyFanoutStateChanged()
+					}
+					if promoteOnSuccess {
+						tr.notifyPrimaryPromotionWakeWithTerminalError(testID, "post_shakeout_pending", terminalError)
+					} else {
+						tr.notifyPrimaryPromotionWakeWithTerminalError(testID, "post_shakeout_outcome", terminalError)
+					}
+					return
+				}
+				if errors.Is(retryErr, errNotExecutionLeader) || strings.Contains(retryErr.Error(), "no longer applies") || !durableBackgroundRetryable(retryErr) {
+					return
+				}
+				timer := time.NewTimer(delay)
+				select {
+				case <-tr.shutdownDone():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				delay = min(delay*2, time.Second)
+			}
+		})
+	}
 	if report.Passed {
 		currentSHA256, fingerprintErr := tr.scriptShakeoutExecutableFingerprint(req.TestID)
 		switch {
@@ -1947,16 +2053,12 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				err := tr.markScriptShakeoutVerificationPendingWithExpectedTerm(
 					req.TestID, report, shakeoutInputFingerprint, verifyPassStatus, verifyPendingSince, verifyPendingReason, &workerTerm, fingerprintErr, false,
 				)
+				schedulePendingShakeoutOutcomeRetry(true, wasPending, "")
 				resp.OutcomeStatus = verifyPassStatus
 				if latest, ok := tr.GetTest(req.TestID); ok {
 					resp.Test = maskManagedTest(latest)
 				}
 				encodeStartErrorForGrantResponse(err, &resp)
-				if wasPending {
-					tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_pending")
-				} else {
-					tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_outcome")
-				}
 				return resp
 			}
 			report.Passed = false
@@ -1970,59 +2072,10 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			shakeoutInputFingerprint = currentSHA256
 		}
 	}
-	schedulePendingShakeoutOutcomeRetry := func(clearGrant bool, promoteOnSuccess bool) {
-		if s == nil {
-			return
-		}
-		termCopy := workerTerm
-		testID := req.TestID
-		s.launchBackground(func() {
-			delay := 50 * time.Millisecond
-			for tr.executionSlotRetryAllowed(termCopy) {
-				retryErr := tr.resumePendingScriptShakeoutOutcome(testID, &termCopy)
-				if retryErr == nil {
-					fanoutDirty := false
-					if clearGrant {
-						tr.mu.Lock()
-						if cur := tr.tests[testID]; cur != nil {
-							cur.placementState = "bound_idle"
-							cur.grantSlot = 0
-							cur.grantOwnerID = ""
-							cur.grantGeneration = 0
-							cur.grantID = ""
-							cur.reservedVUsers = 0
-							fanoutDirty = true
-						}
-						tr.mu.Unlock()
-					}
-					if fanoutDirty {
-						tr.notifyFanoutStateChanged()
-					}
-					if promoteOnSuccess {
-						tr.notifyPrimaryPromotionWake(testID, "post_shakeout_pending")
-					} else {
-						tr.notifyPrimaryPromotionWake(testID, "post_shakeout_outcome")
-					}
-					return
-				}
-				if !durableBackgroundRetryable(retryErr) {
-					return
-				}
-				timer := time.NewTimer(delay)
-				select {
-				case <-tr.shutdownDone():
-					timer.Stop()
-					return
-				case <-timer.C:
-				}
-				delay = min(delay*2, time.Second)
-			}
-		})
-	}
 	if !report.Passed {
 		gateErr := tr.markScriptShakeoutReviewWithExpectedTerm(req.TestID, report, &workerTerm)
 		if gateErr != nil && durableBackgroundRetryable(gateErr) {
-			schedulePendingShakeoutOutcomeRetry(true, false)
+			schedulePendingShakeoutOutcomeRetry(true, false, "")
 		} else {
 			fanoutDirty := false
 			tr.mu.Lock()
@@ -2053,6 +2106,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		passStatus := "QUEUED"
 		var pendingSince *time.Time
 		pendingReason := ""
+		terminalWakeErr := ""
 		if wasPending {
 			passStatus = "PENDING"
 			pendingSince = cloneTimePtr(pendingSinceBeforeShakeout)
@@ -2060,7 +2114,20 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				ts := time.Now().UTC()
 				pendingSince = &ts
 			}
-			pendingReason = failureErr.Error()
+			var capShortfall *CapacityShortfallError
+			switch {
+			case errors.As(failureErr, &capShortfall):
+				pendingReason = pendingCapacityAuthorizationReasonPrefix + " " + failureErr.Error()
+			case retryableStartSecretRequirement(failureErr):
+				pendingReason = pendingSecretRequirementsReasonPrefix + " " + failureErr.Error()
+			default:
+				pendingReason = failureErr.Error()
+			}
+			if isTerminalPendingRemotePromotionError(failureErr) {
+				terminalWakeErr = failureErr.Error()
+			}
+		} else if !isRetryableScheduledRemoteRefusal(failureErr) {
+			terminalWakeErr = failureErr.Error()
 		}
 		outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingScriptShakeoutOutcome{
 			Report:                cloneScriptShakeoutReport(report),
@@ -2086,17 +2153,19 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			if fanoutDirty {
 				tr.notifyFanoutStateChanged()
 			}
-			if wasPending {
-				tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_pending")
-			} else {
-				tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_outcome")
+			if req.AsyncDispatch {
+				if wasPending {
+					tr.notifyPrimaryPromotionWakeWithTerminalError(req.TestID, "post_shakeout_pending", terminalWakeErr)
+				} else {
+					tr.notifyPrimaryPromotionWakeWithTerminalError(req.TestID, "post_shakeout_outcome", terminalWakeErr)
+				}
 			}
 			resp.OutcomeStatus = passStatus
 			if latest, ok := tr.GetTest(req.TestID); ok {
 				resp.Test = maskManagedTest(latest)
 			}
 		} else if durableBackgroundRetryable(outcomeErr) {
-			schedulePendingShakeoutOutcomeRetry(true, wasPending)
+			schedulePendingShakeoutOutcomeRetry(true, wasPending, terminalWakeErr)
 		}
 		encodeStartErrorForGrantResponse(failureErr, &resp)
 	}
@@ -2177,7 +2246,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			}, &workerTerm)
 			if outcomeErr != nil {
 				if durableBackgroundRetryable(outcomeErr) {
-					schedulePendingShakeoutOutcomeRetry(true, true)
+					schedulePendingShakeoutOutcomeRetry(true, true, "")
 				}
 				encodeStartErrorForGrantResponse(outcomeErr, &resp)
 				return resp
@@ -2686,8 +2755,12 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 			if cur != nil && row.ciRun && queuedCIStartupRecoveryEligible(cur) {
 				ciIdentity, ciIdentityOK = queuedStartRecoveryIdentityForTest(cur)
 			}
+			isScheduledRelated := cur != nil && !row.ciRun && strings.TrimSpace(cur.ScenarioID) != ""
 			s.runner.mu.RUnlock()
 			if isPending {
+				if isScheduledRelated {
+					s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(row.testID, nil, primaryTerm)
+				}
 				s.runner.ReconcilePendingTests()
 			} else if ciIdentityOK {
 				s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(row.testID, ciIdentity, primaryTerm)

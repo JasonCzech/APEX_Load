@@ -306,13 +306,18 @@ func computePeerBodySHA256AndRewind(r *http.Request) (string, error) {
 		sum := sha256.Sum256(nil)
 		return hex.EncodeToString(sum[:]), nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, internalCommandMaxBodyBytes+1))
+	maxBody := int64(internalCommandMaxBodyBytes)
+	if r.URL != nil && strings.HasPrefix(r.URL.Path, "/internal/v1/commands/") {
+		cmd := strings.TrimPrefix(r.URL.Path, "/internal/v1/commands/")
+		maxBody = internalPeerCommandMaxBodyBytes(cmd)
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	_ = r.Body.Close()
 	if err != nil {
 		return "", err
 	}
-	if int64(len(raw)) > internalCommandMaxBodyBytes {
-		return "", fmt.Errorf("internal command body exceeds %d bytes", internalCommandMaxBodyBytes)
+	if int64(len(raw)) > maxBody {
+		return "", fmt.Errorf("internal command body exceeds %d bytes", maxBody)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	r.GetBody = func() (io.ReadCloser, error) {

@@ -579,7 +579,7 @@ func (tr *TestRunner) PreflightLaunch(req LaunchPreflightRequest) (*LaunchPrefli
 		warnings = append(warnings, poolWarnings...)
 	}
 
-	if conflicts := tr.launchWindowConflictsWithEvidenceLocked(preview, window, now, "", "", evidence); len(conflicts) > 0 {
+	if conflicts := tr.launchWindowConflictsWithEvidenceOptionsLocked(preview, window, now, "", "", evidence, !scheduledRequested); len(conflicts) > 0 {
 		blocking = append(blocking, conflicts...)
 	}
 

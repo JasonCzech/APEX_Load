@@ -3245,6 +3245,9 @@ func (s *Server) relayCacheFanoutPayload(payload []byte) {
 		broadcast.broadcastAll = envelope.BroadcastAll && envelope.TestID == "" && envelope.ProjectID == ""
 	}
 	if envelope.TestID != "" || envelope.BroadcastAll {
+		if s.runner != nil {
+			s.runner.haTestRefresh.expire()
+		}
 		s.wakeTestMirror()
 	}
 	s.hub.broadcastLocal(broadcast)

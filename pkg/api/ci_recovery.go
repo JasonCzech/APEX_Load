@@ -43,7 +43,7 @@ func (tr *TestRunner) recoverQueuedCIRuns() error {
 			continue
 		}
 		ps := managedTestEffectivePlacementState(test)
-		if (ps != "unbound" && ps != "bound_idle") || !queuedCIStartupRecoveryEligible(test) {
+		if (ps != "unbound" && ps != "bound_idle" && !remoteWorkerInWindowShakeout(test)) || !queuedCIStartupRecoveryEligible(test) {
 			continue
 		}
 		if _, err := decodeCIRunMetadata(test.MaterializationKey); err == nil {
@@ -292,7 +292,7 @@ func (identity queuedStartRecoveryIdentity) matches(test *ManagedTest) bool {
 // single term-bound coordinator so a shared outage cannot create one goroutine,
 // timer, and synchronized provider call per accepted row.
 func (tr *TestRunner) enqueueQueuedCIRecoveryRetryWithTerm(id string, term executionLeaseTerm) {
-	if tr == nil || strings.TrimSpace(id) == "" || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil || strings.TrimSpace(id) == "" || tr.executionLeaseTermEnded(term) {
 		return
 	}
 	tr.mu.Lock()
@@ -303,7 +303,7 @@ func (tr *TestRunner) enqueueQueuedCIRecoveryRetryWithTerm(id string, term execu
 }
 
 func (tr *TestRunner) enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id string, identity queuedStartRecoveryIdentity, term executionLeaseTerm) {
-	if tr == nil || strings.TrimSpace(id) == "" || !identity.valid || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil || strings.TrimSpace(id) == "" || !identity.valid || tr.executionLeaseTermEnded(term) {
 		return
 	}
 	tr.mu.Lock()
@@ -317,7 +317,7 @@ func (tr *TestRunner) enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id string,
 }
 
 func (tr *TestRunner) enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(test *ManagedTest, term executionLeaseTerm) {
-	if tr == nil || test == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil || test == nil || tr.executionLeaseTermEnded(term) {
 		return
 	}
 	tr.mu.Lock()
@@ -405,7 +405,7 @@ func (tr *TestRunner) runQueuedCIRecoveryCoordinator(term executionLeaseTerm, wa
 	}()
 
 	for {
-		if !tr.executionLeaseTermCurrent(term) {
+		if tr.executionLeaseTermEnded(term) {
 			return
 		}
 		tr.mu.Lock()

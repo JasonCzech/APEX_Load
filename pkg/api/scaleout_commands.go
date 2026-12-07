@@ -26,6 +26,7 @@ type reserveRunQuotaRequest struct {
 	NewWindowEndAt      *time.Time `json:"new_window_end_at,omitempty"`
 	WorkerSlot          int        `json:"worker_slot,omitempty"`
 	ExecutionGeneration uint64     `json:"execution_generation,omitempty"`
+	RaiseSeq            uint64     `json:"raise_seq,omitempty"`
 }
 
 type runQuotaResponse struct {
@@ -35,6 +36,7 @@ type runQuotaResponse struct {
 	ErrorMessage       string     `json:"error_message,omitempty"`
 	ReservedVUsers     int        `json:"reserved_vusers,omitempty"`
 	WindowEndAt        *time.Time `json:"window_end_at,omitempty"`
+	RaiseSeq           uint64     `json:"raise_seq,omitempty"`
 }
 
 type releaseRunQuotaRequest struct {
@@ -45,6 +47,7 @@ type releaseRunQuotaRequest struct {
 	UpdateWindowEnd      bool       `json:"update_window_end"`
 	WorkerSlot           int        `json:"worker_slot,omitempty"`
 	ExecutionGeneration  uint64     `json:"execution_generation,omitempty"`
+	RaiseSeq             uint64     `json:"raise_seq,omitempty"`
 }
 
 type workerFencedQuotaResizePersistence interface {
@@ -59,6 +62,7 @@ type promotionWakeRequest struct {
 	TestID        string `json:"test_id,omitempty"`
 	ExecutionSlot int    `json:"execution_slot,omitempty"`
 	Reason        string `json:"reason,omitempty"`
+	TerminalError string `json:"terminal_error,omitempty"`
 }
 
 type stopTestPeerCommandRequest struct {
@@ -87,6 +91,8 @@ func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "test_id and non-negative new_reserved_vusers are required")
 		return
 	}
+	unlockScaleQuota := s.runner.lockTestScaleQuota(req.TestID)
+	defer unlockScaleQuota()
 	if err := s.ensureManagedTestHydratedForCommand(req.TestID); err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
@@ -162,6 +168,7 @@ func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Re
 		writeNotExecutionLeader(w, "", errNotExecutionLeader)
 		return
 	}
+	recordedSeq := s.runner.recordPrimaryQuotaRaiseSeq(req.TestID, req.RaiseSeq)
 	s.runner.mu.Lock()
 	if cur := s.runner.tests[req.TestID]; cur != nil {
 		cur.reservedVUsers = res.ReservedVUsers
@@ -172,6 +179,7 @@ func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Re
 		Accepted:       true,
 		ReservedVUsers: res.ReservedVUsers,
 		WindowEndAt:    cloneTimePtr(res.WindowEndAt),
+		RaiseSeq:       recordedSeq,
 	})
 }
 
@@ -187,6 +195,16 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 	req.TestID = strings.TrimSpace(req.TestID)
 	if req.TestID == "" || req.TargetReservedVUsers < 0 || req.FloorVUsers < 0 {
 		writeError(w, http.StatusBadRequest, "test_id and non-negative reservation bounds are required")
+		return
+	}
+	unlockScaleQuota := s.runner.lockTestScaleQuota(req.TestID)
+	defer unlockScaleQuota()
+	if curSeq := s.runner.primaryQuotaRaiseSeqFor(req.TestID); req.RaiseSeq > 0 && curSeq > 0 && req.RaiseSeq < curSeq {
+		writeJSON(w, http.StatusOK, runQuotaResponse{
+			Accepted:     false,
+			ErrorCode:    "reservation_conflict",
+			ErrorMessage: "stale quota release superseded by newer quota reservation",
+		})
 		return
 	}
 	if _, ok := s.store.(workerFencedQuotaReleasePersistence); !ok {
@@ -304,18 +322,31 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 			if wakeTestID != "" {
 				if term, termErr := s.runner.captureExecutionLeaseTerm(); termErr == nil {
 					var (
-						ciIdentity   queuedStartRecoveryIdentity
-						ciIdentityOK bool
+						ciIdentity      queuedStartRecoveryIdentity
+						ciIdentityOK    bool
+						isPendingStatus bool
 					)
 					s.runner.mu.RLock()
 					resolvedWakeID := s.runner.resolveRefKeyLocked(wakeTestID)
-					if cur := s.runner.tests[resolvedWakeID]; cur != nil && s.runner.queuedCIStartupRecoveryEligibleLocked(cur) {
-						if _, ciErr := decodeCIRunMetadata(cur.MaterializationKey); ciErr == nil {
-							ciIdentity, ciIdentityOK = queuedStartRecoveryIdentityForTest(cur)
+					if cur := s.runner.tests[resolvedWakeID]; cur != nil {
+						isPendingStatus = strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING")
+						if s.runner.queuedCIStartupRecoveryEligibleLocked(cur) {
+							if _, ciErr := decodeCIRunMetadata(cur.MaterializationKey); ciErr == nil {
+								ciIdentity, ciIdentityOK = queuedStartRecoveryIdentityForTest(cur)
+							}
 						}
 					}
 					s.runner.mu.RUnlock()
-					if ciIdentityOK {
+					if termMsg := strings.TrimSpace(req.TerminalError); termMsg != "" {
+						switch {
+						case isPendingStatus:
+							_ = s.runner.failPendingPromotionGateWithTerm(resolvedWakeID, "pending test promotion gate failed: "+termMsg, term)
+						case ciIdentityOK:
+							_ = s.runner.failCIRunBeforeExecutionForIdentityWithTerm(resolvedWakeID, "remote worker refused queued CI start: "+termMsg, true, &term, &ciIdentity)
+						default:
+							s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(wakeTestID, errors.New(termMsg), term)
+						}
+					} else if ciIdentityOK {
 						s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(resolvedWakeID, ciIdentity, term)
 					} else {
 						s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(wakeTestID, nil, term)
@@ -439,6 +470,24 @@ func (s *Server) ensureManagedTestHydratedForCommand(idOrRef string) error {
 		s.runner.holdsExecutionLeadership(),
 		s.runner.currentExecutionFenceToken(),
 	)
+	if err == nil {
+		if quotaReader, okQ := s.store.(interface {
+			GetTestQuotaReservation(ctx context.Context, testID string) (*storage.TestQuotaReservation, error)
+		}); okQ && quotaReader != nil {
+			if qRes, qErr := quotaReader.GetTestQuotaReservation(context.Background(), record.ID); qErr == nil && qRes != nil {
+				s.runner.mu.Lock()
+				if cur := s.runner.tests[record.ID]; cur != nil {
+					if qRes.ReservedVUsers > cur.reservedVUsers {
+						cur.reservedVUsers = qRes.ReservedVUsers
+					}
+					if qRes.WindowEndAt != nil && (cur.CapacityWindowEndAt == nil || qRes.WindowEndAt.After(*cur.CapacityWindowEndAt)) {
+						cur.CapacityWindowEndAt = cloneTimePtr(qRes.WindowEndAt)
+					}
+				}
+				s.runner.mu.Unlock()
+			}
+		}
+	}
 	return err
 }
 
@@ -597,6 +646,7 @@ type runtimeQuotaAdjustment struct {
 	usedPrimaryRPC      bool
 	workerSlot          int
 	executionGeneration uint64
+	raiseSeq            uint64
 }
 
 func mergeRuntimeQuotaAdjustments(adjs ...runtimeQuotaAdjustment) runtimeQuotaAdjustment {
@@ -614,6 +664,7 @@ func mergeRuntimeQuotaAdjustments(adjs ...runtimeQuotaAdjustment) runtimeQuotaAd
 				usedPrimaryRPC:      adj.usedPrimaryRPC,
 				workerSlot:          adj.workerSlot,
 				executionGeneration: adj.executionGeneration,
+				raiseSeq:            adj.raiseSeq,
 			}
 			continue
 		}
@@ -629,6 +680,9 @@ func mergeRuntimeQuotaAdjustments(adjs ...runtimeQuotaAdjustment) runtimeQuotaAd
 		}
 		if merged.executionGeneration == 0 && adj.executionGeneration > 0 {
 			merged.executionGeneration = adj.executionGeneration
+		}
+		if adj.raiseSeq > merged.raiseSeq {
+			merged.raiseSeq = adj.raiseSeq
 		}
 	}
 	return merged
@@ -716,9 +770,9 @@ func (tr *TestRunner) workerBypassesMirrorQuotaLocked(test, proposal *ManagedTes
 	return workerWithinReservedQuotaWindowLocked(test, proposal, now)
 }
 
-func (tr *TestRunner) bumpQuotaRaiseSeqAndClearPendingReleases(testID string) {
+func (tr *TestRunner) bumpQuotaRaiseSeqAndClearPendingReleases(testID string) uint64 {
 	if tr == nil || strings.TrimSpace(testID) == "" {
-		return
+		return 0
 	}
 	prefix := "quota-release:" + testID + ":"
 	tr.terminalRetryMu.Lock()
@@ -726,12 +780,67 @@ func (tr *TestRunner) bumpQuotaRaiseSeqAndClearPendingReleases(testID string) {
 		tr.quotaRaiseSeq = make(map[string]uint64)
 	}
 	tr.quotaRaiseSeq[testID]++
+	seq := tr.quotaRaiseSeq[testID]
 	for key := range tr.pendingQuotaReleases {
 		if strings.HasPrefix(key, prefix) {
 			delete(tr.pendingQuotaReleases, key)
 		}
 	}
 	tr.terminalRetryMu.Unlock()
+	return seq
+}
+
+func (tr *TestRunner) setWorkerQuotaRaiseSeqMin(testID string, minSeq uint64) uint64 {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return 0
+	}
+	tr.terminalRetryMu.Lock()
+	if tr.quotaRaiseSeq == nil {
+		tr.quotaRaiseSeq = make(map[string]uint64)
+	}
+	if minSeq > tr.quotaRaiseSeq[testID] {
+		tr.quotaRaiseSeq[testID] = minSeq
+	}
+	seq := tr.quotaRaiseSeq[testID]
+	tr.terminalRetryMu.Unlock()
+	return seq
+}
+
+func (tr *TestRunner) nextQuotaRaiseSeqPreview(testID string) uint64 {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return 0
+	}
+	tr.terminalRetryMu.Lock()
+	seq := tr.quotaRaiseSeq[testID] + 1
+	tr.terminalRetryMu.Unlock()
+	return seq
+}
+
+func (tr *TestRunner) recordPrimaryQuotaRaiseSeq(testID string, clientSeq uint64) uint64 {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return 0
+	}
+	tr.terminalRetryMu.Lock()
+	if tr.primaryQuotaRaiseSeq == nil {
+		tr.primaryQuotaRaiseSeq = make(map[string]uint64)
+	}
+	next := tr.primaryQuotaRaiseSeq[testID] + 1
+	if clientSeq > next {
+		next = clientSeq
+	}
+	tr.primaryQuotaRaiseSeq[testID] = next
+	tr.terminalRetryMu.Unlock()
+	return next
+}
+
+func (tr *TestRunner) primaryQuotaRaiseSeqFor(testID string) uint64 {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return 0
+	}
+	tr.terminalRetryMu.Lock()
+	seq := tr.primaryQuotaRaiseSeq[testID]
+	tr.terminalRetryMu.Unlock()
+	return seq
 }
 
 func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID string, previousReserved int, previousWindowEnd *time.Time, targetCeiling int, targetWindowEnd *time.Time) (runtimeQuotaAdjustment, error) {
@@ -764,6 +873,7 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 			NewWindowEndAt:      targetWindowEnd,
 			WorkerSlot:          adj.workerSlot,
 			ExecutionGeneration: adj.executionGeneration,
+			RaiseSeq:            tr.nextQuotaRaiseSeqPreview(testID),
 		}, &resp, internalCommandMaxBodyBytes)
 		if err != nil || status >= http.StatusInternalServerError || status == http.StatusServiceUnavailable {
 			cause := err
@@ -783,7 +893,11 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 			return adj, fmt.Errorf("VUser scale admission blocked: %s", firstNonEmpty(resp.ErrorMessage, "project quota limit reached"))
 		}
 		// Supersede queued background shrink retries only once the raise/extend commits.
-		tr.bumpQuotaRaiseSeqAndClearPendingReleases(testID)
+		seq := tr.bumpQuotaRaiseSeqAndClearPendingReleases(testID)
+		if resp.RaiseSeq > seq {
+			seq = tr.setWorkerQuotaRaiseSeqMin(testID, resp.RaiseSeq)
+		}
+		adj.raiseSeq = seq
 		adj.applied = true
 		adj.usedPrimaryRPC = true
 		tr.mu.Lock()
@@ -881,6 +995,7 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 			UpdateWindowEnd:      updateWindowEnd,
 			WorkerSlot:           workerSlot,
 			ExecutionGeneration:  execGen,
+			RaiseSeq:             adj.raiseSeq,
 		}, &resp, internalCommandMaxBodyBytes)
 		if err != nil {
 			slog.Warn("release-run-quota RPC to primary failed", "test_id", adj.testID, "floor_vusers", floorVUsers, "error", err)
@@ -1043,6 +1158,9 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 	tr.terminalRetryMu.Lock()
 	capturedRaiseSeq := tr.quotaRaiseSeq[adj.testID]
 	tr.terminalRetryMu.Unlock()
+	if adj.raiseSeq == 0 {
+		adj.raiseSeq = capturedRaiseSeq
+	}
 	err := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), adj, floorVUsers, updateWindowEnd)
 	if err != nil {
 		if errors.Is(err, storage.ErrTestQuotaReservationConflict) || errors.Is(err, errNotExecutionLeader) {

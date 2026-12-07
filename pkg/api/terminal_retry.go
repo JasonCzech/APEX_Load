@@ -148,7 +148,7 @@ func (tr *TestRunner) executionSlotRetryAllowed(leaseTerms ...executionLeaseTerm
 	if tr == nil || !tr.holdsExecutionLeadership() {
 		return false
 	}
-	if len(leaseTerms) > 0 && !tr.executionLeaseTermCurrent(leaseTerms[0]) {
+	if len(leaseTerms) > 0 && tr.executionLeaseTermEnded(leaseTerms[0]) {
 		return false
 	}
 	tr.mu.RLock()
