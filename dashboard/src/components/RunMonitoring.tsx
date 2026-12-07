@@ -36,12 +36,14 @@ export function RunMonitorSources({
   projectId,
   canManage = false,
   showEnableHint = false,
+  currentHash,
   onSummaryChange,
 }: {
   projectId?: string
   canManage?: boolean
   /** Tell an administrator how the project gate is enabled. */
   showEnableHint?: boolean
+  currentHash?: string
   onSummaryChange?: (summary: { status: 'no-project' | 'checking' | 'disabled' | 'enabled' | 'error'; sourceCount: number; collectorCount: number; error?: string }) => void
 }) {
   const onSummaryChangeRef = useRef(onSummaryChange)
@@ -162,7 +164,7 @@ export function RunMonitorSources({
         <Suspense fallback={null}><PrometheusSourceFields projectId={projectId} source={draft} onChange={setDraft} /></Suspense>
       </LazyLoadBoundary>}
       {draft.pack === 'elastic' && <ElasticSourceFields key={draft.id || 'new'} projectId={projectId} source={draft} onChange={setDraft} onValidationChange={setSourceValidation} />}
-      {draft.pack === 'dynatrace' && <DynatraceSourceFields projectId={projectId} source={draft} onChange={setDraft} />}
+      {draft.pack === 'dynatrace' && <DynatraceSourceFields projectId={projectId} source={draft} currentHash={currentHash} onChange={setDraft} />}
       <label>Collection interval (seconds)<input type="number" min={['dynatrace', 'cloudwatch', 'azure-monitor'].includes(draft.pack) ? 60 : ['servicebus-runtime', 'solace-semp'].includes(draft.pack) ? 30 : draft.pack === 'kafka-offsets' ? 10 : 1} max={3600} value={draft.interval_seconds} onChange={e => setDraft({ ...draft, interval_seconds: Number(e.target.value) })} /></label>
       <label><input type="checkbox" checked={draft.enabled} onChange={e => setDraft({ ...draft, enabled: e.target.checked })} />Enabled</label>
       {saveBlockedReason && <p id="run-monitor-save-reason" className="run-monitor-save-reason">{saveBlockedReason}</p>}

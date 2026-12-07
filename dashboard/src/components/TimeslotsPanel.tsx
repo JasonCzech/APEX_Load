@@ -485,7 +485,10 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
 
   return (
     <div className="pp-panel" data-monitor-help="monitoring.timeslots">
-      <nav aria-label="Schedule configuration"><a href={settingsHref('scheduling', currentHash)}>Schedule defaults</a> · <a href={settingsHref('allocations', currentHash)}>Capacity commitments and standing allocations</a></nav>
+      <nav aria-label="Schedule configuration" className="settings-inline-actions timeslot-config-links">
+        <a className="related-link" href={settingsHref('scheduling', currentHash)}>Schedule defaults</a>
+        <a className="related-link" href={settingsHref('allocations', currentHash)}>Capacity commitments and standing allocations</a>
+      </nav>
       <div className="pp-toolbar">
         <span className="pp-toolbar-title">
           {timeslots.length} reservation{timeslots.length === 1 ? '' : 's'} — scheduled capacity windows with approval. Standing allocations are managed separately in Settings.

@@ -15,6 +15,7 @@ import ReturnBanner from './ux/ReturnBanner'
 import { AuditEventTable } from './AuditEventTable'
 import { handleTabKey } from './tabKeyboard'
 import { settingsHref } from './settingsNavigation'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { formatDatetimeLocalValue } from './newTestScheduleFormat'
 import { type WebSocketConnectionState } from '../hooks/useWebSocket'
@@ -1358,7 +1359,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
           <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
         </svg>
       ),
-      content: <RunMonitorSources key={activeProjectId} projectId={activeProjectId} canManage={canManageProjects} showEnableHint={canManageSystem} onSummaryChange={handleRunMonitorSourcesSummary} />,
+      content: <RunMonitorSources key={activeProjectId} projectId={activeProjectId} canManage={canManageProjects} showEnableHint={canManageSystem} currentHash={currentHash} onSummaryChange={handleRunMonitorSourcesSummary} />,
     },
     // A line icon like the other Overview cards' (a dataset over a chart), not
     // a text abbreviation.
@@ -1608,9 +1609,20 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
               <div className="monitor-scroll-area">
                 <div className="monitor-warning-list">
                   {apmProfiles.profiles.map(profile => (
-                    <details key={profile.id}><summary>{profile.name}: {profile.status === 'available' || profile.status === 'supported' ? 'Supported; setup required' : profile.status}</summary><ul>{profile.setup_actions?.map(action => <li key={action}>{action}</li>)}</ul><p>Configuration status does not confirm delivery. Run a test, then find its test ID or trace ID in the destination to verify ingestion.</p><a href="#/docs?guide=admin-guide&article=telemetry">Telemetry setup guide</a></details>
+                    <details key={profile.id}>
+                      <summary>{profile.name}: {profile.status === 'available' || profile.status === 'supported' ? 'Supported; setup required' : profile.status}</summary>
+                      <ul>{profile.setup_actions?.map(action => <li key={action}>{action}</li>)}</ul>
+                    </details>
                   ))}
                 </div>
+              </div>
+              <div className="telemetry-card-footer">
+                <p className="monitor-status-note">
+                  Configuration status does not confirm delivery. Run a test, then find its test ID or trace ID in the destination to verify ingestion.
+                </p>
+                <a className="related-link" href={preserveWorkspaceScopeHref('#/docs?guide=admin-guide&article=telemetry', currentHash)}>
+                  Telemetry setup guide
+                </a>
               </div>
             </>
           )}
@@ -1832,11 +1844,14 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
               <p>
                 {inventory?.execution_mode === 'distributed'
                   ? 'No generator inventory was returned by the controller.'
-                  : 'Local mode is active: runs use the controller’s in-process engine. '}
-                {inventory?.execution_mode !== 'distributed' && (canManageSystem
-                  ? <a href={settingsHref('cloud', currentHash)}>Configure distributed generator targets</a>
-                  : 'An administrator can configure distributed generator targets.')}
+                  : 'Local mode is active: runs use the controller’s in-process engine.'}
+                {inventory?.execution_mode !== 'distributed' && !canManageSystem && ' An administrator can configure distributed generator targets.'}
               </p>
+              {inventory?.execution_mode !== 'distributed' && canManageSystem && (
+                <div className="monitor-inline-link-row">
+                  <a className="related-link" href={settingsHref('cloud', currentHash)}>Configure distributed generator targets</a>
+                </div>
+              )}
               {Boolean(fleetConfiguration && (fleetConfiguration.clusters.length || fleetConfiguration.pools.length)) && (() => {
                 const clusterLabels = buildConfiguredClusterLabelMap(fleetConfiguration!.clusters)
                 const poolLabels = buildConfiguredPoolLabelMap(fleetConfiguration!.pools)
@@ -1845,10 +1860,16 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
                   <strong>Configured, not reporting generators yet</strong>
                   <ul>
                     {fleetConfiguration!.clusters.map(cluster => (
-                      <li key={`cluster-${cluster.id}`}>Cluster <strong>{cluster.name}</strong> · {cluster.kind} · {cluster.last_check_status ? `last test: ${cluster.last_check_status}` : 'not tested yet'} · <a href={settingsHref('clusters', currentHash)} aria-label={`Open cluster ${clusterLabels.get(cluster.id) ?? ((cluster.name || '').trim() || cluster.id)} in Settings`}>Open</a></li>
+                      <li key={`cluster-${cluster.id}`}>
+                        <span>Cluster <strong>{cluster.name}</strong> · {cluster.kind} · {cluster.last_check_status ? `last test: ${cluster.last_check_status}` : 'not tested yet'}</span>
+                        <a className="related-link" href={settingsHref('clusters', currentHash, cluster.id)} aria-label={`Open cluster ${clusterLabels.get(cluster.id) ?? ((cluster.name || '').trim() || cluster.id)} in Settings`}>Open</a>
+                      </li>
                     ))}
                     {fleetConfiguration!.pools.map(pool => (
-                      <li key={`pool-${pool.id}`}>Pool <strong>{pool.name}</strong> · {pool.cloud_provider}{pool.region ? ` · ${pool.region}` : ''} · {pool.status} · <a href={settingsHref('pools', currentHash)} aria-label={`Open pool ${poolLabels.get(pool.id) ?? ((pool.name || '').trim() || pool.id)} in Settings`}>Open</a></li>
+                      <li key={`pool-${pool.id}`}>
+                        <span>Pool <strong>{pool.name}</strong> · {pool.cloud_provider}{pool.region ? ` · ${pool.region}` : ''} · {pool.status}</span>
+                        <a className="related-link" href={settingsHref('pools', currentHash, pool.id)} aria-label={`Open pool ${poolLabels.get(pool.id) ?? ((pool.name || '').trim() || pool.id)} in Settings`}>Open</a>
+                      </li>
                     ))}
                   </ul>
                 </div>
@@ -2411,6 +2432,13 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
           <div className="monitor-context-actions settings-inline-actions">
             <span>{activeCategoryId === 'fleet' ? 'Distributed fleet status. Local execution is separate from generator inventory.' : `Project: ${activeProject?.name || 'No project selected'} · Control-plane health is deployment-wide.`}</span>
             {canManageSystem && (activeCategoryId === 'fleet' ? [['pools', 'Configure pools'], ['clusters', 'Connect cluster'], ['cloud', 'Connections & targets'], ['capacity', 'Capacity source'], ['allocations', 'Standing allocations']] : activeCategoryId === 'alerts' ? [['thresholds', 'Alert & stop policies'], ['notifications', 'Notification routes']] : activeCategoryId === 'telemetry' ? [['prometheus', 'APEX platform graphs'], ['grafana', 'Grafana'], ['dashboards', 'Import dashboards']] : activeCategoryId === 'schedules' ? [['scheduling', 'Schedule defaults'], ['allocations', 'Standing allocations']] : [['platform', 'Controller settings'], ['authentication', 'Authentication']]).map(([id, label]) => <a className="related-link" key={id} href={settingsHref(id, currentHash)}>{label}</a>)}
+            {activeCategoryId === 'telemetry' && (canManageSystem || canManageProjects) && (
+              <>
+                <a className="related-link" href={settingsHref('elk-capture', currentHash)}>Elastic capture settings</a>
+                <a className="related-link" href={settingsHref('dynatrace-capture', currentHash)}>Dynatrace capture settings</a>
+                <a className="related-link" href={settingsHref('prometheus-capture', currentHash)}>Prometheus test monitoring settings</a>
+              </>
+            )}
             <button
               type="button"
               className="btn btn-secondary btn-sm monitor-refresh-btn"
@@ -2421,7 +2449,11 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
               {manualRefreshing ? 'Refreshing…' : 'Refresh'}
             </button>
           </div>
-          {activeCategoryId === 'telemetry' && <p className="monitor-context-actions">APM profiles describe outbound events and trace delivery. Test capture reads external data into an opted-in run. {(canManageSystem || canManageProjects) && <><a className="related-link" href={settingsHref('elk-capture', currentHash)}>Elastic capture settings</a> · <a className="related-link" href={settingsHref('dynatrace-capture', currentHash)}>Dynatrace capture settings</a> · <a className="related-link" href={settingsHref('prometheus-capture', currentHash)}>Prometheus test monitoring settings</a></>}</p>}
+          {activeCategoryId === 'telemetry' && (
+            <p className="monitor-context-note">
+              APM profiles describe outbound events and trace delivery. Test capture reads external data into an opted-in run.
+            </p>
+          )}
           {activeCategoryId === 'telemetry' && <MonitoringEvidenceCard canManage={canManageSystem} access={globalObservers} currentHash={currentHash} highlighted={highlightedCardId === 'target-evidence'} onSummaryChange={handlePlatformEvidenceSummary} onOpenHelp={() => openCardHelp('target-evidence')} />}
           {activeCategoryId === 'alerts' && <section className={`monitor-advisories${highlightedCardId === 'monitoring.advisories' ? ' monitor-card-highlighted' : ''}`} data-card-id="monitoring.advisories" aria-label="System advisories" data-monitor-help="monitoring.advisories">
             <h2>System advisories</h2>

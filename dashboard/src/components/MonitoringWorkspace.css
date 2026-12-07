@@ -18,6 +18,11 @@ button.run-calendar-more { cursor: pointer; min-height: 32px; padding: 4px 8px; 
 .monitor-workflow-actions label { display: flex; align-items: center; gap: 6px; }
 .monitor-workflow-actions input, .monitor-workflow-actions select { color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border); min-height: 32px; border-radius: 4px; padding: 4px 8px; }
 .monitor-status-note { font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.monitor-context-note { margin: -8px 0 16px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.telemetry-card-footer { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.telemetry-card-footer > p { margin: 0; }
+.monitor-inline-link-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 6px; }
+.timeslot-config-links { gap: 8px 16px; margin-bottom: 4px; }
 .monitor-alert-history { display: grid; gap: 12px; }
 .monitor-incident-history > h3 { margin: 8px 0; color: var(--text-secondary); font-size: 13px; }
 .monitor-alert-history article { padding: 12px; border: 1px solid var(--border); border-radius: 8px; overflow-wrap: anywhere; }
@@ -42,8 +47,19 @@ button.run-calendar-more { cursor: pointer; min-height: 32px; padding: 4px 8px; 
 }
 
 .fleet-configured-sources ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
+  margin: 6px 0 0;
+  padding-left: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.fleet-configured-sources li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
 }
 
 .fleet-alert-filters {

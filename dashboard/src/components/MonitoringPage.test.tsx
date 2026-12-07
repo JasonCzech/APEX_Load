@@ -3390,4 +3390,50 @@ describe('MonitoringPage', () => {
     expect(returnLink?.getAttribute('href')).toBe('#/tests?view=builder&scenarioId=s1&projectId=p1')
     expect(returnLink?.textContent).toBe('Return to Scenarios')
   })
+
+  it('renders unified .related-link formatting, single APM footer guide with workspace scope, and generator resourceId links', async () => {
+    window.location.hash = '#/monitoring?category=telemetry&projectId=project-1&applicationId=app-9&releaseId=rel-2'
+    apiMock.getSystemInventory.mockResolvedValue({
+      execution_mode: 'local',
+      controller: { id: 'controller-1', status: 'healthy', address: ':8080', version: 'dev', execution_mode: 'local' },
+      generators: [],
+    })
+    apiMock.getAPMIntegrationProfiles.mockResolvedValue({
+      generic_correlation: { propagation: 'W3C trace-context', correlation_fields: ['traceparent', 'trace_id'] },
+      profiles: [
+        { id: 'otel', name: 'OpenTelemetry', status: 'available', setup_actions: ['Enable OTEL'] },
+        { id: 'dt', name: 'Dynatrace', status: 'supported', setup_actions: ['Enable webhook'] },
+      ],
+    } as never)
+    clustersApiMock.listClusters.mockResolvedValue({ clusters: [{ id: 'c1', name: 'uxr cluster', kind: 'kubeconfig', last_check_status: '' }], total: 1 })
+    fleetApiMock.listFleetPools.mockResolvedValue({ fleet_pools: [{ id: 'p1', name: 'uxr pool', cloud_provider: 'kubernetes', status: 'active' }], count: 1 })
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" canManageSystem canManageProjects />)
+    })
+    await flushAsyncWork()
+    await clickMonitorTab('Telemetry')
+
+    const contextBar = container.querySelector('.monitor-context-actions')
+    expect(contextBar?.textContent).not.toContain('· Elastic capture settings')
+    expect(contextBar?.querySelectorAll('a.related-link').length).toBeGreaterThanOrEqual(6)
+
+    const apmCard = container.querySelector('[data-card-id="apm-integrations"]')
+    const guideLinks = Array.from(apmCard?.querySelectorAll<HTMLAnchorElement>('a') ?? []).filter(a => a.textContent === 'Telemetry setup guide')
+    expect(guideLinks).toHaveLength(1)
+    expect(guideLinks[0]?.classList.contains('related-link')).toBe(true)
+    expect(guideLinks[0]?.getAttribute('href')).toContain('projectId=project-1')
+    expect(guideLinks[0]?.getAttribute('href')).toContain('applicationId=app-9')
+    expect(guideLinks[0]?.getAttribute('href')).toContain('releaseId=rel-2')
+
+    await clickMonitorTab('Fleet')
+    await flushAsyncWork()
+    const cloudLink = container.querySelector<HTMLAnchorElement>('[data-card-id="generators"] a[href*="setting=cloud"]')
+    const clusterLink = container.querySelector<HTMLAnchorElement>('[data-card-id="generators"] a[href*="setting=clusters"]')
+    const poolLink = container.querySelector<HTMLAnchorElement>('[data-card-id="generators"] a[href*="setting=pools"]')
+    expect(cloudLink?.classList.contains('related-link')).toBe(true)
+    expect(clusterLink?.classList.contains('related-link')).toBe(true)
+    expect(clusterLink?.getAttribute('href')).toContain('resourceId=c1')
+    expect(poolLink?.classList.contains('related-link')).toBe(true)
+    expect(poolLink?.getAttribute('href')).toContain('resourceId=p1')
+  })
 })
