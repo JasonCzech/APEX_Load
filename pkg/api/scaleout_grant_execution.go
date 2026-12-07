@@ -1672,26 +1672,69 @@ func (s *Server) resolvePostCommitOwnershipLossGrantResponseWithPhase(
 	requirePostShakeout bool,
 	alreadyInWindow bool,
 ) executeStartGrantResponse {
-	var resp executeStartGrantResponse
+	return s.resolveWorkerPostCommitOwnershipLossGrantResponse(
+		executeStartGrantRequest{TestID: testID},
+		"",
+		time.Time{},
+		"",
+		contextPrefix,
+		persistErr,
+		requirePostShakeout,
+		alreadyInWindow,
+	)
+}
+
+func (s *Server) resolveWorkerPostCommitOwnershipLossGrantResponse(
+	req executeStartGrantRequest,
+	expectedProjectID string,
+	expectedStartTime time.Time,
+	expectedIncarnation string,
+	contextPrefix string,
+	persistErr error,
+	requirePostShakeout bool,
+	alreadyInWindow bool,
+) executeStartGrantResponse {
+	resp := executeStartGrantResponse{
+		GrantID:         req.GrantID,
+		GrantOwnerID:    req.GrantOwnerID,
+		GrantGeneration: req.GrantGeneration,
+	}
+	var matchingInWindow *storage.TestRecord
 	if !errors.Is(persistErr, storage.ErrTestStartIdentityChanged) && s != nil && s.store != nil {
-		if rec, err := s.store.GetTest(testID); err == nil && rec != nil &&
-			recordEffectivePlacementState(rec) == "in_window" &&
-			(!requirePostShakeout || !strings.EqualFold(strings.TrimSpace(rec.Status), "SHAKEOUT")) {
-			resp.Accepted = true
-			resp.CommittedInWindow = true
-			resp.RefusedPreWindow = false
-			resp.OutcomeStatus = rec.Status
-			if s.runner != nil {
-				if mt, ok := s.runner.GetTest(testID); ok {
-					resp.Test = maskManagedTest(mt)
+		if rec, err := s.store.GetTest(req.TestID); err == nil && rec != nil {
+			incarnationMatch := expectedIncarnation == ""
+			if !incarnationMatch {
+				if storedInc, incErr := storage.TestRunIncarnation(rec.InitialProvenance); incErr == nil && (storedInc == "" || storedInc == expectedIncarnation) {
+					incarnationMatch = true
 				}
 			}
-			return resp
+			identityMatch := (expectedProjectID == "" || normalizeProjectID(rec.ProjectID) == expectedProjectID) &&
+				(expectedStartTime.IsZero() || rec.StartTime.UTC().Truncate(time.Microsecond).Equal(expectedStartTime)) &&
+				incarnationMatch
+			if identityMatch && recordEffectivePlacementState(rec) == "in_window" &&
+				(req.GrantSlot == 0 || rec.ExecutionSlot == req.GrantSlot) &&
+				(req.GrantGeneration == 0 || rec.ExecutionGeneration >= req.GrantGeneration) {
+				matchingInWindow = rec
+				if !requirePostShakeout || !strings.EqualFold(strings.TrimSpace(rec.Status), "SHAKEOUT") {
+					resp.Accepted = true
+					resp.CommittedInWindow = true
+					resp.RefusedPreWindow = false
+					resp.OutcomeStatus = rec.Status
+					if s.runner != nil {
+						if mt, ok := s.runner.GetTest(req.TestID); ok {
+							resp.Test = maskManagedTest(mt)
+						}
+					}
+					return resp
+				}
+			}
 		}
 	}
 	encodeStartErrorForGrantResponse(fmt.Errorf("%s: %w", contextPrefix, persistErr), &resp)
-	resp.CommittedInWindow = alreadyInWindow
-	resp.RefusedPreWindow = false
+	resp.CommittedInWindow = alreadyInWindow || matchingInWindow != nil
+	resp.RefusedPreWindow = !resp.CommittedInWindow &&
+		resp.ErrorCode != "start_admission_temporarily_unavailable" &&
+		resp.ErrorCode != "execution_term_ended"
 	return resp
 }
 
@@ -1798,6 +1841,9 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		return resp
 	}
 	wasUnboundBeforeGrant := test.executionSlot == 0 && test.durableExecutionGeneration == 0 && test.executionGeneration == 0
+	expectedProjectID := normalizeProjectID(test.ProjectID)
+	expectedStartTime := test.CreatedAt.UTC().Truncate(time.Microsecond)
+	expectedIncarnation := managedTestRunIncarnation(test)
 	tr.mu.RUnlock()
 
 	_ = s.bindAndValidateSlotGeneratorTargets(req.GrantSlot)
@@ -2046,7 +2092,10 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 					continue
 				}
 				if !owned {
-					return s.resolvePostCommitOwnershipLossGrantResponse(req.TestID, "persist grant shakeout state", persistErr)
+					return s.resolveWorkerPostCommitOwnershipLossGrantResponse(
+						req, expectedProjectID, expectedStartTime, expectedIncarnation,
+						"persist grant shakeout state", persistErr, true, false,
+					)
 				}
 				encodeStartErrorForGrantResponse(fmt.Errorf("persist grant shakeout state: %w", persistErr), &resp)
 				resp.RefusedPreWindow = resp.ErrorCode != "start_admission_temporarily_unavailable" && resp.ErrorCode != "execution_term_ended"
@@ -2169,7 +2218,10 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				continue
 			}
 			if !owned {
-				return s.resolvePostCommitOwnershipLossGrantResponseWithPhase(req.TestID, "persist initializing grant state", persistErr, true, false)
+				return s.resolveWorkerPostCommitOwnershipLossGrantResponse(
+					req, expectedProjectID, expectedStartTime, expectedIncarnation,
+					"persist initializing grant state", persistErr, true, false,
+				)
 			}
 			encodeStartErrorForGrantResponse(fmt.Errorf("persist initializing grant state: %w", persistErr), &resp)
 			resp.RefusedPreWindow = resp.ErrorCode != "start_admission_temporarily_unavailable" && resp.ErrorCode != "execution_term_ended"
@@ -2233,21 +2285,32 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 					fanoutDirty := false
 					if clearGrant {
 						tr.mu.Lock()
-						if cur := tr.tests[testID]; cur != nil {
-							if retryErr == nil && releaseSlot {
-								cur.executionSlot = 0
-								cur.durableExecutionGeneration = 0
-								cur.intendedSlot = 0
-								cur.placementState = "unbound"
-							} else {
-								cur.placementState = "bound_idle"
+						if cur := tr.tests[testID]; cur != nil &&
+							cur.cancel == nil && cur.executionCtx == nil &&
+							strings.TrimSpace(cur.inFlightGrantToken) == "" &&
+							(strings.TrimSpace(cur.grantID) == "" || strings.TrimSpace(cur.grantID) == strings.TrimSpace(grantIDCopy)) {
+							curStatus := strings.ToUpper(strings.TrimSpace(cur.Status))
+							curPS := managedTestEffectivePlacementState(cur)
+							if (curStatus == "PENDING" || curStatus == "QUEUED" || curStatus == "SHAKEOUT_REVIEW") && curPS != "in_window" {
+								prevOwner := managedTestEffectiveOwnerSlot(cur)
+								if retryErr == nil && releaseSlot {
+									cur.executionSlot = 0
+									cur.durableExecutionGeneration = 0
+									cur.intendedSlot = 0
+									cur.placementState = "unbound"
+								} else if cur.durableExecutionGeneration > 0 || cur.executionSlot >= 1 {
+									cur.placementState = "bound_idle"
+								} else {
+									cur.placementState = "unbound"
+								}
+								cur.grantSlot = 0
+								cur.grantOwnerID = ""
+								cur.grantGeneration = 0
+								cur.grantID = ""
+								cur.reservedVUsers = 0
+								cur.grantStateSeq = tr.grantStateSeq.Add(1)
+								fanoutDirty = managedTestEffectiveOwnerSlot(cur) != prevOwner
 							}
-							cur.grantSlot = 0
-							cur.grantOwnerID = ""
-							cur.grantGeneration = 0
-							cur.grantID = ""
-							cur.reservedVUsers = 0
-							fanoutDirty = true
 						}
 						tr.mu.Unlock()
 					}
@@ -2360,29 +2423,46 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 	}
 	if !report.Passed {
 		gateErr := tr.markScriptShakeoutReviewWithExpectedTerm(req.TestID, report, &workerTerm)
-		if gateErr != nil && durableBackgroundRetryable(gateErr) {
+		var gateFailedErr *ScriptShakeoutGateError
+		outcomePersisted := errors.As(gateErr, &gateFailedErr)
+		if !outcomePersisted && gateErr != nil && durableBackgroundRetryable(gateErr) &&
+			!errors.Is(gateErr, errStoredTestTransitionFenced) &&
+			!errors.Is(gateErr, errStoredTestMissing) &&
+			!errors.Is(gateErr, storage.ErrTestStartIdentityChanged) {
 			schedulePendingShakeoutOutcomeRetry(true, false, false, "", "", "")
-		} else {
+			resp.OutcomeStatus = "SHAKEOUT"
+		} else if outcomePersisted {
 			fanoutDirty := false
 			tr.mu.Lock()
-			if cur := tr.tests[req.TestID]; cur != nil {
-				cur.placementState = "bound_idle"
+			if cur := tr.tests[req.TestID]; cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "SHAKEOUT_REVIEW") {
+				prevOwner := managedTestEffectiveOwnerSlot(cur)
+				if cur.durableExecutionGeneration > 0 || cur.executionSlot >= 1 {
+					cur.placementState = "bound_idle"
+				} else {
+					cur.placementState = "unbound"
+				}
 				cur.grantSlot = 0
 				cur.grantOwnerID = ""
 				cur.grantGeneration = 0
 				cur.grantID = ""
 				cur.reservedVUsers = 0
-				fanoutDirty = true
+				cur.grantStateSeq = tr.grantStateSeq.Add(1)
+				fanoutDirty = managedTestEffectiveOwnerSlot(cur) != prevOwner
 			}
 			tr.mu.Unlock()
 			if fanoutDirty {
 				tr.notifyFanoutStateChanged()
 			}
 			tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_outcome")
+			resp.OutcomeStatus = "SHAKEOUT_REVIEW"
+		} else {
+			tr.refreshTestProjectionFromStore(req.TestID)
 		}
-		resp.OutcomeStatus = "SHAKEOUT_REVIEW"
 		if latest, ok := tr.GetTest(req.TestID); ok {
 			resp.Test = maskManagedTest(latest)
+			if resp.OutcomeStatus == "" {
+				resp.OutcomeStatus = latest.Status
+			}
 		}
 		encodeStartErrorForGrantResponse(gateErr, &resp)
 		return resp
@@ -2690,7 +2770,10 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				exitShakeoutWindowAfterLaunchFailure(fmt.Errorf("persist inline shakeout launch: %w", initErr))
 				return resp
 			}
-			return s.resolvePostCommitOwnershipLossGrantResponseWithPhase(req.TestID, "persist inline shakeout launch", initErr, true, true)
+			return s.resolveWorkerPostCommitOwnershipLossGrantResponse(
+				req, expectedProjectID, expectedStartTime, expectedIncarnation,
+				"persist inline shakeout launch", initErr, true, true,
+			)
 		}
 		if launchPrevCancel != nil {
 			launchPrevCancel()

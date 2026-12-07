@@ -12142,3 +12142,306 @@ func TestPhase5Round30ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestPhase5Round31ReviewRegressions(t *testing.T) {
+	t.Run("staleStoredTestRead_blocks_pre_release_and_same_gen_regressions_and_allows_terminal_in_window", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r31-stale-read-edges.db"))
+		_, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel)
+
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// 1) Released QUEUED unbound (gen=0) must reject pre-release SHAKEOUT in_window read (gen=4) when readSeq < grantStateSeq.
+		releasedQueued := &ManagedTest{
+			ID: "t-r31-released", RefKey: "ref-r31-released", ProjectID: storage.DefaultProjectID,
+			CreatedAt: now, Status: "QUEUED", placementState: "unbound",
+			executionSlot: 0, durableExecutionGeneration: 0, grantStateSeq: 5,
+		}
+		preReleaseShakeout := &storage.TestRecord{
+			ID: "t-r31-released", RefKey: "ref-r31-released", ProjectID: storage.DefaultProjectID,
+			StartTime: now, Status: "SHAKEOUT", PlacementState: "in_window",
+			ExecutionSlot: 1, ExecutionGeneration: 4,
+		}
+		if !staleStoredTestReadWithReadSeq(releasedQueued, preReleaseShakeout, 4, true) {
+			t.Fatal("expected released QUEUED/unbound to reject pre-release SHAKEOUT in_window read when readSeq < grantStateSeq")
+		}
+		if staleStoredTestReadWithReadSeq(releasedQueued, preReleaseShakeout, 5, true) {
+			t.Fatal("expected released QUEUED/unbound to accept post-release SHAKEOUT read when readSeq >= grantStateSeq")
+		}
+
+		// 2) Same-generation regression (SHAKEOUT_REVIEW bound_idle gen=5 vs older SHAKEOUT in_window gen=5) must be rejected when readSeq < grantStateSeq.
+		reviewCached := &ManagedTest{
+			ID: "t-r31-samegen", RefKey: "ref-r31-samegen", ProjectID: storage.DefaultProjectID,
+			CreatedAt: now, Status: "SHAKEOUT_REVIEW", placementState: "bound_idle",
+			executionSlot: 1, durableExecutionGeneration: 5, grantStateSeq: 6,
+		}
+		staleShakeoutSameGen := &storage.TestRecord{
+			ID: "t-r31-samegen", RefKey: "ref-r31-samegen", ProjectID: storage.DefaultProjectID,
+			StartTime: now, Status: "SHAKEOUT", PlacementState: "in_window",
+			ExecutionSlot: 1, ExecutionGeneration: 5,
+		}
+		if !staleStoredTestReadWithReadSeq(reviewCached, staleShakeoutSameGen, 5, true) {
+			t.Fatal("expected same-gen SHAKEOUT_REVIEW bound_idle to reject pre-transition SHAKEOUT in_window when readSeq < grantStateSeq")
+		}
+
+		// 3) Terminal COMPLETE must never revert to non-terminal RUNNING on higher ExecutionGeneration in GetTest or applyStoredTestRecordsLocked.
+		rec := &storage.TestRecord{
+			ID: "t-r31-term-guard", RefKey: "ref-r31-term-guard", ProjectID: storage.DefaultProjectID,
+			Name: "R31 Terminal Guard", Status: "RUNNING", TotalVUsers: 2, Duration: 60, StartTime: now,
+			Groups: []any{map[string]any{"name": "g1", "vusers": 2}},
+		}
+		if err := store.SQLiteStore.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[rec.ID] = wp32PlacementOverlay{ExecutionSlot: 1, ExecutionGeneration: 5, PlacementState: "in_window"}
+		store.qmu.Unlock()
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[rec.ID] = &ManagedTest{
+			ID: rec.ID, RefKey: rec.RefKey, ProjectID: rec.ProjectID, Name: rec.Name,
+			CreatedAt: now, Status: "COMPLETE", placementState: "completed",
+			executionSlot: 0, durableExecutionGeneration: 0, EndedAt: &now,
+		}
+		primary.srv.runner.mu.Unlock()
+		snap, ok := primary.srv.runner.GetTest(rec.ID)
+		if !ok || snap == nil || snap.Status != "COMPLETE" {
+			t.Fatalf("expected GetTest to preserve terminal COMPLETE over lagging RUNNING row, got ok=%v snap=%+v", ok, snap)
+		}
+		primary.srv.runner.refreshTestProjectionFromStore(rec.ID)
+		primary.srv.runner.mu.RLock()
+		curStatus := primary.srv.runner.tests[rec.ID].Status
+		primary.srv.runner.mu.RUnlock()
+		if curStatus != "COMPLETE" {
+			t.Fatalf("expected applyStoredTestRecordsLocked to preserve terminal COMPLETE over lagging RUNNING row, got %q", curStatus)
+		}
+
+		// 4) ownSlotNonRunningPlacementStale detects non-terminal INITIALIZING -> terminal FAILED keeping in_window.
+		curInit := &ManagedTest{
+			ID: "t-r31-own-term", Status: "INITIALIZING", placementState: "in_window",
+			executionSlot: 0, durableExecutionGeneration: 1,
+		}
+		recFailedWindow := &storage.TestRecord{
+			ID: "t-r31-own-term", Status: "FAILED", PlacementState: "in_window",
+			ExecutionSlot: 0, ExecutionGeneration: 1,
+		}
+		if !ownSlotNonRunningPlacementStale(curInit, recFailedWindow) {
+			t.Fatal("expected ownSlotNonRunningPlacementStale=true for non-terminal -> terminal in_window")
+		}
+	})
+
+	t.Run("phase1_shakeout_unowned_does_not_confirm_accepted_and_retire_clears_grant_fields", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r31-phase1-shakeout.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		mt := &ManagedTest{
+			ID: "t-r31-p1-shake", RefKey: "ref-r31-p1-shake", ProjectID: storage.DefaultProjectID,
+			Name: "R31 Phase1 Shakeout", Status: "SHAKEOUT", CreatedAt: now,
+			pendingGrantAcceptance:      &storage.TestStartGrantAcceptance{GrantID: "g-r31"},
+			pendingInlineShakeoutLaunch: &storage.TestStartInlineShakeoutLaunch{},
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name,
+			Status: "SHAKEOUT", TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[mt.ID] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: wTerm.generation, PlacementState: "in_window",
+		}
+		store.qmu.Unlock()
+
+		req := executeStartGrantRequest{
+			TestID:          mt.ID,
+			GrantID:         "g-r31",
+			GrantSlot:       1,
+			GrantOwnerID:    wTerm.ownerID,
+			GrantGeneration: wTerm.generation,
+		}
+		resp := worker.srv.resolveWorkerPostCommitOwnershipLossGrantResponse(
+			req, storage.DefaultProjectID, now, "", "persist grant shakeout state", errNotExecutionLeader, true, false,
+		)
+		if resp.Accepted || !resp.CommittedInWindow || resp.RefusedPreWindow ||
+			resp.ErrorCode != "execution_term_ended" ||
+			resp.GrantID != "g-r31" || resp.GrantOwnerID != wTerm.ownerID || resp.GrantGeneration != wTerm.generation {
+			t.Fatalf("unexpected Phase 1 SHAKEOUT !owned response: %+v", resp)
+		}
+
+		retireCommittedStagedStartLocked(mt, "SHAKEOUT")
+		if mt.pendingGrantAcceptance != nil || mt.pendingInlineShakeoutLaunch != nil {
+			t.Fatal("expected retireCommittedStagedStartLocked to clear pendingGrantAcceptance and pendingInlineShakeoutLaunch")
+		}
+	})
+
+	t.Run("failed_shakeout_does_not_overwrite_subsequent_override_grant", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r31-failed-shakeout.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		badTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		badURL := badTarget.URL
+		badTarget.Close()
+		script := makeWP32LaunchScript(t, primary, worker, badURL, "r31-fail-shake-script")
+
+		testRun, err := primary.srv.runner.CreateTest(CreateTestRequest{
+			Name: "R31 Fail Shake", ProjectID: storage.DefaultProjectID, ScriptID: script.ID,
+			VUsers: 1, Duration: "5s", ScriptShakeout: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID:          testRun.ID,
+			RefKey:          testRun.RefKey,
+			ProjectID:       testRun.ProjectID,
+			StartTime:       testRun.CreatedAt,
+			TargetSlot:      1,
+			GrantOwnerID:    wTerm.ownerID,
+			GrantGeneration: wTerm.generation,
+			GrantID:         "g-r31-fail-shake",
+			ReservedVUsers:  1,
+			WindowStartAt:   time.Now().UTC(),
+		}); gErr != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+		}
+		worker.srv.runner.refreshTestProjectionFromStore(testRun.ID)
+		resp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: testRun.ID, GrantID: "g-r31-fail-shake", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+		})
+		if resp.ErrorCode != "script_shakeout_failed" || resp.OutcomeStatus != "SHAKEOUT_REVIEW" {
+			t.Fatalf("expected script_shakeout_failed / SHAKEOUT_REVIEW, got %+v", resp)
+		}
+		// Ensure a subsequent new grant is not overwritten to bound_idle by any stray background retry.
+		worker.srv.runner.mu.Lock()
+		if cur := worker.srv.runner.tests[testRun.ID]; cur != nil {
+			cur.placementState = "granted"
+			cur.grantID = "g-r31-next-grant"
+		}
+		worker.srv.runner.mu.Unlock()
+		time.Sleep(150 * time.Millisecond)
+		worker.srv.runner.mu.RLock()
+		cur := worker.srv.runner.tests[testRun.ID]
+		gotPS, gotGrant := cur.placementState, cur.grantID
+		worker.srv.runner.mu.RUnlock()
+		if gotPS != "granted" || gotGrant != "g-r31-next-grant" {
+			t.Fatalf("expected subsequent grant intact after shakeout failure, got ps=%q grant=%q", gotPS, gotGrant)
+		}
+	})
+
+	t.Run("completeTestRun_and_endExecutionPlanStagedTest_close_resolved_archive_window_and_clear_token_on_error", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r31-complete-window.db"))
+		_, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel)
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// 1) endExecutionPlanStagedTestWithTermAndOrigin closes resolved archive window when no open intent exists in store.
+		mtPlan := &ManagedTest{
+			ID: "t-r31-plan-win", RefKey: "ref-r31-plan-win", ProjectID: storage.DefaultProjectID,
+			Name: "R31 Plan Window", Status: "ABORTED", TotalVUsers: 2, Duration: time.Minute,
+			CreatedAt: now, MaterializationKey: "mat-r31-plan-win",
+			placementState: "in_window", executionSlot: 1, durableExecutionGeneration: 2,
+			executionFence: pTerm.ownerID, executionGeneration: pTerm.generation,
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mtPlan.ID, RefKey: mtPlan.RefKey, ProjectID: mtPlan.ProjectID, Name: mtPlan.Name,
+			Status: "ABORTED", MaterializationKey: mtPlan.MaterializationKey, TotalVUsers: 2, Duration: 60, StartTime: now, EndTime: &now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[mtPlan.ID] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: 2, PlacementState: "in_window",
+		}
+		store.qmu.Unlock()
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[mtPlan.ID] = mtPlan
+		primary.srv.runner.mu.Unlock()
+		if endErr := primary.srv.runner.endExecutionPlanStagedTestWithTermAndOrigin(mtPlan.ID, "ABORTED", "stopped", testAbortOriginController, pTerm, mtPlan.MaterializationKey); endErr != nil {
+			t.Fatalf("endExecutionPlanStagedTestWithTermAndOrigin: %v", endErr)
+		}
+		primary.srv.runner.mu.RLock()
+		gotPlanPS := mtPlan.placementState
+		primary.srv.runner.mu.RUnlock()
+		if gotPlanPS != "completed" {
+			t.Fatalf("expected resolved archive window closed to placementState=completed, got %q", gotPlanPS)
+		}
+
+		// 2) completeTestRunWithPendingPromotion clears passiveOperationToken and executionFence on non-cancelled persistence failure.
+		mt := &ManagedTest{
+			ID: "t-r31-tok-err", RefKey: "ref-r31-tok-err", ProjectID: storage.DefaultProjectID,
+			Name: "R31 Passive Tok Err", Status: "PENDING", TotalVUsers: 2, Duration: time.Minute,
+			CreatedAt: now, placementState: "unbound",
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name,
+			Status: "PENDING", TotalVUsers: 2, Duration: 60, StartTime: now, PendingSince: &now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[mt.ID] = mt
+		if _, claimErr := primary.srv.runner.claimPassiveExecutionFenceLocked(mt, &pTerm); claimErr != nil {
+			primary.srv.runner.mu.Unlock()
+			t.Fatalf("claimPassiveExecutionFenceLocked: %v", claimErr)
+		}
+		origTestStore := primary.srv.runner.testStore
+		primary.srv.runner.testStore = &r31FailTerminalPersistStore{wp32LaunchSlotStore: store}
+		primary.srv.runner.mu.Unlock()
+		completeErr := primary.srv.runner.completeTestRunWithPendingPromotion(mt, "FAILED", now, "gate failed", nil, false)
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.testStore = origTestStore
+		gotTok, gotFence := mt.passiveOperationToken, mt.executionFence
+		primary.srv.runner.mu.Unlock()
+		if !errors.Is(completeErr, sql.ErrConnDone) {
+			t.Fatalf("expected sql.ErrConnDone from completeTestRunWithPendingPromotion, got %v", completeErr)
+		}
+		if gotTok != "" || gotFence != "" {
+			t.Fatalf("expected passiveOperationToken & executionFence cleared on persistence failure, got tok=%q fence=%q", gotTok, gotFence)
+		}
+	})
+}
+
+type r31FailTerminalPersistStore struct {
+	*wp32LaunchSlotStore
+}
+
+func (s *r31FailTerminalPersistStore) UpdateTestStatusIfActive(string, string, *time.Time, string) (storage.TestStatusTransitionResult, error) {
+	return storage.TestStatusTransitionFenced, sql.ErrConnDone
+}
+
+func (s *r31FailTerminalPersistStore) UpdateTestStatusIfActiveWithSummary(string, string, *time.Time, string, string) (storage.TestStatusTransitionResult, error) {
+	return storage.TestStatusTransitionFenced, sql.ErrConnDone
+}
+
+func (s *r31FailTerminalPersistStore) UpdateTestStatusIfActiveAndLeaseHeld(string, string, *time.Time, string, string, string) (storage.TestStatusTransitionResult, error) {
+	return storage.TestStatusTransitionFenced, sql.ErrConnDone
+}
+
+func (s *r31FailTerminalPersistStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(string, string, *time.Time, string, string, string, string) (storage.TestStatusTransitionResult, error) {
+	return storage.TestStatusTransitionFenced, sql.ErrConnDone
+}

@@ -589,6 +589,7 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 	tr.mu.Lock()
 	slotID := ""
 	ownerSlotChanged := false
+	keepInWindow := false
 	if test := tr.tests[testID]; test != nil {
 		ownedCache := strings.TrimSpace(test.MaterializationKey) == expectedKey && (durable == nil || sameStoredTestIdentity(test, durable))
 		if durable == nil && !ownedCache {
@@ -634,7 +635,8 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 			test.PendingSince = nil
 			test.PendingReason = ""
 			test.QueuePosition = 0
-			ownerSlotChanged = applyTerminalPlacementCleanupFromStatusLocked(test, prevStatus, durable != nil && recordEffectivePlacementState(durable) == "in_window")
+			keepInWindow = durable != nil && recordEffectivePlacementState(durable) == "in_window"
+			ownerSlotChanged = applyTerminalPlacementCleanupFromStatusLocked(test, prevStatus, keepInWindow)
 			if terminalStatus == "ABORTED" && transitioned {
 				if test.abortOrigin == "" {
 					test.abortOrigin = abortOrigin
@@ -650,6 +652,9 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 		}
 	}
 	tr.mu.Unlock()
+	if keepInWindow {
+		tr.closeTerminalArchivePlacementWindowIfResolved(testID)
+	}
 	if ownerSlotChanged {
 		tr.notifyFanoutStateChanged()
 	}

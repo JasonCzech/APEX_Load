@@ -975,7 +975,7 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 		}
 	}
 	tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
-	if test.durableExecutionGeneration > 0 {
+	if test.durableExecutionGeneration > 0 || managedTestEffectivePlacementState(test) == "unbound" {
 		test.grantStateSeq = tr.grantStateSeq.Add(1)
 	}
 	tr.broadcastEvent("test_pending", cloneManagedTestLifecycleEvent(test))
@@ -1912,6 +1912,8 @@ func retireCommittedStagedStartLocked(test *ManagedTest, durableStatus string) {
 	test.executionBackend = nil
 	test.Status = durableStatus
 	test.passiveOperationToken = ""
+	test.pendingGrantAcceptance = nil
+	test.pendingInlineShakeoutLaunch = nil
 	test.executionFence = ""
 	test.executionGeneration = 0
 }
@@ -2715,9 +2717,7 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 	test.grantGeneration = 0
 	test.grantID = ""
 	test.reservedVUsers = 0
-	if test.durableExecutionGeneration > 0 {
-		test.grantStateSeq = tr.grantStateSeq.Add(1)
-	}
+	test.grantStateSeq = tr.grantStateSeq.Add(1)
 	ownerSlotChanged := managedTestEffectiveOwnerSlot(test) != prevOwnerSlot
 	test.pendingScriptShakeoutOutcome = nil
 	clearScriptShakeoutContextLocked(test)
@@ -7393,6 +7393,8 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 			tr.mu.Unlock()
 			return nil
 		}
+		releasePassiveOperationTokenLocked(test)
+		releasePassiveExecutionFenceLocked(test)
 		tr.mu.Unlock()
 		retryErr := fmt.Errorf("persist terminal test state: %w", err)
 		slog.Error("failed to persist terminal test state; terminal side effects deferred", "test_id", test.ID, "status", finalStatus, "error", retryErr)
@@ -7433,6 +7435,9 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	tr.mu.Unlock()
 	if ownerSlotChanged {
 		tr.notifyFanoutStateChanged()
+	}
+	if keepWindowForArchive {
+		tr.closeTerminalArchivePlacementWindowIfResolved(test.ID)
 	}
 	if announceArchive {
 		tr.notifyArchiveAttached(test.ID)

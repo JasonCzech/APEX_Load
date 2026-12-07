@@ -1191,7 +1191,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			deferred = append(deferred, record.ID)
 			continue
 		}
-		if currentOK && current != nil && sameStoredTestIdentity(current, record) && isTerminalTestStatus(current.Status) && !isTerminalTestStatus(managedTest.Status) {
+		if currentOK && current != nil && sameStoredTestIncarnation(current, record) && isTerminalTestStatus(current.Status) && !isTerminalTestStatus(managedTest.Status) {
 			tr.mu.Unlock()
 			continue
 		}
@@ -1529,7 +1529,9 @@ func (tr *TestRunner) bumpGrantStateSeqIfGenerationTrackedLocked(
 	}
 	effPS := managedTestEffectivePlacementState(test)
 	grantID := strings.TrimSpace(test.grantID)
-	if test.durableExecutionGeneration == 0 && (effPS != "granted" || grantID == "") {
+	prevTracked := prevDurGen > 0 || prevPS == "granted" || strings.TrimSpace(prevGrantID) != ""
+	nowTracked := test.durableExecutionGeneration > 0 || effPS == "granted" || grantID != ""
+	if !prevTracked && !nowTracked {
 		return
 	}
 	if test.grantStateSeq == 0 ||
@@ -1543,39 +1545,79 @@ func (tr *TestRunner) bumpGrantStateSeqIfGenerationTrackedLocked(
 }
 
 func staleStoredTestReadWithReadSeq(test *ManagedTest, record *storage.TestRecord, readSeq uint64, hasReadSeq bool) bool {
-	if test == nil || record == nil || test.ID != record.ID ||
-		record.ExecutionGeneration >= test.durableExecutionGeneration || !sameStoredTestIncarnation(test, record) {
+	if test == nil || record == nil || test.ID != record.ID || !sameStoredTestIncarnation(test, record) {
 		return false
 	}
-	if test.cancel == nil && test.executionCtx == nil && test.passiveOperationToken == "" && strings.TrimSpace(test.inFlightGrantToken) == "" {
-		if isTerminalTestStatus(record.Status) && !isTerminalTestStatus(test.Status) {
+	if isTerminalTestStatus(test.Status) && !isTerminalTestStatus(record.Status) {
+		return true
+	}
+	if isTerminalTestStatus(test.Status) {
+		return false
+	}
+	liveLocal := test.cancel != nil || test.executionCtx != nil || test.passiveOperationToken != "" || strings.TrimSpace(test.inFlightGrantToken) != ""
+	if !liveLocal && isTerminalTestStatus(record.Status) {
+		return false
+	}
+	recPS := recordEffectivePlacementState(record)
+	recGrant := strings.TrimSpace(record.GrantID)
+	unseenGrant := recPS == "granted" && recGrant != "" &&
+		recGrant != strings.TrimSpace(test.grantID) &&
+		!slices.Contains(test.grantHistory, recGrant)
+	if !liveLocal && unseenGrant {
+		return false
+	}
+	if hasReadSeq && readSeq < test.grantStateSeq {
+		curPS := managedTestEffectivePlacementState(test)
+		if record.ExecutionGeneration == test.durableExecutionGeneration && test.durableExecutionGeneration > 0 {
+			if !isPreExecutionTestStatus(test.Status) {
+				if isPreExecutionTestStatus(record.Status) ||
+					recPS != "in_window" ||
+					overlayTestStatusRank(record.Status) < overlayTestStatusRank(test.Status) {
+					return true
+				}
+			} else {
+				if (curPS == "bound_idle" || curPS == "unbound") && recPS == "in_window" && isPreExecutionTestStatus(record.Status) {
+					return true
+				}
+				if curPS == "in_window" && recPS != "in_window" {
+					return true
+				}
+				if strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
+					strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") && curPS == recPS {
+					return true
+				}
+			}
+		}
+		if curPS == "unbound" && test.executionSlot == 0 && test.durableExecutionGeneration == 0 &&
+			isPreExecutionTestStatus(test.Status) {
+			if recPS == "in_window" || recPS == "bound_idle" || recPS == "granted" {
+				return true
+			}
+			if strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
+				strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") {
+				return true
+			}
+		}
+	}
+	if record.ExecutionGeneration >= test.durableExecutionGeneration {
+		return false
+	}
+	if !liveLocal && !isTerminalTestStatus(record.Status) {
+		recStatus := strings.ToUpper(strings.TrimSpace(record.Status))
+		if (!hasReadSeq || readSeq >= test.grantStateSeq) &&
+			record.ExecutionGeneration > 0 && record.ExecutionSlot != test.executionSlot && recPS == "in_window" &&
+			recStatus != "PENDING" && recStatus != "QUEUED" {
 			return false
 		}
-		if !isTerminalTestStatus(record.Status) {
-			recPS := recordEffectivePlacementState(record)
-			if recPS == "granted" {
-				if recGrant := strings.TrimSpace(record.GrantID); recGrant != "" &&
-					recGrant != strings.TrimSpace(test.grantID) &&
-					!slices.Contains(test.grantHistory, recGrant) {
-					return false
-				}
-			}
-			recStatus := strings.ToUpper(strings.TrimSpace(record.Status))
-			if (!hasReadSeq || readSeq >= test.grantStateSeq) &&
-				record.ExecutionGeneration > 0 && record.ExecutionSlot != test.executionSlot && recPS == "in_window" &&
-				recStatus != "PENDING" && recStatus != "QUEUED" {
+		if hasReadSeq && readSeq >= test.grantStateSeq &&
+			isPreExecutionTestStatus(test.Status) &&
+			(recStatus == "PENDING" || recStatus == "QUEUED" || recStatus == "SHAKEOUT_REVIEW") {
+			if recPS == "unbound" && record.ExecutionSlot == 0 && record.ExecutionGeneration == 0 {
 				return false
 			}
-			if hasReadSeq && readSeq >= test.grantStateSeq &&
-				isPreExecutionTestStatus(test.Status) &&
-				(recStatus == "PENDING" || recStatus == "QUEUED" || recStatus == "SHAKEOUT_REVIEW") {
-				if recPS == "unbound" && record.ExecutionSlot == 0 && record.ExecutionGeneration == 0 {
-					return false
-				}
-				if (recPS == "bound_idle" || (recPS == "unbound" && record.ExecutionSlot == 0)) &&
-					record.ExecutionGeneration > 0 && record.ExecutionSlot != test.executionSlot {
-					return false
-				}
+			if (recPS == "bound_idle" || (recPS == "unbound" && record.ExecutionSlot == 0)) &&
+				record.ExecutionGeneration > 0 && record.ExecutionSlot != test.executionSlot {
+				return false
 			}
 		}
 	}

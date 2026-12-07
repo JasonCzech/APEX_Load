@@ -250,7 +250,8 @@ func ownSlotNonRunningPlacementStale(current *ManagedTest, record *storage.TestR
 		(cachedRunPlacementStale(current, record) ||
 			current.executionSlot != record.ExecutionSlot ||
 			current.durableExecutionGeneration != record.ExecutionGeneration ||
-			(current.Status != record.Status && isPreExecutionTestStatus(current.Status) && isPreExecutionTestStatus(record.Status)))
+			(current.Status != record.Status &&
+				(isTerminalTestStatus(record.Status) || (isPreExecutionTestStatus(current.Status) && isPreExecutionTestStatus(record.Status)))))
 }
 
 func (tr *TestRunner) populateForeignActiveLiveMetrics(managed *ManagedTest, includeHistory bool) {
