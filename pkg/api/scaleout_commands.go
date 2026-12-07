@@ -62,6 +62,7 @@ type workerFencedQuotaReleasePersistence interface {
 
 type promotionWakeRequest struct {
 	TestID        string `json:"test_id,omitempty"`
+	GrantID       string `json:"grant_id,omitempty"`
 	ExecutionSlot int    `json:"execution_slot,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	TerminalError string `json:"terminal_error,omitempty"`
@@ -324,20 +325,23 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	wakeTestID := strings.TrimSpace(req.TestID)
+	wakeGrantID := strings.TrimSpace(req.GrantID)
+	wakeReason := strings.TrimSpace(req.Reason)
 	if wakeTestID != "" {
 		s.runner.refreshTestProjectionFromStore(wakeTestID)
 	}
 	allowPostShakeoutPending := wakeTestID == ""
-	if wakeTestID != "" && strings.TrimSpace(req.Reason) == "post_shakeout_pending" {
+	if wakeTestID != "" && wakeReason == "post_shakeout_pending" {
 		s.runner.mu.RLock()
 		resolved := s.runner.resolveRefKeyLocked(wakeTestID)
 		if cur := s.runner.tests[resolved]; cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING") {
 			ps := managedTestEffectivePlacementState(cur)
-			allowPostShakeoutPending = ps == "" || ps == "unbound" || ps == "bound_idle"
+			staleGrant := wakeGrantID != "" && strings.TrimSpace(cur.lastGrantID) != "" && strings.TrimSpace(cur.lastGrantID) != wakeGrantID
+			allowPostShakeoutPending = !staleGrant && (ps == "" || ps == "unbound" || ps == "bound_idle")
 		}
 		s.runner.mu.RUnlock()
 	}
-	switch strings.TrimSpace(req.Reason) {
+	switch wakeReason {
 	case "worker_slot_admitted", "test_terminal":
 		// Only positive capacity/admission signals clear the slot's generator
 		// wait backoff; worker-side refusals, deferrals, and poll/requeue
@@ -349,7 +353,7 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 		}
 	case "post_shakeout_pending":
 		if allowPostShakeoutPending && req.ExecutionSlot > 0 {
-			s.runner.setSlotGeneratorWaitBackoff(req.ExecutionSlot)
+			s.runner.setSlotPodCapacityWaitBackoff(req.ExecutionSlot)
 		}
 	default:
 	}
@@ -376,14 +380,16 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 					ciIdentityOK      bool
 					isPendingStatus   bool
 					isPreGrantPending bool
+					staleGrantWake    bool
 				)
 				s.runner.mu.RLock()
 				resolvedWakeID := s.runner.resolveRefKeyLocked(wakeTestID)
 				if cur := s.runner.tests[resolvedWakeID]; cur != nil {
+					staleGrantWake = wakeGrantID != "" && strings.TrimSpace(cur.lastGrantID) != "" && strings.TrimSpace(cur.lastGrantID) != wakeGrantID
 					isPendingStatus = strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING")
 					if isPendingStatus {
 						ps := managedTestEffectivePlacementState(cur)
-						isPreGrantPending = ps == "" || ps == "unbound" || ps == "bound_idle"
+						isPreGrantPending = !staleGrantWake && (ps == "" || ps == "unbound" || ps == "bound_idle")
 					}
 					if s.runner.queuedCIStartupRecoveryEligibleLocked(cur) {
 						if _, ciErr := decodeCIRunMetadata(cur.MaterializationKey); ciErr == nil {
@@ -394,16 +400,22 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 				s.runner.mu.RUnlock()
 				if termMsg := strings.TrimSpace(req.TerminalError); termMsg != "" {
 					switch {
-					case isPendingStatus:
+					case isPreGrantPending:
 						return s.runner.failPendingPromotionGateWithTerm(resolvedWakeID, "pending test promotion gate failed: "+termMsg, term)
+					case isPendingStatus:
+						// A stale wake from an earlier slot attempt must not fail a PENDING run that moved to a newer slot/grant.
+						return nil
 					case ciIdentityOK:
 						return s.runner.failCIRunBeforeExecutionForIdentityWithTerm(resolvedWakeID, "remote worker refused queued CI start: "+termMsg, true, &term, &ciIdentity)
 					default:
 						return s.runner.reconcileAsyncScheduledRemoteStartOutcomeErrWithTerm(wakeTestID, errors.New(termMsg), term)
 					}
 				}
+				if wakeReason == "post_shakeout_pending" && (!isPreGrantPending || staleGrantWake) {
+					return nil
+				}
 				if isPreGrantPending &&
-					strings.TrimSpace(req.Reason) == "post_shakeout_pending" &&
+					wakeReason == "post_shakeout_pending" &&
 					strings.TrimSpace(req.PendingReason) != "" &&
 					req.ExecutionSlot >= 1 {
 					effectiveReason, intendedSlot := s.runner.workerPodDeferReasonAndIntendedSlot(resolvedWakeID, req.ExecutionSlot, req.PendingReason)
@@ -414,7 +426,8 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 					s.runner.mu.Lock()
 					if cur := s.runner.tests[resolvedWakeID]; cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING") {
 						ps := managedTestEffectivePlacementState(cur)
-						if ps == "" || ps == "unbound" || ps == "bound_idle" {
+						staleNow := wakeGrantID != "" && strings.TrimSpace(cur.lastGrantID) != "" && strings.TrimSpace(cur.lastGrantID) != wakeGrantID
+						if !staleNow && (ps == "" || ps == "unbound" || ps == "bound_idle") {
 							updatedPending = true
 							pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(cur, effectiveReason, &term)
 						}
@@ -435,9 +448,11 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 			}
 			if wakeErr := processWake(); wakeErr != nil &&
 				(!errors.Is(wakeErr, errNotExecutionLeader) || errors.Is(wakeErr, errStartAdmissionEvidenceStale)) {
-				s.runner.enqueueTermFencedRetry("promotion-wake:"+wakeTestID+":"+strings.TrimSpace(req.Reason), "reconcile worker promotion wake", processWake)
+				s.runner.enqueueTermFencedRetry("promotion-wake:"+wakeTestID+":"+wakeReason, "reconcile worker promotion wake", processWake)
 			}
-			s.runner.ReconcilePendingTests()
+			if wakeReason != "post_shakeout_pending" {
+				s.runner.ReconcilePendingTests()
+			}
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

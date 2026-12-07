@@ -144,7 +144,7 @@ func (s *Service) confineStorageStatePathContext(ctx context.Context, raw, proje
 		return "", fmt.Errorf("storage_state_path is not allowed: %w", err)
 	}
 	statInfo, statErr := os.Stat(resolved)
-	if statErr == nil && s != nil && s.retention() > 0 && statInfo.ModTime().Before(time.Now().Add(-s.retention())) {
+	if statErr == nil && s != nil && s.retention() > 0 && (statInfo.ModTime().IsZero() || statInfo.ModTime().Before(time.Now().Add(-s.retention()))) {
 		_ = os.Remove(resolved)
 		statErr = os.ErrNotExist
 	}
@@ -152,7 +152,7 @@ func (s *Service) confineStorageStatePathContext(ctx context.Context, raw, proje
 		if errors.Is(statErr, os.ErrNotExist) && s != nil && s.MaterializeBrowserStorageState != nil && ValidBrowserStorageStateFileName(file) && dir == browserStorageStateProjectDir(projectID) {
 			if matErr := s.MaterializeBrowserStorageState(ctx, dir, file, resolved, s.retention()); matErr == nil {
 				if reInfo, reStatErr := os.Stat(resolved); reStatErr == nil {
-					if s.retention() <= 0 || !reInfo.ModTime().Before(time.Now().Add(-s.retention())) {
+					if s.retention() <= 0 || (!reInfo.ModTime().IsZero() && !reInfo.ModTime().Before(time.Now().Add(-s.retention()))) {
 						return resolved, nil
 					}
 					_ = os.Remove(resolved)
@@ -295,7 +295,7 @@ func pruneBrowserStorageStateExports(now time.Time, retention time.Duration) {
 		if statErr != nil {
 			return nil //nolint:nilerr // a best-effort prune skips entries it cannot read
 		}
-		if info.ModTime().Before(cutoff) {
+		if info.ModTime().IsZero() || info.ModTime().Before(cutoff) {
 			_ = os.Remove(path)
 		}
 		return nil

@@ -296,11 +296,16 @@ func (tr *TestRunner) notifyPrimaryPromotionWake(testID string, reason string) {
 }
 
 func (tr *TestRunner) notifyPrimaryPromotionWakeWithTerminalError(testID string, reason string, terminalError string) {
+	tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, "", reason, terminalError)
+}
+
+func (tr *TestRunner) notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantID, reason, terminalError string) {
 	if tr == nil {
 		return
 	}
 	tr.sendPrimaryPromotionWakeRequest(promotionWakeRequest{
 		TestID:        testID,
+		GrantID:       strings.TrimSpace(grantID),
 		ExecutionSlot: tr.runnerExecutionSlot(),
 		Reason:        reason,
 		TerminalError: strings.TrimSpace(terminalError),
@@ -308,11 +313,16 @@ func (tr *TestRunner) notifyPrimaryPromotionWakeWithTerminalError(testID string,
 }
 
 func (tr *TestRunner) notifyPrimaryPromotionWakeWithPendingReason(testID, reason, pendingReason string) {
+	tr.notifyPrimaryPromotionWakeWithGrantPendingReason(testID, "", reason, pendingReason)
+}
+
+func (tr *TestRunner) notifyPrimaryPromotionWakeWithGrantPendingReason(testID, grantID, reason, pendingReason string) {
 	if tr == nil {
 		return
 	}
 	tr.sendPrimaryPromotionWakeRequest(promotionWakeRequest{
 		TestID:        testID,
+		GrantID:       strings.TrimSpace(grantID),
 		ExecutionSlot: tr.runnerExecutionSlot(),
 		Reason:        reason,
 		PendingReason: strings.TrimSpace(pendingReason),
@@ -876,6 +886,7 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			cur.grantOwnerID = candidate.OwnerID
 			cur.grantGeneration = candidate.Generation
 			cur.grantID = grantID
+			cur.lastGrantID = grantID
 			cur.StartAuthorization = cloneQueuedStartAuthorization(grantAuth)
 			if startedSubj != "" {
 				cur.StartedBySubject = startedSubj
@@ -1005,8 +1016,10 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 			}
 		}
 		deferReason := strings.TrimSpace(resp.DeferToPendingReason)
-		if resp.ErrorCode == "no_usable_generator" || deferReason != "" {
+		if resp.ErrorCode == "no_usable_generator" {
 			tr.setSlotGeneratorWaitBackoff(req.GrantSlot)
+		} else if deferReason != "" {
+			tr.setSlotPodCapacityWaitBackoff(req.GrantSlot)
 		}
 		if (resp.ErrorCode == "no_usable_generator" || deferReason != "") && canFallbackToOtherSlot != nil && canFallbackToOtherSlot(req.GrantSlot) {
 			return true, nil
@@ -1040,7 +1053,7 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 		tr.applyRemoteWorkerTestOverlay(req.TestID, resp.Test)
 	}
 	if deferReason := strings.TrimSpace(resp.DeferToPendingReason); deferReason != "" {
-		tr.setSlotGeneratorWaitBackoff(req.GrantSlot)
+		tr.setSlotPodCapacityWaitBackoff(req.GrantSlot)
 		if canFallbackToOtherSlot != nil && canFallbackToOtherSlot(req.GrantSlot) {
 			return true, nil
 		}
@@ -1162,11 +1175,12 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 			refusalErr = errors.New(firstNonEmpty(strings.TrimSpace(req.Response.ErrorMessage), "worker refused start grant before execution"))
 		}
 		if deferReason != "" {
-			s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
-			effectiveReason, intendedSlot := s.runner.workerPodDeferReasonAndIntendedSlot(req.TestID, req.GrantSlot, deferReason)
-			if req.Response.ErrorCode == "no_usable_generator" || deferReason != "" {
-				s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, intendedSlot, primaryTerm)
+			if req.Response.ErrorCode == "no_usable_generator" {
+				s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
+			} else {
+				s.runner.setSlotPodCapacityWaitBackoff(req.GrantSlot)
 			}
+			effectiveReason, intendedSlot := s.runner.workerPodDeferReasonAndIntendedSlot(req.TestID, req.GrantSlot, deferReason)
 			var (
 				pendingErr error
 				wasQueued  bool
@@ -1196,7 +1210,6 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 					}
 					s.runner.setTestIntendedSlotBestEffort(context.Background(), req.TestID, intendedSlot, primaryTerm)
 					s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(req.TestID, nil, primaryTerm)
-					s.runner.ReconcilePendingTests()
 					return nil
 				}
 				if durableBackgroundRetryable(pendingErr) || errors.Is(pendingErr, errStartAdmissionEvidenceStale) {
@@ -1402,7 +1415,7 @@ func (tr *TestRunner) startTestViaPrimaryPlacement(id string, opts StartTestOpti
 					if intended < 1 {
 						intended = 1
 					}
-					if retrySel.AllCandidatesInBackoff {
+					if retrySel.AllCandidatesInGeneratorBackoff {
 						tr.enqueuePendingPromotionRetryWithTerm(primaryTerm)
 					}
 					return tr.markTestWaitingForControllerCapacity(resolvedID, intended, expectedTerm)
@@ -1436,12 +1449,19 @@ func (tr *TestRunner) workerPodDeferReasonAndIntendedSlot(testID string, grantSl
 	if tr == nil || trimmed == "" || grantSlot < 1 {
 		return trimmed, grantSlot
 	}
+	lowerTrimmed := strings.ToLower(trimmed)
 	maxSlots := tr.effectiveScaleOutMaxSlots()
 	if maxSlots <= 1 {
+		if !strings.Contains(lowerTrimmed, "controller capacity") && !strings.Contains(lowerTrimmed, "peak pod capacity") {
+			trimmed = "waiting for peak pod capacity: " + trimmed
+		}
 		return trimmed, grantSlot
 	}
 	pinned, pinErr := tr.resolveTestSlotConstraint(testID)
 	if pinErr != nil || pinned != nil {
+		if !strings.Contains(lowerTrimmed, "controller capacity") && !strings.Contains(lowerTrimmed, "peak pod capacity") {
+			trimmed = "waiting for peak pod capacity: " + trimmed
+		}
 		return trimmed, grantSlot
 	}
 	intended := grantSlot + 1
@@ -1459,7 +1479,7 @@ func (tr *TestRunner) workerPodDeferReasonAndIntendedSlot(testID string, grantSl
 	if tr.scaleOutDemandHook != nil {
 		tr.scaleOutDemandHook("test_placement")
 	}
-	if !strings.Contains(strings.ToLower(trimmed), "controller capacity") {
+	if !strings.Contains(lowerTrimmed, "controller capacity") && !strings.Contains(lowerTrimmed, "peak pod capacity") {
 		trimmed = "waiting for controller capacity: " + trimmed
 	}
 	return trimmed, intended
@@ -2123,6 +2143,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		}
 		termCopy := workerTerm
 		testID := req.TestID
+		grantIDCopy := req.GrantID
 		s.launchBackground(func() {
 			delay := 50 * time.Millisecond
 			for tr.executionSlotRetryAllowed(termCopy) {
@@ -2155,12 +2176,12 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 					}
 					if promoteOnSuccess {
 						if strings.TrimSpace(pendingReason) != "" {
-							tr.notifyPrimaryPromotionWakeWithPendingReason(testID, "post_shakeout_pending", pendingReason)
+							tr.notifyPrimaryPromotionWakeWithGrantPendingReason(testID, grantIDCopy, "post_shakeout_pending", pendingReason)
 						} else {
-							tr.notifyPrimaryPromotionWakeWithTerminalError(testID, "post_shakeout_pending", terminalError)
+							tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_pending", terminalError)
 						}
 					} else {
-						tr.notifyPrimaryPromotionWakeWithTerminalError(testID, "post_shakeout_outcome", terminalError)
+						tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_outcome", terminalError)
 					}
 					return
 				}
@@ -2310,9 +2331,9 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			}
 			if req.AsyncDispatch {
 				if wasPending {
-					tr.notifyPrimaryPromotionWakeWithTerminalError(req.TestID, "post_shakeout_pending", terminalWakeErr)
+					tr.notifyPrimaryPromotionWakeWithGrantTerminalError(req.TestID, req.GrantID, "post_shakeout_pending", terminalWakeErr)
 				} else {
-					tr.notifyPrimaryPromotionWakeWithTerminalError(req.TestID, "post_shakeout_outcome", terminalWakeErr)
+					tr.notifyPrimaryPromotionWakeWithGrantTerminalError(req.TestID, req.GrantID, "post_shakeout_outcome", terminalWakeErr)
 				}
 			}
 			resp.OutcomeStatus = passStatus
@@ -2434,7 +2455,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				tr.notifyFanoutStateChanged()
 			}
 			if req.AsyncDispatch {
-				tr.notifyPrimaryPromotionWakeWithPendingReason(req.TestID, "post_shakeout_pending", podReason)
+				tr.notifyPrimaryPromotionWakeWithGrantPendingReason(req.TestID, req.GrantID, "post_shakeout_pending", podReason)
 			}
 			resp.OutcomeStatus = "PENDING"
 			if latest, ok := tr.GetTest(req.TestID); ok {

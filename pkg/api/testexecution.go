@@ -6759,7 +6759,7 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 									dispatchErr = markErr
 								} else {
 									transitionedPending = true
-									if altSel.AllCandidatesInBackoff {
+									if altSel.AllCandidatesInGeneratorBackoff {
 										tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 									}
 								}
@@ -7250,14 +7250,14 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 	compactTerminalManagedTestLocked(test)
 	tr.mu.Unlock()
 	tr.finishLiveTables(test, "FAILED")
-	releaseErr := tr.releaseCapacityReservationForTerminalStatus(test.ID, "FAILED")
-	if releaseErr != nil && test.TimeslotID != nil {
-		tr.enqueueCapacityReservationReleaseRetry(test.ID, strings.TrimSpace(*test.TimeslotID))
+	releaseErr := tr.releaseCapacityReservationForTerminalStatus(eventSnapshot.ID, "FAILED")
+	if releaseErr != nil && eventSnapshot.TimeslotID != nil {
+		tr.enqueueCapacityReservationReleaseRetry(eventSnapshot.ID, strings.TrimSpace(*eventSnapshot.TimeslotID))
 	}
 	tr.broadcastEvent("test_failed", eventSnapshot)
 	tr.promotePendingTests()
 	if err := tr.advanceExecutionPlanForTest(eventSnapshot, "FAILED"); err != nil {
-		slog.Error("failed to durably advance execution plan after pre-run failure", "test_id", test.ID, "error", err)
+		slog.Error("failed to durably advance execution plan after pre-run failure", "test_id", eventSnapshot.ID, "error", err)
 		return errors.Join(releaseErr, err)
 	}
 	return releaseErr
@@ -7789,8 +7789,10 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			}
 			if selection.AllCandidatesInBackoff {
 				deferredPending[pendingID] = struct{}{}
-				deferredRetryable = true
-				tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+				if selection.AllCandidatesInGeneratorBackoff {
+					deferredRetryable = true
+					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+				}
 				continue
 			}
 			if selection.ControllerCapacityWait || selection.Candidate == nil {
@@ -7869,7 +7871,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					if leaveSlotZero && (altSel.ControllerCapacityWait || intended >= 1) {
 						tr.setTestIntendedSlotBestEffort(context.Background(), pendingID, intended, leaseTerm)
 					}
-					if altSel.AllCandidatesInBackoff {
+					if altSel.AllCandidatesInGeneratorBackoff {
 						deferredRetryable = true
 						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 					}

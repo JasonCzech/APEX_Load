@@ -305,11 +305,12 @@ type TestRunner struct {
 	settingsRefreshInFlight   chan struct{}
 	systemSettingsRaw         string
 	settingsRevision          uint64
-	scaleOutEnabled           bool
-	scaleOutMaxSlots          int
-	slotPlacementMu           sync.Mutex
-	generatorWaitBackoffUntil map[int]time.Time
-	grantFirstSeenAt          map[string]time.Time
+	scaleOutEnabled                bool
+	scaleOutMaxSlots               int
+	slotPlacementMu                sync.Mutex
+	generatorWaitBackoffUntil      map[int]time.Time
+	generatorWaitBackoffCapacityOnly map[int]bool
+	grantFirstSeenAt               map[string]time.Time
 	wokenGrantIDs             map[string]struct{}
 	refusedWorkerGrants       map[string]executeStartGrantResponse
 	inFlightGrants             map[string]int
@@ -858,6 +859,7 @@ type ManagedTest struct {
 	grantOwnerID                   string
 	grantGeneration                uint64
 	grantID                        string
+	lastGrantID                    string
 	reservedVUsers                 int
 	inFlightGrantReservationVUsers int
 	pendingGrantAcceptance         *storage.TestStartGrantAcceptance

@@ -4911,7 +4911,7 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 						altSel.IntendedSlot = 1
 					}
 					altSel.ControllerCapacityWait = true
-					if altSel.AllCandidatesInBackoff {
+					if altSel.AllCandidatesInGeneratorBackoff {
 						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 					}
 					selection = altSel

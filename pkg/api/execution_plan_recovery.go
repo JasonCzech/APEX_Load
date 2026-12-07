@@ -609,15 +609,20 @@ func (tr *TestRunner) failInterruptedParallelExecutionPlanRun(run *storage.Execu
 		}
 		tr.mu.RLock()
 		test := tr.tests[entry.TestID]
+		testExists := test != nil
+		testMatKey := ""
+		if test != nil {
+			testMatKey = test.MaterializationKey
+		}
 		tr.mu.RUnlock()
-		if test != nil && strings.TrimSpace(test.MaterializationKey) != strings.TrimSpace(entry.MaterializationKey) {
+		if testExists && strings.TrimSpace(testMatKey) != strings.TrimSpace(entry.MaterializationKey) {
 			entry.Status = "failed"
 			entry.Detail = "deterministic test id is owned by another materialization"
 			failedCount++
 			continue
 		}
 		newlyCreated := false
-		if test == nil {
+		if !testExists {
 			if err := tr.validateExecutionPlanApprovalMaterialization(run.PlanID, run.ID, approval); err != nil {
 				entry.Status, entry.Detail = "failed", err.Error()
 				failedCount++

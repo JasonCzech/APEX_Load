@@ -1244,7 +1244,7 @@ func isLongForwardedSyncRoute(path string) bool {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/v1/scripts/import/") {
-		if strings.HasSuffix(path, "/support-matrix") || strings.HasSuffix(path, "/source") {
+		if strings.HasSuffix(path, "/support-matrix") || strings.HasSuffix(path, "/source") || strings.HasSuffix(path, "/settings/fields") {
 			return false
 		}
 		return true
@@ -1262,6 +1262,7 @@ func isLongForwardedSyncRouteForMethod(method, path string) bool {
 			routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) ||
 			path == "/api/v1/remotes/{id}/runs" ||
 			routePathTemplateMatches("/api/v1/remotes/{id}/runs", path) ||
+			path == "/api/v1/integrations/github/sync-jobs" ||
 			path == "/api/v1/browser-recorder/sessions" ||
 			path == "/api/v1/browser-recorder/sessions/{id}/convert" ||
 			path == "/api/v1/browser-recorder/sessions/{id}/convert/preview" ||

@@ -24,6 +24,14 @@ type slotPlacementCandidate struct {
 const generatorWaitBackoffDuration = 3 * time.Second
 
 func (tr *TestRunner) setSlotGeneratorWaitBackoff(slot int) {
+	tr.setSlotBackoffWithKind(slot, false)
+}
+
+func (tr *TestRunner) setSlotPodCapacityWaitBackoff(slot int) {
+	tr.setSlotBackoffWithKind(slot, true)
+}
+
+func (tr *TestRunner) setSlotBackoffWithKind(slot int, podCapacityOnly bool) {
 	if tr == nil || slot < 0 {
 		return
 	}
@@ -31,7 +39,15 @@ func (tr *TestRunner) setSlotGeneratorWaitBackoff(slot int) {
 	if tr.generatorWaitBackoffUntil == nil {
 		tr.generatorWaitBackoffUntil = make(map[int]time.Time)
 	}
+	if tr.generatorWaitBackoffCapacityOnly == nil {
+		tr.generatorWaitBackoffCapacityOnly = make(map[int]bool)
+	}
 	tr.generatorWaitBackoffUntil[slot] = time.Now().UTC().Add(generatorWaitBackoffDuration)
+	if !podCapacityOnly {
+		tr.generatorWaitBackoffCapacityOnly[slot] = false
+	} else if _, exists := tr.generatorWaitBackoffCapacityOnly[slot]; !exists {
+		tr.generatorWaitBackoffCapacityOnly[slot] = true
+	}
 	tr.slotPlacementMu.Unlock()
 }
 
@@ -42,8 +58,14 @@ func (tr *TestRunner) clearSlotGeneratorWaitBackoff(slot int) {
 	tr.slotPlacementMu.Lock()
 	if slot < 0 {
 		tr.generatorWaitBackoffUntil = make(map[int]time.Time)
-	} else if tr.generatorWaitBackoffUntil != nil {
-		delete(tr.generatorWaitBackoffUntil, slot)
+		tr.generatorWaitBackoffCapacityOnly = make(map[int]bool)
+	} else {
+		if tr.generatorWaitBackoffUntil != nil {
+			delete(tr.generatorWaitBackoffUntil, slot)
+		}
+		if tr.generatorWaitBackoffCapacityOnly != nil {
+			delete(tr.generatorWaitBackoffCapacityOnly, slot)
+		}
 	}
 	tr.slotPlacementMu.Unlock()
 }
@@ -63,9 +85,21 @@ func (tr *TestRunner) isSlotInGeneratorWaitBackoff(slot int, now time.Time) bool
 	}
 	if !now.Before(until) {
 		delete(tr.generatorWaitBackoffUntil, slot)
+		if tr.generatorWaitBackoffCapacityOnly != nil {
+			delete(tr.generatorWaitBackoffCapacityOnly, slot)
+		}
 		return false
 	}
 	return true
+}
+
+func (tr *TestRunner) isSlotPodCapacityBackoff(slot int, now time.Time) bool {
+	if !tr.isSlotInGeneratorWaitBackoff(slot, now) {
+		return false
+	}
+	tr.slotPlacementMu.Lock()
+	defer tr.slotPlacementMu.Unlock()
+	return tr.generatorWaitBackoffCapacityOnly != nil && tr.generatorWaitBackoffCapacityOnly[slot]
 }
 
 func (tr *TestRunner) earliestSlotGeneratorWaitBackoffRemaining(now time.Time) (time.Duration, bool) {
@@ -233,11 +267,12 @@ func (s *Server) listSlotPlacementCandidatesForBoundSlot(ctx context.Context, al
 }
 
 type slotSelectionResult struct {
-	Candidate              *slotPlacementCandidate
-	PinnedSlot             *int
-	IntendedSlot           int
-	ControllerCapacityWait bool
-	AllCandidatesInBackoff bool
+	Candidate                       *slotPlacementCandidate
+	PinnedSlot                      *int
+	IntendedSlot                    int
+	ControllerCapacityWait          bool
+	AllCandidatesInBackoff          bool
+	AllCandidatesInGeneratorBackoff bool
 }
 
 func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID string, opts StartTestOptions, skipBackoffSlots bool) (slotSelectionResult, error) {
@@ -329,6 +364,7 @@ func (tr *TestRunner) selectEligibleSlotExcludingForTestWithOptions(ctx context.
 
 	now := time.Now().UTC()
 	sawMatchingWithoutBackoff := false
+	sawGeneratorBackoff := false
 	for i := range candidates {
 		c := candidates[i]
 		if excludedSlots[c.Slot] {
@@ -339,6 +375,9 @@ func (tr *TestRunner) selectEligibleSlotExcludingForTestWithOptions(ctx context.
 		}
 		sawMatchingWithoutBackoff = true
 		if skipBackoffSlots && tr.isSlotInGeneratorWaitBackoff(c.Slot, now) {
+			if !tr.isSlotPodCapacityBackoff(c.Slot, now) {
+				sawGeneratorBackoff = true
+			}
 			continue
 		}
 		chosen := c
@@ -350,9 +389,10 @@ func (tr *TestRunner) selectEligibleSlotExcludingForTestWithOptions(ctx context.
 	}
 	if skipBackoffSlots && sawMatchingWithoutBackoff {
 		return slotSelectionResult{
-			PinnedSlot:             pinnedSlot,
-			IntendedSlot:           defaultIntended,
-			AllCandidatesInBackoff: true,
+			PinnedSlot:                      pinnedSlot,
+			IntendedSlot:                    defaultIntended,
+			AllCandidatesInBackoff:          true,
+			AllCandidatesInGeneratorBackoff: sawGeneratorBackoff,
 		}, nil
 	}
 	if !suppressDemandOnEmpty && pinnedSlot == nil && tr.scaleOutEnabled && tr.effectiveScaleOutMaxSlots() > 1 && tr.scaleOutDemandHook != nil {

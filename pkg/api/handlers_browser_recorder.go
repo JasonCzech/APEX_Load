@@ -389,9 +389,10 @@ func browserRecordingNavigationFailure(err error, startURL string) (string, bool
 }
 
 const (
-	browserStorageStateEnvelopeHeader   = "APEXBSS1:"
-	maxBrowserStorageStateBytes         = 16 << 20
-	maxBrowserStorageStateEnvelopeBytes = 24 << 20
+	browserStorageStateEnvelopeHeader      = "APEXBSS1:"
+	maxBrowserStorageStateBytes            = 16 << 20
+	maxBrowserStorageStateEnvelopeBytes    = 24 << 20
+	maxBrowserStorageStatePeerResponseBytes = ((maxBrowserStorageStateEnvelopeBytes + 2) / 3)*4 + 4096
 )
 
 type sealedBrowserStorageStateEnvelope struct {
@@ -1037,7 +1038,7 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 					status, err := caller(fanoutCtx, slot, "get-browser-storage-state", internalGetBrowserStorageStateRequest{
 						ProjectDir: projectDir,
 						StateFile:  stateFile,
-					}, &resp, maxBrowserStorageStateEnvelopeBytes)
+					}, &resp, maxBrowserStorageStatePeerResponseBytes)
 					if err != nil || status != http.StatusOK || strings.TrimSpace(resp.DataBase64) == "" {
 						return
 					}

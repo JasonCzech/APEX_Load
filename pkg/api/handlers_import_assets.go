@@ -222,7 +222,7 @@ func (s *Server) resolveMissingImportAssetFile(rawPath string) (string, error) {
 		return "", nil
 	}
 	namespace, importID, prefix, capHex, digest := parts[0], parts[1], parts[2], parts[3], parts[4]
-	if namespace == "" || strings.Contains(namespace, "..") ||
+	if !isLowerHexLen(namespace, 64) ||
 		importID == "" || safeImportAssetSegment(importID) != importID ||
 		!isLowerHexLen(digest, 64) || prefix != digest[:2] || !isLowerHexLen(capHex, 64) {
 		return "", nil

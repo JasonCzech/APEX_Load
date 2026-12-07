@@ -941,11 +941,14 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		test := tr.tests[testID]
 		status, detail, ran := "", "", false
 		ps, grantSlot, grantID := "", 0, ""
+		execSlot, workerExecGen := 0, uint64(0)
 		if test != nil {
 			status, detail, ran = test.Status, strings.TrimSpace(test.Error), test.StartedAt != nil
 			ps = managedTestEffectivePlacementState(test)
 			grantSlot = test.grantSlot
 			grantID = test.grantID
+			execSlot = test.executionSlot
+			workerExecGen = effectiveRemoteWorkerExecutionGeneration(test)
 		}
 		tr.mu.RUnlock()
 		row := executionPlanTestRowAwaitsStart
@@ -993,8 +996,8 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 				neverRan = append(neverRan, neverRanEntry{index: i, detail: msg})
 			}
 		case status == "SHAKEOUT" || status == "INITIALIZING":
-			if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && test != nil && test.executionSlot >= 1 && ps == "in_window" {
-				active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), test.executionSlot, effectiveRemoteWorkerExecutionGeneration(test))
+			if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && execSlot >= 1 && ps == "in_window" {
+				active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), execSlot, workerExecGen)
 				if leaseErr != nil {
 					return errors.Join(errStartAdmissionEvidenceStale, leaseErr)
 				}
@@ -1011,7 +1014,7 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 					continue
 				}
 			}
-			if status == "SHAKEOUT" || waiting || (tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && test != nil && test.executionSlot >= 1 && ps == "in_window") {
+			if status == "SHAKEOUT" || waiting || (tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && execSlot >= 1 && ps == "in_window") {
 				inFlightGrants = append(inFlightGrants, i)
 				if grantUnavailableErr == nil {
 					grantUnavailableErr = &remoteGrantAdmissionUnavailableError{
