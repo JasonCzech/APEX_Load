@@ -133,8 +133,8 @@ describe('SynchronizedTimeline', () => {
     expect(container.querySelectorAll('[data-lane="networkPhases"] [data-testid="mock-line"]')).toHaveLength(0)
     const rows = probe.rows.get('time')!
     // The empty interval is a gap; a missing phase inside a measured one is zero.
-    expect(rows[1].txServerMs).toBeUndefined()
-    expect(rows[1].txDnsMs).toBeUndefined()
+    expect(rows[1].txServerMs).toBeNull()
+    expect(rows[1].txDnsMs).toBeNull()
     expect(rows[2].txConnectMs).toBe(0)
     expect(rows[0].txNoResponseMs).toBe(0)
     // The legend carries each phase's average over the window.
@@ -204,14 +204,83 @@ describe('SynchronizedTimeline', () => {
   })
 
   it('draws continuous lines across resource-only samples', async () => {
-    // A resource sample between two intervals has no throughput or latency.
-    const resourceOnly = { ...samplePoint('01', Number.NaN, 0), avgMs: Number.NaN, p95: Number.NaN, errorPct: Number.NaN, resourceSampleOnly: 1 }
+    // A resource sample between two intervals has no throughput or latency:
+    // it is left out of the performance lanes, so it does not break them.
+    const resourceOnly = { ...samplePoint('01', Number.NaN, 0), tps: Number.NaN, avgMs: Number.NaN, p95: Number.NaN, errorPct: Number.NaN, baselineTps: undefined, baselineP95: undefined, baselineErrorPct: undefined, targetTps: undefined, resourceSampleOnly: 1 }
     await act(async () => {
-      root.render(<SynchronizedTimeline data={[samplePoint('00', 100, 0), resourceOnly, samplePoint('02', 120, 0)]} />)
+      root.render(<SynchronizedTimeline data={[samplePoint('00', 100, 0), resourceOnly, samplePoint('02', 120, 0)]} defaultGraphs={['vusers', 'throughput', 'latency', 'errors']} syncId="resources" />)
     })
     const lines = Array.from(container.querySelectorAll('[data-testid="mock-line"]'))
     expect(lines.length).toBeGreaterThan(0)
-    expect(lines.every(line => line.getAttribute('data-connect-nulls') === 'true')).toBe(true)
+    expect(lines.every(line => line.getAttribute('data-connect-nulls') === 'false')).toBe(true)
+    for (const lane of ['throughput', 'latency', 'errors']) {
+      expect(container.querySelector(`[data-lane="${lane}"] [data-testid="mock-chart"]`)!.getAttribute('data-length')).toBe('2')
+    }
+    // VUsers is a gauge every sample carries, and keeps connecting them.
+    expect(container.querySelector('[data-lane="vusers"] [data-testid="mock-area"]')!.getAttribute('data-connect-nulls')).toBe('true')
+  })
+
+  it('breaks performance lines where an interval measured nothing or was lost, and leaves resource lanes connected', async () => {
+    const empty = { ...samplePoint('01', 100, 0), tps: 0, avgMs: null, p50: null, p90: null, p95: null, p99: null, errorPct: null, cpuProcess: 40 }
+    const lost: MetricsHistoryPoint = { time: '02', timestampMs: Date.parse('2026-05-12T20:00:02Z'), vusers: Number.NaN, tps: null, avgMs: null, errorPct: null, p50: null, p90: null, p95: null, p99: null, isGapBoundary: 1 }
+    const data = [
+      { ...samplePoint('00', 100, 0), cpuProcess: 30 },
+      empty,
+      lost,
+      { ...samplePoint('03', 120, 0), cpuProcess: 50 },
+    ]
+    const lanes = new Map<string, Array<Record<string, unknown>>>()
+    // Read the rows each lane is given by rendering one lane at a time.
+    for (const lane of ['throughput', 'latency', 'cpu']) {
+      await act(async () => root.render(<SynchronizedTimeline key={lane} data={data} defaultGraphs={[lane]} syncId={lane} />))
+      lanes.set(lane, probe.rows.get(lane)!)
+    }
+    // Throughput: the measured zero is a 0; the lost interval is a gap.
+    expect(lanes.get('throughput')!.map(row => row.tps)).toEqual([20, 0, null, 20])
+    // Latency: the interval with no response is a gap, not 0 ms, and so is the lost one.
+    expect(lanes.get('latency')!.map(row => row.p95)).toEqual([100, null, null, 120])
+    expect(lanes.get('latency')!.map(row => row.avgMs)).toEqual([100, null, null, 100])
+    // CPU comes from the generators: a lost summary interval is no gap in it, and its line connects across.
+    expect(lanes.get('cpu')!.map(row => row.cpuProcess)).toEqual([30, 40, undefined, 50])
+    await act(async () => root.render(<SynchronizedTimeline key="all" data={data} defaultGraphs={['throughput', 'cpu']} syncId="all" />))
+    expect(container.querySelector('[data-lane="throughput"] [data-key="tps"]')!.getAttribute('data-connect-nulls')).toBe('false')
+    expect(container.querySelector('[data-lane="cpu"] [data-key="cpuProcess"]')!.getAttribute('data-connect-nulls')).toBe('true')
+  })
+
+  it('draws a selected transaction that had no attempts in an observed interval as 0, and a lost or overflowed one as a gap', async () => {
+    const checkoutTps = transactionChartSeriesKey('Checkout', 'tps')
+    const checkoutAvg = transactionChartSeriesKey('Checkout', 'avgMs')
+    const without = (second: string, values: Partial<MetricsHistoryPoint> = {}) => ({ ...samplePoint(second, 100, 0), transactionBreakdown: 1, [checkoutTps]: undefined, [checkoutAvg]: undefined, [transactionChartSeriesKey('Checkout', 'errorPct')]: undefined, ...values })
+    const lost: MetricsHistoryPoint = { time: '03', timestampMs: Date.parse('2026-05-12T20:00:03Z'), vusers: Number.NaN, tps: null, avgMs: null, errorPct: null, p50: null, p90: null, p95: null, p99: null, isGapBoundary: 1 }
+    const data = [
+      { ...samplePoint('00', 100, 0), transactionBreakdown: 1 },
+      without('01'),
+      without('02', { [transactionChartSeriesKey('[other]', 'tps')]: 3 }),
+      lost,
+      { ...samplePoint('04', 100, 0), transactionBreakdown: 1 },
+    ]
+    const view: ReportViewState = { txOnly: true, tx: ['Checkout'], graphs: ['throughput'] }
+    await act(async () => root.render(<SynchronizedTimeline data={data} viewState={view} syncId="tx" />))
+    expect(probe.rows.get('tx')!.map(row => row[checkoutTps])).toEqual([8, 0, null, null, 8])
+    await act(async () => root.render(<SynchronizedTimeline data={data} viewState={{ ...view, graphs: ['latency'] }} syncId="txl" />))
+    expect(probe.rows.get('txl')!.map(row => row[checkoutAvg])).toEqual([92, null, null, null, 92])
+  })
+
+  it('says why script-only throughput has gaps where transaction names overflowed', async () => {
+    const unsplit = { ...samplePoint('01', 100, 0), tps: null, errorPct: null, countBasisUnsplit: 1 }
+    await act(async () => root.render(<SynchronizedTimeline data={[samplePoint('00', 100, 0), unsplit]} countBasis="script" />))
+    expect(container.querySelector('[data-lane="throughput"] [data-testid="timeline-unsplit-note"]')).not.toBeNull()
+    expect(container.querySelector('[data-lane="latency"] [data-testid="timeline-unsplit-note"]')).toBeNull()
+  })
+
+  it('names what throughput and error rate count when the page gives a basis', async () => {
+    await act(async () => root.render(<SynchronizedTimeline data={[samplePoint('00', 100, 0), samplePoint('01', 100, 0)]} countBasis="script" />))
+    const throughput = container.querySelector('[data-lane="throughput"]')!
+    expect(throughput.querySelector('.run-report-lane-label')!.textContent).toContain('/s · Script transactions · Whole run')
+    expect(throughput.querySelector('.run-report-timeline-legend')!.textContent).toContain('Throughput · script transactions')
+    expect(container.querySelector('[data-lane="errors"] .run-report-timeline-legend')!.textContent).toContain('Error rate · script transactions')
+    // Response times are not counts: no basis.
+    expect(container.querySelector('[data-lane="latency"] .run-report-lane-label')!.textContent).not.toContain('Script')
   })
 
   it('keeps one continuous line across unreported intervals', async () => {

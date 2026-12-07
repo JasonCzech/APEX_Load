@@ -1,7 +1,7 @@
 import { IntervalSummaryRecord, LiveMetrics, MetricsHistoryPoint, ResourceSample, TestStatus } from '../types'
 import { resourceImpactHistoryValues } from './generatorImpact'
 import { routeLatencySeriesValuesForTarget } from './latencySeries'
-import { groupTransactionTpsSeriesKey, transactionChartSeriesKey } from './transactionChartSeries'
+import { groupTransactionTpsSeriesKey, transactionChartSeriesKey, transactionCountKey } from './transactionChartSeries'
 import {
   executionChartMinuteRangeValue,
   type ExecutionChartTimeRange,
@@ -12,13 +12,29 @@ export interface ExecutionChartSummary {
   avgTps: number
   /** Requests per second over the same points, when they carry a request rate. */
   avgRequestRate?: number
-  avgLatency: number
-  avgError: number
+  /** Undefined when no point in range measured a response. */
+  avgLatency?: number
+  /** Undefined when no point in range had an attempt. */
+  avgError?: number
   maxVusers: number
+}
+
+function finiteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function finiteOrNull(value: number | null | undefined): number | null {
+  return finiteNumber(value) ? value : null
 }
 
 function rounded(value: number | undefined, precision = 10) {
   return Math.round((value ?? 0) * precision) / precision
+}
+
+// roundedOrNull rounds a present value; a value the interval did not carry is
+// null, a gap on the charts and in every min/mean/max, never a measured 0.
+function roundedOrNull(value: number | null | undefined, precision = 10) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.round(value * precision) / precision : null
 }
 
 // roundedOptional rounds a present value but preserves `undefined`, so a metric
@@ -84,10 +100,12 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
     time: new Date(metric.timestamp).toLocaleTimeString(),
     timestampMs: Date.parse(metric.timestamp),
     vusers: metric.active_vusers,
-    tps: rounded(metric.tps),
+    tps: roundedOrNull(metric.tps),
     requestRate: rounded(metric.request_rate),
     targetTps: metric.target_tps,
-    avgMs: rounded(metric.avg_response_ms),
+    // A response time the point did not carry is unknown, not 0 ms. A present
+    // 0 is kept: the Test execution charts carry it forward as before.
+    avgMs: roundedOrNull(metric.avg_response_ms),
     errorPct: rounded(metric.error_pct || 0, 100),
     ...(typeof metric.sla_eligible === 'number'
       && Number.isFinite(metric.sla_eligible)
@@ -95,10 +113,10 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
       && Number.isFinite(metric.sla_missed)
       ? { slaEligible: metric.sla_eligible, slaMissed: metric.sla_missed }
       : {}),
-    p50: rounded(metric.p50_ms),
-    p90: rounded(metric.p90_ms),
-    p95: rounded(metric.p95_ms),
-    p99: rounded(metric.p99_ms),
+    p50: roundedOrNull(metric.p50_ms),
+    p90: roundedOrNull(metric.p90_ms),
+    p95: roundedOrNull(metric.p95_ms),
+    p99: roundedOrNull(metric.p99_ms),
     cpuProcess: rounded(metric.resources?.cpu_process_pct),
     cpuFree: rounded(metric.resources?.cpu_free_pct),
     memProcess: rounded(metric.resources?.mem_process_mb),
@@ -506,23 +524,32 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
   return summaries
     .map((summary) => {
       const timestampMs = Date.parse(summary.timestamp)
+      // The controller writes 0 ms for an interval that completed nothing: no
+      // response was measured, so its response times and error rate are
+      // unknown (null, a gap), while its throughput is a measured 0. A row
+      // that carries no counts at all keeps whatever values it has.
+      const counted = finiteNumber(summary.total_transactions) || finiteNumber(summary.total_errors)
+      const attempts = (finiteNumber(summary.total_transactions) ? summary.total_transactions : 0) + (finiteNumber(summary.total_errors) ? summary.total_errors : 0)
+      const measured = !counted || attempts > 0
+      const responseTime = (value: number | undefined) => measured ? finiteOrNull(value) : null
       const point: MetricsHistoryPoint = {
         time: new Date(summary.timestamp).toLocaleTimeString(),
         timestampMs: Number.isNaN(timestampMs) ? undefined : timestampMs,
         vusers: summary.active_vusers,
-        tps: summary.tps,
-        avgMs: summary.avg_response_ms,
-        errorPct: summary.error_pct || 0,
+        tps: finiteOrNull(summary.tps),
+        avgMs: responseTime(summary.avg_response_ms),
+        errorPct: measured ? finiteOrNull(summary.error_pct ?? 0) : null,
+        ...(finiteNumber(summary.sample_window_seconds) && summary.sample_window_seconds > 0 ? { sampleWindowSeconds: summary.sample_window_seconds } : {}),
         ...(typeof summary.sla_eligible === 'number'
           && Number.isFinite(summary.sla_eligible)
           && typeof summary.sla_missed === 'number'
           && Number.isFinite(summary.sla_missed)
           ? { slaEligible: summary.sla_eligible, slaMissed: summary.sla_missed }
           : {}),
-        p50: summary.p50_ms,
-        p90: summary.p90_ms,
-        p95: summary.p95_ms,
-        p99: summary.p99_ms,
+        p50: responseTime(summary.p50_ms),
+        p90: responseTime(summary.p90_ms),
+        p95: responseTime(summary.p95_ms),
+        p99: responseTime(summary.p99_ms),
         ...networkPhaseHistoryValues(summary),
         llmTtftP50Ms: roundedOptional(summary.llm?.summary?.p50_ttft_ms),
         llmTtftP95Ms: roundedOptional(summary.llm?.summary?.p95_ttft_ms),
@@ -536,8 +563,15 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
         llmThrottleRatePct: roundedOptional(summary.llm?.throttle_rate_pct),
       }
       if (summary.groups) {
+        // The request counters are left out when they are 0, so a group
+        // without them sent none (an archive from before they were recorded
+        // has none anywhere: populationTimelineHistory checks the whole run).
+        const requests = { rate: 0, count: 0, errors: 0 }
         Object.entries(summary.groups).forEach(([name, groupMetric]) => {
           point[`${name}_tps`] = groupMetric.tps
+          requests.rate += finiteNumber(groupMetric.request_rate) ? groupMetric.request_rate : 0
+          requests.count += finiteNumber(groupMetric.requests) ? groupMetric.requests : 0
+          requests.errors += finiteNumber(groupMetric.request_errors) ? groupMetric.request_errors : 0
           point[`${name}_avgMs`] = groupMetric.avg_response_ms
           point[`${name}_vusers`] = groupMetric.vusers
           point[`${name}_transactions`] = groupMetric.transactions
@@ -550,16 +584,30 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
           const attempts = (groupMetric.transactions ?? 0) + (groupMetric.errors ?? 0)
           point[`${name}_errorPct`] = attempts > 0 ? (groupMetric.errors ?? 0) / attempts * 100 : 0
         })
+        // The interval's requests: the groups' rates and counts summed. Kept
+        // apart from requestRate, which the Test execution charts draw.
+        point.archiveRequestRate = requests.rate
+        point.archiveRequests = requests.count
+        point.archiveRequestErrors = requests.errors
       }
       if (summary.transactions) {
+        // The interval names its transactions: one missing from it completed none.
+        point.transactionBreakdown = 1
         Object.entries(summary.transactions).forEach(([fallbackName, transactionMetric]) => {
           const name = transactionMetric.name?.trim() || fallbackName
           if (!name) return
+          const transactionAttempts = finiteNumber(transactionMetric.count) ? transactionMetric.count : undefined
           point[transactionChartSeriesKey(name, 'tps')] = roundedOptional(transactionMetric.tps)
-          point[transactionChartSeriesKey(name, 'avgMs')] = rounded(transactionMetric.avg_ms)
-          point[transactionChartSeriesKey(name, 'errorPct')] = transactionMetric.count > 0
-            ? rounded(transactionMetric.errors / transactionMetric.count * 100, 100)
-            : 0
+          // A transaction with no attempts in the interval measured no response time.
+          point[transactionChartSeriesKey(name, 'avgMs')] = transactionAttempts === 0 ? undefined : roundedOptional(transactionMetric.avg_ms)
+          point[transactionChartSeriesKey(name, 'errorPct')] = transactionAttempts !== undefined && transactionAttempts > 0
+            ? rounded((transactionMetric.errors ?? 0) / transactionAttempts * 100, 100)
+            : undefined
+          // Exact counts, so a subset of transactions has its own error rate.
+          if (transactionAttempts !== undefined) {
+            point[transactionCountKey(name, 'attempts')] = transactionAttempts
+            point[transactionCountKey(name, 'errors')] = finiteNumber(transactionMetric.errors) ? transactionMetric.errors : 0
+          }
           if (
             typeof transactionMetric.sla_eligible === 'number'
             && Number.isFinite(transactionMetric.sla_eligible)
@@ -699,10 +747,10 @@ export function buildExecutionChartData({
 
   if (status === 'PAUSED' && pointsWithRelativeRunTime.length > 0) {
     const lastPoint = pointsWithRelativeRunTime[pointsWithRelativeRunTime.length - 1]
-    if (lastPoint.tps < 0.1) {
+    if ((lastPoint.tps ?? 0) < 0.1) {
       let lastNonZeroIndex = -1
       for (let index = pointsWithRelativeRunTime.length - 1; index >= 0; index -= 1) {
-        if (pointsWithRelativeRunTime[index].tps > 0.1) {
+        if ((pointsWithRelativeRunTime[index].tps ?? 0) > 0.1) {
           lastNonZeroIndex = index
           break
         }
@@ -922,31 +970,36 @@ export function summarizeExecutionChartData(filteredData: MetricsHistoryPoint[])
   // Exclude gap-boundary spacers and independently sampled resource-only rows.
   // Resource rows intentionally use NaN for performance values so chart lines
   // break instead of inventing zero-throughput intervals; NaN still has the
-  // JavaScript type "number", so every averaged field must be finite.
+  // JavaScript type "number", so every averaged field must be finite. An
+  // interval that measured no response (null response time or error rate)
+  // still counts toward throughput; each average is over the points that
+  // carry its own value.
   const realPoints = filteredData.filter(
     point => !point.isGapBoundary
       && point.resourceSampleOnly !== 1
-      && Number.isFinite(point.tps)
-      && Number.isFinite(point.avgMs)
-      && Number.isFinite(point.errorPct),
+      && Number.isFinite(point.tps),
   )
   if (realPoints.length === 0) {
     return null
   }
 
-  const sum = realPoints.reduce((acc, point) => ({
-    tps: acc.tps + point.tps,
-    avgMs: acc.avgMs + point.avgMs,
-    errorPct: acc.errorPct + point.errorPct,
-    vusers: Math.max(acc.vusers, point.vusers),
-  }), { tps: 0, avgMs: 0, errorPct: 0, vusers: 0 })
-
-  const requestRates = realPoints.flatMap(point => Number.isFinite(point.requestRate) ? [point.requestRate as number] : [])
+  const mean = (values: number[]) => values.reduce((total, value) => total + value, 0) / values.length
+  const finiteValues = (pick: (point: MetricsHistoryPoint) => number | null | undefined) =>
+    realPoints.flatMap(point => {
+      const value = pick(point)
+      return typeof value === 'number' && Number.isFinite(value) ? [value] : []
+    })
+  const latencies = finiteValues(point => point.avgMs)
+  const errors = finiteValues(point => point.errorPct)
+  if (latencies.length === 0 && errors.length === 0) {
+    return null
+  }
+  const requestRates = finiteValues(point => point.requestRate)
   return {
-    avgTps: sum.tps / realPoints.length,
-    ...(requestRates.length > 0 ? { avgRequestRate: requestRates.reduce((total, rate) => total + rate, 0) / requestRates.length } : {}),
-    avgLatency: sum.avgMs / realPoints.length,
-    avgError: sum.errorPct / realPoints.length,
-    maxVusers: sum.vusers,
+    avgTps: mean(finiteValues(point => point.tps)),
+    ...(requestRates.length > 0 ? { avgRequestRate: mean(requestRates) } : {}),
+    ...(latencies.length > 0 ? { avgLatency: mean(latencies) } : {}),
+    ...(errors.length > 0 ? { avgError: mean(errors) } : {}),
+    maxVusers: realPoints.reduce((peak, point) => Math.max(peak, point.vusers), 0),
   }
 }

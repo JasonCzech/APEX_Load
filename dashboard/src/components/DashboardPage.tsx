@@ -333,18 +333,14 @@ function formatActiveThroughput(rates: Array<{ population: LivePopulation; rate:
   return (['requests', 'transactions'] as const).flatMap(population => sums.has(population) ? [`${formatOptionalNumber(sums.get(population), 1)} ${population === 'requests' ? 'req/s' : 'TPS'}`] : []).join(' · ')
 }
 
-function getHistoryMetric(point: MetricsHistoryPoint, metric: CardMetricKey) {
-  switch (metric) {
-    case 'avg_response_ms':
-      return Number(point.avgMs || 0)
-    case 'error_pct':
-      return Number(point.errorPct || 0)
-    case 'active_vusers':
-      return Number(point.vusers || 0)
-    case 'tps':
-    default:
-      return Number(point.tps || 0)
-  }
+// A value the interval did not measure (null, or NaN on a spacer) is a gap
+// on the card's sparkline, not 0.
+function getHistoryMetric(point: MetricsHistoryPoint, metric: CardMetricKey): number | null {
+  const value = metric === 'avg_response_ms' ? point.avgMs
+    : metric === 'error_pct' ? point.errorPct
+      : metric === 'active_vusers' ? point.vusers
+        : point.tps
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
 function useBottomBoundedTable(dependencySignature: string) {

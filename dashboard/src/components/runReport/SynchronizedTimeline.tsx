@@ -2,7 +2,7 @@ import SeriesChartExport from "../SeriesChartExport"
 import FieldHelpTip from '../ux/FieldHelpTip'
 import LoadingState from '../ux/LoadingState'
 import SegmentedControl from '../ux/SegmentedControl'
-import { formatMetric, reportTime, reportTimeZone } from './metricVocabulary'
+import { countBasisLabel, formatMetric, reportTime, reportTimeZone, type TimelineCountBasis } from './metricVocabulary'
 import { MISSING_VALUE } from './reportPresentation'
 import { linkedTransactionCount, type ReportViewState } from './reportViewState'
 import { memo, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useDeferredValue, type CSSProperties } from 'react'
@@ -33,6 +33,7 @@ import {
   transactionChartSeriesPresentation,
 } from '../transactionChartSeries'
 import { buildBreachWindows, type TimelineBreachWindow } from './runReportModel'
+import { historyHasUnsplitIntervals, scopedTransactionValue, UNSPLIT_INTERVALS_NOTE } from './timelinePopulationModel'
 import { timelineOverlayBands, type TimelineOverlay, type TimelineOverlayBand } from './timelineOverlays'
 import { initialTimelineZoomState, timelineZoomReducer } from './timelineZoomModel'
 import {
@@ -42,7 +43,9 @@ import {
   MAX_TIMELINE_GRAPHS,
   MAX_TIMELINE_TRANSACTIONS,
   TIMELINE_GRAPHS,
+  timelineLaneCounts,
   timelineMetricKeys,
+  timelineSeriesName,
   type TimelineGraph,
 } from './timelineGraphModel'
 
@@ -104,6 +107,12 @@ interface Props {
   defaultGraphs?: readonly string[]
   /** Hover is shared between charts with the same id; every timeline shares 'metrics' unless told otherwise. */
   syncId?: string
+  /**
+   * What the data's `tps` and `errorPct` count (the page's population, applied
+   * by populationTimelineHistory); the throughput and error lanes say so.
+   * Without it they are named as recorded.
+   */
+  countBasis?: TimelineCountBasis
 }
 
 /** What elapsed time on the axis counts from. */
@@ -136,8 +145,10 @@ const LaneChart = memo(function LaneChart({
   slaPoliciesByGroup,
   slaResults,
   syncId,
+  countBasis,
 }: {
   syncId: string
+  countBasis?: TimelineCountBasis
   lane: TimelineGraph
   annotations?: TimelineAnnotation[]
   overlayBands?: TimelineOverlayBand<string | number>[]
@@ -178,11 +189,12 @@ const LaneChart = memo(function LaneChart({
         ]
       })
     }
+    const name = timelineSeriesName(item, countBasis)
     const result = metricKeys.has(item.key)
       ? [
           {
             key: item.key,
-            name: item.name,
+            name,
             color: lane.id === 'slaMisses' ? 'var(--text-muted)' : seriesColor(index),
             dash: item.key === 'targetTps' ? '4 4' : undefined,
           },
@@ -202,7 +214,7 @@ const LaneChart = memo(function LaneChart({
       }
     }
     if (showBaseline && item.baselineKey && metricKeys.has(item.baselineKey))
-      result.push({ key: item.baselineKey, name: `Baseline · ${item.name}`, color: seriesColor(index), dash: '5 4' })
+      result.push({ key: item.baselineKey, name: `Baseline · ${timelineSeriesName({ key: item.baselineKey, name: item.name }, countBasis)}`, color: seriesColor(index), dash: '5 4' })
     return result
   })
   const chartRef = useRef<HTMLDivElement>(null)
@@ -218,21 +230,45 @@ const LaneChart = memo(function LaneChart({
   }, [])
   const keySignature = JSON.stringify(series.map(item => item.key))
   const stacked = Boolean(lane.stacked) && !transactionScoped
+  // Interval lines break where the run measured nothing: an interval with no
+  // response (null), or a lost interval (a gap marker). Samples that do not
+  // carry this lane's values at all (another stream's) are left out of it,
+  // so they neither break nor bridge anything. VUsers and the generators'
+  // resource lanes keep connecting the samples they have.
+  const breaksAtGaps = !lane.fromResources && lane.id !== 'vusers'
   const chartRows = useMemo(() => {
     const keys: string[] = JSON.parse(keySignature)
-    return sampleTimeline(data, keys, Math.max(1, width - 76)).map(point => {
+    const laneData = !breaksAtGaps ? data : data.flatMap(point => {
+      if (point.isGapBoundary === 1) {
+        const marker = { ...point }
+        for (const key of keys) if (typeof marker[key] !== 'number' || !Number.isFinite(marker[key])) marker[key] = null
+        return [marker]
+      }
+      if (stacked && point.resourceSampleOnly !== 1) return [point]
+      // A selected transaction missing from an interval that names its
+      // transactions had no attempts there: a rate of 0 and no response time
+      // or error rate. Unless the interval folded names into an overflow row,
+      // when it may have run after all: unknown.
+      if (transactionScoped && point.transactionBreakdown === 1 && point.resourceSampleOnly !== 1 && keys.some(key => point[key] === undefined)) {
+        const filled = { ...point }
+        for (const key of keys) if (filled[key] === undefined) filled[key] = scopedTransactionValue(point, key)
+        return [filled]
+      }
+      return keys.some(key => point[key] === null || (typeof point[key] === 'number' && Number.isFinite(point[key]))) ? [point] : []
+    })
+    return sampleTimeline(laneData, keys, Math.max(1, width - 76)).map(point => {
       const row = { ...point }
       let any = false
       for (const key of keys) {
-        if (typeof row[key] !== 'number' || !Number.isFinite(row[key])) row[key] = undefined
+        if (typeof row[key] !== 'number' || !Number.isFinite(row[key])) row[key] = breaksAtGaps ? null : undefined
         else any = true
       }
       // A stack needs every layer: within a measured interval a missing phase
       // is zero. An interval with no phase at all stays a gap.
-      if (stacked && any) for (const key of keys) if (row[key] === undefined) row[key] = 0
+      if (stacked && any) for (const key of keys) if (row[key] === undefined || row[key] === null) row[key] = 0
       return row
     })
-  }, [data, keySignature, width, stacked])
+  }, [data, keySignature, width, stacked, breaksAtGaps, transactionScoped])
   // A stacked lane's legend carries each series' mean of interval values over
   // the window (unweighted: not the run's per-request average).
   const averages = useMemo(() => {
@@ -243,6 +279,7 @@ const LaneChart = memo(function LaneChart({
       return [key, values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined] as const
     }))
   }, [data, keySignature, stacked])
+  const unsplitNote = !transactionScoped && countBasis === 'script' && timelineLaneCounts(lane) && historyHasUnsplitIntervals(data)
   const singlePoints = new Set(series.filter(item => chartRows.filter(point => Number.isFinite(point[item.key])).length === 1).map(item => item.key))
   // Recharts formats ticks in order; the one before tells a clock axis when midnight has passed.
   const ticks = useRef<number[]>([])
@@ -285,7 +322,7 @@ const LaneChart = memo(function LaneChart({
       <div className="run-report-lane-label">
         <strong>{lane.title}</strong>
         <span>
-          {lane.unit} · {transactionScoped ? 'Selected transactions' : 'Whole run'}
+          {lane.unit} · {!transactionScoped && countBasis && timelineLaneCounts(lane) ? `${countBasisLabel(countBasis)} · ` : ''}{transactionScoped ? 'Selected transactions' : 'Whole run'}
         </span>
         <button
           className="btn btn-sm btn-ghost"
@@ -431,7 +468,7 @@ const LaneChart = memo(function LaneChart({
                       strokeDasharray={item.dash}
                       strokeWidth={2}
                       dot={singlePoints.has(item.key) ? { r: 2.5, fill: item.color, strokeWidth: 0 } : false}
-                      connectNulls
+                      connectNulls={!breaksAtGaps}
                       isAnimationActive={false}
                     />
                   ),
@@ -447,6 +484,7 @@ const LaneChart = memo(function LaneChart({
                 </span>
               ))}
             </div>
+            {unsplitNote && <p className="run-report-muted run-report-timeline-note" data-testid="timeline-unsplit-note">{UNSPLIT_INTERVALS_NOTE}</p>}
           </>
         )}
       </div>
@@ -522,6 +560,7 @@ export default function SynchronizedTimeline({
   onViewStateChange,
   defaultGraphs: defaultGraphsProp,
   syncId = 'metrics',
+  countBasis,
 }: Props) {
   const controlsId = useId()
   const [zoomState, dispatchZoom] = useReducer(timelineZoomReducer, initialTimelineZoomState)
@@ -758,7 +797,7 @@ export default function SynchronizedTimeline({
         <div className="field-label-with-help">
           <h2>Synchronized timeline</h2>
           <FieldHelpTip label="About synchronized timeline sampling">
-            Compare performance and resource signals on a shared hover and zoom window. Detail adapts to graph width and preserves observed peaks and troughs; lines connect recorded samples across unreported intervals without implying measurements in gaps.
+            Compare performance and resource signals on a shared hover and zoom window. Detail adapts to graph width and preserves observed peaks and troughs. Performance lines break where the run measured nothing: an interval with no completed response has no response time or error rate, and an interval telemetry lost is a gap, not a zero. Resource lines connect the samples the generators reported.{countBasis ? ` Throughput and error rate count ${countBasisLabel(countBasis, 'sentence')}, as the population above.` : ''}
           </FieldHelpTip>
         </div>
         <div ref={toolbarWrapRef} className="run-report-timeline-toolbar-wrap">
@@ -1017,6 +1056,7 @@ export default function SynchronizedTimeline({
             slaPoliciesByGroup={slaPoliciesByGroup}
             slaResults={slaResults}
             syncId={syncId}
+            countBasis={countBasis}
           />
         ))}
         {visibleLanes.size === 0 && (

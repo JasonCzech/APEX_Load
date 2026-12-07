@@ -121,6 +121,25 @@ export function metricSlaStatusKind(status: string | undefined): SlaStatusKind {
   }
 }
 
+/**
+ * What a timeline's throughput and error rate count, as the page's population
+ * reads them: script transactions (automatic per-request rows left out),
+ * requests, or every transaction row as recorded.
+ */
+export type TimelineCountBasis = 'script' | 'requests' | 'recorded'
+
+const COUNT_BASIS_LABELS: Record<TimelineCountBasis, string> = {
+  script: 'Script transactions',
+  requests: 'Requests',
+  recorded: 'All recorded rows',
+}
+
+/** "Script transactions", or in a sentence or after a series name, "script transactions". */
+export function countBasisLabel(basis: TimelineCountBasis, form: 'tile' | 'sentence' = 'tile'): string {
+  const label = COUNT_BASIS_LABELS[basis]
+  return form === 'tile' ? label : label[0].toLowerCase() + label.slice(1)
+}
+
 export function metricUnit(id: MetricId): string {
   return METRICS[id][1]
 }

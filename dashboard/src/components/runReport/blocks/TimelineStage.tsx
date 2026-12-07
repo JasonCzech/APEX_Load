@@ -22,6 +22,7 @@ export default function TimelineStage({ ctx, view }: { ctx: BlockContext; view: 
       showBaseline={ctx.showBaseline}
       baselineId={ctx.baselineId}
       viewState={resolved}
+      countBasis={ctx.timelineBasis}
       syncId="report-block-stage"
     />
   )

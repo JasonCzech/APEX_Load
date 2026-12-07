@@ -3,6 +3,7 @@ import type { ComponentType } from 'react'
 import type { GoalConfig, MetricsHistoryPoint, RunArchiveActionStats, RunArchiveReport, RunArchiveSLARow, TransactionResponseTimeSLAResult } from '../../../types'
 import type { ReportBlockId, ReportBlockViewKey } from '../../../types/generated/reportBlockCatalog'
 import type { TransactionSlaPolicyMap } from '../../testExecutionChartModel'
+import type { TimelineCountBasis } from '../metricVocabulary'
 import type { MetricPopulation } from '../reportPresentation'
 import type { ReportKpi } from '../runReportModel'
 import type { TransactionCollapse } from '../transactionCollapseModel'
@@ -123,6 +124,8 @@ export interface BlockContext {
   report: RunArchiveReport | null
   /** The merged summary and resource history the timeline draws. */
   history: MetricsHistoryPoint[]
+  /** What the history's throughput and error rate count (the page's population). */
+  timelineBasis?: TimelineCountBasis
   kpis: ReportKpi[]
   population: MetricPopulation
   populationLabel: string
