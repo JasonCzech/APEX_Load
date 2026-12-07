@@ -1,30 +1,33 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type FormEvent } from 'react'
 
 import type { ReportLens } from '../appRouting'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { getErrorMessage } from '../utils/errorUtils'
 import { downloadBlob } from '../utils/fileUtils'
 import BlockStage from './runReport/blocks/BlockStage'
-import { useReportDraft } from './runReport/blocks/draftStore'
+import { createReportTemplate, deleteReportTemplate, isNotFound, isRevisionConflict, listReportDefinitions, updateReportTemplate } from '../hooks/api/useReportDefinitionsApi'
+import { flushReportDraft, readReportDraft, readReportDraftSync, useReportDraft, useReportDraftPersistence, type DraftSyncState } from './runReport/blocks/draftStore'
 import { registeredBlock } from './runReport/blocks/registry'
 import { CaptureCancelledError, STAGE_TIMEOUT_MS } from './runReport/blocks/stageWait'
 import { cleanSnapshotText } from './runReport/blocks/snapshotText'
-import { REPORT_LIMITS, type BlockContext, type BlockSnapshot, type ReportBlock, type ReportDefinition, type SnapshotOptions } from './runReport/blocks/types'
+import { REPORT_LIMITS, type BlockContext, type BlockSnapshot, type ReportBlock, type ReportDefinition, type ReportTemplate, type SnapshotOptions } from './runReport/blocks/types'
 import {
   BASE_PROFILE_LABELS,
+  blocksWithoutData,
   definitionProblem,
   definitionToDraft,
   draftBlockName,
   draftToDefinition,
   fitSnapshotsToRequest,
   liveDraft,
+  relativeWindowsOnly,
   snapshotCacheKey,
   snapshotPixels,
   withoutEmptyViewEntries,
   type CapturedSnapshot,
   type LiveBlock,
 } from './runReport/builder/builderModel'
-import { ComposeBusyError, composeReport, listReportDefinitions, type ComposeFormat } from './runReport/builder/reportBuilderApi'
+import { ComposeBusyError, composeReport, type ComposeFormat } from './runReport/builder/reportBuilderApi'
 import ReportBuilderTray from './runReport/builder/ReportBuilderTray'
 import DialogLayer from './ux/DialogLayer'
 import { confirmAction } from './ux/confirmAction'
@@ -43,6 +46,8 @@ interface Props {
   liveBlocks: readonly LiveBlock[]
   /** What the page has worked out, read when a capture starts. */
   getContext: () => BlockContext
+  /** An editor of the run's project: saves the draft and templates. A viewer builds and exports only. */
+  canSave: boolean
   onClose: () => void
 }
 
@@ -66,6 +71,22 @@ interface Progress { index: number; total: number; label: string }
 
 const FORMAT_NAMES: Record<Exclude<ComposeFormat, 'html'>, string> = { pdf: 'PDF', docx: 'Word' }
 
+/** The draft's save state, as the outline states it. */
+function draftStatusText(sync: DraftSyncState): string {
+  switch (sync.kind) {
+    case 'loading': return 'Loading the saved draft…'
+    case 'readonly': return 'Draft not saved: only editors of this project save the run’s draft.'
+    case 'saved': return sync.by ? `Saved · last saved by ${sync.by}` : 'Saved'
+    case 'pending':
+    case 'saving': return 'Saving…'
+    case 'conflict': return 'Changed elsewhere — reload'
+    case 'error': return `Draft not saved: ${sync.message.replace(/\.$/, '')}.`
+    default: return ''
+  }
+}
+
+const VIEWER_REASON = 'Only editors of this project can save templates and the run’s draft. You can still build, preview and download the report.'
+
 function isCancel(error: unknown): boolean {
   return error instanceof CaptureCancelledError || (error instanceof DOMException && error.name === 'AbortError') || (error instanceof Error && error.name === 'AbortError')
 }
@@ -76,8 +97,10 @@ function isCancel(error: unknown): boolean {
  * captured block by block on an off-screen stage, then the definition and
  * snapshots go to the compose route; the downloads send the same request.
  */
-export default function ReportBuilder({ testId, testName, projectId, lens, sectionLabel, liveBlocks, getContext, onClose }: Props) {
+export default function ReportBuilder({ testId, testName, projectId, lens, sectionLabel, liveBlocks, getContext, canSave, onClose }: Props) {
+  useReportDraftPersistence(testId, canSave)
   const draft = useReportDraft(testId, lens)
+  const viewerReasonId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
@@ -85,7 +108,14 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
   const stageKey = useRef(0)
   const cache = useRef<{ report: unknown; entries: Map<string, BlockSnapshot> }>({ report: undefined, entries: new Map() })
   const [templates, setTemplates] = useState<ReportDefinition[] | null>(null)
+  const [projectTemplates, setProjectTemplates] = useState<ReportTemplate[]>([])
+  const [templateLimit, setTemplateLimit] = useState<number | null>(null)
   const [templatesError, setTemplatesError] = useState('')
+  const [templateBusy, setTemplateBusy] = useState(false)
+  const [templateNotice, setTemplateNotice] = useState('')
+  const [templateError, setTemplateError] = useState('')
+  const [saveName, setSaveName] = useState<string | null>(null)
+  const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(new Set())
   const [startFrom, setStartFrom] = useState('')
   const [busy, setBusy] = useState<ComposeFormat | ''>('')
   const [progress, setProgress] = useState<Progress | null>(null)
@@ -105,26 +135,34 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
   useModalDialog({ dialogRef, initialFocusRef: closeRef, onClose: close })
   useEffect(() => () => abortRef.current?.abort(), [])
 
-  // A run with no draft yet starts from what the page is showing.
+  // A run with no draft yet starts from what the page is showing (once the
+  // saved draft, if any, has been read). The store is read here, not the
+  // render's copy: persistence is turned on by an effect of this same commit.
   const started = useRef(false)
   useEffect(() => {
-    if (started.current) return
+    if (started.current || !draft.loaded || readReportDraftSync(testId).kind === 'loading') return
     started.current = true
-    if (draft.definition.blocks.length === 0 && liveBlocks.length > 0) {
+    if ((readReportDraft(testId)?.blocks.length ?? 0) === 0 && liveBlocks.length > 0) {
       draft.reset(liveDraft(liveBlocks, lens))
       setStartFrom(LIVE)
     }
-  }, [draft, lens, liveBlocks])
+  }, [draft, lens, liveBlocks, testId])
 
+  const loadTemplates = useCallback((signal?: AbortSignal) => listReportDefinitions(projectId, signal)
+    .then(response => {
+      setTemplates(response.definitions ?? [])
+      setProjectTemplates(response.templates ?? [])
+      setTemplateLimit(response.template_limit ?? null)
+      setTemplatesError('')
+    })
+    .catch((reason: unknown) => {
+      if (!signal?.aborted) setTemplatesError(getErrorMessage(reason, 'The report templates could not be loaded.'))
+    }), [projectId])
   useEffect(() => {
     const abort = new AbortController()
-    listReportDefinitions(projectId, abort.signal)
-      .then(response => setTemplates(response.definitions ?? []))
-      .catch((reason: unknown) => {
-        if (!abort.signal.aborted) setTemplatesError(getErrorMessage(reason, 'The report templates could not be loaded.'))
-      })
+    void loadTemplates(abort.signal)
     return () => abort.abort()
-  }, [projectId])
+  }, [loadTemplates])
 
   // The preview's length, read from the rendered document (an A4 page per 1.414 widths).
   useEffect(() => {
@@ -148,16 +186,24 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
 
   const applyStart = async (choice: string) => {
     if (!choice) return
-    const template = templates?.find(definition => definition.id === choice)
+    const template = templates?.find(definition => definition.id === choice) ?? projectTemplates.find(saved => saved.definition.id === choice)?.definition
     const label = choice === LIVE ? `exactly what the ${sectionLabel} section shows` : `the ${template?.name ?? choice} template`
     if (draft.definition.blocks.length > 0) {
       const accepted = await confirmAction(`Replace the ${draft.definition.blocks.length} ${draft.definition.blocks.length === 1 ? 'block' : 'blocks'} in this report with ${label}? Titles and notes you added are lost.`, { title: 'Replace the report blocks', confirmLabel: 'Replace blocks' })
       if (!accepted) return
     }
-    if (choice === LIVE) draft.reset(liveDraft(liveBlocks, lens))
-    else if (template) draft.reset(definitionToDraft(template))
-    else return
+    if (choice === LIVE) {
+      draft.reset(liveDraft(liveBlocks, lens))
+      setUnavailable(new Set())
+    } else if (template) {
+      const next = definitionToDraft(template)
+      draft.reset(next)
+      // A template made on another run may hold cards this run has nothing for.
+      setUnavailable(blocksWithoutData(next.blocks, getContext()))
+    } else return
     setStartFrom(choice)
+    setTemplateNotice('')
+    setTemplateError('')
     setFlags(new Map())
     setPreviewHtml('')
     setStatus('')
@@ -309,8 +355,123 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
     }
   }
 
+  /** The draft as a template: relative windows only, text the route takes. */
+  const templateDefinition = () => {
+    const { definition } = withoutEmptyViewEntries(cleanSnapshotText(draftToDefinition(draft.definition, getContext())))
+    return relativeWindowsOnly(definition)
+  }
+  const widenedNote = (widened: number) => widened
+    ? ` ${widened} zoomed ${widened === 1 ? 'window was' : 'windows were'} saved as the full run: a template keeps relative windows only, because another run’s times differ.`
+    : ''
+
+  const saveAsTemplate = async (event: FormEvent) => {
+    event.preventDefault()
+    const name = (saveName ?? '').trim()
+    if (!canSave || templateBusy) return
+    if (!name) {
+      setTemplateError('Name the template first.')
+      return
+    }
+    const { definition, widened } = templateDefinition()
+    const problem = definitionProblem(definition)
+    if (problem) {
+      setTemplateError(problem)
+      return
+    }
+    setTemplateBusy(true)
+    setTemplateError('')
+    setTemplateNotice('')
+    try {
+      const saved = await createReportTemplate(projectId, { ...definition, name })
+      setProjectTemplates(current => [...current, saved].sort((a, b) => a.definition.name.localeCompare(b.definition.name)))
+      setStartFrom(saved.definition.id)
+      setSaveName(null)
+      draft.reset({ ...draft.definition, name: saved.definition.name })
+      setTemplateNotice(`Saved as the “${saved.definition.name}” template.${widenedNote(widened)}`)
+    } catch (reason) {
+      setTemplateError(getErrorMessage(reason, 'The template could not be saved.'))
+    } finally {
+      setTemplateBusy(false)
+    }
+  }
+
+  const selectedTemplate = projectTemplates.find(saved => saved.definition.id === startFrom)
+  const updateTemplate = async () => {
+    if (!canSave || templateBusy || !selectedTemplate) return
+    const { definition, widened } = templateDefinition()
+    const problem = definitionProblem(definition)
+    if (problem) {
+      setTemplateError(problem)
+      return
+    }
+    setTemplateBusy(true)
+    setTemplateError('')
+    setTemplateNotice('')
+    try {
+      const name = draft.definition.name.trim() || selectedTemplate.definition.name
+      const saved = await updateReportTemplate(projectId, selectedTemplate.definition.id, { ...definition, name }, selectedTemplate.revision)
+      setProjectTemplates(current => current.map(item => item.definition.id === saved.definition.id ? saved : item))
+      setTemplateNotice(`Updated the “${saved.definition.name}” template.${widenedNote(widened)}`)
+    } catch (reason) {
+      if (isRevisionConflict(reason)) {
+        setTemplateError(`The “${selectedTemplate.definition.name}” template was changed by someone else since it was loaded. The list has been reloaded: choose the template again to see their version, or save yours as a new template.`)
+        void loadTemplates()
+      } else {
+        setTemplateError(getErrorMessage(reason, 'The template could not be updated.'))
+      }
+    } finally {
+      setTemplateBusy(false)
+    }
+  }
+
+  const deleteTemplate = async () => {
+    if (!canSave || templateBusy || !selectedTemplate) return
+    const name = selectedTemplate.definition.name
+    const accepted = await confirmAction(`Delete the “${name}” template for everyone on this project? This report keeps its blocks; only the saved template goes.`, { title: 'Delete the template', confirmLabel: 'Delete template' })
+    if (!accepted) return
+    setTemplateBusy(true)
+    setTemplateError('')
+    setTemplateNotice('')
+    const forget = () => {
+      setProjectTemplates(current => current.filter(item => item.definition.id !== selectedTemplate.definition.id))
+      setStartFrom('')
+    }
+    try {
+      await deleteReportTemplate(projectId, selectedTemplate.definition.id, selectedTemplate.revision)
+      forget()
+      setTemplateNotice(`Deleted the “${name}” template.`)
+    } catch (reason) {
+      if (isNotFound(reason)) {
+        forget()
+        setTemplateNotice(`The “${name}” template had already been deleted.`)
+      } else if (isRevisionConflict(reason)) {
+        setTemplateError(`The “${name}” template was changed by someone else since it was loaded. The list has been reloaded: choose it again before deleting it.`)
+        void loadTemplates()
+      } else {
+        setTemplateError(getErrorMessage(reason, 'The template could not be deleted.'))
+      }
+    } finally {
+      setTemplateBusy(false)
+    }
+  }
+
+  const reloadDraft = async () => {
+    const accepted = await confirmAction('Replace this report with the draft saved elsewhere? The changes made here since are lost.', { title: 'Reload the saved draft', confirmLabel: 'Reload draft' })
+    if (!accepted) return
+    setFlags(new Map())
+    setUnavailable(new Set())
+    setPreviewHtml('')
+    await draft.reload()
+  }
+  const overwriteDraft = async () => {
+    const accepted = await confirmAction('Save this report over the draft saved elsewhere? The changes saved there are lost.', { title: 'Overwrite the saved draft', confirmLabel: 'Overwrite draft' })
+    if (accepted) await draft.overwrite()
+  }
+
   const blocks = draft.definition.blocks
   const audit = draft.definition.base_profile === 'audit'
+  const atTemplateLimit = templateLimit !== null && projectTemplates.length >= templateLimit
+  const sync = draft.sync
   return (
     <DialogLayer className="report-builder-dialog-layer">
       <div ref={dialogRef} className="report-builder-overlay" role="dialog" aria-modal="true" aria-label="Report builder" data-testid="report-builder">
@@ -335,13 +496,66 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
           <aside className="rb-side" aria-label="Report outline">
             <label className="rb-start">
               Start from
-              <select value={startFrom} disabled={Boolean(busy)} onChange={event => void applyStart(event.currentTarget.value)}>
+              <select value={startFrom} disabled={Boolean(busy) || templateBusy} onChange={event => void applyStart(event.currentTarget.value)}>
                 <option value="" disabled>Choose…</option>
                 <option value={LIVE} disabled={liveBlocks.length === 0}>Exactly what I see ({sectionLabel})</option>
-                {(templates ?? []).map(template => <option key={template.id} value={template.id}>{template.name}</option>)}
+                <optgroup label="Built-in">
+                  {(templates ?? []).map(template => <option key={template.id} value={template.id}>{template.name}</option>)}
+                </optgroup>
+                {projectTemplates.length > 0 && (
+                  <optgroup label="This project’s templates">
+                    {projectTemplates.map(saved => <option key={saved.definition.id} value={saved.definition.id}>{saved.definition.name}</option>)}
+                  </optgroup>
+                )}
               </select>
             </label>
             {templatesError && <p className="rb-muted" role="alert">{templatesError}</p>}
+            <div className="rb-templates">
+              {saveName === null ? (
+                <button type="button" className="btn btn-secondary btn-sm" disabled={!canSave || templateBusy || Boolean(busy) || atTemplateLimit} aria-describedby={canSave ? undefined : viewerReasonId} onClick={() => { setSaveName(draft.definition.name); setTemplateError(''); setTemplateNotice('') }}>
+                  Save as template
+                </button>
+              ) : (
+                <form className="rb-template-form" onSubmit={event => void saveAsTemplate(event)}>
+                  <label>
+                    Template name
+                    <input type="text" value={saveName} maxLength={200} disabled={templateBusy} onChange={event => setSaveName(event.currentTarget.value)} />
+                  </label>
+                  <span className="rb-template-actions">
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={templateBusy}>{templateBusy ? 'Saving…' : 'Save template'}</button>
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={templateBusy} onClick={() => setSaveName(null)}>Cancel</button>
+                  </span>
+                </form>
+              )}
+              {selectedTemplate && saveName === null && (
+                <button type="button" className="btn btn-secondary btn-sm" disabled={!canSave || templateBusy || Boolean(busy)} aria-describedby={canSave ? undefined : viewerReasonId} onClick={() => void updateTemplate()}>
+                  {templateBusy ? 'Updating…' : `Update template “${selectedTemplate.definition.name}”`}
+                </button>
+              )}
+              {selectedTemplate && saveName === null && (
+                <button type="button" className="btn btn-ghost btn-sm" disabled={!canSave || templateBusy || Boolean(busy)} aria-describedby={canSave ? undefined : viewerReasonId} onClick={() => void deleteTemplate()}>
+                  Delete template
+                </button>
+              )}
+            </div>
+            {!canSave && <p id={viewerReasonId} className="rb-muted" role="note">{VIEWER_REASON}</p>}
+            {canSave && atTemplateLimit && <p className="rb-muted" role="note">This project has {templateLimit} templates, the most it keeps. Delete one before saving another.</p>}
+            {templateNotice && <p className="rb-muted" role="status">{templateNotice}</p>}
+            {templateError && <p className="report-status report-error" role="alert">{templateError}</p>}
+            {sync.kind !== 'memory' && (
+              <div className={`rb-draft-status rb-draft-status--${sync.kind}`} data-testid="report-draft-status">
+                <span role="status">{draftStatusText(sync)}</span>
+                {sync.kind === 'conflict' && (
+                  <span className="rb-template-actions">
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => void reloadDraft()}>Reload draft</button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => void overwriteDraft()}>Overwrite with mine</button>
+                  </span>
+                )}
+                {sync.kind === 'error' && canSave && (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void flushReportDraft(testId)}>Try saving again</button>
+                )}
+              </div>
+            )}
             {!liveBlocks.length && <p className="rb-muted">The {sectionLabel} section has no cards that can be captured yet; start from a template, or add cards from the Performance section.</p>}
             <p className="rb-muted">
               {BASE_PROFILE_LABELS[draft.definition.base_profile]} base · {blocks.length} of {REPORT_LIMITS.blocks} blocks
@@ -351,6 +565,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
             <ReportBuilderTray
               blocks={blocks}
               flags={flags}
+              unavailable={unavailable}
               audit={audit}
               disabled={Boolean(busy)}
               onMove={draft.move}

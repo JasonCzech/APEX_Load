@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import { REPORT_LIMITS, type BlockSnapshot } from '../blocks/types'
 import { cleanSnapshotText } from '../blocks/snapshotText'
-import { definitionProblem, draftToDefinition, fitSnapshotsToRequest, liveDraft, pngPixels, withoutEmptyViewEntries } from './builderModel'
+import { blocksWithoutData, definitionProblem, draftToDefinition, fitSnapshotsToRequest, liveDraft, pngPixels, relativeWindowsOnly, withoutEmptyViewEntries } from './builderModel'
+import type { BlockContext } from '../blocks/types'
 
 /** A base64 PNG header claiming width x height. */
 function pngHeader(width: number, height: number): string {
@@ -76,5 +77,20 @@ describe('report builder model', () => {
   it('names why a definition cannot be composed', () => {
     expect(definitionProblem({ schema_version: 1, id: '', name: 'x', base_profile: 'engineer', population: '', blocks: [] })).toMatch(/Add a block/)
     expect(definitionProblem({ schema_version: 1, id: '', name: 'x', base_profile: 'engineer', population: '', blocks: [{ id: 'b1', block: 'card.timeline', hidden: true }] })).toMatch(/hidden/)
+  })
+
+  it('keeps relative windows only in a template', () => {
+    const { definition, widened } = relativeWindowsOnly({ schema_version: 1, id: '', name: 'x', base_profile: 'engineer', population: '', blocks: [
+      { id: 'b1', block: 'card.timeline', view: { window: { mode: 'absolute', from_ms: 1000, to_ms: 5000 }, graphs: ['p95'] } },
+      { id: 'b2', block: 'card.timeline', view: { window: { mode: 'steady' } } },
+      { id: 'b3', block: 'section.verdict' },
+    ] })
+    expect(widened).toBe(1)
+    expect(definition.blocks.map(block => block.view)).toEqual([{ window: { mode: 'full' }, graphs: ['p95'] }, { window: { mode: 'steady' } }, undefined])
+  })
+
+  it('finds the cards a run has no data for', () => {
+    const ctx = { history: [], kpis: [], scoreboard: { rows: [] } } as unknown as BlockContext
+    expect([...blocksWithoutData([{ id: 'b1', block: 'card.timeline' }, { id: 'b2', block: 'section.errors' }, { id: 'b3', block: 'card.kpi_scorecard' }], ctx)]).toEqual(['b1', 'b3'])
   })
 })

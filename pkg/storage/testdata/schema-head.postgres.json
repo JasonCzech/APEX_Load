@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 112,
-  "fingerprint": "599b4119f0a2ac1b197d7b551720dfca8497fa5c0647f632bb609d5cc9b19e4c",
+  "version": 113,
+  "fingerprint": "f4d0319dbba25d6a4f4906acf9a5cd23366eda9f7c1bf008e14a1e260cb4de08",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3145,6 +3145,31 @@
       ],
       "triggers": [
         {"name":"apexload_replay_session_leases_slot_guard","definition":"CREATE TRIGGER apexload_replay_session_leases_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON replay_session_leases FOR EACH ROW EXECUTE FUNCTION apexload_guard_replay_session_leases_slot()"}
+      ]
+    },
+    {
+      "name": "report_definitions",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"created_at","type":"timestamp with time zone","not_null":true},
+        {"name":"definition_json","type":"text","not_null":true},
+        {"name":"id","type":"text","not_null":true},
+        {"name":"name","type":"text","not_null":true},
+        {"name":"name_key","type":"text","not_null":true},
+        {"name":"owner","type":"text","not_null":true,"default":"''::text"},
+        {"name":"project_id","type":"text","not_null":true},
+        {"name":"revision","type":"bigint","not_null":true,"default":"1"},
+        {"name":"updated_at","type":"timestamp with time zone","not_null":true}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_report_definitions_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_report_definitions_project_id_name_key","columns":["project_id","name_key"],"unique":true,"origin":"index","definition":"USING btree (project_id, name_key)"},
+        {"name":"report_definitions_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "report_definitions_revision_positive CHECK ((revision >= 1))"
       ]
     },
     {

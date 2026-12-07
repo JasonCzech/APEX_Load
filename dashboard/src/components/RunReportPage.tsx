@@ -24,6 +24,8 @@ import RunOutcomeSummary, { RunMetricPopulations } from './RunOutcomeSummary'
 import { defaultReportPopulation, reportPopulationActions, reportPopulationOverview, populationLabels, type MetricPopulation } from './runReport/reportPresentation'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import ReportBlockFrame from './runReport/blocks/ReportBlockFrame'
+import { useReportDraftPersistence } from './runReport/blocks/draftStore'
+import { useRunProjectCanManageTests } from './runReport/useRunProjectAccess'
 import type { BlockContext } from './runReport/blocks/types'
 import LoadingState from './ux/LoadingState'
 import LazyLoadBoundary from './LazyLoadBoundary'
@@ -289,6 +291,10 @@ export default function RunReportPage({
   }, [])
 
   const { test, error: testError, archiveCheckPending, archiveCheckError, checkArchiveAgain } = useExecutionTestPolling(testId, { stopOnTerminal: true })
+  // The run's shared report draft (EX4.1): read for everyone, saved by the
+  // editors of the run's own project (not the project the app has active).
+  const canSaveReport = useRunProjectCanManageTests(test?.project_id || (test ? 'default' : undefined))
+  useReportDraftPersistence(testId, canSaveReport, { reread: true })
   const resolvedStatus = test ? resolveTestStatus(test, statusOverride ? { [test.id]: statusOverride } : {}) : ''
   const completed = isCompletedTestStatus(resolvedStatus)
   const archivedTest = useMemo(() => archiveReadyTest(test, resolvedStatus), [resolvedStatus, test])
@@ -2372,6 +2378,7 @@ export default function RunReportPage({
             sectionLabel={AREA_LABELS[area] ?? area}
             liveBlocks={builderLiveBlocks}
             getContext={blockContext}
+            canSave={canSaveReport}
             onClose={() => setShowBuilder(false)}
           />
         </Suspense>

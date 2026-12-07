@@ -109,6 +109,31 @@ export function withoutEmptyViewEntries(definition: ReportDefinition): { definit
   return { definition: { ...definition, blocks }, dropped }
 }
 
+/**
+ * A definition fit to keep as a template: a template keeps relative windows
+ * only (open decision 2), so a zoomed window becomes the full run; `widened`
+ * counts them, so the builder can say so.
+ */
+export function relativeWindowsOnly(definition: ReportDefinition): { definition: ReportDefinition; widened: number } {
+  let widened = 0
+  const blocks = definition.blocks.map(block => {
+    if (block.view?.window?.mode !== 'absolute') return block
+    widened += 1
+    return { ...block, view: { ...block.view, window: { mode: 'full' as const } } }
+  })
+  return { definition: { ...definition, blocks }, widened }
+}
+
+/** The ids of a draft's captured cards that the run has no data for. */
+export function blocksWithoutData(blocks: readonly DraftBlock[], ctx: BlockContext): Set<string> {
+  const missing = new Set<string>()
+  for (const block of blocks) {
+    const registered = registeredBlock(block.block)
+    if (registered && !registered.available(ctx)) missing.add(block.id)
+  }
+  return missing
+}
+
 /** Why a definition cannot be composed, or undefined. */
 export function definitionProblem(definition: ReportDefinition): string | undefined {
   if (!definition.blocks.length) return 'Add a block to the report first: use "Add to report" on a card, or start from a template.'

@@ -322,6 +322,7 @@ var routeClassificationAnySet = map[string]bool{
 	"DELETE /api/v1/projects/{id}/monitoring/prometheus-connections/{connection_id}":    true,
 	"DELETE /api/v1/projects/{id}/scenario-drafts/{draftID}":                            true,
 	"DELETE /api/v1/releases/{id}":                                                      true,
+	"DELETE /api/v1/reports/definitions/{id}":                                           true,
 	"DELETE /api/v1/scenarios/{id}":                                                     true,
 	"DELETE /api/v1/scenarios/{id}/schedules/{schedule_id}":                             true,
 	"DELETE /api/v1/scenarios/{id}/schedules/{schedule_id}/occurrences/{occurrence_id}": true,
@@ -645,6 +646,7 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/tests/{id}/publish/powerbi":                                                                true,
 	"GET /api/v1/tests/{id}/report":                                                                         true,
 	"GET /api/v1/tests/{id}/report/annotations":                                                             true,
+	"GET /api/v1/tests/{id}/report/draft":                                                                   true,
 	"GET /api/v1/tests/{id}/sla-status":                                                                     true,
 	"GET /api/v1/tests/{id}/telemetry-policy-segments":                                                      true,
 	"GET /api/v1/tests/{id}/telemetry/notifications":                                                        true,
@@ -779,6 +781,7 @@ var routeClassificationAnySet = map[string]bool{
 	"POST /api/v1/remotes/{id}/runs/{remote_test_id}/resume":                                       true,
 	"POST /api/v1/remotes/{id}/runs/{remote_test_id}/start":                                        true,
 	"POST /api/v1/remotes/{id}/runs/{remote_test_id}/stop":                                         true,
+	"POST /api/v1/reports/definitions":                                                             true,
 	"POST /api/v1/results/import":                                                                  true,
 	"POST /api/v1/scenarios":                                                                       true,
 	"POST /api/v1/scenarios/csv-driven/analyze":                                                    true,
@@ -927,6 +930,7 @@ var routeClassificationAnySet = map[string]bool{
 	"PUT /api/v1/projects/{id}/secrets/{name}/bound-values":                                        true,
 	"PUT /api/v1/projects/{id}/telemetry-policy":                                                   true,
 	"PUT /api/v1/releases/{id}":                                                                    true,
+	"PUT /api/v1/reports/definitions/{id}":                                                         true,
 	"PUT /api/v1/scenarios/{id}":                                                                   true,
 	"PUT /api/v1/scenarios/{id}/comparison-policy":                                                 true,
 	"PUT /api/v1/scenarios/{id}/data-pools":                                                        true,
@@ -937,6 +941,7 @@ var routeClassificationAnySet = map[string]bool{
 	"PUT /api/v1/scripts/{id}/library-assignment":                                                  true,
 	"PUT /api/v1/system/settings":                                                                  true,
 	"PUT /api/v1/tests/{id}/report/annotations":                                                    true,
+	"PUT /api/v1/tests/{id}/report/draft":                                                          true,
 }
 
 func classifyRoute(method, path string) (routeClassSpec, bool) {

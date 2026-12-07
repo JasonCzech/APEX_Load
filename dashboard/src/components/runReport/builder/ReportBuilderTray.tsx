@@ -9,6 +9,8 @@ interface Props {
   blocks: readonly DraftBlock[]
   /** Blocks whose capture failed, with why: they fall back to their server section. */
   flags: ReadonlyMap<string, string>
+  /** Cards of an applied template the run has no data for. */
+  unavailable?: ReadonlySet<string>
   /** An Audit report takes no captured blocks. */
   audit: boolean
   disabled?: boolean
@@ -28,7 +30,7 @@ function kindLabel(block: DraftBlock, audit: boolean): string {
  * to reorder it; show or hide it; give a card a title and a note. A block
  * whose capture failed is flagged: the report uses its server section.
  */
-export default function ReportBuilderTray({ blocks, flags, audit, disabled, onMove, onUpdate, onRemove }: Props) {
+export default function ReportBuilderTray({ blocks, flags, unavailable, audit, disabled, onMove, onUpdate, onRemove }: Props) {
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
@@ -87,6 +89,7 @@ export default function ReportBuilderTray({ blocks, flags, audit, disabled, onMo
       {blocks.map((block, index) => {
         const name = draftBlockName(block)
         const flag = flags.get(block.id)
+        const noData = unavailable?.has(block.id) ?? false
         const takesText = blockTakesText(block.block)
         return (
           <li
@@ -133,7 +136,8 @@ export default function ReportBuilderTray({ blocks, flags, audit, disabled, onMo
                 <button type="button" className="btn btn-ghost btn-sm" data-action="remove" aria-label={`Remove ${name}`} disabled={disabled} onClick={() => remove(index)}>Remove</button>
               </span>
             </div>
-            {flag && <p className="rb-tray-flag" role="note">Not captured: {flag}. The report uses its server section.</p>}
+            {noData && <p className="rb-tray-flag" role="note">No data in this run. The report uses the block's server section, or names it under “Not captured”.</p>}
+            {flag && !noData && <p className="rb-tray-flag" role="note">Not captured: {flag}. The report uses its server section.</p>}
             {takesText ? (
               <details className="rb-tray-text">
                 <summary>Title and note</summary>
