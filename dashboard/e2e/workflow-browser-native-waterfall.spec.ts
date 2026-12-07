@@ -83,8 +83,8 @@ for (const [engine, profile] of [['chromium', ''], ['chromium', 'pixel_8'], ['we
       expect(Math.abs(responseEnd - harCSS.time)).toBeLessThan(20)
       if (engine === 'chromium') { expect(networkCSS.document_id).toBeTruthy(); expect(typeof networkCSS.document_offset_ms).toBe('number') }
       const expectedStart = networkCSS.document_offset_ms!, expectedEnd = expectedStart + responseEnd
-      await page.goto(`/#/report/${runID}?section=diagnostics&${scopeQuery(workspace)}`); await page.reload()
-      await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click()
+      await page.goto(`/#/report/${runID}?section=time&${scopeQuery(workspace)}`); await page.reload()
+      await page.getByRole('tab', { name: 'Where time goes', exact: true }).click()
       await page.getByText('Browser evidence', { exact: true }).click()
       await page.getByRole('button', { name: 'Inspect retained archive resources', exact: true }).click()
       const inspector = page.getByRole('region', { name: 'Retained archive resource inspector', exact: true })

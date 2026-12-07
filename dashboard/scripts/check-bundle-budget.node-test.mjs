@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { gzipSync } from 'node:zlib'
 
-import { formatBundleReport, inspectBundle, inspectRouteBudgets } from './check-bundle-budget.mjs'
+import { DEFAULT_ROUTE_BUDGETS, formatBundleReport, inspectBundle, inspectRouteBudgets } from './check-bundle-budget.mjs'
 
 async function withBundle(files, callback) {
   const directory = await mkdtemp(join(tmpdir(), 'apexload-bundle-budget-test-'))
@@ -163,6 +163,63 @@ test('reports oversized and forbidden assets in a static route graph', async () 
   )
 })
 
+
+test('test execution route forbids a static run monitor timeline chunk but allows the lazy one', async () => {
+  const executionRoute = DEFAULT_ROUTE_BUDGETS.filter(budget => budget.id === 'test-execution')
+  assert.equal(executionRoute.length, 1)
+  const timeline = { file: 'assets/RunMonitorTimeline-abc123.js', isDynamicEntry: true }
+  const files = {
+    'assets/TestExecution.js': 'const execution = true;',
+    'assets/RunMonitorTimeline-abc123.js': 'const timeline = true;',
+  }
+
+  const lazyManifest = {
+    'src/components/TestExecution.tsx': { file: 'assets/TestExecution.js', isDynamicEntry: true, dynamicImports: ['src/components/RunMonitorTimeline.tsx'] },
+    'src/components/RunMonitorTimeline.tsx': timeline,
+  }
+  await withBundle({ ...files, '.vite/manifest.json': JSON.stringify(lazyManifest) }, async (directory) => {
+    const result = await inspectRouteBudgets(directory, executionRoute)
+    assert.deepEqual(result.violations, [])
+  })
+
+  const staticManifest = {
+    'src/components/TestExecution.tsx': { file: 'assets/TestExecution.js', isDynamicEntry: true, imports: ['src/components/RunMonitorTimeline.tsx'] },
+    'src/components/RunMonitorTimeline.tsx': timeline,
+  }
+  await withBundle({ ...files, '.vite/manifest.json': JSON.stringify(staticManifest) }, async (directory) => {
+    const result = await inspectRouteBudgets(directory, executionRoute)
+    assert.equal(result.violations.length, 1)
+    assert.match(result.violations[0], /RunMonitorTimeline/)
+  })
+})
+
+test('test execution route forbids a static metric SLA live table chunk but allows the lazy one', async () => {
+  const executionRoute = DEFAULT_ROUTE_BUDGETS.filter(budget => budget.id === 'test-execution')
+  const table = { file: 'assets/MetricSlaLiveStatus-abc123.js', isDynamicEntry: true }
+  const files = {
+    'assets/TestExecution.js': 'const execution = true;',
+    'assets/MetricSlaLiveStatus-abc123.js': 'const table = true;',
+  }
+
+  const lazyManifest = {
+    'src/components/TestExecution.tsx': { file: 'assets/TestExecution.js', isDynamicEntry: true, dynamicImports: ['src/components/MetricSlaLiveStatus.tsx'] },
+    'src/components/MetricSlaLiveStatus.tsx': table,
+  }
+  await withBundle({ ...files, '.vite/manifest.json': JSON.stringify(lazyManifest) }, async (directory) => {
+    const result = await inspectRouteBudgets(directory, executionRoute)
+    assert.deepEqual(result.violations, [])
+  })
+
+  const staticManifest = {
+    'src/components/TestExecution.tsx': { file: 'assets/TestExecution.js', isDynamicEntry: true, imports: ['src/components/MetricSlaLiveStatus.tsx'] },
+    'src/components/MetricSlaLiveStatus.tsx': table,
+  }
+  await withBundle({ ...files, '.vite/manifest.json': JSON.stringify(staticManifest) }, async (directory) => {
+    const result = await inspectRouteBudgets(directory, executionRoute)
+    assert.equal(result.violations.length, 1)
+    assert.match(result.violations[0], /MetricSlaLiveStatus/)
+  })
+})
 
 test('rejects a lazy route importing the shell entry even when assets fit their size limits', async () => {
   const manifest = {

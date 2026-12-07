@@ -19,11 +19,20 @@ interface Props {
   rootCauseSummary?: ReportRootCauseSummary
   // onRootCause opens the root cause for the cell's action.
   onRootCause?: (action: RcaSummaryAction) => void
+  // confidenceLevel says the page's header carries the Confidence chip:
+  // evidence coverage, its findings and the run validity are not repeated
+  // here, and one line stays only when confidence is low.
+  confidenceLevel?: 'high' | 'review' | 'low'
 }
 
-export default function RunOutcomeSummary({ report, showPopulations = true, showRootCause = true, rootCauseSummary, onRootCause }: Props) {
+export default function RunOutcomeSummary({ report, showPopulations = true, showRootCause = true, rootCauseSummary, onRootCause, confidenceLevel }: Props) {
   const manifest = report.manifest
-  const warnings = reportEvidenceWarnings(report)
+  const inChip = confidenceLevel !== undefined
+  // The chip lists the completeness findings and the run validity; the rest
+  // (workload coverage, sample size, network evidence) stay here.
+  const chipMessages = new Set((report.completeness?.findings || []).map(finding => finding.message))
+  const warnings = reportEvidenceWarnings(report).filter(warning => !inChip || (!chipMessages.has(warning) && !warning.startsWith('Run validity is ')))
+  const lowConfidenceLine = confidenceLevel === 'low' ? 'Confidence is low: open Confidence in the header for the evidence gaps before accepting these results.' : ''
   const outcome = runOutcomeLabels(manifest)
   const computed = manifest?.test_id && report.outcome?.schema_version === 1 && report.outcome.execution_id === manifest.test_id ? report.outcome : undefined
   const assessment = computed && ({ passed: 'Pass', failed: 'Fail', inconclusive: 'Inconclusive', not_assessed: 'Not assessed', unavailable: 'Not available' })[computed.assessment.status]
@@ -33,7 +42,7 @@ export default function RunOutcomeSummary({ report, showPopulations = true, show
   const rootCause = showRootCause && summary?.state !== 'not_enabled' ? rcaSummaryLine(summary) : null
   // Unknown validity (no generator statistics) is common and says nothing
   // about the run, so only a judged verdict is shown.
-  const validity = showRootCause && report.validity?.verdict && report.validity.verdict !== 'unknown' ? report.validity.verdict : undefined
+  const validity = showRootCause && !inChip && report.validity?.verdict && report.validity.verdict !== 'unknown' ? report.validity.verdict : undefined
   // The version mix leads only when HTTP/3 was in play.
   const versionMix = report.network_phases?.version_mix
   const showVersions = usedHTTP3(versionMix)
@@ -42,8 +51,14 @@ export default function RunOutcomeSummary({ report, showPopulations = true, show
     <dl>
       <div><dt>Execution</dt><dd>{outcome.execution}</dd></div>
       <div><dt>Workload completion</dt><dd>Planned {formatDurationDisplay(manifest?.provenance?.duration) || 'Unknown'} · elapsed {outcome.elapsed}</dd></div>
-      <div><dt>Acceptance assessment</dt><dd>{assessment || report.verdict?.status || 'Unknown'}</dd><dd>{computed?.assessment.explanation || report.verdict?.explanation || 'No acceptance assessment is available.'}</dd></div>
-      <div><dt>Evidence coverage</dt><dd>{report.completeness?.score_pct === undefined ? 'Unknown' : `${report.completeness.score_pct}% of expected captured evidence`}</dd><dd>Archive coverage does not imply completion of the planned workload.</dd></div>
+      <div className="run-outcome-acceptance">
+        <dt>Acceptance assessment</dt>
+        <dd>{assessment || report.verdict?.status || 'Unknown'}</dd>
+        <dd>{computed?.assessment.explanation || report.verdict?.explanation || 'No acceptance assessment is available.'}</dd>
+        {/* The explanation already states each failing criterion (verdict.reasons); only the disagreement note is added. */}
+        {report.verdict?.note && <dd className="run-report-muted" role="note">{report.verdict.note}</dd>}
+      </div>
+      {!inChip && <div><dt>Evidence coverage</dt><dd>{report.completeness?.score_pct === undefined ? 'Unknown' : `${report.completeness.score_pct}% of expected captured evidence`}</dd><dd>Archive coverage does not imply completion of the planned workload.</dd></div>}
       {showVersions && versionMix && <div className="run-outcome-versions">
         <dt>HTTP versions</dt>
         <dd>{versionMixHeadline(versionMix) || 'No HTTP version was observed'}</dd>
@@ -60,7 +75,7 @@ export default function RunOutcomeSummary({ report, showPopulations = true, show
         <dd className="run-report-muted">Generated from archived evidence.</dd>
       </div>}
     </dl>
-    {warnings.length > 0 && <div role="note" className="run-report-panel" aria-label="Evidence limitations"><h4>Evidence limitations — review before acceptance</h4><ul>{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul></div>}
+    {(warnings.length > 0 || lowConfidenceLine) && <div role="note" className="run-report-panel" aria-label="Evidence limitations"><h4>Evidence limitations — review before acceptance</h4><ul>{lowConfidenceLine && <li>{lowConfidenceLine}</li>}{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul></div>}
     {showPopulations && <RunMetricPopulations report={report} />}
   </section>
 }

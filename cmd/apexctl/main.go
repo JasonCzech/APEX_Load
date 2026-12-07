@@ -217,6 +217,9 @@ func runTest() {
 		out := map[string]any{
 			"status": testRunOutcome(args.api != "", apiTestStatus(apiResult), slaSummary != nil && slaSummary.Breached, runErr),
 		}
+		if slaSummary != nil && slaSummary.Incomplete {
+			out["sla_incomplete"] = true
+		}
 		if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached) {
 			out["sla_evaluated"] = true
 			out["sla_breached"] = slaSummary.Breached
@@ -229,6 +232,9 @@ func runTest() {
 		}
 		if slaSummary != nil && len(slaSummary.TransactionResponseTimeSLAResults) > 0 {
 			out["transaction_response_time_sla_results"] = slaSummary.TransactionResponseTimeSLAResults
+		}
+		if slaSummary != nil && len(slaSummary.MetricSLAResults) > 0 {
+			out["metric_sla_results"] = slaSummary.MetricSLAResults
 		}
 		if slaSummary != nil && slaSummary.Breached {
 			if runErr != nil {
@@ -334,10 +340,13 @@ func runTest() {
 			fmt.Println(line)
 		}
 	}
-	if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached || len(slaSummary.TransactionResponseTimeSLAResults) > 0) {
+	if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached || slaSummary.Incomplete || len(slaSummary.TransactionResponseTimeSLAResults) > 0 || len(metricSLAResultLines(slaSummary.MetricSLAResults)) > 0) {
 		status := "not evaluated"
-		if slaSummary.Evaluated {
+		if slaSummary.Evaluated || slaSummaryJudgedMetricSLA(slaSummary) {
 			status = "passing"
+		}
+		if slaSummary.Incomplete {
+			status = "incomplete"
 		}
 		if slaSummary.Breached {
 			status = "breached"
@@ -348,6 +357,9 @@ func runTest() {
 		}
 		for _, row := range slaSummary.TransactionResponseTimeSLAResults {
 			fmt.Printf("    - %s / %s: <= %.0f ms (>= %.6g%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
+		}
+		for _, line := range metricSLAResultLines(slaSummary.MetricSLAResults) {
+			fmt.Printf("    - %s\n", line)
 		}
 	}
 	if evidenceErr != nil {
@@ -372,6 +384,11 @@ func apiTestStatus(result *ApiTestResult) string {
 // scrubRunError rebuilds a run error from its scrubbed text, keeping the
 // input or configuration classification that decides the exit code.
 func scrubRunError(err error, rc *engine.RedactionConfig) error {
+	var incomplete *slaIncompleteError
+	if errors.As(err, &incomplete) {
+		// Fixed text with no run data; its type decides exit 1.
+		return err
+	}
 	scrubbed := errors.New(scrubCLIText(err.Error(), rc))
 	var configurationErr *cliConfigurationError
 	if errors.As(err, &configurationErr) {
@@ -558,7 +575,9 @@ func parseRunArgs(args []string) runArgs {
 	} else if r.timeout == 0 {
 		r.browserPolicy = bp
 		r.journeyPolicy = jp
-		r.timeout = r.duration + 30*time.Minute
+		// The default also covers a finished run's SLA outcome that is still
+		// pending while its archive finalizes.
+		r.timeout = r.duration + 30*time.Minute + slaStatusPendingWait
 	} else {
 		r.browserPolicy = bp
 		r.journeyPolicy = jp
@@ -629,7 +648,7 @@ Run Flags:
   --vusers, -v    Number of virtual users             [default: 10]
   --duration, -d  Test duration (e.g. 5m, 1h)         [default: 1m]
   --ramp-up, -r   Ramp-up period (e.g. 30s, 2m)       [default: 0s]
-	--timeout        API run wait timeout                 [default: duration + 30m]
+	--timeout        API run wait timeout                 [default: duration + 65m]
   --env, -env     Runtime variable override (k=v)     [repeatable]
   --base-url      Override scenario base URL at run time
   --api           Run via API instead of locally (e.g. http://localhost:8080)

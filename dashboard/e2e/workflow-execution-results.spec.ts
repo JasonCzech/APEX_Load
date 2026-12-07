@@ -20,10 +20,10 @@ for (const status of ['FAILED', 'COMPLETE', 'ABORTED']) {
       identity: {}, initial_configuration: {}, current_configuration: {}, load_generators: { execution_settings: {} }, runtime_changes: [],
     } }))
     await page.goto(`/#/test/${id}?tab=overview&${scopeQuery(workspace)}`)
-    // An ended run's overview hands over to the report's Summary.
-    await expect(page).toHaveURL(new RegExp(`/report/${id}\\?section=summary`))
+    // An ended run's overview hands over to the report's Verdict.
+    await expect(page).toHaveURL(new RegExp(`/report/${id}\\?section=verdict`))
     await expect(page.getByRole('heading', { name: record.name, exact: true })).toBeVisible()
-    await expect(page.getByRole('tab', { name: 'Summary', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: 'Verdict', exact: true })).toHaveAttribute('aria-selected', 'true')
     await expect(page.locator('nav.sidebar-nav').getByRole('button', { name: 'Results', exact: true })).toHaveClass(/active/)
     if (status === 'FAILED') await expect(page.getByText(record.error!, { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Saved archive unavailable' })).toBeVisible()
@@ -32,9 +32,9 @@ for (const status of ['FAILED', 'COMPLETE', 'ABORTED']) {
     await expect(page.getByText('No group configuration was retained.')).toBeVisible()
     await page.getByRole('button', { name: 'Telemetry & archive integrity', exact: true }).click()
     await expect(page.getByText('No lifecycle event history was retained.', { exact: false })).toBeVisible()
-    await page.getByRole('tab', { name: 'Workload & SLAs', exact: true }).click()
+    await page.getByRole('tab', { name: 'Performance', exact: true }).click()
     await expect(page.getByText('No controller metric sample was retained.', { exact: false })).toBeVisible()
-    await page.getByRole('tab', { name: 'Summary', exact: true }).focus()
+    await page.getByRole('tab', { name: 'Verdict', exact: true }).focus()
     await page.keyboard.press('End')
     await expect(page.getByRole('tab', { name: 'Setup & evidence', exact: true })).toBeFocused()
     await page.getByRole('button', { name: 'Check again', exact: true }).click()

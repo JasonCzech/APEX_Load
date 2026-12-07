@@ -213,6 +213,16 @@ describe('TestHub', () => {
     await clickWizardStep('Run settings')
     await clickRunSettingsTab('Monitoring')
   }
+  // Run settings › Advanced settings, where the (lazy) metric SLA editor sits after the transaction SLAs.
+  const openAdvancedSettings = async () => {
+    await clickWizardStep('Run settings')
+    await clickRunSettingsTab('Advanced')
+    await flushPromises()
+  }
+  const labelledControl = <T extends HTMLElement = HTMLInputElement>(label: string) => (
+    Array.from(container.querySelectorAll('label')).find(item => item.textContent?.startsWith(label))?.querySelector<T>('input, select') ?? null
+  )
+  const advancedSelected = () => container.querySelector('#scenario-settings-advanced-tab')?.getAttribute('aria-selected')
   const clickRunSettingsTab = async (text: string) => {
     const button = Array.from(container.querySelectorAll('.scenario-run-settings-tab')).find(item => item.textContent?.includes(text))
       ?? (container.querySelector('[data-testid="runtime-settings-canonical-groups"]') ? runtimePanelButton(container, text) : undefined)
@@ -2765,26 +2775,30 @@ describe('TestHub', () => {
     expect(onCreateTestFromScenario).toHaveBeenCalledWith('ready-scenario')
   })
 
-  it('retains invalid monitoring criterion drafts across steps and blocks saving until corrected', async () => {
+  it('retains an invalid provider-pinned metric SLA draft across steps and blocks saving until corrected', async () => {
     const stored: StoredScenario = { id: 'criterion-draft', name: 'Criterion draft', duration: '5m', scripts: [{ order: 0, script_id: 'script-1', vusers: 12 }], goal_config: { monitor_rules: [{ source_id: 'elastic', metric: 'interval_count', unit: 'count', statistic: 'sum', comparator: 'lte', threshold: 100, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0, dimensions: { host: 'original' } }] }, created_at: '', updated_at: '', script_count: 1 }
     apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
     await flushPromises()
     await clickButton('Edit')
-    await clickWizardStep('Data')
-    const dimensions = () => container.querySelector<HTMLInputElement>('[aria-label="Criterion 1 entity dimensions"]')!
-    await act(async () => setInputValue(dimensions(), '{'))
+    await openAdvancedSettings()
+    expect(container.querySelector('fieldset[aria-label="Provider-pinned metric SLAs"]')).not.toBeNull()
+    const unit = () => labelledControl('Pinned SLA 1 unit')!
+    await act(async () => setInputValue(unit(), ''))
     await clickWizardStep('Review')
-    expect(dimensions().closest('[hidden]')).not.toBeNull()
+    // Validation is pure, so the editor need not stay mounted for the error to hold.
+    expect(container.querySelector('fieldset[aria-label="Metric SLAs"]')).toBeNull()
     await clickButton('Save scenario')
     expect(apiMock.updateScenario).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('before saving or launching')
+    expect(container.textContent).toContain('Provider-pinned metric SLA 1 requires a source, metric, unit')
     expect(container.textContent).toContain('Editing · Unsaved changes')
-    await clickWizardStep('Data')
-    expect(dimensions().value).toBe('{')
-    await act(async () => setInputValue(dimensions(), '{"host":"corrected"}'))
+    // The failed save opens Run settings › Advanced settings with the draft as typed.
+    await flushPromises()
+    expect(advancedSelected()).toBe('true')
+    expect(unit().value).toBe('')
+    await act(async () => setInputValue(unit(), 'items'))
     await clickButton('Save scenario')
-    expect(apiMock.updateScenario).toHaveBeenCalledWith('criterion-draft', expect.objectContaining({ goal_config: expect.objectContaining({ monitor_rules: [expect.objectContaining({ dimensions: { host: 'corrected' } })] }) }), taggedBaseline())
+    expect(apiMock.updateScenario).toHaveBeenCalledWith('criterion-draft', expect.objectContaining({ goal_config: expect.objectContaining({ monitor_rules: [expect.objectContaining({ unit: 'items' })] }) }), taggedBaseline())
   })
 
   it.each([
@@ -8264,19 +8278,19 @@ describe('TestHub', () => {
     expect(container.querySelector('input[aria-label="Default transaction SLA in seconds"]')).toBeTruthy()
     expect(container.textContent).toContain('Default transaction response-time SLA must be a finite duration greater than 0 seconds.')
 
-    // Fix SLA draft so Save draft can now check monitorEditorError.
+    // Fix SLA draft so Save draft can now check the metric SLA error.
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA in seconds"]')!, '1'))
 
-    // Case 2: Invalid monitor criterion dimensions blocks Save draft and opens Run settings › Monitoring.
-    await openMonitoringTab()
-    const dimInput = container.querySelector<HTMLInputElement>('input[aria-label="Criterion 1 entity dimensions"]')!
-    await act(async () => setInputValue(dimInput, '{bad-json'))
+    // Case 2: An invalid provider-pinned metric SLA blocks Save draft and opens Run settings › Advanced settings.
+    await openAdvancedSettings()
+    await act(async () => setInputValue(labelledControl('Pinned SLA 1 unit')!, ''))
     await clickWizardStep('Review')
     await clickButton('Save draft')
+    await flushPromises()
     expect(apiMock.createScenarioDraft).not.toHaveBeenCalled()
     expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
-    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
-    expect(container.textContent).toContain('Enter a valid JSON object of string dimensions before saving or launching.')
+    expect(advancedSelected()).toBe('true')
+    expect(container.textContent).toContain('Provider-pinned metric SLA 1 requires a source, metric, unit')
   })
 
   it('disables guard Save changes for unapplied traffic source and preserves ScenarioMonitorBindings across Monitoring <-> Review', async () => {
@@ -8472,7 +8486,7 @@ describe('TestHub', () => {
     expect(peakInput().value).toBe('27')
   })
 
-  it('routes Configured rail Tune run jump to SLA Advanced and marks Monitoring Set with monitor rules', async () => {
+  it('routes Configured rail jumps to Advanced settings and marks Metric SLAs Set with a provider-pinned SLA', async () => {
     apiMock.listScenarios.mockResolvedValue({
       scenarios: [{
         ...scenarioFixture('scenario-rail-check', 'Rail Sync Source'),
@@ -8505,44 +8519,58 @@ describe('TestHub', () => {
     expect(container.querySelector('input[aria-label="Default transaction SLA in seconds"]')).toBeTruthy()
 
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA in seconds"]')!, '2'))
-    const monitoringItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Monitoring'))!
-    expect(monitoringItem.textContent).toContain('Set')
-    expect(monitoringItem.textContent).toContain('1 criterion')
+    const metricSlaItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Metric SLAs'))!
+    expect(metricSlaItem.textContent).toContain('Set')
+    expect(metricSlaItem.textContent).toContain('1 provider-pinned')
+    // Monitoring describes monitoring only: pass/fail limits are metric SLAs.
+    const monitoringItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Edit monitoring'))!
+    expect(monitoringItem.textContent).not.toContain('criteri')
     const dataItem = Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Test data'))!
     expect(dataItem.textContent).toContain('Default')
     await act(async () => Array.from(monitoringItem.querySelectorAll('button')).find(b => b.textContent === 'Edit monitoring')!.click())
     expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
+    // The Monitoring tab points back to the SLAs that judge its monitors.
+    const note = container.querySelector('[data-scenario-metric-sla-note]')!
+    expect(note.textContent).toContain('1 metric SLA judges these monitors.')
+    await act(async () => note.querySelector('button')!.click())
+    await flushPromises()
+    expect(advancedSelected()).toBe('true')
+    await clickWizardStep('Data')
+    await act(async () => Array.from(metricSlaItem.querySelectorAll('button')).find(b => b.textContent === 'Edit metric SLAs')!.click())
+    await flushPromises()
+    expect(advancedSelected()).toBe('true')
 
-    // Incomplete draft with monitorEditorError disables Save scenario and Save as new draft jumps to Monitoring.
-    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[aria-label="Criterion 1 entity dimensions"]')!, '{bad-json'))
+    // An incomplete metric SLA draft disables Save scenario, and every "fix" jump opens Advanced settings.
+    await act(async () => setInputValue(labelledControl('Pinned SLA 1 unit')!, ''))
     await clickWizardStep('Start')
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, ''))
     await clickWizardStep('Review')
     const errorSummary = container.querySelector('section.ux-form-errors')
-    expect(errorSummary?.textContent).toContain('Enter a valid JSON object of string dimensions before saving or launching.')
+    expect(errorSummary?.textContent).toContain('Provider-pinned metric SLA 1 requires a source, metric, unit')
     const saveScenarioBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.scenario-builder-actions button')).find(btn => btn.textContent === 'Save scenario')!
     expect(saveScenarioBtn.disabled).toBe(true)
     expect(saveScenarioBtn.getAttribute('aria-describedby')).toBe('scenario-save-incomplete-reason')
-    expect(Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Monitoring'))?.textContent).toContain('Needs attention')
-    const monitoringSelected = () => container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')
-    // Review's blocker and the error summary both open Run settings › Monitoring.
-    const blockerFix = Array.from(container.querySelectorAll('#scenario-review-blockers li')).find(li => li.textContent?.includes('Enter a valid JSON object'))?.querySelector('button')
-    expect(blockerFix?.textContent).toBe('Fix monitoring')
+    expect(Array.from(rail.querySelectorAll('li')).find(li => li.textContent?.includes('Metric SLAs'))?.textContent).toContain('Needs attention')
+    const blockerFix = Array.from(container.querySelectorAll('#scenario-review-blockers li')).find(li => li.textContent?.includes('Provider-pinned metric SLA 1'))?.querySelector('button')
+    expect(blockerFix?.textContent).toBe('Fix metric SLAs')
     await act(async () => blockerFix?.click())
-    expect(monitoringSelected()).toBe('true')
+    await flushPromises()
+    expect(advancedSelected()).toBe('true')
     expect(container.querySelectorAll('#scenario-run-settings-panel')).toHaveLength(1)
     await clickRunSettingsTab('Target load')
     expect(container.querySelectorAll('#scenario-run-settings-panel')).toHaveLength(1)
     expect(container.querySelector('.scenario-run-settings-monitoring')?.hasAttribute('hidden')).toBe(true)
     await clickWizardStep('Review')
-    const summaryFix = Array.from(container.querySelectorAll('section.ux-form-errors li')).find(li => li.textContent?.includes('Enter a valid JSON object'))?.querySelector('button')
+    const summaryFix = Array.from(container.querySelectorAll('section.ux-form-errors li')).find(li => li.textContent?.includes('Provider-pinned metric SLA 1'))?.querySelector('button')
     await act(async () => summaryFix?.click())
-    expect(monitoringSelected()).toBe('true')
+    await flushPromises()
+    expect(advancedSelected()).toBe('true')
     await clickWizardStep('Review')
     await clickButton('Save as new draft')
+    await flushPromises()
     expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
-    expect(container.querySelector('#scenario-run-settings-monitoring-tab')?.getAttribute('aria-selected')).toBe('true')
-    expect(container.textContent).toContain('Enter a valid JSON object of string dimensions before saving or launching.')
+    expect(advancedSelected()).toBe('true')
+    expect(container.textContent).toContain('Provider-pinned metric SLA 1 requires a source, metric, unit')
   })
 
   it('opens a saved scenario on the Run settings tab its link names and reports that tab on each move', async () => {
@@ -9056,20 +9084,23 @@ describe('TestHub', () => {
     expect(container.textContent).not.toContain('Closed VUser setup')
   })
 
-  it('defers MonitorRuleEditor mount until the Monitoring tab unless rules already exist and ignores name changes for estimateTest', async () => {
+  it('mounts the metric SLA editor under Advanced settings, blocks a blank limit, and ignores name changes for estimateTest', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const url = String(input)
       if (url.includes('/capabilities')) return Response.json({ monitoring_enabled: true })
       if (url.includes('/monitor-sources')) return Response.json([{ id: 'src-prom', name: 'Prometheus', pack: 'prometheus-query', enabled: true, revision: 1 }])
+      if (url.includes('/metric-slas')) return Response.json({ defaults: [], settings_revision: 'r1', catalog: { route_latency: [], packs: [] }, monitoring_enabled: true, sources: [], limits: { max_defaults: 64, max_overrides: 64, max_additional: 64, max_reported_series: 20, default_min_coverage_pct: 95 } })
       return Response.json({})
     })
     try {
       await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" />))
       await flushPromises()
-      expect(container.querySelector('fieldset[aria-label="Monitoring performance criteria"]')).toBeNull()
-      expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/monitor-sources'))).toBe(false)
+      // Nothing about metric SLAs loads until Advanced settings is opened.
+      expect(container.querySelector('fieldset[aria-label="Metric SLAs"]')).toBeNull()
+      expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/metric-slas') || String(input).includes('/monitor-sources'))).toBe(false)
 
       await chooseLibraryScriptForGroup()
+      await act(async () => setInputValue(container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!, 'Metric SLA scenario'))
       await clickWizardStep('Run settings')
       await clickRunSettingsTab('Controller/generator')
       await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)) })
@@ -9083,14 +9114,54 @@ describe('TestHub', () => {
       await flushPromises()
       expect(apiMock.estimateTest).toHaveBeenCalledTimes(estimateCallsBeforeRename)
 
-      // The Data step no longer mounts it; Run settings › Monitoring does.
-      await clickWizardStep('Data')
-      await flushPromises()
-      expect(container.querySelector('fieldset[aria-label="Monitoring performance criteria"]')).toBeNull()
+      // The Monitoring tab no longer holds pass/fail limits, and says nothing while the scenario has none.
       await openMonitoringTab()
       await flushPromises()
-      expect(container.querySelector('fieldset[aria-label="Monitoring performance criteria"]')).not.toBeNull()
+      expect(container.querySelector('fieldset[aria-label="Metric SLAs"]')).toBeNull()
+      expect(container.querySelector('fieldset[aria-label="Provider-pinned metric SLAs"]')).toBeNull()
+      expect(container.querySelector('[data-scenario-metric-sla-note]')).toBeNull()
 
+      // Advanced settings: the metric SLA editor follows the transaction SLA panel.
+      await openAdvancedSettings()
+      const editor = container.querySelector('fieldset[aria-label="Metric SLAs"]')!
+      expect(editor).not.toBeNull()
+      const transactionSla = container.querySelector('input[aria-label="Default transaction SLA in seconds"]')!
+      expect(transactionSla.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(container.querySelector('fieldset[aria-label="Provider-pinned metric SLAs"]')).not.toBeNull()
+
+      await act(async () => Array.from(editor.querySelectorAll('button')).find(button => button.textContent === 'Add metric SLA')!.click())
+      const limit = () => container.querySelector<HTMLInputElement>('input[aria-label="Metric SLA 1 limit (ms)"]')!
+      expect(limit().value).toBe('100')
+      await act(async () => setInputValue(limit(), ''))
+
+      // The blank limit survives a tab switch. A route latency SLA is not judged from monitors,
+      // so the Monitoring tab does not count it.
+      await clickRunSettingsTab('Monitoring')
+      expect(container.querySelector('[data-scenario-metric-sla-note]')).toBeNull()
+      await openAdvancedSettings()
+      expect(advancedSelected()).toBe('true')
+      expect(limit().value).toBe('')
+
+      // It also survives a step switch, blocks the save and brings the author back.
+      await clickWizardStep('Review')
+      expect(container.querySelector('section.ux-form-errors')?.textContent).toContain('Metric SLA 1: enter a limit.')
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(apiMock.createScenario).not.toHaveBeenCalled()
+      expect(container.textContent).toContain('Metric SLA 1: enter a limit.')
+      expect(advancedSelected()).toBe('true')
+      expect(limit().value).toBe('')
+
+      await act(async () => setInputValue(limit(), '250'))
+      await clickWizardStep('Review')
+      expect(container.querySelector('[data-review-card="metric-slas"]')?.textContent).toContain('Average route latency at most 250 ms')
+      await clickButton('Save scenario')
+      await flushPromises()
+      expect(apiMock.createScenario).toHaveBeenCalledWith(expect.objectContaining({
+        goal_config: expect.objectContaining({ metric_slas: { additional: [expect.objectContaining({ id: expect.stringMatching(/^sla-[0-9a-f]{12}$/), family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 250, severity: 'fail', enabled: true })] } }),
+      }))
+
+      // A stored provider-pinned SLA shows under Advanced settings, in its open disclosure.
       const withMonitorRule = {
         ...scenarioFixture('scn-mon', 'Monitor Rule Scenario'),
         scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', protocol: 'http', vusers: 5 }],
@@ -9117,7 +9188,11 @@ describe('TestHub', () => {
         root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="builder" initialScenarioId="scn-mon" />)
       })
       await flushPromises()
-      expect(container.querySelector('fieldset[aria-label="Monitoring performance criteria"]')).not.toBeNull()
+      await openAdvancedSettings()
+      const pinned = container.querySelector('fieldset[aria-label="Provider-pinned metric SLAs"]')
+      expect(pinned).not.toBeNull()
+      expect(pinned?.closest('details')?.open).toBe(true)
+      expect(labelledControl<HTMLSelectElement>('Pinned SLA 1 source')?.value).toBe('src-prom')
     } finally {
       fetchSpy.mockRestore()
     }

@@ -14,28 +14,30 @@ describe('ReleaseReadinessSummary', () => {
   beforeEach(() => { container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container) })
   afterEach(async () => { await act(async () => root.unmount()); container.remove() })
 
-  it('answers trend, risks and coverage when no acceptance criteria are set', async () => {
+  it('answers the release trend when no acceptance criteria are set, and leaves the risks to Findings', async () => {
     const report = {
       verdict: { status: 'Not assessed', conditional: true, failed: false, explanation: '' },
       completeness: { score_pct: 92 },
+      generated_findings: [{ id: 'F-01', title: 'Recurring error pattern', severity: 'major', observed: '"got 503" occurred 915 time(s)' }],
       release_trend: { release_id: 'r', release_name: 'PI29', run_count: 2, has_baseline: true, regressed: true, regressions: ['error rate regressed'], current: { run_name: 'Run B' }, baseline: { run_name: 'Run A' }, trajectory: {} },
     } as unknown as RunArchiveReport
-    await act(async () => root.render(<ReleaseReadinessSummary report={report} findings={[{ id: 'f', title: 'Recurring error pattern', severity: 'major', observed: '"got 503" occurred 915 time(s)' }, { id: 'i', title: 'Info only', severity: 'info' }]} />))
+    await act(async () => root.render(<ReleaseReadinessSummary report={report} />))
+    expect(container.textContent).toContain('No acceptance criteria are set for this run')
     expect(container.textContent).toContain('Regressed against Run A: error rate regressed.')
-    expect(container.textContent).toContain('Recurring error pattern')
-    expect(container.textContent).not.toContain('Info only')
-    expect(container.textContent).toContain('Evidence coverage: 92%')
+    expect(container.textContent).not.toContain('Top risks')
+    expect(container.textContent).not.toContain('Recurring error pattern')
+    // The Confidence chip carries evidence coverage.
+    expect(container.textContent).not.toContain('92%')
   })
 
-  it('stays out of the way when acceptance criteria give a verdict and no major risks exist', async () => {
+  it('stays out of the way when acceptance criteria give a verdict', async () => {
     await act(async () => root.render(<ReleaseReadinessSummary report={{ verdict: { status: 'Pass', conditional: false, failed: false, explanation: '' } } as unknown as RunArchiveReport} />))
     expect(container.textContent).toBe('')
-  })
-
-  it('surfaces major findings even when acceptance criteria give a verdict', async () => {
-    await act(async () => root.render(<ReleaseReadinessSummary report={{ verdict: { status: 'Pass', conditional: false, failed: false, explanation: '' } } as unknown as RunArchiveReport} findings={[{ id: 'F-01', title: 'Checkout pool saturation', severity: 'major', observed: 'Connection wait exceeded 400 ms' }]} />))
-    expect(container.textContent).toContain('Checkout pool saturation')
-    expect(container.textContent).toContain('Connection wait exceeded 400 ms')
-    expect(container.textContent).not.toContain('No acceptance criteria are set for this run')
+    const verdict = {
+      status: 'Fail', conditional: false, failed: true, explanation: '3 of 4 transactions exceeded P95 ≤ 800 ms.',
+      reasons: [{ kind: 'latency', criterion: 'P95 ≤ 800 ms', limit: 800, unit: 'ms', failed: 3, evaluated: 4, worst: { name: 'InquireDispatchWorkOrderList', value: 1149, over_pct: 43.6 } }],
+    }
+    await act(async () => root.render(<ReleaseReadinessSummary report={{ verdict } as unknown as RunArchiveReport} />))
+    expect(container.textContent).toBe('')
   })
 })

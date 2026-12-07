@@ -3827,6 +3827,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/projects/{id}/metric-slas",
+      "operationId": "handleProjectMetricSLAs",
+      "summary": "Project Metric SL As",
+      "category": "Workspace \u0026 Assets",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/projects/{id}/monitor-sources",
       "operationId": "handleMonitorSources",
       "summary": "Monitor Sources",
@@ -4797,6 +4807,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/reports/definitions",
+      "operationId": "handleListReportDefinitions",
+      "summary": "List Report Definitions",
+      "category": "Results \u0026 Reporting",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/reports/profiles",
       "operationId": "handleListReportProfiles",
       "summary": "List Report Profiles",
@@ -5054,6 +5074,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scenarios/{id}/metric-slas",
+      "operationId": "handleScenarioMetricSLAs",
+      "summary": "Scenario Metric SL As",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read"
     },
     {
       "method": "GET",
@@ -7667,6 +7697,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/latency-distribution",
+      "operationId": "handleGetRunArchiveLatencyDistribution",
+      "summary": "Get Run Archive Latency Distribution",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/tests/{id}/archive/llm-latency-decomposition",
       "operationId": "handleGetRunArchiveLLMLatencyDecomposition",
       "summary": "Get Run Archive LLM Latency Decomposition",
@@ -8334,6 +8374,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tests/{id}/report/compose",
+      "operationId": "handleComposeTestReport",
+      "summary": "Compose Test Report",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: tests:run"
     },
     {
       "method": "POST",

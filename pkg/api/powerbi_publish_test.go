@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -840,6 +841,37 @@ func TestBuildPowerBIRows(t *testing.T) {
 	for name := range txCols {
 		if _, ok := txRows[0][name]; !ok {
 			t.Fatalf("declared transaction column %q has no value", name)
+		}
+	}
+}
+
+func TestPowerBIRunRowCarriesMetricSLAColumns(t *testing.T) {
+	report := &RunArchiveReport{Manifest: metricSLAReportManifest(
+		metricSLAReportFixture("fail", analysis.MetricSLAStatusFail, 180),
+		metricSLAReportFixture("warn", analysis.MetricSLAStatusWarning, 120),
+		metricSLAReportFixture("pass", analysis.MetricSLAStatusPass, 40),
+		metricSLAReportFixture("thin", analysis.MetricSLAStatusNotEvaluated, 0),
+		metricSLAReportFixture("na", analysis.MetricSLAStatusNotApplicable, 0),
+	)}
+	attachReportVerdictAndSLA(report)
+	row := buildPowerBIRunRow(report, "pub", time.Now(), "")
+	if row["metric_sla_evaluated"] != int64(3) || row["metric_sla_failed"] != int64(1) {
+		t.Fatalf("metric SLA columns = %v / %v, want 3 / 1", row["metric_sla_evaluated"], row["metric_sla_failed"])
+	}
+	empty := buildPowerBIRunRow(&RunArchiveReport{Manifest: metricSLAReportManifest()}, "pub", time.Now(), "")
+	if empty["metric_sla_evaluated"] != int64(0) || empty["metric_sla_failed"] != int64(0) {
+		t.Fatalf("a report without a rollup must still send zeros: %v", empty)
+	}
+	if powerBIDatasetSchemaVersion < 3 {
+		t.Fatal("the metric SLA columns need dataset schema version 3")
+	}
+	columns := map[string]bool{}
+	for _, column := range powerBIRunsColumns() {
+		columns[column["name"].(string)] = true
+	}
+	for key := range row {
+		if !columns[key] {
+			t.Errorf("run row key %q has no dataset column", key)
 		}
 	}
 }

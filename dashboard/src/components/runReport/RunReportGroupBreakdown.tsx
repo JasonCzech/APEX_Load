@@ -4,11 +4,12 @@ import type { RunArchiveLoadLevelSummary, RunArchiveReport } from '../../types'
 import { formatTimeCompact } from '../../utils/timeUtils'
 import PercentileQualityMark from '../PercentileQualityMark'
 import SegmentedControl from '../ux/SegmentedControl'
-import { groupBreakdown, groupBreakdownLabel, stageSummaryKey, type GroupBreakdownStats } from './groupBreakdownModel'
-import { formatMetric, metricLabel } from './metricVocabulary'
-import { MISSING_VALUE, populationLabels, type MetricPopulation } from './reportPresentation'
+import { groupBreakdown, groupBreakdownLabel, stageSummaryKey, type GroupBreakdownItem, type GroupBreakdownStats } from './groupBreakdownModel'
+import { formatMetric, metricLabel, slaRowStatusKind } from './metricVocabulary'
+import { populationLabels, type MetricPopulation } from './reportPresentation'
 import type { ReportViewState } from './reportViewState'
 import { formatMsValue, formatNumber, type ReportKpi } from './runReportModel'
+import { otherRequestsLabel, otherRequestsOpenByDefault, shortAutomaticName, type TransactionCollapse } from './transactionCollapseModel'
 
 interface Props {
   report: RunArchiveReport
@@ -25,6 +26,10 @@ interface Props {
   viewState?: ReportViewState
   /** Reports the key a change touched; undefined returns it to its default. */
   onViewStateChange?: (change: ReportViewState) => void
+  /** Collapsed transactions (TransactionSlaScoreboard's); without it every recorded row is listed. */
+  collapse?: TransactionCollapse
+  /** The population's name as the page's population choice reads it; the shared name otherwise. */
+  populationLabel?: string
 }
 
 // Groups start expanded while the whole table stays short.
@@ -59,8 +64,12 @@ export default function RunReportGroupBreakdown({
   onSelectStage,
   viewState,
   onViewStateChange,
+  collapse,
+  populationLabel = populationLabels[population],
 }: Props) {
-  const breakdown = useMemo(() => groupBreakdown(report, population), [report, population])
+  const breakdown = useMemo(() => groupBreakdown(report, population, collapse), [report, population, collapse])
+  // Automatic names read as their method and path tail; the full name is on hover.
+  const displayName = (name: string) => report.by_transaction?.[name]?.origin === 'auto_request' ? shortAutomaticName(name) : name
   const itemCount = breakdown.groups.reduce((total, group) => total + group.items.length, 0)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => itemCount > EXPANDED_ROW_LIMIT ? new Set(breakdown.groups.map(group => group.name)) : new Set())
   const [filter, setFilter] = useState('')
@@ -77,17 +86,8 @@ export default function RunReportGroupBreakdown({
   const itemNoun = population === 'action' ? 'Request' : population === 'transaction' ? 'Transaction' : 'Record'
   type BreakdownFact = { id: string; label: string; value: string; tone: ReportKpi['tone']; percentileQuality?: ReportKpi['percentileQuality']; delta?: string; deltaTone?: ReportKpi['deltaTone'] }
   const deltas = Object.fromEntries(kpis.filter(kpi => TABLE_KPIS.has(kpi.id)).map(kpi => [kpi.id, kpi]))
-  const facts: BreakdownFact[] = showFacts
-    ? [
-        ...kpis.filter(kpi => !TABLE_KPIS.has(kpi.id)),
-        {
-          id: 'completeness',
-          label: 'Evidence coverage',
-          value: report.completeness ? `${formatNumber(report.completeness.score_pct, 0)}%` : MISSING_VALUE,
-          tone: report.completeness && report.completeness.score_pct >= 95 ? 'good' : report.completeness && report.completeness.score_pct >= 75 ? 'warn' : 'danger',
-        },
-      ]
-    : []
+  // Evidence coverage is the header's Confidence chip, not a run fact here.
+  const facts: BreakdownFact[] = showFacts ? kpis.filter(kpi => !TABLE_KPIS.has(kpi.id)) : []
   const toggle = (name: string) => setCollapsed(current => {
     const next = new Set(current)
     if (next.has(name)) next.delete(name)
@@ -96,8 +96,45 @@ export default function RunReportGroupBreakdown({
   })
   const groups = breakdown.groups.map(group => ({
     ...group,
-    items: query ? group.items.filter(item => item.name.toLocaleLowerCase().includes(query) || groupBreakdownLabel(group.name).toLocaleLowerCase().includes(query)) : group.items,
+    items: query ? group.items.filter(item => item.name.toLocaleLowerCase().includes(query) || Boolean(item.nested?.name.toLocaleLowerCase().includes(query)) || groupBreakdownLabel(group.name).toLocaleLowerCase().includes(query)) : group.items,
   })).filter(group => !query || group.items.length > 0)
+
+  // Automatic rows not shown beneath a transaction: closed unless one of them
+  // failed or came near its limit, or holds the selection.
+  const [otherOpen, setOtherOpen] = useState<boolean | undefined>(undefined)
+  const otherItems = query
+    ? breakdown.otherRequests.filter(item => item.name.toLocaleLowerCase().includes(query) || groupBreakdownLabel(item.group ?? '').toLocaleLowerCase().includes(query))
+    : breakdown.otherRequests
+  const otherIsOpen = Boolean(query) || (otherOpen ?? otherRequestsOpenByDefault(
+    breakdown.otherRequests.map(item => report.sla_rows?.[item.name] ? slaRowStatusKind(report.sla_rows[item.name]) : undefined),
+    breakdown.otherRequests.some(item => item.name === selectedTransaction),
+  ))
+
+  const itemRow = (entry: GroupBreakdownItem, groupName: string, key: string, nested = false, showGroup = false) => {
+    const isSelected = selectedTransaction === entry.name
+    const shown = nested ? shortAutomaticName(entry.name) : displayName(entry.name)
+    const shortened = shown !== entry.name
+    const content = <>{shown}{showGroup && !breakdown.ungrouped && <small> · {groupBreakdownLabel(groupName)}</small>}</>
+    return (
+      <tr key={key} className={`run-report-group-breakdown-item${nested ? ' run-report-group-breakdown-nested' : ''}${isSelected ? ' selected' : ''}`}>
+        <th scope="row" title={shortened ? entry.name : undefined}>
+          {nested && <><span aria-hidden="true">↳ </span><span className="sr-only">Request: </span></>}
+          {onSelectTransaction ? (
+            <button
+              type="button"
+              className="transaction-sla-select"
+              aria-pressed={isSelected}
+              aria-label={shortened ? entry.name : undefined}
+              onClick={() => onSelectTransaction(entry.name, breakdown.ungrouped ? undefined : groupName)}
+            >
+              {content}
+            </button>
+          ) : shortened ? <span aria-label={entry.name}>{content}</span> : content}
+        </th>
+        <StatCells stats={entry.stats} />
+      </tr>
+    )
+  }
 
   return (
     <section
@@ -115,7 +152,7 @@ export default function RunReportGroupBreakdown({
           <p>
             {effectiveMode === 'stages'
               ? 'Retained interval metrics for each stepped concurrency stage and aggregate load level.'
-              : `${populationLabels[population]} · whole captured run.${breakdown.ungrouped && itemCount > 0 ? ' This report has no per-group breakdown, so each row covers every group.' : ''}`}
+              : `${populationLabel} · whole captured run.${breakdown.ungrouped && itemCount > 0 ? ' This report has no per-group breakdown, so each row covers every group.' : ''}`}
           </p>
         </div>
         <div className="run-report-table-controls">
@@ -239,33 +276,29 @@ export default function RunReportGroupBreakdown({
                     </th>
                     {group.totals ? <StatCells stats={group.totals} /> : <td colSpan={COLUMNS - 1} className="run-report-muted">Group totals are not in this report.</td>}
                   </tr>
-                  {open && group.items.map(item => {
-                    const isSelected = selectedTransaction === item.name
-                    return (
-                      <tr key={item.name} className={`run-report-group-breakdown-item${isSelected ? ' selected' : ''}`}>
-                        <th scope="row">
-                          {onSelectTransaction ? (
-                            <button
-                              type="button"
-                              className="transaction-sla-select"
-                              aria-pressed={isSelected}
-                              onClick={() => onSelectTransaction(item.name, breakdown.ungrouped ? undefined : group.name)}
-                            >
-                              {item.name}
-                            </button>
-                          ) : item.name}
-                        </th>
-                        <StatCells stats={item.stats} />
-                      </tr>
-                    )
-                  })}
+                  {open && group.items.flatMap(item => item.nested
+                    ? [itemRow(item, group.name, item.name), itemRow(item.nested, group.name, `${item.name}\n${item.nested.name}`, true)]
+                    : [itemRow(item, group.name, item.name)])}
                 </Fragment>
               })}
-              {groups.length === 0 && <tr><td colSpan={COLUMNS} className="run-report-muted">{query ? 'No group or name matches the filter.' : `No ${populationLabels[population].toLowerCase()} were recorded.`}</td></tr>}
+              {otherItems.length > 0 && <Fragment>
+                <tr className="run-report-group-breakdown-group run-report-group-breakdown-other">
+                  <th scope="row">
+                    <button type="button" className="btn btn-ghost btn-sm" aria-expanded={otherIsOpen} onClick={() => setOtherOpen(!otherIsOpen)} disabled={Boolean(query)}>
+                      <span aria-hidden="true">{otherIsOpen ? '▾' : '▸'}</span> {otherRequestsLabel(breakdown.otherRequests.length)}
+                    </button>
+                    <small>Automatic per-request rows not shown beneath a transaction</small>
+                  </th>
+                  <td colSpan={COLUMNS - 1} className="run-report-muted">Each row is counted in its own group's totals.</td>
+                </tr>
+                {otherIsOpen && otherItems.map(item => itemRow(item, item.group ?? '', `other\n${item.group ?? ''}\n${item.name}`, false, true))}
+              </Fragment>}
+              {groups.length === 0 && otherItems.length === 0 && <tr><td colSpan={COLUMNS} className="run-report-muted">{query ? 'No group or name matches the filter.' : `No ${populationLabel.toLowerCase()} were recorded.`}</td></tr>}
             </tbody>
           </table>
         </div>
       )}
+      {collapse && collapse.basis !== 'none' && population === 'transaction' && effectiveMode === 'groups' && <p className="run-report-muted" role="note">One row per script transaction: a transaction that sends exactly one request shows it beneath, other automatic per-request rows are under Other requests. The whole-run row counts script transactions only; group totals include every recorded row.</p>}
       {breakdown.truncated && effectiveMode === 'groups' && <p className="run-report-muted" role="note">This run recorded more group and name pairs than the report keeps; some rows are missing. Group totals and the whole-run row cover every record.</p>}
     </section>
   )

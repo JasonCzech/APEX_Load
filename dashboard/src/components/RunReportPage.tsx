@@ -28,11 +28,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent 
 import { isReportLens, type ReportLens } from '../appRouting'
 import { useApi } from '../hooks/useApi'
 import { useDatasetApi } from '../hooks/api/useDatasetApi'
-import type { ReportAnnotations, RunArchiveErrorPattern, RunArchiveLoadLevelSummary, RunArchiveReport, TestSummary } from '../types'
+import type { MetricsHistoryPoint, ReportAnnotations, RunArchiveErrorPattern, RunArchiveLoadLevelSummary, RunArchiveReport, TestSummary } from '../types'
 import type { IterationReplayTarget } from '../types/iterationReplay'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
 import { getErrorMessage } from '../utils/errorUtils'
-import { formatFixed } from '../utils/numberFormat'
 import { isCompletedTestStatus, resolveTestStatus } from '../utils/testStatusUtils'
 import { useExecutionArchiveModel } from './useExecutionArchiveModel'
 import { useExecutionArchiveResourceHistory } from './useExecutionArchiveResourceHistory'
@@ -51,26 +50,55 @@ import { rcaSummaryWithLatest, useRootCauseSummary } from './rca/useRootCauseSum
 import { appendReportFinding, createRunAnnotation, rcaHypothesisAnnotation, rcaHypothesisFinding, rcaHypothesisNoteDraft } from './rca/rcaActions'
 import { settingsHref } from './settingsNavigation'
 import RunReportExportDialog from './runReport/RunReportExportDialog'
+import RunReportLensSwitcher from './runReport/RunReportLensSwitcher'
+import ConfidenceChip from './runReport/ConfidenceChip'
+import { confidenceSummary } from './runReport/confidenceModel'
+import { lensCardState, lensLandingSection, useReportLensExpansion, type LensArea } from './runReport/reportLensExpansion'
 import RunReportKpiScorecard from './runReport/RunReportKpiScorecard'
 import { REPORT_LENS_LABELS } from './runReport/reportLensLabels'
 import RunArchiveCoverageNotice from './runReport/RunArchiveCoverageNotice'
 import RunArchiveAvailabilitySummary from './runReport/RunArchiveAvailabilitySummary'
 import RunReportGroupBreakdown from './runReport/RunReportGroupBreakdown'
 import { linkedTransactionCount, parseReportViewState, reportLinkWithViewState, reportViewQuery, type ReportViewState } from './runReport/reportViewState'
+import { ALL_RECORDED_ROWS_LABEL, COLLAPSED_POPULATION_LABELS, collapseTransactions, scriptOnlyHeadlineReport, scriptTransactionCount } from './runReport/transactionCollapseModel'
 import { stageSummaryKey } from './runReport/groupBreakdownModel'
 import RunReportVerdictBanner from './runReport/RunReportVerdictBanner'
 import SynchronizedTimeline, { type TimelineAnnotation } from './runReport/SynchronizedTimeline'
 import ReleaseReadinessSummary from './runReport/ReleaseReadinessSummary'
 import ImportedDashboardPanels from './runReport/ImportedDashboardPanels'
 import TransactionSlaScoreboard from './runReport/TransactionSlaScoreboard'
+import RunReportFindings from './runReport/RunReportFindings'
+import { insightsNotEvaluated, rankFindings, type FindingJump } from './runReport/findingsModel'
+import SlaMarginChart from './runReport/charts/SlaMarginChart'
+import RunShapeStrip from './runReport/charts/RunShapeStrip'
+import ScalabilityCurve from './runReport/charts/ScalabilityCurve'
+import { reportScalability } from './runReport/charts/scalabilityCurveModel'
+import TimeAnatomyStack from './runReport/charts/TimeAnatomyStack'
+import ConnectionCard from './runReport/charts/ConnectionCard'
+import PayloadCard from './runReport/charts/PayloadCard'
+import SectionTimeline from './runReport/SectionTimeline'
+import { anatomyPhaseAverage } from './runReport/charts/phaseAveragesModel'
+import LatencyDistribution from './runReport/charts/LatencyDistribution'
+import ExemplarScatter from './runReport/charts/ExemplarScatter'
+import { scoreboardGroups } from './runReport/charts/scoreboardGroupsModel'
+import { timelineGraphsDefaultIn } from './runReport/timelineGraphModel'
+import { errorsState, noErrorsSentence } from './runReport/errorsModel'
+import { monitorEvidenceCount, observingEvidenceTiers, systemUnderTestState } from './runReport/infrastructureModel'
+import { defaultScriptTransaction } from './runReport/defaultTransactionModel'
+import { headerEnvironment } from './runReport/reportTargetsModel'
+import SlideOverDrawer from './ux/SlideOverDrawer'
+import { confirmAction } from './ux/confirmAction'
+import { request } from '../hooks/apiClient'
+import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
+import { metricSlaResultsForReport } from './metricSlaModel'
 import JourneyRiskPanel from './runReport/JourneyRiskPanel'
 import BrowserIntelligenceView from './runReport/BrowserIntelligenceView'
-import { deriveSlaMissPercentages } from './transactionChartSeries'
+import { deriveSlaMissPercentages, transactionChartSeriesKey } from './transactionChartSeries'
 import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
 import TransactionTimeAnatomy from './runReport/TransactionTimeAnatomy'
 import IterationReplay from './runReport/IterationReplay'
-import TimeAnatomyHeadline from './runReport/TimeAnatomyHeadline'
-import ArchiveExemplarBrowser from './runReport/ArchiveExemplarBrowser'
+import ArchiveExemplarBrowser, { defaultEventSource, type EventSource } from './runReport/ArchiveExemplarBrowser'
+import { formatMetric, reportTime } from './runReport/metricVocabulary'
 import RunReportRightRail, { type RunReportInspectorSelection } from './runReport/RunReportRightRail'
 import { getRunReportDefaultHelpTopic, getRunReportHelpTopic, type RunReportAreaKey } from './runReport/runReportHelpCatalog'
 import {
@@ -84,43 +112,24 @@ import { formatImportProvenanceSummary } from '../utils/importProvenance'
 import './RunReportDisclosures.css'
 import './RunReportPage.css'
 
-type ReportArea = 'Summary' | 'Performance' | 'Comparison' | 'Diagnostics' | 'Browser' | 'Setup'
+// A section's area is its id capitalized (time → Time).
+type ReportArea = LensArea
 type SetupSubView = 'runtime' | 'telemetry'
 
 const RUN_REPORT_RIGHT_RAIL_COLLAPSED_KEY = 'apexload.runReport.rightRailCollapsed'
 
-function tabIdKeyForArea(area: ReportArea): string {
-  if (area === 'Setup') return 'execution'
-  return area.toLowerCase()
-}
-
-function reportSectionForArea(area: ReportArea, setupView: SetupSubView = 'runtime'): ReportSection {
-  if (area === 'Setup') return setupView === 'telemetry' ? 'evidence' : 'execution'
-  return area.toLowerCase() as ReportSection
-}
-
-function tabLabelForArea(area: ReportArea): string {
-  switch (area) {
-    case 'Performance': return 'Workload & SLAs'
-    case 'Comparison': return 'Baseline comparison'
-    case 'Setup': return 'Setup & evidence'
-    default: return area
-  }
-}
-
-function helpAreaKeyFor(area: ReportArea): RunReportAreaKey {
-  switch (area) {
-    case 'Summary': return 'summary'
-    case 'Performance': return 'performance'
-    case 'Comparison': return 'comparison'
-    case 'Diagnostics': return 'diagnostics'
-    case 'Browser': return 'browser'
-    case 'Setup': return 'setup-evidence'
-  }
-}
+const sectionForArea = (area: ReportArea) => area.toLowerCase() as ReportSection & RunReportAreaKey
+const areaForSection = (section: ReportSection) => (section[0].toUpperCase() + section.slice(1)) as ReportArea
+const AREA_LABELS: Partial<Record<ReportArea, string>> = { Time: 'Where time goes', Comparison: 'Baseline comparison', Setup: 'Setup & evidence' }
+const ERROR_POPULATION_NAMES = { action: 'request', transaction: 'transaction', unknown: 'unclassified' } as const
 
 /** How long a view-state change waits before it is written to the address. */
 const VIEW_STATE_WRITE_DELAY_MS = 200
+/** The population choice for the transaction rows as recorded (the page's own, not a report population). */
+const ALL_RECORDED_ROWS = 'all-recorded-rows'
+
+/** How long the commentary waits for a report that has not started loading before it is requested without one. */
+const ANNOTATION_REPORT_WAIT_MS = 1500
 
 interface Props {
   testId: string
@@ -133,7 +142,7 @@ interface Props {
   initialComparisonId?: string
   initialTransaction?: string
   initialPopulation?: MetricPopulation
-  initialSection?: ReportSection | 'load-impact'
+  initialSection?: ReportSection
   /** Content an old archive-tab link named: opened and scrolled to once the report loads. */
   initialFocus?: ReportFocus
   initialRootCause?: RootCauseRouteState
@@ -156,7 +165,7 @@ interface Props {
 
 // runHasBrowserArea: the Browser area appears for runs with browser groups or
 // document evidence, and for runs that pinned a browser policy (journey risk,
-// which any protocol may pin, is on the Performance area).
+// which any protocol may pin, is on the Performance area otherwise).
 function runHasBrowserArea(test: TestSummary, report: RunArchiveReport | null): boolean {
   return Boolean(test.groups?.some(group => group.protocol === 'browser') || report?.browser_documents || report?.browser_document_evidence !== undefined || report?.overview?.browser
     || report?.manifest?.provenance?.policy_pins?.some(pin => pin.kind === 'browser_policy'))
@@ -172,6 +181,17 @@ type VerdictDraft = { status: string; explanation: string }
 function verdictDraftFrom(report: RunArchiveReport | null, annotations: ReportAnnotations | null): VerdictDraft {
   void report
   return { status: annotations?.verdict_override || '', explanation: annotations?.verdict_explanation || '' }
+}
+
+/** A moment as the archived-event time filter's datetime-local field takes it: local time, whole seconds. */
+function localDateTimeInput(ms: number, round: 'floor' | 'ceil'): string {
+  const at = new Date((round === 'floor' ? Math.floor(ms / 1000) : Math.ceil(ms / 1000)) * 1000)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
+}
+
+function reviewDrawerLabel(canEdit: boolean): string {
+  return canEdit ? 'Review & sign-off' : 'Commentary & notes'
 }
 
 function httpStatus(error: unknown): number | undefined {
@@ -208,14 +228,28 @@ export default function RunReportPage({
   const { runGuarded } = useNavigationGuardRunner()
   const hasTopbarContributionProvider = useHasTopbarContributionProvider()
   const [activeLens, setActiveLens] = useState<ReportLens>(initialLens || 'executive')
-  const [area, setAreaState] = useState<ReportArea>('Summary')
-  const [setupSubView, setSetupSubView] = useState<SetupSubView>(initialSection === 'evidence' ? 'telemetry' : 'runtime')
+  const [area, setAreaState] = useState<ReportArea>('Verdict')
+  const [setupSubView, setSetupSubView] = useState<SetupSubView>('runtime')
+  // The Compare bar's settings drawer, and whether the comparison workspace has
+  // been opened for this run (it then stays mounted, so a draft survives).
+  const [showCompareSettings, setShowCompareSettings] = useState(false)
+  const [compareSettingsHost, setCompareSettingsHost] = useState<HTMLDivElement | null>(null)
+  const [comparisonMounted, setComparisonMounted] = useState(false)
   const [showExport, setShowExport] = useState(false)
   const [showNotes, setShowNotes] = useState(false)
   const [showComposer, setShowComposer] = useState(false)
+  // The Review & sign-off drawer: the assessment form, commentary and timeline
+  // annotations, off the reading surface. Not part of the address.
+  const [showReview, setShowReview] = useState(false)
+  const [annotationDraftDirty, setAnnotationDraftDirty] = useState(false)
+  const [annotationsBusy, setAnnotationsBusy] = useState(false)
+  // Editors review and sign off; other readers read the same drawer.
+  const reviewLabel = reviewDrawerLabel(canPublishConfluence)
   const [populationChoice, setPopulationChoice] = useState<MetricPopulation | null>(null)
   const [compareId, setCompareId] = useState(initialCompare || '')
-  const [rightRailCollapsed, setRightRailCollapsed] = useState(() => readStoredString(RUN_REPORT_RIGHT_RAIL_COLLAPSED_KEY) === 'true')
+  // Collapsed until something is selected: only a stored 'false' (the reader
+  // opened it) keeps it open across visits.
+  const [rightRailCollapsed, setRightRailCollapsed] = useState(() => readStoredString(RUN_REPORT_RIGHT_RAIL_COLLAPSED_KEY) !== 'false')
   const [inspectorSelection, setInspectorSelection] = useState<RunReportInspectorSelection | null>(null)
   const [detailsFocusTrigger, setDetailsFocusTrigger] = useState(0)
   const [helpFocusTrigger] = useState(0)
@@ -291,8 +325,30 @@ export default function RunReportPage({
   const [baselineLoading, setBaselineLoading] = useState(false)
 
   const population = populationChoice || defaultReportPopulation(archiveModel.archiveReport)
-  const effectiveCompareId = compareId
-  const primaryCompareId = useMemo(() => effectiveCompareId.split(',')[0]?.trim() || '', [effectiveCompareId])
+  // Transactions read one row per script transaction (PT1.5); "All recorded
+  // rows" is the transaction population as recorded, automatic per-request
+  // rows included. The choice is the page's own, per run.
+  const [allRecordedRows, setAllRecordedRows] = useState(false)
+  useEffect(() => setAllRecordedRows(false), [testId])
+  const transactionCollapse = useMemo(() => collapseTransactions(archiveModel.archiveReport), [archiveModel.archiveReport])
+  const scriptTransactions = scriptTransactionCount(archiveModel.archiveReport)
+  // Without script-only totals (no script rows at all) the recorded rows are the transactions.
+  const canCollapseTransactions = transactionCollapse.basis !== 'none' && scriptTransactions !== undefined
+  const collapsingTransactions = population === 'transaction' && !allRecordedRows && canCollapseTransactions
+  const pageCollapse = collapsingTransactions ? transactionCollapse : undefined
+  const recordedPopulations = archiveModel.archiveReport?.metric_populations
+  // A report that can be collapsed reads Requests / Transactions / All recorded
+  // rows (page-local names); any other keeps the shared population names.
+  const pageLabels: Record<MetricPopulation, string> = canCollapseTransactions ? COLLAPSED_POPULATION_LABELS : populationLabels
+  const populationChoices = (['action', 'transaction', 'unknown'] as const).flatMap(key => {
+    const records = recordedPopulations?.[key]?.transactions
+    return key === 'transaction' && canCollapseTransactions
+      ? [{ value: key, label: pageLabels.transaction, records: scriptTransactions }, { value: ALL_RECORDED_ROWS, label: ALL_RECORDED_ROWS_LABEL, records }]
+      : [{ value: key, label: pageLabels[key], records }]
+  })
+  const populationLabel = collapsingTransactions || population !== 'transaction' || !canCollapseTransactions ? pageLabels[population] : ALL_RECORDED_ROWS_LABEL
+  const populationRecords = collapsingTransactions ? scriptTransactions : recordedPopulations?.[population]?.transactions
+  const primaryCompareId = useMemo(() => compareId.split(',')[0]?.trim() || '', [compareId])
   const baselineReadyTest = useMemo(() => baselineTest && isCompletedTestStatus(baselineTest.status) ? baselineTest : null, [baselineTest])
   const { archiveSummaryHistory: baselineSummaryHistory, archiveSummariesLoading: baselineSummaryLoading } = useExecutionArchiveSummaryHistory(baselineReadyTest)
 
@@ -321,16 +377,27 @@ export default function RunReportPage({
   }, [initialCompare, testId])
 
   useEffect(() => {
-    setAreaState('Summary')
+    setAreaState('Verdict')
     setSetupSubView('runtime')
+    setShowCompareSettings(false)
+    setComparisonMounted(false)
     setShowComposer(false)
     setShowExport(false)
+    setShowReview(false)
+    setAnnotationDraftDirty(false)
+    setAnnotationsBusy(false)
     setInspectorSelection(null)
     setActiveHelpTopicId(null)
   }, [testId])
 
   // The population lives in the URL, so a shared link reopens the same view.
-  useEffect(() => { setPopulationChoice(initialPopulation || null) }, [testId, initialPopulation])
+  // populationRunId names the run the population choice was last set for, so
+  // the annotations request waits until the current run's is settled.
+  const [populationRunId, setPopulationRunId] = useState('')
+  useEffect(() => {
+    setPopulationChoice(initialPopulation || null)
+    setPopulationRunId(testId)
+  }, [testId, initialPopulation])
   const appliedAnalysisSelection = useRef('')
   useEffect(() => {
     const stamp = JSON.stringify([testId, initialTransaction, initialPopulation])
@@ -341,27 +408,42 @@ export default function RunReportPage({
     appliedAnalysisSelection.current = stamp
   }, [testId, initialTransaction, initialPopulation, archiveModel])
 
+  // The archive model opens on its busiest row, which under the collapsed
+  // presentation (PT1.5) can be an automatic per-request row. The report opens
+  // on its worst-failing script transaction instead, once per run and
+  // population, unless the address named a transaction.
+  const appliedDefaultTransaction = useRef('')
+  // The run whose transaction the reader (or a link from the page) chose: the
+  // default never replaces an explicit selection, whatever the population.
+  const explicitSelectionRun = useRef('')
+  const selectedArchiveAction = archiveModel.selectedArchiveAction
+  const selectArchiveAction = archiveModel.onSelectedArchiveActionChange
   useEffect(() => {
-    const section = initialSection === 'load-impact' ? 'performance' : (initialSection ?? 'summary')
-    setActiveHelpTopicId(null)
-    if (section === 'evidence') {
-      setAreaState('Setup')
-      setSetupSubView('telemetry')
-      return
+    const key = `${testId}\n${population}`
+    if (!collapsingTransactions || initialTransaction || !selectedArchiveAction || appliedDefaultTransaction.current === key || explicitSelectionRun.current === testId) return
+    appliedDefaultTransaction.current = key
+    const preferred = defaultScriptTransaction(archiveModel.archiveReport, transactionCollapse)
+    if (preferred && preferred !== selectedArchiveAction) selectArchiveAction(preferred)
+  }, [archiveModel.archiveReport, collapsingTransactions, initialTransaction, population, selectArchiveAction, selectedArchiveAction, testId, transactionCollapse])
+
+  const helpSectionKeyRef = useRef('')
+  // The section the page itself last navigated to, until the address answers.
+  const pageSectionRef = useRef('')
+  useEffect(() => {
+    const section = initialSection ?? lensLandingSection(initialLens && isReportLens(initialLens) ? initialLens : 'executive') ?? 'verdict'
+    // Help follows the section and run; a lens change alone keeps it open.
+    const sectionKey = `${testId}\n${initialSection ?? ''}`
+    if (helpSectionKeyRef.current !== sectionKey) {
+      helpSectionKeyRef.current = sectionKey
+      setActiveHelpTopicId(null)
     }
-    if (section === 'execution') {
-      setAreaState('Setup')
-      setSetupSubView('runtime')
-      return
-    }
-    setAreaState(({
-      summary: 'Summary',
-      performance: 'Performance',
-      comparison: 'Comparison',
-      diagnostics: 'Diagnostics',
-      browser: 'Browser',
-    } as const)[section])
-  }, [testId, initialSection])
+    // A link or reload opens Setup on its runtime view, or on its telemetry
+    // view for the Audit landing and links to evidence there; a section change
+    // made on the page keeps the view the page chose.
+    if (section === 'setup' && pageSectionRef.current !== 'setup') setSetupSubView(!initialSection || initialFocus === 'telemetry' ? 'telemetry' : 'runtime')
+    pageSectionRef.current = ''
+    setAreaState(areaForSection(section))
+  }, [testId, initialSection, initialLens, initialFocus])
 
   const focusHandledRef = useRef('')
 
@@ -393,13 +475,33 @@ export default function RunReportPage({
     }
   }, [completed, onOpenCommandCenter, test, testId])
 
+  // The commentary is generated for the page's population. Until the report
+  // settles the default population the request waits (null), so it is made once.
+  // A report or test still held from the previous run does not count.
+  const currentReport = archiveModel.archiveReport && (!archiveModel.archiveReport.manifest?.test_id || archiveModel.archiveReport.manifest.test_id === testId) ? archiveModel.archiveReport : null
+  const currentTest = test && test.id === testId ? test : null
+  // A report that is not loading and has not arrived a moment after the run
+  // is known does not hold the commentary back: it is then requested with the
+  // address's population (the server default when none).
+  const [annotationWaitOverFor, setAnnotationWaitOverFor] = useState('')
+  const hasCurrentTest = Boolean(currentTest)
+  useEffect(() => {
+    if (!hasCurrentTest) return
+    const timer = window.setTimeout(() => setAnnotationWaitOverFor(testId), ANNOTATION_REPORT_WAIT_MS)
+    return () => window.clearTimeout(timer)
+  }, [hasCurrentTest, testId])
+  const reportPending = Boolean(currentTest?.archive) && !archiveModel.archiveError && (archiveModel.archiveLoading || annotationWaitOverFor !== testId)
+  const annotationPopulation: MetricPopulation | null | undefined = populationRunId !== testId || !currentTest
+    ? null
+    : populationChoice ?? (currentReport ? defaultReportPopulation(currentReport) : reportPending ? null : undefined)
   useEffect(() => {
     const requestGeneration = ++annotationRequestGenerationRef.current
     let cancelled = false
     setAnnotationsLoading(true)
     setAnnotationsError('')
     setAnnotations(null)
-    api.getTestReportAnnotations(testId, activeLens)
+    if (annotationPopulation === null) return () => { cancelled = true }
+    api.getTestReportAnnotations(testId, activeLens, { population: annotationPopulation })
       .then(response => {
         if (!cancelled && requestGeneration === annotationRequestGenerationRef.current) {
           setAnnotations(response.annotations)
@@ -420,7 +522,7 @@ export default function RunReportPage({
         annotationRequestGenerationRef.current += 1
       }
     }
-  }, [activeLens, api, testId])
+  }, [activeLens, annotationPopulation, api, testId])
 
   useEffect(() => {
     if (!primaryCompareId || primaryCompareId === testId) {
@@ -468,30 +570,84 @@ export default function RunReportPage({
     return Object.fromEntries((groups ?? []).map(group => [group.name, group.resolved_transaction_sla ?? null]))
   }, [archiveModel.archiveReport?.manifest?.provenance?.groups, test?.groups])
 
-  const baselineDiff = useMemo(
-    () => buildBaselineOverviewDiff(reportPopulationOverview(archiveModel.archiveReport, population), reportPopulationOverview(baselineReport, population)),
-    [archiveModel.archiveReport, baselineReport, population],
+  // The headline tiles count script transactions when they are collapsed: the
+  // archive's script-only totals. A baseline without them has no like figure.
+  const headlineReport = useMemo(
+    () => collapsingTransactions ? scriptOnlyHeadlineReport(archiveModel.archiveReport) : archiveModel.archiveReport,
+    [archiveModel.archiveReport, collapsingTransactions],
   )
+  // The Compare bar's qualification, decided once the baseline run and its
+  // report are both in: until then overlays wait. A baseline from another
+  // project or application is not drawn over this run, and the chip says why.
+  const comparison = useMemo(
+    () => archiveModel.archiveReport && baselineReport && baselineTest && test ? reportComparisonQualification(archiveModel.archiveReport, baselineReport, test, baselineTest, population) : null,
+    [archiveModel.archiveReport, baselineReport, baselineTest, population, test],
+  )
+  const overlaysOn = comparison?.comparable === true
+  const headlineBaselineReport = useMemo(
+    () => !overlaysOn ? null : !collapsingTransactions ? baselineReport : scriptTransactionCount(baselineReport) === undefined ? null : scriptOnlyHeadlineReport(baselineReport),
+    [baselineReport, collapsingTransactions, overlaysOn],
+  )
+  const baselineDiff = useMemo(
+    () => buildBaselineOverviewDiff(reportPopulationOverview(headlineReport, population), reportPopulationOverview(headlineBaselineReport, population)),
+    [headlineReport, headlineBaselineReport, population],
+  )
+  // A script-only peak throughput gets a script-only trend: the summed
+  // per-transaction rate of the script transactions, or none at all when the
+  // history has no per-transaction series (never the mixed one beneath it).
+  const scriptThroughputSparkline = useMemo(() => {
+    if (!collapsingTransactions) return undefined
+    const keys = transactionCollapse.rows.map(row => transactionChartSeriesKey(row.name, 'tps'))
+    const present = (point: MetricsHistoryPoint, key: string) => typeof point[key] === 'number' && Number.isFinite(point[key])
+    if (!timelineHistory.some(point => keys.some(key => present(point, key)))) return []
+    // An interval in which no script transaction ran delivered none: 0, not a gap.
+    return timelineHistory
+      .filter(point => point.resourceSampleOnly !== 1)
+      .map(point => keys.reduce((total, key) => total + (present(point, key) ? point[key] as number : 0), 0))
+      .slice(-24)
+  }, [collapsingTransactions, timelineHistory, transactionCollapse.rows])
   const kpis = useMemo(
     () => buildReportKpis(
-      archiveModel.archiveReport,
+      headlineReport,
       timelineHistory,
       baselineDiff,
       population,
       population === 'transaction' || !archiveModel.archiveReport?.metric_populations ? timelineHistory : [],
-    ),
-    [archiveModel.archiveReport, baselineDiff, timelineHistory, population],
+    ).map(kpi => kpi.id === 'peakTps' && scriptThroughputSparkline ? { ...kpi, sparkline: scriptThroughputSparkline } : kpi),
+    [archiveModel.archiveReport?.metric_populations, headlineReport, baselineDiff, timelineHistory, population, scriptThroughputSparkline],
   )
   const slaPopulation: MetricPopulation = archiveModel.archiveReport?.metric_populations ? 'transaction' : 'unknown'
   const slaRows = useMemo(() => slaRowsForReport(archiveModel.archiveReport), [archiveModel.archiveReport])
   const goalConfig = archiveModel.archiveReport?.manifest?.provenance?.goal_config
 
-  const choosePopulation = (next: MetricPopulation) => {
+  const choosePopulation = (choice: MetricPopulation | typeof ALL_RECORDED_ROWS) => {
+    const next: MetricPopulation = choice === ALL_RECORDED_ROWS ? 'transaction' : choice
+    setAllRecordedRows(choice === ALL_RECORDED_ROWS)
     setPopulationChoice(next)
-    onNavigateReport({ section: reportSectionForArea(area, setupSubView), lens: activeLens, compare: compareId || undefined, comparisonId: initialComparisonId, population: next })
+    // A transaction selected in one population is not a name in another: the
+    // selection, and the charts and events that follow it, start afresh.
+    if (next !== population) {
+      explicitSelectionRun.current = ''
+      archiveModel.onSelectedArchiveGroupChange('')
+      archiveModel.onSelectedArchiveActionChange('')
+      setExemplarFilterName('')
+    }
+    onNavigateReport({ section: sectionForArea(area), lens: activeLens, compare: compareId || undefined, comparisonId: initialComparisonId, population: next, ...(next !== population ? { transaction: undefined } : {}) })
   }
   const [linkCopied, setLinkCopied] = useState('')
   const [timelineAnnotations, setTimelineAnnotations] = useState<TimelineAnnotation[]>([])
+  // The timeline draws the run's annotations whichever section opened first;
+  // the list and its form are in the Review & sign-off drawer.
+  useEffect(() => {
+    const abort = new AbortController()
+    setTimelineAnnotations([])
+    request<{ annotations?: Array<TimelineAnnotation & { deleted_at?: string }> }>(`/tests/${encodeURIComponent(testId)}/analysis/annotations`, { signal: abort.signal })
+      .then(set => {
+        if (!abort.signal.aborted) setTimelineAnnotations((set.annotations || []).filter(note => !note.deleted_at).map(({ id, label, timestamp }) => ({ id, label, timestamp })))
+      })
+      .catch(() => { /* The drawer's list reports a load failure; the timeline goes without. */ })
+    return () => abort.abort()
+  }, [annotationReload, testId])
 
   // View state is held here so the page answers at once, and written to the
   // address a moment later: dragging the zoom window would otherwise rewrite
@@ -550,7 +706,13 @@ export default function RunReportPage({
     if (lens === activeLens) return
     runGuarded(() => {
       setActiveLens(lens)
-      onNavigateReport({ section: reportSectionForArea(area, setupSubView), lens, compare: compareId || undefined, comparisonId: initialComparisonId })
+      const landing = lensLandingSection(lens)
+      if (landing) {
+        setAreaState('Setup')
+        setSetupSubView('telemetry')
+        pageSectionRef.current = landing
+      }
+      onNavigateReport({ section: landing ?? sectionForArea(area), lens, compare: compareId || undefined, comparisonId: initialComparisonId, ...(landing ? { focus: undefined } : {}) })
     })
   }
 
@@ -561,7 +723,7 @@ export default function RunReportPage({
     runGuarded(() => {
       setCompareId(normalized)
       onNavigateReport({
-        section: reportSectionForArea(area, setupSubView),
+        section: sectionForArea(area),
         lens: activeLens,
         compare: normalized || undefined,
         ...(normalized ? { comparisonId: initialComparisonId } : { comparisonId: undefined }),
@@ -606,11 +768,13 @@ export default function RunReportPage({
               // another audience since this one loaded must not be reverted.
               expected_verdict_updated_at: current.verdict_updated_at,
               findings: latest.findings || [],
+              // Resent as loaded: the narrative keeps the population it was written for.
+              narrative_population: latest.narrative_population,
             })
             break
           } catch (error: unknown) {
             if (httpStatus(error) !== 409 || attempt === 2) throw error
-            latest = (await api.getTestReportAnnotations(requestTestID, requestLens)).annotations
+            latest = (await api.getTestReportAnnotations(requestTestID, requestLens, { population: annotationPopulation ?? undefined })).annotations
           }
         }
         if (!response) return false
@@ -636,7 +800,7 @@ export default function RunReportPage({
       if (activeVerdictSaveRef.current?.promise === savePromise) activeVerdictSaveRef.current = null
     })
     return savePromise
-  }, [activeLens, annotations, api, archiveModel.archiveReport, testId])
+  }, [activeLens, annotationPopulation, annotations, api, archiveModel.archiveReport, testId])
 
   const updateVerdictStatus = useCallback((status: string) => {
     verdictRevisionRef.current += 1
@@ -664,15 +828,6 @@ export default function RunReportPage({
   }), [discardVerdictDraft, testId])
   useNavigationGuard(verdictNavigationGuard, verdictDirty)
 
-  const [perfSubView, setPerfSubView] = useState<'all' | 'timeline' | 'slas' | 'breakdowns'>('all')
-  const [diagSubView, setDiagSubView] = useState<'all' | 'rca' | 'exemplars' | 'lookup'>('all')
-  useEffect(() => {
-    if (initialFocus) {
-      setPerfSubView('all')
-      setDiagSubView('all')
-    }
-  }, [initialFocus])
-
   const focusReport = archiveModel.archiveReport
   const focusAnalysis = rootCause.response?.analysis_id || rootCause.response?.state || ''
   useEffect(() => {
@@ -692,15 +847,50 @@ export default function RunReportPage({
     const heading = target.querySelector<HTMLElement>('summary, h2, h3') || target
     if (heading && heading.tagName !== 'SUMMARY' && !heading.hasAttribute('tabindex')) heading.tabIndex = -1
     heading?.focus()
-  }, [area, setupSubView, perfSubView, diagSubView, initialFocus, initialRootCause?.analysis, focusAnalysis, focusReport, testId])
+  }, [area, setupSubView, initialFocus, initialRootCause?.analysis, focusAnalysis, focusReport, testId])
 
   const [pendingFocus, setPendingFocus] = useState('')
   const [iterationTarget, setIterationTarget] = useState<IterationReplayTarget | null>(null)
-  const [lookupIterationTarget, setLookupIterationTarget] = useState<IterationReplayTarget | null>(null)
   const [exemplarFilterName, setExemplarFilterName] = useState('')
+  // The Events card's source; null until the reader or a link chooses one.
+  const [eventsSourceChoice, setEventsSourceChoice] = useState<EventSource | null>(null)
+  const [areaPanel, setAreaPanel] = useState<HTMLElement | null>(null)
   const [comparisonDetailRequest, setComparisonDetailRequest] = useState<{ row: ComparisonRow; seq: number } | null>(null)
-  useEffect(() => { setIterationTarget(null); setLookupIterationTarget(null); setExemplarFilterName(''); setPerfSubView('all'); setDiagSubView('all'); setComparisonDetailRequest(null) }, [testId])
-  useEffect(() => { if (area !== 'Diagnostics') setLookupIterationTarget(null) }, [area])
+  // Whether the run has imported dashboard panels (null until known): without
+  // them and without monitor evidence, Infrastructure says the system under
+  // test was not observed.
+  const [importedDashboardsPresent, setImportedDashboardsPresent] = useState<boolean | null>(null)
+  useEffect(() => { setIterationTarget(null); setExemplarFilterName(''); setEventsSourceChoice(null); setComparisonDetailRequest(null); setImportedDashboardsPresent(null) }, [testId])
+
+  // The timeline's zoom window filters the Events card's archived events too:
+  // it is written into their time filter, in the field's local time, when it
+  // changes (and once on opening a link that carries one).
+  const zoomFromMs = viewState.from
+  const zoomToMs = viewState.to
+  const startedAtMs = Date.parse(test?.started_at || '')
+  const eventsOrigin = Number.isFinite(startedAtMs) ? startedAtMs : timelineHistory.find(point => Number.isFinite(point.timestampMs))?.timestampMs
+  const onArchiveTimeFilterRef = useRef(archiveModel.onArchiveTransactionFilterChange)
+  onArchiveTimeFilterRef.current = archiveModel.onArchiveTransactionFilterChange
+  const archiveTimeFiltersRef = useRef(archiveModel.archiveTransactionFilters)
+  archiveTimeFiltersRef.current = archiveModel.archiveTransactionFilters
+  // The window this page last wrote into the filter (any run's), so a later
+  // whole-run view or another run clears it, and only it.
+  const appliedEventWindowRef = useRef<{ key: string; from: string; to: string }>({ key: '', from: '', to: '' })
+  useEffect(() => {
+    const from = eventsOrigin !== undefined && zoomFromMs !== undefined ? localDateTimeInput(eventsOrigin + zoomFromMs, 'floor') : ''
+    const to = eventsOrigin !== undefined && zoomToMs !== undefined ? localDateTimeInput(eventsOrigin + zoomToMs, 'ceil') : ''
+    const key = `${testId}\n${from}\n${to}`
+    const applied = appliedEventWindowRef.current
+    if (applied.key === key) return
+    appliedEventWindowRef.current = { key, from, to }
+    // Each side the window sets is written; a side it leaves open undoes only
+    // what this page wrote there before, leaving a time the reader typed alone.
+    const current = archiveTimeFiltersRef.current
+    if (from) onArchiveTimeFilterRef.current('timeFrom', from)
+    else if (applied.from && current?.timeFrom === applied.from) onArchiveTimeFilterRef.current('timeFrom', '')
+    if (to) onArchiveTimeFilterRef.current('timeTo', to)
+    else if (applied.to && current?.timeTo === applied.to) onArchiveTimeFilterRef.current('timeTo', '')
+  }, [eventsOrigin, testId, zoomFromMs, zoomToMs])
   useEffect(() => {
     if (!pendingFocus) return
     const target = document.querySelector<HTMLElement>(pendingFocus)
@@ -713,16 +903,20 @@ export default function RunReportPage({
     const heading = target.querySelector<HTMLElement>('h2, summary') || target
     if (heading.tagName !== 'SUMMARY' && !heading.hasAttribute('tabindex')) heading.tabIndex = -1
     heading.focus()
-  }, [area, setupSubView, perfSubView, diagSubView, pendingFocus, focusReport])
+  }, [area, setupSubView, pendingFocus, focusReport])
 
   const browserDecided = Boolean(archiveModel.archiveReport || archiveModel.archiveError || (test && !test.archive))
   const browserAvailable = test ? runHasBrowserArea(test, archiveModel.archiveReport) : false
   useEffect(() => {
     if (area === 'Browser' && browserDecided && !browserAvailable) {
-      setAreaState('Summary')
+      setAreaState('Verdict')
       setActiveHelpTopicId(null)
     }
   }, [area, browserDecided, browserAvailable])
+
+  // The audience opens or collapses the section's cards; it never hides them.
+  useReportLensExpansion(areaPanel, lensCardState(activeLens, area), `${testId}:${activeLens}:${area}:${setupSubView}`)
+  useEffect(() => { if (area === 'Comparison' || showCompareSettings) setComparisonMounted(true) }, [area, showCompareSettings])
 
   if (testError) {
     return <div className="page run-report-page"><p className="run-report-error" role="alert">{testError}</p></div>
@@ -741,7 +935,6 @@ export default function RunReportPage({
   const scope = workspaceScopeForAppView(parseAppViewFromHash(effectiveHash))
   const backToResultsHref = viewToLocationHash(scopeAppViewToWorkspace({ page: 'results' }, scope))
   const anatomySeeds = [report, baselineReport]
-  const comparison = report && baselineReport ? reportComparisonQualification(report, baselineReport, test, baselineTest, population) : null
   const errorPatternHypotheses = rcaAssessment ? (pattern: RunArchiveErrorPattern) => rcaPatternHypotheses(rcaAssessment, pattern).map(h => ({ id: h.id, rank: h.rank, title: rcaSignatureLabel(h.signature) })) : undefined
   const openHypothesis = (id: string) => selectTimelineOverlay({ id, kind: 'anomaly', start: 0, label: '', tone: 'danger', ref: `hypothesis:${id}` })
   const renderEvidence = (
@@ -750,6 +943,9 @@ export default function RunReportPage({
       deduplicateExecutionMetadata?: boolean
       embedded?: boolean
       omitPrimaryActionTable?: boolean
+      omitSoapFaults?: boolean
+      omitSoapPayloadTrend?: boolean
+      omitMonitorEvidence?: boolean
       onDownloadBundle?: () => void
     },
   ) => <TestExecutionArchive
@@ -767,6 +963,9 @@ export default function RunReportPage({
     deduplicateExecutionMetadata={extra?.deduplicateExecutionMetadata}
     embedded={extra?.embedded}
     omitPrimaryActionTable={extra?.omitPrimaryActionTable}
+    omitSoapFaults={extra?.omitSoapFaults}
+    omitSoapPayloadTrend={extra?.omitSoapPayloadTrend}
+    omitMonitorEvidence={extra?.omitMonitorEvidence}
     onDownloadBundle={extra?.onDownloadBundle}
     selectedAnalysisItem={
       inspectorSelection?.kind === 'analysis-node'
@@ -785,6 +984,7 @@ export default function RunReportPage({
     }) : undefined}
     onInspectEvent={event => {
       if (event.action_name) {
+        explicitSelectionRun.current = testId
         archiveModel.onSelectedArchiveGroupChange(event.group || '')
         archiveModel.onSelectedArchiveActionChange(event.action_name)
         setInspectorSelection({ kind: 'transaction', name: event.action_name, group: event.group, population })
@@ -793,33 +993,33 @@ export default function RunReportPage({
     }}
   />
 
-  const setArea = (next: ReportArea, nextSetupView: SetupSubView = 'runtime', nextPopulation?: MetricPopulation) => {
+  const setArea = (next: ReportArea, nextSetupView: SetupSubView = setupSubView, nextPopulation?: MetricPopulation, clearTransaction = false) => {
     setActiveHelpTopicId(null)
-    const nextSection = reportSectionForArea(next, nextSetupView)
+    // Setup's view is the page's own: the address names the section only.
+    if (next === 'Setup') setSetupSubView(nextSetupView)
+    // Only a real section change waits for the address to answer; the active tab again changes nothing.
+    if (next !== area) pageSectionRef.current = sectionForArea(next)
     onNavigateReport({
       lens: activeLens,
       compare: compareId || undefined,
       comparisonId: initialComparisonId,
-      section: nextSection,
+      section: sectionForArea(next),
       focus: undefined,
       ...(nextPopulation ? { population: nextPopulation } : {}),
-      ...(next !== 'Diagnostics' ? { hypothesis: undefined, window: undefined } : {}),
+      ...(clearTransaction ? { transaction: undefined } : {}),
+      ...(next !== 'Time' ? { hypothesis: undefined, window: undefined } : {}),
     })
   }
 
   const selectSetupSubView = (nextSetupView: SetupSubView) => {
     setSetupSubView(nextSetupView)
     setActiveHelpTopicId(null)
-    onNavigateReport({
-      lens: activeLens,
-      compare: compareId || undefined,
-      comparisonId: initialComparisonId,
-      section: nextSetupView === 'telemetry' ? 'evidence' : 'execution',
-      focus: undefined,
-    })
   }
 
   const inspectTransaction = (name: string, group?: string, targetPopulation: MetricPopulation = population) => {
+    explicitSelectionRun.current = testId
+    // The latest selection wins: an exemplar filter left by an earlier one is dropped.
+    setExemplarFilterName('')
     archiveModel.onSelectedArchiveGroupChange(group || '')
     archiveModel.onSelectedArchiveActionChange(name)
     setInspectorSelection({ kind: 'transaction', name, group, population: targetPopulation })
@@ -831,15 +1031,18 @@ export default function RunReportPage({
     bumpDetailsFocus()
   }
 
-  const selectActionInPopulation = (nextPopulation: MetricPopulation, name: string, group = '') => {
+  const selectActionInPopulation = (nextPopulation: MetricPopulation, name: string, group = '', section: ReportSection = 'performance') => {
+    explicitSelectionRun.current = testId
+    // The latest selection wins: an exemplar filter left by an earlier one is dropped.
+    setExemplarFilterName('')
     setPopulationChoice(nextPopulation)
-    setPerfSubView('all')
     archiveModel.onSelectedArchiveGroupChange(group)
     archiveModel.onSelectedArchiveActionChange(name)
     setInspectorSelection({ kind: 'transaction', name, group: group || undefined, population: nextPopulation })
     bumpDetailsFocus()
     onNavigateReport({
-      section: 'performance',
+      section,
+      focus: undefined,
       lens: activeLens,
       compare: compareId || undefined,
       comparisonId: initialComparisonId,
@@ -848,21 +1051,15 @@ export default function RunReportPage({
     })
   }
 
+  // Time anatomy and Business key lookup open the one iteration replay, beside them in Where time goes.
   const openIteration = (target: IterationReplayTarget) => {
     setIterationTarget(target)
-    setPerfSubView('all')
-    setArea('Performance')
+    if (area !== 'Time') setArea('Time')
     setPendingFocus('[data-report-focus="iteration-replay"]')
   }
-  const openLookupIteration = (target: IterationReplayTarget) => {
-    setLookupIterationTarget(target)
-    setDiagSubView('all')
-    setPendingFocus('[data-report-focus="iteration-replay"]')
-  }
-  const closeLookupIteration = () => setLookupIterationTarget(null)
 
   const navigateRootCause = (next: RootCauseRouteState & { focus?: ReportFocus }) => {
-    onNavigateReport({ lens: activeLens, compare: compareId || undefined, comparisonId: initialComparisonId, section: 'diagnostics', ...next })
+    onNavigateReport({ lens: activeLens, compare: compareId || undefined, comparisonId: initialComparisonId, section: 'time', focus: undefined, ...next })
   }
 
   const openRootCause = (action: RcaSummaryAction) => {
@@ -906,17 +1103,19 @@ export default function RunReportPage({
     }
   }
 
-  const monitorEvidenceHref = viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId, section: 'evidence', focus: 'monitor-evidence' }, scope))
+  const monitorEvidenceHref = viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId, section: 'infrastructure', focus: 'monitor-evidence' }, scope))
   const monitorSourcesHref = canManageProject ? viewToLocationHash(scopeAppViewToWorkspace({ page: 'monitoring', category: 'telemetry', returnTo: effectiveHash }, scope)) : undefined
+  // Where monitoring sources are set up; the caveat links there for every reader.
+  const monitoringSetupHref = monitorSourcesHref ?? viewToLocationHash(scopeAppViewToWorkspace({ page: 'monitoring', category: 'telemetry' }, scope))
   const hypothesisLink = (hypothesisID: string) => {
-    const relative = viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId, section: 'diagnostics', analysis: rootCause.response?.analysis_id, hypothesis: hypothesisID }, scope))
+    const relative = viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId, section: 'time', analysis: rootCause.response?.analysis_id, hypothesis: hypothesisID }, scope))
     return /^https?:$/.test(window.location.protocol) ? `${window.location.origin}${window.location.pathname}${relative}` : relative
   }
 
   const hypothesisActions: RcaHypothesisActions | undefined = canPublishConfluence ? {
     recordFinding: async (hypothesis, assessment) => {
       const analysisID = rootCause.response?.analysis_id || assessment.analysis_id
-      const saved = await appendReportFinding(testId, activeLens, rcaHypothesisFinding(hypothesis, assessment, analysisID, rootCause.response?.revision))
+      const saved = await appendReportFinding(testId, activeLens, rcaHypothesisFinding(hypothesis, assessment, analysisID, rootCause.response?.revision), annotationPopulation ?? undefined)
       if (activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved)
       return `Added to the ${REPORT_LENS_LABELS[activeLens]} report's findings.`
     },
@@ -935,36 +1134,102 @@ export default function RunReportPage({
 
   const hasBrowserEvidence = runHasBrowserArea(test, report)
   const hasArchive = Boolean(test.archive)
-  const areas = (['Summary', 'Performance', 'Comparison', 'Diagnostics', 'Browser', 'Setup'] as const).filter(
-    name => name !== 'Browser' || hasBrowserEvidence || (area === 'Browser' && !browserDecided),
+  // Baseline comparison is reached from the Compare bar: no tab until a baseline is chosen.
+  const hasBaseline = Boolean(compareId || initialComparisonId)
+  const areas = (['Verdict', 'Performance', 'Time', 'Errors', 'Infrastructure', 'Browser', 'Comparison', 'Setup'] as const).filter(
+    name => name === 'Browser' ? hasBrowserEvidence || (area === 'Browser' && !browserDecided) : name !== 'Comparison' || hasBaseline || area === 'Comparison',
   )
+  const compareIds = compareId.split(',').filter(id => id.trim())
+  // Errors spans every population: the badge shows the largest population's
+  // count, and its accessible name gives each population's.
+  const errorCounts = (['action', 'transaction', 'unknown'] as const).flatMap(key => {
+    const errors = report?.metric_populations?.[key]?.errors
+    return typeof errors === 'number' && (report?.metric_populations?.[key]?.transactions ?? 0) > 0 ? [{ key, errors }] : []
+  })
+  const errorCount = errorCounts.length ? Math.max(...errorCounts.map(item => item.errors)) : report?.overview?.errors
+  const errorCountLabel = errorCounts.length > 1
+    ? errorCounts.map(item => `${item.errors.toLocaleString()} ${ERROR_POPULATION_NAMES[item.key]} errors`).join(', ')
+    : `${errorCount?.toLocaleString()} errors`
   const facts = executionFacts(test, report, manifestModel.manifest)
   const failed = resolvedStatus === 'FAILED'
+  // SOAP faults are the Errors section's and the payload trend is Where time
+  // goes' payload card: neither opens this disclosure any more.
   const hasProtocolActionBreakdowns = Boolean(
     Object.keys(report?.by_soap_operation || {}).length > 0 ||
     Object.keys(report?.by_region || {}).length > 0 ||
-    Object.keys(report?.by_network_profile || {}).length > 0 ||
-    (report?.soap_payload_timeline?.length || 0) > 0 ||
-    (report?.soap_fault_timeline?.length || 0) > 0,
+    Object.keys(report?.by_network_profile || {}).length > 0,
   )
-  const continueOnErrorConflictCount = manifestModel.manifest?.continue_on_error?.conflicts?.length ?? 0
-  const missedThroughputIntervals = report?.overview?.throughput_missed_intervals ?? 0
-  const telemetryFailed = report?.telemetry_acceptance?.outcome === 'fail' || report?.overview?.telemetry?.status === 'breached'
-  const helpAreaKey = helpAreaKeyFor(area)
-  const selectDiagSubView = (next: 'all' | 'rca' | 'exemplars' | 'lookup') => {
-    setDiagSubView(next)
-    setActiveHelpTopicId(null)
+  const errorsSection = errorsState(report)
+  const scalability = reportScalability(report)
+  // The SLA margin and the anatomy stack read one row per script transaction
+  // unless the reader asked for the rows as recorded.
+  const chartCollapse = canCollapseTransactions && !allRecordedRows ? transactionCollapse : undefined
+  const runStartMs = Number.isFinite(startedAtMs) ? startedAtMs : undefined
+  const environment = headerEnvironment(report)
+  // Decided only once the report is in; until then the band says nothing.
+  const sutState = report && !archiveModel.archiveError ? systemUnderTestState(report) : null
+  const sutTiers = observingEvidenceTiers(report)
+  // The dashboard panels frozen with the report (a digest), named when the live snapshot is gone.
+  const archivedDashboards = ((report as (RunArchiveReport & { dashboard_panels?: { dashboards?: { title?: string; panels?: { title?: string }[] }[] } | null }) | null)?.dashboard_panels?.dashboards ?? [])
+    .map(dashboard => ({ title: dashboard.title ?? '', panels: dashboard.panels ?? [] }))
+    .filter(dashboard => dashboard.panels.length > 0)
+  // Per-interval phase history draws the phases over time (PT2.10); without it
+  // the network card keeps its four average-phase tiles.
+  // Download and the unsplit remainder are not in the report's network summary: the time anatomy's request-weighted averages.
+  const phaseDownloadMs = anatomyPhaseAverage(report?.time_anatomy, 'download')
+  const phaseUnsplitMs = anatomyPhaseAverage(report?.time_anatomy, 'unsplit')
+  const hasPhaseHistory = timelineHistory.some(point => ['txDnsMs', 'txConnectMs', 'txTlsMs', 'txServerMs', 'txDownloadMs', 'txNoResponseMs'].some(key => typeof point[key] === 'number'))
+  const hasMonitorEvidence = monitorEvidenceCount(report) > 0
+  // The distribution reads one transaction or all: the timeline's scope when it names exactly one.
+  // The timeline's scope names transactions, so it applies only to the transaction population.
+  const scopeApplies = population === 'transaction'
+  const distributionTransaction = scopeApplies && viewState.tx?.length === 1 ? viewState.tx[0] : undefined
+  // Collapsed transactions are the script transactions: automatic per-request rows stay out.
+  const distributionPopulation = collapsingTransactions ? 'script' : population
+  const distributionAll = population === 'action' ? 'All requests' : 'All transactions'
+  // A click on the run-shape strip opens Performance on that window (PT1.13):
+  // the window is the page's view state at once, so the timeline opens on it.
+  const openRunWindow = (span: { from: number; to: number }) => {
+    changeViewState({ from: span.from, to: span.to })
+    setViewState(viewStateRef.current)
+    setArea('Performance')
   }
-
-  const selectPerfSubView = (next: 'all' | 'timeline' | 'slas' | 'breakdowns') => {
-    setPerfSubView(next)
-    setActiveHelpTopicId(null)
+  // "View as table" on the scalability curve: the load impact heatmap, opened and focused.
+  const openLoadImpactTable = () => setPendingFocus('[data-report-focus="load-impact"]')
+  // Decided once the report is in: not 'archived' for a moment before it arrives.
+  const eventsSource: EventSource | 'auto' | null = eventsSourceChoice ?? (initialFocus === 'transaction-drilldown' ? 'archived' : report ? defaultEventSource(report) : null)
+  const eventWindow = eventsOrigin !== undefined && (zoomFromMs !== undefined || zoomToMs !== undefined) ? {
+    from: zoomFromMs !== undefined ? new Date(eventsOrigin + zoomFromMs).toISOString() : undefined,
+    to: zoomToMs !== undefined ? new Date(eventsOrigin + zoomToMs).toISOString() : undefined,
+    label: `Timeline time window: ${zoomFromMs !== undefined ? reportTime(eventsOrigin + zoomFromMs, 'axis', { origin: eventsOrigin }) : 'run start'} to ${zoomToMs !== undefined ? reportTime(eventsOrigin + zoomToMs, 'axis', { origin: eventsOrigin }) : 'run end'} elapsed.`,
+    onClear: () => changeViewState({ from: undefined, to: undefined }),
+  } : undefined
+  const metricSlaResults = metricSlaResultsForReport(report)
+  const findings = report ? rankFindings(report, annotations, { continueOnErrorConflicts: manifestModel.manifest?.continue_on_error?.conflicts?.length ?? 0 }) : null
+  const findingsNotEvaluated = insightsNotEvaluated(report)
+  // A finding's one link: its section, the content to focus there, and the transaction to select.
+  const jumpToFinding = (jump: FindingJump) => {
+    if (jump.transaction) selectActionInPopulation('transaction', jump.transaction, '', jump.section)
+    else setArea(areaForSection(jump.section), jump.focus === 'telemetry' ? 'telemetry' : 'runtime')
+    if (jump.focus) setPendingFocus(`[data-report-focus="${jump.focus}"]`)
   }
-
-  const defaultHelpTopic = getRunReportDefaultHelpTopic(helpAreaKey, area === 'Diagnostics' ? diagSubView : undefined)
-  const activeHelpTopic = activeHelpTopicId ? getRunReportHelpTopic(activeHelpTopicId, helpAreaKey, area === 'Diagnostics' ? diagSubView : undefined) : null
-  const activeTabId = `result-tab-${tabIdKeyForArea(area)}`
-  const activePanelId = `result-panel-${tabIdKeyForArea(area)}`
+  // The Events card in Where time goes, on archived events with errors only.
+  const openFailedEvents = () => {
+    // Every failed event: no transaction or group selection narrows them.
+    archiveModel.onSelectedArchiveGroupChange('')
+    archiveModel.onSelectedArchiveActionChange('')
+    setExemplarFilterName('')
+    archiveModel.onArchiveErrorsOnlyChange(true)
+    setEventsSourceChoice('archived')
+    // The address drops the transaction too, so a reload or copied link lists every failed event.
+    setArea('Time', setupSubView, undefined, true)
+    setPendingFocus('[data-report-focus="transaction-drilldown"]')
+  }
+  const helpAreaKey = sectionForArea(area)
+  const defaultHelpTopic = getRunReportDefaultHelpTopic(helpAreaKey)
+  const activeHelpTopic = activeHelpTopicId ? getRunReportHelpTopic(activeHelpTopicId, helpAreaKey) : null
+  const activeTabId = `result-tab-${helpAreaKey}`
+  const activePanelId = `result-panel-${helpAreaKey}`
 
   return (
     <div className="page run-report-page">
@@ -986,7 +1251,12 @@ export default function RunReportPage({
                 {' · '}Configured {recordedNumber(facts.vusers)} VUsers for {facts.duration || 'Not recorded'}
                 {' · '}Lifecycle elapsed {facts.lifecycleElapsed}
                 {hasArchive && report && <> · Archived evidence elapsed {facts.elapsed}</>}
+                {environment && <> · {environment.label}: {environment.value}</>}
               </p>
+              <div className="run-report-header-qualifiers">
+                <ConfidenceChip report={report} hasArchive={hasArchive} onOpenEvidence={() => setArea('Setup', 'telemetry')} />
+                <RunReportLensSwitcher activeLens={activeLens} onLensChange={setLens} hint="Sets which sections open first, and the audience for exports and commentary" />
+              </div>
             </div>
             <div className="run-report-toolbar-actions">
               {!hasTopbarContributionProvider && (
@@ -1011,6 +1281,11 @@ export default function RunReportPage({
               >
                 Export report
               </button>
+              {hasArchive && (
+                <button className="btn btn-secondary btn-sm" type="button" aria-haspopup="dialog" aria-expanded={showReview} onClick={() => setShowReview(true)}>
+                  {reviewLabel}
+                </button>
+              )}
               {/^https?:$/.test(window.location.protocol) && (
                 <button className="btn btn-ghost btn-sm" type="button" onClick={() => void copyReportLink()}>
                   Copy link
@@ -1048,11 +1323,45 @@ export default function RunReportPage({
 
           <OrchestrationReturn testId={testId} />
 
+          {hasArchive && (
+            <div className="run-report-context run-report-baseline-strip" role="region" aria-label="Compare bar">
+              <div className="run-report-baseline-summary">
+                <span>
+                  Compare with: {compareIds.length ? <strong>{baselineTest?.name || primaryCompareId}</strong> : 'none'}
+                  {baselineLoading ? ' (loading baseline…)' : ''}
+                  {baselineError ? ` · ${baselineError}` : ''}
+                </span>
+                {comparison && (
+                  <>
+                    <span className={`rr-disclosure-pill ${!overlaysOn || comparison.differentPlan || comparison.limitedSamples || comparison.differentObservedLoad || comparison.observedLoadUnknown ? 'warning' : 'muted'}`} data-testid="compare-qualification">
+                      {!overlaysOn ? 'Not comparable: overlays off' : comparison.differentPlan ? 'Different load plan: compared on aligned windows' : comparison.summary}
+                    </span>
+                    <FieldHelpTip label="About this comparison">
+                      {`${comparison.summary} ${!overlaysOn ? 'The baseline is from another project or application, so charts here do not draw it. ' : ''}${comparison.missing.length ? `Unverified metadata: ${comparison.missing.join(', ')}. ` : ''}${populationLabels[population]} records: ${comparison.currentRecords ?? 'Unavailable'} versus ${comparison.baselineRecords ?? 'Unavailable'}. Observed peak VUsers: ${report?.overview?.peak_active_vusers ?? 'Unavailable'} versus ${baselineReport?.overview?.peak_active_vusers ?? 'Unavailable'}. ${comparison.revisions} These are descriptive deltas, not proof of a performance regression.${comparison.limitedSamples || comparison.differentObservedLoad || comparison.observedLoadUnknown ? ` Limited comparability: ${[comparison.limitedSamples && 'insufficient sample evidence', comparison.differentObservedLoad && 'different observed load', comparison.observedLoadUnknown && 'observed load unavailable'].filter(Boolean).join('; ')}.` : ''}`}
+                    </FieldHelpTip>
+                  </>
+                )}
+                {compareIds.length > 1 && <span className="run-report-muted">Overlays show the first of {compareIds.length} baselines.</span>}
+                <div className="run-report-toolbar-actions">
+                  {compareIds.length ? (
+                    <>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Comparison')}>Details</button>
+                      <button type="button" className="btn btn-ghost btn-sm" aria-haspopup="dialog" aria-expanded={showCompareSettings} onClick={() => setShowCompareSettings(true)}>Settings</button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCompare('')}>Clear</button>
+                    </>
+                  ) : (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Comparison')}>Add baseline</button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="run-report-tabs-bar">
             <TabList className="run-report-areas ux-underline-tabs" role="tablist" aria-label="Result sections">
               {areas.map((name, index) => {
-                const tabId = `result-tab-${tabIdKeyForArea(name)}`
-                const panelId = `result-panel-${tabIdKeyForArea(name)}`
+                const tabId = `result-tab-${sectionForArea(name)}`
+                const panelId = `result-panel-${sectionForArea(name)}`
                 return (
                   <button
                     key={name}
@@ -1063,7 +1372,7 @@ export default function RunReportPage({
                     aria-controls={area === name ? panelId : undefined}
                     aria-selected={area === name}
                     tabIndex={area === name ? 0 : -1}
-                    onClick={() => setArea(name, name === 'Setup' ? setupSubView : 'runtime')}
+                    onClick={() => setArea(name)}
                     onKeyDown={e => {
                       const next = e.key === 'ArrowRight'
                         ? (index + 1) % areas.length
@@ -1077,36 +1386,34 @@ export default function RunReportPage({
                       if (next >= 0) {
                         e.preventDefault()
                         const nextArea = areas[next]
-                        setArea(nextArea, nextArea === 'Setup' ? setupSubView : 'runtime')
-                        document.getElementById(`result-tab-${tabIdKeyForArea(nextArea)}`)?.focus()
+                        setArea(nextArea)
+                        document.getElementById(`result-tab-${sectionForArea(nextArea)}`)?.focus()
                       }
                     }}
                   >
-                    {tabLabelForArea(name)}
+                    {AREA_LABELS[name] ?? name}
+                    {name === 'Errors' && errorCount !== undefined && <><span aria-hidden="true" className="rr-disclosure-pill muted run-report-tab-count">{errorCount.toLocaleString()}</span><span className="sr-only">, {errorCountLabel}</span></>}
                   </button>
                 )
               })}
             </TabList>
 
-            {hasArchive && (area === 'Summary' || area === 'Performance' || area === 'Diagnostics') && (
+            {hasArchive && (area === 'Verdict' || area === 'Performance' || area === 'Time' || area === 'Errors') && (
               <section className="run-report-context run-report-population-inline" aria-label="Analysis context" data-help-topic="population">
                 <label>
                   Metric population{' '}
-                  <select value={population} onChange={e => choosePopulation(e.target.value as MetricPopulation)}>
-                    {Object.entries(populationLabels).map(([key, label]) => {
-                      const records = report?.metric_populations?.[key as MetricPopulation]?.transactions
-                      return (
-                        <option key={key} value={key} disabled={records === 0 && key !== population}>
-                          {label}{records !== undefined ? ` (${records.toLocaleString()} records)` : ''}
-                        </option>
-                      )
-                    })}
+                  <select value={collapsingTransactions || population !== 'transaction' || !canCollapseTransactions ? population : ALL_RECORDED_ROWS} onChange={e => choosePopulation(e.target.value as MetricPopulation | typeof ALL_RECORDED_ROWS)}>
+                    {populationChoices.map(({ value, label, records }) => (
+                      <option key={value} value={value} disabled={records === 0 && value !== population}>
+                        {label}{records === undefined ? '' : canCollapseTransactions ? ` (${records.toLocaleString()})` : ` (${records.toLocaleString()} records)`}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <FieldHelpTip label="About metric populations">
-                  {`${populationLabels[population]} · ${report?.metric_populations?.[population]?.transactions?.toLocaleString() ?? 'Unknown'} samples across the whole captured run. ${(report?.metric_populations?.transaction?.transactions || 0) > 0 ? 'Interval graphs show named transaction metrics.' : 'Legacy interval graphs have no identified named transaction population; their values are separate from these KPIs.'} Resource curves show the load generators.`}
+                  {`${populationLabel} · ${populationRecords?.toLocaleString() ?? 'Unknown'} samples across the whole captured run.${collapsingTransactions ? ' Each script transaction is one row; an automatic per-request row is shown beneath the transaction that sends it, or under Other requests.' : ''} ${(report?.metric_populations?.transaction?.transactions || 0) > 0 ? 'Interval graphs show named transaction metrics.' : 'Legacy interval graphs have no identified named transaction population; their values are separate from these KPIs.'} Resource curves show the load generators.`}
                 </FieldHelpTip>
-                <span className="sr-only">{report?.metric_populations?.[population]?.transactions?.toLocaleString() ?? 'Unknown'} samples</span>
+                <span className="sr-only">{populationRecords?.toLocaleString() ?? 'Unknown'} samples</span>
                 {report?.metric_populations?.[population]?.transactions === 0 && (
                   <p role="status" className="run-report-population-empty">
                     <strong>No records in this population.</strong> Choose another population to see results.
@@ -1118,49 +1425,11 @@ export default function RunReportPage({
 
           <section
             role="tabpanel"
+            ref={setAreaPanel}
             id={activePanelId}
             aria-labelledby={activeTabId}
             className="run-report-area-content"
           >
-            {area !== 'Comparison' && effectiveCompareId && (
-              <div className="run-report-context run-report-baseline-strip" role="region" aria-label="Active baseline comparison">
-                <div className="run-report-baseline-summary">
-                  <span>
-                    Comparing with <strong>{baselineTest?.name || effectiveCompareId}</strong>
-                    {baselineLoading ? ' (loading baseline…)' : ''}
-                    {baselineError ? ` · ${baselineError}` : ''}
-                  </span>
-                  <div className="run-report-toolbar-actions">
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Comparison')}>
-                      Change baseline
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCompare('')}>
-                      Clear baseline
-                    </button>
-                  </div>
-                </div>
-                {comparison && (
-                  <details className="run-report-baseline-qual-details" role="note" aria-label="Comparison qualification">
-                    <summary>
-                      <span className="rr-disclosure-title">Comparison qualification</span>
-                      <span className="rr-disclosure-meta">
-                        <span className={`rr-disclosure-pill ${(comparison.limitedSamples || comparison.differentObservedLoad || comparison.observedLoadUnknown) ? 'warning' : 'muted'}`}>
-                          {comparison.summary}
-                        </span>
-                      </span>
-                    </summary>
-                    <div className="rr-disclosure-body">
-                      {comparison.missing.length > 0 && <p>Unverified metadata: {comparison.missing.join(', ')}.</p>}
-                      <p>{populationLabels[population]} records: {comparison.currentRecords ?? 'Unavailable'} versus {comparison.baselineRecords ?? 'Unavailable'}. Observed peak VUsers: {report?.overview?.peak_active_vusers ?? 'Unavailable'} versus {baselineReport?.overview?.peak_active_vusers ?? 'Unavailable'}.</p>
-                      <p>{comparison.revisions} These are descriptive deltas, not proof of a performance regression.</p>
-                      {(comparison.limitedSamples || comparison.differentObservedLoad || comparison.observedLoadUnknown) && (
-                        <strong>Limited comparability: {[comparison.limitedSamples && 'insufficient sample evidence', comparison.differentObservedLoad && 'different observed load', comparison.observedLoadUnknown && 'observed load unavailable'].filter(Boolean).join('; ')}. Do not use the deltas alone as acceptance evidence.</strong>
-                      )}
-                    </div>
-                  </details>
-                )}
-              </div>
-            )}
             {archiveModel.archiveLoading && <p role="status">Loading archived results…</p>}
             {archiveModel.archiveError && (
               <section className="run-report-panel" aria-label="Report unavailable">
@@ -1191,10 +1460,11 @@ export default function RunReportPage({
 
             {hasArchive && (
               <div hidden={area !== 'Comparison'}>
-                {(area === 'Comparison' || initialComparisonId) && (
+                {(area === 'Comparison' || initialComparisonId || comparisonMounted) && (
                   <BaselineComparisonWorkspace
                     key={test.id}
                     test={test}
+                    settingsHost={showCompareSettings ? compareSettingsHost : null}
                     initialBaseline={initialCompare}
                     comparisonId={initialComparisonId}
                     canEditPolicy={canPublishConfluence}
@@ -1209,7 +1479,7 @@ export default function RunReportPage({
                     onSnapshot={(id, selectedBaselineId) => {
                       if (selectedBaselineId !== undefined) setCompareId(selectedBaselineId)
                       onNavigateReport({
-                        section: 'comparison',
+                        section: sectionForArea(area),
                         comparisonId: id,
                         compare: selectedBaselineId !== undefined ? (selectedBaselineId || undefined) : (compareId || undefined),
                         lens: activeLens,
@@ -1221,10 +1491,28 @@ export default function RunReportPage({
               </div>
             )}
 
-            {area === 'Summary' && hasArchive && !archiveModel.archiveError && (
+            {area === 'Verdict' && hasArchive && !archiveModel.archiveError && (
               <>
-                {report && <RunOutcomeSummary report={report} showPopulations={false} rootCauseSummary={liveRootCause} onRootCause={openRootCause} />}
-                <ReleaseReadinessSummary report={report} findings={annotations?.findings} showCoverage={false} />
+                {report && <RunOutcomeSummary report={report} showPopulations={false} rootCauseSummary={liveRootCause} onRootCause={openRootCause} confidenceLevel={confidenceSummary(report).level} />}
+                {/* The saved analyst assessment, read-only beside the computed verdict; editors change it under Review & sign-off. */}
+                <RunReportVerdictBanner readOnly report={report} annotations={annotations} loading={annotationsLoading} unavailable={Boolean(annotationsError)} />
+                {annotationsError && <p className="run-report-error" role="alert">{annotationsError}</p>}
+                {report && (
+                  <div className="run-report-verdict-charts">
+                    <div data-help-topic="sla-margin"><SlaMarginChart report={report} collapsed={chartCollapse} /></div>
+                    <div data-help-topic="run-shape">
+                      <RunShapeStrip
+                        history={timelineHistory}
+                        slaMs={goalConfig?.p95_latency_ms}
+                        errorLimitPct={goalConfig?.max_error_pct}
+                        runStartMs={runStartMs}
+                        onSelectWindow={openRunWindow}
+                      />
+                    </div>
+                  </div>
+                )}
+                <ReleaseReadinessSummary report={report} />
+                <RunReportFindings key={testId} findings={findings} onJump={jumpToFinding} notEvaluated={findingsNotEvaluated} />
                 {report && (
                   <RunReportGroupBreakdown
                     key={population}
@@ -1238,135 +1526,56 @@ export default function RunReportPage({
                     onSelectStage={inspectLoadStage}
                     viewState={viewState}
                     onViewStateChange={changeViewState}
+                    collapse={pageCollapse}
+                    populationLabel={populationLabel}
                   />
                 )}
-                <section className="run-report-panel run-report-next-steps">
-                  <h2>Findings and next steps</h2>
-                  <TimeAnatomyHeadline anatomy={report?.time_anatomy} onOpen={name => { selectActionInPopulation('transaction', name); setPendingFocus('[data-report-focus="time-anatomy"]') }} />
-                  {missedThroughputIntervals > 0 && (
-                    <p>
-                      Throughput fell short of target in {missedThroughputIntervals.toLocaleString()} {missedThroughputIntervals === 1 ? 'interval' : 'intervals'}.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Performance')}>
-                        Inspect timeline
-                      </button>
-                    </p>
-                  )}
-                  {report?.error_patterns?.length ? (
-                    <p>
-                      {report.error_patterns.length === 1 ? 'One error pattern was' : `${report.error_patterns.length.toLocaleString()} error patterns were`} captured across all populations.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Diagnostics')}>
-                        Investigate errors
-                      </button>
-                    </p>
-                  ) : (
-                    <p>{report ? 'No recurring error patterns were captured across all populations.' : 'Findings will appear when the report loads.'}</p>
-                  )}
-                  {report?.completeness && report.completeness.score_pct < 100 && (
-                    <p>
-                      Evidence coverage is {formatFixed(report.completeness.score_pct, 0)}%.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Setup', 'telemetry')}>
-                        Review evidence gaps
-                      </button>
-                    </p>
-                  )}
-                  {telemetryFailed && (
-                    <p>
-                      Telemetry stage health reported budget breaches during capture.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Setup', 'telemetry')}>
-                        Review telemetry health
-                      </button>
-                    </p>
-                  )}
-                  {continueOnErrorConflictCount > 0 && (
-                    <p>
-                      {continueOnErrorConflictCount.toLocaleString()} {continueOnErrorConflictCount === 1 ? 'group overrides' : 'groups override'} the scenario continue-on-error policy.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Setup', 'runtime')}>
-                        Review runtime conflicts
-                      </button>
-                    </p>
-                  )}
-                  {((report?.llm ?? report?.llm_inference)?.summary?.requests ?? (report?.llm ?? report?.llm_inference)?.total_requests ?? 0) > 0 && (
-                    <p>
-                      LLM inference diagnostics were captured for this run.{' '}
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Performance')}>
-                        View LLM diagnostics
-                      </button>
-                    </p>
-                  )}
-                  {annotations?.executive_narrative?.trim() && (
-                    <div className="run-report-commentary-summary">
-                      <strong>{REPORT_LENS_LABELS[activeLens]} commentary:</strong> <p>{annotations.executive_narrative}</p>
-                    </div>
-                  )}
-                  <div className="run-report-commentary-actions">
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowComposer(true)}>
-                      Edit commentary &amp; findings
-                    </button>
-                  </div>
-                </section>
-                {annotationsError && <p className="run-report-error" role="alert">{annotationsError}</p>}
-                <div id="run-report-verdict-anchor" tabIndex={-1}>
-                  <RunReportVerdictBanner
-                    report={report}
-                    annotations={annotations}
-                    status={verdictDraft.status}
-                    explanation={verdictDraft.explanation}
-                    saving={savingAnnotations || annotationsLoading}
-                    disabled={!annotations}
-                    onStatusChange={updateVerdictStatus}
-                    onExplanationChange={updateVerdictExplanation}
-                    onSaveOverride={saveOverride}
-                  />
-                </div>
-                <RunAnnotations
-                  key={`annotations-${testId}`}
-                  testId={testId}
-                  startedAt={test.started_at}
-                  canEdit={canPublishConfluence}
-                  onAnnotationsChange={setTimelineAnnotations}
-                  reloadKey={annotationReload}
-                  defaultCollapsedWhenEmpty
-                />
               </>
             )}
 
             {area === 'Performance' && hasArchive && (
               <>
-                <div className="run-report-subview-bar">
-                  <SegmentedControl<'all' | 'timeline' | 'slas' | 'breakdowns'>
-                    ariaLabel="Workload and SLA views"
-                    value={perfSubView}
-                    onChange={selectPerfSubView}
-                    options={[
-                      { value: 'all', label: 'All panels' },
-                      { value: 'timeline', label: 'Timeline & load' },
-                      { value: 'slas', label: 'SLAs & time anatomy' },
-                      { value: 'breakdowns', label: 'Breakdowns & dashboards' },
-                    ]}
-                  />
+                {report && <RunReportKpiScorecard kpis={kpis} />}
+                <div data-timeline="performance">
+                <SynchronizedTimeline
+                  startedAt={test.started_at}
+                  key={testId}
+                  runId={testId}
+                  baselineId={primaryCompareId}
+                  data={timelineHistory}
+                  annotations={timelineAnnotations}
+                  overlays={timelineOverlays}
+                  onOverlaySelect={selectTimelineOverlay}
+                  goalConfig={goalConfig}
+                  slaPoliciesByGroup={slaPoliciesByGroup}
+                  slaResults={archiveModel.archiveReport?.transaction_response_time_sla_results}
+                  loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading}
+                  error={archiveSummaryError || archiveResourceError}
+                  showBaseline={overlaysOn && Boolean(primaryCompareId && timelineHistory.some(point => point.baselineTps !== undefined))}
+                  viewState={viewState}
+                  onViewStateChange={changeViewState}
+                />
                 </div>
-                {report && (perfSubView === 'all' || perfSubView === 'timeline') && <RunReportKpiScorecard kpis={kpis} />}
-                {(perfSubView === 'all' || perfSubView === 'timeline') && (
-                  <SynchronizedTimeline
-                    startedAt={test.started_at}
-                    key={testId}
-                    runId={testId}
-                    baselineId={primaryCompareId}
-                    data={timelineHistory}
-                    annotations={timelineAnnotations}
-                    overlays={timelineOverlays}
-                    onOverlaySelect={selectTimelineOverlay}
-                    goalConfig={goalConfig}
-                    slaPoliciesByGroup={slaPoliciesByGroup}
-                    slaResults={archiveModel.archiveReport?.transaction_response_time_sla_results}
-                    loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading}
-                    error={archiveSummaryError || archiveResourceError}
-                    showBaseline={Boolean(primaryCompareId && timelineHistory.some(point => point.baselineTps !== undefined))}
-                    viewState={viewState}
-                    onViewStateChange={changeViewState}
+                {/* PT2.7: follows the timeline's transaction scope and zoom window, not a row selection.
+                    Mounted once the report is in, so its first request follows the report's. */}
+                {report && <div data-help-topic="latency-distribution">
+                  <p className="run-report-muted run-report-distribution-scope" data-testid="distribution-scope">
+                    Latency distribution for: <strong>{distributionTransaction ?? distributionAll}</strong>
+                    {!scopeApplies && (viewState.tx?.length ?? 0) > 0
+                      ? ' (the timeline\'s transaction scope applies to transactions only)'
+                      : (viewState.tx?.length ?? 0) > 1 ? ` (${viewState.tx!.length.toLocaleString()} transactions are selected on the timeline; choose one to see its own distribution)` : ''}
+                  </p>
+                  <LatencyDistribution
+                    testId={testId}
+                    population={distributionPopulation}
+                    name={distributionTransaction}
+                    from={eventWindow?.from}
+                    to={eventWindow?.to}
+                    slaMs={goalConfig?.p95_latency_ms}
+                    runStartMs={runStartMs}
                   />
-                )}
-                {(perfSubView === 'all' || perfSubView === 'slas') && (() => {
+                </div>}
+                {(() => {
                   const actionPopStats = reportPopulationActions(report, 'action')
                   const hasActionPopStats = Boolean(actionPopStats && Object.keys(actionPopStats).length > 0)
                   return (
@@ -1375,31 +1584,116 @@ export default function RunReportPage({
                       actionsStats={reportPopulationActions(report, population) ?? undefined}
                       responseTimeSlaResults={population === 'transaction' ? report?.transaction_response_time_sla_results : undefined}
                       population={population}
+                      collapse={pageCollapse}
+                      history={timelineHistory}
+                      groups={scoreboardGroups(report, population, pageCollapse)}
+                      viewState={viewState}
+                      onViewStateChange={changeViewState}
                       reportFocus="action-summary"
                       selectedAction={archiveModel.selectedArchiveAction}
-                      drilldownTransactions={archiveModel.archiveTransactions}
-                      loadingTransactions={archiveModel.archiveTransactionsLoading}
-                      hideDrilldown={!archiveModel.selectedArchiveAction}
+                      // A row's events are the Events card's, which the selection filters: no second pane here.
+                      hideDrilldown
                       onSelectAction={(name, group) => {
                         const targetPop = population === 'action' && !(report?.by_request?.[name] || (!report?.metric_populations && report?.by_action?.[name])) && report?.sla_rows?.[name]
                           ? slaPopulation
                           : (population === 'transaction' || population === 'action' ? population : slaPopulation)
                         selectActionInPopulation(targetPop, name, group || '')
+                        // After the selection, which clears it: a scoreboard row also filters the events.
+                        setExemplarFilterName(name)
                       }}
                     />
                   )
                 })()}
-                {(perfSubView === 'all' || perfSubView === 'timeline') && (
+                <MetricSlaScoreboard
+                  key={`metric-slas-${testId}`}
+                  results={metricSlaResults}
+                  selectedId={inspectorSelection?.kind === 'metric-sla' ? inspectorSelection.result.sla.id : undefined}
+                  onSelect={result => {
+                    setInspectorSelection({ kind: 'metric-sla', result })
+                    bumpDetailsFocus()
+                  }}
+                />
+                {scalability?.points?.length ? (
+                  <>
+                    <div data-report-focus="scalability" data-help-topic="scalability">
+                      <ScalabilityCurve scalability={scalability} onViewTable={openLoadImpactTable} />
+                    </div>
+                    {/* The heatmap is the curve's table view: collapsed under it, opened by "View as table" or a load-impact link. */}
+                    <details className="run-report-disclosure" id="load-impact" data-report-focus="load-impact" data-help-topic="load-impact">
+                      <summary><span className="rr-disclosure-title">Load impact by VUsers (table)</span></summary>
+                      <div className="rr-disclosure-body">{renderEvidence('load-impact')}</div>
+                    </details>
+                  </>
+                ) : (
                   <div id="load-impact" data-report-focus="load-impact">{renderEvidence('load-impact')}</div>
                 )}
-                {(perfSubView === 'all' || perfSubView === 'slas') && report?.time_anatomy && (
+                {hasProtocolActionBreakdowns && (() => {
+                  const soapOpCount = Object.keys(report?.by_soap_operation || {}).length
+                  const regionCount = Object.keys(report?.by_region || {}).length
+                  const netProfileCount = Object.keys(report?.by_network_profile || {}).length
+                  return (
+                    <details className="run-report-disclosure">
+                      <summary>
+                        <span className="rr-disclosure-title">Protocol, region, and network breakdowns</span>
+                        {(soapOpCount > 0 || regionCount > 0 || netProfileCount > 0) && (
+                          <span className="rr-disclosure-meta">
+                            {soapOpCount > 0 && <span className="rr-disclosure-pill muted">{soapOpCount} SOAP</span>}
+                            {regionCount > 0 && <span className="rr-disclosure-pill muted">{regionCount} regions</span>}
+                            {netProfileCount > 0 && <span className="rr-disclosure-pill muted">{netProfileCount} profiles</span>}
+                          </span>
+                        )}
+                      </summary>
+                      <div className="rr-disclosure-body">
+                        {renderEvidence('action-summary', { embedded: true, omitPrimaryActionTable: true, omitSoapFaults: true, omitSoapPayloadTrend: true })}
+                      </div>
+                    </details>
+                  )
+                })()}
+                {!hasBrowserEvidence ? (
+                  <JourneyRiskPanel testId={testId} collapsibleWhenUnconfigured />
+                ) : (
+                  <p className="run-report-muted">
+                    Browser journey risk and page breakdown live in the{' '}
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Browser')}>Browser</button> tab.
+                  </p>
+                )}
+                <MessagingProgressDiagnostics snapshot={report?.messaging_progress} />
+                <MessagingDiagnostics series={Object.entries(report?.by_action || {}).map(([name, stats]) => ({ name, messaging: stats.messaging }))} />
+                <RunReportLLMPanel report={report?.llm ?? report?.llm_inference} />
+                {test.project_id && (
+                  <RunReportProjectPanels
+                    key={`${testId}-${test.project_id}`}
+                    testId={testId}
+                    projectId={test.project_id}
+                    history={timelineHistory}
+                    properties={Object.keys(report?.by_property || {}).sort()}
+                    canManage={canManageTests}
+                  />
+                )}
+              </>
+            )}
+
+            {area === 'Time' && hasArchive && (
+              <>
+                {(report?.time_anatomy?.transactions?.length || report?.network_phases?.overall) ? (
+                  <div data-report-focus="time-anatomy" data-help-topic="time-anatomy-stack">
+                    <TimeAnatomyStack
+                      timeAnatomy={report?.time_anatomy}
+                      networkPhases={report?.network_phases}
+                      collapsed={chartCollapse}
+                      selected={archiveModel.selectedArchiveAction || undefined}
+                      onSelect={name => selectActionInPopulation('transaction', name, '', 'time')}
+                    />
+                  </div>
+                ) : null}
+                {report?.time_anatomy && (
                   <TransactionTimeAnatomy
                     testId={testId}
                     anatomy={report.time_anatomy}
                     selectedName={archiveModel.selectedArchiveAction}
                     lens={activeLens}
                     hideInlineRowPane={!rightRailCollapsed}
-                    onSelectName={name => selectActionInPopulation('transaction', name)}
+                    onSelectName={name => selectActionInPopulation('transaction', name, '', 'time')}
                     onInspectRequest={(transactionName, row) => {
                       if (row) {
                         setInspectorSelection({ kind: 'anatomy-request', transactionName, row })
@@ -1409,215 +1703,242 @@ export default function RunReportPage({
                     onOpenIteration={openIteration}
                   />
                 )}
-                {(perfSubView === 'all' || perfSubView === 'slas') && report && (
-                  (perfSubView === 'slas' || Boolean(iterationTarget)) ? (
-                    <IterationReplay testId={testId} index={report.iterations} target={iterationTarget} onTargetChange={setIterationTarget} />
-                  ) : (
-                    <details className="run-report-disclosure">
+                <div data-report-focus="connection-reuse" data-help-topic="connections">
+                  <ConnectionCard timeAnatomy={report?.time_anatomy} networkPhases={report?.network_phases} />
+                </div>
+                <div data-help-topic="payload"><PayloadCard timeline={report?.soap_payload_timeline} runStartMs={runStartMs} /></div>
+                <RootCausePanel
+                  testId={testId}
+                  model={rootCause}
+                  report={report}
+                  history={timelineHistory}
+                  historyLoading={archiveSummariesLoading || archiveResourcesLoading}
+                  canAnalyze={canPublishConfluence}
+                  baselineTestId={primaryCompareId || undefined}
+                  baselineName={baselineTest?.name}
+                  route={initialRootCause || {}}
+                  onRouteChange={navigateRootCause}
+                  liveSummary={liveRootCause}
+                  onCopyLink={/^https?:$/.test(window.location.protocol) ? () => void copyReportLink() : undefined}
+                  settingsHref={canManageProject ? settingsHref('analysis', effectiveHash) : undefined}
+                  monitorEvidenceHref={monitorEvidenceHref}
+                  monitorSourcesHref={monitorSourcesHref}
+                  hypothesisActions={hypothesisActions}
+                />
+                {/* PT2.10: the phases over time, on the shared zoom window. */}
+                {hasPhaseHistory && (
+                  <div data-help-topic="phases-over-time">
+                    {/* The tiles' run figures, weighted by request; the lane's legend means are per interval. */}
+                    {report?.network_phases?.overall && (
+                      <p className="run-report-muted" data-testid="phase-run-averages">
+                        Run averages per request: DNS {formatMetric('p95', report.network_phases.overall.avg_dns_ms)} · Connect {formatMetric('p95', report.network_phases.overall.avg_connect_ms)} · TLS {formatMetric('p95', report.network_phases.overall.avg_tls_ms)} · TTFB {formatMetric('p95', report.network_phases.overall.avg_ttfb_ms)}{phaseDownloadMs !== undefined && <> · Download {formatMetric('p95', phaseDownloadMs)}</>}{phaseUnsplitMs !== undefined && phaseUnsplitMs > 0 && <> · No TTFB (unsplit) {formatMetric('p95', phaseUnsplitMs)}</>}. The legend below gives each phase&apos;s mean of interval averages.
+                      </p>
+                    )}
+                    <SectionTimeline
+                      section="time"
+                      lanes={timelineGraphsDefaultIn('time')}
+                      startedAt={test.started_at}
+                      key={testId}
+                      runId={testId}
+                      data={timelineHistory}
+                      annotations={timelineAnnotations}
+                      loading={archiveSummariesLoading || archiveResourcesLoading}
+                      error={archiveSummaryError || archiveResourceError}
+                      viewState={viewState}
+                      onViewStateChange={changeViewState}
+                    />
+                  </div>
+                )}
+                {report && (iterationTarget ? (
+                  <IterationReplay testId={testId} index={report.iterations} target={iterationTarget} onTargetChange={setIterationTarget} />
+                ) : (
+                  <details className="run-report-disclosure">
+                    <summary>
+                      <span className="rr-disclosure-title">Iteration replay</span>
+                      {report.iterations?.iterations_total ? (
+                        <span className="rr-disclosure-meta">
+                          <span className="rr-disclosure-pill muted">{report.iterations.iterations_total.toLocaleString()} iterations</span>
+                        </span>
+                      ) : null}
+                    </summary>
+                    <div className="rr-disclosure-body">
+                      <IterationReplay embedded testId={testId} index={report.iterations} target={iterationTarget} onTargetChange={setIterationTarget} />
+                    </div>
+                  </details>
+                ))}
+                <RunReportDiagnostics part="network" report={report} phaseTiles={!hasPhaseHistory} />
+                {/* PT2.12: the way into individual samples; a click inspects one, a brush narrows the event list. */}
+                <div data-help-topic="exemplar-scatter">
+                  <ExemplarScatter
+                    testId={testId}
+                    population={population}
+                    name={exemplarFilterName || archiveModel.selectedArchiveAction || undefined}
+                    from={eventWindow?.from}
+                    to={eventWindow?.to}
+                    slaMs={goalConfig?.p95_latency_ms}
+                    runStartMs={eventsOrigin}
+                    selectedTraceId={inspectorSelection?.kind === 'exemplar' ? inspectorSelection.exemplar.trace_id : undefined}
+                    onInspect={(_traceId, exemplar) => {
+                      setInspectorSelection({ kind: 'exemplar', exemplar })
+                      bumpDetailsFocus()
+                    }}
+                    onBrush={eventsOrigin !== undefined ? span => changeViewState({ from: span.from, to: span.to }) : undefined}
+                  />
+                </div>
+                <ArchiveExemplarBrowser
+                  testId={testId}
+                  report={report}
+                  population={population}
+                  initialName={exemplarFilterName}
+                  selectedTraceId={inspectorSelection?.kind === 'exemplar' ? inspectorSelection.exemplar.trace_id : undefined}
+                  onInspectExemplar={exemplar => {
+                    setInspectorSelection({ kind: 'exemplar', exemplar })
+                    bumpDetailsFocus()
+                  }}
+                  source={eventsSource}
+                  onSourceChange={setEventsSourceChoice}
+                  archivedEvents={renderEvidence('transactions', { embedded: true })}
+                  timeWindow={eventWindow}
+                />
+                <BusinessKeyLookup
+                  key={`${testId}::${test.project_id || 'default'}`}
+                  testId={testId}
+                  projectId={test.project_id || 'default'}
+                  canLookup={canPublishConfluence}
+                  canApprove={canManageProject}
+                  settingsHref={canManageProject ? settingsHref('analysis', effectiveHash) : undefined}
+                  onReplayIteration={openIteration}
+                />
+                {(() => {
+                  const browserEvidenceBlock = (
+                    <details className="run-report-disclosure" data-help-topic="browser-evidence">
                       <summary>
-                        <span className="rr-disclosure-title">Iteration replay</span>
-                        {report.iterations?.iterations_total ? (
+                        <span className="rr-disclosure-title">Browser evidence</span>
+                        <span className="rr-disclosure-meta">
+                          <span className="rr-disclosure-pill muted">{hasBrowserEvidence ? 'Captured' : 'No browser VUsers'}</span>
+                        </span>
+                      </summary>
+                      <div className="rr-disclosure-body">
+                        {hasBrowserEvidence ? (
+                          <>
+                            <p>
+                              Browser findings, baseline comparison, interaction patterns, and resource drill-down are under{' '}
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Browser')}>Browser</button>.
+                            </p>
+                            {renderEvidence('report-browser-summary', { embedded: true })}
+                          </>
+                        ) : (
+                          <p className="run-report-muted">
+                            No browser VUsers or Web Vitals ran in this test. Open retained archive resource inspection below to inspect synthetic HARs or captured entries.
+                          </p>
+                        )}
+                        {renderEvidence('report-browser-resources', { embedded: true })}
+                      </div>
+                    </details>
+                  )
+                  const executionPathBlock = (
+                    <details className="run-report-disclosure" data-help-topic="execution-path-analysis">
+                      <summary>
+                        <span className="rr-disclosure-title">Execution path analysis</span>
+                        {archiveModel.archiveAnalysis?.graph?.nodes?.length ? (
                           <span className="rr-disclosure-meta">
-                            <span className="rr-disclosure-pill muted">{report.iterations.iterations_total.toLocaleString()} iterations</span>
+                            <span className="rr-disclosure-pill muted">{archiveModel.archiveAnalysis.graph.nodes.length} nodes</span>
                           </span>
                         ) : null}
                       </summary>
                       <div className="rr-disclosure-body">
-                        <IterationReplay embedded testId={testId} index={report.iterations} target={iterationTarget} onTargetChange={setIterationTarget} />
+                        {renderEvidence('report-analysis', { embedded: true })}
                       </div>
                     </details>
                   )
-                )}
-                {(perfSubView === 'all' || perfSubView === 'breakdowns') && (
-                  <>
-                    {hasProtocolActionBreakdowns && (() => {
-                      const soapOpCount = Object.keys(report?.by_soap_operation || {}).length
-                      const regionCount = Object.keys(report?.by_region || {}).length
-                      const netProfileCount = Object.keys(report?.by_network_profile || {}).length
-                      if (perfSubView === 'breakdowns') {
-                        return (
-                          <section className="run-report-panel">
-                            <h2>Protocol, region, and network breakdowns</h2>
-                            {renderEvidence('action-summary', { embedded: true, omitPrimaryActionTable: true })}
-                          </section>
-                        )
-                      }
-                      return (
-                        <details className="run-report-disclosure">
-                          <summary>
-                            <span className="rr-disclosure-title">Protocol, region, and network breakdowns</span>
-                            {(soapOpCount > 0 || regionCount > 0 || netProfileCount > 0) && (
-                              <span className="rr-disclosure-meta">
-                                {soapOpCount > 0 && <span className="rr-disclosure-pill muted">{soapOpCount} SOAP</span>}
-                                {regionCount > 0 && <span className="rr-disclosure-pill muted">{regionCount} regions</span>}
-                                {netProfileCount > 0 && <span className="rr-disclosure-pill muted">{netProfileCount} profiles</span>}
-                              </span>
-                            )}
-                          </summary>
-                          <div className="rr-disclosure-body">
-                            {renderEvidence('action-summary', { embedded: true, omitPrimaryActionTable: true })}
-                          </div>
-                        </details>
-                      )
-                    })()}
-                    <ImportedDashboardPanels test={test} baselineTest={baselineReadyTest} />
-                    {!hasBrowserEvidence ? (
-                      <JourneyRiskPanel testId={testId} collapsibleWhenUnconfigured />
-                    ) : (
-                      <p className="run-report-muted">
-                        Browser journey risk and page breakdown live in the{' '}
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Browser')}>Browser</button> tab.
-                      </p>
-                    )}
-                    <MessagingProgressDiagnostics snapshot={report?.messaging_progress} />
-                    <MessagingDiagnostics series={Object.entries(report?.by_action || {}).map(([name, stats]) => ({ name, messaging: stats.messaging }))} />
-                    <RunReportLLMPanel report={report?.llm ?? report?.llm_inference} />
-                    {test.project_id && (
-                      <RunReportProjectPanels
-                        key={`${testId}-${test.project_id}`}
-                        testId={testId}
-                        projectId={test.project_id}
-                        history={timelineHistory}
-                        properties={Object.keys(report?.by_property || {}).sort()}
-                        canManage={canManageTests}
-                      />
-                    )}
-                  </>
-                )}
+                  return hasBrowserEvidence ? <>{browserEvidenceBlock}{executionPathBlock}</> : <>{executionPathBlock}{browserEvidenceBlock}</>
+                })()}
               </>
             )}
 
-            {area === 'Diagnostics' && hasArchive && (
+            {area === 'Errors' && hasArchive && report && (errorsSection === 'none' ? (
+              // PT2.13: nothing broke, so the section is one line.
+              <p className="run-report-panel run-report-errors-none" data-testid="errors-none">{noErrorsSentence(report)}</p>
+            ) : (
               <>
-                <div className="run-report-subview-bar">
-                  <SegmentedControl<'all' | 'rca' | 'exemplars' | 'lookup'>
-                    ariaLabel="Diagnostics views"
-                    value={diagSubView}
-                    onChange={selectDiagSubView}
-                    options={[
-                      { value: 'all', label: 'All diagnostics' },
-                      { value: 'rca', label: 'Root cause & errors' },
-                      { value: 'exemplars', label: 'Exemplars & records' },
-                      { value: 'lookup', label: 'Lookup & forensics' },
-                    ]}
+                <div data-help-topic="error-timeline">
+                  <SectionTimeline
+                    section="errors"
+                    lanes={['errorTypes', 'errors']}
+                    startedAt={test.started_at}
+                    key={testId}
+                    runId={testId}
+                    data={timelineHistory}
+                    annotations={timelineAnnotations}
+                    goalConfig={goalConfig}
+                    loading={archiveSummariesLoading || archiveResourcesLoading}
+                    error={archiveSummaryError || archiveResourceError}
+                    viewState={viewState}
+                    onViewStateChange={changeViewState}
                   />
                 </div>
-                {(diagSubView === 'all' || diagSubView === 'rca') && (
-                  <>
-                    <RootCausePanel
-                      testId={testId}
-                      model={rootCause}
-                      report={report}
-                      history={timelineHistory}
-                      historyLoading={archiveSummariesLoading || archiveResourcesLoading}
-                      canAnalyze={canPublishConfluence}
-                      baselineTestId={primaryCompareId || undefined}
-                      baselineName={baselineTest?.name}
-                      route={initialRootCause || {}}
-                      onRouteChange={navigateRootCause}
-                      liveSummary={liveRootCause}
-                      onCopyLink={/^https?:$/.test(window.location.protocol) ? () => void copyReportLink() : undefined}
-                      settingsHref={canManageProject ? settingsHref('analysis', effectiveHash) : undefined}
-                      monitorEvidenceHref={monitorEvidenceHref}
-                      monitorSourcesHref={monitorSourcesHref}
-                      hypothesisActions={hypothesisActions}
-                    />
-                    <RunReportDiagnostics report={report} />
-                    {renderEvidence('report-error-patterns')}
-                  </>
-                )}
-                {(diagSubView === 'all' || diagSubView === 'exemplars') && (
-                  <>
-                    <ArchiveExemplarBrowser
-                      testId={testId}
-                      report={report}
-                      population={population}
-                      initialName={exemplarFilterName}
-                      selectedTraceId={inspectorSelection?.kind === 'exemplar' ? inspectorSelection.exemplar.trace_id : undefined}
-                      onInspectExemplar={exemplar => {
-                        setInspectorSelection({ kind: 'exemplar', exemplar })
-                        bumpDetailsFocus()
-                      }}
-                    />
-                    <div data-report-focus="transaction-drilldown">{renderEvidence('transactions')}</div>
-                  </>
-                )}
-                {(diagSubView === 'all' || diagSubView === 'lookup') && (
-                  <>
-                    <BusinessKeyLookup
-                      key={`${testId}::${test.project_id || 'default'}`}
-                      testId={testId}
-                      projectId={test.project_id || 'default'}
-                      canLookup={canPublishConfluence}
-                      canApprove={canManageProject}
-                      settingsHref={canManageProject ? settingsHref('analysis', effectiveHash) : undefined}
-                      onReplayIteration={openLookupIteration}
-                      onResultsReset={closeLookupIteration}
-                    />
-                    {lookupIterationTarget && report && (
-                      <IterationReplay testId={testId} index={report.iterations} target={lookupIterationTarget} onTargetChange={setLookupIterationTarget} />
-                    )}
-                    {(() => {
-                      const browserEvidenceBlock = (
-                        <details className="run-report-disclosure" data-help-topic="browser-evidence">
-                          <summary>
-                            <span className="rr-disclosure-title">Browser evidence</span>
-                            <span className="rr-disclosure-meta">
-                              <span className="rr-disclosure-pill muted">{hasBrowserEvidence ? 'Captured' : 'No browser VUsers'}</span>
-                            </span>
-                          </summary>
-                          <div className="rr-disclosure-body">
-                            {hasBrowserEvidence ? (
-                              <>
-                                <p>
-                                  Browser findings, baseline comparison, interaction patterns, and resource drill-down are under{' '}
-                                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Browser')}>Browser</button>.
-                                </p>
-                                {renderEvidence('report-browser-summary', { embedded: true })}
-                              </>
-                            ) : (
-                              <p className="run-report-muted">
-                                No browser VUsers or Web Vitals ran in this test. Open retained archive resource inspection below to inspect synthetic HARs or captured entries.
-                              </p>
-                            )}
-                            {renderEvidence('report-browser-resources', { embedded: true })}
-                          </div>
-                        </details>
-                      )
-                      const executionPathBlock = diagSubView === 'lookup' ? (
-                        <section className="run-report-panel" data-help-topic="execution-path-analysis">
-                          <h2>Execution path analysis</h2>
-                          {renderEvidence('report-analysis', { embedded: true })}
-                        </section>
-                      ) : (
-                        <details className="run-report-disclosure" data-help-topic="execution-path-analysis">
-                          <summary>
-                            <span className="rr-disclosure-title">Execution path analysis</span>
-                            {archiveModel.archiveAnalysis?.graph?.nodes?.length ? (
-                              <span className="rr-disclosure-meta">
-                                <span className="rr-disclosure-pill muted">{archiveModel.archiveAnalysis.graph.nodes.length} nodes</span>
-                              </span>
-                            ) : null}
-                          </summary>
-                          <div className="rr-disclosure-body">
-                            {renderEvidence('report-analysis', { embedded: true })}
-                          </div>
-                        </details>
-                      )
-                      return hasBrowserEvidence ? (
+                <div data-report-focus="error-patterns">{renderEvidence('report-error-patterns')}</div>
+                {/* SOAP faults by code and category, and their trend: errors, not workload. */}
+                {renderEvidence('report-soap-faults', { embedded: true })}
+                <p className="run-report-muted">
+                  The events behind these errors are in the Events card.{' '}
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={openFailedEvents}>Show failed events</button>
+                </p>
+              </>
+            ))}
+
+            {area === 'Infrastructure' && hasArchive && (
+              <>
+                {/* Load generators: resource peaks and host facts, then their lanes on the run's time axis. */}
+                <RunReportDiagnostics part="generators" report={report} />
+                <div data-help-topic="generator-lanes">
+                  <SectionTimeline
+                    section="infrastructure"
+                    lanes={['cpu', 'memory', 'network', 'disk', 'gc']}
+                    startedAt={test.started_at}
+                    key={testId}
+                    runId={testId}
+                    data={timelineHistory}
+                    annotations={timelineAnnotations}
+                    loading={archiveSummariesLoading || archiveResourcesLoading}
+                    error={archiveSummaryError || archiveResourceError}
+                    viewState={viewState}
+                    onViewStateChange={changeViewState}
+                  />
+                </div>
+                {/* System under test: monitor evidence and imported dashboards, or a caveat that it was not observed. */}
+                <section className="run-report-sut" aria-label="System under test" data-report-focus="monitor-evidence" data-help-topic="system-under-test">
+                  <div className="run-report-section-heading">
+                    <div>
+                      <h2>System under test</h2>
+                      {(sutState === 'observed' || importedDashboardsPresent === true) && <p>Server-side monitoring captured over the run window.</p>}
+                    </div>
+                  </div>
+                  {sutState && sutState !== 'observed' && importedDashboardsPresent === false && (
+                    <div className="run-report-panel run-report-sut-caveat" role="note">
+                      <p>{sutState === 'no-data'
+                        ? 'Server-side monitoring was configured but returned no data. Server resources were not observed in this run.'
+                        : 'No server-side monitoring was attached. Server resources were not observed in this run.'}</p>
+                      <a className="btn btn-ghost btn-sm" href={monitoringSetupHref}>{sutState === 'no-data' ? 'Review monitoring sources' : 'Set up monitoring sources'}</a>
+                    </div>
+                  )}
+                  {/* Observed, but by evidence this band does not draw (target metrics on resource samples, say): say where it is. */}
+                  {sutState === 'observed' && !hasMonitorEvidence && importedDashboardsPresent === false && (
+                    <div className="run-report-muted" data-testid="sut-evidence-elsewhere">
+                      {sutTiers.length > 0 && (
+                        <p>Server-side data was captured ({sutTiers.map(tier => `${tier.label}: ${(tier.count ?? 0).toLocaleString()}`).join(', ')}). It is in the archive's evidence files under Setup &amp; evidence, Raw evidence downloads.</p>
+                      )}
+                      {archivedDashboards.length > 0 && (
                         <>
-                          {browserEvidenceBlock}
-                          {executionPathBlock}
+                          <p>Imported dashboard panels were frozen with this report, but their live snapshot is no longer available here. Their summaries are in the Executive and Engineer exports (Imported dashboard panels):</p>
+                          <ul>{archivedDashboards.map((dashboard, index) => <li key={`${dashboard.title}-${index}`}>{dashboard.title || 'Dashboard'}: {dashboard.panels.map(panel => panel.title).filter(Boolean).join(', ') || `${dashboard.panels.length} panels`}</li>)}</ul>
                         </>
-                      ) : (
-                        <>
-                          {executionPathBlock}
-                          {browserEvidenceBlock}
-                        </>
-                      )
-                    })()}
-                  </>
-                )}
+                      )}
+                    </div>
+                  )}
+                  {hasMonitorEvidence && renderEvidence('report-monitor-evidence', { embedded: true })}
+                  <ImportedDashboardPanels test={test} baselineTest={baselineReadyTest} onAvailabilityChange={setImportedDashboardsPresent} />
+                </section>
               </>
             )}
 
@@ -1627,7 +1948,7 @@ export default function RunReportPage({
                 projectId={test.project_id || 'default'}
                 canEvaluate={canPublishConfluence}
                 rootCause={rootCause}
-                onOpenDiagnostics={() => setArea('Diagnostics')}
+                onOpenDiagnostics={() => setArea('Time')}
                 hasArchive={hasArchive}
                 test={test}
                 report={report}
@@ -1669,7 +1990,7 @@ export default function RunReportPage({
                     )}
                   </>
                 ) : hasArchive ? (
-                  <>
+                  <div data-report-focus="telemetry" className="run-report-area-content">
                     <TelemetryAcceptanceVerdict verdict={report?.telemetry_acceptance} />
                     <TelemetryStageDistributions
                       archived
@@ -1683,7 +2004,7 @@ export default function RunReportPage({
                         <RunMetricPopulations report={report} />
                       </section>
                     )}
-                    {renderEvidence('report-metadata', { deduplicateExecutionMetadata: true, embedded: true })}
+                    {renderEvidence('report-metadata', { deduplicateExecutionMetadata: true, embedded: true, omitMonitorEvidence: true })}
                     <section className="run-report-panel">
                       <h2>Raw evidence downloads</h2>
                       {renderEvidence('report-assets', { embedded: true, onDownloadBundle: () => { void archiveModel.onDownloadArchive() } })}
@@ -1701,7 +2022,7 @@ export default function RunReportPage({
                         {renderEvidence('report-summary-timeline', { embedded: true })}
                       </div>
                     </details>
-                  </>
+                  </div>
                 ) : (
                   <RunExecutionDetails
                     manifestModel={manifestModel}
@@ -1716,7 +2037,7 @@ export default function RunReportPage({
               </>
             )}
 
-            {!hasArchive && area === 'Summary' && (
+            {!hasArchive && area === 'Verdict' && (
               <>
                 <RunExecutionFacts test={test} report={null} manifest={manifestModel.manifest} />
                 <section className="run-report-panel">
@@ -1734,8 +2055,9 @@ export default function RunReportPage({
               </>
             )}
             {!hasArchive && area === 'Comparison' && <p>Baseline comparison requires saved transaction and resource archives. Check archive availability above.</p>}
+            {!hasArchive && (area === 'Errors' || area === 'Infrastructure') && <p>This section reads the run&apos;s archive. Check archive availability above.</p>}
             {!hasArchive && area === 'Performance' && <RetainedRunMetrics test={test} />}
-            {!hasArchive && area === 'Diagnostics' && (
+            {!hasArchive && area === 'Time' && (
               <>
                 <RetainedRunDiagnostics test={test} />
                 <RunExecutionDetails
@@ -1754,10 +2076,6 @@ export default function RunReportPage({
 
         <RunReportRightRail
           test={test}
-          resolvedStatus={resolvedStatus}
-          report={report}
-          manifest={manifestModel.manifest}
-          annotations={annotations}
           selection={inspectorSelection}
           onClearSelection={() => setInspectorSelection(null)}
           slaRows={slaRows}
@@ -1767,33 +2085,27 @@ export default function RunReportPage({
           loadingTransactions={archiveModel.archiveTransactionsLoading}
           collapsed={rightRailCollapsed}
           onToggleCollapsed={toggleRightRail}
+          onOpen={() => setRightRailCollapsed(false)}
           detailsFocusTrigger={detailsFocusTrigger}
           helpFocusTrigger={helpFocusTrigger}
           defaultHelpTopic={defaultHelpTopic}
           activeHelpTopic={activeHelpTopic}
           onClearHelpTopic={() => setActiveHelpTopicId(null)}
           currentHash={effectiveHash}
-          onEditScript={onEditScript}
-          onOpenScenario={onOpenScenario}
-          onOpenNotes={() => setShowNotes(true)}
-          onOpenExport={() => setShowExport(true)}
-          onEditSignOff={() => {
-            setArea('Summary')
-            setPendingFocus('#run-report-verdict-anchor')
-          }}
           onFocusTimeAnatomy={txName => {
-            selectActionInPopulation('transaction', txName)
+            selectActionInPopulation('transaction', txName, '', 'time')
             setPendingFocus('[data-report-focus="time-anatomy"]')
           }}
           onOpenExemplars={(txName, targetPopulation) => {
             const nextPopulation = targetPopulation && (report?.metric_populations?.[targetPopulation]?.transactions ?? 0) > 0 ? targetPopulation : undefined
             if (nextPopulation) setPopulationChoice(nextPopulation)
             setExemplarFilterName(txName || '')
-            selectDiagSubView(area === 'Diagnostics' && diagSubView === 'lookup' ? 'exemplars' : 'all')
-            setArea('Diagnostics', 'runtime', nextPopulation)
-            setPendingFocus('[data-report-focus="exemplars"]')
+            setEventsSourceChoice('exemplars')
+            setArea('Time', setupSubView, nextPopulation)
+            setPendingFocus('[data-report-focus="transaction-drilldown"]')
           }}
           onOpenEventDrilldown={(txName, group, targetPopulation) => {
+            if (txName || group) explicitSelectionRun.current = testId
             const nextPopulation = targetPopulation && (report?.metric_populations?.[targetPopulation]?.transactions ?? 0) > 0 ? targetPopulation : undefined
             if (nextPopulation) setPopulationChoice(nextPopulation)
             if (txName) {
@@ -1803,11 +2115,11 @@ export default function RunReportPage({
               archiveModel.onSelectedArchiveGroupChange(group)
               archiveModel.onSelectedArchiveActionChange('')
             }
-            selectDiagSubView(area === 'Diagnostics' && diagSubView === 'lookup' ? 'exemplars' : 'all')
-            setArea('Diagnostics', 'runtime', nextPopulation)
+            setExemplarFilterName(txName || '')
+            setEventsSourceChoice('archived')
+            setArea('Time', setupSubView, nextPopulation)
             setPendingFocus('[data-report-focus="transaction-drilldown"]')
           }}
-          onOpenSetupEvidence={subView => setArea('Setup', subView || 'runtime')}
           onOpenComparisonDetail={row => {
             setArea('Comparison')
             setComparisonDetailRequest(prev => ({ row, seq: (prev?.seq ?? 0) + 1 }))
@@ -1839,6 +2151,18 @@ export default function RunReportPage({
         />
       )}
 
+      {hasArchive && (
+        <SlideOverDrawer
+          open={showCompareSettings}
+          title="Comparison settings"
+          subtitle="Load alignment, thresholds and mappings for the baseline comparison. Apply to evaluate them; Details on the Compare bar shows the results."
+          widthPx={560}
+          onClose={() => setShowCompareSettings(false)}
+        >
+          <div ref={setCompareSettingsHost} />
+        </SlideOverDrawer>
+      )}
+
       {showNotes && (
         <TestNotesDialog
           testId={testId}
@@ -1847,6 +2171,87 @@ export default function RunReportPage({
           onClose={() => { setShowNotes(false); setNoteDraft('') }}
         />
       )}
+      {hasArchive && (
+        <SlideOverDrawer
+          open={showReview}
+          title={reviewLabel}
+          subtitle={canPublishConfluence
+            ? 'The analyst assessment, commentary and timeline annotations. The Verdict section shows the saved assessment beside the computed verdict.'
+            : 'The analyst assessment, commentary and timeline annotations, to read.'}
+          busy={savingAnnotations || annotationsBusy}
+          hasUnsavedChanges={verdictDirty || annotationDraftDirty}
+          discardMessage="Discard the unsaved assessment or annotation and close?"
+          widthPx={560}
+          onClose={() => {
+            // Closing after the prompt drops the draft: what the drawer shows is what is saved.
+            discardVerdictDraft()
+            setAnnotationDraftDirty(false)
+            setAnnotationsBusy(false)
+            setShowReview(false)
+          }}
+        >
+          <div className="run-report-review-drawer">
+            {canPublishConfluence ? (
+              <RunReportVerdictBanner
+                report={report}
+                annotations={annotations}
+                status={verdictDraft.status}
+                explanation={verdictDraft.explanation}
+                saving={savingAnnotations || annotationsLoading}
+                disabled={!annotations}
+                onStatusChange={updateVerdictStatus}
+                onExplanationChange={updateVerdictExplanation}
+                onSaveOverride={saveOverride}
+              />
+            ) : (
+              <RunReportVerdictBanner readOnly report={report} annotations={annotations} loading={annotationsLoading} unavailable={Boolean(annotationsError)} />
+            )}
+            {annotationsError && <p className="run-report-error" role="alert">{annotationsError}</p>}
+            <section className="run-report-panel run-report-commentary-summary" aria-label="Commentary">
+              <h3>{REPORT_LENS_LABELS[activeLens]} commentary</h3>
+              {annotations?.executive_narrative?.trim() ? (
+                <>
+                  {/* A saved narrative keeps the population it was written for. */}
+                  {annotations.narrative_population && annotations.narrative_population !== population && (
+                    <span className="ux-type-chip">written for {populationLabels[annotations.narrative_population as MetricPopulation] ?? annotations.narrative_population}</span>
+                  )}
+                  <p>{annotations.executive_narrative}</p>
+                </>
+              ) : (
+                <p className="run-report-muted">No commentary yet.</p>
+              )}
+              {canPublishConfluence && <div className="run-report-commentary-actions">
+                {/* The composer opens over the page; an unsaved assessment stays in this drawer's draft. */}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={async () => {
+                    if (annotationDraftDirty && !(await confirmAction('Discard the unsaved timeline annotation and open the commentary editor?', { title: 'Discard changes', confirmLabel: 'Discard', destructive: true }))) return
+                    setAnnotationDraftDirty(false)
+                    setAnnotationsBusy(false)
+                    setShowReview(false)
+                    setShowComposer(true)
+                  }}
+                >
+                  Edit commentary &amp; findings
+                </button>
+              </div>}
+            </section>
+            <RunAnnotations
+              key={`annotations-${testId}`}
+              testId={testId}
+              startedAt={test.started_at}
+              canEdit={canPublishConfluence}
+              onAnnotationsChange={setTimelineAnnotations}
+              onDraftChange={setAnnotationDraftDirty}
+              onBusyChange={setAnnotationsBusy}
+              reloadKey={annotationReload}
+              defaultCollapsedWhenEmpty
+            />
+          </div>
+        </SlideOverDrawer>
+      )}
+
       {showComposer && (
         <ReportComposer
           comparisonId={initialComparisonId}

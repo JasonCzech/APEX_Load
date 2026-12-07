@@ -114,6 +114,20 @@ func (c *boundedArchiveCache[T]) getOrLoadContext(ctx context.Context, key strin
 	}
 }
 
+// peek returns the cached value for key without loading it, or nil. It
+// neither waits for an in-flight load nor changes the LRU order.
+func (c *boundedArchiveCache[T]) peek(key string) *T {
+	if key == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if element := c.items[key]; element != nil {
+		return element.Value.(*boundedArchiveCacheEntry[T]).value
+	}
+	return nil
+}
+
 // getOrLoadShared is getOrLoadContext for a load nobody else needs once its
 // callers are gone: the load runs under its own context, which no single
 // caller can cancel, and it is canceled when the last waiting caller leaves.

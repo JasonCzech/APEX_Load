@@ -510,6 +510,18 @@ func (s *Server) handleGetRunArchiveSummaries(w http.ResponseWriter, r *http.Req
 
 func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Request) {
 	extendArtifactWriteDeadline(w)
+	// definition= selects the content like profile= (EX1.4); a bad one is
+	// refused before the archive is read.
+	definitionProfile, definition, hasDefinition, ok := reportDefinitionProfileFromQuery(w, r)
+	if !ok {
+		return
+	}
+	resolveProfile := func(profileID string) (RunArchiveReportProfile, bool) {
+		if hasDefinition {
+			return definitionProfile, true
+		}
+		return lookupRunArchiveReportProfile(profileID)
+	}
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
 		return
@@ -520,7 +532,9 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to build archive report: "+err.Error())
 		return
 	}
-	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("profile")), "audit") {
+	// The audit integrity check keys on the rendered base profile, so a
+	// definition over the audit profile verifies the archive too.
+	if reportRequestNeedsIntegrity(r, definition, hasDefinition) {
 		report.Integrity = verifyRunArchiveIntegrity(record, report.Manifest)
 	}
 	// The report is now a memory snapshot. Release before cross-run enrichment
@@ -530,18 +544,23 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	if selectedPopulation == "" && hasDefinition {
+		selectedPopulation = definition.Population
+	}
 	report.SelectedPopulation = selectedPopulation
 	if !s.attachSelectedBaselineComparison(w, r, report, r.URL.Query().Get("comparison_id")) {
 		return
 	}
 	switch queryFormat(r) {
 	case "analysis_zip":
-		profile, ok := lookupRunArchiveReportProfile(r.URL.Query().Get("profile"))
+		profile, ok := resolveProfile(r.URL.Query().Get("profile"))
 		if !ok {
 			writeError(w, http.StatusBadRequest, "unknown report profile")
 			return
 		}
-		s.enrichArchiveReportForProfile(r.Context(), report, profile.ID)
+		// The analysis tables are per entity, not per section: a definition
+		// writes its base profile's tables.
+		s.enrichArchiveReportForResolvedProfile(r.Context(), report, profile)
 		testID := r.PathValue("id")
 		annotations, err := resolveReportAnnotations(s.store, report, testID, profile.ID)
 		if err != nil {
@@ -565,13 +584,13 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		return
 	case "csv":
 		testID := r.PathValue("id")
-		profile, ok := lookupRunArchiveReportProfile(r.URL.Query().Get("profile"))
+		profile, ok := resolveProfile(r.URL.Query().Get("profile"))
 		if !ok {
 			writeError(w, http.StatusBadRequest, "unknown report profile")
 			return
 		}
 		profileID := profile.ID
-		s.enrichArchiveReportForProfile(r.Context(), report, profileID)
+		s.enrichArchiveReportForResolvedProfile(r.Context(), report, profile)
 		annotations, err := resolveReportAnnotations(s.store, report, testID, profileID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to load report commentary: "+err.Error())
@@ -580,7 +599,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		manifest := s.reportTestManifest(testID)
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", "attachment; filename=\"apexload-archive-report-"+sanitizeFilename(testID)+"-"+profileID+".csv\"")
-		if err := writeRunArchiveReportCSVWithProfileAndAnnotations(report, w, profileID, annotations, manifest); err != nil {
+		if err := writeRunArchiveReportCSVForProfile(report, w, profile, annotations, manifest); err != nil {
 			if strings.Contains(err.Error(), "unknown report profile") {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
@@ -590,7 +609,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		return
 	case "pdf":
 		profileID := r.URL.Query().Get("profile")
-		profile, ok := lookupRunArchiveReportProfile(profileID)
+		profile, ok := resolveProfile(profileID)
 		if !ok {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown report profile %q", profileID))
 			return
@@ -599,7 +618,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("report profile %q does not support pdf export", profile.ID))
 			return
 		}
-		s.enrichArchiveReportForProfile(r.Context(), report, profile.ID)
+		s.enrichArchiveReportForResolvedProfile(r.Context(), report, profile)
 		testID := r.PathValue("id")
 		annotations, err := resolveReportAnnotations(s.store, report, testID, profile.ID)
 		if err != nil {
@@ -610,11 +629,11 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		var pdfBody bytes.Buffer
 		// Prefer printing the HTML report so the PDF matches it; fall back to the
 		// built-in text renderer when headless Chromium is not available.
-		if rendered, err := reportPDFChromiumRenderer(report, profile.ID, annotations, manifest); err == nil {
+		if rendered, err := reportPDFChromiumRenderer(report, profile, annotations, manifest); err == nil {
 			pdfBody.Write(rendered)
 		} else {
 			slog.Warn("archive report pdf: chromium render unavailable, using built-in renderer", "test", testID, "err", err)
-			if err := writeRunArchiveReportPDFWithProfileAndAnnotations(report, &pdfBody, profile.ID, annotations, manifest); err != nil {
+			if err := writeRunArchiveReportPDFForProfile(report, &pdfBody, profile, annotations, manifest); err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to write archive report pdf: "+err.Error())
 				return
 			}
@@ -626,7 +645,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		return
 	case "docx":
 		profileID := r.URL.Query().Get("profile")
-		profile, ok := lookupRunArchiveReportProfile(profileID)
+		profile, ok := resolveProfile(profileID)
 		if !ok {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown report profile %q", profileID))
 			return
@@ -635,7 +654,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("report profile %q does not support docx export", profile.ID))
 			return
 		}
-		s.enrichArchiveReportForProfile(r.Context(), report, profile.ID)
+		s.enrichArchiveReportForResolvedProfile(r.Context(), report, profile)
 		testID := r.PathValue("id")
 		annotations, err := resolveReportAnnotations(s.store, report, testID, profile.ID)
 		if err != nil {
@@ -644,7 +663,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		}
 		manifest := s.reportTestManifest(testID)
 		var document bytes.Buffer
-		if err := writeRunArchiveReportDOCXWithProfileAndAnnotations(report, &document, profile.ID, annotations, manifest); err != nil {
+		if err := writeRunArchiveReportDOCXForProfile(report, &document, profile, annotations, manifest); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to write archive report docx: "+err.Error())
 			return
 		}
@@ -1100,6 +1119,10 @@ func archiveComparisonRunStartedAt(run archiveComparisonRunWithStart) time.Time 
 
 func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request) {
 	extendArtifactWriteDeadline(w)
+	definitionProfile, definition, hasDefinition, ok := reportDefinitionProfileFromQuery(w, r)
+	if !ok {
+		return
+	}
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
 		return
@@ -1110,7 +1133,7 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to build archive report: "+err.Error())
 		return
 	}
-	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("profile")), "audit") {
+	if reportRequestNeedsIntegrity(r, definition, hasDefinition) {
 		report.Integrity = verifyRunArchiveIntegrity(record, report.Manifest)
 	}
 	// The report is now a memory snapshot. Release before cross-run enrichment
@@ -1120,18 +1143,29 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	if selectedPopulation == "" && hasDefinition {
+		selectedPopulation = definition.Population
+	}
 	report.SelectedPopulation = selectedPopulation
 	if !s.attachSelectedBaselineComparison(w, r, report, r.URL.Query().Get("comparison_id")) {
 		return
 	}
-	profile := r.URL.Query().Get("profile")
-	if profile == "" {
-		profile = "engineer"
+	profileID := r.URL.Query().Get("profile")
+	if profileID == "" {
+		profileID = "engineer"
+	}
+	resolved := definitionProfile
+	if !hasDefinition {
+		var known bool
+		if resolved, known = lookupRunArchiveReportProfile(profileID); !known {
+			writeError(w, http.StatusBadRequest, "failed to render archive report: "+fmt.Sprintf("unknown report profile %q", profileID))
+			return
+		}
 	}
 	// Attach the cross-run and storage-backed sections before rendering, each
 	// only for profiles that display it.
-	s.enrichArchiveReportForProfile(r.Context(), report, profile)
-	annotations, err := resolveReportAnnotations(s.store, report, r.PathValue("id"), profile)
+	s.enrichArchiveReportForResolvedProfile(r.Context(), report, resolved)
+	annotations, err := resolveReportAnnotations(s.store, report, r.PathValue("id"), resolved.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load report commentary: "+err.Error())
 		return
@@ -1140,7 +1174,7 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 	// a failure (e.g. an archived run whose live state is gone) must not block
 	// the report, so the renderer degrades to an "unavailable" note on nil.
 	manifest := s.reportTestManifest(r.PathValue("id"))
-	html, err := renderRunArchiveHTMLReportWithAnnotations(report, profile, annotations, manifest)
+	html, err := renderRunArchiveHTMLReportForProfile(report, resolved, annotations, manifest)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to render archive report: "+err.Error())
 		return

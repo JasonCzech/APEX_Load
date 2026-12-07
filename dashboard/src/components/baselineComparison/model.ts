@@ -1,5 +1,6 @@
 import { apiFetch, request } from '../../hooks/apiClient'
 import type { MessagingSummary, TransactionResponseTimeSLAResult } from '../../types'
+import { formatMetricSlaValue, metricSlaComparatorText, metricSlaStatisticLabel } from '../metricSlaModel'
 
 export interface ComparisonPolicy {
   revision: number
@@ -84,6 +85,7 @@ export interface ComparisonSnapshot {
  telemetry_comparisons?: TelemetryComparison[]
  browser_documents?: BrowserDocumentComparison[]
  browser_soft_navigation?: 'unsupported'
+ metric_slas?: MetricSlaComparison[]
   verdict?: { status: 'passed' | 'regressed' | 'not_evaluated'; evaluated: number; unavailable: number; metrics: string[]; evidence: { row_id: string; baseline_id: string; metric: string; status: string; reason?: string }[] }
   id: string; project_id: string; current: RunIdentity; baselines: RunIdentity[]; created_at: string; rule_version: string
   request: ComparisonRequest; policy: ComparisonPolicy; transactions: ComparisonRow[]; resources: ComparisonRow[]
@@ -91,6 +93,23 @@ export interface ComparisonSnapshot {
   findings: { baseline_id: string; row_id: string; category: string; metric: string; message: string; status: string }[]
   warnings: string[]
 }
+export interface MetricSlaComparisonSide { status: string; observed?: number; unit: string; statistic: string; comparator: string; threshold: number; severity: string }
+// One metric SLA across the compared runs. The server pairs the sides and key is its opaque pairing id: use it only
+// as an identity, never parse it. description names the statistic and metric without a limit; each side carries the
+// limit it was judged with.
+export interface MetricSlaComparison { key: string; description: string; legacy?: boolean; current?: MetricSlaComparisonSide; baselines: Record<string, MetricSlaComparisonSide> }
+
+/** The metric SLA rows a comparison shows: those judged by the current run or by one of its compared baselines. */
+export function metricSlaComparisonRows(snapshot: Pick<ComparisonSnapshot, 'metric_slas' | 'baselines'> | null | undefined): MetricSlaComparison[] {
+  if (!snapshot?.metric_slas?.length) return []
+  return snapshot.metric_slas.filter(row => row.current !== undefined || snapshot.baselines.some(run => row.baselines?.[run.id] !== undefined))
+}
+
+/** The limit one side was judged with, such as "average at most 100 ms" (sides of one SLA may differ). */
+export function metricSlaComparisonLimit(side: MetricSlaComparisonSide): string {
+  return `${metricSlaStatisticLabel(side.statistic).toLowerCase()} ${metricSlaComparatorText(side.comparator)} ${formatMetricSlaValue(side.threshold, side.unit)}`
+}
+
 export const defaultPolicy: ComparisonPolicy = { revision: 0, load_tolerance_pct: 5, latency_pct: 10, latency_ms: 10, throughput_pct: 10, error_points: 1, resource_pct: 20 }
 const runPath = (id: string) => `/tests/${encodeURIComponent(id)}`
 /** A saved comparison for a run, listed so the report can reopen it. */

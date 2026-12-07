@@ -2648,6 +2648,13 @@ export interface operations {
                 "status"?: string;
               }>;
               "id"?: string;
+              "metric_slas"?: Array<{
+                "baselines"?: Record<string, Record<string, unknown>>;
+                "current"?: (Record<string, unknown>) | null;
+                "description"?: string;
+                "key"?: string;
+                "legacy"?: boolean;
+              }>;
               "policy"?: {
                 "error_points"?: number;
                 "group_mappings"?: Record<string, string>;
@@ -6173,6 +6180,21 @@ export interface operations {
               "release"?: string;
               "scenario"?: string;
             };
+            "insights"?: Array<{
+              "evidence"?: Record<string, number>;
+              "id"?: string;
+              "jump"?: {
+                "focus"?: string;
+                "section"?: string;
+              };
+              "sentence"?: string;
+              "severity"?: string;
+              "subject"?: string;
+            }>;
+            "insights_not_evaluated"?: Array<{
+              "id"?: string;
+              "reason"?: string;
+            }>;
             "integrity"?: ({
               "artifacts"?: Array<{
                 "actual_sha256"?: string;
@@ -6673,6 +6695,7 @@ export interface operations {
                 "inputs"?: (Record<string, unknown>) | null;
                 "joint_evidence"?: (Record<string, unknown>) | null;
                 "live_tables"?: Array<Record<string, unknown>>;
+                "metric_slas"?: (Record<string, unknown>) | null;
                 "policy_pins"?: (Array<{
                   "applied"?: boolean;
                   "id"?: string;
@@ -6768,6 +6791,28 @@ export interface operations {
                 "retained_items"?: number;
                 "truncated_items"?: number;
               }) | null;
+              "metric_sla_evaluation"?: ({
+                "evaluated_at"?: string;
+                "results"?: number;
+                "slas"?: number;
+                "window_end"?: string;
+                "window_start"?: string;
+              }) | null;
+              "metric_sla_results"?: Array<{
+                "coverage_pct"?: number;
+                "legacy"?: boolean;
+                "legacy_key"?: string;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "series"?: Array<Record<string, unknown>>;
+                "series_breached"?: number;
+                "series_evaluated"?: number;
+                "series_not_evaluated"?: number;
+                "series_truncated"?: boolean;
+                "sla"?: Record<string, unknown>;
+                "status"?: string;
+                "unit"?: string;
+              }>;
               "monitor_coverage"?: Array<{
                 "appdynamics"?: (Record<string, unknown>) | null;
                 "batches"?: number;
@@ -6778,15 +6823,18 @@ export interface operations {
                 "elastic"?: (Record<string, unknown>) | null;
                 "elastic_ingestion_watermark"?: string;
                 "executor_mode"?: string;
+                "interval_seconds"?: number;
                 "job_id"?: string;
                 "management_incomplete_snapshots"?: number;
                 "management_snapshots"?: number;
+                "pack"?: string;
                 "prometheus"?: (Record<string, unknown>) | null;
                 "provider_coverage"?: Record<string, Record<string, unknown>>;
                 "query_watermark"?: string;
                 "reason"?: string;
                 "required"?: boolean;
                 "source_id"?: string;
+                "source_name"?: string;
                 "source_revision"?: number;
                 "state"?: string;
                 "topology"?: Array<Record<string, unknown>>;
@@ -6865,6 +6913,7 @@ export interface operations {
                 "inputs"?: (Record<string, unknown>) | null;
                 "joint_evidence"?: (Record<string, unknown>) | null;
                 "live_tables"?: Array<Record<string, unknown>>;
+                "metric_slas"?: (Record<string, unknown>) | null;
                 "policy_pins"?: (Array<{
                   "applied"?: boolean;
                   "id"?: string;
@@ -7541,6 +7590,32 @@ export interface operations {
                 };
               }) | null;
             }>;
+            "metric_sla_results"?: Array<{
+              "coverage_pct"?: number;
+              "legacy"?: boolean;
+              "legacy_key"?: string;
+              "message"?: string;
+              "observed"?: (number) | null;
+              "series"?: Array<Record<string, unknown>>;
+              "series_breached"?: number;
+              "series_evaluated"?: number;
+              "series_not_evaluated"?: number;
+              "series_truncated"?: boolean;
+              "sla"?: {
+                "overridden_fields"?: Array<string>;
+                "provenance"?: string;
+              };
+              "status"?: string;
+              "unit"?: string;
+            }>;
+            "metric_sla_rollup"?: ({
+              "failed"?: number;
+              "not_applicable"?: number;
+              "not_evaluated"?: number;
+              "passed"?: number;
+              "total"?: number;
+              "warned"?: number;
+            }) | null;
             "monitor_diagnostics"?: Array<{
               "diagnostic"?: Record<string, unknown>;
               "schema_version"?: string;
@@ -8075,6 +8150,23 @@ export interface operations {
               "tab_id"?: string;
               "title"?: string;
             }>;
+            "scalability"?: ({
+              "knee_at_vusers"?: (number) | null;
+              "knee_marginal_throughput"?: (number) | null;
+              "median_marginal_throughput"?: (number) | null;
+              "points"?: Array<{
+                "p95_group"?: string;
+                "p95_ms"?: number;
+                "partial"?: boolean;
+                "ramp_down"?: boolean;
+                "stage_index"?: number;
+                "throughput"?: number;
+                "vusers"?: number;
+              }>;
+              "sla_crossed_at_vusers"?: (number) | null;
+              "sla_ms"?: number;
+              "throughput_basis"?: string;
+            }) | null;
             "schema_version"?: string;
             "sla_rollup"?: ({
               "evaluated"?: number;
@@ -8087,6 +8179,7 @@ export interface operations {
             "sla_rows"?: Record<string, {
               "error_pct"?: number;
               "has_sla"?: boolean;
+              "limit_pct"?: (number) | null;
               "max_ms"?: number;
               "min_ms"?: number;
               "name"?: string;
@@ -8199,6 +8292,13 @@ export interface operations {
               "total_transactions"?: number;
               "tps"?: number;
               "transactions"?: Record<string, Record<string, unknown>>;
+            }>;
+            "targets"?: Array<{
+              "host"?: string;
+              "port"?: number;
+              "protocol"?: string;
+              "requests"?: number;
+              "share_pct"?: number;
             }>;
             "telemetry_acceptance"?: ({
               "criteria"?: Array<{
@@ -8477,6 +8577,16 @@ export interface operations {
               "conditional"?: boolean;
               "explanation"?: string;
               "failed"?: boolean;
+              "note"?: string;
+              "reasons"?: Array<{
+                "criterion"?: string;
+                "evaluated"?: number;
+                "failed"?: number;
+                "kind"?: string;
+                "limit"?: number;
+                "unit"?: string;
+                "worst"?: (Record<string, unknown>) | null;
+              }>;
               "status"?: string;
             }) | null;
             "web2_migration"?: ({
@@ -9083,6 +9193,10 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<Record<string, unknown>>;
+                "overrides"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -12292,6 +12406,50 @@ export interface operations {
             "duration_ms": number;
             "error"?: string;
             "errors": number;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "legacy_key"?: string;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
             "monitor_rule_results"?: Array<{
               "approximate"?: boolean;
               "coverage_pct": number;
@@ -24043,6 +24201,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -28573,6 +28735,7 @@ export interface operations {
                   "max_redelivery_rate_pct"?: (number) | null;
                   "max_throttled_requests"?: (number) | null;
                   "max_vusers"?: (number) | null;
+                  "metric_slas"?: (Record<string, unknown>) | null;
                   "min_llm_goodput_pct"?: (number) | null;
                   "min_llm_output_tokens_per_sec"?: (number) | null;
                   "min_vusers"?: (number) | null;
@@ -28697,6 +28860,32 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<{
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "enabled": boolean;
+                  "end_offset_seconds"?: (number) | null;
+                  "family": string;
+                  "id": string;
+                  "metric": string;
+                  "min_coverage_pct"?: number;
+                  "name"?: string;
+                  "pack"?: string;
+                  "severity": string;
+                  "source_id"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "overrides"?: Record<string, {
+                  "comparator"?: (string) | null;
+                  "disabled"?: (boolean) | null;
+                  "severity"?: (string) | null;
+                  "threshold"?: (number) | null;
+                }>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -30121,6 +30310,7 @@ export interface operations {
                   "max_redelivery_rate_pct"?: (number) | null;
                   "max_throttled_requests"?: (number) | null;
                   "max_vusers"?: (number) | null;
+                  "metric_slas"?: (Record<string, unknown>) | null;
                   "min_llm_goodput_pct"?: (number) | null;
                   "min_llm_output_tokens_per_sec"?: (number) | null;
                   "min_vusers"?: (number) | null;
@@ -30245,6 +30435,32 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<{
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "enabled": boolean;
+                  "end_offset_seconds"?: (number) | null;
+                  "family": string;
+                  "id": string;
+                  "metric": string;
+                  "min_coverage_pct"?: number;
+                  "name"?: string;
+                  "pack"?: string;
+                  "severity": string;
+                  "source_id"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "overrides"?: Record<string, {
+                  "comparator"?: (string) | null;
+                  "disabled"?: (boolean) | null;
+                  "severity"?: (string) | null;
+                  "threshold"?: (number) | null;
+                }>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -38640,6 +38856,117 @@ export interface operations {
       };
     };
   };
+  "handleComposeTestReport": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "query"?: {
+        "comparison_id"?: string;
+        "format"?: string;
+        "population"?: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "definition"?: {
+            "auto"?: ({
+              "confluence"?: boolean;
+              "formats"?: Array<string>;
+              "on_run_end"?: boolean;
+            }) | null;
+            "base_profile"?: string;
+            "blocks"?: Array<{
+              "block"?: string;
+              "hidden"?: boolean;
+              "id"?: string;
+              "note"?: string;
+              "title"?: string;
+              "view"?: ({
+                "filter"?: string;
+                "graphs"?: Array<string>;
+                "mode"?: string;
+                "sort"?: (Record<string, unknown>) | null;
+                "transactions"?: Array<string>;
+                "window"?: (Record<string, unknown>) | null;
+              }) | null;
+            }>;
+            "id"?: string;
+            "name"?: string;
+            "population"?: string;
+            "schema_version"?: number;
+          };
+          "snapshots"?: Array<{
+            "captured_at"?: string;
+            "facts"?: Array<{
+              "label"?: string;
+              "tone"?: string;
+              "value"?: string;
+            }>;
+            "figures"?: Array<{
+              "alt"?: string;
+              "height"?: number;
+              "id"?: string;
+              "png_b64"?: string;
+              "svg_b64"?: string;
+              "title"?: string;
+              "width"?: number;
+            }>;
+            "notes"?: Array<string>;
+            "ref"?: string;
+            "scope"?: string;
+            "tables"?: Array<{
+              "caption"?: string;
+              "columns"?: Array<Record<string, unknown>>;
+              "rows"?: Array<Array<string>>;
+            }>;
+          }>;
+          "time_zone"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleConfigCatalog": {
     parameters: {
       "query"?: {
@@ -41632,6 +41959,29 @@ export interface operations {
               "status": string;
             }>;
             "id": string;
+            "metric_slas"?: Array<{
+              "baselines": Record<string, {
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }>;
+              "current"?: ({
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }) | null;
+              "description": string;
+              "key": string;
+              "legacy"?: boolean;
+            }>;
             "policy": {
               "error_points": number;
               "group_mappings"?: Record<string, string>;
@@ -42854,6 +43204,32 @@ export interface operations {
             "max_avg_transfer_ms"?: (number) | null;
             "max_error_count"?: (number) | null;
             "max_error_pct"?: (number) | null;
+            "metric_slas"?: ({
+              "additional"?: Array<{
+                "comparator"?: string;
+                "dimensions"?: Record<string, string>;
+                "enabled"?: boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family"?: string;
+                "id"?: string;
+                "metric"?: string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "pack"?: string;
+                "severity"?: string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic"?: string;
+                "threshold"?: number;
+                "unit"?: string;
+              }>;
+              "overrides"?: Record<string, {
+                "comparator"?: (string) | null;
+                "disabled"?: (boolean) | null;
+                "severity"?: (string) | null;
+                "threshold"?: (number) | null;
+              }>;
+            }) | null;
             "monitor_rules"?: Array<{
               "backend"?: string;
               "comparator"?: string;
@@ -42942,6 +43318,50 @@ export interface operations {
             "duration_ms": number;
             "error"?: string;
             "errors": number;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "legacy_key"?: string;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
             "monitor_rule_results"?: Array<{
               "approximate"?: boolean;
               "coverage_pct": number;
@@ -46842,6 +47262,10 @@ export interface operations {
             "max_redelivery_rate_pct"?: (number) | null;
             "max_throttled_requests"?: (number) | null;
             "max_vusers"?: (number) | null;
+            "metric_slas"?: ({
+              "additional"?: Array<Record<string, unknown>>;
+              "overrides"?: Record<string, Record<string, unknown>>;
+            }) | null;
             "min_llm_goodput_pct"?: (number) | null;
             "min_llm_output_tokens_per_sec"?: (number) | null;
             "min_vusers"?: (number) | null;
@@ -47435,6 +47859,10 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<Record<string, unknown>>;
+                "overrides"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -48512,6 +48940,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -51605,6 +52037,32 @@ export interface operations {
             "max_redelivery_rate_pct"?: (number) | null;
             "max_throttled_requests"?: (number) | null;
             "max_vusers"?: (number) | null;
+            "metric_slas"?: ({
+              "additional"?: Array<{
+                "comparator"?: string;
+                "dimensions"?: Record<string, string>;
+                "enabled"?: boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family"?: string;
+                "id"?: string;
+                "metric"?: string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "pack"?: string;
+                "severity"?: string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic"?: string;
+                "threshold"?: number;
+                "unit"?: string;
+              }>;
+              "overrides"?: Record<string, {
+                "comparator"?: (string) | null;
+                "disabled"?: (boolean) | null;
+                "severity"?: (string) | null;
+                "threshold"?: (number) | null;
+              }>;
+            }) | null;
             "min_llm_goodput_pct"?: (number) | null;
             "min_llm_output_tokens_per_sec"?: (number) | null;
             "min_vusers"?: (number) | null;
@@ -52865,6 +53323,7 @@ export interface operations {
                   "max_redelivery_rate_pct"?: (number) | null;
                   "max_throttled_requests"?: (number) | null;
                   "max_vusers"?: (number) | null;
+                  "metric_slas"?: (Record<string, unknown>) | null;
                   "min_llm_goodput_pct"?: (number) | null;
                   "min_llm_output_tokens_per_sec"?: (number) | null;
                   "min_vusers"?: (number) | null;
@@ -52989,6 +53448,32 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<{
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "enabled": boolean;
+                  "end_offset_seconds"?: (number) | null;
+                  "family": string;
+                  "id": string;
+                  "metric": string;
+                  "min_coverage_pct"?: number;
+                  "name"?: string;
+                  "pack"?: string;
+                  "severity": string;
+                  "source_id"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "overrides"?: Record<string, {
+                  "comparator"?: (string) | null;
+                  "disabled"?: (boolean) | null;
+                  "severity"?: (string) | null;
+                  "threshold"?: (number) | null;
+                }>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -56965,6 +57450,32 @@ export interface operations {
             "max_redelivery_rate_pct"?: (number) | null;
             "max_throttled_requests"?: (number) | null;
             "max_vusers"?: (number) | null;
+            "metric_slas"?: ({
+              "additional"?: Array<{
+                "comparator"?: string;
+                "dimensions"?: Record<string, string>;
+                "enabled"?: boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family"?: string;
+                "id"?: string;
+                "metric"?: string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "pack"?: string;
+                "severity"?: string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic"?: string;
+                "threshold"?: number;
+                "unit"?: string;
+              }>;
+              "overrides"?: Record<string, {
+                "comparator"?: (string) | null;
+                "disabled"?: (boolean) | null;
+                "severity"?: (string) | null;
+                "threshold"?: (number) | null;
+              }>;
+            }) | null;
             "min_llm_goodput_pct"?: (number) | null;
             "min_llm_output_tokens_per_sec"?: (number) | null;
             "min_vusers"?: (number) | null;
@@ -59224,6 +59735,32 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<{
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "enabled": boolean;
+                  "end_offset_seconds"?: (number) | null;
+                  "family": string;
+                  "id": string;
+                  "metric": string;
+                  "min_coverage_pct"?: number;
+                  "name"?: string;
+                  "pack"?: string;
+                  "severity": string;
+                  "source_id"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "overrides"?: Record<string, {
+                  "comparator"?: (string) | null;
+                  "disabled"?: (boolean) | null;
+                  "severity"?: (string) | null;
+                  "threshold"?: (number) | null;
+                }>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -68156,6 +68693,10 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<Record<string, unknown>>;
+                "overrides"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -69049,6 +69590,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -69846,6 +70391,10 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<Record<string, unknown>>;
+                "overrides"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -70739,6 +71288,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -73462,6 +74015,32 @@ export interface operations {
             "max_redelivery_rate_pct"?: (number) | null;
             "max_throttled_requests"?: (number) | null;
             "max_vusers"?: (number) | null;
+            "metric_slas"?: ({
+              "additional"?: Array<{
+                "comparator"?: string;
+                "dimensions"?: Record<string, string>;
+                "enabled"?: boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family"?: string;
+                "id"?: string;
+                "metric"?: string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "pack"?: string;
+                "severity"?: string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic"?: string;
+                "threshold"?: number;
+                "unit"?: string;
+              }>;
+              "overrides"?: Record<string, {
+                "comparator"?: (string) | null;
+                "disabled"?: (boolean) | null;
+                "severity"?: (string) | null;
+                "threshold"?: (number) | null;
+              }>;
+            }) | null;
             "min_llm_goodput_pct"?: (number) | null;
             "min_llm_output_tokens_per_sec"?: (number) | null;
             "min_vusers"?: (number) | null;
@@ -81664,6 +82243,29 @@ export interface operations {
               "status": string;
             }>;
             "id": string;
+            "metric_slas"?: Array<{
+              "baselines": Record<string, {
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }>;
+              "current"?: ({
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }) | null;
+              "description": string;
+              "key": string;
+              "legacy"?: boolean;
+            }>;
             "policy": {
               "error_points": number;
               "group_mappings"?: Record<string, string>;
@@ -83783,6 +84385,50 @@ export interface operations {
             "duration_ms": number;
             "error"?: string;
             "errors": number;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "legacy_key"?: string;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
             "monitor_rule_results"?: Array<{
               "approximate"?: boolean;
               "coverage_pct": number;
@@ -94624,6 +95270,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -97095,6 +97745,7 @@ export interface operations {
         "id": string;
       };
       "query"?: {
+        "population"?: string;
         "profile"?: string;
       };
     };
@@ -97114,6 +97765,7 @@ export interface operations {
                 "severity": string;
                 "title": string;
               }>;
+              "narrative_population"?: string;
               "prepared_by": string;
               "profile": string;
               "section_comments": Record<string, string>;
@@ -97132,6 +97784,11 @@ export interface operations {
               "label": string;
             }>;
           };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "401": {
@@ -98162,6 +98819,8 @@ export interface operations {
         "name"?: string;
         "offset"?: number;
         "population"?: string;
+        "reason"?: string;
+        "sort"?: string;
       };
     };
     requestBody?: never;
@@ -98193,6 +98852,7 @@ export interface operations {
               "trace_id": string;
             }>;
             "links_unavailable"?: boolean;
+            "sort": string;
             "total": number;
           };
         };
@@ -98503,6 +99163,82 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetRunArchiveLatencyDistribution": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "query"?: {
+        "buckets"?: string;
+        "group"?: string;
+        "name"?: string;
+        "population"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "count": number;
+            "coverage_pct"?: (number) | null;
+            "errors": number;
+            "expected_count"?: (number) | null;
+            "from"?: (string) | null;
+            "group"?: string;
+            "heatmap"?: ({
+              "counts": Array<Array<number>>;
+              "latency_edges_ms": Array<number>;
+              "time_edges": Array<string>;
+            }) | null;
+            "histogram"?: ({
+              "counts": Array<number>;
+              "edges_ms": Array<number>;
+            }) | null;
+            "incomplete"?: boolean;
+            "intervals": number;
+            "name"?: string;
+            "percentile_curve": Array<{
+              "ms": number;
+              "p": number;
+            }>;
+            "population": string;
+            "quality": string;
+            "to"?: (string) | null;
+            "unavailable_reason"?: string;
+          }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -98953,6 +99689,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -99248,6 +99988,16 @@ export interface operations {
                 "state": string;
                 "table_id": string;
               }>;
+              "metric_slas"?: ({
+                "frozen_at": string;
+                "orphaned_overrides"?: Array<string>;
+                "settings_revision"?: string;
+                "shadowed_additional"?: Array<string>;
+                "slas": Array<{
+                  "overridden_fields"?: Array<string>;
+                  "provenance": string;
+                }>;
+              }) | null;
               "policy_pins": (Array<{
                 "applied": boolean;
                 "id": string;
@@ -99797,6 +100547,57 @@ export interface operations {
               "retained_items": number;
               "truncated_items": number;
             }) | null;
+            "metric_sla_evaluation"?: ({
+              "evaluated_at": string;
+              "results": number;
+              "slas": number;
+              "window_end"?: string;
+              "window_start"?: string;
+            }) | null;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "legacy_key"?: string;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
             "monitor_coverage"?: Array<{
               "appdynamics"?: ({
                 "analytics"?: Array<Record<string, unknown>>;
@@ -99846,9 +100647,11 @@ export interface operations {
               }) | null;
               "elastic_ingestion_watermark"?: string;
               "executor_mode"?: string;
+              "interval_seconds"?: number;
               "job_id": string;
               "management_incomplete_snapshots"?: number;
               "management_snapshots"?: number;
+              "pack"?: string;
               "prometheus"?: ({
                 "alerts"?: boolean;
                 "collection_id"?: string;
@@ -99887,6 +100690,7 @@ export interface operations {
               "reason"?: string;
               "required": boolean;
               "source_id": string;
+              "source_name"?: string;
               "source_revision": number;
               "state": string;
               "topology"?: Array<{
@@ -100205,6 +101009,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -100500,6 +101308,16 @@ export interface operations {
                 "state": string;
                 "table_id": string;
               }>;
+              "metric_slas"?: ({
+                "frozen_at": string;
+                "orphaned_overrides"?: Array<string>;
+                "settings_revision"?: string;
+                "shadowed_additional"?: Array<string>;
+                "slas": Array<{
+                  "overridden_fields"?: Array<string>;
+                  "provenance": string;
+                }>;
+              }) | null;
               "policy_pins": (Array<{
                 "applied": boolean;
                 "id": string;
@@ -101342,6 +102160,7 @@ export interface operations {
       };
       "query"?: {
         "comparison_id"?: string;
+        "definition"?: string;
         "download"?: boolean;
         "format"?: string;
         "include_release_trend"?: string;
@@ -101445,6 +102264,21 @@ export interface operations {
                 "status": string;
               }>;
               "id": string;
+              "metric_slas"?: Array<{
+                "baselines": Record<string, Record<string, unknown>>;
+                "current"?: ({
+                  "comparator": string;
+                  "observed"?: (number) | null;
+                  "severity": string;
+                  "statistic": string;
+                  "status": string;
+                  "threshold": number;
+                  "unit": string;
+                }) | null;
+                "description": string;
+                "key": string;
+                "legacy"?: boolean;
+              }>;
               "policy": {
                 "error_points": number;
                 "group_mappings"?: Record<string, string>;
@@ -106313,6 +107147,21 @@ export interface operations {
               "release"?: string;
               "scenario"?: string;
             };
+            "insights": Array<{
+              "evidence": Record<string, number>;
+              "id": string;
+              "jump": {
+                "focus"?: string;
+                "section": string;
+              };
+              "sentence": string;
+              "severity": string;
+              "subject"?: string;
+            }>;
+            "insights_not_evaluated": Array<{
+              "id": string;
+              "reason": string;
+            }>;
             "integrity"?: ({
               "artifacts"?: Array<{
                 "actual_sha256"?: string;
@@ -107175,6 +108024,7 @@ export interface operations {
                   "max_redelivery_rate_pct"?: (number) | null;
                   "max_throttled_requests"?: (number) | null;
                   "max_vusers"?: (number) | null;
+                  "metric_slas"?: (Record<string, unknown>) | null;
                   "min_llm_goodput_pct"?: (number) | null;
                   "min_llm_output_tokens_per_sec"?: (number) | null;
                   "min_vusers"?: (number) | null;
@@ -107295,6 +108145,13 @@ export interface operations {
                   "state": string;
                   "table_id": string;
                 }>;
+                "metric_slas"?: ({
+                  "frozen_at": string;
+                  "orphaned_overrides"?: Array<string>;
+                  "settings_revision"?: string;
+                  "shadowed_additional"?: Array<string>;
+                  "slas": Array<Record<string, unknown>>;
+                }) | null;
                 "policy_pins": (Array<{
                   "applied": boolean;
                   "id": string;
@@ -107461,6 +108318,31 @@ export interface operations {
                 "retained_items": number;
                 "truncated_items": number;
               }) | null;
+              "metric_sla_evaluation"?: ({
+                "evaluated_at": string;
+                "results": number;
+                "slas": number;
+                "window_end"?: string;
+                "window_start"?: string;
+              }) | null;
+              "metric_sla_results"?: Array<{
+                "coverage_pct": number;
+                "legacy"?: boolean;
+                "legacy_key"?: string;
+                "message": string;
+                "observed"?: (number) | null;
+                "series"?: Array<Record<string, unknown>>;
+                "series_breached": number;
+                "series_evaluated": number;
+                "series_not_evaluated": number;
+                "series_truncated"?: boolean;
+                "sla": {
+                  "overridden_fields"?: Array<string>;
+                  "provenance": string;
+                };
+                "status": string;
+                "unit": string;
+              }>;
               "monitor_coverage"?: Array<{
                 "appdynamics"?: ({
                   "analytics"?: Array<Record<string, unknown>>;
@@ -107510,9 +108392,11 @@ export interface operations {
                 }) | null;
                 "elastic_ingestion_watermark"?: string;
                 "executor_mode"?: string;
+                "interval_seconds"?: number;
                 "job_id": string;
                 "management_incomplete_snapshots"?: number;
                 "management_snapshots"?: number;
+                "pack"?: string;
                 "prometheus"?: ({
                   "alerts"?: boolean;
                   "collection_id"?: string;
@@ -107531,6 +108415,7 @@ export interface operations {
                 "reason"?: string;
                 "required": boolean;
                 "source_id": string;
+                "source_name"?: string;
                 "source_revision": number;
                 "state": string;
                 "topology"?: Array<Record<string, unknown>>;
@@ -107749,6 +108634,7 @@ export interface operations {
                   "max_redelivery_rate_pct"?: (number) | null;
                   "max_throttled_requests"?: (number) | null;
                   "max_vusers"?: (number) | null;
+                  "metric_slas"?: (Record<string, unknown>) | null;
                   "min_llm_goodput_pct"?: (number) | null;
                   "min_llm_output_tokens_per_sec"?: (number) | null;
                   "min_vusers"?: (number) | null;
@@ -107869,6 +108755,13 @@ export interface operations {
                   "state": string;
                   "table_id": string;
                 }>;
+                "metric_slas"?: ({
+                  "frozen_at": string;
+                  "orphaned_overrides"?: Array<string>;
+                  "settings_revision"?: string;
+                  "shadowed_additional"?: Array<string>;
+                  "slas": Array<Record<string, unknown>>;
+                }) | null;
                 "policy_pins": (Array<{
                   "applied": boolean;
                   "id": string;
@@ -108998,6 +109891,58 @@ export interface operations {
                 };
               }) | null;
             }>;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "legacy_key"?: string;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
+            "metric_sla_rollup"?: ({
+              "failed": number;
+              "not_applicable": number;
+              "not_evaluated": number;
+              "passed": number;
+              "total": number;
+              "warned": number;
+            }) | null;
             "monitor_diagnostics"?: Array<{
               "diagnostic": {
                 "application_id": string;
@@ -109678,6 +110623,23 @@ export interface operations {
               "tab_id": string;
               "title": string;
             }>;
+            "scalability"?: ({
+              "knee_at_vusers"?: (number) | null;
+              "knee_marginal_throughput"?: (number) | null;
+              "median_marginal_throughput"?: (number) | null;
+              "points": Array<{
+                "p95_group"?: string;
+                "p95_ms": number;
+                "partial"?: boolean;
+                "ramp_down"?: boolean;
+                "stage_index": number;
+                "throughput": number;
+                "vusers": number;
+              }>;
+              "sla_crossed_at_vusers"?: (number) | null;
+              "sla_ms"?: number;
+              "throughput_basis": string;
+            }) | null;
             "schema_version": string;
             "sla_rollup"?: ({
               "evaluated": number;
@@ -109690,6 +110652,7 @@ export interface operations {
             "sla_rows"?: Record<string, {
               "error_pct": number;
               "has_sla": boolean;
+              "limit_pct"?: (number) | null;
               "max_ms"?: number;
               "min_ms"?: number;
               "name": string;
@@ -109806,6 +110769,13 @@ export interface operations {
                 "sla_eligible"?: (number) | null;
                 "sla_missed"?: (number) | null;
               }>;
+            }>;
+            "targets"?: Array<{
+              "host": string;
+              "port"?: number;
+              "protocol"?: string;
+              "requests": number;
+              "share_pct": number;
             }>;
             "telemetry_acceptance"?: ({
               "criteria": Array<{
@@ -110128,6 +111098,20 @@ export interface operations {
               "conditional": boolean;
               "explanation": string;
               "failed": boolean;
+              "note"?: string;
+              "reasons"?: Array<{
+                "criterion": string;
+                "evaluated": number;
+                "failed": number;
+                "kind": string;
+                "limit": number;
+                "unit": string;
+                "worst"?: ({
+                  "name": string;
+                  "over_pct"?: (number) | null;
+                  "value": number;
+                }) | null;
+              }>;
               "status": string;
             }) | null;
             "web2_migration"?: ({
@@ -110903,6 +111887,7 @@ export interface operations {
                   "max_redelivery_rate_pct"?: (number) | null;
                   "max_throttled_requests"?: (number) | null;
                   "max_vusers"?: (number) | null;
+                  "metric_slas"?: (Record<string, unknown>) | null;
                   "min_llm_goodput_pct"?: (number) | null;
                   "min_llm_output_tokens_per_sec"?: (number) | null;
                   "min_vusers"?: (number) | null;
@@ -111027,6 +112012,32 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<{
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "enabled": boolean;
+                  "end_offset_seconds"?: (number) | null;
+                  "family": string;
+                  "id": string;
+                  "metric": string;
+                  "min_coverage_pct"?: number;
+                  "name"?: string;
+                  "pack"?: string;
+                  "severity": string;
+                  "source_id"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "overrides"?: Record<string, {
+                  "comparator"?: (string) | null;
+                  "disabled"?: (boolean) | null;
+                  "severity"?: (string) | null;
+                  "threshold"?: (number) | null;
+                }>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -112343,6 +113354,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -117635,6 +118650,26 @@ export interface operations {
               "service_account_token_env_var"?: string;
               "timeout_seconds"?: number;
             };
+            "metric_slas": {
+              "defaults": Array<{
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "pack"?: string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              }>;
+            };
             "notifications": {
               "webhooks"?: Array<{
                 "api_token"?: string;
@@ -118861,6 +119896,32 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<{
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "enabled": boolean;
+                  "end_offset_seconds"?: (number) | null;
+                  "family": string;
+                  "id": string;
+                  "metric": string;
+                  "min_coverage_pct"?: number;
+                  "name"?: string;
+                  "pack"?: string;
+                  "severity": string;
+                  "source_id"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "overrides"?: Record<string, {
+                  "comparator"?: (string) | null;
+                  "disabled"?: (boolean) | null;
+                  "severity"?: (string) | null;
+                  "threshold"?: (number) | null;
+                }>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -127208,6 +128269,7 @@ export interface operations {
       };
       "query"?: {
         "comparison_id"?: string;
+        "definition"?: string;
         "population"?: string;
         "profile"?: string;
       };
@@ -127467,6 +128529,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -128197,6 +129263,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -129876,9 +130946,125 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      "2XX": {
+      "200": {
         content: {
-          "application/json": unknown;
+          "application/json": {
+            "details"?: Array<string>;
+            "metric_sla_provisional"?: ({
+              "complete": boolean;
+              "computed_at": string;
+              "evaluated_through"?: (string) | null;
+              "evidence_from"?: (string) | null;
+              "partial_window": boolean;
+            }) | null;
+            "metric_sla_results"?: Array<{
+              "coverage_pct": number;
+              "legacy"?: boolean;
+              "legacy_key"?: string;
+              "message": string;
+              "observed"?: (number) | null;
+              "series"?: Array<{
+                "coverage_pct": number;
+                "dimensions"?: Record<string, string>;
+                "message"?: string;
+                "observed"?: (number) | null;
+                "pack"?: string;
+                "samples": number;
+                "source_id"?: string;
+                "source_name"?: string;
+                "status": string;
+              }>;
+              "series_breached": number;
+              "series_evaluated": number;
+              "series_not_evaluated": number;
+              "series_truncated"?: boolean;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+              "status": string;
+              "unit": string;
+            }>;
+            "metric_slas"?: Array<{
+              "comparator": string;
+              "dimensions"?: Record<string, string>;
+              "enabled": boolean;
+              "end_offset_seconds"?: (number) | null;
+              "family": string;
+              "id": string;
+              "metric": string;
+              "min_coverage_pct"?: number;
+              "name"?: string;
+              "overridden_fields"?: Array<string>;
+              "pack"?: string;
+              "provenance": string;
+              "severity": string;
+              "source_id"?: string;
+              "start_offset_seconds"?: number;
+              "statistic": string;
+              "threshold": number;
+              "unit": string;
+            }>;
+            "metric_slas_frozen"?: boolean;
+            "sla_breached": boolean;
+            "sla_evaluated": boolean;
+            "sla_incomplete"?: boolean;
+            "status": string;
+            "test_id": string;
+            "transaction_response_time_sla_results"?: Array<{
+              "eligible_success_count": number;
+              "excluded_error_count": number;
+              "group": string;
+              "met_pct": number;
+              "missed_count": number;
+              "missed_pct": number;
+              "required_met_pct": number;
+              "required_met_pct_source"?: string;
+              "status": string;
+              "threshold_ms": number;
+              "threshold_source"?: string;
+              "total_count": number;
+              "transaction": string;
+            }>;
+            "transaction_rule_results"?: Array<{
+              "matched_count": number;
+              "message": string;
+              "observed"?: (number) | null;
+              "percentile_quality"?: string;
+              "rule": {
+                "comparator": string;
+                "group"?: string;
+                "iterations"?: string;
+                "metric": string;
+                "phase"?: string;
+                "population"?: string;
+                "protocol"?: string;
+                "severity"?: string;
+                "slo_e2e_ms"?: (number) | null;
+                "slo_tpot_ms"?: (number) | null;
+                "slo_ttft_ms"?: (number) | null;
+                "threshold": number;
+                "transaction": string;
+              };
+              "status": string;
+            }>;
+          };
         };
       };
       "401": {
@@ -129897,11 +131083,6 @@ export interface operations {
         };
       };
       "500": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -132367,6 +133548,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -140998,6 +142183,61 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListReportDefinitions": {
+    parameters: {
+      "query"?: {
+        "project_id"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "catalog_version": string;
+            "definitions": Array<{
+              "auto"?: ({
+                "confluence": boolean;
+                "formats": Array<string>;
+                "on_run_end": boolean;
+              }) | null;
+              "base_profile": string;
+              "blocks": Array<{
+                "block": string;
+                "hidden"?: boolean;
+                "id": string;
+                "note"?: string;
+                "title"?: string;
+                "view"?: (Record<string, unknown>) | null;
+              }>;
+              "id": string;
+              "name": string;
+              "population": string;
+              "schema_version": number;
+            }>;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -151970,6 +153210,32 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<{
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "enabled": boolean;
+                  "end_offset_seconds"?: (number) | null;
+                  "family": string;
+                  "id": string;
+                  "metric": string;
+                  "min_coverage_pct"?: number;
+                  "name"?: string;
+                  "pack"?: string;
+                  "severity": string;
+                  "source_id"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "overrides"?: Record<string, {
+                  "comparator"?: (string) | null;
+                  "disabled"?: (boolean) | null;
+                  "severity"?: (string) | null;
+                  "threshold"?: (number) | null;
+                }>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -158527,6 +159793,10 @@ export interface operations {
             "max_redelivery_rate_pct"?: (number) | null;
             "max_throttled_requests"?: (number) | null;
             "max_vusers"?: (number) | null;
+            "metric_slas"?: ({
+              "additional"?: Array<Record<string, unknown>>;
+              "overrides"?: Record<string, Record<string, unknown>>;
+            }) | null;
             "min_llm_goodput_pct"?: (number) | null;
             "min_llm_output_tokens_per_sec"?: (number) | null;
             "min_vusers"?: (number) | null;
@@ -170274,6 +171544,91 @@ export interface operations {
       };
     };
   };
+  "handleProjectMetricSLAs": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "catalog": {
+              "packs": Array<{
+                "dynamic": boolean;
+                "metrics": Array<Record<string, unknown>>;
+                "pack": string;
+              }>;
+              "route_latency": Array<{
+                "display_name": string;
+                "metric": string;
+                "unit": string;
+              }>;
+            };
+            "defaults": Array<{
+              "comparator": string;
+              "dimensions"?: Record<string, string>;
+              "enabled": boolean;
+              "end_offset_seconds"?: (number) | null;
+              "family": string;
+              "id": string;
+              "metric": string;
+              "min_coverage_pct"?: number;
+              "name"?: string;
+              "pack"?: string;
+              "severity": string;
+              "source_id"?: string;
+              "start_offset_seconds"?: number;
+              "statistic": string;
+              "threshold": number;
+              "unit": string;
+            }>;
+            "limits": {
+              "default_min_coverage_pct": number;
+              "max_additional": number;
+              "max_defaults": number;
+              "max_overrides": number;
+              "max_reported_series": number;
+            };
+            "monitoring_enabled": boolean;
+            "settings_revision": string;
+            "sources": Array<{
+              "dynamic": boolean;
+              "enabled": boolean;
+              "id": string;
+              "metrics": Array<{
+                "display_name": string;
+                "metric": string;
+                "unit": string;
+              }>;
+              "name": string;
+              "pack": string;
+            }>;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleProjectSecretStatus": {
     parameters: {
       "path": {
@@ -174572,6 +175927,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -177531,6 +178890,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -180490,6 +181853,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -183449,6 +184816,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -186408,6 +187779,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -193169,6 +194544,32 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<{
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "enabled": boolean;
+                  "end_offset_seconds"?: (number) | null;
+                  "family": string;
+                  "id": string;
+                  "metric": string;
+                  "min_coverage_pct"?: number;
+                  "name"?: string;
+                  "pack"?: string;
+                  "severity": string;
+                  "source_id"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "overrides"?: Record<string, {
+                  "comparator"?: (string) | null;
+                  "disabled"?: (boolean) | null;
+                  "severity"?: (string) | null;
+                  "threshold"?: (number) | null;
+                }>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -206624,6 +208025,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -207837,6 +209242,7 @@ export interface operations {
             "severity"?: string;
             "title"?: string;
           }>;
+          "narrative_population"?: string;
           "prepared_by"?: string;
           "section_comments"?: Record<string, string>;
           "title"?: string;
@@ -207860,6 +209266,7 @@ export interface operations {
                 "severity": string;
                 "title": string;
               }>;
+              "narrative_population"?: string;
               "prepared_by": string;
               "profile": string;
               "section_comments": Record<string, string>;
@@ -208183,6 +209590,80 @@ export interface operations {
             "error": string;
             "ref"?: string;
           };
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleScenarioMetricSLAs": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "monitoring_enabled": boolean;
+            "orphaned_overrides": Array<string>;
+            "scenario_id": string;
+            "settings_revision": string;
+            "shadowed_additional": Array<string>;
+            "slas": Array<{
+              "applicability": string;
+              "matching_source_ids"?: Array<string>;
+              "message": string;
+              "sla": {
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "overridden_fields"?: Array<string>;
+                "pack"?: string;
+                "provenance": string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              };
+            }>;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "default": {
@@ -212253,6 +213734,10 @@ export interface operations {
                 "max_redelivery_rate_pct"?: (number) | null;
                 "max_throttled_requests"?: (number) | null;
                 "max_vusers"?: (number) | null;
+                "metric_slas"?: ({
+                  "additional"?: Array<Record<string, unknown>>;
+                  "overrides"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "min_llm_goodput_pct"?: (number) | null;
                 "min_llm_output_tokens_per_sec"?: (number) | null;
                 "min_vusers"?: (number) | null;
@@ -234687,6 +236172,32 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<{
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "enabled": boolean;
+                  "end_offset_seconds"?: (number) | null;
+                  "family": string;
+                  "id": string;
+                  "metric": string;
+                  "min_coverage_pct"?: number;
+                  "name"?: string;
+                  "pack"?: string;
+                  "severity": string;
+                  "source_id"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "overrides"?: Record<string, {
+                  "comparator"?: (string) | null;
+                  "disabled"?: (boolean) | null;
+                  "severity"?: (string) | null;
+                  "threshold"?: (number) | null;
+                }>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -246240,6 +247751,32 @@ export interface operations {
             "max_redelivery_rate_pct"?: (number) | null;
             "max_throttled_requests"?: (number) | null;
             "max_vusers"?: (number) | null;
+            "metric_slas"?: ({
+              "additional"?: Array<{
+                "comparator"?: string;
+                "dimensions"?: Record<string, string>;
+                "enabled"?: boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family"?: string;
+                "id"?: string;
+                "metric"?: string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "pack"?: string;
+                "severity"?: string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic"?: string;
+                "threshold"?: number;
+                "unit"?: string;
+              }>;
+              "overrides"?: Record<string, {
+                "comparator"?: (string) | null;
+                "disabled"?: (boolean) | null;
+                "severity"?: (string) | null;
+                "threshold"?: (number) | null;
+              }>;
+            }) | null;
             "min_llm_goodput_pct"?: (number) | null;
             "min_llm_output_tokens_per_sec"?: (number) | null;
             "min_vusers"?: (number) | null;
@@ -247498,6 +249035,7 @@ export interface operations {
                   "max_redelivery_rate_pct"?: (number) | null;
                   "max_throttled_requests"?: (number) | null;
                   "max_vusers"?: (number) | null;
+                  "metric_slas"?: (Record<string, unknown>) | null;
                   "min_llm_goodput_pct"?: (number) | null;
                   "min_llm_output_tokens_per_sec"?: (number) | null;
                   "min_vusers"?: (number) | null;
@@ -247622,6 +249160,32 @@ export interface operations {
               "max_redelivery_rate_pct"?: (number) | null;
               "max_throttled_requests"?: (number) | null;
               "max_vusers"?: (number) | null;
+              "metric_slas"?: ({
+                "additional"?: Array<{
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "enabled": boolean;
+                  "end_offset_seconds"?: (number) | null;
+                  "family": string;
+                  "id": string;
+                  "metric": string;
+                  "min_coverage_pct"?: number;
+                  "name"?: string;
+                  "pack"?: string;
+                  "severity": string;
+                  "source_id"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "overrides"?: Record<string, {
+                  "comparator"?: (string) | null;
+                  "disabled"?: (boolean) | null;
+                  "severity"?: (string) | null;
+                  "threshold"?: (number) | null;
+                }>;
+              }) | null;
               "min_llm_goodput_pct"?: (number) | null;
               "min_llm_output_tokens_per_sec"?: (number) | null;
               "min_vusers"?: (number) | null;
@@ -255690,6 +257254,26 @@ export interface operations {
             "service_account_token_env_var"?: string;
             "timeout_seconds"?: number;
           };
+          "metric_slas"?: {
+            "defaults"?: Array<{
+              "comparator"?: string;
+              "dimensions"?: Record<string, string>;
+              "enabled"?: boolean;
+              "end_offset_seconds"?: (number) | null;
+              "family"?: string;
+              "id"?: string;
+              "metric"?: string;
+              "min_coverage_pct"?: number;
+              "name"?: string;
+              "pack"?: string;
+              "severity"?: string;
+              "source_id"?: string;
+              "start_offset_seconds"?: number;
+              "statistic"?: string;
+              "threshold"?: number;
+              "unit"?: string;
+            }>;
+          };
           "notifications"?: {
             "webhooks"?: Array<{
               "api_token"?: string;
@@ -255938,6 +257522,26 @@ export interface operations {
               "enabled": boolean;
               "service_account_token_env_var"?: string;
               "timeout_seconds"?: number;
+            };
+            "metric_slas": {
+              "defaults": Array<{
+                "comparator": string;
+                "dimensions"?: Record<string, string>;
+                "enabled": boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family": string;
+                "id": string;
+                "metric": string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "pack"?: string;
+                "severity": string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic": string;
+                "threshold": number;
+                "unit": string;
+              }>;
             };
             "notifications": {
               "webhooks"?: Array<{
@@ -259053,6 +260657,32 @@ export interface operations {
             "max_redelivery_rate_pct"?: (number) | null;
             "max_throttled_requests"?: (number) | null;
             "max_vusers"?: (number) | null;
+            "metric_slas"?: ({
+              "additional"?: Array<{
+                "comparator"?: string;
+                "dimensions"?: Record<string, string>;
+                "enabled"?: boolean;
+                "end_offset_seconds"?: (number) | null;
+                "family"?: string;
+                "id"?: string;
+                "metric"?: string;
+                "min_coverage_pct"?: number;
+                "name"?: string;
+                "pack"?: string;
+                "severity"?: string;
+                "source_id"?: string;
+                "start_offset_seconds"?: number;
+                "statistic"?: string;
+                "threshold"?: number;
+                "unit"?: string;
+              }>;
+              "overrides"?: Record<string, {
+                "comparator"?: (string) | null;
+                "disabled"?: (boolean) | null;
+                "severity"?: (string) | null;
+                "threshold"?: (number) | null;
+              }>;
+            }) | null;
             "min_llm_goodput_pct"?: (number) | null;
             "min_llm_output_tokens_per_sec"?: (number) | null;
             "min_vusers"?: (number) | null;
@@ -263361,6 +264991,9 @@ export interface paths {
   "/api/v1/projects/{id}/live-tables/{tableID}/save-as-pool": {
     "post": operations["handleSaveProjectLiveTableAsPool"];
   };
+  "/api/v1/projects/{id}/metric-slas": {
+    "get": operations["handleProjectMetricSLAs"];
+  };
   "/api/v1/projects/{id}/monitor-sources": {
     "get": operations["handleMonitorSources"];
     "post": operations["handleMonitorSources_2"];
@@ -263604,6 +265237,9 @@ export interface paths {
   "/api/v1/replay/sessions/{session_id}/stop": {
     "post": operations["handleStopScriptDebugSession"];
   };
+  "/api/v1/reports/definitions": {
+    "get": operations["handleListReportDefinitions"];
+  };
   "/api/v1/reports/profiles": {
     "get": operations["handleListReportProfiles"];
   };
@@ -263671,6 +265307,9 @@ export interface paths {
   };
   "/api/v1/scenarios/{id}/library-assignment": {
     "put": operations["handleScenarioLibraryAssignment"];
+  };
+  "/api/v1/scenarios/{id}/metric-slas": {
+    "get": operations["handleScenarioMetricSLAs"];
   };
   "/api/v1/scenarios/{id}/monitor-bindings": {
     "get": operations["handleMonitorBindings"];
@@ -264397,6 +266036,9 @@ export interface paths {
   "/api/v1/tests/{id}/archive/journeys": {
     "get": operations["handleGetRunArchiveJourneys"];
   };
+  "/api/v1/tests/{id}/archive/latency-distribution": {
+    "get": operations["handleGetRunArchiveLatencyDistribution"];
+  };
   "/api/v1/tests/{id}/archive/llm-latency-decomposition": {
     "get": operations["handleGetRunArchiveLLMLatencyDecomposition"];
   };
@@ -264573,6 +266215,9 @@ export interface paths {
   "/api/v1/tests/{id}/report/annotations": {
     "get": operations["handleGetReportAnnotations"];
     "put": operations["handleSaveReportAnnotations"];
+  };
+  "/api/v1/tests/{id}/report/compose": {
+    "post": operations["handleComposeTestReport"];
   };
   "/api/v1/tests/{id}/resume": {
     "post": operations["handleResumeTest"];

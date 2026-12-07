@@ -2,12 +2,13 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { RunMonitorSources, ScenarioMonitorBindings, RunMonitorTimeline } from './RunMonitoring'
+import { RunMonitorSources, ScenarioMonitorBindings } from './RunMonitoring'
+import { RunMonitorTimeline } from './RunMonitorTimeline'
 import type { AnalysisPoint } from '../types/analysis'
 
 const request = vi.hoisted(() => vi.fn())
 vi.mock('../hooks/apiClient', () => ({ request }))
-vi.mock('./MonitorTimelinePlot', () => ({ default: ({ points }: { points: AnalysisPoint[] }) => <div data-chart-node={points[0]?.dimensions?.node} /> }))
+vi.mock('./MonitorTimelinePlot', () => ({ default: ({ points, slaLines }: { points: AnalysisPoint[]; slaLines?: Array<{ label: string }> }) => <div data-chart-node={points[0]?.dimensions?.node} data-chart-sla-lines={(slaLines ?? []).map(line => line.label).join('|')} /> }))
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let container: HTMLElement; let root: Root
 beforeEach(() => { container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); request.mockReset() })
@@ -166,6 +167,28 @@ it('lets operators select individual entity series instead of merging wildcard m
   expect(container.textContent).toContain('resolution 60 seconds')
 })
 
+
+it('draws a metric SLA limit only on the monitor series it judges', async () => {
+  request.mockImplementation(async (path: string) => {
+    if (path.includes('capabilities')) return { monitoring_enabled: true, diagnostics_enabled: false }
+    if (path.endsWith('/monitors')) return [{ id: 'run:apm', source: { id: 'apm', name: 'APM', pack: 'appdynamics' }, state: 'stopped', next_sequence: 1 }]
+    if (path.includes('monitor-evidence')) return { evidence: [], has_more: false, after_key: '' }
+    if (path.includes('monitor-series')) return { points: [1, 2].map(node => ({ source: 'apm', metric_name: 'cpu', value: node * 5, unit: '%', quality: 'valid', timestamp_utc: '2026-10-03T12:00:00Z', dimensions: { node: String(node) }, provider: { name: 'appdynamics', statistic: 'value', resolution_seconds: 60, settled: true, bucket_start: '2026-10-03T12:00:00Z', bucket_end: '2026-10-03T12:01:00Z' } })), has_more: false }
+    return []
+  })
+  const metricSlas = [{ id: 'cpu', family: 'monitor', metric: 'cpu', unit: '%', statistic: 'max', comparator: 'lt', threshold: 8, dimensions: { node: '2' } }]
+  await act(async () => root.render(<RunMonitorTimeline projectId="p" testId="run" history={[]} metricSlas={metricSlas} />))
+  const source = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('Monitor source'))!.querySelector('select')!
+  await act(async () => { source.value = 'apm'; source.dispatchEvent(new Event('change', { bubbles: true })) })
+  const metric = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('Metric name'))!.querySelector('input')!
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(metric, 'cpu'); metric.dispatchEvent(new Event('input', { bubbles: true })) })
+  await act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Refresh monitor overlay')!.click())
+  const series = Array.from(container.querySelectorAll('label')).find(label => label.textContent?.startsWith('Observed monitor series'))!.querySelector('select')!
+  const limits = () => container.querySelector('[data-chart-node]')?.getAttribute('data-chart-sla-lines')
+  expect(limits()).toBe('')
+  await act(async () => { series.value = series.options[1].value; series.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(limits()).toBe('SLA < 8%')
+})
 
 it('refreshes a loaded canonical series during reconciliation and stops after collection closes', async () => {
   vi.useFakeTimers()

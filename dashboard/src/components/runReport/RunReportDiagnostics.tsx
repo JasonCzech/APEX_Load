@@ -8,6 +8,14 @@ import { versionMixView, versionPhaseRows } from './httpVersionMixModel'
 
 interface Props {
   report: RunArchiveReport | null
+  /** Network phases and HTTP versions (Where time goes), or the load generators' own facts (Infrastructure). */
+  part: 'network' | 'generators'
+  /**
+   * The network part's four average-phase tiles. Off when the page draws the
+   * phases over time (PT2.10), whose legend carries the same averages; on for
+   * runs without per-interval phase history.
+   */
+  phaseTiles?: boolean
   analysis?: RunArchiveAnalysisResponse | null
   loading?: boolean
   error?: string
@@ -37,7 +45,7 @@ function DiagnosticSubDisclosure({ title, meta, autoOpen, children }: { title: s
   )
 }
 
-export default function RunReportDiagnostics({ report, loading, error }: Props) {
+export default function RunReportDiagnostics({ report, part, loading, error, phaseTiles = true }: Props) {
   const network = report?.network_phases?.overall
   const versions = versionMixView(report?.network_phases)
   const versionPhases = versionPhaseRows(report?.network_phases)
@@ -52,19 +60,20 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
   const preflightPassed = preflightResults.filter(result => result.ok && !result.skipped).length
   const preflightFailed = preflightResults.filter(result => !result.ok && !result.skipped).length
   const preflightSkipped = preflightResults.filter(result => Boolean(result.skipped)).length
+  const networkPart = part === 'network'
   return (
-    <section className="run-report-panel run-report-diagnostics">
+    <section className="run-report-panel run-report-diagnostics" data-report-focus={networkPart ? 'network-diagnostics' : 'load-generators'}>
       <div className="run-report-section-heading">
         <div>
-          <h2>Network and generator evidence</h2>
-          <p>Network phases and the load generators' resource peaks.</p>
+          <h2>{networkPart ? 'Network phases' : 'Load generators'}</h2>
+          <p>{networkPart ? 'Where requests spent their network time: DNS, connect, TLS and time to first byte.' : "The load generators' resource peaks and network facts."}</p>
         </div>
       </div>
-      <JavaHTTPDiagnostics evidence={javaHTTPActionsFromArchive(report?.by_action)} archived />
+      {networkPart && <JavaHTTPDiagnostics evidence={javaHTTPActionsFromArchive(report?.by_action)} archived />}
       {loading && <p role="status">Loading diagnostics…</p>}
       {error && <p className="run-report-error">{error}</p>}
-      <div className="run-report-diagnostics-overview">
-        <div className="run-report-diagnostics-block">
+      {(!networkPart || phaseTiles) && <div className="run-report-diagnostics-overview">
+        {networkPart ? <div className="run-report-diagnostics-block">
           <h3>Network phases</h3>
           {network ? (
             <div className="run-report-diagnostic-grid">
@@ -74,8 +83,7 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
               <div><span>TTFB</span><strong>{formatMs(network.avg_ttfb_ms)}</strong></div>
             </div>
           ) : <EmptyNote>No network phase evidence was archived.</EmptyNote>}
-        </div>
-        <div className="run-report-diagnostics-block">
+        </div> : <div className="run-report-diagnostics-block">
           <h3>Resource peaks</h3>
           {peaks ? (
             <div className="run-report-diagnostic-grid">
@@ -85,9 +93,9 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
               <div><span>Disk write</span><strong>{formatNumber(peaks.disk_write_kbps, 1)} KB/s</strong></div>
             </div>
           ) : <EmptyNote>No resource peak summary was archived.</EmptyNote>}
-        </div>
-      </div>
-      {versions && (
+        </div>}
+      </div>}
+      {networkPart && versions && (
         <DiagnosticSubDisclosure
           title="HTTP versions"
           autoOpen={Boolean(versions.mix.finding)}
@@ -119,7 +127,7 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
         {versionPhases.some(row => row.key === '3') && <p className="run-report-muted">HTTP/3 connect time includes the QUIC handshake, which carries TLS, so HTTP/3 has no separate TLS time.</p>}
         </DiagnosticSubDisclosure>
       )}
-      {hostNetwork.length > 0 && (
+      {!networkPart && hostNetwork.length > 0 && (
         <DiagnosticSubDisclosure
           title="Load generator UDP"
           autoOpen={udpHasWarning}
@@ -149,7 +157,7 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
         {hostNetwork.filter(item => item.warning).map((item, index) => <p key={index} role="note" className="run-report-error">{item.warning}</p>)}
         </DiagnosticSubDisclosure>
       )}
-      {preflight && (preflightResults.length > 0 || preflightUnchecked.length > 0) && (
+      {!networkPart && preflight && (preflightResults.length > 0 || preflightUnchecked.length > 0) && (
         <DiagnosticSubDisclosure
           title="HTTP/3 preflight"
           autoOpen={preflightFailed > 0}

@@ -100,6 +100,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     .verdict-body { padding: 14px 20px; font-size: 13.5px; background: var(--good-bg); flex: 1; border-left: 3px solid var(--good); line-height: 1.5; }
     .verdict-body.conditional { background: var(--warn-bg); border-left-color: var(--warn); }
     .verdict-body.fail { background: var(--bad-bg); border-left-color: var(--bad); }
+    .verdict-note { margin: 6px 0 14px; color: var(--slate); font-size: 12.5px; }
     .outcome-pill { display: inline-block; padding: 4px 10px; border-radius: 999px; background: var(--good-bg); color: var(--good); font-weight: 700; }
     .outcome-pill.fail { background: var(--bad-bg); color: var(--bad); }
     .outcome-pill.conditional { background: var(--warn-bg); color: var(--warn); }
@@ -124,7 +125,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     .pill.pass, .pill.good { background: var(--good-bg); color: var(--good); }
     .pill.warn { background: var(--warn-bg); color: var(--warn); }
     .pill.fail, .pill.bad { background: var(--bad-bg); color: var(--bad); }
-    .pill.info, .pill.na { background: var(--info-bg); color: var(--info); }
+    .pill.info, .pill.na, .pill.not_observed, .pill.no_sla { background: var(--info-bg); color: var(--info); }
     .analyst { margin: 6px 0 14px; }
     .analyst p { margin: 0 0 8px; white-space: pre-wrap; }
     .muted, .section-copy { color: var(--slate); }
@@ -218,6 +219,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
   <h2 id="review-summary-heading">Review summary</h2>
   <div class="review-summary-status {{if .Data.Verdict.Failed}}fail{{else if .Data.Verdict.Conditional}}conditional{{end}}">{{.Data.Verdict.Status}}</div>
   <p>{{.Data.Verdict.Explanation}}</p>
+  {{with .Data.Verdict.Note}}<p class="verdict-note">{{.}}</p>{{end}}
   <div class="review-summary-grid">
     <div><b>Run</b><span>{{reportRunName .Data.Report}}</span></div>
     <div><b>Environment</b><span>{{reportEnvironment .Data.Report}}</span></div>
@@ -271,12 +273,14 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <div class="verdict-badge {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Status}}</div>
   <div class="verdict-body {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Explanation}}</div>
 </div>
+{{with .Verdict.Note}}<p class="verdict-note">{{.}}</p>{{end}}
 {{if .AnalystAssessmentInVerdict}}<p class="analyst-assessment">Analyst assessment: {{.Annotations.VerdictOverride}}{{with .Annotations.VerdictExplanation}} — {{.}}{{end}}. Assessment author: {{with .Annotations.VerdictAuthor}}{{.}}{{else}}Not provided{{end}}.</p>{{end}}
 {{end}}
 
 {{define "official_outcome"}}
 <h2>{{sectionTitle "official_outcome"}}</h2>
 <p><span class="outcome-pill {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Status}}</span> {{.Verdict.Explanation}}</p>
+{{with .Verdict.Note}}<p class="verdict-note">{{.}}</p>{{end}}
 {{end}}
 
 {{define "executive_overview"}}
@@ -344,6 +348,13 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <tbody>{{range .TransactionRuleResults}}<tr><td>{{.Rule.Transaction}}{{with .Rule.Population}} · {{.}}{{end}}{{with .Rule.Protocol}} · {{.}}{{end}}{{with .Rule.Group}} · {{.}}{{end}}</td><td>{{with .Rule.Phase}}{{.}} {{end}}{{.Rule.Metric}}</td><td>{{.Rule.Comparator}} {{formatFloat .Rule.Threshold}}</td><td class="num">{{optFloat .Observed}}</td><td>{{.Rule.Severity}}</td><td>{{.Status}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
+{{with .MetricSLAs}}{{if .Rows}}
+<table>
+  <caption>Metric SLAs</caption>
+  <thead><tr><th>Result</th><th>Metric SLA</th><th class="num">Observed</th><th class="num">Limit</th></tr></thead>
+  <tbody>{{range .Rows}}<tr><td><span class="pill {{.PillClass}}">{{.StatusLabel}}</span></td><td>{{.Sentence}}{{with .Scope}}<div class="muted">{{.}}</div>{{end}}</td><td class="num">{{.Observed}}</td><td class="num">{{.Limit}}</td></tr>{{end}}</tbody>
+</table>
+{{end}}{{end}}
 {{with index .Annotations.SectionComments "sla"}}<div class="analyst"><p>{{.}}</p></div>{{end}}
 {{end}}
 
@@ -373,6 +384,13 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <tbody>{{range .TransactionRuleResults}}<tr><td>{{.Rule.Transaction}}{{with .Rule.Population}} · {{.}}{{end}}{{with .Rule.Protocol}} · {{.}}{{end}}{{with .Rule.Group}} · {{.}}{{end}}</td><td>{{with .Rule.Phase}}{{.}} {{end}}{{.Rule.Metric}}</td><td>{{.Rule.Comparator}} {{formatFloat .Rule.Threshold}}</td><td class="num">{{optFloat .Observed}}</td><td>{{.Rule.Severity}}</td><td>{{.Status}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
+{{with .MetricSLAs}}{{if .Rows}}
+<table>
+<caption>Metric SLAs (route latency and monitored metrics, judged when the run ended)</caption>
+<thead><tr><th>Metric SLA</th><th>Origin</th><th>Severity</th><th class="num">Observed</th><th class="num">Limit</th><th class="num">Coverage</th><th>Series</th><th>Result</th></tr></thead>
+<tbody>{{range .Rows}}<tr><td>{{.Sentence}}{{with .Scope}}<div class="muted">{{.}}</div>{{end}}{{with .Message}}<div class="muted">{{.}}</div>{{end}}</td><td>{{.Origin}}</td><td>{{.Severity}}</td><td class="num">{{.Observed}}</td><td class="num">{{.Limit}}</td><td class="num">{{.Coverage}}</td><td>{{.SeriesSummary}}</td><td><span class="pill {{.PillClass}}">{{.StatusLabel}}</span></td></tr>{{range .Series}}<tr class="muted"><td colspan="3">↳ {{.Label}}{{with .Message}} — {{.}}{{end}}</td><td class="num">{{.Observed}}</td><td></td><td class="num">{{.Coverage}}</td><td class="num">{{.Samples}} samples</td><td>{{.StatusLabel}}</td></tr>{{end}}{{with .SeriesNote}}<tr class="muted"><td colspan="8">{{.}}</td></tr>{{end}}{{end}}</tbody>
+</table>
+{{end}}{{with .NotApplicableLine}}<p class="muted">{{.}}</p>{{end}}{{end}}
 {{with index .Annotations.SectionComments "sla"}}<div class="analyst"><p>{{.}}</p></div>{{end}}
 {{end}}
 
@@ -744,6 +762,49 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 </table>
 {{end}}
 {{else}}<p class="muted">No LLM inference telemetry was captured for this run.</p>{{end}}
+{{end}}
+
+{{define "insights"}}
+<h2>{{sectionTitle "insights"}}</h2>
+{{with .InsightsView}}
+{{if .Insights}}<p class="section-copy">Rule-based findings the run's data supports, each stated with its numbers.</p>
+<table>
+  <thead><tr><th>Severity</th><th>Finding</th></tr></thead>
+  <tbody>
+  {{range .Insights}}<tr><td class="nowrap"><span class="pill {{sevPill .Severity}}">{{sevLabel .Severity}}</span></td><td>{{.Sentence}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{else}}<p class="muted">No rule-based findings were derived from this run.</p>{{end}}
+{{if .NotEvaluated}}<h3>Not evaluated</h3>
+<ul>{{range .NotEvaluated}}<li><strong>{{.Label}}</strong>: {{.Reason}}</li>{{end}}</ul>{{end}}
+{{end}}
+{{end}}
+
+{{define "scalability"}}
+<h2>{{sectionTitle "scalability"}}</h2>
+{{with .ScalabilityView}}
+<p class="section-copy">{{.Basis}}</p>
+<table>
+  <thead><tr><th class="num">Stage</th><th class="num">VUsers</th><th class="num">Throughput (/s)</th><th class="num">P95 (ms)</th><th>P95 group</th><th>Notes</th></tr></thead>
+  <tbody>
+  {{range .Rows}}<tr><td class="num">{{.Stage}}</td><td class="num">{{.VUsers}}</td><td class="num">{{.Throughput}}</td><td class="num">{{.P95}}</td><td>{{.P95Group}}</td><td>{{.Flags}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{range .Sentences}}<p>{{.}}</p>{{end}}
+{{else}}<p class="muted">No load stages were recorded for this run.</p>{{end}}
+{{end}}
+
+{{define "targets"}}
+<h2>{{sectionTitle "targets"}}</h2>
+{{with .TargetRows}}
+<p class="section-copy">The hosts and ports the run's requests called, by request count.</p>
+<table>
+  <thead><tr><th>Host</th><th class="num">Port</th><th>Protocol</th><th class="num">Requests</th><th class="num">Share</th></tr></thead>
+  <tbody>
+  {{range .}}<tr><td class="mono">{{.Host}}</td><td class="num">{{.Port}}</td><td>{{.Protocol}}</td><td class="num">{{.Requests}}</td><td class="num">{{.Share}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{else}}<p class="muted">No request targets were recorded for this run.</p>{{end}}
 {{end}}
 
 {{define "time_anatomy"}}
@@ -1206,5 +1267,21 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <div class="analyst">
   {{range $section := .CommentarySections}}{{with $comment := index $.Annotations.SectionComments $section.ID}}<p><strong>{{$section.Label}}</strong>: {{$comment}}</p>{{end}}{{end}}
 </div>
+{{end}}
+
+{{/* captured_block renders a dashboard card from a validated browser
+     snapshot (EX2.2). Its data is a capturedBlockView: every field is client
+     text, escaped here like any other value; figures are only ever <img>
+     elements with a server-built data: URI. */}}
+{{define "captured_block"}}
+<h2>{{.Title}}</h2>
+{{range .BlockNotes}}<div class="analyst block-note"><p>{{.}}</p></div>{{end}}
+{{with .Scope}}<p class="section-copy captured-scope">{{.}}</p>{{end}}
+{{if .Facts}}<div class="kpis captured-facts">{{range .Facts}}<div class="kpi{{if or (eq .Tone "warn") (eq .Tone "bad")}} warn{{end}}"><b>{{.Label}}</b><div class="v" style="font-size:18px;overflow-wrap:anywhere">{{.Value}}</div></div>{{end}}</div>{{end}}
+{{range .Tables}}<table class="captured-table">{{with .Caption}}<caption>{{.}}</caption>{{end}}<thead><tr>{{range .Columns}}<th{{if .Numeric}} class="num"{{end}}>{{.Label}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr>{{range .}}<td{{if .Numeric}} class="num"{{end}}>{{.Text}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{len .Columns}}" class="muted">No rows were captured.</td></tr>{{end}}</tbody></table>
+{{end}}
+{{if .Figures}}<div class="charts">{{range .Figures}}<img data-chart-id="{{.ChartID}}" alt="{{.Alt}}"{{with .Title}} title="{{.}}"{{end}} src="{{.Source}}" style="max-width:100%;height:auto">{{end}}</div>{{end}}
+{{if .Notes}}<ul class="captured-notes">{{range .Notes}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<p class="muted captured-provenance">{{.Provenance}}</p>
 {{end}}
 `))

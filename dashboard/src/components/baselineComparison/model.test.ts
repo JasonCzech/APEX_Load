@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comparisonMagnitude, comparisonRequestSignature, defaultPolicy, difference, measurementValue, number, resourceMeanLabel, resourceProviderLabel, type ComparisonRequest, type ComparisonRow, type Measurement } from './model'
+import { comparisonMagnitude, comparisonRequestSignature, defaultPolicy, difference, measurementValue, metricSlaComparisonLimit, metricSlaComparisonRows, number, resourceMeanLabel, resourceProviderLabel, type ComparisonRequest, type ComparisonRow, type Measurement, type MetricSlaComparison, type MetricSlaComparisonSide, type RunIdentity } from './model'
 
 describe('baseline comparison presentation', () => {
   it('does not invent a percentage for zero or missing baselines', () => {
@@ -71,4 +71,25 @@ it('identifies the saved query and preserves Azure display labels for comparison
  row.provider!.statistic='quantile'
  expect(resourceMeanLabel(row)).toBe('Mean of grid quantile estimates')
  expect(resourceMeanLabel({} as ComparisonRow)).toBe('Time-weighted mean')
+})
+
+it('carries the metric SLA rows the compared runs judged, each side with its own limit', () => {
+  const side = (overrides: Partial<MetricSlaComparisonSide> = {}): MetricSlaComparisonSide => ({ status: 'pass', observed: 60, unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', ...overrides })
+  const baselines = [{ id: 'base-1', name: 'Baseline run' }] as RunIdentity[]
+  const rows: MetricSlaComparison[] = [
+    // The key is the server's opaque pairing id.
+    { key: 'sla:latency:0f1e2d3c4b5a6978', description: 'Average route latency', current: side({ status: 'fail', observed: 180 }), baselines: { 'base-1': side({ threshold: 200 }) } },
+    { key: 'sla:new:8877665544332211', description: 'Average route jitter', current: side({ threshold: 5 }), baselines: {} },
+    { key: 'provider-pinned:aabbccddeeff0011#1', description: 'Maximum cpu', legacy: true, baselines: { 'base-1': side({ statistic: 'max', comparator: 'lt', threshold: 90, unit: 'percent' }) } },
+    // Judged only by a baseline that is not part of this comparison any more.
+    { key: 'sla:gone:1122334455667788', description: 'Average route latency', baselines: { 'base-9': side() } },
+  ]
+  expect(metricSlaComparisonRows({ metric_slas: rows, baselines }).map(row => row.key)).toEqual(rows.slice(0, 3).map(row => row.key))
+  expect(metricSlaComparisonRows({ baselines })).toEqual([])
+  expect(metricSlaComparisonRows(undefined)).toEqual([])
+  expect(metricSlaComparisonLimit(rows[0].current!)).toBe('average at most 100 ms')
+  expect(metricSlaComparisonLimit(rows[0].baselines['base-1'])).toBe('average at most 200 ms')
+  expect(metricSlaComparisonLimit(rows[2].baselines['base-1'])).toBe('maximum less than 90%')
+  // An unknown statistic is never echoed as text.
+  expect(metricSlaComparisonLimit(side({ statistic: 'p99' }))).toBe('value of at most 100 ms')
 })

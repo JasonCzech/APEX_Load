@@ -120,6 +120,9 @@ import {
 } from './settingsPageModel'
 import './CreateTestModal.css'
 import PhaseLatencyThresholdEditor from './PhaseLatencyThresholdEditor'
+import MetricSlaDefaultsEditor from './MetricSlaDefaultsEditor'
+import { useMetricSlaCatalog } from './useMetricSlaCatalog'
+import type { MetricSLA } from '../types/metricSla'
 import { downloadBlob } from '../utils/fileUtils'
 import LibraryFederationPanel from './LibraryFederationPanel'
 import GitHubIntegrationPanel from './GitHubIntegrationPanel'
@@ -226,7 +229,7 @@ const TELEMETRY_BUDGET_ROWS: Array<{ key: TelemetryBudgetKey; label: string; des
   { key: 'max_telemetry_browser_render_lag_ms', label: 'Max Browser Render Lag (ms)', desc: 'Advisory budget for dashboard client receive-to-render delay. It is captured in each run\'s telemetry budget policy (render samples appear in the run\'s stage distributions) but never affects run health or diagnostics; 0 disables it.' },
 ]
 
-const ALWAYS_VISIBLE_ISSUE_FIELDS = new Set(['capacity_planning.reservations', 'thresholds.phase_latency', 'powerbi.credentials'])
+const ALWAYS_VISIBLE_ISSUE_FIELDS = new Set(['capacity_planning.reservations', 'thresholds.phase_latency', 'metric_slas.defaults', 'powerbi.credentials'])
 const isIssueAlwaysVisible = (field?: string) => (
   Boolean(field && (ALWAYS_VISIBLE_ISSUE_FIELDS.has(field) || /^capacity_planning\.reservations\.\d+\.pool_id$/.test(field)))
 )
@@ -1244,6 +1247,10 @@ export default function SettingsPage({
       return next
     })
   }
+  // The monitored-metric catalogue is read through a project route (system settings has none of
+  // its own); any project the admin can see lists the same packs.
+  const metricSlaCatalog = useMetricSlaCatalog(activeSection === 'metric-slas' ? (selectedProjectId || projects[0]?.id) : undefined)
+  const savedMetricSlaIds = useMemo(() => new Set((savedSettings.metric_slas?.defaults ?? []).map(sla => sla.id).filter(Boolean)), [savedSettings.metric_slas])
   const fieldAccessibility = (field: string, descId?: string, ...companionFields: string[]) => {
     const showIssues = Boolean(isIssueAlwaysVisible(field) || touchedFields[field] || saveAttempted)
     const invalid = showIssues && settingsIssuesForField(validationIssues, field).length > 0
@@ -1743,6 +1750,19 @@ export default function SettingsPage({
         thresholds: { ...prev.thresholds, phase_latency: next.length ? next : undefined },
       }
     })
+    setSaveMessage('')
+    setRequestError('')
+  }
+
+  const updateMetricSlaDefaults = (defaults: MetricSLA[]) => {
+    setSettings(prev => ({ ...prev, metric_slas: { defaults } }))
+    setSaveMessage('')
+    setRequestError('')
+  }
+
+  const removeMetricSlaDefault = (index: number) => {
+    setTouchedFields(prev => shiftIndexedRecordOnRemove(prev, 'metric_slas.defaults.', index))
+    setSettings(prev => ({ ...prev, metric_slas: { defaults: (prev.metric_slas?.defaults ?? []).filter((_, i) => i !== index) } }))
     setSaveMessage('')
     setRequestError('')
   }
@@ -3229,6 +3249,7 @@ export default function SettingsPage({
     const msgs: Record<SettingsSectionId, { notices: string[]; errors: string[] }> = {
       general: { notices: [], errors: [] },
       thresholds: { notices: [], errors: [] },
+      'metric-slas': { notices: [], errors: [] },
       capacity: { notices: [], errors: [] },
       domains: { notices: [], errors: [] },
       'feature-access': { notices: [], errors: [] },
@@ -5096,7 +5117,7 @@ export default function SettingsPage({
             <fieldset className="settings-fieldset" disabled={formDisabled}>
             <div className="settings-subgroup-header">
               <span className="settings-subgroup-title">{destinationTitle('thresholds')}</span>
-              <span className="settings-subgroup-desc">Alert and auto-stop thresholds for transaction-level quality gates</span>
+              <span className="settings-subgroup-desc">Live alerts and automatic stops while a run is in progress. These never decide a run&apos;s pass or fail verdict. <button type="button" className="link-button" onClick={() => selectDestination('metric-slas', { preserveDraft: true })}>Set pass/fail limits in Metric SLAs</button></span>
             </div>
             <div className="setting-row">
               <div className="setting-info">
@@ -5260,6 +5281,35 @@ export default function SettingsPage({
                 {renderFieldIssues(`thresholds.${row.key}`)}
               </div>
             ))}
+            </fieldset>
+          </div>
+        </div>
+
+        <div
+          id="settings-section-metric-slas"
+          className={sectionClass}
+          hidden={activeSection !== 'metric-slas'}
+          style={{ order: getSectionOrder('metric-slas') }}
+        >
+          <div className="settings-group">
+            <fieldset className="settings-fieldset" disabled={formDisabled}>
+              <div className="settings-subgroup-header">
+                <span className="settings-subgroup-title">{destinationTitle('metric-slas')}</span>
+                <span className="settings-subgroup-desc">Pass/fail limits judged when a run ends and shown in the run report. They never alert or stop a run. For live alerts and automatic stops, use <button type="button" className="link-button" onClick={() => selectDestination('thresholds', { preserveDraft: true })}>Alert &amp; stop policies</button>.</span>
+              </div>
+              <div data-setting-field="metric_slas.defaults">
+                <MetricSlaDefaultsEditor
+                  defaults={settings.metric_slas?.defaults ?? []}
+                  onChange={updateMetricSlaDefaults}
+                  onRemove={removeMetricSlaDefault}
+                  catalog={metricSlaCatalog.data?.catalog}
+                  catalogError={metricSlaCatalog.error}
+                  onRetryCatalog={metricSlaCatalog.retry}
+                  savedIds={savedMetricSlaIds}
+                  fieldAccessibility={fieldAccessibility}
+                  renderFieldIssues={renderFieldIssues}
+                />
+              </div>
             </fieldset>
           </div>
         </div>

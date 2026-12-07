@@ -1434,6 +1434,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(aiAgentAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(adminSupportAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(confluenceAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(reportsAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(recordingProfileAPIRouteCatalog, standardRouteMiddleware)
 
 	// Reusable scenario definitions.

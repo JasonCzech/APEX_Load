@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import type { RunArchiveReport } from '../../types'
-import { formatMetric, METRIC_IDS, metricLabel, metricUnit, SLA_SCOREBOARD_LABEL, type MetricId, type MetricLabelForm } from './metricVocabulary'
+import {
+  formatMetric, METRIC_IDS, metricLabel, metricSlaStatusKind, metricUnit, SLA_SCOREBOARD_LABEL, SLA_STATUS_KINDS,
+  slaRowStatusKind, slaRowStatusLabel, slaStatusLabel, type MetricId, type MetricLabelForm,
+} from './metricVocabulary'
 import { MISSING_VALUE } from './reportPresentation'
 import { buildReportKpis, formatMs, formatMsValue, formatNumber, formatPct } from './runReportModel'
 
@@ -127,5 +130,31 @@ describe('metric vocabulary', () => {
       const text = formatMetric('throughputAverage', value, false)
       expect(Number(text.replace('<', '').replace(',', '.')), text).toBeGreaterThan(0)
     }
+  })
+})
+
+describe('SLA status vocabulary', () => {
+  it('gives each kind one label, with its detail', () => {
+    expect(SLA_STATUS_KINDS.map(kind => slaStatusLabel(kind))).toEqual(['Fail', 'Pass — near limit', 'Pass', 'Not observed', 'No SLA'])
+    expect(slaStatusLabel('warn', { nearLimitPct: 94.4 })).toBe('Pass — near limit (94%)')
+    expect(slaStatusLabel('fail', { errorRate: true })).toBe('Fail — error rate')
+    expect(slaStatusLabel('warn', { warningOnly: true })).toBe('Missed — warning only')
+  })
+
+  it('reads a transaction row\'s kind, splitting the older `na`', () => {
+    expect(slaRowStatusKind({ result_kind: 'warn' })).toBe('warn')
+    expect(slaRowStatusKind({ result_kind: 'no_sla' })).toBe('no_sla')
+    expect(slaRowStatusKind({ result_kind: 'na', volume: 0 })).toBe('not_observed')
+    expect(slaRowStatusKind({ result_kind: 'na', result: 'Not evaluated', volume: 3 })).toBe('not_observed')
+    expect(slaRowStatusKind({ result_kind: 'na', result: '—', volume: 3 })).toBe('no_sla')
+    expect(slaRowStatusKind({ result_kind: 'something new' })).toBe('no_sla')
+    expect(slaRowStatusLabel({ result_kind: 'warn', p95_ms: 752, sla_ms: 800, has_sla: true })).toBe('Pass — near limit (94%)')
+    // The controller's percentage wins over one worked out from the row.
+    expect(slaRowStatusLabel({ result_kind: 'warn', p95_ms: 752, sla_ms: 800, has_sla: true, limit_pct: 91.2 })).toBe('Pass — near limit (91%)')
+    expect(slaRowStatusLabel({ result_kind: 'fail', result: 'Fail — error rate' })).toBe('Fail — error rate')
+  })
+
+  it('reads a metric SLA status in the same words', () => {
+    expect(['pass', 'fail', 'warning', 'not_evaluated', 'not_applicable', undefined].map(metricSlaStatusKind)).toEqual(['pass', 'fail', 'warn', 'not_observed', 'no_sla', 'not_observed'])
   })
 })

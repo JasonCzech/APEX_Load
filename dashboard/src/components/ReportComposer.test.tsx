@@ -454,6 +454,90 @@ describe('ReportComposer test notes source panel', () => {
 		expect(container.textContent).toContain('action · kafka · consumer')
 	})
 
+  const withMetricSlas = () => {
+    const report = sampleReport()
+    ;(report.manifest as typeof report.manifest & { monitor_rule_results: unknown[]; metric_sla_results: unknown[] }).monitor_rule_results = [{
+      rule: { source_id: 'prom', metric: 'cpu', unit: 'percent', statistic: 'max', comparator: 'lte', threshold: 80, severity: 'fail', min_coverage_pct: 95, start_offset_seconds: 0 },
+      status: 'fail', observed: 93, coverage_pct: 100, eligible_buckets: 10, message: 'breached',
+    }]
+    ;(report.manifest as typeof report.manifest & { metric_sla_results: unknown[] }).metric_sla_results = [{
+      sla: { id: 'route-latency', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true, provenance: 'system_default' },
+      status: 'pass', observed: 42, unit: 'ms', series_evaluated: 2, series_breached: 0, series_not_evaluated: 0, coverage_pct: 100, message: '',
+    }, {
+      sla: { id: 'route-jitter', family: 'network_latency', metric: 'jitter_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 20, severity: 'warning', enabled: true, provenance: 'system_default' },
+      status: 'not_applicable', unit: 'ms', series_evaluated: 0, series_breached: 0, series_not_evaluated: 0, coverage_pct: 0, message: 'No route latency probes were recorded.',
+    }]
+    return report
+  }
+
+  it('renders metric SLAs, provider-pinned rules first projected from the manifest, under the SLA sections', async () => {
+    apiMock.getTestArchiveReport.mockResolvedValueOnce(withMetricSlas())
+    await renderComposer('engineer')
+    const headings = Array.from(container.querySelectorAll('.report-section > h2')).map(h2 => h2.textContent)
+    expect(headings).toContain('Metric SLAs')
+    const section = Array.from(container.querySelectorAll('.report-section')).find(item => item.querySelector('h2')?.textContent === 'Metric SLAs')!
+    const rows = Array.from(section.querySelectorAll('tbody tr'))
+    // Worst first; the provider-pinned rule comes from the legacy manifest projection.
+    expect(rows.map(row => row.lastElementChild?.textContent)).toEqual(['Fail', 'Pass'])
+    expect(rows[0].textContent).toContain('Maximum cpu at most 80%')
+    expect(rows[0].textContent).toContain('Provider-pinned')
+    expect(rows[1].textContent).toContain('Average route latency at most 100 ms')
+    expect(rows[1].textContent).toContain('42 ms')
+    expect(section.textContent).toContain('1 system default did not apply to this run.')
+    // The compliance section (sla_detail) carries the export's full column set.
+    expect(Array.from(section.querySelectorAll('thead th')).map(th => th.textContent)).toEqual(['Metric SLA', 'Origin', 'Severity', 'Observed', 'Limit', 'Coverage', 'Series', 'Result'])
+    expect(rows[1].textContent).toContain('100.00%')
+  })
+
+  it('shows the scorecard columns for a profile with only the SLA scorecard section', async () => {
+    // A scorecard-only profile (sla_rollup) shows the scorecard's four columns and no not-applicable line.
+    apiMock.getTestArchiveReport.mockResolvedValueOnce(withMetricSlas())
+    await renderComposer('executive')
+    const scorecard = Array.from(container.querySelectorAll('.report-section')).find(item => item.querySelector('h2')?.textContent === 'Metric SLAs')!
+    expect(Array.from(scorecard.querySelectorAll('thead th')).map(th => th.textContent)).toEqual(['Result', 'Metric SLA', 'Observed', 'Limit'])
+    const scorecardRows = Array.from(scorecard.querySelectorAll('tbody tr'))
+    expect(scorecardRows.map(row => row.firstElementChild?.textContent)).toEqual(['Fail', 'Pass'])
+    expect(scorecardRows[0].textContent).toContain('Maximum cpu at most 80%')
+    expect(scorecardRows[0].textContent).not.toContain('Provider-pinned')
+    expect(scorecardRows[1].textContent).toContain('42 ms')
+    expect(scorecard.textContent).not.toContain('did not apply to this run')
+  })
+
+  it('falls back to the built-in profiles when the report declares no sections, as the export does', async () => {
+    // An older payload carries no report_profiles: executive previews the scorecard, engineer the compliance
+    // table, and audit (whose export has no SLA section) no metric SLA table at all.
+    const undeclared = () => { const report = withMetricSlas(); delete (report as { report_profiles?: unknown }).report_profiles; return report }
+    const metricSection = () => Array.from(container.querySelectorAll('.report-section')).find(item => item.querySelector('h2')?.textContent === 'Metric SLAs')
+    apiMock.getTestArchiveReport.mockResolvedValueOnce(undeclared())
+    await renderComposer('executive')
+    expect(Array.from(metricSection()!.querySelectorAll('thead th')).map(th => th.textContent)).toEqual(['Result', 'Metric SLA', 'Observed', 'Limit'])
+    expect(metricSection()!.textContent).not.toContain('did not apply to this run')
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    apiMock.getTestArchiveReport.mockResolvedValueOnce(undeclared())
+    await renderComposer('engineer')
+    expect(metricSection()!.querySelectorAll('thead th')).toHaveLength(8)
+    // The compliance table carries each result's message, as the export does.
+    expect(metricSection()!.textContent).toContain('breached')
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    apiMock.getTestArchiveReport.mockResolvedValueOnce(undeclared())
+    await renderComposer('audit')
+    expect(metricSection()).toBeUndefined()
+  })
+
+  it('leaves metric SLAs out of a profile without an SLA section', async () => {
+    const report = sampleReport()
+    ;(report.manifest as typeof report.manifest & { metric_sla_results: unknown[] }).metric_sla_results = [{
+      sla: { id: 'route-latency', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 100, severity: 'fail', enabled: true, provenance: 'system_default' },
+      status: 'fail', observed: 180, unit: 'ms', series_evaluated: 1, series_breached: 1, series_not_evaluated: 0, coverage_pct: 100, message: '',
+    }]
+    apiMock.getTestArchiveReport.mockResolvedValueOnce(report)
+    await renderComposer('audit')
+    expect(Array.from(container.querySelectorAll('.report-section > h2')).map(h2 => h2.textContent)).not.toContain('Metric SLAs')
+    expect(container.textContent).not.toContain('Average route latency at most 100 ms')
+  })
+
 	it('honors the selected metric population in preview and notifies parent on commentary save', async () => {
 		const report = {
 			...sampleReport(),

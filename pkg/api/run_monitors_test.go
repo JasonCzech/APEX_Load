@@ -246,6 +246,10 @@ func TestRunMonitoringAPIArtifactsAndRetry(t *testing.T) {
 	if manifest.MonitorEvidenceCount != 2 || len(manifest.MonitorCoverage) != 1 || manifest.MonitorCoverage[0].State != "stopped" {
 		t.Fatalf("archive coverage: %+v", manifest)
 	}
+	// Metric SLAs label and bucket series from the frozen job's source facts.
+	if coverage := manifest.MonitorCoverage[0]; coverage.SourceName != "runtime" || coverage.Pack != "go-runtime" || coverage.IntervalSeconds != 15 {
+		t.Fatalf("coverage source facts: %+v", coverage)
+	}
 	archived, err := os.ReadFile(filepath.Join(archiveRoot, manifest.MonitorEvidenceFile))
 	if err != nil {
 		t.Fatal(err)

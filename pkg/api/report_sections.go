@@ -82,7 +82,9 @@ func reportSectionsForProfile(profile RunArchiveReportProfile) []reportSectionRe
 		}
 		seen[id] = struct{}{}
 		if renderer, ok := reportSectionRegistry[id]; ok {
-			sections = append(sections, renderer)
+			sections = append(sections, profile.definition.decorate(renderer))
+		} else if captured, ok := profile.definition.capturedSection(id); ok {
+			sections = append(sections, captured)
 		}
 	}
 	return sections
@@ -391,6 +393,7 @@ func csvSLARows(write reportCSVWriteFunc, section string, rows []SLAComplianceRo
 			{"sla_ms", sla},
 			{"error_pct", formatCSVFloat(row.ErrorPct)},
 			{"result", row.Result},
+			{"result_kind", row.ResultKind},
 		}
 		for _, entry := range entries {
 			if err := write(section, row.Name, entry[0], entry[1]); err != nil {
@@ -571,6 +574,9 @@ var reportSectionLabels = map[string]string{
 	"report_authorship":    "Report authorship",
 	"llm_performance":      "LLM inference performance",
 	"protocol_diagnostics": "Protocol diagnostics",
+	"insights":             "Insights",
+	"scalability":          "Scalability",
+	"targets":              "Targets",
 }
 
 // reportSectionTitle is a section's name, falling back to its id.
@@ -582,12 +588,22 @@ func reportSectionTitle(id string) string {
 }
 
 // reportApplicableSections is the profile's sections that apply to the run,
-// in order, and the names of those that do not.
+// in order, and the names of those that do not. A profile resolved from a
+// report definition first names the definition's blocks that have no server
+// rendering.
 func reportApplicableSections(profile RunArchiveReportProfile, d *runArchiveHTMLReportData) ([]reportSectionRenderer, []string) {
 	var applicable []reportSectionRenderer
 	var notCaptured []string
+	if profile.definition != nil {
+		notCaptured = append(notCaptured, profile.definition.NotCaptured...)
+	}
 	for _, section := range reportSectionsForProfile(profile) {
 		if section.Applies != nil && !section.Applies(d) {
+			// A definition's card may state a caveat instead (§1.6).
+			if caveat, ok := profile.definition.caveatSection(section); ok {
+				applicable = append(applicable, caveat)
+				continue
+			}
 			notCaptured = append(notCaptured, section.Label)
 			continue
 		}
@@ -625,6 +641,9 @@ var reportSectionApplies = map[string]func(d *runArchiveHTMLReportData) bool{
 	reportSectionBrowserFindings: func(d *runArchiveHTMLReportData) bool { return !d.BrowserFindingsView().NotCaptured },
 	reportSectionInteractionMap:  func(d *runArchiveHTMLReportData) bool { return !d.InteractionMapView().NotCaptured },
 	reportSectionJourneyRisk:     func(d *runArchiveHTMLReportData) bool { return !d.JourneyRiskView().NotCaptured },
+	reportSectionInsights:        reportInsightsApply,
+	reportSectionScalability:     reportScalabilityApply,
+	reportSectionTargets:         reportTargetsApply,
 }
 
 // buildReportSectionRegistry constructs the registry. Each entry ports the
@@ -648,6 +667,9 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("verdict"))
 			*lines = append(*lines, fmt.Sprintf("%s - %s", d.Verdict.Status, d.Verdict.Explanation))
+			if d.Verdict.Note != "" {
+				*lines = append(*lines, "Note: "+d.Verdict.Note)
+			}
 			if d.AnalystAssessmentInVerdict() {
 				*lines = append(*lines, "Analyst assessment: "+d.Annotations.VerdictOverride+" - "+reportProvidedValue(d.Annotations.VerdictExplanation), "Assessment author: "+reportProvidedValue(d.Annotations.VerdictAuthor()))
 			}
@@ -657,18 +679,34 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if err := write("verdict", "", "status", d.Verdict.Status); err != nil {
 				return err
 			}
-			return write("verdict", "", "explanation", d.Verdict.Explanation)
+			if err := write("verdict", "", "explanation", d.Verdict.Explanation); err != nil {
+				return err
+			}
+			if d.Verdict.Note == "" {
+				return nil
+			}
+			return write("verdict", "", "note", d.Verdict.Note)
 		}})
 	add(reportSectionRenderer{ID: "official_outcome", Label: "Official Outcome",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("official_outcome"))
-			*lines = append(*lines, fmt.Sprintf("%s - %s", d.Verdict.Status, d.Verdict.Explanation), "")
+			*lines = append(*lines, fmt.Sprintf("%s - %s", d.Verdict.Status, d.Verdict.Explanation))
+			if d.Verdict.Note != "" {
+				*lines = append(*lines, "Note: "+d.Verdict.Note)
+			}
+			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
 			if err := write("official_outcome", "", "status", d.Verdict.Status); err != nil {
 				return err
 			}
-			return write("official_outcome", "", "explanation", d.Verdict.Explanation)
+			if err := write("official_outcome", "", "explanation", d.Verdict.Explanation); err != nil {
+				return err
+			}
+			if d.Verdict.Note == "" {
+				return nil
+			}
+			return write("official_outcome", "", "note", d.Verdict.Note)
 		}})
 
 	// --- Overviews ---------------------------------------------------------
@@ -751,6 +789,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			pdfSLALines(lines, d.SLARows)
 			pdfTransactionResponseTimeSLALines(lines, d.TransactionResponseTimeSLAResults)
 			pdfTransactionSLARuleLines(lines, d.TransactionRuleResults)
+			pdfMetricSLALines(lines, d.MetricSLAs, false)
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
@@ -760,7 +799,10 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if err := csvTransactionResponseTimeSLARows(write, "sla", d.TransactionResponseTimeSLAResults); err != nil {
 				return err
 			}
-			return csvTransactionSLARules(write, "sla", d.TransactionRuleResults)
+			if err := csvTransactionSLARules(write, "sla", d.TransactionRuleResults); err != nil {
+				return err
+			}
+			return csvMetricSLARows(write, "sla", reportArchiveMetricSLAResults(d.Report))
 		}})
 	add(reportSectionRenderer{ID: "sla_detail", Label: "SLA Compliance",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
@@ -768,6 +810,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			pdfSLALines(lines, d.SLARows)
 			pdfTransactionResponseTimeSLALines(lines, d.TransactionResponseTimeSLAResults)
 			pdfTransactionSLARuleLines(lines, d.TransactionRuleResults)
+			pdfMetricSLALines(lines, d.MetricSLAs, true)
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
@@ -777,7 +820,10 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if err := csvTransactionResponseTimeSLARows(write, "sla", d.TransactionResponseTimeSLAResults); err != nil {
 				return err
 			}
-			return csvTransactionSLARules(write, "sla", d.TransactionRuleResults)
+			if err := csvTransactionSLARules(write, "sla", d.TransactionRuleResults); err != nil {
+				return err
+			}
+			return csvMetricSLARows(write, "sla", reportArchiveMetricSLAResults(d.Report))
 		}})
 
 	// --- Performance graphs ------------------------------------------------
@@ -1176,6 +1222,13 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 
 	// --- Time anatomy ------------------------------------------------------
 	add(reportSectionRenderer{ID: "time_anatomy", PDF: timeAnatomyPDF, CSV: timeAnatomyCSV})
+
+	// --- Computed once for the page (PT2.5, PT2.15, PT2.16) -----------------
+	// Server-only blocks (export track §1.4): no built-in profile declares
+	// them; report definitions place them.
+	add(reportSectionRenderer{ID: reportSectionInsights, PDF: insightsPDF, CSV: insightsCSV})
+	add(reportSectionRenderer{ID: reportSectionScalability, PDF: scalabilityPDF, CSV: scalabilityCSV})
+	add(reportSectionRenderer{ID: reportSectionTargets, PDF: targetsPDF, CSV: targetsCSV})
 
 	// --- Network phases ----------------------------------------------------
 	add(reportSectionRenderer{ID: "network_phases", Label: "Network Phase Breakdown",

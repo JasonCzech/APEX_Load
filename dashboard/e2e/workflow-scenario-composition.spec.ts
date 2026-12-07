@@ -21,7 +21,7 @@ test('scenario composition combines group editing with a live preview', async ({
   const preview = page.locator('.scenario-builder-preview .scenario-model-preview-panel')
   const sections = page.getByRole('tablist', { name: 'Run settings sections' })
   await expect(page.getByRole('combobox', { name: 'Scenario Mode' })).toHaveCount(0)
-  await expect(sections.getByRole('tab')).toHaveText(['Target load', 'Ramp pattern', 'Run phases', 'Advanced settings', 'Runtime settings', 'Monitoring', 'Controller/generator'])
+  await expect(sections.getByRole('tab')).toHaveText(['Target load', 'Ramp pattern', 'Run phases', 'Advanced settings', 'Runtime settings', 'Parameters', 'Monitoring', 'Controller/generator'])
   const tabTops = await sections.getByRole('tab').evaluateAll(tabs => tabs.map(tab => Math.round(tab.getBoundingClientRect().top)))
   expect(new Set(tabTops).size).toBe(1)
   await expect(control.getByText('Group load & timeline')).toBeVisible()
@@ -87,7 +87,7 @@ test('guided stepped ramp keeps its pattern editor within the four scenario tabs
   await steps.getByRole('button', { name: /^Run settings/ }).click()
 
   const tabs = page.getByRole('tablist', { name: 'Run settings sections' })
-  await expect(tabs.getByRole('tab')).toHaveText(['Target load', 'Ramp pattern', 'Run phases', 'Advanced settings', 'Runtime settings', 'Monitoring', 'Controller/generator'])
+  await expect(tabs.getByRole('tab')).toHaveText(['Target load', 'Ramp pattern', 'Run phases', 'Advanced settings', 'Runtime settings', 'Parameters', 'Monitoring', 'Controller/generator'])
   await expect(page.getByLabel('Ending load level')).toBeVisible()
   await tabs.getByRole('tab', { name: 'Ramp pattern' }).click()
   await expect(page.getByRole('heading', { name: 'Create equal steps' })).toBeVisible()
@@ -147,7 +147,7 @@ test('changing a saved workload shape retains the authored root SLA and rules', 
   const request = page.context().request
   const workspace = await createWorkspace(request)
   const script = await seedScript(request, workspace, 'Shape_Guardrails_HTTP', target.url)
-  const goal = { target_average_tps: 25, min_vusers: 1, max_vusers: 30, p95_latency_ms: 2300, max_error_pct: 0, max_error_count: 3, max_avg_server_processing_ms: 400, max_avg_transfer_ms: 125, max_lcp_ms: 2500, max_inp_ms: 200, max_cls: 0.1, max_throttled_requests: 0, max_end_to_end_latency_ms: 500, max_partition_skew_pct: 0, max_redelivery_rate_pct: 0, max_dead_letter_rate_pct: 0, stop_on_sla_breach: true, stop_on_max_errors: true, sla_breach_window: '7s', transaction_response_time_sla_ms: 0.001, transaction_rules: [{ transaction: 'orders', metric: 'p95_duration_ms', comparator: 'lte', threshold: 1250 }], monitor_rules: [], workload_shape_config: { goal_driven: { groups: { group_0: { target_tps: 25, art: { basis: 'manual', art_ms: 400 } } } } } }
+  const goal = { metric_slas: { additional: [{ id: 'shape-latency', family: 'network_latency', metric: 'latency_ms', unit: 'ms', statistic: 'avg', comparator: 'lte', threshold: 250, severity: 'warning', enabled: true }] }, target_average_tps: 25, min_vusers: 1, max_vusers: 30, p95_latency_ms: 2300, max_error_pct: 0, max_error_count: 3, max_avg_server_processing_ms: 400, max_avg_transfer_ms: 125, max_lcp_ms: 2500, max_inp_ms: 200, max_cls: 0.1, max_throttled_requests: 0, max_end_to_end_latency_ms: 500, max_partition_skew_pct: 0, max_redelivery_rate_pct: 0, max_dead_letter_rate_pct: 0, stop_on_sla_breach: true, stop_on_max_errors: true, sla_breach_window: '7s', transaction_response_time_sla_ms: 0.001, transaction_rules: [{ transaction: 'orders', metric: 'p95_duration_ms', comparator: 'lte', threshold: 1250 }], monitor_rules: [], workload_shape_config: { goal_driven: { groups: { group_0: { target_tps: 25, art: { basis: 'manual', art_ms: 400 } } } } } }
   const scenario = idOf(await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, application_id: workspace.applicationId, name: 'Shape guardrail source', duration: '1m', scenario_mode: 'goal_oriented', workload_shape_id: 'open-arrival-rate', goal_config: goal, groups: [{ name: 'orders', script_id: script, vusers: 2, initialization: 'at_once', transaction_response_time_sla_ms: 1250 }] } })))
   const original = await json(await request.get(`/api/v1/scenarios/${scenario}`))
   await testInfo.attach('original-shape-guardrails', { body: JSON.stringify(original, null, 2), contentType: 'application/json' })

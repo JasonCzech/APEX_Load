@@ -23,8 +23,9 @@ function annotationTime(timestamp: string, startedAt?: string) {
 interface Annotation { id: string; timestamp: string; label: string; text?: string; created_by: string; deleted_at?: string }
 interface AnnotationSet { revision: number; annotations: Annotation[] }
 // reloadKey reloads the notes when it changes, as after one is added from a
-// root-cause hypothesis.
-export default function RunAnnotations({ testId, startedAt, canEdit, onAnnotationsChange, reloadKey = 0, defaultCollapsedWhenEmpty = false }: { testId: string; startedAt?: string; canEdit: boolean; onAnnotationsChange?: (annotations: TimelineAnnotation[]) => void; reloadKey?: number; defaultCollapsedWhenEmpty?: boolean }) {
+// root-cause hypothesis. onDraftChange says whether a typed, unsaved note is
+// waiting, so a drawer holding the form can ask before closing.
+export default function RunAnnotations({ testId, startedAt, canEdit, onAnnotationsChange, onDraftChange, onBusyChange, reloadKey = 0, defaultCollapsedWhenEmpty = false }: { testId: string; startedAt?: string; canEdit: boolean; onAnnotationsChange?: (annotations: TimelineAnnotation[]) => void; onDraftChange?: (dirty: boolean) => void; onBusyChange?: (busy: boolean) => void; reloadKey?: number; defaultCollapsedWhenEmpty?: boolean }) {
   const path = `/tests/${encodeURIComponent(testId)}/analysis/annotations`
   const [setState, setAnnotationsState] = useState<{ path: string; value: AnnotationSet } | null>(null)
   const [label, setLabel] = useState('')
@@ -61,9 +62,14 @@ export default function RunAnnotations({ testId, startedAt, canEdit, onAnnotatio
     setElapsed(0)
     setBusy(false)
   }, [path])
-  // The report draws the notes on its timeline.
+  const draftDirty = Boolean(label.trim() || text.trim() || elapsed !== 0)
+  useEffect(() => { onDraftChange?.(draftDirty) }, [draftDirty, onDraftChange])
+  useEffect(() => { onBusyChange?.(busy) }, [busy, onBusyChange])
+  // The report draws the notes on its timeline. Nothing is reported until the
+  // list has loaded, so a pending or failed load leaves the marks already drawn.
   useEffect(() => {
-    onAnnotationsChange?.((set?.annotations || []).filter(a => !a.deleted_at).map(({ id, label, timestamp }) => ({ id, label, timestamp })))
+    if (!set) return
+    onAnnotationsChange?.(set.annotations.filter(a => !a.deleted_at).map(({ id, label, timestamp }) => ({ id, label, timestamp })))
   }, [onAnnotationsChange, set])
   useEffect(() => {
     const abort = new AbortController()
@@ -85,7 +91,9 @@ export default function RunAnnotations({ testId, startedAt, canEdit, onAnnotatio
     try {
       const next = await request<AnnotationSet>(id ? `${targetPath}/${encodeURIComponent(id)}?expected_revision=${set.revision}` : targetPath, { method: id ? 'DELETE' : 'POST', ...(id ? {} : { body: JSON.stringify({ expected_revision: set.revision, timestamp: runAnnotationTimestamp(startedAt || '', elapsed), label, text }) }) })
       if (!mountedRef.current || mutationIdRef.current !== reqId) return
-      setAnnotationsState({ path: targetPath, value: next }); setLabel(''); setText('')
+      setAnnotationsState({ path: targetPath, value: next })
+      // A saved note leaves an empty form: nothing unsaved remains.
+      setLabel(''); setText(''); setElapsed(0)
     } catch (reason) {
       if (mountedRef.current && mutationIdRef.current === reqId) {
         setErrorState({ path: targetPath, message: reason instanceof Error ? reason.message : 'Annotation save failed' })

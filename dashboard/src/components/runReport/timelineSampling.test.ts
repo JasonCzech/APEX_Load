@@ -46,6 +46,16 @@ describe('timeline sampling', () => {
     expect(nearestTimelineTick([{ value: '00:01' }], { activeLabel: '00:01' })).toBe(0)
     expect(nearestTimelineTick([], { activeLabel: 20 })).toBe(-1)
   })
+  it('shows no synced sample when the lane has none within two of its intervals of the hovered time', () => {
+    // A lane sampled every 10 s that starts at 100 s, with a gap from 130 s to 400 s.
+    const ticks = [100, 110, 120, 130, 400, 410, 420].map(value => ({ value }))
+    expect(nearestTimelineTick(ticks, { activeLabel: 30 })).toBe(-1)
+    expect(nearestTimelineTick(ticks, { activeLabel: 85 })).toBe(0)
+    expect(nearestTimelineTick(ticks, { activeLabel: 250 })).toBe(-1)
+    expect(nearestTimelineTick(ticks, { activeLabel: 145 })).toBe(3)
+    // A lone sample has no interval to judge by, and is still matched.
+    expect(nearestTimelineTick([{ value: 500 }], { activeLabel: 20 })).toBe(0)
+  })
 })
 
 describe('manual timeline ranges', () => {

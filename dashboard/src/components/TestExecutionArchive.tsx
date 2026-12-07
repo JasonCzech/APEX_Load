@@ -4,7 +4,8 @@ import RunInputsSummary, { type RunInputsSnapshot } from './RunInputsSummary'
 import LiveTableReportSummary from './LiveTableReportSummary'
 import { rcaErrorPatternAnchor } from './rca/rcaModel'
 import ElasticArchiveEvidence from './ElasticArchiveEvidence'
-import MonitorRuleResults from './MonitorRuleResults'
+import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
+import { metricSlaResultsForReport, normalizeMetricSlaStatus } from './metricSlaModel'
 import PrometheusArchiveEvidence from './PrometheusArchiveEvidence'
 import MonitorArchiveEvidence from './MonitorArchiveEvidence'
 import BrowserResourceEvidence from './BrowserResourceEvidence'
@@ -89,6 +90,8 @@ type ArchiveView =
   | 'report-profiles'
   | 'report-summary-timeline'
   | 'report-analysis'
+  | 'report-monitor-evidence'
+  | 'report-soap-faults'
   | 'load-impact'
   | 'action-summary'
   | 'transactions'
@@ -105,6 +108,12 @@ interface Props {
   embedded?: boolean
   /** Omit the redundant primary action/transaction table when Performance already renders it above. */
   omitPrimaryActionTable?: boolean
+  /** Leave the SOAP fault breakdowns out of the action summary (the run report shows them under Errors). */
+  omitSoapFaults?: boolean
+  /** Leave the SOAP payload trend table out of the action summary (the run report draws it as a chart). */
+  omitSoapPayloadTrend?: boolean
+  /** Leave the monitor evidence out of the metadata view (the run report shows it under Infrastructure). */
+  omitMonitorEvidence?: boolean
   /** Optional bundle download callback included inside raw evidence exports. */
   onDownloadBundle?: () => void
   view?: ArchiveView
@@ -944,6 +953,9 @@ export default function TestExecutionArchive({
   deduplicateExecutionMetadata = false,
   embedded = false,
   omitPrimaryActionTable = false,
+  omitSoapFaults = false,
+  omitSoapPayloadTrend = false,
+  omitMonitorEvidence = false,
   onDownloadBundle,
   hasArchive,
   test,
@@ -1110,6 +1122,170 @@ export default function TestExecutionArchive({
   const showLoadImpactView = showAllViews || view === 'load-impact'
   const showActionSummaryView = showAllViews || view === 'action-summary'
   const showTransactionsView = showAllViews || view === 'transactions'
+  // The archive's monitor and observability evidence. Standalone, it is the
+  // Infrastructure section's system-under-test band: open, without the compact
+  // metric SLA table (Performance shows metric SLAs) and without the focus anchor
+  // (the section around it carries that).
+  const renderMonitorEvidence = (report: RunArchiveReport, standalone: boolean) => {
+                const metricSlaResults = metricSlaResultsForReport(report)
+                // Not-applicable results are not evidence: a run judged only by defaults that did not apply has none.
+                const metricSlaCount = metricSlaResults.filter(result => normalizeMetricSlaStatus(result.status) !== 'not_applicable').length
+                const monitorCoverageCount = report.manifest.monitor_coverage?.length || 0
+                const monitorDiagCount = report.monitor_diagnostics?.length || 0
+                const elkCount = report.elk_samples?.length || 0
+                const dynatraceCount = report.dynatrace_evidence?.length || 0
+                const hasMonitorEvidence = metricSlaCount > 0 || elkCount > 0 || dynatraceCount > 0 || monitorDiagCount > 0 || monitorCoverageCount > 0
+                const monitorSourceCount = monitorCoverageCount + metricSlaCount + elkCount + dynatraceCount
+    return (
+                  <details
+                    className="run-report-subdisclosure run-execution-records"
+                    data-report-focus={standalone ? undefined : 'monitor-evidence'}
+                    open={standalone || hasMonitorEvidence}
+                  >
+                    <summary>
+                      <span className="rr-disclosure-title">Monitor and observability evidence</span>
+                      <span className="rr-disclosure-meta">
+                        <span className={`rr-disclosure-pill ${hasMonitorEvidence ? 'success' : 'muted'}`}>
+                          {hasMonitorEvidence ? `${Math.max(1, monitorSourceCount)} items` : 'None captured'}
+                        </span>
+                      </span>
+                    </summary>
+                    <div className="rr-disclosure-body">
+                      {!hasMonitorEvidence && (
+                        <p className="archive-section-copy">No metric SLAs, Prometheus, Elastic, Dynatrace, or packet-capture evidence was captured for this run.</p>
+                      )}
+                      {!standalone && <MetricSlaScoreboard results={metricSlaResults} compact reportFocus="archive-metric-slas" />}
+                      <PrometheusArchiveEvidence report={report} testId={test.id} history={loadImpactData} />
+                      <ElasticArchiveEvidence report={report} testId={test.id} history={loadImpactData} hideDuplicateFileDownloads={Boolean(report.manifest.monitor_coverage?.some(source => source.appdynamics || source.dynatrace) || (report.monitor_diagnostics || []).length > 0)} />
+                      <MonitorArchiveEvidence report={report} testId={test.id} history={loadImpactData} />
+                      <CaptureArchiveSummary report={report} />
+                      {(report.elk_samples?.length || 0) > 0 && (
+                        <div className="advanced-group-table-wrap">
+                          <h3>Elastic evidence</h3>
+                          <p className="scenario-script-status">Bounded, deduplicated, redacted log samples captured during the run.</p>
+                          <table className="advanced-group-table">
+                            <thead><tr><th>Time</th><th>Level</th><th>Message</th><th>Trace</th></tr></thead>
+                            <tbody>{report.elk_samples?.map((sample, index) => (
+                              <tr key={sample.id || `${sample.timestamp}-${index}`}>
+                                <td>{sample.timestamp ? formatDateTime(sample.timestamp, { seconds: true }) : '—'}</td>
+                                <td>{sample.level || '—'}</td>
+                                <td>{sample.message || '—'}</td>
+                                <td>{sample.trace_id || '—'}</td>
+                              </tr>
+                            ))}</tbody>
+                          </table>
+                        </div>
+                      )}
+                      {(report.dynatrace_evidence?.length || 0) > 0 && (
+                        <div className="advanced-group-table-wrap">
+                          <h3>Dynatrace evidence</h3>
+                          <p className="scenario-script-status">Bounded, deduplicated, redacted problem summaries and Grail log samples captured during the run.</p>
+                          <table className="advanced-group-table">
+                            <thead><tr><th>Type</th><th>Time</th><th>Status</th><th>Summary</th><th>Correlation</th></tr></thead>
+                            <tbody>{report.dynatrace_evidence?.map((record, index) => <tr key={`${record.type}-${record.problem?.id || record.log?.trace_id || index}`}><td>{record.log ? 'Log sample' : record.problem ? 'Problem summary' : record.type}</td><td>{record.log?.timestamp ? formatDateTime(record.log.timestamp, { seconds: true }) : record.problem?.start_time ? formatDateTime(record.problem.start_time, { seconds: true }) : '—'}</td><td>{record.log?.status || record.problem?.severity || record.problem?.status || '—'}</td><td>{record.log?.message || record.problem?.title || '—'}</td><td>{record.log?.trace_id || record.problem?.affected_entity || '—'}</td></tr>)}</tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </details>
+    )
+  }
+  // SOAP fault breakdowns by code and category, and their trend: the Errors section's.
+  const renderSoapFaults = () => (
+    <>
+              {(soapFaultCodeEntries.length > 0 || soapFaultCategoryEntries.length > 0) && (
+                <>
+                  <div className="archive-section-header archive-subsection-header">
+                    <div>
+                      <h3 className="chart-title">SOAP fault summary</h3>
+                      <p className="archive-section-copy">Archived SOAP fault distribution grouped by reported code and category.</p>
+                    </div>
+                  </div>
+                  <div className="archive-overview-grid">
+                    {soapFaultCodeEntries.length > 0 && (
+                      <div>
+                        <span className="results-compare-label">Fault codes</span>
+                        <div className="table-viewport-wrap">
+                          <table className="tx-table" data-table-pagination="off">
+                            <thead>
+                              <tr>
+                                <th scope="col">Code</th>
+                                <th scope="col">Count</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {soapFaultCodeEntries.map(([name, count]) => (
+                                <tr key={name}>
+                                  <td className="tx-name">{name}</td>
+                                  <td>{count}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                    {soapFaultCategoryEntries.length > 0 && (
+                      <div>
+                        <span className="results-compare-label">Fault categories</span>
+                        <div className="table-viewport-wrap">
+                          <table className="tx-table" data-table-pagination="off">
+                            <thead>
+                              <tr>
+                                <th scope="col">Category</th>
+                                <th scope="col">Count</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {soapFaultCategoryEntries.map(([name, count]) => (
+                                <tr key={name}>
+                                  <td className="tx-name">{name}</td>
+                                  <td>{count}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {soapFaultTimelineEntries.length > 0 && (
+                <>
+                  <div className="archive-section-header archive-subsection-header">
+                    <div>
+                      <h3 className="chart-title">SOAP fault trend</h3>
+                      <p className="archive-section-copy">Minute buckets of archived SOAP faults, including the fault-code and category mix seen in each bucket.</p>
+                    </div>
+                  </div>
+                  <div className="table-viewport-wrap">
+                    <table className="tx-table" data-table-pagination="off">
+                      <thead>
+                        <tr>
+                          <th>Bucket</th>
+                          <th>Total faults</th>
+                          <th>Codes</th>
+                          <th>Categories</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {soapFaultTimelineEntries.map((bucket) => (
+                          <tr key={bucket.timestamp}>
+                            <td className="tx-name">{formatArchiveBucketTimestamp(bucket.timestamp)}</td>
+                            <td>{bucket.total}</td>
+                            <td>{formatArchiveCountSummary(bucket.by_code)}</td>
+                            <td>{formatArchiveCountSummary(bucket.by_category)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+    </>
+  )
   const renderArchiveSortButton = (key: ArchiveTransactionSortKey, label: string) => {
     const active = archiveTransactionSort?.key === key
     return (
@@ -1348,13 +1524,6 @@ export default function TestExecutionArchive({
               {showReportMetadataView && !deduplicateExecutionMetadata && <RunInputsSummary inputs={runInputs} headingLevel={3} className="archive-metadata-summary" />}
               {showReportMetadataView && <LiveTableReportSummary tables={archiveReport.manifest.provenance?.live_tables} projectTables={archiveReport.manifest.provenance?.project_live_tables} projectId={archiveReport.manifest.provenance?.project_id} />}
               {showReportMetadataView && (() => {
-                const monitorRuleCount = archiveReport.manifest.monitor_rule_results?.length || 0
-                const monitorCoverageCount = archiveReport.manifest.monitor_coverage?.length || 0
-                const monitorDiagCount = archiveReport.monitor_diagnostics?.length || 0
-                const elkCount = archiveReport.elk_samples?.length || 0
-                const dynatraceCount = archiveReport.dynatrace_evidence?.length || 0
-                const hasMonitorEvidence = monitorRuleCount > 0 || elkCount > 0 || dynatraceCount > 0 || monitorDiagCount > 0 || monitorCoverageCount > 0
-                const monitorSourceCount = monitorCoverageCount + monitorRuleCount + elkCount + dynatraceCount
                 return (
                 <section className="archive-metadata-summary" aria-label="Archive metadata summary">
                   <div className="archive-metadata-grid">
@@ -1388,61 +1557,16 @@ export default function TestExecutionArchive({
                       />
                     </div>
                   )}
-                  <details
-                    className="run-report-subdisclosure run-execution-records"
-                    data-report-focus="monitor-evidence"
-                    open={hasMonitorEvidence}
-                  >
-                    <summary>
-                      <span className="rr-disclosure-title">Monitor and observability evidence</span>
-                      <span className="rr-disclosure-meta">
-                        <span className={`rr-disclosure-pill ${hasMonitorEvidence ? 'success' : 'muted'}`}>
-                          {hasMonitorEvidence ? `${Math.max(1, monitorSourceCount)} items` : 'None captured'}
-                        </span>
-                      </span>
-                    </summary>
-                    <div className="rr-disclosure-body">
-                      {!hasMonitorEvidence && (
-                        <p className="archive-section-copy">No monitor rules, Prometheus, Elastic, Dynatrace, or packet-capture evidence was captured for this run.</p>
-                      )}
-                      <MonitorRuleResults results={archiveReport.manifest.monitor_rule_results} />
-                      <PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />
-                      <ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} hideDuplicateFileDownloads={Boolean(archiveReport.manifest.monitor_coverage?.some(source => source.appdynamics || source.dynatrace) || (archiveReport.monitor_diagnostics || []).length > 0)} />
-                      <MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />
-                      <CaptureArchiveSummary report={archiveReport} />
-                      {(archiveReport.elk_samples?.length || 0) > 0 && (
-                        <div className="advanced-group-table-wrap">
-                          <h3>Elastic evidence</h3>
-                          <p className="scenario-script-status">Bounded, deduplicated, redacted log samples captured during the run.</p>
-                          <table className="advanced-group-table">
-                            <thead><tr><th>Time</th><th>Level</th><th>Message</th><th>Trace</th></tr></thead>
-                            <tbody>{archiveReport.elk_samples?.map((sample, index) => (
-                              <tr key={sample.id || `${sample.timestamp}-${index}`}>
-                                <td>{sample.timestamp ? formatDateTime(sample.timestamp, { seconds: true }) : '—'}</td>
-                                <td>{sample.level || '—'}</td>
-                                <td>{sample.message || '—'}</td>
-                                <td>{sample.trace_id || '—'}</td>
-                              </tr>
-                            ))}</tbody>
-                          </table>
-                        </div>
-                      )}
-                      {(archiveReport.dynatrace_evidence?.length || 0) > 0 && (
-                        <div className="advanced-group-table-wrap">
-                          <h3>Dynatrace evidence</h3>
-                          <p className="scenario-script-status">Bounded, deduplicated, redacted problem summaries and Grail log samples captured during the run.</p>
-                          <table className="advanced-group-table">
-                            <thead><tr><th>Type</th><th>Time</th><th>Status</th><th>Summary</th><th>Correlation</th></tr></thead>
-                            <tbody>{archiveReport.dynatrace_evidence?.map((record, index) => <tr key={`${record.type}-${record.problem?.id || record.log?.trace_id || index}`}><td>{record.log ? 'Log sample' : record.problem ? 'Problem summary' : record.type}</td><td>{record.log?.timestamp ? formatDateTime(record.log.timestamp, { seconds: true }) : record.problem?.start_time ? formatDateTime(record.problem.start_time, { seconds: true }) : '—'}</td><td>{record.log?.status || record.problem?.severity || record.problem?.status || '—'}</td><td>{record.log?.message || record.problem?.title || '—'}</td><td>{record.log?.trace_id || record.problem?.affected_entity || '—'}</td></tr>)}</tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-                  </details>
+                  {!omitMonitorEvidence && renderMonitorEvidence(archiveReport, false)}
                 </section>
                 )
               })()}
             </>
+          )}
+
+          {view === 'report-monitor-evidence' && renderMonitorEvidence(archiveReport, true)}
+          {view === 'report-soap-faults' && (soapFaultCodeEntries.length > 0 || soapFaultCategoryEntries.length > 0 || soapFaultTimelineEntries.length > 0) && (
+            <div className="tx-section archive-summary-section">{renderSoapFaults()}</div>
           )}
 
           {showLoadImpactView && (
@@ -2112,99 +2236,9 @@ export default function TestExecutionArchive({
                 </>
               )}
 
-              {(soapFaultCodeEntries.length > 0 || soapFaultCategoryEntries.length > 0) && (
-                <>
-                  <div className="archive-section-header archive-subsection-header">
-                    <div>
-                      <h3 className="chart-title">SOAP fault summary</h3>
-                      <p className="archive-section-copy">Archived SOAP fault distribution grouped by reported code and category.</p>
-                    </div>
-                  </div>
-                  <div className="archive-overview-grid">
-                    {soapFaultCodeEntries.length > 0 && (
-                      <div>
-                        <span className="results-compare-label">Fault codes</span>
-                        <div className="table-viewport-wrap">
-                          <table className="tx-table" data-table-pagination="off">
-                            <thead>
-                              <tr>
-                                <th scope="col">Code</th>
-                                <th scope="col">Count</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {soapFaultCodeEntries.map(([name, count]) => (
-                                <tr key={name}>
-                                  <td className="tx-name">{name}</td>
-                                  <td>{count}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
-                    {soapFaultCategoryEntries.length > 0 && (
-                      <div>
-                        <span className="results-compare-label">Fault categories</span>
-                        <div className="table-viewport-wrap">
-                          <table className="tx-table" data-table-pagination="off">
-                            <thead>
-                              <tr>
-                                <th scope="col">Category</th>
-                                <th scope="col">Count</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {soapFaultCategoryEntries.map(([name, count]) => (
-                                <tr key={name}>
-                                  <td className="tx-name">{name}</td>
-                                  <td>{count}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
+              {!omitSoapFaults && renderSoapFaults()}
 
-              {soapFaultTimelineEntries.length > 0 && (
-                <>
-                  <div className="archive-section-header archive-subsection-header">
-                    <div>
-                      <h3 className="chart-title">SOAP fault trend</h3>
-                      <p className="archive-section-copy">Minute buckets of archived SOAP faults, including the fault-code and category mix seen in each bucket.</p>
-                    </div>
-                  </div>
-                  <div className="table-viewport-wrap">
-                    <table className="tx-table" data-table-pagination="off">
-                      <thead>
-                        <tr>
-                          <th>Bucket</th>
-                          <th>Total faults</th>
-                          <th>Codes</th>
-                          <th>Categories</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {soapFaultTimelineEntries.map((bucket) => (
-                          <tr key={bucket.timestamp}>
-                            <td className="tx-name">{formatArchiveBucketTimestamp(bucket.timestamp)}</td>
-                            <td>{bucket.total}</td>
-                            <td>{formatArchiveCountSummary(bucket.by_code)}</td>
-                            <td>{formatArchiveCountSummary(bucket.by_category)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-
-              {(soapOperationEntries.length > 0 || soapPayloadTimelineEntries.some(bucket => (bucket.avg_envelope_overhead_kb || 0) > 0)) && soapPayloadTimelineEntries.length > 0 && (
+              {!omitSoapPayloadTrend && (soapOperationEntries.length > 0 || soapPayloadTimelineEntries.some(bucket => (bucket.avg_envelope_overhead_kb || 0) > 0)) && soapPayloadTimelineEntries.length > 0 && (
                 <>
                   <div className="archive-section-header archive-subsection-header">
                     <div>
@@ -2247,7 +2281,8 @@ export default function TestExecutionArchive({
                 <div className="tx-section archive-drilldown-section">
               <div className="archive-section-header archive-section-header-stack">
                 <div>
-                  <h3 className="chart-title">Transaction drill-down</h3>
+                  {/* Embedded in the Run Results Events card, which carries the title. */}
+                  {!embedded && <h3 className="chart-title">Transaction drill-down</h3>}
                   <p className="archive-section-copy">Sample archived events for the selected {archivePopulation === 'transaction' ? 'named transaction' : archivePopulation === 'unknown' ? 'unclassified legacy record' : 'request / action'}.</p>
                 </div>
                 <div className="archive-filter-bar">

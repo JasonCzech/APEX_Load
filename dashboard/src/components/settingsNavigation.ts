@@ -38,6 +38,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   { id: 'controllers', group: 'Platform', title: 'Controllers', section: 'general', scope: 'deployment', resource: 'controllers' },
   { id: 'database', group: 'Platform', title: 'Database browser', section: 'general', scope: 'deployment', resource: 'database' },
   { id: 'thresholds', group: 'Alerts & Scheduling', title: 'Alert & stop policies', section: 'thresholds', scope: 'deployment' },
+  { id: 'metric-slas', group: 'Alerts & Scheduling', title: 'Metric SLAs', section: 'metric-slas', scope: 'deployment' },
   { id: 'notifications', group: 'Alerts & Scheduling', title: 'Notification routes', section: 'integrations', subsection: 'notifications', scope: 'deployment' },
   { id: 'admin-support', group: 'Alerts & Scheduling', title: 'Admin support channel', section: 'integrations', subsection: 'admin-support', scope: 'deployment' },
   { id: 'scheduling', group: 'Alerts & Scheduling', title: 'Schedule defaults', section: 'general', subsection: 'governance', governance: 'schedule-defaults', scope: 'deployment' },

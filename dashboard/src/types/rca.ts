@@ -436,6 +436,8 @@ export interface ExemplarPage {
   total: number
   capture_truncated?: boolean
   links_unavailable?: boolean
+  /** The order applied: duration_desc (errors first, then slowest, across the run) or time. */
+  sort?: 'duration_desc' | 'time' | string
 }
 
 // ReportRootCauseSummary is a run's root cause in brief (Go

@@ -5,6 +5,8 @@ import type { MetricsHistoryPoint, RunArchiveReport } from '../types'
 import type { AnalysisPoint } from '../types/analysis'
 import MonitorEvidenceTable from './MonitorEvidenceTable'
 import MonitorTimelinePlot from './MonitorTimelinePlot'
+import { metricSlaMonitorLines } from './metricSlaChartLines'
+import { judgedMetricSlasForReport } from './metricSlaModel'
 import { readBoundedMonitorArchive } from './monitorArchiveModel'
 import { monitorSeriesIdentity, monitorEntityLabel } from './monitorTimelineModel'
 
@@ -40,6 +42,6 @@ export default function MonitorArchiveEvidence({ report, testId, history = [] }:
     {report.manifest.monitor_evidence_file && <DesktopApiResourceLink href={`/api/v1/tests/${encodeURIComponent(testId)}/archive/files/${encodeURIComponent(report.manifest.monitor_evidence_file)}`} filename={report.manifest.monitor_evidence_file}>Download retained monitoring metrics</DesktopApiResourceLink>}
     {report.manifest.monitor_evidence_file && <button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => setLoad(value => value + 1)}>{loading ? 'Loading archived monitoring…' : 'Load archived metric timeline'}</button>}
     {error && <p role="alert">{error}</p>}
-    {points.length > 0 && <><label>Archived monitor series<select className="settings-input" value={series} onChange={event => setSeries(event.target.value)}>{identities.map(([id, point]) => <option key={id} value={id}>{point.source} · {point.metric_name} ({point.unit}) · {monitorEntityLabel(point, coverage.find(source => source.source_id === point.source)?.topology)} · {point.provider?.statistic} / {point.provider?.query_window ? 'query window' : `${point.provider?.resolution_seconds}s`}</option>)}</select></label><MonitorTimelinePlot points={selected} history={history} /></>}
+    {points.length > 0 && <><label>Archived monitor series<select className="settings-input" value={series} onChange={event => setSeries(event.target.value)}>{identities.map(([id, point]) => <option key={id} value={id}>{point.source} · {point.metric_name} ({point.unit}) · {monitorEntityLabel(point, coverage.find(source => source.source_id === point.source)?.topology)} · {point.provider?.statistic} / {point.provider?.query_window ? 'query window' : `${point.provider?.resolution_seconds}s`}</option>)}</select></label><MonitorTimelinePlot points={selected} history={history} slaLines={metricSlaMonitorLines(judgedMetricSlasForReport(report), selected[0])} /></>}
   </section>
 }

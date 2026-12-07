@@ -38,6 +38,7 @@ cmd/
   swaggergen/    — Code generator for docs/swagger.yaml + docs/api-endpoint-catalog.json
   openapits/     — Code generator for the dashboard's TypeScript API contract from the OpenAPI document
   agentschemagen/ — Code generator for the agent-v1 contract schemas in docs/contracts/agent-v1
+  reportcatalog/ — Code generator for the dashboard's report block catalog and shared report vocabularies (`dashboard/src/types/generated/reportBlockCatalog.ts`)
   webcoverage/   — Generator for the LoadRunner import coverage docs (`docs/LOADRUNNER_COVERAGE.md`)
   storeoverlay/  — Generator for pkg/api's test store overlays (`pkg/api/store_overlay_test.go`)
 pkg/

@@ -33,6 +33,7 @@ func collectAgentFindings(in agentFindingInputs) []AgentFinding {
 	findings = append(findings, agentSLARuleFindings(runID, report)...)
 	findings = append(findings, agentSLARowFindings(runID, report)...)
 	findings = append(findings, agentResponseTimeSLAFindings(runID, report)...)
+	findings = append(findings, agentMetricSLAFindings(runID, report)...)
 	findings = append(findings, agentRegressionFindings(runID, in.Comparison)...)
 	findings = append(findings, agentErrorPatternFindings(runID, report)...)
 	findings = append(findings, agentCompletenessFindings(runID, report)...)

@@ -154,7 +154,6 @@
 .rr-anatomy-facts dt { color: var(--text-secondary); overflow-wrap: anywhere; }
 .rr-anatomy-facts dd { margin: 0; overflow-wrap: anywhere; }
 .rr-anatomy-coverage { margin: 0; padding-inline-start: 18px; color: var(--text-secondary); font-size: 13px; }
-.rr-anatomy-summary-line { margin: 0 0 12px; line-height: 1.55; }
 
 /* Drawer */
 .rr-anatomy-drawer-body { display: flex; flex-direction: column; gap: 10px; }

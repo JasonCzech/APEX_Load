@@ -1,6 +1,10 @@
 package api
 
-import "time"
+import (
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/analysis"
+)
 
 // The agent brief (apexload.agent_brief.v1) is a deterministic, bounded
 // projection of an archived run for LLM agents: the verdict first, then the
@@ -132,6 +136,7 @@ type AgentBrief struct {
 type agentCTRFInputs struct {
 	rules        []TransactionSLARuleResult
 	responseTime []TransactionResponseTimeSLAResult
+	metricSLA    []analysis.MetricSLAResult
 	maxErrorPct  *float64
 	// goal is each transaction's goal judgment on its raw values; the
 	// metric rows are rounded for display, which can hide a breach at the

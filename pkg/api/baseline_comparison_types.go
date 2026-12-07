@@ -101,6 +101,35 @@ type BaselineComparisonSnapshot struct {
 	// BrowserSoftNavigation states, beside document comparisons, that soft
 	// (same-document) navigations are not measured: "unsupported".
 	BrowserSoftNavigation string `json:"browser_soft_navigation,omitempty"`
+	// MetricSLAs pairs each run's metric SLA outcomes by SLA: status and
+	// observed value per side. It is not part of the regression verdict.
+	MetricSLAs []BaselineMetricSLAComparison `json:"metric_slas,omitempty"`
+}
+
+// BaselineMetricSLAComparison is one metric SLA across the compared runs.
+// Key identifies the row and is opaque: it is derived from the SLA id and
+// the metric it judges, or for a provider-pinned rule from the series it
+// judges, its statistic, comparator and order. Description names the statistic and metric
+// without a limit; each side carries its own. Baselines is keyed by baseline
+// run id; a run that did not judge the SLA has no entry.
+type BaselineMetricSLAComparison struct {
+	Key         string                           `json:"key"`
+	Description string                           `json:"description"`
+	Legacy      bool                             `json:"legacy,omitempty"`
+	Current     *BaselineMetricSLASide           `json:"current,omitempty"`
+	Baselines   map[string]BaselineMetricSLASide `json:"baselines"`
+}
+
+// BaselineMetricSLASide is one run's outcome for a metric SLA, with the
+// limit it was judged against (limits can differ between runs).
+type BaselineMetricSLASide struct {
+	Status     string   `json:"status"`
+	Observed   *float64 `json:"observed,omitempty"`
+	Unit       string   `json:"unit"`
+	Statistic  string   `json:"statistic"`
+	Comparator string   `json:"comparator"`
+	Threshold  float64  `json:"threshold"`
+	Severity   string   `json:"severity"`
 }
 
 type BaselineMeasurement struct {

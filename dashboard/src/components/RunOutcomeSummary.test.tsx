@@ -5,6 +5,35 @@ import { expect, it } from 'vitest'
 import type { RunArchiveReport } from '../types'
 import RunOutcomeSummary from './RunOutcomeSummary'
 
+it('states the failing criteria once, in the explanation, and notes when the end-of-run check disagrees', () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const report = {
+    manifest: {}, overview: { transactions: 10 },
+    verdict: {
+      status: 'Fail', conditional: false, failed: true,
+      explanation: '3 of 4 transactions exceeded P95 ≤ 800 ms. Worst: InquireDispatchWorkOrderList at 1,149 ms (44% over).',
+      reasons: [
+        { kind: 'latency', criterion: 'P95 ≤ 800 ms', limit: 800, unit: 'ms', failed: 3, evaluated: 4, worst: { name: 'InquireDispatchWorkOrderList', value: 1149, over_pct: 43.6 } },
+        { kind: 'error_rate', criterion: 'error rate ≤ 1%', limit: 1, unit: 'percent', failed: 1, evaluated: 4, worst: { name: 'Checkout', value: 2.5, over_pct: 150 } },
+      ],
+      note: 'The end-of-run check did not flag a breach; this verdict uses per-transaction results.',
+    },
+  } as unknown as RunArchiveReport
+  act(() => root.render(<RunOutcomeSummary report={report} showPopulations={false} />))
+  // The controller's explanation already carries each reason: it is shown once, not restated.
+  expect(container.textContent?.split('3 of 4 transactions exceeded P95 ≤ 800 ms')).toHaveLength(2)
+  expect(container.textContent?.split('InquireDispatchWorkOrderList')).toHaveLength(2)
+  const notes = Array.from(container.querySelectorAll('[role="note"]')).filter(note => note.textContent?.includes('end-of-run check'))
+  expect(notes).toHaveLength(1)
+  expect(container.textContent?.split('end-of-run check')).toHaveLength(2)
+  expect(notes[0].textContent).toBe('The end-of-run check did not flag a breach; this verdict uses per-transaction results.')
+  // A verdict without a note (an older archive, or a pass) shows none.
+  act(() => root.render(<RunOutcomeSummary report={{ ...report, verdict: { status: 'Pass', conditional: false, failed: false, explanation: 'All SLAs met.' } } as unknown as RunArchiveReport} showPopulations={false} />))
+  expect(container.querySelector('.run-outcome-acceptance [role="note"]')).toBeNull()
+  act(() => root.unmount())
+})
+
 it('separates early termination, unevaluated acceptance, and complete captured evidence', () => {
   const container = document.createElement('div')
   const root = createRoot(container)
@@ -115,5 +144,36 @@ it('leads with the HTTP version mix only when HTTP/3 was in play', () => {
   const tcpOnly = { actions: 10, by_version: { '2': 10 }, fallback_ratio: { numerator: 0, denominator: 0, value: 0 }, quic_failure_ratio: { numerator: 0, denominator: 0, value: 0 } }
   act(() => root.render(<RunOutcomeSummary report={{ network_phases: { version_mix: tcpOnly } } as unknown as RunArchiveReport} />))
   expect(container.textContent).not.toContain('HTTP versions')
+  act(() => root.unmount())
+})
+
+it('leaves evidence coverage, its findings and the run validity to the header Confidence chip on the page', () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const report = {
+    manifest: { termination_reason: 'completed', completed_at: '2026-09-06T00:05:00Z', provenance: { duration: '5m', started_at: '2026-09-06T00:00:00Z', total_vusers: 10 } },
+    overview: { transactions: 40, peak_active_vusers: 10 },
+    completeness: { score_pct: 85, status: 'needs_review', findings: [{ dimension: 'telemetry_gaps', severity: 'warning', penalty: 15, message: 'Interval summaries do not include telemetry health samples.' }] },
+    validity: { verdict: 'suspect', reasons: ['generator CPU saturated'], rules_version: '1', windows: [], limitations: [] },
+  } as unknown as RunArchiveReport
+  // Without the chip (export preview, command center) the summary keeps them.
+  act(() => root.render(<RunOutcomeSummary report={report} />))
+  expect(container.textContent).toContain('85% of expected captured evidence')
+  expect(container.textContent).toContain('Interval summaries do not include telemetry health samples.')
+  expect(container.textContent).toContain('Run validity is suspect')
+  act(() => root.render(<RunOutcomeSummary report={report} confidenceLevel="review" />))
+  expect(container.textContent).not.toContain('85%')
+  expect(container.textContent).not.toContain('Evidence coverage')
+  expect(container.textContent).not.toContain('Interval summaries do not include telemetry health samples.')
+  expect(container.textContent).not.toContain('Suspect run')
+  expect(container.textContent).not.toContain('Run validity is suspect')
+  // A limitation the chip does not carry stays.
+  expect(container.textContent).toContain('Only 40 archive records were captured.')
+  expect(container.textContent).not.toContain('Confidence is low')
+  // Low confidence keeps one line.
+  act(() => root.render(<RunOutcomeSummary report={report} confidenceLevel="low" />))
+  expect(container.textContent?.split('Confidence is low')).toHaveLength(2)
+  act(() => root.render(<RunOutcomeSummary report={{ ...report, overview: { transactions: 500, peak_active_vusers: 10 } } as unknown as RunArchiveReport} confidenceLevel="review" />))
+  expect(container.querySelector('[aria-label="Evidence limitations"]')).toBeNull()
   act(() => root.unmount())
 })

@@ -141,8 +141,8 @@ export const MONITORING_CARD_HELP: Record<string, MonitoringCardHelp> = {
     scope: 'Active project',
     summary: 'Streams shared SLA incident evaluations, filterable by search query, acknowledgment state, severity, and time window.',
     whatItMonitors: 'Persisted SLA breach evaluations across test runs in the active project, including stop-requested escalations.',
-    operationalNote: 'Policy thresholds and automated stop actions are configured globally under Alert & stop policies.',
-    relatedSettings: [{ id: 'thresholds', label: 'Alert & stop policies' }],
+    operationalNote: 'Policy thresholds and automated stop actions are configured globally under Alert & stop policies. Metric SLAs never appear here: they are judged when a run ends and shown in its run report.',
+    relatedSettings: [{ id: 'thresholds', label: 'Alert & stop policies' }, { id: 'metric-slas', label: 'Metric SLAs' }],
   },
   'production-readiness': {
     key: 'production-readiness',

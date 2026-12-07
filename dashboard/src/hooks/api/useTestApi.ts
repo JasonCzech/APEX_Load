@@ -49,6 +49,7 @@ import type { PowerBIPublishResponse, PowerBIPublishStatusResponse } from '../..
 import type { ExemplarPage, LiveTraceLinksRequest, LiveTraceLinksResponse, RcaAnalysisResponse, RcaCritique, RcaWindowLinks } from '../../types/rca'
 import type { ArchiveTransactionWaterfall, ArchiveTransactionWaterfallParams } from '../../types/timeAnatomy'
 import type { ArchiveIterationWaterfall, ArchiveIterationWaterfallParams } from '../../types/iterationReplay'
+import type { ArchiveLatencyDistribution, ArchiveLatencyDistributionQuery } from '../../types/latencyDistribution'
 import type {
   RunCalendarResponse,
   ScenarioSchedule,
@@ -757,8 +758,15 @@ export function useTestApi() {
   )
 
   const getTestArchiveExemplars = useCallback(
-    (id: string, query: { name?: string; group?: string; population?: string; from?: string; to?: string; limit?: number; offset?: number } = {}, options?: ApiCallOptions) =>
+    (id: string, query: { name?: string; group?: string; population?: string; from?: string; to?: string; limit?: number; offset?: number; sort?: 'duration_desc' | 'time'; reason?: string } = {}, options?: ApiCallOptions) =>
       request<ExemplarPage>(`/tests/${encodeURIComponent(id)}/archive/exemplars${buildQuery(query)}`, withCallOptions(undefined, options)),
+    [],
+  )
+
+  // One scope's archived latency distribution: histogram, percentile curve and heatmap (PT2.6).
+  const getTestArchiveLatencyDistribution = useCallback(
+    (id: string, query: ArchiveLatencyDistributionQuery = {}, options?: ApiCallOptions) =>
+      request<ArchiveLatencyDistribution>(`/tests/${encodeURIComponent(id)}/archive/latency-distribution${buildQuery({ ...query })}`, withCallOptions(undefined, options)),
     [],
   )
 
@@ -790,9 +798,11 @@ export function useTestApi() {
     [],
   )
 
+  // population names the metric population the page shows; the generated
+  // narrative is computed for it (a saved one keeps its own).
   const getTestReportAnnotations = useCallback(
-    (id: string, profile: string, options?: ApiCallOptions) =>
-      request<ReportAnnotationsResponse>(`/tests/${id}/report/annotations${buildQuery({ profile })}`, withCallOptions(undefined, options)),
+    (id: string, profile: string, query: { population?: string } = {}, options?: ApiCallOptions) =>
+      request<ReportAnnotationsResponse>(`/tests/${id}/report/annotations${buildQuery({ profile, population: query.population })}`, withCallOptions(undefined, options)),
     [],
   )
 
@@ -1006,6 +1016,7 @@ export function useTestApi() {
       getRootCauseAnalysis,
       requestRootCauseAnalysis,
       getTestArchiveExemplars,
+      getTestArchiveLatencyDistribution,
       getLiveTraceLinks,
       getTestArchiveTransactionWaterfall,
       getTestArchiveIterationWaterfall,
@@ -1114,6 +1125,7 @@ export function useTestApi() {
       getRootCauseAnalysis,
       requestRootCauseAnalysis,
       getTestArchiveExemplars,
+      getTestArchiveLatencyDistribution,
       getLiveTraceLinks,
       getTestArchiveTransactionWaterfall,
       getTestArchiveIterationWaterfall,

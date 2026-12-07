@@ -95,11 +95,20 @@ const MONITORING_CATEGORIES = ['overview', 'telemetry', 'alerts'] as const
 // Content inside a report section that an old archive-tab link pointed at;
 // the report opens and scrolls to it.
 // ReportFocus names the report content a link opens and scrolls to: an
-// archive view, the archived monitor evidence, or a part of the Diagnostics
-// root-cause panel (the panel, its largest changes, its evidence coverage or
-// its limitations).
-export type ReportFocus = 'action-summary' | 'load-impact' | 'transaction-drilldown' | 'monitor-evidence' | 'root-cause' | 'rca-changes' | 'rca-coverage' | 'rca-limitations'
-const REPORT_FOCUS: readonly ReportFocus[] = ['action-summary', 'load-impact', 'transaction-drilldown', 'monitor-evidence', 'root-cause', 'rca-changes', 'rca-coverage', 'rca-limitations']
+// archive view, the system-under-test monitor evidence (Infrastructure),
+// Setup's telemetry view, a part of the root-cause panel (the panel, its
+// largest changes, its evidence coverage or its limitations), the time
+// anatomy, the connection card, the scalability curve, or the load
+// generators card.
+// A link that names no section, or an old one, lands on its card's section.
+export type ReportFocus = 'action-summary' | 'load-impact' | 'transaction-drilldown' | 'monitor-evidence' | 'telemetry' | 'time-anatomy' | 'load-generators' | 'root-cause' | 'rca-changes' | 'rca-coverage' | 'rca-limitations' | 'scalability' | 'connection-reuse'
+const REPORT_FOCUS_SECTION: Record<ReportFocus, ReportSection> = {
+  'action-summary': 'performance', 'load-impact': 'performance', 'transaction-drilldown': 'time', 'monitor-evidence': 'infrastructure', telemetry: 'setup',
+  'time-anatomy': 'time', 'load-generators': 'infrastructure', 'root-cause': 'time', 'rca-changes': 'time', 'rca-coverage': 'time', 'rca-limitations': 'time',
+  scalability: 'performance', 'connection-reuse': 'time',
+}
+const ownKey = (record: object, key: unknown) => typeof key === 'string' && Object.prototype.hasOwnProperty.call(record, key)
+const isReportFocus = (value: unknown): value is ReportFocus => ownKey(REPORT_FOCUS_SECTION, value)
 
 // Command Center's analysis tools are part of the address so a reload or a
 // shared link reopens the same view (operations is the default).
@@ -155,8 +164,13 @@ export function rootCauseRouteState(params: URLSearchParams): RootCauseRouteStat
   }
 }
 
-export const REPORT_SECTIONS = ['summary', 'performance', 'comparison', 'diagnostics', 'browser', 'evidence', 'execution'] as const
+export const REPORT_SECTIONS = ['verdict', 'performance', 'time', 'errors', 'infrastructure', 'setup', 'browser', 'comparison'] as const
 export type ReportSection = typeof REPORT_SECTIONS[number]
+// Earlier section names, read from old links and never written. An old link
+// to the evidence view opens Setup on its telemetry view.
+const REPORT_SECTION_ALIASES: Record<string, ReportSection> = {
+  summary: 'verdict', diagnostics: 'time', evidence: 'setup', execution: 'setup', workload: 'performance', 'setup-evidence': 'setup', 'load-impact': 'performance',
+}
 export const REPORT_LENSES = ['executive', 'engineer', 'audit'] as const
 
 export type TestWorkspaceTabID = typeof TEST_WORKSPACE_TABS[number]
@@ -323,24 +337,18 @@ export function parseAppViewFromHash(hash: string): AppView {
   }
 
   if (page === 'report' && segments[1]) {
-    const rawSection = params.get('section') || params.get('tab')?.toLowerCase() || null
-    const section = rawSection === 'load-impact' || rawSection === 'workload'
-      ? 'performance'
-      : rawSection === 'setup-evidence' || rawSection === 'setup'
-        ? 'execution'
-        : rawSection && REPORT_SECTIONS.includes(rawSection as ReportSection)
-          ? rawSection as ReportSection
-          : undefined
+    const rawSection = params.get('section') || params.get('tab')?.toLowerCase() || ''
     const lens = params.get('lens')
     const compare = params.get('compare') || undefined
     const transaction = params.get('transaction') || undefined
     const population = params.get('population')
     const rawFocus = params.get('focus')
-    const focus = REPORT_FOCUS.includes(rawFocus as ReportFocus)
-      ? rawFocus as ReportFocus
-      : rawSection === 'load-impact'
-        ? 'load-impact'
-        : undefined
+    const focus = isReportFocus(rawFocus) ? rawFocus : rawFocus === 'generator-diagnostics' ? 'load-generators' : rawSection === 'load-impact' ? 'load-impact' : rawSection === 'evidence' ? 'telemetry' : undefined
+    // A focus opens on the section that hosts its card, whatever section the
+    // link names (a card that moved keeps old links working); without a focus,
+    // a current section id, then an old one. The page clears the focus on every
+    // section change it makes, so a stale focus never pulls the reader back.
+    const section = focus ? REPORT_FOCUS_SECTION[focus] : REPORT_SECTIONS.includes(rawSection as ReportSection) ? rawSection as ReportSection : ownKey(REPORT_SECTION_ALIASES, rawSection) ? REPORT_SECTION_ALIASES[rawSection] : undefined
     // Twelve transaction names need more room than a filter value.
     const reportViewQuery = filterQueryFromParams(params, REPORT_VIEW_QUERY_KEYS, 1500)
     return {
@@ -1032,14 +1040,14 @@ export function terminalRunReportView(view: AppView, status: string, enabled: bo
   if (!enabled || !isCompletedTestStatus(status)) return view
   if (view.page !== 'test' && view.page !== 'command-center') return view
   if (!view.testId) return view
-  // A run's overview (and Command Center) hands over to the report's Summary;
-  // its configuration and control tabs to Execution.
+  // A run's overview (and Command Center) hands over to the report's Verdict;
+  // its configuration and control tabs to Setup & evidence.
   const sections: Partial<Record<TestWorkspaceTabID, ReportSection>> = {
-    overview: 'summary', configuration: 'execution', infrastructure: 'execution', control: 'execution', graphs: 'performance', diagnostics: 'diagnostics',
-    archive: 'evidence', 'action-summary': 'performance', 'load-impact': 'performance', 'transaction-drilldown': 'diagnostics',
+    overview: 'verdict', configuration: 'setup', infrastructure: 'infrastructure', control: 'setup', graphs: 'performance', diagnostics: 'time',
+    archive: 'setup', 'action-summary': 'performance', 'load-impact': 'performance', 'transaction-drilldown': 'time',
   }
-  const focus = view.page === 'test' && REPORT_FOCUS.includes(view.tab as ReportFocus) ? view.tab as ReportFocus : undefined
+  const focus = view.page === 'test' && isReportFocus(view.tab) ? view.tab : view.page === 'test' && view.tab === 'archive' ? 'telemetry' : undefined
   return { page: 'report', testId: view.testId, ...workspaceScopeForAppView(view),
-    section: view.page === 'test' && view.tab ? sections[view.tab] || 'summary' : view.page === 'command-center' && view.ccView === 'wall' ? 'performance' : 'summary',
+    section: view.page === 'test' && view.tab ? sections[view.tab] || 'verdict' : view.page === 'command-center' && view.ccView === 'wall' ? 'performance' : 'verdict',
     ...(focus ? { focus } : {}) }
 }

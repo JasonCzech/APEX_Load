@@ -112,7 +112,7 @@ func TestElasticFeatureDisableDrainsExistingRunAndPreservesEvidence(t *testing.T
 			t.Fatalf("disabled feature hid existing run data: %s %d %s", path, response.Code, response.Body.String())
 		}
 	}
-	if err := server.runner.validateTestMonitorBindings(job.ProjectID, &storage.MonitorBindings{Sources: []storage.MonitorBinding{{SourceID: job.Source.ID}}}, nil); err == nil {
+	if err := server.runner.validateTestMonitorBindings(job.ProjectID, &storage.MonitorBindings{Sources: []storage.MonitorBinding{{SourceID: job.Source.ID}}}, nil, nil); err == nil {
 		t.Fatal("disabled feature accepted a new assignment")
 	}
 	record, err := server.store.GetTest(job.RunID)

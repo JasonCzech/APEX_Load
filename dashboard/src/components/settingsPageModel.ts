@@ -22,6 +22,7 @@ import {
   type DraftRedactionRule,
 } from './settingsPageFormatters'
 import type { CapacitySettingsSubsectionId, SettingsSectionId } from './settingsSectionLayout'
+import { validateMetricSlaDefaults } from './metricSlaModel'
 
 export type AIAgentProviderId = 'openai_compatible' | 'anthropic' | 'gemini'
 
@@ -216,6 +217,7 @@ export const DEFAULT_SETTINGS: DashboardSystemSettings = {
     allow_source_secret_migration: false,
     allow_retained_credential_transport_edits: false,
   },
+  metric_slas: { defaults: [] },
 }
 
 export const GENERATOR_PRESETS = [
@@ -748,6 +750,7 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
     }
   }
   validatePhaseLatencyRules(settings.thresholds.phase_latency).forEach(issue => push('thresholds', undefined, issue.field, issue.message))
+  validateMetricSlaDefaults(settings.metric_slas?.defaults).forEach(issue => push('metric-slas', undefined, issue.field, issue.message))
   if (settings.thresholds.max_avg_server_processing_ms !== undefined && settings.thresholds.max_avg_server_processing_ms <= 0) {
     push('thresholds', undefined, 'thresholds.max_avg_server_processing_ms', 'Max average server processing must be greater than 0 ms.')
   }
@@ -1243,6 +1246,13 @@ export function normalizeDashboardSystemSettings(settings: DashboardSystemSettin
       ...settings.script_imports,
       allow_source_secret_migration: settings.script_imports?.allow_source_secret_migration === true,
       allow_retained_credential_transport_edits: settings.script_imports?.allow_retained_credential_transport_edits === true,
+    },
+    // This function rebuilds the object key by key: without this entry the
+    // section would be dropped on load and wiped by the next save.
+    metric_slas: {
+      defaults: Array.isArray(settings.metric_slas?.defaults)
+        ? settings.metric_slas.defaults.map(sla => ({ ...sla, dimensions: sla.dimensions ? { ...sla.dimensions } : undefined }))
+        : [],
     },
   }
 }

@@ -58,27 +58,79 @@ func elasticMonitoringMetadata(selection elastic.Selection, product string) *Ela
 }
 
 type RunMonitorCoverage struct {
-	Dynatrace                     *dynatrace.Selection                  `json:"dynatrace,omitempty"`
-	ManagementSnapshots           int64                                 `json:"management_snapshots,omitempty"`
-	ManagementIncompleteSnapshots int64                                 `json:"management_incomplete_snapshots,omitempty"`
-	JobID                         string                                `json:"job_id"`
-	SourceID                      string                                `json:"source_id"`
-	SourceRevision                int64                                 `json:"source_revision"`
-	BindingRevision               int64                                 `json:"binding_revision"`
-	ConnectionID                  string                                `json:"connection_id,omitempty"`
-	ConnectionRevision            int64                                 `json:"connection_revision,omitempty"`
-	ExecutorMode                  string                                `json:"executor_mode,omitempty"`
-	PrometheusSelection           *prometheus.Selection                 `json:"prometheus,omitempty"`
-	Selection                     *monitorcontract.AppDynamicsSelection `json:"appdynamics,omitempty"`
-	Required                      bool                                  `json:"required"`
-	State                         string                                `json:"state"`
-	Reason                        string                                `json:"reason,omitempty"`
-	Batches                       int64                                 `json:"batches"`
-	ProviderCoverage              map[string]monitorprovider.Coverage   `json:"provider_coverage,omitempty"`
-	Topology                      []monitorprovider.Entity              `json:"topology,omitempty"`
-	Elastic                       *ElasticMonitoringMetadata            `json:"elastic,omitempty"`
-	QueryWatermark                time.Time                             `json:"query_watermark,omitempty,omitzero"`
-	ElasticIngestionWatermark     time.Time                             `json:"elastic_ingestion_watermark,omitempty,omitzero"`
+	Dynatrace                     *dynatrace.Selection `json:"dynatrace,omitempty"`
+	ManagementSnapshots           int64                `json:"management_snapshots,omitempty"`
+	ManagementIncompleteSnapshots int64                `json:"management_incomplete_snapshots,omitempty"`
+	JobID                         string               `json:"job_id"`
+	SourceID                      string               `json:"source_id"`
+	// SourceName, Pack and IntervalSeconds are the frozen job's source facts,
+	// used to judge metric SLAs and to label their series.
+	SourceName                string                                `json:"source_name,omitempty"`
+	Pack                      string                                `json:"pack,omitempty"`
+	IntervalSeconds           int                                   `json:"interval_seconds,omitempty"`
+	SourceRevision            int64                                 `json:"source_revision"`
+	BindingRevision           int64                                 `json:"binding_revision"`
+	ConnectionID              string                                `json:"connection_id,omitempty"`
+	ConnectionRevision        int64                                 `json:"connection_revision,omitempty"`
+	ExecutorMode              string                                `json:"executor_mode,omitempty"`
+	PrometheusSelection       *prometheus.Selection                 `json:"prometheus,omitempty"`
+	Selection                 *monitorcontract.AppDynamicsSelection `json:"appdynamics,omitempty"`
+	Required                  bool                                  `json:"required"`
+	State                     string                                `json:"state"`
+	Reason                    string                                `json:"reason,omitempty"`
+	Batches                   int64                                 `json:"batches"`
+	ProviderCoverage          map[string]monitorprovider.Coverage   `json:"provider_coverage,omitempty"`
+	Topology                  []monitorprovider.Entity              `json:"topology,omitempty"`
+	Elastic                   *ElasticMonitoringMetadata            `json:"elastic,omitempty"`
+	QueryWatermark            time.Time                             `json:"query_watermark,omitempty,omitzero"`
+	ElasticIngestionWatermark time.Time                             `json:"elastic_ingestion_watermark,omitempty,omitzero"`
+}
+
+// runMonitorCoverageForJob is a monitor job's coverage record: its frozen
+// source facts and selection with per-collection cursors removed.
+func runMonitorCoverageForJob(job storage.RunMonitorJob) RunMonitorCoverage {
+	reason := job.CoverageReason
+	if reason == "" && job.NextSequence == 0 {
+		reason = "no_accepted_samples"
+	}
+	coverage := RunMonitorCoverage{JobID: job.ID, SourceID: job.Source.ID, SourceName: job.Source.Name, Pack: job.Source.Pack, IntervalSeconds: job.Source.IntervalSeconds, SourceRevision: job.Source.Revision, BindingRevision: job.BindingRevision, Required: job.Required, State: job.State, Reason: reason, Batches: job.NextSequence, ExecutorMode: job.Source.ExecutorMode, ConnectionID: job.Source.ConnectionID, ProviderCoverage: job.Coverage, Topology: job.Topology}
+	coverage.QueryWatermark = job.QueryWatermark
+	coverage.ElasticIngestionWatermark = job.ElasticIngestionWatermark
+	if job.ElasticConnectionSnapshot != nil && job.Source.Elastic != nil {
+		coverage.ConnectionRevision = job.ElasticConnectionSnapshot.Revision
+		coverage.Elastic = elasticMonitoringMetadata(*job.Source.Elastic, job.ElasticConnectionSnapshot.Config.Product)
+	}
+	if job.ConnectionSnapshot != nil {
+		coverage.ConnectionRevision = job.ConnectionSnapshot.Revision
+	}
+	if job.PrometheusConnectionSnapshot != nil {
+		coverage.ConnectionRevision = job.PrometheusConnectionSnapshot.Revision
+	}
+	if job.Source.Prometheus != nil {
+		selection := *job.Source.Prometheus
+		selection.QueryOffset = 0
+		selection.QueryTime = nil
+		selection.CollectionID = ""
+		selection.GridAnchor = nil
+		coverage.PrometheusSelection = &selection
+	}
+	if job.DynatraceSnapshot != nil {
+		coverage.ConnectionRevision = job.DynatraceSnapshot.Revision
+	}
+	if job.Source.Dynatrace != nil {
+		selection := *job.Source.Dynatrace
+		selection.QueryOffset = 0
+		selection.Cursor = ""
+		coverage.Dynatrace = &selection
+	}
+	if job.Source.AppDynamics != nil {
+		selection := *job.Source.AppDynamics
+		selection.QueryOffset = 0
+		selection.CollectorValue = ""
+		selection.CollectorHeader = ""
+		coverage.Selection = &selection
+	}
+	return coverage
 }
 
 func (tr *TestRunner) persistRunMonitorArchive(project, run string, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, budget *archiveOutputBudget) error {
@@ -121,47 +173,7 @@ func (tr *TestRunner) persistRunMonitorArchive(project, run string, record *stor
 	for _, job := range jobs {
 		starts[job.ID] = job.StartedAt
 		packs[job.ID] = job.Source.Pack
-		reason := job.CoverageReason
-		if reason == "" && job.NextSequence == 0 {
-			reason = "no_accepted_samples"
-		}
-		coverage := RunMonitorCoverage{JobID: job.ID, SourceID: job.Source.ID, SourceRevision: job.Source.Revision, BindingRevision: job.BindingRevision, Required: job.Required, State: job.State, Reason: reason, Batches: job.NextSequence, ExecutorMode: job.Source.ExecutorMode, ConnectionID: job.Source.ConnectionID, ProviderCoverage: job.Coverage, Topology: job.Topology}
-		coverage.QueryWatermark = job.QueryWatermark
-		coverage.ElasticIngestionWatermark = job.ElasticIngestionWatermark
-		if job.ElasticConnectionSnapshot != nil && job.Source.Elastic != nil {
-			coverage.ConnectionRevision = job.ElasticConnectionSnapshot.Revision
-			coverage.Elastic = elasticMonitoringMetadata(*job.Source.Elastic, job.ElasticConnectionSnapshot.Config.Product)
-		}
-		if job.ConnectionSnapshot != nil {
-			coverage.ConnectionRevision = job.ConnectionSnapshot.Revision
-		}
-		if job.PrometheusConnectionSnapshot != nil {
-			coverage.ConnectionRevision = job.PrometheusConnectionSnapshot.Revision
-		}
-		if job.Source.Prometheus != nil {
-			selection := *job.Source.Prometheus
-			selection.QueryOffset = 0
-			selection.QueryTime = nil
-			selection.CollectionID = ""
-			selection.GridAnchor = nil
-			coverage.PrometheusSelection = &selection
-		}
-		if job.DynatraceSnapshot != nil {
-			coverage.ConnectionRevision = job.DynatraceSnapshot.Revision
-		}
-		if job.Source.Dynatrace != nil {
-			selection := *job.Source.Dynatrace
-			selection.QueryOffset = 0
-			selection.Cursor = ""
-			coverage.Dynatrace = &selection
-		}
-		if job.Source.AppDynamics != nil {
-			selection := *job.Source.AppDynamics
-			selection.QueryOffset = 0
-			selection.CollectorValue = ""
-			selection.CollectorHeader = ""
-			coverage.Selection = &selection
-		}
+		coverage := runMonitorCoverageForJob(job)
 		if job.State == "incomplete" {
 			manifest.MonitoringStatus = "incomplete"
 		}
@@ -470,13 +482,19 @@ func (tr *TestRunner) persistRunMonitorArchive(project, run string, record *stor
 		manifest.MonitorRuleResults = append(manifest.MonitorRuleResults, result)
 		if result.Status == "fail" {
 			manifest.SLABreached = true
-			manifest.SLADetails = compactNonEmptyStrings(append(manifest.SLADetails, "Monitoring metric "+rule.Metric+" breached its configured criterion")...)
+			manifest.SLADetails = compactNonEmptyStrings(append(manifest.SLADetails, monitorRuleBreachDetail(rule.Metric))...)
 		}
 		if result.Status == "pass" || result.Status == "fail" || result.Status == "warning" {
 			manifest.SLAEvaluated = true
 		}
 	}
 	return nil
+}
+
+// monitorRuleBreachDetail is the end-of-run detail a failed monitor rule
+// records; the report verdict matches it to the rule's own reason.
+func monitorRuleBreachDetail(metric string) string {
+	return "Monitoring metric " + metric + " breached its configured criterion"
 }
 
 func persistRunMonitorManagementArchive(ctx context.Context, project, run string, store storage.RunMonitorStore, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, budget *archiveOutputBudget, packs map[string]string, reserve int64, truncatedSources map[string]bool) error {
@@ -672,6 +690,28 @@ func monitoringAcceptanceIncomplete(manifest *RunArchiveManifest) bool {
 	for _, result := range manifest.MonitorRuleResults {
 		if result.Status == "not_evaluated" && result.Rule.Severity != "warning" {
 			return true
+		}
+	}
+	return metricSLAAcceptanceIncomplete(manifest)
+}
+
+// metricSLAAcceptanceIncomplete reports a fail-severity metric SLA that was
+// frozen for the run but not judged: its result is not evaluated, or it has
+// no result at all (the run-end evaluation never completed). Warning SLAs
+// never make a run inconclusive.
+func metricSLAAcceptanceIncomplete(manifest *RunArchiveManifest) bool {
+	judged := map[string]bool{}
+	for _, result := range manifest.MetricSLAResults {
+		judged[result.SLA.ID] = true
+		if result.Status == analysis.MetricSLAStatusNotEvaluated && result.SLA.Severity != analysis.MetricSLASeverityWarning {
+			return true
+		}
+	}
+	if freeze := metricSLAsFromManifest(manifest); freeze != nil {
+		for _, sla := range freeze.SLAs {
+			if sla.Severity != analysis.MetricSLASeverityWarning && !judged[sla.ID] {
+				return true
+			}
 		}
 	}
 	return false

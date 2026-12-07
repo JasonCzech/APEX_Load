@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -51,6 +52,7 @@ type junitTestcase struct {
 	Failure   *junitFailure `xml:"failure,omitempty"`
 	Error     *junitFailure `xml:"error,omitempty"`
 	Skipped   *junitSkipped `xml:"skipped,omitempty"`
+	SystemOut string        `xml:"system-out,omitempty"`
 }
 
 type junitFailure struct {
@@ -120,12 +122,22 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 				Name: fmt.Sprintf("transaction_response_time_sla.%d", index), Value: string(encoded),
 			})
 		}
+		for index, result := range in.sla.MetricSLAResults {
+			encoded, err := json.Marshal(result)
+			if err != nil {
+				continue
+			}
+			suite.Properties = append(suite.Properties, junitProperty{
+				Name: fmt.Sprintf("metric_sla.%d", index), Value: string(encoded),
+			})
+		}
 	}
 
 	// Execution testcase: a transport/runtime error is an "error" (the test
 	// could not be evaluated), distinct from an SLA "failure".
 	exec := junitTestcase{Name: "execution", Classname: classname, Time: seconds}
-	if in.runErr != nil {
+	var incomplete *slaIncompleteError
+	if in.runErr != nil && !errors.As(in.runErr, &incomplete) {
 		exec.Error = &junitFailure{
 			Message: truncateMessage(in.runErr.Error()),
 			Type:    "ExecutionError",
@@ -136,8 +148,13 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 
 	// SLA testcase: present only when thresholds were evaluated. A breach is a
 	// failure with all breached details in the body so CI surfaces them inline.
-	if in.sla != nil && (in.sla.Evaluated || in.sla.Breached) {
+	if in.sla != nil && (in.sla.Evaluated || in.sla.Breached || in.sla.Incomplete) {
 		sla := junitTestcase{Name: "sla", Classname: classname, Time: "0"}
+		if in.sla.Incomplete && !in.sla.Breached {
+			// An acceptance outcome, not an execution error: the evidence
+			// to judge the SLAs was incomplete.
+			sla.Failure = &junitFailure{Message: "SLA incomplete: the run's acceptance evidence was incomplete", Type: "SLAIncomplete", Body: strings.Join(in.sla.Details, "\n")}
+		}
 		if in.sla.Breached {
 			sla.Failure = &junitFailure{
 				Message: truncateMessage(strings.Join(in.sla.Details, "; ")),
@@ -146,9 +163,13 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 			}
 		}
 		suite.Cases = append(suite.Cases, sla)
+	} else if in.sla != nil && slaSummaryJudgedMetricSLA(in.sla) {
+		// Only metric SLAs (for example system defaults) judged the run and
+		// none failed it: the SLA gate passed; each one has its own testcase.
+		suite.Cases = append(suite.Cases, junitTestcase{Name: "sla", Classname: classname, Time: "0"})
 	} else {
 		message := "no SLA thresholds configured"
-		if in.sla != nil {
+		if in.sla != nil && slaSummaryHasCriteria(in.sla) {
 			message = "SLA thresholds could not be fully evaluated"
 		}
 		suite.Cases = append(suite.Cases, junitTestcase{
@@ -157,6 +178,10 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 			Time:      "0",
 			Skipped:   &junitSkipped{Message: message},
 		})
+	}
+
+	if in.sla != nil {
+		suite.Cases = append(suite.Cases, metricSLAJUnitTestcases(classname, in.sla.MetricSLAResults)...)
 	}
 
 	if in.telemetry != nil {
@@ -277,8 +302,10 @@ func telemetryAcceptanceTestcase(classname string, verdict *CITelemetryVerdict) 
 func truncateMessage(msg string) string {
 	msg = strings.TrimSpace(msg)
 	const max = 240
-	if len(msg) <= max {
+	runes := []rune(msg)
+	if len(runes) <= max {
 		return msg
 	}
-	return msg[:max-1] + "…"
+	// Cut on a character boundary: messages carry user-authored metric names.
+	return string(runes[:max-1]) + "…"
 }

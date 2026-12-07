@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -1192,6 +1193,7 @@ func TestMergeOmittedSystemSettingsSectionsIsComplete(t *testing.T) {
 	current.Grafana.Enabled = true
 	current.PowerBI.Enabled = true
 	current.AdminSupport.Enabled = true
+	current.MetricSLAs.Defaults = []analysis.MetricSLA{{ID: "route-latency", Family: analysis.MetricSLAFamilyNetworkLatency, Metric: "latency_ms", Unit: "ms", Statistic: "avg", Comparator: "lte", Threshold: 100, Severity: "fail", Enabled: true}}
 
 	merged := mergeOmittedSystemSettingsSections(SystemSettings{}, current, []byte(`{}`))
 
