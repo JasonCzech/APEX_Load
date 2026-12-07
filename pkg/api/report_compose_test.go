@@ -1001,7 +1001,7 @@ func TestComposeRouteRequestErrors(t *testing.T) {
 		{"unknown format", route + "?format=csv", valid, http.StatusBadRequest, "not html, pdf or docx"},
 		{"pptx not yet", route + "?format=pptx", valid, http.StatusBadRequest, "not html, pdf or docx"},
 		{"unknown body field", route, map[string]any{"definition": valid.Definition, "actor": "mallory"}, http.StatusBadRequest, "unknown field"},
-		{"stored template id", route, ComposeRequest{Definition: ReportDefinition{ID: "tmpl-1", Name: "T", BaseProfile: "engineer", Blocks: []ReportBlockRef{{ID: "b1", Block: "card.timeline"}}}}, http.StatusBadRequest, "not a built-in"},
+		{"stored template id", route, ComposeRequest{Definition: ReportDefinition{ID: "tmpl-1", Name: "T", BaseProfile: "engineer", Blocks: []ReportBlockRef{{ID: "b1", Block: "card.timeline"}}}}, http.StatusNotFound, "not found in the run's project"},
 		{"bad time zone", route, ComposeRequest{Definition: valid.Definition, TimeZone: "Local"}, http.StatusBadRequest, "time_zone"},
 		{"bad snapshot", route, ComposeRequest{Definition: valid.Definition, Snapshots: []BlockSnapshot{{Ref: "b3", Facts: []SnapshotFact{{Label: "a"}}}}}, http.StatusBadRequest, "archive only"},
 		{"bad population", route + "?population=everything", valid, http.StatusBadRequest, "population"},

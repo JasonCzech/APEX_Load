@@ -414,6 +414,15 @@ var explicitRouteContractTypes = map[string]struct {
 	// The compose handler reads the bounded body (io.ReadAll) before taking a
 	// render slot, then decodes it strictly as JSON (decodeComposeRequest).
 	"POST /api/v1/tests/{id}/report/compose": {requestType: "ComposeRequest"},
+	// The report template and draft writes decode strictly through
+	// decodeStrictReportJSON (no unknown field), which the walker does not
+	// follow.
+	"GET /api/v1/reports/definitions":         {responseTypes: map[int]string{200: "ReportDefinitionsResponse"}},
+	"POST /api/v1/reports/definitions":        {requestType: "ReportDefinition", responseTypes: map[int]string{201: "ReportTemplate"}},
+	"PUT /api/v1/reports/definitions/{id}":    {requestType: "ReportTemplateUpdateRequest", responseTypes: map[int]string{200: "ReportTemplate"}},
+	"DELETE /api/v1/reports/definitions/{id}": {noRequestBody: true, responseTypes: map[int]string{200: "ReportTemplateDeleteResponse"}},
+	"GET /api/v1/tests/{id}/report/draft":     {responseTypes: map[int]string{200: "ReportDraftResponse"}, responseDescription: "The run's working report draft, shared by everyone on the run's project; definition is null at revision 0 while the run has none. Drafts are not part of the run dataset export."},
+	"PUT /api/v1/tests/{id}/report/draft":     {requestType: "ReportDraftRequest", responseTypes: map[int]string{200: "ReportDraftResponse"}, responseDescription: "Replaces the run's working report draft when expected_revision is its stored revision (0 when it has none); any other revision is 409. Drafts hold no snapshots and are not part of the run dataset export."},
 	// The compatibility test handler creates its own verification body before
 	// delegation. That internal body is not a caller-visible request contract.
 	"POST /api/v1/projects/{id}/monitoring/dynatrace-connections/{connection_id}/test": {

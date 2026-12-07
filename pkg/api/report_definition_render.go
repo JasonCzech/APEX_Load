@@ -285,10 +285,11 @@ func reportDecorateSectionHTML(body template.HTML, override reportSectionOverrid
 	return template.HTML(text[:open] + inner + "</h2>" + notes.String() + text[end:])
 }
 
-// reportDefinitionFromQuery resolves definition= on a report request. present
-// is false when the query names no definition. A definition and a profile in
-// the same request must agree on the base profile. Only the built-in
-// definitions resolve until project templates are stored (EX4.3).
+// reportDefinitionFromQuery resolves a built-in definition= on a report
+// request. present is false when the query names no definition. A definition
+// and a profile in the same request must agree on the base profile. Any other
+// id is unknown here; (*Server).reportDefinitionFromRequest resolves stored
+// templates (EX4.3).
 func reportDefinitionFromQuery(r *http.Request) (def ReportDefinition, present bool, status int, message string) {
 	query := r.URL.Query()
 	id := strings.TrimSpace(query.Get("definition"))
@@ -305,11 +306,35 @@ func reportDefinitionFromQuery(r *http.Request) (def ReportDefinition, present b
 	return def, true, 0, ""
 }
 
-// reportDefinitionProfileFromQuery is reportDefinitionFromQuery resolved to the
-// profile the renderers draw. It writes the error and returns ok=false on a
-// bad request.
-func reportDefinitionProfileFromQuery(w http.ResponseWriter, r *http.Request) (profile RunArchiveReportProfile, def ReportDefinition, present, ok bool) {
-	def, present, status, message := reportDefinitionFromQuery(r)
+// reportDefinitionFromRequest is reportDefinitionFromQuery with the project's
+// stored templates: an id outside the built-in namespace names a template of
+// the run's project (EX4.3); an unknown one, or one of another project, is
+// not found.
+func (s *Server) reportDefinitionFromRequest(r *http.Request) (def ReportDefinition, present bool, status int, message string) {
+	def, present, status, message = reportDefinitionFromQuery(r)
+	if status == 0 || !present {
+		return def, present, status, message
+	}
+	query := r.URL.Query()
+	id := strings.TrimSpace(query.Get("definition"))
+	if strings.HasPrefix(strings.ToLower(id), reportDefinitionBuiltinPrefix) {
+		return def, present, status, message
+	}
+	def, status, message = s.reportTemplateForRun(r, id)
+	if status != 0 {
+		return ReportDefinition{}, true, status, message
+	}
+	if profile := strings.ToLower(strings.TrimSpace(query.Get("profile"))); profile != "" && profile != def.BaseProfile {
+		return ReportDefinition{}, true, http.StatusBadRequest, fmt.Sprintf("report definition %q renders the %s profile, not %q", def.ID, def.BaseProfile, profile)
+	}
+	return def, true, 0, ""
+}
+
+// reportDefinitionProfileFromQuery is reportDefinitionFromRequest resolved to
+// the profile the renderers draw. It writes the error and returns ok=false on
+// a bad request.
+func (s *Server) reportDefinitionProfileFromQuery(w http.ResponseWriter, r *http.Request) (profile RunArchiveReportProfile, def ReportDefinition, present, ok bool) {
+	def, present, status, message := s.reportDefinitionFromRequest(r)
 	if status != 0 {
 		writeError(w, status, message)
 		return RunArchiveReportProfile{}, ReportDefinition{}, present, false

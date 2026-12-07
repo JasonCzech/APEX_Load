@@ -53,8 +53,23 @@ export interface ReportDefinition {
   blocks: ReportBlockRef[]
 }
 
+/** A project's saved report template (EX4.3): a definition with its revision. */
+export interface ReportTemplate {
+  definition: ReportDefinition
+  project_id: string
+  owner?: string
+  revision: number
+  created_at: string
+  updated_at: string
+}
+
 export interface ReportDefinitionsResponse {
+  /** The built-in definitions. */
   definitions: ReportDefinition[]
+  /** The project's templates, by name. */
+  templates?: ReportTemplate[]
+  /** How many templates a project keeps. */
+  template_limit?: number
   catalog_version: string
 }
 

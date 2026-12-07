@@ -145,9 +145,9 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	definition, err := resolveComposeDefinition(request.Definition)
+	definition, status, err := s.resolveComposeDefinitionForRun(r, request.Definition)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, status, err.Error())
 		return
 	}
 	snapshots, err := validateBlockSnapshots(definition, request.Snapshots)
@@ -292,7 +292,8 @@ func decodeComposeRequest(raw []byte, request *ComposeRequest) error {
 // definition has no id and is validated like a saved one (a missing name
 // defaults to the base profile's). A built-in id with no blocks renders that
 // built-in; with blocks, they must be the built-in's. Any other id names a
-// stored template, which this build cannot resolve yet (EX4).
+// stored template, which (*Server).resolveComposeDefinitionForRun resolves in
+// the run's project before this is reached (EX4.3).
 func resolveComposeDefinition(def ReportDefinition) (ReportDefinition, error) {
 	id := strings.TrimSpace(def.ID)
 	if id != "" {

@@ -1912,6 +1912,15 @@ func (o *sqliteStoreOverlay) CreateRCACritique(a0 storage.RCACritique) (*storage
 	return o.base().CreateRCACritique(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateReportDefinition(a0 *storage.StoredReportDefinition) error {
+	if fake, ok := o.fake.(interface {
+		CreateReportDefinition(*storage.StoredReportDefinition) error
+	}); ok {
+		return fake.CreateReportDefinition(a0)
+	}
+	return o.base().CreateReportDefinition(a0)
+}
+
 func (o *sqliteStoreOverlay) CreateReusableBlock(a0 *storage.ReusableBlock) error {
 	if fake, ok := o.fake.(interface {
 		CreateReusableBlock(*storage.ReusableBlock) error
@@ -2778,6 +2787,15 @@ func (o *sqliteStoreOverlay) DeleteRelease(a0 string) error {
 		return fake.DeleteRelease(a0)
 	}
 	return o.base().DeleteRelease(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteReportDefinitionIfRevision(a0 string, a1 string, a2 int64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteReportDefinitionIfRevision(string, string, int64) (bool, error)
+	}); ok {
+		return fake.DeleteReportDefinitionIfRevision(a0, a1, a2)
+	}
+	return o.base().DeleteReportDefinitionIfRevision(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) DeleteRepositoryCategory(a0 string) error {
@@ -4283,6 +4301,15 @@ func (o *sqliteStoreOverlay) GetReplayArtifactReceipt(a0 context.Context, a1 str
 		return fake.GetReplayArtifactReceipt(a0, a1, a2)
 	}
 	return o.base().GetReplayArtifactReceipt(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) GetReportDefinition(a0 string) (storage.StoredReportDefinition, error) {
+	if fake, ok := o.fake.(interface {
+		GetReportDefinition(string) (storage.StoredReportDefinition, error)
+	}); ok {
+		return fake.GetReportDefinition(a0)
+	}
+	return o.base().GetReportDefinition(a0)
 }
 
 func (o *sqliteStoreOverlay) GetRepositoryCategory(a0 string) (*storage.RepositoryCategory, error) {
@@ -6046,6 +6073,15 @@ func (o *sqliteStoreOverlay) ListReleasesByProject(a0 string, a1 bool) ([]*stora
 		return fake.ListReleasesByProject(a0, a1)
 	}
 	return o.base().ListReleasesByProject(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ListReportDefinitions(a0 string) ([]storage.StoredReportDefinition, error) {
+	if fake, ok := o.fake.(interface {
+		ListReportDefinitions(string) ([]storage.StoredReportDefinition, error)
+	}); ok {
+		return fake.ListReportDefinitions(a0)
+	}
+	return o.base().ListReportDefinitions(a0)
 }
 
 func (o *sqliteStoreOverlay) ListRepositoryCategories(a0 string) ([]*storage.RepositoryCategory, error) {
@@ -9621,6 +9657,15 @@ func (o *sqliteStoreOverlay) UpdateReleaseIfUnchanged(a0 *storage.Release, a1 ti
 		return fake.UpdateReleaseIfUnchanged(a0, a1)
 	}
 	return o.base().UpdateReleaseIfUnchanged(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) UpdateReportDefinitionIfRevision(a0 *storage.StoredReportDefinition, a1 int64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateReportDefinitionIfRevision(*storage.StoredReportDefinition, int64) (bool, error)
+	}); ok {
+		return fake.UpdateReportDefinitionIfRevision(a0, a1)
+	}
+	return o.base().UpdateReportDefinitionIfRevision(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) UpdateRepositoryCategoryIfUnchanged(a0 *storage.RepositoryCategory, a1 time.Time) (bool, error) {

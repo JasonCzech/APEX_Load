@@ -1,6 +1,6 @@
-import { apiFetch, request } from '../../../hooks/apiClient'
+import { apiFetch } from '../../../hooks/apiClient'
 import { downloadFilenameFromDisposition } from '../../../utils/fileUtils'
-import type { ComposeRequest, ReportDefinitionsResponse } from '../blocks/types'
+import type { ComposeRequest } from '../blocks/types'
 
 export type ComposeFormat = 'html' | 'pdf' | 'docx'
 
@@ -12,11 +12,6 @@ export class ComposeBusyError extends Error {
     this.name = 'ComposeBusyError'
     this.retryAfterSeconds = retryAfterSeconds
   }
-}
-
-/** The built-in definitions (and, from EX4, the project's templates). */
-export function listReportDefinitions(projectId: string, signal?: AbortSignal): Promise<ReportDefinitionsResponse> {
-  return request<ReportDefinitionsResponse>(`/reports/definitions?project_id=${encodeURIComponent(projectId)}`, { signal })
 }
 
 /**

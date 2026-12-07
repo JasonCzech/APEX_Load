@@ -51429,6 +51429,129 @@ export interface operations {
       };
     };
   };
+  "handleCreateReportDefinition": {
+    parameters: {
+      "query"?: {
+        "project_id"?: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "auto"?: ({
+            "confluence"?: boolean;
+            "formats"?: Array<string>;
+            "on_run_end"?: boolean;
+          }) | null;
+          "base_profile"?: string;
+          "blocks"?: Array<{
+            "block"?: string;
+            "hidden"?: boolean;
+            "id"?: string;
+            "note"?: string;
+            "title"?: string;
+            "view"?: ({
+              "filter"?: string;
+              "graphs"?: Array<string>;
+              "mode"?: string;
+              "sort"?: ({
+                "dir"?: string;
+                "key"?: string;
+              }) | null;
+              "transactions"?: Array<string>;
+              "window"?: ({
+                "from_ms"?: number;
+                "mode"?: string;
+                "to_ms"?: number;
+              }) | null;
+            }) | null;
+          }>;
+          "id"?: string;
+          "name"?: string;
+          "population"?: string;
+          "schema_version"?: number;
+        };
+      };
+    };
+    responses: {
+      "201": {
+        content: {
+          "application/json": {
+            "created_at": string;
+            "definition": {
+              "auto"?: ({
+                "confluence": boolean;
+                "formats": Array<string>;
+                "on_run_end": boolean;
+              }) | null;
+              "base_profile": string;
+              "blocks": Array<{
+                "block": string;
+                "hidden"?: boolean;
+                "id": string;
+                "note"?: string;
+                "title"?: string;
+                "view"?: ({
+                  "filter"?: string;
+                  "graphs"?: Array<string>;
+                  "mode"?: string;
+                  "sort"?: (Record<string, unknown>) | null;
+                  "transactions"?: Array<string>;
+                  "window"?: (Record<string, unknown>) | null;
+                }) | null;
+              }>;
+              "id": string;
+              "name": string;
+              "population": string;
+              "schema_version": number;
+            };
+            "owner"?: string;
+            "project_id": string;
+            "revision": number;
+            "updated_at": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleCreateRepositoryCategory": {
     parameters: {
       "path": {
@@ -67793,6 +67916,64 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleDeleteReportDefinition": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "query"?: {
+        "revision"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "deleted": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -97807,6 +97988,66 @@ export interface operations {
       };
     };
   };
+  "handleGetReportDraft": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "definition": ({
+              "base_profile": string;
+              "blocks": Array<{
+                "block": string;
+                "hidden"?: boolean;
+                "id": string;
+                "note"?: string;
+                "title"?: string;
+                "view"?: unknown;
+              }>;
+              "name": string;
+            }) | null;
+            "revision": number;
+            "unreadable"?: boolean;
+            "updated_at"?: (string) | null;
+            "updated_by"?: string;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetRunAnnotations": {
     parameters: {
       "path": {
@@ -102151,7 +102392,6 @@ export interface operations {
       };
       "query"?: {
         "comparison_id"?: string;
-        "definition"?: string;
         "download"?: boolean;
         "format"?: string;
         "include_release_trend"?: string;
@@ -128260,7 +128500,6 @@ export interface operations {
       };
       "query"?: {
         "comparison_id"?: string;
-        "definition"?: string;
         "population"?: string;
         "profile"?: string;
       };
@@ -142215,6 +142454,27 @@ export interface operations {
               "population": string;
               "schema_version": number;
             }>;
+            "template_limit": number;
+            "templates": Array<{
+              "created_at": string;
+              "definition": {
+                "auto"?: ({
+                  "confluence": boolean;
+                  "formats": Array<string>;
+                  "on_run_end": boolean;
+                }) | null;
+                "base_profile": string;
+                "blocks": Array<Record<string, unknown>>;
+                "id": string;
+                "name": string;
+                "population": string;
+                "schema_version": number;
+              };
+              "owner"?: string;
+              "project_id": string;
+              "revision": number;
+              "updated_at": string;
+            }>;
           };
         };
       };
@@ -142229,6 +142489,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -209312,6 +209577,99 @@ export interface operations {
       };
     };
   };
+  "handleSaveReportDraft": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "definition"?: {
+            "base_profile"?: string;
+            "blocks"?: Array<{
+              "block"?: string;
+              "hidden"?: boolean;
+              "id"?: string;
+              "note"?: string;
+              "title"?: string;
+              "view"?: unknown;
+            }>;
+            "name"?: string;
+          };
+          "expected_revision"?: number;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "definition": ({
+              "base_profile": string;
+              "blocks": Array<{
+                "block": string;
+                "hidden"?: boolean;
+                "id": string;
+                "note"?: string;
+                "title"?: string;
+                "view"?: unknown;
+              }>;
+              "name": string;
+            }) | null;
+            "revision": number;
+            "unreadable"?: boolean;
+            "updated_at"?: (string) | null;
+            "updated_by"?: string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleSaveScriptDebugSession": {
     parameters: {
       "path": {
@@ -247566,6 +247924,130 @@ export interface operations {
       };
     };
   };
+  "handleUpdateReportDefinition": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "definition"?: {
+            "auto"?: ({
+              "confluence"?: boolean;
+              "formats"?: Array<string>;
+              "on_run_end"?: boolean;
+            }) | null;
+            "base_profile"?: string;
+            "blocks"?: Array<{
+              "block"?: string;
+              "hidden"?: boolean;
+              "id"?: string;
+              "note"?: string;
+              "title"?: string;
+              "view"?: ({
+                "filter"?: string;
+                "graphs"?: Array<string>;
+                "mode"?: string;
+                "sort"?: (Record<string, unknown>) | null;
+                "transactions"?: Array<string>;
+                "window"?: (Record<string, unknown>) | null;
+              }) | null;
+            }>;
+            "id"?: string;
+            "name"?: string;
+            "population"?: string;
+            "schema_version"?: number;
+          };
+          "expected_revision"?: number;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "created_at": string;
+            "definition": {
+              "auto"?: ({
+                "confluence": boolean;
+                "formats": Array<string>;
+                "on_run_end": boolean;
+              }) | null;
+              "base_profile": string;
+              "blocks": Array<{
+                "block": string;
+                "hidden"?: boolean;
+                "id": string;
+                "note"?: string;
+                "title"?: string;
+                "view"?: ({
+                  "filter"?: string;
+                  "graphs"?: Array<string>;
+                  "mode"?: string;
+                  "sort"?: (Record<string, unknown>) | null;
+                  "transactions"?: Array<string>;
+                  "window"?: (Record<string, unknown>) | null;
+                }) | null;
+              }>;
+              "id": string;
+              "name": string;
+              "population": string;
+              "schema_version": number;
+            };
+            "owner"?: string;
+            "project_id": string;
+            "revision": number;
+            "updated_at": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleUpdateRepositoryCategory": {
     parameters: {
       "path": {
@@ -265219,6 +265701,11 @@ export interface paths {
   };
   "/api/v1/reports/definitions": {
     "get": operations["handleListReportDefinitions"];
+    "post": operations["handleCreateReportDefinition"];
+  };
+  "/api/v1/reports/definitions/{id}": {
+    "put": operations["handleUpdateReportDefinition"];
+    "delete": operations["handleDeleteReportDefinition"];
   };
   "/api/v1/reports/profiles": {
     "get": operations["handleListReportProfiles"];
@@ -266198,6 +266685,10 @@ export interface paths {
   };
   "/api/v1/tests/{id}/report/compose": {
     "post": operations["handleComposeTestReport"];
+  };
+  "/api/v1/tests/{id}/report/draft": {
+    "get": operations["handleGetReportDraft"];
+    "put": operations["handleSaveReportDraft"];
   };
   "/api/v1/tests/{id}/resume": {
     "post": operations["handleResumeTest"];

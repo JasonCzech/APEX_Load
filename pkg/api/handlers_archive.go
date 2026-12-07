@@ -512,7 +512,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 	extendArtifactWriteDeadline(w)
 	// definition= selects the content like profile= (EX1.4); a bad one is
 	// refused before the archive is read.
-	definitionProfile, definition, hasDefinition, ok := reportDefinitionProfileFromQuery(w, r)
+	definitionProfile, definition, hasDefinition, ok := s.reportDefinitionProfileFromQuery(w, r)
 	if !ok {
 		return
 	}
@@ -1119,7 +1119,7 @@ func archiveComparisonRunStartedAt(run archiveComparisonRunWithStart) time.Time 
 
 func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request) {
 	extendArtifactWriteDeadline(w)
-	definitionProfile, definition, hasDefinition, ok := reportDefinitionProfileFromQuery(w, r)
+	definitionProfile, definition, hasDefinition, ok := s.reportDefinitionProfileFromQuery(w, r)
 	if !ok {
 		return
 	}
