@@ -1514,11 +1514,22 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
                 : 'Waiting for /api/v1/system/readiness.'}
             </p>
           )}
-          <ActiveServicesList
-            backendServices={backendServices}
-            frontendServices={frontendServices}
-            endpointAvailable={Boolean(systemServices)}
-          />
+          {activeCategoryId === 'alerts' && serviceIssueCount === 0 && (backendServices.length > 0 || frontendServices.length > 0) ? (
+            <details className="monitor-healthy-services-disclosure">
+              <summary>Active service endpoints ({activeServiceCount}/{activeServices.length})</summary>
+              <ActiveServicesList
+                backendServices={backendServices}
+                frontendServices={frontendServices}
+                endpointAvailable={Boolean(systemServices)}
+              />
+            </details>
+          ) : (
+            <ActiveServicesList
+              backendServices={backendServices}
+              frontendServices={frontendServices}
+              endpointAvailable={Boolean(systemServices)}
+            />
+          )}
         </div>
       ),
     },
@@ -2072,7 +2083,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
       content: <PrometheusConnectionsCard summaryOnly projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} currentHash={currentHash} onSummaryChange={handlePrometheusSummary} />,
     },
 
-  ], [capacitySummary, activeProjectId, activeProject?.id, allConfiguredReadinessChecksPassing, apiHealthSeverity, apmHeaderLabel, apmHeaderSeverity, apmProfiles, backendServices, calendarAnchor, calendarEvents, calendarFilter, calendarHeaderLabel, calendarHeaderSeverity, calendarModel, calendarView, showQueuedRuns, canManageTests, canManageProjects, canManageSystem, canRestart, componentBuildRows, controlPlaneHeaderLabel, controlPlaneHeaderSeverity, controllerGeneratorInventoryLabel, currentHash, fleetAlertActionBusy, fleetAlertActionError, fleetAlertHeaderLabel, fleetAlertHeaderSeverity, fleetAlertList, fleetAlertsUnknown, fleetAlertFilter.query, fleetAlertFilter.severity, fleetAlertFilter.status, filteredFleetAlerts, visibleFleetAlerts, fleetConfiguration, fleetAuditEvents, fleetAuditHeaderLabel, fleetAuditHeaderSeverity, fleetCapacity, frontendServices, generatorActiveVUsers, generatorAvailableCapacity, generatorConnectedCount, generatorHeaderLabel, generatorHeaderSeverity, generatorIssueCount, generators.length, handleCollectorsSummary, handleDynatraceSummary, handleELKSummary, handlePrometheusSummary, handleRunMonitorSourcesSummary, handleTimeslotsSummary, hasAllRequiredInfrastructureChecks, health, inventory, monitorPackContractCount, monitorPackCount, monitorPackHeaderLabel, monitorPackHeaderSeverity, monitorPackPreviewCount, monitorPackSupportedCount, monitorPacks, onScheduleForDate, onSelectTest, openControllerRestart, openSelectedTest, provisioner, readinessBlockedCount, readinessDegradedCount, readinessDisplayedCheckCount, readinessFailureChecks, readinessFetchState, readinessReadyCount, readinessServicesHeaderLabel, readinessServicesHeaderSeverity, restartCapabilities?.supports.controller_workload, rightRailCollapsed, runCalendar, selectCalendarEvent, selectedCalendarEvent, servicesHeaderLabel, servicesHeaderSeverity, shiftCalendar, systemReadiness, systemServices, telemetryDangerCount, telemetryHeaderLabel, telemetryHeaderSeverity, telemetryFocusEntry, telemetryFocusLabel, telemetryDiagnostics, telemetryWarningCount, thresholdAlertHeaderLabel, thresholdAlertHeaderSeverity, toggleFleetAlertAck, websocketLabel, websocketValueClass])
+  ], [capacitySummary, activeCategoryId, activeProjectId, activeProject?.id, activeServiceCount, activeServices.length, allConfiguredReadinessChecksPassing, apiHealthSeverity, apmHeaderLabel, apmHeaderSeverity, apmProfiles, backendServices, calendarAnchor, calendarEvents, calendarFilter, calendarHeaderLabel, calendarHeaderSeverity, calendarModel, calendarView, showQueuedRuns, canManageTests, canManageProjects, canManageSystem, canRestart, componentBuildRows, controlPlaneHeaderLabel, controlPlaneHeaderSeverity, controllerGeneratorInventoryLabel, currentHash, fleetAlertActionBusy, fleetAlertActionError, fleetAlertHeaderLabel, fleetAlertHeaderSeverity, fleetAlertList, fleetAlertsUnknown, fleetAlertFilter.query, fleetAlertFilter.severity, fleetAlertFilter.status, filteredFleetAlerts, visibleFleetAlerts, fleetConfiguration, fleetAuditEvents, fleetAuditHeaderLabel, fleetAuditHeaderSeverity, fleetCapacity, frontendServices, generatorActiveVUsers, generatorAvailableCapacity, generatorConnectedCount, generatorHeaderLabel, generatorHeaderSeverity, generatorIssueCount, generators.length, handleCollectorsSummary, handleDynatraceSummary, handleELKSummary, handlePrometheusSummary, handleRunMonitorSourcesSummary, handleTimeslotsSummary, hasAllRequiredInfrastructureChecks, health, inventory, monitorPackContractCount, monitorPackCount, monitorPackHeaderLabel, monitorPackHeaderSeverity, monitorPackPreviewCount, monitorPackSupportedCount, monitorPacks, onScheduleForDate, onSelectTest, openControllerRestart, openSelectedTest, provisioner, readinessBlockedCount, readinessDegradedCount, readinessDisplayedCheckCount, readinessFailureChecks, readinessFetchState, readinessReadyCount, readinessServicesHeaderLabel, readinessServicesHeaderSeverity, restartCapabilities?.supports.controller_workload, rightRailCollapsed, runCalendar, selectCalendarEvent, selectedCalendarEvent, serviceIssueCount, servicesHeaderLabel, servicesHeaderSeverity, shiftCalendar, systemReadiness, systemServices, telemetryDangerCount, telemetryHeaderLabel, telemetryHeaderSeverity, telemetryFocusEntry, telemetryFocusLabel, telemetryDiagnostics, telemetryWarningCount, thresholdAlertHeaderLabel, thresholdAlertHeaderSeverity, toggleFleetAlertAck, websocketLabel, websocketValueClass])
 
   useEffect(() => {
     setCardOrder(prev => {
@@ -2477,7 +2488,8 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
               </div>
             ) : activeVisibleCards.map(card => {
               const isFullWidthCard =
-                card.id === 'run-monitor-sources'
+                card.id === 'threshold-alerts'
+                || card.id === 'run-monitor-sources'
                 || card.id === 'monitor-packs'
                 || card.id === 'collectors'
                 || card.id === 'prometheus-test-connections'

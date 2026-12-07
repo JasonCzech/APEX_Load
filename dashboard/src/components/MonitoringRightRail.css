@@ -101,8 +101,13 @@
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
 }
 
-@media (max-width: 1480px) {
-  .monitoring-tabbed-layout.has-monitoring-right-rail:not(.right-rail-collapsed) .monitoring-grid[data-active-category],
+@media (max-width: 1320px) {
+  .monitoring-tabbed-layout.has-monitoring-right-rail:not(.right-rail-collapsed) .monitoring-grid[data-active-category] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1360px) {
   .monitoring-tabbed-layout.has-monitoring-right-rail:not(.right-rail-collapsed) .run-calendar-top-row {
     grid-template-columns: minmax(0, 1fr);
   }

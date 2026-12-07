@@ -1,3 +1,4 @@
+.monitoring-grid[data-active-category="overview"],
 .monitoring-grid[data-active-category="telemetry"],
 .monitoring-grid[data-active-category="fleet"],
 .monitoring-grid[data-active-category="alerts"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -188,7 +189,53 @@ button.run-calendar-more { cursor: pointer; min-height: 32px; padding: 4px 8px; 
 .monitor-pack-picker summary { cursor: pointer; }
 .pp-modal:has(.monitor-pack-picker) { width: min(760px, 100%); }
 @media (max-width: 950px) {
-  .monitoring-grid[data-active-category="telemetry"], .monitoring-grid[data-active-category="fleet"], .monitoring-grid[data-active-category="alerts"] { grid-template-columns: minmax(0, 1fr); }
+  .monitoring-grid[data-active-category="overview"],
+  .monitoring-grid[data-active-category="telemetry"],
+  .monitoring-grid[data-active-category="fleet"],
+  .monitoring-grid[data-active-category="alerts"] { grid-template-columns: minmax(0, 1fr); }
+}
+
+.monitor-healthy-services-disclosure {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+
+.monitor-healthy-services-disclosure > summary {
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.monitor-healthy-services-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.monitor-healthy-services-disclosure > summary::before {
+  content: '\25B8';
+  display: inline-block;
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 140ms ease;
+}
+
+.monitor-healthy-services-disclosure[open] > summary::before {
+  transform: rotate(90deg);
+  color: var(--accent-text);
+}
+
+.monitor-healthy-services-disclosure > summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 .monitor-evidence { margin-bottom: 20px; }
 .monitor-evidence h3 { margin: 0; font-size: inherit; }

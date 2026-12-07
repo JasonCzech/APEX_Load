@@ -3446,4 +3446,23 @@ describe('MonitoringPage', () => {
     expect(poolLink?.classList.contains('related-link')).toBe(true)
     expect(poolLink?.getAttribute('href')).toContain('resourceId=p1')
   })
+
+  it('spans threshold-alerts full width and folds healthy service endpoints on Alerts while keeping Overview expanded', async () => {
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" initialCategoryId="overview" />)
+    })
+    await flushAsyncWork()
+
+    const overviewThresholdCard = container.querySelector('[data-card-id="threshold-alerts"]')
+    expect(overviewThresholdCard?.classList.contains('monitor-card-full')).toBe(true)
+    const overviewReadiness = container.querySelector('[data-card-id="production-readiness"]')
+    expect(overviewReadiness?.querySelector('.monitor-healthy-services-disclosure')).toBeNull()
+
+    await clickMonitorTab('Alerts')
+    await flushAsyncWork()
+    const alertsReadiness = container.querySelector('[data-card-id="production-readiness"]')
+    const disclosure = alertsReadiness?.querySelector('details.monitor-healthy-services-disclosure')
+    expect(disclosure).not.toBeNull()
+    expect(disclosure?.querySelector('summary')?.textContent).toContain('Active service endpoints (3/3)')
+  })
 })
