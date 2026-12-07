@@ -455,7 +455,8 @@ func TestArchiveAPIRoutesUseModularCatalogs(t *testing.T) {
 			}
 		}
 	}
-	if got, want := len(modular), 43; got != want {
+	// 44 since Run Results PT2 (#514) added GET .../archive/latency-distribution.
+	if got, want := len(modular), 44; got != want {
 		t.Fatalf("modular archive route count = %d, want %d", got, want)
 	}
 

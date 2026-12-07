@@ -134,13 +134,15 @@ export const REPORT_METRIC_VOCABULARY = [
   {"id":"vusersConfigured","label":"Configured VUsers","unit":""},
 ] as const
 
-/** SLA status labels, worst first (PT1.8); "{pct}" is the observed value as a whole percentage of the limit. */
+/** SLA statuses, worst first (PT1.8, EX5.2): stable key, kind, label, and the detail label where "{pct}" is the observed value as a whole percentage of the limit. */
 export const REPORT_SLA_STATUS_VOCABULARY = [
-  {"kind":"fail","label":"Fail","variants":{"error_rate":"Fail — error rate"}},
-  {"kind":"warn","label":"Pass — near limit","variants":{"near_limit_pct":"Pass — near limit ({pct}%)","warning_only":"Missed — warning only"}},
-  {"kind":"pass","label":"Pass"},
-  {"kind":"not_observed","label":"Not observed"},
-  {"kind":"no_sla","label":"No SLA"},
+  {"status":"fail","kind":"fail","label":"Fail"},
+  {"status":"fail_error_rate","kind":"fail","label":"Fail — error rate"},
+  {"status":"warn","kind":"warn","label":"Pass — near limit","detail":"Pass — near limit ({pct}%)"},
+  {"status":"warn_warning_only","kind":"warn","label":"Missed — warning only"},
+  {"status":"pass","kind":"pass","label":"Pass"},
+  {"status":"not_observed","kind":"not_observed","label":"Not observed"},
+  {"status":"no_sla","kind":"no_sla","label":"No SLA"},
 ] as const
 
 /** How a run's times are shown (runReport/metricVocabulary.ts reportTime). */

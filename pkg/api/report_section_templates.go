@@ -199,7 +199,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
   <div class="doc-badge">
     Run <span>{{reportRunName .Data.Report}}</span><br>
     Execution <span class="mono">{{executionLabel .Data.Report.Manifest.TerminationReason}}</span><br>
-    Generated <span class="mono">{{formatTime .Data.GeneratedAt}}</span>
+    Generated <span class="mono">{{.Data.Time .Data.GeneratedAt}}</span>
   </div>
 </div>
 <div class="header-rule"></div>
@@ -209,11 +209,12 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
 <div class="eyebrow">{{.Data.Profile.Label}} report</div>
 <h1>{{if .Data.Annotations.Title}}{{.Data.Annotations.Title}}{{else}}{{.Data.Report.Manifest.TestName}}{{end}}</h1>
 <p class="subtitle">Performance results for <strong>{{reportRunName .Data.Report}}</strong>.{{if .Data.Annotations.PreparedBy}} Prepared by {{.Data.Annotations.PreparedBy}}.{{end}}</p>
+{{with .Data.TimeZoneNote}}<p class="subtitle" data-report-time-zone>{{.}}</p>{{end}}
 
 <div class="meta-strip">
   <div class="meta-cell"><b>Environment</b><span>{{reportEnvironment .Data.Report}}</span></div>
-  <div class="meta-cell"><b>Ended</b><span>{{formatTime .Data.Report.Manifest.CompletedAt}}</span></div>
-  <div class="meta-cell"><b>Peak load</b><span>{{.Data.Report.Overview.PeakActiveVUsers}} VUsers · {{formatFloat (headline .Data.Report).PeakTPS}} attempts/s</span></div>
+  <div class="meta-cell"><b>Ended</b><span>{{.Data.Time .Data.Report.Manifest.CompletedAt}}</span></div>
+  <div class="meta-cell"><b>Peak load</b><span>{{with kpis .Data.Report}}{{(.Tile "vusersPeak").Value}} VUsers · {{.ThroughputTile.Value}}{{end}}</span></div>
   <div class="meta-cell"><b>Profile</b><span>{{.Data.Profile.Label}}</span></div>
 </div>
 
@@ -228,7 +229,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     <div><b>Evidence coverage</b><span>{{f0 .Data.Report.Completeness.ScorePct}}% · {{tokenLabel .Data.Report.Completeness.Status}}</span></div>
     {{if eq .Data.Profile.ID "audit"}}<div><b>Artifact integrity</b><span>{{if .Data.Report.Integrity}}{{.Data.Report.Integrity.Status}}{{else}}Not verified{{end}}</span></div>{{end}}
     {{if ne .Data.Profile.ID "audit"}}
-    {{with headline .Data.Report}}<div><b>Error rate</b><span>{{formatPercent .ErrorPct}} · {{hint .Errors}} of {{hint .Transactions}} ({{.Label}})</span></div>{{end}}
+    {{with kpis .Data.Report}}<div><b>Error rate</b><span>{{(.Tile "errorRate").Value}} · {{hint .Errors}} of {{hint .Count}} ({{.Label}} · whole run)</span></div>{{end}}
     <div><b>Peak load</b><span>{{.Data.Report.Overview.PeakActiveVUsers}} VUsers</span></div>
     {{end}}
   </div>
@@ -254,7 +255,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
 
 <footer class="page-footer">
   <span>APEX Load · Performance Test Results Analysis</span>
-  <span class="mono">{{.Data.Report.SchemaVersion}} · generated {{formatTime .Data.GeneratedAt}}{{if .Data.Annotations.UpdatedBy}} · commentary by {{.Data.Annotations.UpdatedBy}}{{end}}</span>
+  <span class="mono">{{.Data.Report.SchemaVersion}} · generated {{.Data.Time .Data.GeneratedAt}}{{if .Data.Annotations.UpdatedBy}} · commentary by {{.Data.Annotations.UpdatedBy}}{{end}}</span>
 </footer>
 </div>
 </body>
@@ -287,12 +288,12 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 
 {{define "executive_overview"}}
 <h2>{{sectionTitle "executive_overview"}}</h2>
-{{with headline .Report}}<p class="kpi-basis">Headline metrics: {{.Label}}</p>
+{{with kpis .Report}}<p class="kpi-basis">Headline metrics: {{.Label}} · whole run</p>
 <div class="kpis">
-  <div class="kpi"><b>Peak TPS (attempts/s)</b><div class="v">{{formatFloat .PeakTPS}}</div></div>
-  <div class="kpi"><b>P95 latency</b><div class="v">{{approx .PercentileQuality}}{{fms .P95Ms}}</div></div>
-  <div class="kpi {{if gt .ErrorPct 0.0}}warn{{end}}"><b>Error rate</b><div class="v">{{formatPercent .ErrorPct}}</div></div>
-  <div class="kpi"><b>Peak VUsers</b><div class="v">{{$.Report.Overview.PeakActiveVUsers}}</div></div>
+  {{with .ThroughputTile}}<div class="kpi"><b>{{.Label}}</b><div class="v">{{.Value}}</div></div>{{end}}
+  {{with .Tile "p95"}}<div class="kpi"><b>{{.Label}}</b><div class="v">{{approx .Quality}}{{.Value}}</div></div>{{end}}
+  {{with .Tile "errorRate"}}<div class="kpi {{if .Warn}}warn{{end}}"><b>{{.Label}}</b><div class="v">{{.Value}}</div></div>{{end}}
+  {{with .Tile "vusersPeak"}}<div class="kpi"><b>{{.Label}}</b><div class="v">{{.Value}}</div></div>{{end}}
 </div>{{end}}
 <div class="analyst">
   {{if .Annotations.ExecutiveNarrative}}<p>{{.Annotations.ExecutiveNarrative}}</p>{{end}}
@@ -308,22 +309,20 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   {{with index .Annotations.SectionComments "overview"}}<p>{{.}}</p>{{end}}
 </div>
 <h3>Run at a glance</h3>
-{{with headline .Report}}<p class="kpi-basis">Headline metrics: {{.Label}}</p>
+{{with kpis .Report}}<p class="kpi-basis">Headline metrics: {{.Label}} · whole run</p>
 <div class="kpis">
-  <div class="kpi"><b>Peak TPS (attempts/s)</b><div class="v">{{formatFloat .PeakTPS}}</div><div class="d">{{if gt $.Report.Overview.PeakTargetTPS 0.0}}target {{formatFloat $.Report.Overview.PeakTargetTPS}} TPS{{else}}observed peak{{end}}</div></div>
-  <div class="kpi"><b>P95 latency</b><div class="v">{{approx .PercentileQuality}}{{fms .P95Ms}}</div><div class="d">avg {{fms .AvgResponseMs}}</div></div>
-  <div class="kpi {{if gt .ErrorPct 0.0}}warn{{end}}"><b>Error rate</b><div class="v">{{formatPercent .ErrorPct}}</div><div class="d">{{hint .Errors}} of {{hint .Transactions}}</div></div>
-  <div class="kpi"><b>Archive records</b><div class="v">{{hint $.Report.Overview.Transactions}}</div><div class="d">peak {{$.Report.Overview.PeakActiveVUsers}} VUsers</div></div>
+  {{range .Tiles}}<div class="kpi {{if .Warn}}warn{{end}}"><b>{{.Label}}</b><div class="v">{{approx .Quality}}{{.Value}}</div></div>
+  {{end}}
 </div>
-<table>
-<caption>Table — Run summary ({{.Label}})</caption>
+{{$kpis := .}}{{with headline $.Report}}<table>
+<caption>Table — Run summary ({{$kpis.Label}} · whole run)</caption>
 <thead><tr><th>Metric</th><th class="num">Value</th><th>Metric</th><th class="num">Value</th></tr></thead>
 <tbody>
-<tr><td>P50 / P90 / P99</td><td class="num">{{approx .PercentileQuality}}{{f0 .P50Ms}} / {{f0 .P90Ms}} / {{f0 .P99Ms}} ms</td><td>Peak concurrent VUsers</td><td class="num">{{$.Report.Overview.PeakActiveVUsers}}</td></tr>
-<tr><td>Peak TPS (attempts/s)</td><td class="num">{{formatFloat .PeakTPS}}</td><td>Load generators</td><td class="num">{{if gt $.GeneratorCount 0}}{{$.GeneratorCount}}{{else}}Not recorded{{end}}</td></tr>
-<tr><td>Response range</td><td class="num">{{f0 .MinResponseMs}}–{{f0 .MaxResponseMs}} ms</td><td>Evidence coverage</td><td class="num">{{f0 $.Report.Completeness.ScorePct}}%</td></tr>
-<tr><td>Interval summaries</td><td class="num">{{hint $.Report.Overview.IntervalSummaries}}</td><td>Resource samples</td><td class="num">{{hint $.Report.Overview.ResourceSamples}}</td></tr>
-</tbody></table>{{end}}
+<tr><td>P50 / P90 / P99 (ms)</td><td class="num">{{approx .PercentileQuality}}{{f0 .P50Ms}} / {{f0 .P90Ms}} / {{f0 .P99Ms}}</td><td>Count</td><td class="num">{{hint $kpis.Count}} ({{hint $kpis.Errors}} errors)</td></tr>
+<tr><td>{{$kpis.ThroughputTile.Label}}</td><td class="num">{{$kpis.ThroughputTile.Value}}</td><td>Load generators</td><td class="num">{{if gt $.GeneratorCount 0}}{{$.GeneratorCount}}{{else}}Not recorded{{end}}</td></tr>
+<tr><td>Response range (ms)</td><td class="num">{{f0 .MinResponseMs}}–{{f0 .MaxResponseMs}}</td><td>Evidence coverage</td><td class="num">{{f0 $.Report.Completeness.ScorePct}}%</td></tr>
+<tr><td>Interval summaries</td><td class="num">{{hint $.Report.Overview.IntervalSummaries}}</td><td>Archive records</td><td class="num">{{hint $.Report.Overview.Transactions}}</td></tr>
+</tbody></table>{{end}}{{end}}
 {{end}}
 
 {{define "sla_rollup"}}
@@ -412,7 +411,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <thead><tr><th>Timestamp</th><th>Label</th><th>Author</th><th>Context</th></tr></thead>
   <tbody>
   {{range .Report.TimelineAnnotations}}
-  <tr><td>{{formatTime .Timestamp}}</td><td>{{.Label}}</td><td>{{.CreatedBy}}</td><td>{{if .Text}}{{.Text}}{{else}}—{{end}}</td></tr>
+  <tr><td>{{$.Time .Timestamp}}</td><td>{{.Label}}</td><td>{{.CreatedBy}}</td><td>{{if .Text}}{{.Text}}{{else}}—{{end}}</td></tr>
   {{end}}
   </tbody>
 </table>
@@ -499,7 +498,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <p class="muted">Release: {{if .ReleaseName}}{{.ReleaseName}}{{else}}{{.ReleaseID}}{{end}}.</p>
 <p class="muted">Metric population: {{if eq .Current.MetricPopulation "transaction"}}named transaction attempts{{else}}Unknown (legacy archive records){{end}}.</p>
   {{if .HasBaseline}}
-  <p class="muted">This run vs the prior run in release <strong>{{if .ReleaseName}}{{.ReleaseName}}{{else}}{{.ReleaseID}}{{end}}</strong> (baseline {{if .Baseline.RunName}}{{.Baseline.RunName}}{{else}}{{.Baseline.RunID}}{{end}}{{if not .Baseline.CompletedAt.IsZero}}, completed {{formatTime .Baseline.CompletedAt}}{{end}}; {{.RunCount}} archived {{if eq .RunCount 1}}run{{else}}runs{{end}}).</p>
+  <p class="muted">This run vs the prior run in release <strong>{{if .ReleaseName}}{{.ReleaseName}}{{else}}{{.ReleaseID}}{{end}}</strong> (baseline {{if .Baseline.RunName}}{{.Baseline.RunName}}{{else}}{{.Baseline.RunID}}{{end}}{{if not .Baseline.CompletedAt.IsZero}}, completed {{$.Time .Baseline.CompletedAt}}{{end}}; {{.RunCount}} archived {{if eq .RunCount 1}}run{{else}}runs{{end}}).</p>
   <table>
     <thead><tr><th>Metric</th><th class="num">Prior run</th><th class="num">This run</th><th class="num">Change</th></tr></thead>
     <tbody>
@@ -560,7 +559,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <thead><tr><th>Adopted at</th><th>Generation</th><th class="num">Unobserved gap (s)</th><th class="num">Generators adopted</th><th class="num">Finished during gap</th></tr></thead>
   <tbody>
     {{range .Failovers}}
-    <tr><td>{{formatTime .AdoptedAt}}</td><td>{{.PriorGeneration}} → {{.Generation}}</td><td class="num">{{if or .GapSeconds .LastObservedAt}}{{formatFloat .GapSeconds}}{{else}}n/a{{end}}</td><td class="num">{{.AdoptedGenerators}}</td><td class="num">{{.CompletedGenerators}}</td></tr>
+    <tr><td>{{$.Time .AdoptedAt}}</td><td>{{.PriorGeneration}} → {{.Generation}}</td><td class="num">{{if or .GapSeconds .LastObservedAt}}{{formatFloat .GapSeconds}}{{else}}n/a{{end}}</td><td class="num">{{.AdoptedGenerators}}</td><td class="num">{{.CompletedGenerators}}</td></tr>
     {{end}}
   </tbody>
 </table>
@@ -692,10 +691,10 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <h2>{{sectionTitle "summary_timeline"}}</h2>
 {{if .Report.SummaryTimeline}}
 <table>
-  <thead><tr><th class="nowrap">Time (UTC)</th><th class="num">Active VUsers</th><th class="num">TPS</th><th class="num">Target TPS</th><th class="num">Gap</th><th class="num">P95 (ms)</th><th class="num">Error rate</th><th class="num">Transactions</th><th class="num">Errors</th></tr></thead>
+  <thead><tr><th class="nowrap">Time ({{$.TimeZoneLabel}})</th><th class="num">Active VUsers</th><th class="num">TPS</th><th class="num">Target TPS</th><th class="num">Gap</th><th class="num">P95 (ms)</th><th class="num">Error rate</th><th class="num">Transactions</th><th class="num">Errors</th></tr></thead>
   <tbody>
     {{range .Report.SummaryTimeline}}
-    <tr><td class="nowrap">{{clockTime .Timestamp}}</td><td class="num">{{.ActiveVUsers}}</td><td class="num">{{formatFloat .TPS}}</td><td class="num">{{formatFloat .TargetTPS}}</td><td class="num"><span class="pill {{if .ThroughputTargetMissed}}fail{{else}}pass{{end}}">{{formatPercent .ThroughputGapPct}}</span></td><td class="num">{{if .HasP95}}{{f0 .P95Ms}}{{else}}Not recorded{{end}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{hint .TotalTx}}</td><td class="num">{{hint .TotalErrors}}</td></tr>
+    <tr><td class="nowrap">{{$.Clock .Timestamp}}</td><td class="num">{{.ActiveVUsers}}</td><td class="num">{{formatFloat .TPS}}</td><td class="num">{{formatFloat .TargetTPS}}</td><td class="num"><span class="pill {{if .ThroughputTargetMissed}}fail{{else}}pass{{end}}">{{formatPercent .ThroughputGapPct}}</span></td><td class="num">{{if .HasP95}}{{f0 .P95Ms}}{{else}}Not recorded{{end}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{hint .TotalTx}}</td><td class="num">{{hint .TotalErrors}}</td></tr>
     {{end}}
   </tbody>
 </table>
@@ -908,7 +907,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <thead><tr><th>Pattern</th><th class="num">Occurrences</th><th>First seen</th><th>Latest seen</th><th>Actions</th><th>Snapshot</th></tr></thead>
   <tbody>
     {{range .Report.ErrorPatterns}}
-    <tr><td>{{.Sample}}</td><td class="num">{{hint .Count}}</td><td>{{formatTime .FirstSeen}}</td><td>{{formatTime .LatestSeen}}</td><td>{{if .Actions}}{{join .Actions}}{{else}}n/a{{end}}</td><td>{{if .Snapshot}}retained{{else}}n/a{{end}}</td></tr>
+    <tr><td>{{.Sample}}</td><td class="num">{{hint .Count}}</td><td>{{$.Time .FirstSeen}}</td><td>{{$.Time .LatestSeen}}</td><td>{{if .Actions}}{{join .Actions}}{{else}}n/a{{end}}</td><td>{{if .Snapshot}}retained{{else}}n/a{{end}}</td></tr>
     {{end}}
   </tbody>
 </table>
@@ -1080,14 +1079,14 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <h3>SOAP fault timeline</h3>
 <table>
   <thead><tr><th>Timestamp</th><th class="num">Total</th><th>Codes</th><th>Categories</th></tr></thead>
-  <tbody>{{range .SOAPFaultBuckets}}<tr><td>{{formatTime .Timestamp}}</td><td class="num">{{.Total}}</td><td>{{.Codes}}</td><td>{{.Categories}}</td></tr>{{end}}</tbody>
+  <tbody>{{range .SOAPFaultBuckets}}<tr><td>{{$.Time .Timestamp}}</td><td class="num">{{.Total}}</td><td>{{.Codes}}</td><td>{{.Categories}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
 {{if .SOAPPayloadBuckets}}
 <h3>SOAP payload timeline</h3>
 <table>
   <thead><tr><th>Timestamp</th><th class="num">Samples</th><th class="num">Avg request (KB)</th><th class="num">Avg response (KB)</th><th class="num">Avg envelope overhead (KB)</th><th class="num">Max envelope overhead (KB)</th></tr></thead>
-  <tbody>{{range .SOAPPayloadBuckets}}<tr><td>{{formatTime .Timestamp}}</td><td class="num">{{.Samples}}</td><td class="num">{{formatFloat .AvgRequestPayloadKB}}</td><td class="num">{{formatFloat .AvgResponsePayloadKB}}</td><td class="num">{{formatFloat .AvgEnvelopeOverheadKB}}</td><td class="num">{{formatFloat .MaxEnvelopeOverheadKB}}</td></tr>{{end}}</tbody>
+  <tbody>{{range .SOAPPayloadBuckets}}<tr><td>{{$.Time .Timestamp}}</td><td class="num">{{.Samples}}</td><td class="num">{{formatFloat .AvgRequestPayloadKB}}</td><td class="num">{{formatFloat .AvgResponsePayloadKB}}</td><td class="num">{{formatFloat .AvgEnvelopeOverheadKB}}</td><td class="num">{{formatFloat .MaxEnvelopeOverheadKB}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
 {{else}}<p class="muted">No SOAP diagnostics were captured for this run.</p>{{end}}
@@ -1188,7 +1187,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <h2>{{sectionTitle "audit_identity"}}</h2>
 <table><tbody>
   <tr><th>Run name</th><td>{{reportRunName .Report}}</td><th>Status</th><td>{{.Report.Manifest.Status}}</td></tr>
-  <tr><th>Completed</th><td>{{formatTime .Report.Manifest.CompletedAt}}</td><th>Scenario</th><td>{{identityName .Report.IdentityNames.Scenario .Report.Manifest.Provenance.ScenarioID}}</td></tr>
+  <tr><th>Completed</th><td>{{$.Time .Report.Manifest.CompletedAt}}</td><th>Scenario</th><td>{{identityName .Report.IdentityNames.Scenario .Report.Manifest.Provenance.ScenarioID}}</td></tr>
   <tr><th>Project</th><td>{{identityName .Report.IdentityNames.Project .Report.Manifest.Provenance.ProjectID}}</td><th>Release</th><td>{{identityName .Report.IdentityNames.Release .Report.Manifest.Provenance.ReleaseID}}</td></tr>
 </tbody></table>
 {{end}}
@@ -1197,7 +1196,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <h2>{{sectionTitle "authorization"}}</h2>
 <table><tbody>
   <tr><th>Created by</th><td>{{.Report.Manifest.Provenance.CreatedByDisplayName}} <span class="mono">{{.Report.Manifest.Provenance.CreatedBySubject}}</span></td><th>Started by</th><td>{{.Report.Manifest.Provenance.StartedByDisplayName}} <span class="mono">{{.Report.Manifest.Provenance.StartedBySubject}}</span></td></tr>
-  <tr><th>Stopped by</th><td>{{.Report.Manifest.Provenance.StoppedByDisplayName}} <span class="mono">{{.Report.Manifest.Provenance.StoppedBySubject}}</span></td><th>Scheduled start</th><td>{{if .Report.Manifest.Provenance.ScheduledStartAt}}{{formatTime .Report.Manifest.Provenance.ScheduledStartAt}}{{else}}n/a{{end}}</td></tr>
+  <tr><th>Stopped by</th><td>{{.Report.Manifest.Provenance.StoppedByDisplayName}} <span class="mono">{{.Report.Manifest.Provenance.StoppedBySubject}}</span></td><th>Scheduled start</th><td>{{if .Report.Manifest.Provenance.ScheduledStartAt}}{{$.Time .Report.Manifest.Provenance.ScheduledStartAt}}{{else}}n/a{{end}}</td></tr>
 </tbody></table>
 {{end}}
 
@@ -1264,7 +1263,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <h2>{{sectionTitle "report_authorship"}}</h2>
 <table><tbody>
   <tr><th>Prepared by</th><td>{{if .Annotations.PreparedBy}}{{.Annotations.PreparedBy}}{{else}}n/a{{end}}</td><th>Updated by</th><td>{{if .Annotations.UpdatedBy}}{{.Annotations.UpdatedBy}}{{else}}n/a{{end}}</td></tr>
-  <tr><th>Updated at</th><td>{{formatTime .Annotations.UpdatedAt}}</td><th>Verdict override</th><td>{{if .Annotations.VerdictOverride}}{{.Annotations.VerdictOverride}} — {{.Annotations.VerdictExplanation}}{{else}}none{{end}}</td></tr>
+  <tr><th>Updated at</th><td>{{$.Time .Annotations.UpdatedAt}}</td><th>Verdict override</th><td>{{if .Annotations.VerdictOverride}}{{.Annotations.VerdictOverride}} — {{.Annotations.VerdictExplanation}}{{else}}none{{end}}</td></tr>
 </tbody></table>
 <div class="analyst">
   {{range $section := .CommentarySections}}{{with $comment := index $.Annotations.SectionComments $section.ID}}<p><strong>{{$section.Label}}</strong>: {{$comment}}</p>{{end}}{{end}}

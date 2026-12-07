@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
 )
 
 // ReportBlockCatalogTSPath is where cmd/reportcatalog writes the dashboard's
@@ -38,23 +41,66 @@ var reportMetricVocabulary = []reportMetricVocabularyEntry{
 	{"vusersConfigured", "Configured VUsers", ""},
 }
 
-// reportSLAStatusVocabularyEntry is one SLA status kind and its labels
-// (PT1.8): the filter's word for the kind and its detailed variants.
+// reportSLAStatusVocabularyEntry is one SLA status (PT1.8, EX5.2): its
+// stable key, the kind it is sorted and filtered by, its label, and the
+// detail template the label takes when the observed value is known.
 type reportSLAStatusVocabularyEntry struct {
-	Kind     string            `json:"kind"`
-	Label    string            `json:"label"`
-	Variants map[string]string `json:"variants,omitempty"`
+	// Status is the stable key exports carry beside the label
+	// (result_status); a kind's base status is the kind itself.
+	Status string `json:"status"`
+	Kind   string `json:"kind"`
+	// Label is the status's words; a base status's label is also the
+	// filter's word for its kind.
+	Label string `json:"label"`
+	// Detail, when set, is the label with the observed value: "{pct}" is
+	// the observed value as a whole percentage of the limit.
+	Detail string `json:"detail,omitempty"`
 }
 
+// SLA statuses beyond the kinds' base statuses.
+const (
+	slaRowStatusFailErrorRate = "fail_error_rate"
+	slaRowStatusWarningOnly   = "warn_warning_only"
+)
+
 // reportSLAStatusVocabulary is the one SLA status vocabulary, worst first
-// (the scoreboard's default order). "{pct}" stands for the observed value as
-// a whole percentage of the limit.
+// (the scoreboard's default order). The page and every export read it: the
+// server through reportSLAStatusLabel, the dashboard through the generated
+// catalog.
 var reportSLAStatusVocabulary = []reportSLAStatusVocabularyEntry{
-	{Kind: "fail", Label: "Fail", Variants: map[string]string{"error_rate": "Fail — error rate"}},
-	{Kind: "warn", Label: "Pass — near limit", Variants: map[string]string{"near_limit_pct": "Pass — near limit ({pct}%)", "warning_only": "Missed — warning only"}},
-	{Kind: "pass", Label: "Pass"},
-	{Kind: "not_observed", Label: "Not observed"},
-	{Kind: "no_sla", Label: "No SLA"},
+	{Status: slaRowKindFail, Kind: slaRowKindFail, Label: "Fail"},
+	{Status: slaRowStatusFailErrorRate, Kind: slaRowKindFail, Label: "Fail — error rate"},
+	{Status: slaRowKindWarn, Kind: slaRowKindWarn, Label: "Pass — near limit", Detail: "Pass — near limit ({pct}%)"},
+	{Status: slaRowStatusWarningOnly, Kind: slaRowKindWarn, Label: "Missed — warning only"},
+	{Status: slaRowKindPass, Kind: slaRowKindPass, Label: "Pass"},
+	{Status: slaRowKindNotObserved, Kind: slaRowKindNotObserved, Label: slaRowLabelNotObserved},
+	{Status: slaRowKindNoSLA, Kind: slaRowKindNoSLA, Label: slaRowLabelNoSLA},
+}
+
+// reportSLAStatusLabel is a status's label from the vocabulary: its detail
+// with the observed percentage when it has one and pct is known, else its
+// label. An unknown status reads as its kind's base label, else "No SLA".
+func reportSLAStatusLabel(status string, pct *float64) string {
+	for _, entry := range reportSLAStatusVocabulary {
+		if entry.Status != status {
+			continue
+		}
+		if entry.Detail != "" && pct != nil && !math.IsNaN(*pct) && !math.IsInf(*pct, 0) {
+			return strings.ReplaceAll(entry.Detail, "{pct}", strconv.FormatFloat(math.Round(*pct), 'f', 0, 64))
+		}
+		return entry.Label
+	}
+	return slaRowLabelNoSLA
+}
+
+// reportSLAStatusKind is the kind a status sorts and filters by.
+func reportSLAStatusKind(status string) string {
+	for _, entry := range reportSLAStatusVocabulary {
+		if entry.Status == status {
+			return entry.Kind
+		}
+	}
+	return slaRowKindNoSLA
 }
 
 // reportTimeRule is the one rule for how the Run Results page shows a run's
@@ -168,7 +214,7 @@ func GenerateReportBlockCatalogTS() ([]byte, error) {
 	}
 	out.WriteString("] as const\n\n")
 
-	out.WriteString("/** SLA status labels, worst first (PT1.8); \"{pct}\" is the observed value as a whole percentage of the limit. */\n")
+	out.WriteString("/** SLA statuses, worst first (PT1.8, EX5.2): stable key, kind, label, and the detail label where \"{pct}\" is the observed value as a whole percentage of the limit. */\n")
 	out.WriteString("export const REPORT_SLA_STATUS_VOCABULARY = [\n")
 	for _, status := range reportSLAStatusVocabulary {
 		line, err := marshal(status)

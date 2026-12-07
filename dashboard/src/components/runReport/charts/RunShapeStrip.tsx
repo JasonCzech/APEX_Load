@@ -1,6 +1,7 @@
 import { useMemo, useState, type MouseEvent } from 'react'
 
 import type { MetricsHistoryPoint } from '../../../types'
+import type { TimelineBreachWindow } from '../runReportModel'
 import ExportableChart from '../../ExportableChart'
 import type { ChartExportColumn } from '../../exportableChartUtils'
 import { formatElapsed, formatMetric, metricLabel } from '../metricVocabulary'
@@ -22,6 +23,12 @@ interface Props {
   runStartMs?: number
   /** A click on the strip: the window to open in Performance, in ms from the run start. */
   onSelectWindow?: (window: RunShapeWindow) => void
+  /**
+   * The report's sustained breach periods (EX5.3), epoch ms, for the metric
+   * the strip draws. When given they are the bands; otherwise the strip finds
+   * them in the history (an older report).
+   */
+  sustainedWindows?: readonly TimelineBreachWindow<number>[]
 }
 
 const HEIGHT = 120
@@ -35,7 +42,7 @@ const STAGES_LISTED = 12
  * value that flickers around the limit is one period; the line stays raw. A
  * run judged on error rate alone draws error rate.
  */
-export default function RunShapeStrip({ history, slaMs, errorLimitPct, stages, runStartMs, onSelectWindow }: Props) {
+export default function RunShapeStrip({ history, slaMs, errorLimitPct, stages, runStartMs, onSelectWindow, sustainedWindows }: Props) {
   const [wrapRef, width] = useChartWidth()
   const [asTable, setAsTable] = useState(false)
   const hasP95Limit = typeof slaMs === 'number' && slaMs > 0
@@ -45,10 +52,10 @@ export default function RunShapeStrip({ history, slaMs, errorLimitPct, stages, r
   const metricId = errorOnly ? 'errorRate' : 'p95'
   const limit = errorOnly ? errorLimitPct : hasP95Limit ? slaMs : undefined
   const points = useMemo(() => runShapePoints(history, metric), [history, metric])
-  const bands = useMemo(() => {
+  const bands = useMemo<readonly TimelineBreachWindow<number>[]>(() => {
     if (limit === undefined) return []
-    return sustainedBreachWindows(history, metric, limit)
-  }, [history, limit, metric])
+    return sustainedWindows ?? sustainedBreachWindows(history, metric, limit)
+  }, [history, limit, metric, sustainedWindows])
   const listedBands = useMemo(() => listedBreachWindows(bands), [bands])
   const levelStages = useMemo(() => stages ?? runShapeStagesFromHistory(history, runStartMs), [stages, history, runStartMs])
   if (points.length === 0) return null

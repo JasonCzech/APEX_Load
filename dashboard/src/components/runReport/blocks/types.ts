@@ -49,7 +49,8 @@ export interface ReportDefinition {
   id: string
   name: string
   base_profile: ReportBaseProfile
-  population: '' | MetricPopulation
+  /** 'script' is collapsed Transactions; 'transaction' every named-transaction row as recorded (EX5). */
+  population: '' | MetricPopulation | 'script'
   blocks: ReportBlockRef[]
 }
 
@@ -144,6 +145,8 @@ export interface BlockContext {
   kpis: ReportKpi[]
   population: MetricPopulation
   populationLabel: string
+  /** The population an export asks for: "script" for collapsed Transactions (EX5). Defaults to `population`. */
+  exportPopulation?: MetricPopulation | 'script'
   comparisonId?: string
   /** The viewer's IANA time zone. */
   timeZone: string

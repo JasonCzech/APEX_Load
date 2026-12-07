@@ -19,7 +19,7 @@ import {
   YAxis,
 } from 'recharts'
 
-import type { GoalConfig, MetricsHistoryPoint, TransactionResponseTimeSLAResult } from '../../types'
+import type { GoalConfig, MetricsHistoryPoint, RunArchiveBreachWindow, TransactionResponseTimeSLAResult } from '../../types'
 import { chartTooltipContentStyle, chartTooltipLabelStyle } from '../chartTooltipTheme'
 import {
   resolveSharedSlaBreachBudgetPct,
@@ -32,7 +32,7 @@ import {
   transactionChartSeriesNames,
   transactionChartSeriesPresentation,
 } from '../transactionChartSeries'
-import { buildBreachWindows, type TimelineBreachWindow } from './runReportModel'
+import { buildBreachWindows, clipBreachWindows, type TimelineBreachWindow } from './runReportModel'
 import { historyHasUnsplitIntervals, scopedTransactionValue, UNSPLIT_INTERVALS_NOTE } from './timelinePopulationModel'
 import { timelineOverlayBands, type TimelineOverlay, type TimelineOverlayBand } from './timelineOverlays'
 import { initialTimelineZoomState, timelineZoomReducer } from './timelineZoomModel'
@@ -113,6 +113,12 @@ interface Props {
    * Without it they are named as recorded.
    */
   countBasis?: TimelineCountBasis
+  /**
+   * The report's raw breach windows (EX5.3, serverBreachWindows), epoch ms.
+   * When given, the lanes shade them, clipped to the zoom window, instead of
+   * finding windows among the samples.
+   */
+  breachWindows?: readonly RunArchiveBreachWindow[]
 }
 
 /** What elapsed time on the axis counts from. */
@@ -561,6 +567,7 @@ export default function SynchronizedTimeline({
   defaultGraphs: defaultGraphsProp,
   syncId = 'metrics',
   countBasis,
+  breachWindows: serverWindows,
 }: Props) {
   const controlsId = useId()
   const [zoomState, dispatchZoom] = useReducer(timelineZoomReducer, initialTimelineZoomState)
@@ -601,10 +608,15 @@ export default function SynchronizedTimeline({
   const clockAxis = timeAxis === 'clock'
   const sampleLabel = (point: MetricsHistoryPoint | undefined) =>
     bounds && point ? reportTime(point.timestampMs, 'axis', { origin, clock: clockAxis }) : point?.time
-  const breachWindows = useMemo(
-    () => buildBreachWindows(visibleData, goalConfig?.p95_latency_ms, goalConfig?.max_error_pct, point => timed ? point.timestampMs! : point.time),
-    [goalConfig?.max_error_pct, goalConfig?.p95_latency_ms, visibleData, timed],
-  )
+  // The server's windows (EX5.3) clipped to the zoom window; the samples'
+  // own only for a report without them, or an untimed history.
+  const breachWindows = useMemo<TimelineBreachWindow<string | number>[]>(() => {
+    if (serverWindows && timed) {
+      const summaries = visibleData.filter(point => point.resourceSampleOnly !== 1 && point.isGapBoundary !== 1 && Number.isFinite(point.timestampMs))
+      return summaries.length ? clipBreachWindows(serverWindows, summaries[0].timestampMs!, summaries[summaries.length - 1].timestampMs!) : []
+    }
+    return buildBreachWindows(visibleData, goalConfig?.p95_latency_ms, goalConfig?.max_error_pct, point => timed ? point.timestampMs! : point.time)
+  }, [goalConfig?.max_error_pct, goalConfig?.p95_latency_ms, serverWindows, visibleData, timed])
   const overlayBands = useMemo(() => timelineOverlayBands(overlays, visibleData, point => timed ? point.timestampMs! : point.time), [overlays, visibleData, timed])
   const transactionNames = useMemo(() => transactionChartSeriesNames(data), [data])
   const slaTransactionNames = useMemo(() => transactionChartSeriesNames(data, 'slaEligible'), [data])

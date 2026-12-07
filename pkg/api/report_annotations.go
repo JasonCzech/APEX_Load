@@ -34,13 +34,19 @@ type ReportAnnotations struct {
 	PreparedBy         string            `json:"prepared_by"`
 	ExecutiveNarrative string            `json:"executive_narrative"`
 	SectionComments    map[string]string `json:"section_comments"`
-	// NarrativePopulation is the metric population (action, transaction or
+	// NarrativePopulation is the metric population (action, transaction, script or
 	// unknown) whose numbers the executive narrative states: the one a
 	// generated narrative was computed for, or the one the analyst was
 	// reading when the narrative was saved. Empty when the narrative states
 	// no population figures or was saved before this was recorded. It is an
 	// additive field of the stored JSON document; no schema change.
 	NarrativePopulation string `json:"narrative_population,omitempty"`
+	// NarrativePopulationVersion is 2 for a population recorded after EX5,
+	// when "transaction" became every row as recorded and "script" the
+	// collapsed Transactions. A "transaction" without it was recorded
+	// earlier: its figures were every row's, and the page says it was
+	// written for an earlier population rather than claiming a match.
+	NarrativePopulationVersion int `json:"narrative_population_version,omitempty"`
 	// VerdictOverride, when non-empty, replaces the auto-derived headline
 	// verdict (e.g. "Conditional Pass" for a transient, self-recovered breach).
 	// VerdictExplanation accompanies it in the verdict bar.
@@ -378,7 +384,7 @@ func resolveProfileReportAnnotations(store storage.Store, report *RunArchiveRepo
 	case normalizeReportProfileID(profile) == "audit":
 		saved.NarrativePopulation = ""
 	case saved.NarrativePopulation == "":
-		saved.NarrativePopulation = reportDefaultPopulation(report)
+		saved.NarrativePopulation = reportLegacyDefaultPopulation(report)
 	}
 	saved.TestID = testID
 	saved.Profile = normalizeReportProfileID(profile)
@@ -433,7 +439,7 @@ func defaultReportAnnotations(report *RunArchiveReport, testID, profile string) 
 	}
 	switch profileID {
 	case "executive":
-		ann.NarrativePopulation = headline.Population
+		ann.NarrativePopulation = headline.PopulationKey()
 		ann.ExecutiveNarrative = fmt.Sprintf(
 			"This run reached %s active VUsers, peaked at %.1f attempts/s, recorded a %s error rate (%s), and %s.",
 			formatReportCount(ov.PeakActiveVUsers), headline.PeakTPS, formatReportPercentage(headline.ErrorPct), headline.Label, verdict,
@@ -454,7 +460,7 @@ func defaultReportAnnotations(report *RunArchiveReport, testID, profile string) 
 		ann.SectionComments["integrity_notes"] = fmt.Sprintf("Evidence coverage scored %.0f%% with %s.", report.Completeness.ScorePct, reportCountNoun(int64(len(report.Completeness.Findings)), "coverage finding", "coverage findings"))
 		ann.SectionComments["approvals"] = ""
 	default:
-		ann.NarrativePopulation = headline.Population
+		ann.NarrativePopulation = headline.PopulationKey()
 		ann.ExecutiveNarrative = fmt.Sprintf(
 			"This run captured %s. %s peaked at %.1f attempts/s with a %s error rate and a %s average response time, reaching %s active VUsers. The test %s.",
 			reportCountNoun(ov.Transactions, "archive record", "archive records"), headline.Label, headline.PeakTPS, formatReportPercentage(headline.ErrorPct), formatReportMs(headline.AvgResponseMs), formatReportCount(ov.PeakActiveVUsers), verdict,
@@ -472,14 +478,38 @@ func defaultReportAnnotations(report *RunArchiveReport, testID, profile string) 
 }
 
 // reportDefaultPopulation is the population the run's headline uses when no
-// population is requested, or "" without populations.
+// population is requested ("script" for script transactions), or ""
+// without populations.
 func reportDefaultPopulation(report *RunArchiveReport) string {
 	if report == nil {
 		return ""
 	}
 	unselected := *report
 	unselected.SelectedPopulation = ""
-	return reportHeadline(&unselected).Population
+	headline := reportHeadline(&unselected)
+	if headline.Population == "" {
+		return ""
+	}
+	return headline.Key
+}
+
+// reportNarrativePopulationVersion is the meaning a narrative's recorded
+// population has: 2 since EX5 ("transaction" is every row as recorded).
+const reportNarrativePopulationVersion = 2
+
+// reportLegacyDefaultPopulation is the population a narrative saved without
+// one was written for: the default before EX5, the first of requests, named
+// transactions and unclassified records that counted something.
+func reportLegacyDefaultPopulation(report *RunArchiveReport) string {
+	if report == nil || report.MetricPopulations == nil {
+		return ""
+	}
+	for _, key := range []string{"action", "transaction", "unknown"} {
+		if report.MetricPopulations[key].Transactions > 0 {
+			return key
+		}
+	}
+	return ""
 }
 
 // generatedReportAnnotations is the generated commentary for the run's
@@ -489,7 +519,7 @@ func generatedReportAnnotations(report *RunArchiveReport, testID, profile string
 		return []*ReportAnnotations{defaultReportAnnotations(nil, testID, profile)}
 	}
 	var out []*ReportAnnotations
-	for _, population := range []string{"", "action", "transaction", "unknown"} {
+	for _, population := range []string{"", "action", "transaction", reportKPIPopulationScript, "unknown"} {
 		selected := *report
 		selected.SelectedPopulation = population
 		out = append(out, defaultReportAnnotations(&selected, testID, profile))

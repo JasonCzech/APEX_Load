@@ -2,7 +2,6 @@ package api
 
 import (
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 
@@ -408,6 +407,10 @@ type SLAComplianceRow struct {
 	ErrorPct   float64 `json:"error_pct"`
 	Result     string  `json:"result"`
 	ResultKind string  `json:"result_kind"` // "pass" | "warn" | "fail" | "not_observed" | "no_sla"
+	// ResultStatus is the stable status key of Result in the SLA status
+	// vocabulary (reportSLAStatusVocabulary): the kind, or "fail_error_rate"
+	// when only the error-rate limit failed. Exports carry it beside Result.
+	ResultStatus string `json:"result_status,omitempty"`
 	// LimitPct is the p95 as a percentage of the latency SLA, when one was
 	// configured and the transaction was observed.
 	LimitPct *float64 `json:"limit_pct,omitempty"`
@@ -483,7 +486,7 @@ func buildSLAComplianceRows(report *RunArchiveReport) []SLAComplianceRow {
 			HasSLA:   hasSLA,
 		}
 		evaluation := evaluateSLARow(stats, hasSLA, slaMs, hasErrLimit, maxErrPct)
-		row.Result, row.ResultKind, row.LimitPct = evaluation.Label, evaluation.Kind, evaluation.LimitPct
+		row.Result, row.ResultKind, row.ResultStatus, row.LimitPct = evaluation.Label, evaluation.Kind, evaluation.Status, evaluation.LimitPct
 		row.PercentileQuality = stats.PercentileQuality
 		if rt, ok := rtByTx[strings.ToLower(strings.TrimSpace(name))]; ok {
 			thr := rt.ThresholdMs
@@ -516,8 +519,9 @@ func buildSLAComplianceRows(report *RunArchiveReport) []SLAComplianceRow {
 			Volume:                         0,
 			HasSLA:                         hasSLA,
 			SLAMs:                          slaMs,
-			Result:                         slaRowLabelNotObserved,
+			Result:                         reportSLAStatusLabel(slaRowKindNotObserved, nil),
 			ResultKind:                     slaRowKindNotObserved,
+			ResultStatus:                   slaRowKindNotObserved,
 			ResponseTimeSLAMs:              &thr,
 			ResponseTimeSLARequiredMetPct:  &reqPct,
 			ResponseTimeSLAStatus:          rt.Status,
@@ -637,12 +641,20 @@ const (
 	slaRowNearLimitPct = 90
 )
 
-// slaRowEvaluation is one row's result: its kind, the label every export
-// prints for it, and the p95 as a percentage of the latency SLA.
+// slaRowEvaluation is one row's result: its kind, its stable status key, the
+// label every export prints for it (the vocabulary's, reportSLAStatusLabel),
+// and the p95 as a percentage of the latency SLA.
 type slaRowEvaluation struct {
 	Kind     string
+	Status   string
 	Label    string
 	LimitPct *float64
+}
+
+// slaRowEvaluated is the evaluation of a status, labelled from the
+// vocabulary.
+func slaRowEvaluated(status string, limitPct *float64) slaRowEvaluation {
+	return slaRowEvaluation{Kind: reportSLAStatusKind(status), Status: status, Label: reportSLAStatusLabel(status, limitPct), LimitPct: limitPct}
 }
 
 // evaluateSLARow judges one transaction. It fails on a p95 over the SLA or an
@@ -651,31 +663,49 @@ type slaRowEvaluation struct {
 // rule but no samples is "Not observed".
 func evaluateSLARow(stats RunArchiveActionStats, hasSLA bool, slaMs float64, hasErrLimit bool, maxErrPct float64) slaRowEvaluation {
 	if !hasSLA && !hasErrLimit {
-		return slaRowEvaluation{Kind: slaRowKindNoSLA, Label: slaRowLabelNoSLA}
+		return slaRowEvaluated(slaRowKindNoSLA, nil)
 	}
 	if stats.Transactions == 0 {
-		return slaRowEvaluation{Kind: slaRowKindNotObserved, Label: slaRowLabelNotObserved}
+		return slaRowEvaluated(slaRowKindNotObserved, nil)
 	}
 	errorFail := hasErrLimit && stats.ErrorPct > maxErrPct
-	// The near-limit cutoff and the label read the same rounded percentage
-	// the row returns, so 89.96% is 90.0% everywhere.
+	// One percentage, computed once (P95 × 100 / limit, so 720 of 800 is
+	// exactly 90) and returned unrounded: the near-limit cutoff, the label's
+	// whole percentage and the page (which rounds the same number) all read
+	// it, so no figure is rounded twice.
 	var limitPct *float64
 	pct := 0.0
 	if hasSLA {
-		pct = math.Round(stats.P95Ms/slaMs*1000) / 10
+		pct = stats.P95Ms * 100 / slaMs
 		if reportReasonFinite(pct) {
 			limitPct = &pct
 		}
 	}
 	switch {
 	case hasSLA && stats.P95Ms > slaMs:
-		return slaRowEvaluation{Kind: slaRowKindFail, Label: "Fail", LimitPct: limitPct}
+		return slaRowEvaluated(slaRowKindFail, limitPct)
 	case errorFail:
-		return slaRowEvaluation{Kind: slaRowKindFail, Label: "Fail — error rate", LimitPct: limitPct}
+		return slaRowEvaluated(slaRowStatusFailErrorRate, limitPct)
 	case hasSLA && pct >= slaRowNearLimitPct:
-		return slaRowEvaluation{Kind: slaRowKindWarn, Label: fmt.Sprintf("Pass — near limit (%.0f%%)", pct), LimitPct: limitPct}
+		return slaRowEvaluated(slaRowKindWarn, limitPct)
 	}
-	return slaRowEvaluation{Kind: slaRowKindPass, Label: "Pass", LimitPct: limitPct}
+	return slaRowEvaluated(slaRowKindPass, limitPct)
+}
+
+// slaRowResultStatus is a row's stable status key: the one it was evaluated
+// with, or for a row built before the key existed, its kind (an error-rate
+// failure told by its label).
+func slaRowResultStatus(row SLAComplianceRow) string {
+	if row.ResultStatus != "" {
+		return row.ResultStatus
+	}
+	if row.ResultKind == slaRowKindFail && strings.Contains(strings.ToLower(row.Result), "error rate") {
+		return slaRowStatusFailErrorRate
+	}
+	if row.ResultKind == "" {
+		return slaRowKindNoSLA
+	}
+	return row.ResultKind
 }
 
 // legacySLAResultKind folds the two "not judged" kinds back into "na" for the

@@ -2346,7 +2346,9 @@ export interface RunArchiveSLARow {
   result: string
   /** 'na' is the older archives' kind for both not observed and no SLA. */
   result_kind: 'pass' | 'warn' | 'fail' | 'not_observed' | 'no_sla' | 'na' | string
-  /** The P95 as a percentage of the latency SLA, when one was set (one decimal). */
+  /** The result's stable key in the SLA status vocabulary (REPORT_SLA_STATUS_VOCABULARY); absent on older reports. */
+  result_status?: string
+  /** The P95 as a percentage of the latency SLA (P95 × 100 / limit, unrounded), when one was set. */
   limit_pct?: number | null
   /** 'approximate' when the percentiles came from the duration sketch. */
   percentile_quality?: string
@@ -2376,7 +2378,53 @@ export interface IntegrationOutcome {
   evidence: { status: 'complete' | 'partial' | 'unavailable'; coverage_percent: number | null }
 }
 
+/** One headline number, computed once on the server (EX5.1); `value` is unformatted, null when nothing was measured. */
+export interface RunArchiveReportKpi {
+  id: 'avgResponseTime' | 'p95' | 'p99' | 'errorRate' | 'throughputPeak' | 'throughput' | 'vusersPeak' | string
+  label: string
+  unit: '' | 'ms' | '%' | '/s' | string
+  value: number | null
+  /** Percentiles: 'exact', or the percentile quality ('approximate', 'approximate_tdigest', 'averaged'). */
+  percentile_source?: string
+  approximate?: boolean
+  /** The goal throughput tile's target. */
+  target?: number
+}
+
+/** A population's KPI tiles, in the page's order. */
+export interface RunArchiveReportKpiSet {
+  population: string
+  label: string
+  count: number
+  errors: number
+  kpis: RunArchiveReportKpi[]
+}
+
+export interface RunArchiveBreachWindow {
+  /** Epoch milliseconds of the first and last interval over the limit. */
+  start_ms: number
+  end_ms: number
+}
+
+/** The run's breach windows (EX5.3): raw, as the timeline shades them, and sustained, as the run-shape strip does. */
+export interface RunArchiveBreachWindows {
+  /** What an interval's error rate counted: script transactions or every row as recorded. */
+  basis: 'script' | 'recorded' | string
+  p95_limit_ms?: number
+  max_error_pct?: number
+  interval_count: number
+  gap_count: number
+  raw: RunArchiveBreachWindow[]
+  sustained_metric: 'p95' | 'error_pct' | string
+  sustained_window_ms: number
+  sustained: RunArchiveBreachWindow[]
+}
+
 export interface RunArchiveReport {
+  /** Headline numbers per population: action, transaction (as recorded), unknown, and script (script transactions) (EX5.1). */
+  kpis?: Record<string, RunArchiveReportKpiSet>
+  kpi_default?: string
+  breach_windows?: RunArchiveBreachWindows
   telemetry_policy?: import('./types/telemetryPolicy').TelemetryPolicyEvidence
   /** The run's telemetry policy segments, when its policy changed while it ran (TEL-B). */
   telemetry_policy_segments?: import('./types/telemetryPolicy').TelemetryPolicySegmentReceipt[]
@@ -2640,6 +2688,8 @@ export interface ReportAnnotations {
   verdict_updated_by?: string
   /** The metric population the saved narrative was written for; absent on a generated one. */
   narrative_population?: string
+  /** 2 when the population was recorded after EX5; absent for an earlier one (a `transaction` then stated every row's figures). */
+  narrative_population_version?: number
 }
 
 export interface ReportAnnotationsResponse {
