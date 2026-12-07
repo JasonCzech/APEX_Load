@@ -742,9 +742,13 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			// The page's KPI tiles, from the report's one KPI list (EX5.1).
 			kpis := reportExportKPISet(report)
 			headline := reportHeadline(report)
+			scopeLabel := "whole run"
+			if isScopedReport(report) {
+				scopeLabel = "filtered window"
+			}
 			*lines = append(*lines,
 				fmt.Sprintf("Archive records: %s", formatPDFInt(report.Overview.Transactions)),
-				"Headline metrics: "+kpis.Label+" · whole run",
+				"Headline metrics: "+kpis.Label+" · "+scopeLabel,
 				fmt.Sprintf("Error rate: %s (%s of %s)", kpis.Tile(reportKPIErrorRate).Value, formatPDFInt(kpis.Errors), formatPDFInt(kpis.Count)),
 			)
 			for _, tile := range kpis.Tiles() {

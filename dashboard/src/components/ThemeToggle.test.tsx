@@ -25,25 +25,90 @@ describe('ThemeToggle', () => {
     container.remove()
   })
 
-  it('renders a select element and requests theme changes', async () => {
+  it('renders a radiogroup of circle color swatches and requests theme changes', async () => {
     const onThemeChange = vi.fn()
 
     await act(async () => {
       root.render(<ThemeToggle theme="solarized-dark" onThemeChange={onThemeChange} />)
     })
 
-    const select = container.querySelector('select')
-    expect(select).toBeTruthy()
-    if (!select) return
+    const group = container.querySelector('[role="radiogroup"][aria-label="Dashboard color theme"]')
+    expect(group).toBeTruthy()
+    expect(container.querySelector('select')).toBeNull()
 
-    expect(select.value).toBe('solarized-dark')
-    expect(Array.from(select.options).map(o => o.value)).toEqual(['system', 'dark', 'light', 'solarized-dark', 'solarized-light', 'monokai-dimmed'])
+    const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+    expect(radios).toHaveLength(6)
+    expect(radios.map(el => el.getAttribute('data-theme-option'))).toEqual([
+      'system',
+      'dark',
+      'light',
+      'solarized-dark',
+      'solarized-light',
+      'monokai-dimmed',
+    ])
+
+    for (const radio of radios) {
+      expect(radio.querySelector('svg.theme-swatch-icon')).toBeTruthy()
+      expect(radio.hasAttribute('title')).toBe(false)
+      const active = radio.getAttribute('data-theme-option') === 'solarized-dark'
+      expect(radio.getAttribute('aria-checked')).toBe(String(active))
+      expect(radio.tabIndex).toBe(active ? 0 : -1)
+    }
+
+    const lightRadio = container.querySelector<HTMLButtonElement>('[data-theme-option="light"]')
+    expect(lightRadio).toBeTruthy()
+    await act(async () => {
+      lightRadio?.click()
+    })
+    expect(onThemeChange).toHaveBeenCalledWith('light')
+  })
+
+  it('supports arrow/home/end keyboard navigation and accessible tooltips', async () => {
+    const onThemeChange = vi.fn()
 
     await act(async () => {
-      select.value = 'light'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
+      root.render(<ThemeToggle theme="dark" onThemeChange={onThemeChange} />)
     })
 
+    const darkRadio = container.querySelector<HTMLButtonElement>('[data-theme-option="dark"]')!
+    await act(async () => {
+      darkRadio.focus()
+    })
+    const tooltip = container.querySelector('[role="tooltip"]')
+    expect(tooltip?.textContent).toBe('Dark Theme')
+    expect(tooltip?.id).toBeTruthy()
+    expect(darkRadio.getAttribute('aria-describedby')).toBe(tooltip?.id)
+
+    await act(async () => {
+      darkRadio.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
     expect(onThemeChange).toHaveBeenCalledWith('light')
+    expect(document.activeElement?.getAttribute('data-theme-option')).toBe('light')
+
+    const lightRadio = container.querySelector<HTMLButtonElement>('[data-theme-option="light"]')!
+    await act(async () => {
+      lightRadio.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    })
+    expect(onThemeChange).toHaveBeenLastCalledWith('dark')
+    expect(document.activeElement?.getAttribute('data-theme-option')).toBe('dark')
+
+    await act(async () => {
+      darkRadio.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+    })
+    expect(onThemeChange).toHaveBeenLastCalledWith('monokai-dimmed')
+    expect(document.activeElement?.getAttribute('data-theme-option')).toBe('monokai-dimmed')
+
+    const lastRadio = container.querySelector<HTMLButtonElement>('[data-theme-option="monokai-dimmed"]')!
+    await act(async () => {
+      lastRadio.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    })
+    expect(onThemeChange).toHaveBeenLastCalledWith('system')
+    expect(document.activeElement?.getAttribute('data-theme-option')).toBe('system')
+
+    const systemRadio = container.querySelector<HTMLButtonElement>('[data-theme-option="system"]')!
+    await act(async () => {
+      systemRadio.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(container.querySelector('[role="tooltip"]')).toBeNull()
   })
 })

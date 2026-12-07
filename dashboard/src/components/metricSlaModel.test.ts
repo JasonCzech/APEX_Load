@@ -220,6 +220,7 @@ describe('legacy monitor rule projection', () => {
     expect(metricSlaResultsFromManifest(undefined)).toEqual([])
     expect(metricSlaResultsForReport({ manifest: manifest as never })).toEqual(fromManifest)
     expect(metricSlaResultsForReport({ manifest: manifest as never, metric_sla_results: [real] })).toEqual([real])
+    expect(metricSlaResultsForReport({ manifest: manifest as never, interval_scope: { from: '2026-05-12T20:00:00Z' } })).toEqual([])
     expect(metricSlaResultsForReport(null)).toEqual([])
   })
 })

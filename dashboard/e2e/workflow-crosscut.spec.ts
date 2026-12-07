@@ -72,7 +72,12 @@ test('stopped outcomes and report drill-down agree across populations', async ({
   await row.getByRole('link', { name: /^View results/ }).click()
   await page.getByRole('tab', { name: 'Performance', exact: true }).click()
   await page.locator('.run-report-scoreboard .run-report-table tbody tr').filter({ hasText: 'Crosscut_population' }).click()
-  await expect(page.getByRole('combobox', { name: 'Metric population', exact: true })).toHaveValue('transaction')
+  const filtersRail = page.getByTestId('run-report-right-rail')
+  if (!(await filtersRail.isVisible())) {
+    await page.getByRole('button', { name: /Open filters|Filters/ }).first().click()
+  }
+  await filtersRail.getByRole('tab', { name: /Filters/ }).click()
+  await expect(filtersRail.getByRole('radio', { name: /^(?:Named )?[Tt]ransactions/ })).toBeChecked()
   await expect(page.getByRole('heading', { name: 'SLA scoreboard', exact: true })).toBeVisible()
   // A row selection filters the one Events card in Where time goes; no second pane opens under the scoreboard.
   await expect(page.locator('.run-report-scoreboard .run-report-drilldown')).toHaveCount(0)
@@ -89,7 +94,7 @@ test('stopped outcomes and report drill-down agree across populations', async ({
   expect(evidence.total).toBeGreaterThan(0)
   expect(evidence.transactions.every((event: { population: string }) => event.population === 'transaction')).toBe(true)
   await expect(page.locator('.archive-drilldown-stat').first()).toContainText(`${evidence.total} total`)
-  await page.getByRole('combobox', { name: 'Metric population', exact: true }).selectOption('action')
+  await filtersRail.getByRole('radio', { name: /^Requests/ }).check()
   await expect(page.getByRole('combobox', { name: 'Archived action', exact: true })).toHaveValue('orders')
   await page.goto(`/#/monitoring?${scopeQuery(workspace)}`)
   await page.getByRole('tablist', { name: 'Monitor categories' }).getByRole('tab', { name: 'Schedules', exact: true }).click()

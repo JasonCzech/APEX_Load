@@ -660,8 +660,11 @@ type transactionEventFilter struct {
 	GroupDimension    string
 	GroupValue        string
 	ActionExact       string
-	TimeToExclusive   bool
-	PropertyName      string
+	ActionExactNames  []string
+	ActionExactSet    map[string]struct{}
+	TimeToExclusive     bool
+	IntervalScopeActive bool
+	PropertyName        string
 	PropertyValue     string
 	Population        string
 	Action            string
@@ -679,6 +682,10 @@ type transactionEventFilter struct {
 	DependencyTarget  string
 	TimeFrom          *time.Time
 	TimeTo            *time.Time
+	VUsersMin         *int64
+	VUsersMax         *int64
+	VUserGroups       []string
+	IntervalMatcher   *archiveIntervalMatcher
 	Status            string
 	MinDurationMs     *float64
 	MaxDurationMs     *float64
@@ -700,8 +707,17 @@ type RunArchiveIdentityNames struct {
 	Scenario    string `json:"scenario,omitempty"`
 }
 
+type RunArchiveIntervalScope struct {
+	From        string   `json:"from,omitempty"`
+	To          string   `json:"to,omitempty"`
+	VUsersMin   *int64   `json:"vusers_min,omitempty"`
+	VUsersMax   *int64   `json:"vusers_max,omitempty"`
+	VUserGroups []string `json:"vuser_groups,omitempty"`
+}
+
 type RunArchiveReport struct {
 	TelemetryPolicy *TelemetryPolicyEvidence `json:"telemetry_policy,omitempty"`
+	IntervalScope   *RunArchiveIntervalScope `json:"interval_scope,omitempty"`
 	// TelemetryPolicySegments lists the run's telemetry policy segments when
 	// its policy changed while it ran (TEL-B), as the manifest records them.
 	TelemetryPolicySegments          []TelemetryPolicySegmentReceipt       `json:"telemetry_policy_segments,omitempty"`

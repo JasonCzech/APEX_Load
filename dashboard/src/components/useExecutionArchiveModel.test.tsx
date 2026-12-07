@@ -8,7 +8,7 @@ import { TestSummary } from '../types'
 import { saveApiResourceViaBridge, startDesktopBrowserDownload } from '../desktop/desktopFiles'
 import { setDesktopApiCapability } from '../hooks/apiClient'
 import { downloadBlob } from '../utils/fileUtils'
-import { useExecutionArchiveModel } from './useExecutionArchiveModel'
+import { useExecutionArchiveModel, type ExecutionArchiveScope } from './useExecutionArchiveModel'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -34,8 +34,8 @@ vi.mock('../desktop/desktopFiles', () => ({
   startDesktopBrowserDownload: vi.fn(),
 }))
 
-function ArchiveHarness({ test, baselineId, population }: { test: TestSummary | null; baselineId?: string; population?: 'action' | 'transaction' | null }) {
-  const model = useExecutionArchiveModel(test, true, baselineId, population)
+function ArchiveHarness({ test, baselineId, population, scope }: { test: TestSummary | null; baselineId?: string; population?: 'action' | 'transaction' | null; scope?: ExecutionArchiveScope }) {
+  const model = useExecutionArchiveModel(test, true, baselineId, population, scope)
 
   return (
     <div>
@@ -60,9 +60,11 @@ function ArchiveHarness({ test, baselineId, population }: { test: TestSummary | 
       <button data-testid="load-more" onClick={() => model.onLoadMoreTransactions()}>load more</button>
       <button data-testid="inspect" onClick={() => model.onExpandedArchiveEventChange('row-1')}>inspect</button>
       <button data-testid="set-group" onClick={() => model.onSelectedArchiveGroupChange('Checkout')}>group</button>
+      <button data-testid="set-action-browse" onClick={() => model.onSelectedArchiveActionChange('Browse')}>select browse</button>
       <button data-testid="clear-action" onClick={() => model.onSelectedArchiveActionChange('')}>clear action</button>
       <button data-testid="sort-duration" onClick={() => model.onArchiveTransactionSortChange('duration')}>sort duration</button>
       <button data-testid="filter-status" onClick={() => model.onArchiveTransactionFilterChange('status', '500')}>filter status</button>
+      <button data-testid="filter-time-from" onClick={() => model.onArchiveTransactionFilterChange('timeFrom', '2026-05-12T20:01:00')}>filter time from</button>
       <button data-testid="clear-filters" onClick={() => model.onArchiveTransactionFiltersReset()}>clear filters</button>
     </div>
   )
@@ -1039,6 +1041,79 @@ describe('useExecutionArchiveModel', () => {
     expect(readTestId('native-download-error')).toBe('disk is full')
     expect(apiMock.downloadTestArchive).not.toHaveBeenCalled()
     expect(downloadBlob).not.toHaveBeenCalled()
+  })
+
+  it('sends global timeFrom/timeTo as from/to without overwriting manual time_from/time_to', async () => {
+    vi.useFakeTimers()
+    try {
+      const stats = { transactions: 2, errors: 0, error_pct: 0, avg_response_ms: 10 }
+      apiMock.getTestArchiveReport.mockResolvedValue({ ...buildEmptyArchiveReport(), by_action: { Login: stats } })
+      const test = buildArchivedTest()
+      await act(async () => {
+        root.render(<ArchiveHarness test={test} scope={{ timeFrom: '2026-05-12T20:00:30.250Z', timeTo: '2026-05-12T20:02:15.750Z' }} />)
+      })
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      expect(apiMock.getTestArchiveTransactions).toHaveBeenLastCalledWith('test-1', expect.objectContaining({
+        from: '2026-05-12T20:00:30.250Z',
+        to: '2026-05-12T20:02:15.750Z',
+        time_from: undefined,
+        time_to: undefined,
+      }))
+      expect(apiMock.getTestArchiveAnalysis).toHaveBeenLastCalledWith('test-1', expect.objectContaining({
+        from: '2026-05-12T20:00:30.250Z',
+        to: '2026-05-12T20:02:15.750Z',
+        time_from: undefined,
+        time_to: undefined,
+      }))
+
+      await click('filter-time-from')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(350)
+      })
+      expect(apiMock.getTestArchiveTransactions).toHaveBeenLastCalledWith('test-1', expect.objectContaining({
+        from: '2026-05-12T20:00:30.250Z',
+        to: '2026-05-12T20:02:15.750Z',
+        time_from: new Date('2026-05-12T20:01:00').toISOString(),
+      }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves multi-item action_exact scope against auto-defaulted selectedArchiveAction until explicitly narrowed', async () => {
+    const stats = { transactions: 4, errors: 0, error_pct: 0, avg_response_ms: 15 }
+    apiMock.getTestArchiveReport.mockResolvedValue({
+      ...buildEmptyArchiveReport(),
+      metric_populations: { action: stats, transaction: stats },
+      by_transaction: { Login: stats, Browse: { ...stats, transactions: 2 }, Checkout: { ...stats, transactions: 1 } },
+    })
+    const test = buildArchivedTest()
+    await act(async () => root.render(<ArchiveHarness test={test} population="transaction" scope={{ actionNames: ['Login', 'Browse'] }} />))
+    expect(readTestId('action')).toBe('none')
+    expect(apiMock.getTestArchiveTransactions).toHaveBeenLastCalledWith('test-1', expect.objectContaining({
+      population: 'transaction',
+      action: undefined,
+      action_exact: ['Login', 'Browse'],
+    }))
+    expect(apiMock.getTestArchiveAnalysis).toHaveBeenLastCalledWith('test-1', expect.objectContaining({
+      population: 'transaction',
+      action: undefined,
+      action_exact: ['Login', 'Browse'],
+    }))
+
+    await click('set-action-browse')
+    expect(readTestId('action')).toBe('Browse')
+    expect(apiMock.getTestArchiveTransactions).toHaveBeenLastCalledWith('test-1', expect.objectContaining({
+      action: 'Browse',
+      action_exact: undefined,
+    }))
+
+    await act(async () => root.render(<ArchiveHarness test={test} population="transaction" scope={{ actionNames: ['Login', 'Checkout'] }} />))
+    expect(readTestId('action')).toBe('none')
+    expect(apiMock.getTestArchiveTransactions).toHaveBeenLastCalledWith('test-1', expect.objectContaining({
+      action: undefined,
+      action_exact: ['Login', 'Checkout'],
+    }))
   })
 
   function readTestId(testId: string) {

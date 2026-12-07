@@ -1194,6 +1194,17 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 				analysis.queryNames[name] = true
 			}
 		}
+		if callName == "parseArchiveIntervalScopeQuery" {
+			for _, name := range []string{"from", "to", "vusers_min", "vusers_max"} {
+				analysis.queryNames[name] = true
+			}
+			analysis.queryNames["vuser_group"] = true
+			analysis.repeatedQueries["vuser_group"] = true
+		}
+		if callName == "parseArchiveExactActionNames" {
+			analysis.queryNames["action_exact"] = true
+			analysis.repeatedQueries["action_exact"] = true
+		}
 
 		if selector, ok := call.Fun.(*ast.SelectorExpr); ok && len(call.Args) > 0 {
 			if (selector.Sel.Name == "Get" || selector.Sel.Name == "Has" || selector.Sel.Name == "Values") && receiverIsQuery(selector.X, queryVariables) {
@@ -1557,6 +1568,7 @@ func queryParameterSchema(route discoveredRoute, name string, repeated bool) oas
 		"top": true, "window_seconds": true, "bucket_seconds": true, "max_points": true,
 		"step_seconds": true, "retention_days": true, "max_events": true, "max_destinations": true,
 		"min_bytes": true, "max_bytes": true, "min_duration_ms": true, "max_duration_ms": true,
+		"vusers_min": true, "vusers_max": true,
 		"events_after": true, "logs_after": true,
 	}
 	booleanNames := map[string]bool{

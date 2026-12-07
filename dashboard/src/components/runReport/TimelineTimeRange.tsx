@@ -5,15 +5,19 @@ import { clockTimeDoesNotExist, localTimestamp, parseTimelineTime, timelineTimeB
 
 interface RangeDraft { selection: string; start: string; end: string; error: string }
 
-export default function TimelineTimeRange({ data, startedAt, startIndex, endIndex, onChange }: {
-  data: MetricsHistoryPoint[]
+export default function TimelineTimeRange({ data, startedAt, startIndex, endIndex, mode: controlledMode, onModeChange, onChange }: {
+  data: readonly MetricsHistoryPoint[]
   startedAt?: string
   startIndex: number
   endIndex: number
+  mode?: 'relative' | 'clock'
+  onModeChange?: (mode: 'relative' | 'clock') => void
   onChange: (start: number, end: number) => void
 }) {
   const helpId = useId()
-  const [mode, setMode] = useState<'relative' | 'clock'>('relative')
+  const [localMode, setLocalMode] = useState<'relative' | 'clock'>('relative')
+  const mode = controlledMode ?? localMode
+  const isControlledMode = controlledMode !== undefined
   const [draft, setDraft] = useState<RangeDraft | null>(null)
   const bounds = useMemo(() => timelineTimeBounds(data), [data])
   // A known run start alone cannot supply the timestamps missing from legacy
@@ -56,13 +60,20 @@ export default function TimelineTimeRange({ data, startedAt, startIndex, endInde
       setDraft(null)
       onChange(...window)
     }}>
-      <label>
-        Time format
-        <select aria-label="Time format" value={mode} onChange={event => { setMode(event.target.value as typeof mode); setDraft(null) }}>
-          <option value="relative">Relative to {relativeOriginLabel}</option>
-          <option value="clock">Clock time (local)</option>
-        </select>
-      </label>
+      {!isControlledMode && (
+        <label>
+          Time format
+          <select aria-label="Time format" value={mode} onChange={event => {
+            const next = event.target.value as 'relative' | 'clock'
+            setLocalMode(next)
+            onModeChange?.(next)
+            setDraft(null)
+          }}>
+            <option value="relative">Relative to {relativeOriginLabel}</option>
+            <option value="clock">Clock time (local)</option>
+          </select>
+        </label>
+      )}
       <label>
         Start time
         <input type="text" value={current.start} required aria-describedby={helpId} aria-invalid={Boolean(current.error)} onChange={event => edit({ start: event.target.value })} placeholder={mode === 'relative' ? '1m or 01:00' : '14:30:00'} />

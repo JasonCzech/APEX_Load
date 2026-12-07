@@ -388,7 +388,7 @@ func roundMetricSLAValue(value float64) float64 {
 // reportArchiveMetricSLAResults is the report's metric SLA list, read from the
 // manifest when the report was built without attachReportVerdictAndSLA.
 func reportArchiveMetricSLAResults(report *RunArchiveReport) []analysis.MetricSLAResult {
-	if report == nil {
+	if report == nil || isScopedReport(report) {
 		return nil
 	}
 	if report.MetricSLAResults != nil {

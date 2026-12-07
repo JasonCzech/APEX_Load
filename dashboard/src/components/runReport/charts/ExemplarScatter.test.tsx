@@ -97,6 +97,24 @@ describe('ExemplarScatter', () => {
     expect(onInspect).not.toHaveBeenCalled()
   })
 
+  it('clamps brush coordinates within the plot bounds on out-of-range pointer drags', async () => {
+    mocks.get.mockResolvedValue(page([exemplar(0), exemplar(100)]))
+    const onBrush = vi.fn()
+    const container = await mount(<ExemplarScatter testId="run-1" population="transaction" runStartMs={RUN_START_MS} onInspect={vi.fn()} onBrush={onBrush} />)
+    await settle()
+    const hit = container.querySelector('.rr-scatter-hit')!
+    await pointer(hit, 'pointerdown', -40)
+    await pointer(hit, 'pointermove', 900)
+    const brushRect = container.querySelector('.rr-scatter-brush')!
+    const x = Number(brushRect.getAttribute('x'))
+    const width = Number(brushRect.getAttribute('width'))
+    const plotWidth = Number.parseFloat((hit as HTMLElement).style.width)
+    expect(x).toBe(MARGIN.left)
+    expect(x + width).toBeLessThanOrEqual(MARGIN.left + plotWidth)
+    await pointer(hit, 'pointerup', 900)
+    expect(onBrush).toHaveBeenCalledWith({ from: 0, to: 100_000 })
+  })
+
   it('reads a second page past 1,000 and captions the cap and a truncated capture', async () => {
     mocks.get
       .mockResolvedValueOnce(page(Array.from({ length: 1000 }, (_, index) => exemplar(index)), 3500, { capture_truncated: true }))
@@ -129,16 +147,57 @@ describe('ExemplarScatter', () => {
     expect(onBrush).not.toHaveBeenCalled()
   })
 
-  it('reaches every point from the list in duration order', async () => {
-    mocks.get.mockResolvedValue(page([exemplar(1, { duration_ms: 900 }), exemplar(2, { duration_ms: 1500 }), exemplar(3, { duration_ms: 700 })]))
+  it('shows hover details on pointermove, highlights selected samples, switches to table on keyboard press, and omits duplicate list', async () => {
+    const slowErr = exemplar(10, { reason: 'error', success: false, duration_ms: 2400, group: '2611+ICD+T3' })
+    const mid = exemplar(1, { duration_ms: 900 })
+    const fast = exemplar(3, { duration_ms: 700 })
+    const peak = exemplar(2, { duration_ms: 1500 })
+    mocks.get.mockResolvedValue(page([slowErr, mid, fast, peak]))
     const onInspect = vi.fn()
-    const container = await mount(<ExemplarScatter testId="run-1" population="transaction" runStartMs={RUN_START_MS} onInspect={onInspect} />)
+    const container = await mount(
+      <ExemplarScatter
+        testId="run-1"
+        population="transaction"
+        slaMs={SLA_MS}
+        runStartMs={RUN_START_MS}
+        onInspect={onInspect}
+        selectedTraceId="trace-1"
+        selectedExemplar={mid}
+      />,
+    )
     await settle()
-    // A keyboard press on the plot opens the list.
-    await click(container.querySelector('.rr-scatter-hit'), { detail: 0 })
-    const items = [...container.querySelectorAll('.rr-scatter-list button')].map(button => button.textContent)
-    expect(items).toEqual(['1,500 ms · CSI_Inquiry · Slowest · 0:02', '900 ms · CSI_Update · Slowest · 0:01', '700 ms · CSI_Update · Slowest · 0:03'])
-    await click(buttonByText(container, items[1]!))
+
+    // Duplicate collapsible "Samples by response time" list is removed.
+    expect(container.querySelector('.rr-scatter-samples')).toBeNull()
+    expect(container.querySelector('.rr-scatter-list')).toBeNull()
+    expect(container.textContent).not.toContain('Samples by response time')
+
+    // Selected sample is highlighted prominently on top of unselected markers.
+    expect(container.querySelector('[data-trace="trace-1"][data-selected="true"]')).not.toBeNull()
+    expect(container.querySelector('.rr-scatter-selected-halo')).not.toBeNull()
+    expect(container.querySelector('.rr-scatter-selected-ring')).not.toBeNull()
+
+    // Hovering near a point renders hover tooltip with sample details and dismisses on pointerleave.
+    const hit = container.querySelector('.rr-scatter-hit')!
+    const [ex, ey] = centre(container, 'trace-10')
+    await pointer(hit, 'pointermove', ex - MARGIN.left, ey - MARGIN.top)
+    const tooltip = container.querySelector('[data-testid="exemplar-scatter-tooltip"]')
+    expect(tooltip).not.toBeNull()
+    expect(tooltip?.textContent).toContain('CSI_Inquiry')
+    expect(tooltip?.textContent).toContain('2611+ICD+T3')
+    expect(tooltip?.textContent).toContain('2,400 ms')
+    expect(tooltip?.textContent).toContain('Error')
+    expect(container.querySelector('.rr-scatter-hover-ring')).not.toBeNull()
+
+    await pointer(hit, 'mouseout', 0, 0)
+    expect(container.querySelector('[data-testid="exemplar-scatter-tooltip"]')).toBeNull()
+
+    // A keyboard press on the plot opens the accessible table view in slowest-first order.
+    await click(hit, { detail: 0 })
+    const rows = [...container.querySelectorAll('tbody tr')]
+    expect(rows.map(row => row.querySelector('th')?.textContent)).toEqual(['0:10', '0:02', '0:01', '0:03'])
+    expect(rows[2].getAttribute('data-selected')).toBe('true')
+    await click(buttonByText(rows[2] as HTMLElement, 'Inspect')!)
     expect(onInspect).toHaveBeenCalledWith('trace-1', expect.objectContaining({ duration_ms: 900 }))
   })
 })

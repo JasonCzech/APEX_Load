@@ -272,11 +272,70 @@ export function timelineMetricKeys(data: MetricsHistoryPoint[]): Set<string> {
   return keys
 }
 
+export type GroupTimelineMetric =
+  | 'vusers'
+  | 'tps'
+  | 'targetTps'
+  | 'avgMs'
+  | 'errorPct'
+  | 'p50'
+  | 'p90'
+  | 'p95'
+  | 'p99'
+
+export function groupTimelineSeriesKey(group: string, metric: GroupTimelineMetric): string {
+  return `${group}_${metric}`
+}
+
+export function transactionToGroupTimelineMetric(metric: TransactionChartMetric): GroupTimelineMetric | null {
+  switch (metric) {
+    case 'tps':
+    case 'avgMs':
+    case 'errorPct':
+    case 'p50':
+    case 'p90':
+    case 'p95':
+    case 'p99':
+      return metric
+    default:
+      return null
+  }
+}
+
 export function graphSupportsTransactions(graph: TimelineGraph): boolean {
   return graph.series.some((series) => series.transactionMetric !== undefined)
 }
 
-export function graphHasData(graph: TimelineGraph, keys: Set<string>, transactions?: string[]): boolean {
+export function graphHasData(
+  graph: TimelineGraph,
+  keys: Set<string>,
+  transactions?: readonly string[],
+  groups?: readonly string[],
+): boolean {
+  if (groups !== undefined) {
+    if (graph.id === 'vusers') {
+      return groups.some((group) => keys.has(groupTimelineSeriesKey(group, 'vusers'))) || keys.has('vusers')
+    }
+    if (graphSupportsTransactions(graph)) {
+      return graph.series.some((series) => {
+        if (!series.transactionMetric) {
+          return (
+            (series.key === 'targetTps' && groups.some((group) => keys.has(groupTimelineSeriesKey(group, 'targetTps')))) ||
+            keys.has(series.key)
+          )
+        }
+        if ((transactions ?? []).some((name) => keys.has(transactionChartSeriesKey(name, series.transactionMetric!)))) {
+          return true
+        }
+        const groupMetric = transactionToGroupTimelineMetric(series.transactionMetric)
+        if (groupMetric !== null && groups.some((group) => keys.has(groupTimelineSeriesKey(group, groupMetric)))) {
+          return true
+        }
+        return keys.has(series.key)
+      })
+    }
+    return graph.series.some((series) => keys.has(series.key))
+  }
   if (transactions === undefined && graph.id === 'slaMisses') {
     if (keys.has('slaMissPct')) return true
     for (const key of keys) {

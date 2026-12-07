@@ -79,3 +79,20 @@ export function nearestPoint<T>(points: readonly T[], px: number, py: number, po
   }
   return best
 }
+
+export function exemplarSampleKey(
+  exemplar: Pick<LinkedExemplar, 'trace_id' | 'span_id' | 'timestamp' | 'name'>,
+): string {
+  return `${exemplar.trace_id}\u0000${exemplar.span_id ?? ''}\u0000${exemplar.timestamp}\u0000${exemplar.name}`
+}
+
+export function matchesSelectedExemplar(
+  candidate: Pick<LinkedExemplar, 'trace_id' | 'span_id' | 'timestamp' | 'name'>,
+  selectedExemplar?: Pick<LinkedExemplar, 'trace_id' | 'span_id' | 'timestamp' | 'name'> | null,
+  selectedTraceId?: string,
+): boolean {
+  if (selectedExemplar) {
+    return exemplarSampleKey(candidate) === exemplarSampleKey(selectedExemplar)
+  }
+  return Boolean(selectedTraceId && candidate.trace_id === selectedTraceId)
+}

@@ -11,6 +11,9 @@ import { formatMetric, metricLabel } from './metricVocabulary'
 import type { ReportViewState } from './reportViewState'
 import RunReportGroupBreakdown from './RunReportGroupBreakdown'
 import RunReportKpiScorecard from './RunReportKpiScorecard'
+import RunReportFiltersPanel from './RunReportFiltersPanel'
+import RunItemScopeDialog from './RunItemScopeDialog'
+import { buildCompactVUserHeatmapModel } from './runReportScopeModel'
 import { buildReportKpis } from './runReportModel'
 import SynchronizedTimeline from './SynchronizedTimeline'
 
@@ -269,5 +272,41 @@ describe('Run Results vocabulary on the page', () => {
     await act(async () => button('By group').click())
     expect(container.querySelector('.run-report-group-breakdown-table')).not.toBeNull()
     expect(onChange.mock.lastCall).toStrictEqual([{ stage: undefined }])
+  })
+
+  it('renders right-rail filter cards and item scope dialog without retired vocabulary', async () => {
+    const items = [
+      { name: 'Checkout', displayName: 'Checkout', origin: 'script' as const, hasTimelineSeries: true, groups: ['Buyers'], count: 120, errors: 0, errorPct: 0, avgMs: 480, p95Ms: 810, slaStatus: 'pass' as const },
+      { name: 'Search', displayName: 'Search', origin: 'script' as const, hasTimelineSeries: true, groups: ['Buyers'], count: 90, errors: 1, errorPct: 1.1, avgMs: 220, p95Ms: 410, slaStatus: 'fail' as const },
+    ]
+    const heatmap = buildCompactVUserHeatmapModel(history)
+    await act(async () => root.render(<>
+      <RunReportFiltersPanel
+        population="transaction"
+        populationOptions={[{ value: 'transaction', label: 'Transactions', description: 'Named script transactions', count: 2 }]}
+        catalogItems={items}
+        selectedNames={[]}
+        onSelectedNamesChange={() => undefined}
+        timelineData={history}
+        startedAt="2026-05-12T20:00:00Z"
+        startIndex={0}
+        endIndex={history.length - 1}
+        onTimeWindowChange={() => undefined}
+        vuserHeatmap={heatmap}
+        selectionGroups={{ groups: [], isSubset: false, totalGroups: 1, allKnownGroups: ['Buyers'] }}
+        onVUsersChange={() => undefined}
+        activeFilterCount={0}
+        onResetAll={() => undefined}
+      />
+      <RunItemScopeDialog
+        open
+        population="transaction"
+        items={items}
+        selectedNames={[]}
+        onApply={() => undefined}
+        onClose={() => undefined}
+      />
+    </>))
+    expectNoRetiredSpelling()
   })
 })

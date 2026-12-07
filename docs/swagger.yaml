@@ -17184,6 +17184,26 @@ paths:
                           type: string
                           format: date-time
                       nullable: true
+                    interval_scope:
+                      type: object
+                      properties:
+                        from:
+                          type: string
+                        to:
+                          type: string
+                        vuser_groups:
+                          type: array
+                          items:
+                            type: string
+                        vusers_max:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        vusers_min:
+                          type: integer
+                          format: int64
+                          nullable: true
+                      nullable: true
                     iterations:
                       type: object
                       properties:
@@ -533564,7 +533584,9 @@ paths:
           description: Handler-defined query parameter.
           required: false
           schema:
-            type: string
+            type: array
+            items:
+              type: string
         - name: baseline_id
           in: query
           description: Handler-defined query parameter.
@@ -533595,6 +533617,13 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: group
           in: query
           description: Handler-defined query parameter.
@@ -533759,12 +533788,41 @@ paths:
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: trace_id
           in: query
           description: Handler-defined query parameter.
           required: false
           schema:
             type: string
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetRunArchiveAnalysis
@@ -536259,6 +536317,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: group
           in: query
           description: Handler-defined query parameter.
@@ -536277,7 +536342,9 @@ paths:
           description: Handler-defined query parameter.
           required: false
           schema:
-            type: string
+            type: array
+            items:
+              type: string
         - name: offset
           in: query
           description: Handler-defined query parameter.
@@ -536303,6 +536370,35 @@ paths:
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetRunArchiveExemplars
@@ -537323,6 +537419,13 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: group
           in: query
           description: Handler-defined query parameter.
@@ -537334,13 +537437,44 @@ paths:
           description: Handler-defined query parameter.
           required: false
           schema:
-            type: string
+            type: array
+            items:
+              type: string
         - name: population
           in: query
           description: Handler-defined query parameter.
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetRunArchiveLatencyDistribution
@@ -564076,6 +564210,26 @@ paths:
                       - verified
                       - verified_at
                     nullable: true
+                  interval_scope:
+                    type: object
+                    properties:
+                      from:
+                        type: string
+                      to:
+                        type: string
+                      vuser_groups:
+                        type: array
+                        items:
+                          type: string
+                      vusers_max:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      vusers_min:
+                        type: integer
+                        format: int64
+                        nullable: true
+                    nullable: true
                   iterations:
                     type: object
                     properties:
@@ -577035,6 +577189,13 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: include_release_trend
           in: query
           description: Handler-defined query parameter.
@@ -577053,6 +577214,35 @@ paths:
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetRunArchiveReport
@@ -583483,7 +583673,9 @@ paths:
           description: Handler-defined query parameter.
           required: false
           schema:
-            type: string
+            type: array
+            items:
+              type: string
         - name: correlation_id
           in: query
           description: Handler-defined query parameter.
@@ -583514,6 +583706,13 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: group
           in: query
           description: Handler-defined query parameter.
@@ -583678,12 +583877,41 @@ paths:
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: trace_id
           in: query
           description: Handler-defined query parameter.
           required: false
           schema:
             type: string
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetRunArchiveTransactions
@@ -704035,6 +704263,13 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: population
           in: query
           description: Handler-defined query parameter.
@@ -704047,6 +704282,35 @@ paths:
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetTestHTMLReport
@@ -704641,12 +704905,48 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: population
           in: query
           description: Handler-defined query parameter.
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleComposeTestReport
