@@ -799,6 +799,8 @@ func writeStopError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errRunAdoptionHoldStopRetry):
 		writeRunStopRecordRetry(w, "", err)
+	case errors.Is(err, errStartAdmissionEvidenceStale):
+		writeScaleOutUnavailable(w, true, "test_lifecycle_transition_in_progress", 1, err.Error())
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
 	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):

@@ -188,6 +188,8 @@ func writeStopErrorForTest(w http.ResponseWriter, tr *TestRunner, testStatus str
 	switch {
 	case errors.Is(err, errRunAdoptionHoldStopRetry):
 		writeRunStopRecordRetry(w, "", err)
+	case errors.Is(err, errStartAdmissionEvidenceStale):
+		writeScaleOutUnavailable(w, true, "test_lifecycle_transition_in_progress", 1, err.Error())
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
 	case errors.As(err, &stopUnavailable):

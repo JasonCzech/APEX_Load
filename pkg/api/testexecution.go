@@ -3100,6 +3100,16 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		forceAbort = tr.upgradeExistingStopTeardownRetryIntent(id, forceAbort)
 	}
 
+	openInitialArchiveWindow := false
+	tr.mu.RLock()
+	if cur := tr.tests[id]; cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "INITIALIZING") {
+		openInitialArchiveWindow = true
+	}
+	tr.mu.RUnlock()
+	if openInitialArchiveWindow {
+		openInitialArchiveWindow = tr.hasOpenInitialArchiveWindow(id)
+	}
+
 	tr.mu.Lock()
 	test, ok := tr.tests[id]
 	if !ok {
@@ -3224,7 +3234,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		if test.Error == "" {
 			test.Error = "test cancelled before start"
 		}
-		ownerSlotChanged := applyTerminalPlacementCleanupLocked(test, false)
+		ownerSlotChanged := applyTerminalPlacementCleanupLocked(test, openInitialArchiveWindow && strings.EqualFold(strings.TrimSpace(status), "INITIALIZING"))
 		if err := tr.saveManagedTestRecord(test); err != nil {
 			test.Status = status
 			test.PendingSince = previousPendingSince
@@ -7247,6 +7257,10 @@ func (tr *TestRunner) startManagedTestRun(test *ManagedTest, mge *engine.MultiGr
 
 func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error {
 	now := atMicrosecond(time.Now())
+	openInitialArchiveWindow := false
+	if test != nil {
+		openInitialArchiveWindow = tr.hasOpenInitialArchiveWindow(test.ID)
+	}
 	tr.mu.Lock()
 	// Startup work runs asynchronously. A stop or leadership-loss cleanup may
 	// have won while a backend was compiling scripts, dialing generators, or
@@ -7277,7 +7291,7 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 	test.EndedAt = &now
 	test.cancel = nil
 	test.executionCtx = nil
-	ownerSlotChanged := applyTerminalPlacementCleanupLocked(test, false)
+	ownerSlotChanged := applyTerminalPlacementCleanupLocked(test, openInitialArchiveWindow)
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	compactTerminalManagedTestLocked(test)
 	tr.mu.Unlock()

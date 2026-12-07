@@ -46,6 +46,10 @@ func cachedRunOutranksStoredReadForSlot(current *ManagedTest, record *storage.Te
 	return staleStoredTestRead(current, record) || (ownedSlot && runAdoptionPassInFlightLocked(current) && sameStoredTestIncarnation(current, record))
 }
 
+func cachedRunOutranksStoredReadForSlotWithReadSeq(current *ManagedTest, record *storage.TestRecord, ownedSlot bool, readSeq uint64) bool {
+	return staleStoredTestReadWithReadSeq(current, record, readSeq, true) || (ownedSlot && runAdoptionPassInFlightLocked(current) && sameStoredTestIncarnation(current, record))
+}
+
 // holdUnboundRunAdoption keeps a run this term offered to its generators, but
 // could not bind to its runtime, on a path to an outcome: it holds the run as
 // interrupted (STOPPING, awaiting proof), so the settle loop replays this

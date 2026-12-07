@@ -917,7 +917,17 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 				cur.inFlightGrantReservationVUsers = 0
 			}
 			tr.mu.Unlock()
-			_, _, _ = tr.voidVerifiedGrantRefusal(context.Background(), id, grantID, primaryTerm)
+			var (
+				voidHeld, voided bool
+				voidErr          error
+			)
+			_ = tr.trackDurableWrite(func() error {
+				voidHeld, voided, voidErr = grantStore.VoidTestStartGrantIfLeaseHeld(context.Background(), primaryTerm.ownerID, primaryTerm.generation, id, grantID, false)
+				return voidErr
+			})
+			if voidErr != nil || !voidHeld || !voided {
+				slog.Warn("failed to void grant after local test state changed", "test_id", id, "grant_id", grantID, "held", voidHeld, "voided", voided, "error", voidErr)
+			}
 			tr.refreshTestProjectionFromStore(id)
 			return nil, nil, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("test %s changed while start grant %s was being committed", id, grantID))
 		}
@@ -2025,6 +2035,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			}
 			releasePassiveOperationTokenLocked(test)
 			recordObservedGrantIDLocked(test, req.GrantID)
+			test.grantStateSeq = tr.grantStateSeq.Add(1)
 			tr.broadcastEvent("script_shakeout_started", cloneManagedTestLifecycleEvent(test))
 			shakeoutTest = test
 			wasPending = req.FromPromotion || strings.EqualFold(strings.TrimSpace(prevStatus), "PENDING")

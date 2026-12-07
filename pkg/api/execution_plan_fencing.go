@@ -432,13 +432,17 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 	if len(expectedMaterializationKeys) > 0 {
 		expectedKey = strings.TrimSpace(expectedMaterializationKeys[0])
 	}
-	if expectedKey == "" {
-		tr.mu.RLock()
-		if current := tr.tests[testID]; current != nil {
+	tr.mu.RLock()
+	if current := tr.tests[testID]; current != nil {
+		if strings.TrimSpace(current.inFlightGrantToken) != "" {
+			tr.mu.RUnlock()
+			return errStartAdmissionEvidenceStale
+		}
+		if expectedKey == "" {
 			expectedKey = strings.TrimSpace(current.MaterializationKey)
 		}
-		tr.mu.RUnlock()
 	}
+	tr.mu.RUnlock()
 	if expectedKey == "" {
 		return fmt.Errorf("%w: missing ownership marker for test %s", errExecutionPlanTestOwnership, testID)
 	}
@@ -584,20 +588,27 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 	}
 	tr.mu.Lock()
 	slotID := ""
+	ownerSlotChanged := false
 	if test := tr.tests[testID]; test != nil {
 		ownedCache := strings.TrimSpace(test.MaterializationKey) == expectedKey && (durable == nil || sameStoredTestIdentity(test, durable))
 		if durable == nil && !ownedCache {
 			tr.mu.Unlock()
 			return fmt.Errorf("%w: cached test %s is not owned by this plan entry", errExecutionPlanTestOwnership, testID)
 		}
+		reclaimingOrphanedWorker := durable != nil && isTerminalTestStatus(durable.Status) &&
+			(tr.canPrimaryReclaimOrphanedWorkerPreExecutionLocked(test) || (tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && test.executionSlot >= 1))
 		if !ownedCache {
 			// A follower/previous epoch may still retain a stale object for this ID.
 			// The durable owned row is already terminal; never cancel or rewrite the
 			// unrelated local handle while it awaits cache reconciliation.
-		} else if test.executionFence != "" && test.executionFence != term.ownerID {
+		} else if test.executionFence != "" && test.executionFence != term.ownerID && !reclaimingOrphanedWorker {
 			tr.mu.Unlock()
 			return errNotExecutionLeader
 		} else {
+			if reclaimingOrphanedWorker && tr.durableExecutionFence {
+				test.executionFence = term.ownerID
+				test.executionGeneration = term.generation
+			}
 			if test.cancel != nil {
 				test.cancel()
 			}
@@ -622,6 +633,7 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 			test.PendingSince = nil
 			test.PendingReason = ""
 			test.QueuePosition = 0
+			ownerSlotChanged = applyTerminalPlacementCleanupLocked(test, durable != nil && recordEffectivePlacementState(durable) == "in_window")
 			if terminalStatus == "ABORTED" && transitioned {
 				if test.abortOrigin == "" {
 					test.abortOrigin = abortOrigin
@@ -637,7 +649,13 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 		}
 	}
 	tr.mu.Unlock()
+	if ownerSlotChanged {
+		tr.notifyFanoutStateChanged()
+	}
 	sendOwed()
+	if transitioned {
+		tr.promotePendingTests()
+	}
 	if slotID == "" && durable != nil && durable.TimeslotID != nil {
 		slotID = strings.TrimSpace(*durable.TimeslotID)
 	}

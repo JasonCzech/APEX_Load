@@ -1103,7 +1103,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			// batch's runs that will be hydrated (not reused, not live here)
 			// set-based. An active run's window, and a run whose decision
 			// changes before its turn, read per row.
-			prefetch = tr.prefetchStoredRunHydration(tr.reloadHydrationCandidates(records[index:min(index+storedHydrationBatchSize, len(records))], executionFenceAtStart, scope.readRefresh && leaderAtStart, ownSlot))
+			prefetch = tr.prefetchStoredRunHydration(tr.reloadHydrationCandidatesWithScope(records[index:min(index+storedHydrationBatchSize, len(records))], executionFenceAtStart, scope.readRefresh && leaderAtStart, ownSlot, scope))
 		}
 		if record == nil || strings.TrimSpace(record.ID) == "" {
 			continue
@@ -1222,7 +1222,13 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 				executionFenceAtStart != "" && current.executionFence == executionFenceAtStart &&
 				!hasInterruptedDistributedStopReason(managedTest.Error) && runAdoptionStatus(managedTest.Status)
 			prevOwnerSlot := managedTestEffectiveOwnerSlot(current)
+			prevStatus := current.Status
+			prevDurGen := current.durableExecutionGeneration
 			applyStoredManagedTestSnapshot(current, managedTest)
+			if strings.EqualFold(strings.TrimSpace(current.Status), "SHAKEOUT") && current.durableExecutionGeneration > 0 &&
+				(!strings.EqualFold(strings.TrimSpace(prevStatus), "SHAKEOUT") || prevDurGen != current.durableExecutionGeneration || current.grantStateSeq == 0) {
+				current.grantStateSeq = tr.grantStateSeq.Add(1)
+			}
 			if managedTestEffectiveOwnerSlot(current) != prevOwnerSlot {
 				ownerSlotChanged = true
 			}
@@ -1275,6 +1281,12 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			if tr.storedHistoryCache != nil {
 				tr.storedHistoryCache.deleteTest(record.ID)
 			}
+		} else {
+			managedTest.lastGrantID = strings.TrimSpace(managedTest.grantID)
+			recordObservedGrantIDLocked(managedTest, managedTest.grantID)
+		}
+		if strings.EqualFold(strings.TrimSpace(managedTest.Status), "SHAKEOUT") && managedTest.durableExecutionGeneration > 0 && managedTest.grantStateSeq == 0 {
+			managedTest.grantStateSeq = tr.grantStateSeq.Add(1)
 		}
 		tr.tests[record.ID] = managedTest
 		if managedTest.Archive != nil {
@@ -1400,6 +1412,10 @@ func (tr *TestRunner) storedTestReloadDecisionLockedWithScope(record *storage.Te
 // from the store as things stand: listed, not live here, not under a passive
 // operation, and not reusing the in-memory copy.
 func (tr *TestRunner) reloadHydrationCandidates(records []*storage.TestRecord, executionFence string, skipOwnSlot bool, ownSlot int) []*storage.TestRecord {
+	return tr.reloadHydrationCandidatesWithScope(records, executionFence, skipOwnSlot, ownSlot, storedTestApplyScope{})
+}
+
+func (tr *TestRunner) reloadHydrationCandidatesWithScope(records []*storage.TestRecord, executionFence string, skipOwnSlot bool, ownSlot int, scope storedTestApplyScope) []*storage.TestRecord {
 	candidates := make([]*storage.TestRecord, 0, len(records))
 	tr.mu.RLock()
 	defer tr.mu.RUnlock()
@@ -1412,7 +1428,7 @@ func (tr *TestRunner) reloadHydrationCandidates(records []*storage.TestRecord, e
 				continue
 			}
 		}
-		decision := tr.storedTestReloadDecisionLocked(record, executionFence)
+		decision := tr.storedTestReloadDecisionLockedWithScope(record, executionFence, scope)
 		if decision.liveLocally || decision.passiveOperationInFlight || (decision.reuseReplicaState && !decision.newlyTerminal) {
 			continue
 		}
@@ -1484,20 +1500,38 @@ func sameStoredTestIdentity(test *ManagedTest, record *storage.TestRecord) bool 
 // apply it nor replace test with it (an adoption, a hold or a stop of the newer
 // term would be lost, and the run left active with no owner).
 func staleStoredTestRead(test *ManagedTest, record *storage.TestRecord) bool {
+	return staleStoredTestReadWithReadSeq(test, record, 0, false)
+}
+
+func staleStoredTestReadWithReadSeq(test *ManagedTest, record *storage.TestRecord, readSeq uint64, hasReadSeq bool) bool {
 	if test == nil || record == nil || test.ID != record.ID ||
 		record.ExecutionGeneration >= test.durableExecutionGeneration || !sameStoredTestIncarnation(test, record) {
 		return false
 	}
-	// ReleaseSlotPlacement on post-shakeout failure resets DB execution_slot and
-	// execution_generation to 0. A subsequent grant with an unseen GrantID while
-	// this replica holds no active runtime or passive operation is strictly newer
-	// than the released generation, not a stale pre-start read.
-	if test.cancel == nil && test.executionCtx == nil && test.passiveOperationToken == "" &&
-		!isTerminalTestStatus(record.Status) && recordEffectivePlacementState(record) == "granted" {
-		if recGrant := strings.TrimSpace(record.GrantID); recGrant != "" &&
-			recGrant != strings.TrimSpace(test.grantID) &&
-			!slices.Contains(test.grantHistory, recGrant) {
+	if test.cancel == nil && test.executionCtx == nil && test.passiveOperationToken == "" && strings.TrimSpace(test.inFlightGrantToken) == "" {
+		if isTerminalTestStatus(record.Status) && !isTerminalTestStatus(test.Status) {
 			return false
+		}
+		if !isTerminalTestStatus(record.Status) {
+			recPS := recordEffectivePlacementState(record)
+			if recPS == "granted" {
+				if recGrant := strings.TrimSpace(record.GrantID); recGrant != "" &&
+					recGrant != strings.TrimSpace(test.grantID) &&
+					!slices.Contains(test.grantHistory, recGrant) {
+					return false
+				}
+			}
+			recStatus := strings.ToUpper(strings.TrimSpace(record.Status))
+			if record.ExecutionGeneration > 0 && record.ExecutionSlot != test.executionSlot && recPS == "in_window" &&
+				recStatus != "PENDING" && recStatus != "QUEUED" {
+				return false
+			}
+			if hasReadSeq && readSeq >= test.grantStateSeq &&
+				strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") &&
+				(recStatus == "PENDING" || recStatus == "QUEUED" || recStatus == "SHAKEOUT_REVIEW") &&
+				recPS == "unbound" && record.ExecutionSlot == 0 && record.ExecutionGeneration == 0 {
+				return false
+			}
 		}
 	}
 	return true
@@ -1525,7 +1559,7 @@ func stalePreGrantStoredTestRead(current *ManagedTest, record *storage.TestRecor
 }
 
 func staleOrInFlightGrantRead(current *ManagedTest, record *storage.TestRecord, scope storedTestApplyScope) bool {
-	if staleStoredTestRead(current, record) {
+	if staleStoredTestReadWithReadSeq(current, record, scope.grantStateReadSeq, scope.hasGrantStateReadSeq) {
 		return true
 	}
 	if !sameStoredTestIdentity(current, record) || isTerminalTestStatus(record.Status) {
@@ -1796,8 +1830,11 @@ func preserveLastGrantIDLocked(next, prev *ManagedTest, record *storage.TestReco
 	if next == nil || prev == nil || record == nil {
 		return
 	}
-	if !sameStoredTestIncarnation(prev, record) || next.durableExecutionGeneration < prev.durableExecutionGeneration {
+	if !sameStoredTestIncarnation(prev, record) {
 		return
+	}
+	if prev.grantStateSeq > next.grantStateSeq {
+		next.grantStateSeq = prev.grantStateSeq
 	}
 	var history []string
 	for _, gid := range prev.grantHistory {
@@ -1814,13 +1851,9 @@ func preserveLastGrantIDLocked(next, prev *ManagedTest, record *storage.TestReco
 	if len(history) > maxObservedGrantHistory {
 		history = history[len(history)-maxObservedGrantHistory:]
 	}
-	if len(history) == 0 {
-		return
-	}
-	next.grantHistory = append([]string(nil), history...)
-	next.lastGrantID = history[len(history)-1]
-	if prev.grantStateSeq > next.grantStateSeq {
-		next.grantStateSeq = prev.grantStateSeq
+	if len(history) > 0 {
+		next.grantHistory = append([]string(nil), history...)
+		next.lastGrantID = history[len(history)-1]
 	}
 	recordObservedGrantIDLocked(next, record.GrantID)
 }

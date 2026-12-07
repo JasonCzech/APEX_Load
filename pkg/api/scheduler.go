@@ -2914,7 +2914,7 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	} else if strings.EqualFold(strings.TrimSpace(current.Status), "SHAKEOUT_REVIEW") {
 		return false, nil
 	}
-	if current.passiveOperationToken != "" {
+	if current.passiveOperationToken != "" || strings.TrimSpace(current.inFlightGrantToken) != "" {
 		return false, errStartAdmissionEvidenceStale
 	}
 	prevExecutionFence := current.executionFence
