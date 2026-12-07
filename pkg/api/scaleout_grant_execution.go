@@ -249,7 +249,10 @@ func (tr *TestRunner) setTestIntendedSlotBestEffort(ctx context.Context, testID 
 	if err == nil && updated {
 		tr.mu.Lock()
 		if cur := tr.tests[testID]; cur != nil {
-			cur.intendedSlot = intendedSlot
+			ps := managedTestEffectivePlacementState(cur)
+			if ps == "unbound" || ps == "bound_idle" {
+				cur.intendedSlot = intendedSlot
+			}
 		}
 		tr.mu.Unlock()
 	}
@@ -2114,7 +2117,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		tr.notifyPrimaryMirrorWake()
 		return resp
 	}
-	schedulePendingShakeoutOutcomeRetry := func(clearGrant bool, promoteOnSuccess bool, releaseSlot bool, terminalError string) {
+	schedulePendingShakeoutOutcomeRetry := func(clearGrant bool, promoteOnSuccess bool, releaseSlot bool, terminalError string, pendingReason string) {
 		if s == nil {
 			return
 		}
@@ -2151,7 +2154,11 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 						tr.notifyFanoutStateChanged()
 					}
 					if promoteOnSuccess {
-						tr.notifyPrimaryPromotionWakeWithTerminalError(testID, "post_shakeout_pending", terminalError)
+						if strings.TrimSpace(pendingReason) != "" {
+							tr.notifyPrimaryPromotionWakeWithPendingReason(testID, "post_shakeout_pending", pendingReason)
+						} else {
+							tr.notifyPrimaryPromotionWakeWithTerminalError(testID, "post_shakeout_pending", terminalError)
+						}
 					} else {
 						tr.notifyPrimaryPromotionWakeWithTerminalError(testID, "post_shakeout_outcome", terminalError)
 					}
@@ -2192,7 +2199,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				err := tr.markScriptShakeoutVerificationPendingWithExpectedTerm(
 					req.TestID, report, shakeoutInputFingerprint, verifyPassStatus, verifyPendingSince, verifyPendingReason, &workerTerm, fingerprintErr, false, releasePreExecSlot,
 				)
-				schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, "")
+				schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, "", "")
 				resp.OutcomeStatus = verifyPassStatus
 				if latest, ok := tr.GetTest(req.TestID); ok {
 					resp.Test = maskManagedTest(latest)
@@ -2215,7 +2222,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 	if !report.Passed {
 		gateErr := tr.markScriptShakeoutReviewWithExpectedTerm(req.TestID, report, &workerTerm)
 		if gateErr != nil && durableBackgroundRetryable(gateErr) {
-			schedulePendingShakeoutOutcomeRetry(true, false, false, "")
+			schedulePendingShakeoutOutcomeRetry(true, false, false, "", "")
 		} else {
 			fanoutDirty := false
 			tr.mu.Lock()
@@ -2313,7 +2320,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				resp.Test = maskManagedTest(latest)
 			}
 		} else if durableBackgroundRetryable(outcomeErr) {
-			schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, terminalWakeErr)
+			schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, terminalWakeErr, "")
 		}
 		encodeStartErrorForGrantResponse(failureErr, &resp)
 	}
@@ -2383,19 +2390,23 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		}
 		if podBlocked, podReason := tr.evaluateLocalPodPlacementBlockLocked(test); podBlocked {
 			tr.mu.Unlock()
-			pendingSince := time.Now().UTC()
+			pendingSince := cloneTimePtr(pendingSinceBeforeShakeout)
+			if pendingSince == nil {
+				ts := time.Now().UTC()
+				pendingSince = &ts
+			}
 			outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingScriptShakeoutOutcome{
 				Report:                cloneScriptShakeoutReport(report),
 				ExecutableFingerprint: shakeoutInputFingerprint,
 				ExecutionTerm:         workerTerm,
 				PassStatus:            "PENDING",
-				PendingSince:          &pendingSince,
+				PendingSince:          pendingSince,
 				PendingReason:         podReason,
 				ReleaseSlotPlacement:  releasePreExecSlot,
 			}, &workerTerm)
 			if outcomeErr != nil {
 				if durableBackgroundRetryable(outcomeErr) {
-					schedulePendingShakeoutOutcomeRetry(true, true, releasePreExecSlot, "")
+					schedulePendingShakeoutOutcomeRetry(true, true, releasePreExecSlot, "", podReason)
 				}
 				encodeStartErrorForGrantResponse(outcomeErr, &resp)
 				return resp

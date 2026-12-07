@@ -7496,16 +7496,12 @@ func setQueuedStartAuthorizationPendingReason(test *ManagedTest, reason string) 
 	test.StartAuthorization.PendingReason = trimmed
 }
 
-func pendingTestRequiresSequentialShakeoutManualReview(rec *storage.TestRecord, localTest *ManagedTest) (bool, string) {
-	if localTest != nil {
-		if reason := strings.TrimSpace(localTest.PendingReason); strings.HasPrefix(reason, pendingScriptShakeoutManualReviewReasonPrefix) {
-			return true, reason
-		}
-		if localTest.StartAuthorization != nil {
-			if reason := strings.TrimSpace(localTest.StartAuthorization.PendingReason); strings.HasPrefix(reason, pendingScriptShakeoutManualReviewReasonPrefix) {
-				return true, reason
-			}
-		}
+func pendingReasonsRequireSequentialShakeoutManualReview(rec *storage.TestRecord, localPendingReason, localAuthPendingReason string) (bool, string) {
+	if reason := strings.TrimSpace(localPendingReason); strings.HasPrefix(reason, pendingScriptShakeoutManualReviewReasonPrefix) {
+		return true, reason
+	}
+	if reason := strings.TrimSpace(localAuthPendingReason); strings.HasPrefix(reason, pendingScriptShakeoutManualReviewReasonPrefix) {
+		return true, reason
 	}
 	if rec != nil {
 		if auth := decodeStoredStartAuthorization(rec.StartAuthorization); auth != nil {
@@ -7515,6 +7511,17 @@ func pendingTestRequiresSequentialShakeoutManualReview(rec *storage.TestRecord, 
 		}
 	}
 	return false, ""
+}
+
+func pendingTestRequiresSequentialShakeoutManualReview(rec *storage.TestRecord, localTest *ManagedTest) (bool, string) {
+	var localPendingReason, localAuthPendingReason string
+	if localTest != nil {
+		localPendingReason = localTest.PendingReason
+		if localTest.StartAuthorization != nil {
+			localAuthPendingReason = localTest.StartAuthorization.PendingReason
+		}
+	}
+	return pendingReasonsRequireSequentialShakeoutManualReview(rec, localPendingReason, localAuthPendingReason)
 }
 
 func managedTestRequiresSequentialShakeoutManualReview(test *ManagedTest) (bool, string) {
@@ -8170,9 +8177,13 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				}
 				if isQuotaExceeded {
 					if strings.TrimSpace(quotaErr.Reason) != "" && pending.PendingReason != quotaErr.Reason {
-						_ = tr.markTestPendingLockedWithExpectedTerm(pending, quotaErr.Reason, &leaseTerm)
+						if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, quotaErr.Reason, &leaseTerm); pendingErr != nil {
+							tr.mu.Unlock()
+							return pendingErr
+						}
 					}
 					tr.mu.Unlock()
+					deferredPending[pendingID] = struct{}{}
 					continue
 				}
 				tr.mu.Unlock()
@@ -8447,6 +8458,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		previousPendingReason := pending.PendingReason
 		previousQueuePosition := pending.QueuePosition
 		previousError := pending.Error
+		previousStartAuthorization := cloneQueuedStartAuthorization(pending.StartAuthorization)
 		previousExecutionCtx := pending.executionCtx
 		previousCancel := pending.cancel
 		previousBackend := pending.executionBackend
@@ -8460,6 +8472,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		pending.expectedProjectUpdatedAt = promotionEvidence.launchWindow.projectQuota.updatedAt
 		pending.expectedStartAdmissionRevision = promotionEvidence.startAdmissionRevision
 		if err := tr.markTestInitializingLockedWithExpectedTerm(pending, &leaseTerm); err != nil {
+			pending.StartAuthorization = previousStartAuthorization
 			pending.expectedProjectUpdatedAt = previousExpectedProjectUpdatedAt
 			pending.expectedStartAdmissionRevision = previousExpectedStartAdmissionRevision
 			tr.mu.Unlock()
@@ -8478,6 +8491,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				pending.PendingReason = previousPendingReason
 				pending.QueuePosition = previousQueuePosition
 				pending.Error = previousError
+				pending.StartAuthorization = previousStartAuthorization
 				pending.executionCtx = previousExecutionCtx
 				pending.cancel = previousCancel
 				pending.executionBackend = previousBackend
@@ -8489,9 +8503,13 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			}
 			if isQuotaExceeded {
 				if strings.TrimSpace(quotaErr.Reason) != "" && pending.PendingReason != quotaErr.Reason {
-					_ = tr.markTestPendingLockedWithExpectedTerm(pending, quotaErr.Reason, &leaseTerm)
+					if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, quotaErr.Reason, &leaseTerm); pendingErr != nil {
+						tr.mu.Unlock()
+						return pendingErr
+					}
 				}
 				tr.mu.Unlock()
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			tr.mu.Unlock()

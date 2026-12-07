@@ -1202,7 +1202,15 @@ func isLongForwardedSyncRoute(path string) bool {
 		"/api/v1/scripts/{id}/github/push",
 		"/api/v1/scripts/import/{id}/assets/upload",
 		"/api/v1/scripts/import/{id}/java-classpath/upload",
-		"/api/v1/scripts/import/{id}/java-compile":
+		"/api/v1/scripts/import/{id}/java-compile",
+		"/api/v1/scripts/browser-replay/sessions",
+		"/api/v1/scripts/debug/concurrency/preflight",
+		"/api/v1/scripts/debug/sessions",
+		"/api/v1/scripts/replay/sessions",
+		"/api/v1/scripts/{id}/browser-replay/sessions",
+		"/api/v1/scripts/{id}/debug/concurrency/preflight",
+		"/api/v1/scripts/{id}/debug/sessions",
+		"/api/v1/scripts/{id}/replay/sessions":
 		return true
 	}
 	if routePathTemplateMatches("/api/v1/tests/{id}/start", path) ||
@@ -1213,6 +1221,10 @@ func isLongForwardedSyncRoute(path string) bool {
 		routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/har", path) ||
 		routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/evidence", path) ||
 		routePathTemplateMatches("/api/v1/scripts/authoring/sessions/{id}", path) ||
+		routePathTemplateMatches("/api/v1/scripts/{id}/browser-replay/sessions", path) ||
+		routePathTemplateMatches("/api/v1/scripts/{id}/debug/concurrency/preflight", path) ||
+		routePathTemplateMatches("/api/v1/scripts/{id}/debug/sessions", path) ||
+		routePathTemplateMatches("/api/v1/scripts/{id}/replay/sessions", path) ||
 		routePathTemplateMatches("/api/v1/library/remotes/{id}/pull", path) ||
 		routePathTemplateMatches("/api/v1/library/remotes/{id}/push", path) ||
 		routePathTemplateMatches("/api/v1/scripts/{id}/github/push", path) ||
@@ -1238,7 +1250,19 @@ func isLongForwardedSyncRouteForMethod(method, path string) bool {
 			path == "/api/v1/remotes/{id}/runs" ||
 			routePathTemplateMatches("/api/v1/remotes/{id}/runs", path) ||
 			path == "/api/v1/browser-recorder/sessions" ||
-			path == "/api/v1/scripts/authoring/sessions" {
+			path == "/api/v1/scripts/authoring/sessions" ||
+			path == "/api/v1/scripts/browser-replay/sessions" ||
+			path == "/api/v1/scripts/debug/concurrency/preflight" ||
+			path == "/api/v1/scripts/debug/sessions" ||
+			path == "/api/v1/scripts/replay/sessions" ||
+			path == "/api/v1/scripts/{id}/browser-replay/sessions" ||
+			path == "/api/v1/scripts/{id}/debug/concurrency/preflight" ||
+			path == "/api/v1/scripts/{id}/debug/sessions" ||
+			path == "/api/v1/scripts/{id}/replay/sessions" ||
+			routePathTemplateMatches("/api/v1/scripts/{id}/browser-replay/sessions", path) ||
+			routePathTemplateMatches("/api/v1/scripts/{id}/debug/concurrency/preflight", path) ||
+			routePathTemplateMatches("/api/v1/scripts/{id}/debug/sessions", path) ||
+			routePathTemplateMatches("/api/v1/scripts/{id}/replay/sessions", path) {
 			return false
 		}
 	}

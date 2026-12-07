@@ -1572,10 +1572,9 @@ func (s *Server) hasDueUnboundQueuedRun(now time.Time) bool {
 		candidateIDs = append(candidateIDs, test.ID)
 	}
 	s.runner.mu.RUnlock()
-	maxSlots := s.runner.effectiveScaleOutMaxSlots()
 	for _, id := range candidateIDs {
 		pinned, err := s.runner.resolveTestSlotConstraint(id)
-		if err == nil && canLeavePrimarySlotZero(pinned, maxSlots) {
+		if err == nil && pinned == nil {
 			return true
 		}
 	}

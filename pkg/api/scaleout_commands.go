@@ -391,16 +391,22 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 					strings.TrimSpace(req.PendingReason) != "" &&
 					req.ExecutionSlot >= 1 {
 					effectiveReason, intendedSlot := s.runner.workerPodDeferReasonAndIntendedSlot(resolvedWakeID, req.ExecutionSlot, req.PendingReason)
-					var pendingErr error
+					var (
+						pendingErr     error
+						updatedPending bool
+					)
 					s.runner.mu.Lock()
 					if cur := s.runner.tests[resolvedWakeID]; cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING") {
+						updatedPending = true
 						pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(cur, effectiveReason, &term)
 					}
 					s.runner.mu.Unlock()
 					if pendingErr != nil {
 						return pendingErr
 					}
-					s.runner.setTestIntendedSlotBestEffort(context.Background(), resolvedWakeID, intendedSlot, term)
+					if updatedPending {
+						s.runner.setTestIntendedSlotBestEffort(context.Background(), resolvedWakeID, intendedSlot, term)
+					}
 				}
 				if ciIdentityOK {
 					s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(resolvedWakeID, ciIdentity, term)

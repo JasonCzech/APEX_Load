@@ -202,31 +202,26 @@ func (s *Server) replicateJavaClasspathCapabilityStream(ctx context.Context, pro
 		bw, err := bucket.NewWriter(opCtx, jarKey, &blob.WriterOptions{ContentType: "application/java-archive"})
 		if err != nil {
 			if compiledFrom != "" {
-				_ = bucket.Delete(opCtx, jarKey+javaCompileProvenanceSuffix)
+				deleteJavaClasspathObjectsWithGrace(opCtx, bucket, jarKey+javaCompileProvenanceSuffix)
 			}
 			return err
 		}
 		written, copyErr := io.Copy(bw, io.LimitReader(r, sizeBytes+1))
 		closeErr := bw.Close()
+		cleanupKeys := []string{jarKey}
+		if compiledFrom != "" {
+			cleanupKeys = append(cleanupKeys, jarKey+javaCompileProvenanceSuffix)
+		}
 		if copyErr != nil {
-			_ = bucket.Delete(opCtx, jarKey)
-			if compiledFrom != "" {
-				_ = bucket.Delete(opCtx, jarKey+javaCompileProvenanceSuffix)
-			}
+			deleteJavaClasspathObjectsWithGrace(opCtx, bucket, cleanupKeys...)
 			return copyErr
 		}
 		if closeErr != nil {
-			_ = bucket.Delete(opCtx, jarKey)
-			if compiledFrom != "" {
-				_ = bucket.Delete(opCtx, jarKey+javaCompileProvenanceSuffix)
-			}
+			deleteJavaClasspathObjectsWithGrace(opCtx, bucket, cleanupKeys...)
 			return closeErr
 		}
 		if written != sizeBytes {
-			_ = bucket.Delete(opCtx, jarKey)
-			if compiledFrom != "" {
-				_ = bucket.Delete(opCtx, jarKey+javaCompileProvenanceSuffix)
-			}
+			deleteJavaClasspathObjectsWithGrace(opCtx, bucket, cleanupKeys...)
 			return fmt.Errorf("short write replicating java classpath asset")
 		}
 		return nil
@@ -257,12 +252,26 @@ func (s *Server) replicateJavaClasspathCapabilityStream(ctx context.Context, pro
 	return nil
 }
 
+func deleteJavaClasspathObjectsWithGrace(opCtx context.Context, bucket *blob.Bucket, keys ...string) {
+	if bucket == nil || len(keys) == 0 {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(opCtx), 10*time.Second)
+	defer cancel()
+	for _, key := range keys {
+		if strings.TrimSpace(key) == "" {
+			continue
+		}
+		_ = bucket.Delete(cleanupCtx, key)
+	}
+}
+
 func (s *Server) materializeJavaClasspathCapabilityIfMissing(projectID string, asset *dsl.JavaClasspathAsset) {
 	if s == nil || asset == nil {
 		return
 	}
 	ref, err := url.Parse(strings.TrimSpace(asset.StorageRef))
-	if err != nil || ref.Scheme != "file" || !filepath.IsAbs(ref.Path) {
+	if err != nil || ref.Scheme != "file" || ref.Host != "" || ref.User != nil || ref.RawQuery != "" || ref.Fragment != "" || !filepath.IsAbs(ref.Path) || filepath.Clean(ref.Path) != ref.Path {
 		return
 	}
 	projectDir, err := fileasset.ProjectAssetDir(s.importAssetDir, normalizeProjectID(projectID))

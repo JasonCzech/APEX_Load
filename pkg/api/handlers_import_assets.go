@@ -16,6 +16,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/fileasset"
+	"gocloud.dev/gcerrors"
 )
 
 type importAssetUploadResponse struct {
@@ -252,11 +253,17 @@ func (s *Server) resolveMissingImportAssetFile(rawPath string) (string, error) {
 			return "", nil
 		}
 		var provData []byte
-		if pr, provErr := bucket.NewReader(opCtx, jarKey+javaCompileProvenanceSuffix, nil); provErr == nil {
-			if rawProv, provReadErr := io.ReadAll(io.LimitReader(pr, 1025)); provReadErr == nil && len(rawProv) > 0 && len(rawProv) <= 1024 {
-				provData = rawProv
+		if pr, provErr := bucket.NewReader(opCtx, jarKey+javaCompileProvenanceSuffix, nil); provErr != nil {
+			if gcerrors.Code(provErr) != gcerrors.NotFound {
+				return "", nil
 			}
+		} else {
+			rawProv, provReadErr := io.ReadAll(io.LimitReader(pr, 1025))
 			_ = pr.Close()
+			if provReadErr != nil || len(rawProv) == 0 || len(rawProv) > 1024 {
+				return "", nil
+			}
+			provData = rawProv
 		}
 		if regErr := fileasset.RegisterProjectRoot(s.importAssetDir); regErr != nil {
 			return "", regErr
@@ -297,11 +304,19 @@ func (s *Server) resolveMissingImportAssetFile(rawPath string) (string, error) {
 		}
 		var provData []byte
 		if cand.sidecarSuffix != "" {
-			if pf, provErr := os.Open(cand.path + cand.sidecarSuffix); provErr == nil {
-				if rawProv, provReadErr := io.ReadAll(io.LimitReader(pf, 1025)); provReadErr == nil && len(rawProv) > 0 && len(rawProv) <= 1024 {
-					provData = rawProv
+			if pf, provErr := os.Open(cand.path + cand.sidecarSuffix); provErr != nil {
+				if !os.IsNotExist(provErr) {
+					_ = f.Close()
+					return "", nil
 				}
+			} else {
+				rawProv, provReadErr := io.ReadAll(io.LimitReader(pf, 1025))
 				_ = pf.Close()
+				if provReadErr != nil || len(rawProv) == 0 || len(rawProv) > 1024 {
+					_ = f.Close()
+					return "", nil
+				}
+				provData = rawProv
 			}
 		}
 		if regErr := fileasset.RegisterProjectRoot(s.importAssetDir); regErr != nil {

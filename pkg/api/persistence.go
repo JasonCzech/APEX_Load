@@ -1588,6 +1588,8 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 		if strings.TrimSpace(current.PendingReason) == "" || pendingPromotionReasonMustRemainVisible(persistedReason) {
 			current.PendingReason = persistedReason
 		}
+	} else if pendingPromotionReasonMustRemainVisible(current.PendingReason) {
+		current.PendingReason = ""
 	}
 	current.ExecutionPlanApproval = cloneRunArchiveExecutionPlanApprovalSnapshot(stored.ExecutionPlanApproval)
 	current.ExecutionPlan = cloneTestExecutionPlanLink(stored.ExecutionPlan)

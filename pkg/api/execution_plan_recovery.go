@@ -41,15 +41,18 @@ func unrecoverableSequentialPlanRunError(format string, args ...any) error {
 }
 
 type sequentialPlanRecoveryAction struct {
-	runID     string
-	entry     storage.ExecutionPlanEntry
-	snapshot  storage.ExecutionPlanRunEntry
-	idx       int
-	testID    string
-	test      *ManagedTest
-	leaseTerm executionLeaseTerm
-	launch    bool
-	start     bool
+	runID             string
+	entry             storage.ExecutionPlanEntry
+	snapshot          storage.ExecutionPlanRunEntry
+	idx               int
+	testID            string
+	test              *ManagedTest
+	pendingReason     string
+	authPendingReason string
+	startedAtSet      bool
+	leaseTerm         executionLeaseTerm
+	launch            bool
+	start             bool
 }
 
 // recoverSequentialExecutionPlanRuns rehydrates every durable sequential run
@@ -1126,8 +1129,8 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 	case "RUNNING", "PAUSED", "RESERVED", "SCHEDULED", "STOPPING":
 		return nil
 	case "PENDING":
-		if action.test.StartedAt == nil {
-			if matched, detail := managedTestRequiresSequentialShakeoutManualReview(action.test); matched {
+		if !action.startedAtSet {
+			if matched, detail := pendingReasonsRequireSequentialShakeoutManualReview(nil, action.pendingReason, action.authPendingReason); matched {
 				if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.test.ID, detail, action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
 					if legacyErr := translateLegacyMissingOwnershipError(action, cleanupErr); legacyErr != nil {
 						return legacyErr
@@ -1255,11 +1258,21 @@ func (tr *TestRunner) populateSequentialRecoveryTest(action *sequentialPlanRecov
 	}
 	tr.mu.RLock()
 	action.test = tr.tests[action.testID]
+	action.pendingReason = ""
+	action.authPendingReason = ""
+	action.startedAtSet = false
 	if action.test != nil && strings.TrimSpace(action.snapshot.MaterializationKey) != "" &&
 		strings.TrimSpace(action.test.MaterializationKey) != strings.TrimSpace(action.snapshot.MaterializationKey) {
 		// Never attach a deterministic execution-plan claim to an unrelated test
 		// that later reused/squatted the same UUID.
 		action.test = nil
+	}
+	if action.test != nil {
+		action.pendingReason = action.test.PendingReason
+		if action.test.StartAuthorization != nil {
+			action.authPendingReason = action.test.StartAuthorization.PendingReason
+		}
+		action.startedAtSet = action.test.StartedAt != nil
 	}
 	action.start = isExecutionPlanTestStartableAndUngranted(action.test)
 	tr.mu.RUnlock()

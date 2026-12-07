@@ -8532,5 +8532,419 @@ func (s *oneShotSeqPlanFailStore) UpdateTestStatusIfActiveAndMaterializationKey(
 	return storage.TestStatusTransitionUpdated, nil
 }
 
+type r22QuotaInitFailStore struct {
+	*storage.SQLiteStore
+	failInitRemaining atomic.Int32
+	quotaReason       string
+}
+
+func (s *r22QuotaInitFailStore) SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(
+	record *storage.TestRecord,
+	leaseName, ownerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string,
+) (bool, error) {
+	if record != nil && s.failInitRemaining.Add(-1) >= 0 {
+		return true, &storage.TestQuotaExceededError{Scope: "project_concurrency", Reason: s.quotaReason}
+	}
+	return s.SQLiteStore.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(
+		record, leaseName, ownerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash,
+	)
+}
+
+type r22PinnedPoolStore struct {
+	*wp32LaunchSlotStore
+	pool *storage.FleetPool
+}
+
+func (s *r22PinnedPoolStore) GetFleetPool(id string) (*storage.FleetPool, error) {
+	if s.pool != nil && id == s.pool.ID {
+		cp := *s.pool
+		return &cp, nil
+	}
+	return s.wp32LaunchSlotStore.GetFleetPool(id)
+}
+
+func TestPhase5Round22ReviewRegressions(t *testing.T) {
+	t.Run("long_forwarded_sync_routing_covers_post_session_create_routes", func(t *testing.T) {
+		sessionCreateRoutes := []string{
+			"/api/v1/scripts/debug/sessions",
+			"/api/v1/scripts/replay/sessions",
+			"/api/v1/scripts/browser-replay/sessions",
+			"/api/v1/scripts/debug/concurrency/preflight",
+			"/api/v1/scripts/sc-1/debug/sessions",
+			"/api/v1/scripts/sc-1/replay/sessions",
+			"/api/v1/scripts/sc-1/browser-replay/sessions",
+			"/api/v1/scripts/sc-1/debug/concurrency/preflight",
+		}
+		for _, route := range sessionCreateRoutes {
+			if !isLongForwardedSyncRouteForMethod(http.MethodPost, route) {
+				t.Fatalf("isLongForwardedSyncRouteForMethod(POST, %q) = false, want true", route)
+			}
+			req := httptest.NewRequest(http.MethodPost, route, nil)
+			if !isLongSyncExecutionRequest(req) {
+				t.Fatalf("isLongSyncExecutionRequest(POST %q) = false, want true", route)
+			}
+			if isLongForwardedSyncRouteForMethod(http.MethodGet, route) {
+				t.Fatalf("isLongForwardedSyncRouteForMethod(GET, %q) = true, want false", route)
+			}
+		}
+	})
+
+	t.Run("materializeJavaClasspathCapabilityIfMissing_rejects_malformed_file_urls", func(t *testing.T) {
+		importDir := t.TempDir()
+		if err := fileasset.RegisterProjectRoot(importDir); err != nil {
+			t.Fatal(err)
+		}
+		srv := &Server{importAssetDir: importDir}
+		digest := strings.Repeat("a", 64)
+		capHex := strings.Repeat("b", 64)
+		ns, err := fileasset.ProjectAssetNamespace(storage.DefaultProjectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cleanPath := filepath.Join(importDir, ns, "imp-r22", digest[:2], capHex, digest)
+		malformedRefs := []string{
+			"file://evil-host" + filepath.ToSlash(cleanPath),
+			"file://" + filepath.ToSlash(cleanPath) + "?query=1",
+			"file://" + filepath.ToSlash(cleanPath) + "#frag",
+			"file://" + filepath.ToSlash(filepath.Dir(cleanPath)) + "/./" + digest,
+		}
+		for _, rawRef := range malformedRefs {
+			asset := &dsl.JavaClasspathAsset{
+				Entry:      "app.jar",
+				StorageRef: rawRef,
+				SHA256:     digest,
+				SizeBytes:  16,
+			}
+			srv.materializeJavaClasspathCapabilityIfMissing(storage.DefaultProjectID, asset)
+			if asset.StorageRef != rawRef {
+				t.Fatalf("expected malformed StorageRef %q to remain untouched, got %q", rawRef, asset.StorageRef)
+			}
+		}
+	})
+
+	t.Run("applyStoredManagedTestSnapshot_clears_stale_sticky_PendingReason", func(t *testing.T) {
+		stickyReasons := []string{
+			"waiting for controller capacity",
+			pendingScriptShakeoutManualReviewReasonPrefix + "shakeout failed",
+			pendingCapacityAuthorizationReasonPrefix + "waiting for approval",
+		}
+		for _, reason := range stickyReasons {
+			cur := &ManagedTest{
+				ID:            "t-r22-sticky",
+				Status:        "PENDING",
+				PendingReason: reason,
+				StartAuthorization: &QueuedStartAuthorization{
+					PendingReason: reason,
+				},
+			}
+			stored := &ManagedTest{
+				ID:     "t-r22-sticky",
+				Status: "PENDING",
+			}
+			applyStoredManagedTestSnapshot(cur, stored)
+			if cur.PendingReason != "" {
+				t.Fatalf("expected stale sticky PendingReason %q to clear when stored StartAuthorization has none, got %q", reason, cur.PendingReason)
+			}
+		}
+		ephemeral := &ManagedTest{
+			ID:            "t-r22-ephem",
+			Status:        "PENDING",
+			PendingReason: "waiting for project test slot",
+		}
+		applyStoredManagedTestSnapshot(ephemeral, &ManagedTest{ID: "t-r22-ephem", Status: "PENDING"})
+		if ephemeral.PendingReason != "waiting for project test slot" {
+			t.Fatalf("expected ephemeral PendingReason to be preserved, got %q", ephemeral.PendingReason)
+		}
+	})
+
+	t.Run("promotePendingTestsWithTerm_INITIALIZING_quota_rollback_restores_StartAuthorization_and_clears_durable_PendingReason", func(t *testing.T) {
+		base, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r22-init-quota.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer base.Close()
+		store := &r22QuotaInitFailStore{
+			SQLiteStore: base,
+			quotaReason: "waiting for project test slot",
+		}
+		l := newExecutionLeadership(store, "ctrl-r22-q")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = false
+		tr.durableExecutionFence = true
+		tr.projectStore = store
+		tr.scenarioStore = store
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		storePreflightScript(tr, "r22-http-script", storage.DefaultProjectID)
+		// Hold the single concurrent slot briefly so CreateTest enters PENDING cleanly without starting async.
+		tr.mu.Lock()
+		tr.tests["t-r22-blocker"] = &ManagedTest{ID: "t-r22-blocker", ProjectID: storage.DefaultProjectID, Status: "RUNNING"}
+		tr.mu.Unlock()
+		mt, err := tr.CreateTest(CreateTestRequest{
+			Name:      "R22 Init Quota Rollback",
+			ProjectID: storage.DefaultProjectID,
+			ScriptID:  "r22-http-script",
+			VUsers:    1,
+			Duration:  "1m",
+		})
+		if err != nil {
+			t.Fatalf("CreateTest: %v", err)
+		}
+		stickyReason := "waiting for controller capacity"
+		tr.mu.Lock()
+		delete(tr.tests, "t-r22-blocker")
+		pendingErr := tr.markTestPendingLockedWithExpectedTerm(tr.tests[mt.ID], stickyReason, &term)
+		tr.mu.Unlock()
+		if pendingErr != nil {
+			t.Fatalf("markTestPendingLockedWithExpectedTerm: %v", pendingErr)
+		}
+		store.failInitRemaining.Store(1)
+
+		if err := tr.promotePendingTestsWithTerm(term); err != nil {
+			t.Fatalf("promotePendingTestsWithTerm: %v", err)
+		}
+		tr.mu.RLock()
+		got := tr.tests[mt.ID]
+		gotStatus := got.Status
+		gotPendingReason := got.PendingReason
+		gotAuthPending := ""
+		if got.StartAuthorization != nil {
+			gotAuthPending = got.StartAuthorization.PendingReason
+		}
+		tr.mu.RUnlock()
+		if gotStatus != "PENDING" || gotPendingReason != store.quotaReason {
+			t.Fatalf("in-memory state after rollback = (%q, %q), want (PENDING, %q)", gotStatus, gotPendingReason, store.quotaReason)
+		}
+		if gotAuthPending != "" {
+			t.Fatalf("expected in-memory StartAuthorization.PendingReason cleared after quota fallback, got %q", gotAuthPending)
+		}
+		storedRec, err := store.GetTest(mt.ID)
+		if err != nil || storedRec == nil {
+			t.Fatalf("GetTest: %v", err)
+		}
+		if storedAuth := decodeStoredStartAuthorization(storedRec.StartAuthorization); storedAuth != nil && storedAuth.PendingReason != "" {
+			t.Fatalf("expected durable StartAuthorization.PendingReason cleared after INITIALIZING quota rollback, got %q", storedAuth.PendingReason)
+		}
+	})
+
+	t.Run("hasDueUnboundQueuedRun_ignores_worker_pinned_runs", func(t *testing.T) {
+		now := time.Now().UTC()
+		store := &r22PinnedPoolStore{
+			wp32LaunchSlotStore: newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r22-pinned-due.db")),
+			pool: &storage.FleetPool{
+				ID:            "pool-r22-w1",
+				Name:          "Worker Slot 1",
+				ExecutionSlot: 1,
+				CreatedAt:     now,
+				UpdatedAt:     now,
+			},
+		}
+		tr := NewTestRunner(4, NewHub(), store)
+		tr.scaleOutEnabled = true
+		tr.fleetStore = store
+		tr.scaleOutMaxSlots = 3
+		srv := &Server{store: store, runner: tr, hub: tr.hub, scaleOutEnabled: true}
+
+		tr.mu.Lock()
+		tr.tests["t-r22-worker-pinned"] = &ManagedTest{
+			ID:            "t-r22-worker-pinned",
+			ProjectID:     storage.DefaultProjectID,
+			Status:        "PENDING",
+			PendingReason: "waiting for controller capacity",
+			executionSlot: 0,
+			Assignment:    &GeneratorAssignmentSettings{PoolID: "pool-r22-w1"},
+		}
+		tr.mu.Unlock()
+
+		if srv.hasDueUnboundQueuedRun(now) {
+			t.Fatal("hasDueUnboundQueuedRun returned true for worker-pinned unbound PENDING run")
+		}
+		if !srv.hasPendingControllerCapacityTest() {
+			t.Fatal("hasPendingControllerCapacityTest returned false for worker-pinned PENDING run")
+		}
+	})
+
+	t.Run("late_post_shakeout_pending_wake_and_intended_slot_ignore_non_pending_granted_test", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r22-wake-guard.db"))
+		l := newExecutionLeadership(store, "ctrl-r22-wake")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(4, NewHub(), store, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		srv := &Server{store: store, runner: tr, hub: tr.hub, scaleOutEnabled: true}
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		storePreflightScript(tr, "sc-r22-wake", storage.DefaultProjectID)
+		now := time.Now().UTC()
+		rec := &storage.TestRecord{
+			ID:          "t-r22-granted",
+			RefKey:      "RUN-2202",
+			ProjectID:   storage.DefaultProjectID,
+			Name:        "Already Granted On Slot 3",
+			Status:      "RUNNING",
+			TotalVUsers: 1,
+			Duration:    30,
+			StartTime:   now,
+			Groups: []any{map[string]any{
+				"name":      "g1",
+				"script_id": "sc-r22-wake",
+				"vusers":    1,
+			}},
+		}
+		if err := store.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[rec.ID] = wp32PlacementOverlay{
+			ExecutionSlot:  3,
+			IntendedSlot:   3,
+			PlacementState: "in_window",
+		}
+		store.qmu.Unlock()
+		tr.mu.Lock()
+		tr.tests[rec.ID] = &ManagedTest{
+			ID:             rec.ID,
+			RefKey:         rec.RefKey,
+			ProjectID:      rec.ProjectID,
+			Name:           rec.Name,
+			Status:         "RUNNING",
+			placementState: "in_window",
+			executionSlot:  3,
+			intendedSlot:   3,
+		}
+		tr.mu.Unlock()
+
+		tr.setTestIntendedSlotBestEffort(context.Background(), rec.ID, 1, term)
+		tr.mu.RLock()
+		afterDirect := tr.tests[rec.ID].intendedSlot
+		tr.mu.RUnlock()
+		if afterDirect != 3 {
+			t.Fatalf("setTestIntendedSlotBestEffort mutated in_window intendedSlot to %d, want 3", afterDirect)
+		}
+		// Restore the mock store overlay after setTestIntendedSlotBestEffort (real SQLite/Postgres
+		// guards this with WHERE placement_state IN ('unbound','bound_idle')) before testing wake.
+		store.qmu.Lock()
+		store.placements[rec.ID] = wp32PlacementOverlay{
+			ExecutionSlot:  3,
+			IntendedSlot:   3,
+			PlacementState: "in_window",
+		}
+		store.qmu.Unlock()
+
+		body, err := json.Marshal(promotionWakeRequest{
+			TestID:        rec.ID,
+			Reason:        "post_shakeout_pending",
+			PendingReason: "slot 1 max concurrent tests reached",
+			ExecutionSlot: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wakeReq := httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(body))
+		wakeRec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(wakeRec, wakeReq)
+		srv.backgroundWG.Wait()
+		if wakeRec.Code != http.StatusOK {
+			t.Fatalf("handleInternalPromotionWake status=%d body=%s", wakeRec.Code, wakeRec.Body.String())
+		}
+		tr.mu.RLock()
+		afterWake := tr.tests[rec.ID].intendedSlot
+		tr.mu.RUnlock()
+		if afterWake != 3 {
+			t.Fatalf("late post_shakeout_pending wake mutated RUNNING intendedSlot to %d, want 3", afterWake)
+		}
+		store.qmu.Lock()
+		storeIntended := store.placements[rec.ID].IntendedSlot
+		store.qmu.Unlock()
+		if storeIntended != 3 {
+			t.Fatalf("late post_shakeout_pending wake called SetTestIntendedSlot on RUNNING test, got %d want 3", storeIntended)
+		}
+	})
+
+	t.Run("concurrent_sequential_reconcile_and_pending_updates_are_race_free", func(t *testing.T) {
+		st := newMultiSlotMemoryLeaseStore(t, "r22-race-seq.db")
+		l := newExecutionLeadership(st, "ctrl-r22-race")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(4, NewHub(), st, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.execPlanRunStore = st
+		tr.execPlanScheduleStore = st
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		matKey := "mat-r22-race"
+		rec := &storage.TestRecord{
+			ID:                 "t-r22-race",
+			RefKey:             "RUN-2203",
+			ProjectID:          storage.DefaultProjectID,
+			Name:               "Race Sequential Pending",
+			Status:             "PENDING",
+			PendingSince:       &now,
+			TotalVUsers:        1,
+			Duration:           30,
+			StartTime:          now,
+			MaterializationKey: matKey,
+		}
+		if err := st.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		mt := managedTestFromRecord(rec)
+		tr.mu.Lock()
+		tr.tests[mt.ID] = mt
+		tr.mu.Unlock()
+		tr.seqMu.Lock()
+		tr.seqPlanRuns["epr-r22-race"] = &seqPlanRunState{
+			runID:     "epr-r22-race",
+			planID:    "ep-r22-race",
+			planName:  "R22 Race Plan",
+			projectID: storage.DefaultProjectID,
+			status:    "running",
+			revision:  1,
+			cursor:    0,
+			entries:   []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: "sc-r22", FailurePolicy: "continue"}},
+			statuses:  []storage.ExecutionPlanRunEntry{{Order: 1, ScenarioID: "sc-r22", Status: "running", TestID: mt.ID, MaterializationKey: matKey}},
+			createdAt: now,
+			leaseTerm: term,
+		}
+		tr.seqPlanByTest[mt.ID] = "epr-r22-race"
+		tr.seqMu.Unlock()
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				tr.reconcileSequentialExecutionPlansFromStore()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				tr.mu.Lock()
+				reason := "waiting for project test slot"
+				if i%2 == 0 {
+					reason = "waiting for controller capacity"
+				}
+				_ = tr.markTestPendingLockedWithExpectedTerm(mt, reason, &term)
+				tr.mu.Unlock()
+				tr.refreshPendingQueueMetadata()
+			}
+		}()
+		wg.Wait()
+	})
+}
+
+
 
 
