@@ -12,19 +12,19 @@
   "watched_slot": 1
  },
  "extra_tests": [
-  "4e0d05d6-019f-438a-bf8e-44ad1a78f928"
+  "95f3e03c-e9c0-4df9-8426-e0825b7fb458"
  ],
- "finished_utc": "2026-12-06T18:45:48.565+00:00",
+ "finished_utc": "2026-12-06T23:31:10.732+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T18:29:11.790212627Z",
-   "id": "sha256:887a505d4015ce759044e3aa7fa17f73dd6fd8554da6039354c5745e326c746d",
-   "tag": "apexload-halab-controller:c9f0fd6b1"
+   "created": "2026-12-06T23:20:18.635749419Z",
+   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
+   "tag": "apexload-halab-controller:1743cd489"
   },
   "generator": {
-   "created": "2026-12-06T18:29:44.738539503Z",
-   "id": "sha256:aa8205d3aa9163469f2cde5c8931abd7afc4488a81aa6cdccfee083a7b739f46",
-   "tag": "apexload-halab-generator:c9f0fd6b1"
+   "created": "2026-12-06T23:20:59.405494341Z",
+   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
+   "tag": "apexload-halab-generator:1743cd489"
   }
  },
  "instance": 2,
@@ -47,11 +47,11 @@
  "runner_error": "",
  "scenario": "S07",
  "seed": 20261127,
- "started_utc": "2026-12-06T18:44:44.946+00:00",
- "t0": 1796582702.127041,
- "test_id": "efc78b9a-4eb2-43f3-8f74-9f7dbf65a854",
+ "started_utc": "2026-12-06T23:30:17.514+00:00",
+ "t0": 1796599834.582769,
+ "test_id": "19d849a6-c471-457c-93bd-adf194884c1d",
  "title": "Saturate slot 0: autoscaler opens slot 1, waiting run starts there, standby arrives",
- "tooling_commit": "c9f0fd6b1",
+ "tooling_commit": "1743cd489",
  "tooling_dirty": false,
- "tooling_sha256": "85fbbfd0f73757c0"
+ "tooling_sha256": "34a1c61c7badb243"
 }

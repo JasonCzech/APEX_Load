@@ -17,17 +17,17 @@
   ]
  },
  "extra_tests": [],
- "finished_utc": "2026-12-06T18:49:27.818+00:00",
+ "finished_utc": "2026-12-06T23:36:09.391+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T18:29:11.790212627Z",
-   "id": "sha256:887a505d4015ce759044e3aa7fa17f73dd6fd8554da6039354c5745e326c746d",
-   "tag": "apexload-halab-controller:c9f0fd6b1"
+   "created": "2026-12-06T23:20:18.635749419Z",
+   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
+   "tag": "apexload-halab-controller:1743cd489"
   },
   "generator": {
-   "created": "2026-12-06T18:29:44.738539503Z",
-   "id": "sha256:aa8205d3aa9163469f2cde5c8931abd7afc4488a81aa6cdccfee083a7b739f46",
-   "tag": "apexload-halab-generator:c9f0fd6b1"
+   "created": "2026-12-06T23:20:59.405494341Z",
+   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
+   "tag": "apexload-halab-generator:1743cd489"
   }
  },
  "instance": 2,
@@ -42,22 +42,22 @@
   "created_sessions": [
    [
     "replay",
-    "73cac139-9d46-43ef-9f38-1c181be35335",
+    "1808aa08-a330-47c7-b655-9abe8c80ed07",
     1
    ],
    [
     "replay",
-    "078548f5-8f76-4e2a-8c8a-19f810f060ae",
+    "ae6d88d9-99ee-40fa-8304-60a1f5e13da2",
     1
    ],
    [
     "debug",
-    "16aa463d-a297-4923-8b83-945e50d77992",
+    "52e8109b-8e31-4558-9a91-2f881a0b3c67",
     1
    ],
    [
     "debug",
-    "43f776f1-2b16-4694-a3f4-0c1d30a6964f",
+    "5a2fc7b8-a2ef-4f1a-b2e6-812b255d5c3c",
     1
    ]
   ],
@@ -77,11 +77,11 @@
  "runner_error": "",
  "scenario": "S10",
  "seed": 20261127,
- "started_utc": "2026-12-06T18:48:01.359+00:00",
- "t0": 1796582893.313544,
- "test_id": "f77a22e8-0ab5-467e-8111-a0ec6183ca59",
+ "started_utc": "2026-12-06T23:34:27.478+00:00",
+ "t0": 1796600092.676938,
+ "test_id": "edff8889-04fc-44af-8fd6-b2d27692f380",
  "title": "Kill worker hosting replay/debug sessions: leases swept and freed cleanly",
- "tooling_commit": "c9f0fd6b1",
+ "tooling_commit": "1743cd489",
  "tooling_dirty": false,
- "tooling_sha256": "85fbbfd0f73757c0"
+ "tooling_sha256": "34a1c61c7badb243"
 }

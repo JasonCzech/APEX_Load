@@ -8,19 +8,19 @@
   ]
  },
  "extra_tests": [
-  "dbf52eec-ce51-41bc-aeb6-8dc1c5f0b635"
+  "61d95212-8e03-4b08-aca0-2ed46e775843"
  ],
- "finished_utc": "2026-12-06T22:06:01.018+00:00",
+ "finished_utc": "2026-12-06T23:54:28.601+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T21:50:20.374793046Z",
-   "id": "sha256:d8b0a7cb9d8ac02eb46c3adbcee5816b26ca000252ff2c887464308d4347191c",
-   "tag": "apexload-halab-controller:e1bafd119"
+   "created": "2026-12-06T23:20:18.635749419Z",
+   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
+   "tag": "apexload-halab-controller:1743cd489"
   },
   "generator": {
-   "created": "2026-12-06T21:52:52.851180422Z",
-   "id": "sha256:7c0a32d7d47c20ea9bafdef2fc6434347d9d6e3a61151320c7cd65becc265858",
-   "tag": "apexload-halab-generator:e1bafd119"
+   "created": "2026-12-06T23:20:59.405494341Z",
+   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
+   "tag": "apexload-halab-generator:1743cd489"
   }
  },
  "instance": 2,
@@ -44,11 +44,11 @@
  "runner_error": "",
  "scenario": "S24",
  "seed": 20261127,
- "started_utc": "2026-12-06T22:05:24.740+00:00",
- "t0": 1796594736.4393349,
+ "started_utc": "2026-12-06T23:53:38.399+00:00",
+ "t0": 1796601241.7850611,
  "test_id": "",
  "title": "Annotate, move, and delete a finished test whose worker slot has retired",
- "tooling_commit": "e1bafd119",
+ "tooling_commit": "1743cd489",
  "tooling_dirty": false,
- "tooling_sha256": "c2e8a43921237371"
+ "tooling_sha256": "34a1c61c7badb243"
 }

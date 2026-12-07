@@ -17,19 +17,19 @@
   "watched_slot": 0
  },
  "extra_tests": [
-  "ac85dee4-1ffb-4af9-821a-95cacce0314f"
+  "7348195e-413b-482c-82f4-ca6417b6f0db"
  ],
- "finished_utc": "2026-12-06T18:39:05.053+00:00",
+ "finished_utc": "2026-12-06T23:24:35.084+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T18:29:11.790212627Z",
-   "id": "sha256:887a505d4015ce759044e3aa7fa17f73dd6fd8554da6039354c5745e326c746d",
-   "tag": "apexload-halab-controller:c9f0fd6b1"
+   "created": "2026-12-06T23:20:18.635749419Z",
+   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
+   "tag": "apexload-halab-controller:1743cd489"
   },
   "generator": {
-   "created": "2026-12-06T18:29:44.738539503Z",
-   "id": "sha256:aa8205d3aa9163469f2cde5c8931abd7afc4488a81aa6cdccfee083a7b739f46",
-   "tag": "apexload-halab-generator:c9f0fd6b1"
+   "created": "2026-12-06T23:20:59.405494341Z",
+   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
+   "tag": "apexload-halab-generator:1743cd489"
   }
  },
  "instance": 2,
@@ -42,11 +42,11 @@
  },
  "notes": {
   "combined_archive_fidelity": {
-   "archived": 4976,
-   "received": 4976
+   "archived": 4977,
+   "received": 4977
   },
   "quota_during_concurrent": {
-   "body": "{'message': 'waiting for a global test slot (2 max concurrent tests)', 'pending_reason': 'waiting for a global test slot (2 max concurrent tests)', 'status': 'pending', 'test': {'id': '76a2feb4-16a2-4",
+   "body": "{'message': 'waiting for a global test slot (2 max concurrent tests)', 'pending_reason': 'waiting for a global test slot (2 max concurrent tests)', 'status': 'pending', 'test': {'id': '7945ddd7-5810-4",
    "http": 200,
    "status": "pending",
    "test_status": "PENDING"
@@ -58,11 +58,11 @@
  "runner_error": "",
  "scenario": "S02",
  "seed": 20261127,
- "started_utc": "2026-12-06T18:37:15.013+00:00",
- "t0": 1796582246.6889868,
- "test_id": "2af36a7e-e21b-4d9d-834b-9a7ae41f9034",
+ "started_utc": "2026-12-06T23:22:44.529+00:00",
+ "t0": 1796599376.635303,
+ "test_id": "af70717d-854c-4cdc-a805-87134d64f050",
  "title": "Scale-out 2 slots: SIGKILL primary; worker finishes & new primary mirrors/counts quota",
- "tooling_commit": "c9f0fd6b1",
+ "tooling_commit": "1743cd489",
  "tooling_dirty": false,
- "tooling_sha256": "85fbbfd0f73757c0"
+ "tooling_sha256": "34a1c61c7badb243"
 }

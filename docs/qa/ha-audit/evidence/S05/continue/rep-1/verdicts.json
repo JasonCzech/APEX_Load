@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.132,
-    "docker_api_p50": 0.047,
-    "docker_api_p95": 0.076,
+    "docker_api_max": 0.125,
+    "docker_api_p50": 0.045,
+    "docker_api_p95": 0.065,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 66,
-    "worst_clock_offset": 0.007
+    "ticks": 65,
+    "worst_clock_offset": 0.009
    },
    "status": "PASS",
    "title": "Lab health"
@@ -90,7 +90,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 189,
+    "probes": 186,
     "violations": 0
    },
    "status": "PASS",
@@ -129,17 +129,17 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 2756 requests, the target received 2756 (0.0%); completeness complete 100",
+   "detail": "archive counts 2757 requests, the target received 2757 (0.0%); completeness complete 100",
    "id": "I6",
    "metrics": {
-    "archive_requests": 2756,
+    "archive_requests": 2757,
     "completeness_score": "100",
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.1595525",
+    "p95_ms": "0.7549874999999998",
     "reports_counted": 2,
-    "target_requests": 2756
+    "target_requests": 2757
    },
    "status": "PASS",
    "title": "Result fidelity"
@@ -208,10 +208,10 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.1,
+    "convergence_seconds": 0.4,
     "leadership_changes_after": 0,
     "lease_terms": 1,
-    "quiet_seconds_watched": 13.0
+    "quiet_seconds_watched": 12.0
    },
    "status": "PASS",
    "title": "Convergence"
@@ -220,7 +220,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 13
+    "demand_samples": 12
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -229,7 +229,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 130,
+    "slot_lease_samples": 128,
     "slots_observed": [
      0,
      1
@@ -323,6 +323,6 @@
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 66,
+ "samples": 65,
  "scenario": "S05"
 }

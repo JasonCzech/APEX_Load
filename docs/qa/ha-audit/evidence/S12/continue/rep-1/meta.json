@@ -19,17 +19,17 @@
   "watched_slot": 1
  },
  "extra_tests": [],
- "finished_utc": "2026-12-06T18:52:48.868+00:00",
+ "finished_utc": "2026-12-06T23:39:44.835+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T18:29:11.790212627Z",
-   "id": "sha256:887a505d4015ce759044e3aa7fa17f73dd6fd8554da6039354c5745e326c746d",
-   "tag": "apexload-halab-controller:c9f0fd6b1"
+   "created": "2026-12-06T23:20:18.635749419Z",
+   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
+   "tag": "apexload-halab-controller:1743cd489"
   },
   "generator": {
-   "created": "2026-12-06T18:29:44.738539503Z",
-   "id": "sha256:aa8205d3aa9163469f2cde5c8931abd7afc4488a81aa6cdccfee083a7b739f46",
-   "tag": "apexload-halab-generator:c9f0fd6b1"
+   "created": "2026-12-06T23:20:59.405494341Z",
+   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
+   "tag": "apexload-halab-generator:1743cd489"
   }
  },
  "instance": 2,
@@ -42,11 +42,11 @@
  },
  "notes": {
   "slot0_lease_with_legacy_running": {
-   "db_now": 1796583122.006891,
-   "expires_in": -4.139,
+   "db_now": 1796600337.444777,
+   "expires_in": -5.115,
    "generation": 2,
-   "owner": "controller-1/e1cb3914-3d60-459d-b85c-57aec89acfe6/38c016fc7a8eb60d/1",
-   "renewed_ago": 34.139
+   "owner": "controller-1/36e790f2-843c-4a2e-9b7c-71d9b9f10dd6/3124b6b5dab8fe51/1",
+   "renewed_ago": 35.115
   }
  },
  "policy": "continue",
@@ -55,11 +55,11 @@
  "runner_error": "",
  "scenario": "S12",
  "seed": 20261127,
- "started_utc": "2026-12-06T18:50:38.719+00:00",
- "t0": 1796583089.10583,
- "test_id": "c5c8df3e-94bf-476e-ab27-970adaaed80d",
+ "started_utc": "2026-12-06T23:37:24.910+00:00",
+ "t0": 1796600304.085002,
+ "test_id": "2c523d82-80fe-41f3-9548-d6f88ba817d2",
  "title": "Mixed-version upgrade (68daa63d6 left running + upgraded controllers): Invariant 10 DB guard blocks legacy slot-0 takeover",
- "tooling_commit": "c9f0fd6b1",
+ "tooling_commit": "1743cd489",
  "tooling_dirty": false,
- "tooling_sha256": "85fbbfd0f73757c0"
+ "tooling_sha256": "34a1c61c7badb243"
 }

@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.218,
-    "docker_api_p50": 0.045,
-    "docker_api_p95": 0.06,
+    "docker_api_max": 0.51,
+    "docker_api_p50": 0.053,
+    "docker_api_p95": 0.151,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 84,
-    "worst_clock_offset": 0.003
+    "ticks": 55,
+    "worst_clock_offset": 0.016
    },
    "status": "PASS",
    "title": "Lab health"
@@ -90,7 +90,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 234,
+    "probes": 142,
     "violations": 0
    },
    "status": "PASS",
@@ -127,15 +127,15 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 900 requests, the target received 900 (0.0%); completeness needs_review 85",
+   "detail": "archive counts 900 requests, the target received 900 (0.0%); completeness needs_review 92",
    "id": "I6",
    "metrics": {
     "archive_requests": 900,
-    "completeness_score": "85",
+    "completeness_score": "92",
     "completeness_status": "needs_review",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "0.8900604499999997",
+    "p95_ms": "1.3931753499999997",
     "reports_counted": 1,
     "target_requests": 900
    },
@@ -205,7 +205,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.4,
+    "convergence_seconds": 0.7,
     "leadership_changes_after": 0,
     "lease_terms": 1,
     "quiet_seconds_watched": 4.0
@@ -217,7 +217,7 @@
    "detail": "",
    "id": "I13",
    "metrics": {
-    "demand_samples": 16
+    "demand_samples": 10
    },
    "status": "PASS",
    "title": "Scale-out metrics uniqueness"
@@ -226,7 +226,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 166,
+    "slot_lease_samples": 108,
     "slots_observed": [
      0,
      1
@@ -320,6 +320,6 @@
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 84,
+ "samples": 55,
  "scenario": "S20"
 }

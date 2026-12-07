@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.233,
-    "docker_api_p50": 0.041,
-    "docker_api_p95": 0.066,
+    "docker_api_max": 0.201,
+    "docker_api_p50": 0.058,
+    "docker_api_p95": 0.161,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 97,
-    "worst_clock_offset": 0.009
+    "ticks": 98,
+    "worst_clock_offset": 0.011
    },
    "status": "PASS",
    "title": "Lab health"
@@ -90,7 +90,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 227,
+    "probes": 233,
     "violations": 0
    },
    "status": "PASS",
@@ -119,7 +119,7 @@
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "0.9463951999999998",
+    "p95_ms": "2.5470076999999995",
     "reports_counted": 1,
     "target_requests": 900
    },
@@ -190,7 +190,7 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.6,
+    "convergence_seconds": 0.9,
     "leadership_changes_after": 0,
     "lease_terms": 1,
     "quiet_seconds_watched": 4.0
@@ -211,7 +211,7 @@
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 192,
+    "slot_lease_samples": 194,
     "slots_observed": [
      0,
      1
@@ -296,19 +296,19 @@
   }
  ],
  "measurements": {
-  "admitted_successor": "controller-2",
+  "admitted_successor": "controller-1",
   "baseline_rps": 0,
   "final_status": "COMPLETE",
-  "lease_takeover_seconds": 27.9,
-  "lost_leader": "controller-1",
-  "stop_delay": -0.4,
-  "successor": "controller-2",
-  "takeover_seconds": 28.9,
-  "unobserved_seconds": 1.0
+  "lease_takeover_seconds": 28.9,
+  "lost_leader": "controller-3",
+  "stop_delay": -0.6,
+  "successor": "controller-1",
+  "takeover_seconds": 29.9,
+  "unobserved_seconds": 2.0
  },
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 97,
+ "samples": 98,
  "scenario": "S16"
 }

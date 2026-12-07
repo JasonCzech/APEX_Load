@@ -18,19 +18,19 @@
   "watched_slot": 1
  },
  "extra_tests": [
-  "9a39102d-f7a0-47ec-afbf-7f1da15d6fd3"
+  "7ca76b2d-c323-4f6e-bba5-3af70ccce4d0"
  ],
- "finished_utc": "2026-12-06T18:56:04.853+00:00",
+ "finished_utc": "2026-12-06T23:43:04.063+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T18:29:11.790212627Z",
-   "id": "sha256:887a505d4015ce759044e3aa7fa17f73dd6fd8554da6039354c5745e326c746d",
-   "tag": "apexload-halab-controller:c9f0fd6b1"
+   "created": "2026-12-06T23:20:18.635749419Z",
+   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
+   "tag": "apexload-halab-controller:1743cd489"
   },
   "generator": {
-   "created": "2026-12-06T18:29:44.738539503Z",
-   "id": "sha256:aa8205d3aa9163469f2cde5c8931abd7afc4488a81aa6cdccfee083a7b739f46",
-   "tag": "apexload-halab-generator:c9f0fd6b1"
+   "created": "2026-12-06T23:20:59.405494341Z",
+   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
+   "tag": "apexload-halab-generator:1743cd489"
   }
  },
  "instance": 2,
@@ -53,11 +53,11 @@
  "runner_error": "",
  "scenario": "S14",
  "seed": 20261127,
- "started_utc": "2026-12-06T18:54:08.646+00:00",
- "t0": 1796583261.379657,
- "test_id": "a42620f3-5394-4320-a58a-572e8fb90025",
+ "started_utc": "2026-12-06T23:41:08.731+00:00",
+ "t0": 1796600480.322707,
+ "test_id": "9adffa10-78fb-4fab-9d64-f0fceccd2b3e",
  "title": "PostgreSQL 36s outage across 2 slots: slots step down and adopt cleanly",
- "tooling_commit": "c9f0fd6b1",
+ "tooling_commit": "1743cd489",
  "tooling_dirty": false,
- "tooling_sha256": "85fbbfd0f73757c0"
+ "tooling_sha256": "34a1c61c7badb243"
 }

@@ -17,19 +17,19 @@
   "watched_slot": 1
  },
  "extra_tests": [
-  "cb9aefed-66e4-41df-9b4c-503ccb40f35c"
+  "2cca813d-910e-43d1-ba5d-efc72c98dab4"
  ],
- "finished_utc": "2026-12-06T21:59:47.194+00:00",
+ "finished_utc": "2026-12-06T23:32:23.125+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T21:50:20.374793046Z",
-   "id": "sha256:d8b0a7cb9d8ac02eb46c3adbcee5816b26ca000252ff2c887464308d4347191c",
-   "tag": "apexload-halab-controller:e1bafd119"
+   "created": "2026-12-06T23:20:18.635749419Z",
+   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
+   "tag": "apexload-halab-controller:1743cd489"
   },
   "generator": {
-   "created": "2026-12-06T21:52:52.851180422Z",
-   "id": "sha256:7c0a32d7d47c20ea9bafdef2fc6434347d9d6e3a61151320c7cd65becc265858",
-   "tag": "apexload-halab-generator:e1bafd119"
+   "created": "2026-12-06T23:20:59.405494341Z",
+   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
+   "tag": "apexload-halab-generator:1743cd489"
   }
  },
  "instance": 2,
@@ -47,15 +47,15 @@
   },
   "drain_http": 200,
   "retiring_readiness": {
-   "body": "{'status': 'not_ready', 'reason': 'retiring', 'generated_at': '2026-12-06T21:59:35.167089011Z', 'checks': [{'name': 'controller_lifecycle', 'status': 'not_ready', 'message': 'controller instance is retiring for scale-in'}]}",
+   "body": "{'status': 'not_ready', 'reason': 'retiring', 'generated_at': '2026-12-06T23:32:07.473809595Z', 'checks': [{'name': 'controller_lifecycle', 'status': 'not_ready', 'message': 'controller instance is retiring for scale-in'}]}",
    "http": 503,
-   "service": "controller-2"
+   "service": "controller-3"
   },
   "retiring_slot_in_db": "null",
   "s08_released_and_retiring": {
    "primary": "controller-1",
    "released": true,
-   "retiring_instance_id": "controller-2/eedcaaef-f69a-4ed5-a7ae-b1c1e863b42b"
+   "retiring_instance_id": "controller-3/89aa1015-9d2a-4c16-8461-5eff13c80a1b"
   }
  },
  "policy": "continue",
@@ -64,11 +64,11 @@
  "runner_error": "",
  "scenario": "S08",
  "seed": 20261127,
- "started_utc": "2026-12-06T21:58:40.143+00:00",
- "t0": 1796594340.166785,
- "test_id": "1982632f-5c94-4298-ad68-35f49efa4315",
+ "started_utc": "2026-12-06T23:31:12.836+00:00",
+ "t0": 1796599892.255511,
+ "test_id": "04a6ad66-7701-4842-8b92-38bf2a1a0440",
  "title": "Drain slot 1 while active: stays held until empty, releases, sets retiring 503",
- "tooling_commit": "e1bafd119",
+ "tooling_commit": "1743cd489",
  "tooling_dirty": false,
- "tooling_sha256": "c2e8a43921237371"
+ "tooling_sha256": "34a1c61c7badb243"
 }

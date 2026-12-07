@@ -21,14 +21,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.185,
-    "docker_api_p50": 0.042,
-    "docker_api_p95": 0.065,
+    "docker_api_max": 0.09,
+    "docker_api_p50": 0.043,
+    "docker_api_p95": 0.063,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
     "ticks": 65,
-    "worst_clock_offset": 0.005
+    "worst_clock_offset": 0.01
    },
    "status": "PASS",
    "title": "Lab health"
@@ -90,7 +90,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 140,
+    "probes": 139,
     "violations": 0
    },
    "status": "PASS",
@@ -103,7 +103,7 @@
     "baseline_rps": 64,
     "dip_seconds": 0,
     "longest_dip_seconds": 0,
-    "loss_t": 1796594215.708,
+    "loss_t": 1796599311.3,
     "low_seconds_near_freeze": 0,
     "min_ratio": 0.875,
     "sources": {
@@ -113,8 +113,8 @@
      "10.232.0.24": 31
     },
     "sources_lost": [],
-    "stop_delay": 36.3,
-    "tail_ratio": 1.0,
+    "stop_delay": 35.7,
+    "tail_ratio": 0.998,
     "unobserved_seconds": 26.0,
     "window_seconds": 31,
     "zero_seconds": 0
@@ -130,15 +130,15 @@
    "title": "Load stop"
   },
   {
-   "detail": "archive counts 2760 requests, the target received 2760 (0.0%); completeness needs_review 92",
+   "detail": "archive counts 2760 requests, the target received 2760 (0.0%); completeness complete 95",
    "id": "I6",
    "metrics": {
     "archive_requests": 2760,
-    "completeness_score": "92",
-    "completeness_status": "needs_review",
+    "completeness_score": "95",
+    "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.1455121999999998",
+    "p95_ms": "1.0110354",
     "reports_counted": 2,
     "target_requests": 2760
    },
@@ -151,11 +151,11 @@
    "metrics": {
     "failovers": [
      {
-      "adopted_at": "2026-12-06T21:57:21.29102188Z",
+      "adopted_at": "2026-12-06T23:22:16.48759921Z",
       "adopted_generators": 2,
-      "gap_seconds": 25.64702188,
+      "gap_seconds": 25.21359921,
       "generation": 3,
-      "last_observed_at": "2026-12-06T21:56:55.644Z",
+      "last_observed_at": "2026-12-06T23:21:51.274Z",
       "prior_generation": 2
      }
     ],
@@ -329,15 +329,15 @@
   }
  ],
  "measurements": {
-  "admitted_successor": "controller-1",
+  "admitted_successor": "controller-2",
   "baseline_rps": 64,
   "final_status": "COMPLETE",
-  "lease_takeover_seconds": 25.6,
-  "lost_leader": "controller-2",
+  "lease_takeover_seconds": 25.7,
+  "lost_leader": "controller-3",
   "min_ratio": 0.875,
-  "stop_delay": 36.3,
-  "successor": "controller-1",
-  "takeover_seconds": 27.5,
+  "stop_delay": 35.7,
+  "successor": "controller-2",
+  "takeover_seconds": 26.6,
   "unobserved_seconds": 26.0,
   "zero_seconds": 0
  },

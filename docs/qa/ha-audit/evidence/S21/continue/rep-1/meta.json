@@ -17,17 +17,17 @@
   "watched_slot": 0
  },
  "extra_tests": [],
- "finished_utc": "2026-12-06T19:29:50.312+00:00",
+ "finished_utc": "2026-12-06T23:51:00.433+00:00",
  "images_under_test": {
   "controller": {
-   "created": "2026-12-06T19:17:19.584695214Z",
-   "id": "sha256:363d57d4265647d476f8602552f658ef4110af1441c20d6a271856084354a3f7",
-   "tag": "apexload-halab-controller:d2187841d"
+   "created": "2026-12-06T23:20:18.635749419Z",
+   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
+   "tag": "apexload-halab-controller:1743cd489"
   },
   "generator": {
-   "created": "2026-12-06T19:17:55.734124258Z",
-   "id": "sha256:8662bf901ad8e0915a7d91eb9863fff1b6017bbdddb81694a6b55050ad4bf770",
-   "tag": "apexload-halab-generator:d2187841d"
+   "created": "2026-12-06T23:20:59.405494341Z",
+   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
+   "tag": "apexload-halab-generator:1743cd489"
   }
  },
  "instance": 2,
@@ -45,11 +45,11 @@
  "runner_error": "",
  "scenario": "S21",
  "seed": 20261127,
- "started_utc": "2026-12-06T19:28:27.972+00:00",
- "t0": 1796585320.8646002,
- "test_id": "82f802a2-ca1b-429c-ab71-c2290a76172b",
+ "started_utc": "2026-12-06T23:49:49.019+00:00",
+ "t0": 1796601002.685736,
+ "test_id": "021bc324-00d6-4376-a3a8-859ad3b2704c",
  "title": "Worker acquires slot 1 mid-primary run: primary run untouched",
- "tooling_commit": "d2187841d",
+ "tooling_commit": "1743cd489",
  "tooling_dirty": false,
- "tooling_sha256": "15c1d27564a0f449"
+ "tooling_sha256": "34a1c61c7badb243"
 }
