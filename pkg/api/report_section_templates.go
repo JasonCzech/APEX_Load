@@ -120,6 +120,8 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     th { overflow-wrap: break-word; background: var(--silver); font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--slate); }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     td.nowrap, th.nowrap { overflow-wrap: normal; white-space: nowrap; }
+    /* A captured table's numbers never break inside a figure. */
+    .captured-table td.num { overflow-wrap: normal; white-space: nowrap; }
     tr:last-child td { border-bottom: 0; }
     .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
     .pill.pass, .pill.good { background: var(--good-bg); color: var(--good); }

@@ -69,7 +69,6 @@ import type { HTTPVersionImportMode } from './httpVersionModel'
 import './recordingSharedControls.css'
 import './RecordingStudio.css'
 import { importWarningsText } from './importSaveWarnings'
-import type { RecordingHelpFieldId } from './RecordingHelpPopover'
 
 const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 
@@ -512,7 +511,6 @@ export interface BrowserRecorderControlPanelProps {
   recordingProfileId?: string
   /** The profile's HTTP script level, which preselects the level control. */
   recordingProfileHTTPScriptLevel?: 'url' | 'html'
-  onSelectHelpField?: (fieldId: RecordingHelpFieldId) => void
   onSelectedStepSummaryChange?: (summary: SelectedRecordingStepSummary | null) => void
   onStepSelected?: () => void
   onConversionOptionsChange?: (options: { alsoCreateHTTP: boolean; httpScriptLevel: 'url' | 'html' }) => void

@@ -6446,7 +6446,6 @@ export default function RecordingStudio({
               onEdit={onEdit}
               onSessionStateChange={handleBrowserSessionStateChange}
               onOperationBusyChange={setBrowserPanelOperationBusy}
-              onSelectHelpField={handleSelectHelpField}
               onSelectedStepSummaryChange={setSelectedBrowserStepSummary}
               onStepSelected={handleBrowserStepSelected}
               onConversionOptionsChange={setBrowserConversionOptions}

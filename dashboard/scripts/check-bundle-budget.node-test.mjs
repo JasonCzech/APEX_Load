@@ -221,6 +221,32 @@ test('test execution route forbids a static metric SLA live table chunk but allo
   })
 })
 
+test('test execution route forbids a static report builder chunk (EX3.7)', async () => {
+  const executionRoute = DEFAULT_ROUTE_BUDGETS.filter(budget => budget.id === 'test-execution')
+  const builder = { file: 'assets/ReportBuilder-abc123.js', isDynamicEntry: true }
+  const files = {
+    'assets/TestExecution.js': 'const execution = true;',
+    'assets/ReportBuilder-abc123.js': 'const builder = true;',
+  }
+  const lazyManifest = {
+    'src/components/TestExecution.tsx': { file: 'assets/TestExecution.js', isDynamicEntry: true, dynamicImports: ['src/components/ReportBuilder.tsx'] },
+    'src/components/ReportBuilder.tsx': builder,
+  }
+  await withBundle({ ...files, '.vite/manifest.json': JSON.stringify(lazyManifest) }, async (directory) => {
+    const result = await inspectRouteBudgets(directory, executionRoute)
+    assert.deepEqual(result.violations, [])
+  })
+  const staticManifest = {
+    'src/components/TestExecution.tsx': { file: 'assets/TestExecution.js', isDynamicEntry: true, imports: ['src/components/ReportBuilder.tsx'] },
+    'src/components/ReportBuilder.tsx': builder,
+  }
+  await withBundle({ ...files, '.vite/manifest.json': JSON.stringify(staticManifest) }, async (directory) => {
+    const result = await inspectRouteBudgets(directory, executionRoute)
+    assert.equal(result.violations.length, 1)
+    assert.match(result.violations[0], /ReportBuilder/)
+  })
+})
+
 test('rejects a lazy route importing the shell entry even when assets fit their size limits', async () => {
   const manifest = {
     'index.html': {

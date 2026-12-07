@@ -29,7 +29,7 @@ import { importActionEntries } from './importReviewIssues'
 import ParameterizationReview from './ParameterizationReview'
 import { ImportTransportPanel } from './ImportTransportPanel'
 import ImportExistingScripts from './ImportExistingScripts'
-import type { ImportSaveChoices } from './importReimport'
+import { importMatchesIdentity, type ImportSaveChoices } from './importReimport'
 import SharedImportValues from './SharedImportValues'
 import { importDraftExpiryStatus, protectedImportExpiryLabel, type ReplacedImportSessions } from './protectedImportSession'
 import SecretBindingReview, {
@@ -297,8 +297,12 @@ interface ReviewProps {
   requestedTab?: { tab: ImportReviewTab; revision: number } | null
   /** Importer-specific save target controls offloaded to the right rail when hosted. */
   extraSaveTargets?: ReactNode
+  /** Optional primitive signature for extraSaveTargets so rail updates stay memo-friendly. */
+  extraSaveTargetsKey?: string
   /** Importer-specific conversion reference details offloaded to the right rail when hosted. */
   extraReferenceContent?: ReactNode
+  /** Optional primitive signature for extraReferenceContent so rail updates stay memo-friendly. */
+  extraReferenceKey?: string
   children?: ReactNode
 }
 
@@ -387,7 +391,9 @@ export default function ScriptImportReview({
   externalTabs,
   requestedTab,
   extraSaveTargets,
+  extraSaveTargetsKey,
   extraReferenceContent,
+  extraReferenceKey,
   children,
 }: Props) {
   void _subtitleInline
@@ -899,17 +905,29 @@ export default function ScriptImportReview({
         ? 'warning'
         : 'ready'
 
+  const reimportDisabled = saving || reviewBusy || sharedValuesApplying || credentialAction !== null
+  const existingScriptsKey = existingScripts
+    ? `${existingScripts.labels.join('\0')}::${importMatchesIdentity(existingScripts.choices.matches)}::${existingScripts.labels.map((_, index) => existingScripts.choices.choiceFor(index)).join(',')}`
+    : ''
   const reimportControl = existingScripts?.choices.hasMatches
-    ? <ImportExistingScripts choices={existingScripts.choices} labels={existingScripts.labels} disabled={saving || reviewBusy || sharedValuesApplying || credentialAction !== null} />
+    ? <ImportExistingScripts choices={existingScripts.choices} labels={existingScripts.labels} disabled={reimportDisabled} />
     : null
 
   const offloadToRail = railHost.hosted
+  const railReviewVisible = offloadToRail && railHost.reviewPanelVisible
+  const showInlineWhenCollapsed = !railReviewVisible
   const credentialRecoveryMessage = 'Project-secret values configured during this review remain in Project Secrets independently of script saving. If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.'
   const hasReferencePayload = Boolean(
     (showOriginalDiagnostics && conversionNotes.length > 0)
     || extraReferenceContent
     || onSettingsApplied,
   )
+
+  const conversionNotesKey = showOriginalDiagnostics
+    ? conversionNotes.map(note => `${note.id}:${note.title}:${note.description || ''}`).join('\0')
+    : ''
+  const latestOnCredentialSetupRef = useRef(onCredentialSetup)
+  latestOnCredentialSetupRef.current = onCredentialSetup
 
   usePublishImportReviewRail('base', offloadToRail ? {
     active: true,
@@ -926,7 +944,9 @@ export default function ScriptImportReview({
       keptAsRecordedCredentials: keptAsRecordedCredentialCount,
       requiredDataCount,
       optionalDataCount,
-      onSelectCredentials: credentialsTabHidden ? onCredentialSetup : () => setActiveReviewTab('credentials'),
+      onSelectCredentials: credentialsTabHidden
+        ? (onCredentialSetup ? () => latestOnCredentialSetupRef.current?.() : undefined)
+        : () => setActiveReviewTab('credentials'),
       onSelectData: () => setActiveReviewTab('data'),
       onSelectReview: () => setActiveReviewTab('review'),
     },
@@ -970,6 +990,9 @@ export default function ScriptImportReview({
     requiredDataCount,
     optionalDataCount,
     credentialsTabHidden,
+    Boolean(onCredentialSetup),
+    compactReview,
+    importDraftExpiresAt,
     importDraftExpiry?.label,
     importDraftExpiry?.expired,
     importDraftUrgent,
@@ -978,13 +1001,14 @@ export default function ScriptImportReview({
     importDestination,
     Boolean(onSave),
     Boolean(savedAction),
-    existingScripts,
-    extraSaveTargets,
+    existingScriptsKey,
+    reimportDisabled,
+    extraSaveTargetsKey ?? Boolean(extraSaveTargets),
     visibleSaveDisabledReason,
     hasReferencePayload,
     showOriginalDiagnostics,
-    conversionNotes.length,
-    extraReferenceContent,
+    conversionNotesKey,
+    extraReferenceKey ?? Boolean(extraReferenceContent),
     Boolean(onSettingsApplied),
     script,
   ])
@@ -992,7 +1016,7 @@ export default function ScriptImportReview({
   const actionsInStickyBar = offloadToRail && (tabbed || Boolean(externalTabs))
   const reviewActionsNode = !hideHeaderActions ? (
     <div className="script-import-review-actions">
-      {offloadToRail && railHost.railCollapsed && importDestination && onSave && !savedAction && (
+      {offloadToRail && !railReviewVisible && importDestination && onSave && !savedAction && (
         <button
           type="button"
           className="btn btn-ghost btn-sm script-import-review-destination-pill"
@@ -1067,26 +1091,26 @@ export default function ScriptImportReview({
       {visibleSaveDisabledReason && (
         <div
           id={saveDisabledReasonId}
-          className={offloadToRail && !railHost.railCollapsed ? 'sr-only' : 'script-import-review-save-disabled-reason'}
+          className={railReviewVisible ? 'sr-only' : 'script-import-review-save-disabled-reason'}
           role="status"
         >
           <strong>Why saving is unavailable:</strong> {visibleSaveDisabledReason}
         </div>
       )}
 
-      {!offloadToRail && protectedSessionLabel && (
+      {showInlineWhenCollapsed && protectedSessionLabel && (
         <div className="script-import-review-session" role="status">
           {protectedSessionLabel} Review this draft before the session expires. If it expires, inspect the source again before saving.
         </div>
       )}
 
-      {importDraftExpiry && (!offloadToRail || importDraftExpired || importDraftUrgent) && (
+      {importDraftExpiry && (showInlineWhenCollapsed || importDraftExpired || importDraftUrgent) && (
         <div className="script-import-review-session" role={importDraftExpiry.expired ? 'alert' : 'status'}>
           {compactReview && !importDraftExpiry.expired ? `Draft repair session expires ${formatDateTime(importDraftExpiresAt!, { seconds: true })}.` : importDraftExpiry.label}
         </div>
       )}
 
-      {!offloadToRail && projectSecretsConfiguredForReview && (
+      {showInlineWhenCollapsed && projectSecretsConfiguredForReview && (
         <div className="script-import-review-session script-import-review-credential-recovery" role="status">
           {credentialRecoveryMessage}
         </div>
@@ -1148,7 +1172,7 @@ export default function ScriptImportReview({
 
       </ImportCredentialPlacement>
 
-      {!offloadToRail && showOriginalDiagnostics && conversionNotes.length > 0 && <details className="script-import-review-original-diagnostics" hidden={tabbed && activeReviewTab !== 'review'}><summary>Conversion reference ({conversionNotes.length})</summary><p>Technical converter notes are retained here for traceability. Actionable findings are grouped in Resolve import issues above.</p><ul>{conversionNotes.map(note => <li key={note.id}><strong>{note.title}:</strong> {note.description}</li>)}</ul></details>}
+      {showInlineWhenCollapsed && showOriginalDiagnostics && conversionNotes.length > 0 && <details className="script-import-review-original-diagnostics" hidden={tabbed && activeReviewTab !== 'review'}><summary>Conversion reference ({conversionNotes.length})</summary><p>Technical converter notes are retained here for traceability. Actionable findings are grouped in Resolve import issues above.</p><ul>{conversionNotes.map(note => <li key={note.id}><strong>{note.title}:</strong> {note.description}</li>)}</ul></details>}
 
       <div hidden={!showDataReview}>
       {tabbed && onSettingsApplied && <ImportParameterInventory script={script} allocationPreview={!hostAllocationPreview} />}
@@ -1198,10 +1222,10 @@ export default function ScriptImportReview({
           {previewAside}
         </div>
       )}
-      {!offloadToRail && showPreviewAside && onSettingsApplied && <ImportSourceInventory script={script} />}
+      {showInlineWhenCollapsed && showPreviewAside && onSettingsApplied && <ImportSourceInventory script={script} />}
     </div>
   )
-  const inlineReimport = !offloadToRail ? reimportControl : null
+  const inlineReimport = !railReviewVisible ? reimportControl : null
   const reviewContent = tabbed
     ? <>{inlineReimport}{batchControls}<ImportReviewTabs active={activeReviewTab} onChange={setActiveReviewTab} visibleTabs={credentialsTabHidden ? REVIEW_TABS_WITHOUT_CREDENTIALS : undefined} counts={{ review: groupedReviewIssueCount, ...(credentialsTabHidden ? {} : { credentials: secretBindingRequirements.length }) }} actions={actionsInStickyBar ? reviewActionsNode : undefined}>{content}</ImportReviewTabs></>
     : <>{inlineReimport}{content}</>

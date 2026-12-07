@@ -474,8 +474,8 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
             </label>
             {pacingIsOpenWorkload && <>
               <label data-catalog-path="config.pacing.tps">
-                <span>Arrival target (iterations / second)</span>
-                <input aria-label="Arrival target" type="number" min="0" step="any" value={script.config.pacing?.tps ?? ''} onChange={event => updateField('config.pacing', { ...script.config.pacing, type: 'tps', tps: Number(event.target.value) })} />
+                <span>{runtimeConfigFieldDisplayLabel('config.pacing.tps')}</span>
+                <input aria-label={runtimeConfigFieldDisplayLabel('config.pacing.tps')} type="number" min="0" step="any" value={script.config.pacing?.tps ?? ''} onChange={event => updateField('config.pacing', { ...script.config.pacing, type: 'tps', tps: Number(event.target.value) })} />
               </label>
               <label data-catalog-path="config.run_logic.max_in_flight">
                 <span>{runtimeConfigFieldDisplayLabel('config.run_logic.max_in_flight')}</span>

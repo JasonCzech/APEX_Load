@@ -2061,9 +2061,8 @@
 .script-import-row-extensions {
   font-size: 12px;
   color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .script-create-import-table .script-create-template-tags.compact {

@@ -1,0 +1,13 @@
+.report-block-frame-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 28px;
+  margin-bottom: 4px;
+}
+
+.report-block-frame-status {
+  color: var(--text-muted);
+  font-size: 12px;
+}

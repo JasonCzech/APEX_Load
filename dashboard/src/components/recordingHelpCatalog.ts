@@ -382,4 +382,3 @@ export function resolveRecordingFieldHelp(
   }
   return RECORDING_EXTRA_FIELD_HELP[id]
 }
-

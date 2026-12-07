@@ -1111,7 +1111,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
               unitPlural: 'limits',
               preview: 'Opaque binary decoding and auth bindings',
               items: [
-                { id: 'codec', label: 'Serialized Java object mutation', detail: 'Bounded codec inspection; dynamic class loading requires Java Vuser' },
+                { id: 'codec', label: 'Serialized Java object mutation', detail: 'Bounded codec inspection; dynamic class loading requires the external Java runner' },
               ],
             },
           ],
@@ -1489,6 +1489,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
             onTransportApplied={savedResult ? undefined : (updated, importDraftExpiresAt) => handleParameterizationApplied(updated, [], [], importDraftExpiresAt)}
             transportDiagnostics={result.diagnostics}
             extraReferenceContent={offloadToRail ? <ImportConversionDetails facts={conversionDetailsFacts} /> : undefined}
+            extraReferenceKey={offloadToRail ? conversionDetailsFacts.map(fact => `${fact.label}:${fact.value}`).join('|') : undefined}
             onSettingsBusyChange={setSettingsEditing}
             onSettingsApplied={updated => handleParameterizationApplied(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [], updated.script.metadata?.import?.preserved?.replay_preflight as ReplayPreflight | undefined)}
             settingsDisabled={Boolean(savedResult)}
@@ -1523,7 +1524,7 @@ export default function SampleScriptImport({ initialFiles, projectId, folderId, 
               </div>
             )}
 
-            {!offloadToRail && <ImportConversionDetails facts={conversionDetailsFacts} />}
+            {(!offloadToRail || !railHost.reviewPanelVisible) && <ImportConversionDetails facts={conversionDetailsFacts} />}
           </ScriptImportReview>
         </div>
       )}

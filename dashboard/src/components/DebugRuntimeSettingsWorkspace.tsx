@@ -97,7 +97,13 @@ export default function DebugRuntimeSettingsWorkspace({
     const element = target instanceof HTMLElement ? target : null
     const tagged = element?.closest<HTMLElement>('[data-catalog-path], [data-override-path]')
     if (tagged?.dataset.catalogPath) {
-      onSelectField(tagged.dataset.catalogPath)
+      const raw = tagged.dataset.catalogPath
+      if (raw === 'protocol' || raw === 'version') {
+        onSelectField(raw)
+        return
+      }
+      const field = runtimeConfigField(raw)
+      onSelectField(field ? field.path : null)
       return
     }
     if (tagged?.dataset.overridePath) {

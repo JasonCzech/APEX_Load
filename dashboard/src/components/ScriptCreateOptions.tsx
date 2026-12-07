@@ -1241,8 +1241,13 @@ export default function ScriptCreateOptions({
             </div>
             {importSurfaceCategories.length > 0 && (
               <TabList className="script-create-category-tabs" role="tablist" aria-label="Import source categories">
-                {importCategoryTabs.map(tab => {
-                  const selected = activeImportCategory === tab.id && !sourceQuery.trim()
+                {importCategoryTabs.map((tab, tabIndex) => {
+                  const queryActive = Boolean(sourceQuery.trim())
+                  const selected = activeImportCategory === tab.id && !queryActive
+                  const focusableWhenSearching = queryActive && (
+                    activeImportCategory === tab.id
+                    || (!importCategoryTabs.some(candidate => candidate.id === activeImportCategory) && tabIndex === 0)
+                  )
                   return (
                     <button
                       key={tab.id}
@@ -1250,10 +1255,10 @@ export default function ScriptCreateOptions({
                       type="button"
                       role="tab"
                       aria-selected={selected}
-                      aria-controls={selected ? `${idPrefix}-import-table-panel` : undefined}
+                      aria-controls={`${idPrefix}-import-table-panel`}
                       className={selected ? 'active' : ''}
                       data-help-topic={`import.cat:${tab.id}`}
-                      tabIndex={selected ? 0 : -1}
+                      tabIndex={selected || focusableWhenSearching ? 0 : -1}
                       onClick={() => {
                         setImportCategory(tab.id)
                         if (sourceQuery) setSourceQuery('')
@@ -1279,6 +1284,11 @@ export default function ScriptCreateOptions({
             )}
             <div
               id={`${idPrefix}-import-table-panel`}
+              role="tabpanel"
+              aria-labelledby={!sourceQuery.trim() && importSurfaceCategories.length > 0
+                ? `${idPrefix}-import-cat-tab-${activeImportCategory.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`
+                : undefined}
+              aria-label={sourceQuery.trim() || importSurfaceCategories.length === 0 ? 'Matching import sources' : undefined}
               className="script-create-import-panel"
             >
               {importSurfacesLoading && <div className="script-create-empty">Loading import sources…</div>}

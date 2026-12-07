@@ -2852,7 +2852,15 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
         ...(confirmationWarnings.length ? { warnings: confirmationWarnings, scriptWarnings: confirmationScriptWarnings } : {}),
       }
     : savedResult
-  const showAsyncAPIInRail = offloadToRail && !railHost.railCollapsed && Boolean(result && asyncAPIMultiScript)
+  const showAsyncAPIInRail = offloadToRail && railHost.reviewPanelVisible && Boolean(result && asyncAPIMultiScript)
+  const latestAsyncAPIRailCallbacksRef = useRef({
+    saveAll: handleSaveAllAsyncAPIScripts,
+    select: selectAsyncAPIReviewScript,
+  })
+  latestAsyncAPIRailCallbacksRef.current = {
+    saveAll: handleSaveAllAsyncAPIScripts,
+    select: selectAsyncAPIReviewScript,
+  }
   usePublishImportReviewRail(
     'host',
     showAsyncAPIInRail
@@ -2863,7 +2871,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
             countLabel: String(generatedScripts.length),
             listAriaLabel: 'Generated AsyncAPI scripts',
             selectedId: String(selectedScriptIndex),
-            onSelectById: (id: string) => selectAsyncAPIReviewScript(Number(id)),
+            onSelectById: (id: string) => latestAsyncAPIRailCallbacksRef.current.select(Number(id)),
             items: visibleAsyncAPIScripts.map((script, visibleIndex) => {
               const index = asyncAPIScriptPageStart + visibleIndex
               return {
@@ -2873,7 +2881,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 statusLabel: asyncAPISavedScripts[index] ? 'Saved' : undefined,
                 selected: index === selectedScriptIndex,
                 disabled: saveAllPreparing || saveTask.pending || reviewMutationBusy,
-                onSelect: () => selectAsyncAPIReviewScript(index),
+                onSelect: () => latestAsyncAPIRailCallbacksRef.current.select(index),
               }
             }),
             pagination: generatedScripts.length > ASYNCAPI_SCRIPT_PAGE_SIZE ? {
@@ -2883,8 +2891,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               nextLabel: 'Next scripts',
               prevDisabled: saveAllPreparing || saveTask.pending || reviewMutationBusy || asyncAPIScriptPageStart === 0,
               nextDisabled: saveAllPreparing || saveTask.pending || reviewMutationBusy || asyncAPIScriptPageStart + ASYNCAPI_SCRIPT_PAGE_SIZE >= generatedScripts.length,
-              onPrev: () => selectAsyncAPIReviewScript(Math.max(0, asyncAPIScriptPageStart - ASYNCAPI_SCRIPT_PAGE_SIZE), true),
-              onNext: () => selectAsyncAPIReviewScript(asyncAPIScriptPageStart + ASYNCAPI_SCRIPT_PAGE_SIZE, true),
+              onPrev: () => latestAsyncAPIRailCallbacksRef.current.select(Math.max(0, asyncAPIScriptPageStart - ASYNCAPI_SCRIPT_PAGE_SIZE), true),
+              onNext: () => latestAsyncAPIRailCallbacksRef.current.select(asyncAPIScriptPageStart + ASYNCAPI_SCRIPT_PAGE_SIZE, true),
             } : undefined,
           },
           extraTargets: (
@@ -2892,7 +2900,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               <button
                 className="btn btn-secondary btn-sm"
                 type="button"
-                onClick={handleSaveAllAsyncAPIScripts}
+                onClick={() => void latestAsyncAPIRailCallbacksRef.current.saveAll()}
                 disabled={importDraftExpired || asyncAPIPendingScriptIndices.length === 0 || saveTask.pending || saveAllPreparing || reviewMutationBusy || Boolean(asyncAPISaveAllDisabledReason)}
                 aria-describedby={asyncAPISaveAllDisabledReason ? 'asyncapi-save-all-disabled-reason' : undefined}
                 title={importDraftExpired
@@ -2913,6 +2921,9 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
     [
       showAsyncAPIInRail,
       result,
+      projectId,
+      folderId,
+      saveChoices,
       selectedScriptIndex,
       asyncAPIScriptPageStart,
       asyncAPISavedScripts,
@@ -2928,7 +2939,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
 
   const openAPISaveTargetBlock = kind === 'openapi' ? (
     <div className="sample-import-review-block">
-      <h4>Save Target</h4>
+      <h4>Save target</h4>
       <div className="sample-import-grid">
         <label className="sample-import-field">
           <span>Mode</span>
@@ -2995,7 +3006,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               </button>
             </nav>
             <label className="sample-import-field">
-              <span>Replace Mode</span>
+              <span>Replace mode</span>
               <select value={openAPIReplaceMode} disabled={saveTargetLocked} onChange={event => setOpenAPIReplaceMode(event.target.value as 'full' | 'merge_by_operation_id')}>
                 <option value="full">Full replacement</option>
                 <option value="merge_by_operation_id">Merge by operation id</option>
@@ -3009,7 +3020,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
 
   const postmanSaveTargetBlock = kind === 'postman' ? (
     <div className="sample-import-review-block">
-      <h4>Save Target</h4>
+      <h4>Save target</h4>
       <div className="sample-import-grid">
         <label className="sample-import-field">
           <span>Mode</span>
@@ -3201,11 +3212,11 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
           {kind === 'asyncapi' && (
             <>
               <label className="sample-import-field" data-help-topic="import.asyncapi_brokers">
-                <span>Broker Override</span>
+                <span>Broker override</span>
                 <input value={asyncAPIBrokers} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIBrokers(event.target.value) }} placeholder="broker-a:9092, broker-b:9092" />
               </label>
               <label className="sample-import-field" data-help-topic="import.asyncapi_channels">
-                <span>Channel Filter</span>
+                <span>Channel filter</span>
                 <input value={asyncAPIChannels} disabled={sourceMutationLocked} onChange={event => { invalidateConversionSource(); setAsyncAPIChannels(event.target.value) }} placeholder="orders.created, payments.*" />
               </label>
               <label className="sample-import-field" data-help-topic="import.asyncapi_serialization">
@@ -3270,7 +3281,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 {duplicateHARWarning && !result && <p className="sample-import-warning" role="status">{duplicateHARWarning}</p>}
               </div>
               <label className="sample-import-field" data-help-topic="import.har_retention_days">
-                <span>Retention Days</span>
+                <span>Retention days</span>
                 <input type="number" min={1} value={retentionDays} disabled={sourceMutationLocked} onChange={event => { stageConversionOptionChange(); setRetentionDays(Math.max(1, Number(event.target.value) || 1)) }} />
               </label>
               <label className="sample-toggle sample-import-span-2" data-help-topic="import.har_include_static">
@@ -3390,7 +3401,11 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
             tabbed
             requestedTab={requestedReviewTab}
             extraSaveTargets={offloadToRail && (openAPISaveTargetBlock || postmanSaveTargetBlock) ? <>{openAPISaveTargetBlock}{postmanSaveTargetBlock}</> : undefined}
+            extraSaveTargetsKey={offloadToRail && (kind === 'openapi' || kind === 'postman')
+              ? `${kind}:${openAPISaveMode}:${openAPIReplaceMode}:${openAPIReplaceTarget.search}:${openAPIReplaceTarget.scriptId}:${openAPIReplaceTarget.offset}:${openAPIReplaceTarget.count}:${openAPIReplaceTarget.scripts.map(s => s.id).join(',')}:${postmanSaveMode}:${postmanReplaceTarget.search}:${postmanReplaceTarget.scriptId}:${postmanReplaceTarget.offset}:${postmanReplaceTarget.count}:${postmanReplaceTarget.scripts.map(s => s.id).join(',')}:${saveTargetLocked}:${Boolean(saveChoices.updateTargetFor(selectedScriptIndex))}`
+              : undefined}
             extraReferenceContent={offloadToRail && kind !== 'har' ? <ImportConversionDetails facts={conversionDetailsFacts} /> : undefined}
+            extraReferenceKey={offloadToRail && kind !== 'har' ? conversionDetailsFacts.map(fact => `${fact.label}:${fact.value}`).join('|') : undefined}
             existingScripts={{ choices: saveChoices, labels: generatedScripts.map(script => script.name) }}
             batchControls={!showAsyncAPIInRail ? <> {kind === 'asyncapi' && generatedScripts.length > 1 && (
               <div className="sample-import-review-block">
@@ -3686,8 +3701,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 )}
               </div>
             )}
-            {!offloadToRail && openAPISaveTargetBlock}
-            {!offloadToRail && postmanSaveTargetBlock}
+            {(!offloadToRail || !railHost.reviewPanelVisible) && openAPISaveTargetBlock}
+            {(!offloadToRail || !railHost.reviewPanelVisible) && postmanSaveTargetBlock}
 
             {kind === 'har' && reviewedScript && (
               <HarCorrelationStudio
@@ -3886,7 +3901,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 ) : null}
               </div>
             )}
-            {!offloadToRail && kind !== 'har' && (
+            {(!offloadToRail || !railHost.reviewPanelVisible) && kind !== 'har' && (
               <ImportConversionDetails facts={conversionDetailsFacts} />
             )}
           </ScriptImportReview>

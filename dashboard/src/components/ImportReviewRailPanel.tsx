@@ -265,10 +265,11 @@ export default function ImportReviewRailPanel({ data }: ImportReviewRailPanelPro
         <ScriptSwitcherCard section={lanesSection} testId="import-rail-lanes" />
       )}
 
-      {(destination || extraTargets || saveDisabledReason || credentialRecoveryNote) && (
+      {(destination || extraTargets || data.secondaryTargets || saveDisabledReason || credentialRecoveryNote) && (
         <article className="settings-companion-card import-review-rail-card" data-testid="import-rail-save">
           {destination && <div className="import-review-rail-destination">{destination}</div>}
           {extraTargets && <div className="import-review-rail-targets">{extraTargets}</div>}
+          {data.secondaryTargets && <div className="import-review-rail-targets">{data.secondaryTargets}</div>}
           {saveDisabledReason && (
             <div className="import-review-rail-disabled-reason" role="status">
               <strong>Why saving is unavailable:</strong> {saveDisabledReason}

@@ -207,7 +207,7 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
           },
         }
       : null,
-    [offloadToRail, Boolean(review), groupedReviewIssueCount, review?.package, review?.execution_posture?.posture, reviewIssues.length, files.length, sourceText.length],
+    [offloadToRail, review, groupedReviewIssueCount, reviewIssues.length, files.length, sourceText.length],
   )
 
   return (
@@ -302,7 +302,7 @@ export default function OracleEBusinessReviewImport({ projectId, onClose, onOper
             <p className="import-settings-hint" role="status">
               Review only — this report inspects enterprise package signals without creating a script. Use an executable importer to create a draft and attach replay evidence.
             </p>
-            {!offloadToRail && (
+            {(!offloadToRail || !railHost.reviewPanelVisible) && (
               <ImportConversionDetails title="Source details" description="Source inventory from this review. Execution posture and required follow-up are shown separately." facts={sourceDetailsFacts} />
             )}
             <ImportIssueWorkspace issues={reviewIssues} navigableTabs={['review']} />

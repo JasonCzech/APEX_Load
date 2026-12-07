@@ -384,6 +384,30 @@ describe('ImportRightRail', () => {
     expect(container.querySelector('#import-right-rail-tab-review')).toBeNull()
     expect(container.querySelector('#import-right-rail-tab-help')?.getAttribute('aria-selected')).toBe('true')
   })
+
+  it('renders both base and host extraTargets together when both layers publish save targets', async () => {
+    await import('./ImportReviewRailPanel')
+    const store = createImportReviewRailStore()
+    await act(async () => {
+      root.render(<ImportRightRailWithStore sourceKey="asyncapi" store={store} />)
+      store.setLayer('base', {
+        active: true,
+        extraTargets: <div data-testid="base-reimport-choices">Imported before</div>,
+      })
+      store.setLayer('host', {
+        active: true,
+        extraTargets: <div data-testid="host-save-remaining">Save remaining</div>,
+      })
+      await Promise.resolve()
+    })
+
+    await vi.waitFor(() => {
+      const saveCard = container.querySelector('[data-testid="import-rail-save"]')
+      expect(saveCard).not.toBeNull()
+      expect(saveCard?.querySelector('[data-testid="base-reimport-choices"]')).not.toBeNull()
+      expect(saveCard?.querySelector('[data-testid="host-save-remaining"]')).not.toBeNull()
+    })
+  })
 })
 
 function ImportRightRailWithStore({

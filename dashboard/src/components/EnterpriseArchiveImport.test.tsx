@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../hooks/apiClient'
 import EnterpriseArchiveImport from './EnterpriseArchiveImport'
 import ImportRightRail from './ImportRightRail'
-import { ImportCoverageContext, type ImportCoverageData } from './importRightRailState'
+import {
+  createImportReviewRailStore,
+  ImportCoverageContext,
+  ImportReviewRailHostContext,
+  ImportReviewRailStoreContext,
+  type ImportCoverageData,
+} from './importRightRailState'
 import { storedZipFixture } from '../test/zipFixture'
 import { setCachedDslParameterCatalog } from './dslParameterCatalog'
 import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
@@ -10336,6 +10342,124 @@ describe('EnterpriseArchiveImport', () => {
       const alertText = view.querySelector('[role="alert"]')?.textContent || ''
       expect(alertText).toContain('100.0 MB')
       expect(alertText).toContain('combined')
+    } finally {
+      await act(async () => viewRoot.unmount())
+      view.remove()
+    }
+  })
+
+  it('refreshes hosted right-rail ImportConversionDetails actions when folderId and queue items change', async () => {
+    await import('./ImportReviewRailPanel')
+    const view = document.createElement('div')
+    document.body.appendChild(view)
+    const viewRoot = createRoot(view)
+    try {
+      const store = createImportReviewRailStore()
+      const onEditInitial = vi.fn()
+      const onEditReplaced = vi.fn()
+      const archiveA = new File([storedZipFixture(['First.usr'])], 'First.usz', { type: 'application/octet-stream' })
+      const archiveB = new File([storedZipFixture(['Second.usr'])], 'Second.usz', { type: 'application/octet-stream' })
+      const initialArchiveFiles = [archiveA, archiveB]
+      apiMock.validateEnterpriseArchiveImport
+        .mockResolvedValueOnce(
+          executableEnterpriseResult(
+            { name: 'First', protocol: 'http', actions: [{ name: 'Home' }] },
+            {
+              unsupported_elements: ['lr_custom_fn'],
+              review_sections: [
+                {
+                  key: 'unsupported_elements',
+                  title: 'Unsupported Elements',
+                  severity: 'warning',
+                  summary: 'Custom C calls need review.',
+                  items: ['lr_custom_fn'],
+                },
+              ],
+              repair_suggestions: [
+                {
+                  id: 'rep-1',
+                  category: 'unsupported',
+                  severity: 'warning',
+                  title: 'Replace lr_custom_fn',
+                  description: 'Unsupported custom call.',
+                  action: 'Edit in Visual Editor.',
+                  target_action: 'Home',
+                },
+              ],
+            },
+          ),
+        )
+        .mockRejectedValueOnce(new Error('Corrupt archive'))
+
+      function HostedEnterpriseHarness({ folderId, onEdit }: { folderId: string | null; onEdit: typeof onEditInitial }) {
+        return (
+          <ImportReviewRailStoreContext.Provider value={store}>
+            <ImportReviewRailHostContext.Provider value={{ hosted: true, railCollapsed: false, reviewPanelVisible: true, openRailReview: vi.fn(), destinationLabel: folderId || 'Project root' }}>
+              <div className="scripts-import-layout">
+                <EnterpriseArchiveImport initialFiles={initialArchiveFiles} projectId="project-1" folderId={folderId} onEdit={onEdit} />
+                <ImportRightRail
+                  sourceKey="enterprise_archive"
+                  collapsed={false}
+                  onToggleCollapsed={vi.fn()}
+                  activeTab="review"
+                  onSelectTab={vi.fn()}
+                  reviewRailStore={store}
+                />
+              </div>
+            </ImportReviewRailHostContext.Provider>
+          </ImportReviewRailStoreContext.Provider>
+        )
+      }
+
+      await act(async () => {
+        viewRoot.render(<HostedEnterpriseHarness folderId={null} onEdit={onEditInitial} />)
+      })
+      await settle(() => view.querySelectorAll('.lr-file-row').length === 2)
+      await clickImportAction(view, 'Validate Only')
+      await settle(() => view.querySelectorAll('#import-right-rail-panel-review [data-testid="import-rail-scripts"] .lr-file-row').length === 2)
+
+      // Ensure First.usz is selected and its ImportConversionDetails renders in the right rail
+      const firstRowBtn = Array.from(view.querySelectorAll<HTMLButtonElement>('#import-right-rail-panel-review [data-testid="import-rail-scripts"] .lr-file-row-select'))
+        .find(btn => btn.textContent?.includes('First.usz'))!
+      await clickButton(firstRowBtn)
+      await settle(() => Boolean(view.querySelector('#import-right-rail-panel-review [data-testid="import-rail-extra-reference"]')))
+
+      // Replace onEdit WITHOUT changing folderId, options, or queue items (extraReferenceKey stays unchanged),
+      // and click Converter assessments -> Open Imported Script In Editor to verify getReviewSectionActions uses latestConversionDetailsActionsRef
+      await act(async () => {
+        viewRoot.render(<HostedEnterpriseHarness folderId={null} onEdit={onEditReplaced} />)
+      })
+      const railRef = view.querySelector<HTMLElement>('#import-right-rail-panel-review [data-testid="import-rail-extra-reference"]')!
+      const converterAssessmentsDetails = Array.from(railRef.querySelectorAll('details'))
+        .find(d => d.querySelector('summary')?.textContent?.includes('Converter assessments'))!
+      expect(converterAssessmentsDetails).toBeTruthy()
+      const assessmentOpenScriptBtn = Array.from(converterAssessmentsDetails.querySelectorAll<HTMLButtonElement>('button'))
+        .find(btn => btn.textContent?.trim() === 'Open Imported Script In Editor')!
+      expect(assessmentOpenScriptBtn).toBeTruthy()
+      await clickButton(assessmentOpenScriptBtn)
+      await settle(() => onEditReplaced.mock.calls.length === 1)
+      expect(onEditInitial).not.toHaveBeenCalled()
+
+      // Update folderId AND remove the failed Second.usz sibling while keeping First.usz mounted and active
+      onEditReplaced.mockClear()
+      await act(async () => {
+        viewRoot.render(<HostedEnterpriseHarness folderId="folder-77" onEdit={onEditReplaced} />)
+      })
+      const removeSecondBtn = view.querySelector<HTMLButtonElement>('#import-right-rail-panel-review button[aria-label="Remove Second.usz"]')!
+      expect(removeSecondBtn).toBeTruthy()
+      await clickButton(removeSecondBtn)
+      await settle(() => view.querySelectorAll('#import-right-rail-panel-review [data-testid="import-rail-scripts"] .lr-file-row').length === 1)
+
+      const openScriptBtn = Array.from(railRef.querySelectorAll<HTMLButtonElement>('button'))
+        .find(btn => btn.textContent?.trim() === 'Open Imported Script In Editor')!
+      expect(openScriptBtn).toBeTruthy()
+      await clickButton(openScriptBtn)
+      await settle(() => onEditReplaced.mock.calls.length === 1)
+
+      // Verify the editor approval callback registered by the rail button enforces the updated folderId ('folder-77')
+      const onEditorQueued = onEditReplaced.mock.calls[0][3] as (approval: { sessionId: string; name: string; projectId: string; folderId: string | null }) => boolean
+      expect(onEditorQueued({ sessionId: 's-stale', name: 'First', projectId: 'project-1', folderId: null })).toBe(false)
+      expect(onEditorQueued({ sessionId: 's-fresh', name: 'First', projectId: 'project-1', folderId: 'folder-77' })).toBe(true)
     } finally {
       await act(async () => viewRoot.unmount())
       view.remove()

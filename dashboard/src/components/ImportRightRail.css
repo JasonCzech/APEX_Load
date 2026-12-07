@@ -546,7 +546,6 @@
 .import-review-rail-facts-grid dt {
   color: var(--text-muted);
   font-size: 10.5px;
-  text-transform: capitalize;
 }
 
 .import-review-rail-facts-grid dd {
@@ -577,7 +576,7 @@
   max-width: 100%;
   overflow-x: hidden;
   border-radius: 8px;
-  border: 1px solid var(--border-subtle, var(--border-color));
+  border: 1px solid var(--border-subtle);
   background: var(--bg-secondary);
   padding: 8px 10px;
   font-size: 12px;

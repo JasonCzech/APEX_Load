@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import './DebugSessionOverridesPanel.css'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
+import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { RuntimeSettingsEditor } from './runtime-settings/RuntimeSettingsEditor'
 import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
 import {
@@ -366,6 +367,25 @@ export default function DebugSessionOverridesPanel({
     [effectiveMultiVUser, overrides],
   )
 
+  const selectCatalogPath = (path: string) => {
+    if (path === 'http.headers' || path.startsWith('http.headers.') || path === 'http.default_headers') {
+      onSelectField?.(runtimeConfigField('config.http.default_headers') ? 'config.http.default_headers' : null)
+      return
+    }
+    let candidate = path.startsWith('config.') ? path : `config.${path}`
+    while (candidate.includes('.')) {
+      const field = runtimeConfigField(candidate)
+      if (field) {
+        onSelectField?.(field.path)
+        return
+      }
+      const dot = candidate.lastIndexOf('.')
+      if (dot <= 'config'.length) break
+      candidate = candidate.slice(0, dot)
+    }
+    onSelectField?.(null)
+  }
+
   const renderSpecField = (spec: DebugOverrideFieldSpec) => {
     const blockedReason = fieldBlockedReason(spec)
     const emulationOwns = spec.path === 'http.user_agent' && Boolean(emulatedUserAgent)
@@ -373,8 +393,8 @@ export default function DebugSessionOverridesPanel({
     return (
       <div
         key={spec.path}
-        onFocusCapture={() => onSelectField?.(spec.path)}
-        onClickCapture={() => onSelectField?.(spec.path)}
+        onFocusCapture={() => selectCatalogPath(spec.path)}
+        onClickCapture={() => selectCatalogPath(spec.path)}
       >
         <RuntimeOverrideField
           path={spec.path}
@@ -451,8 +471,8 @@ export default function DebugSessionOverridesPanel({
               <div
                 className="full-width debug-session-header-overrides"
                 data-catalog-path="config.http.default_headers"
-                onFocusCapture={() => onSelectField?.('http.default_headers')}
-                onClickCapture={() => onSelectField?.('http.default_headers')}
+                onFocusCapture={() => selectCatalogPath('http.default_headers')}
+                onClickCapture={() => selectCatalogPath('http.default_headers')}
               >
                 <span>{DEBUG_HEADER_EDITOR_LABEL}</span>
                 {headerRows.map(row => {

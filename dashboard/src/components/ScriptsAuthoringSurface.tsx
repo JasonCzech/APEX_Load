@@ -125,6 +125,7 @@ function createOptionsSurface(
   const effectiveHostInfo: ImportReviewRailHostInfo = railHostInfo ?? {
     hosted: hasRail,
     railCollapsed: rightRailCollapsed,
+    reviewPanelVisible: hasRail && !rightRailCollapsed,
     openRailReview: () => {},
     destinationLabel,
   }
@@ -335,7 +336,7 @@ function ScriptsAuthoringContent({
       onSelectedLabelChange={setDestinationFolderLabel}
     />
   )
-  const railDestinationFolderControl = (
+  const railDestinationFolderControl = useMemo(() => (
     <ImportDestinationFolder
       variant="rail"
       projectId={projectId}
@@ -346,7 +347,15 @@ function ScriptsAuthoringContent({
       suggestedName={suggestedFolderName}
       onSelectedLabelChange={setDestinationFolderLabel}
     />
-  )
+  ), [
+    destinationFolderId,
+    importOperationBusy,
+    projectId,
+    setDestinationFolderId,
+    setDestinationFolderLabel,
+    setDestinationOperationBusy,
+    suggestedFolderName,
+  ])
   // Empty string is "project root"; the save APIs expect null rather than "".
   const destinationFolderValue = destinationFolderId || null
   // An edited script's folder comes from the library list; when it is not
@@ -358,17 +367,24 @@ function ScriptsAuthoringContent({
     : libraryScripts.filter(script => script.id !== editingId && (script.folder_id || null) === (nameFolder || null)).map(script => script.name)
   const { collapsed: railCollapsed, toggleCollapsed: toggleRailCollapsed, activeTab: railTab, selectTab: selectRailTab, openRailReview } = useImportRightRailState()
   const [reviewedHelp, setReviewedHelp] = useState<ImportReviewedHelpState>({ script: null, surface: 'imported-metadata' })
+  const publishReviewedHelp = useCallback((next: ImportReviewedHelpState) => {
+    setReviewedHelp(prev => (prev.script === next.script && prev.surface === next.surface ? prev : next))
+  }, [])
   const [importCoverage, setImportCoverage] = useState<ImportCoverageData | null>(null)
   const reviewRailStore = useMemo(() => createImportReviewRailStore(), [])
+  const retainedOrActiveImportSubView = (subView === 'create' || subView === 'edit') && draftReturnTarget
+    ? draftReturnTarget.subView
+    : subView
   useEffect(() => {
     reviewRailStore.reset()
-  }, [projectId, reviewRailStore, subView])
+  }, [projectId, retainedOrActiveImportSubView, reviewRailStore])
   const railHostInfo = useMemo<ImportReviewRailHostInfo>(() => ({
     hosted: true,
     railCollapsed,
+    reviewPanelVisible: !railCollapsed && railTab === 'review',
     openRailReview,
     destinationLabel: destinationFolderLabel,
-  }), [destinationFolderLabel, openRailReview, railCollapsed])
+  }), [destinationFolderLabel, openRailReview, railCollapsed, railTab])
   const [yamlSelection, setYamlSelection] = useState<{
     files: File[] | null | undefined
     choice: 'bruno' | 'openapi' | null
@@ -398,7 +414,7 @@ function ScriptsAuthoringContent({
       setSuggestedFolderName,
       rightRailSourceKey ? renderImportRail(rightRailSourceKey) : null,
       railCollapsed,
-      setReviewedHelp,
+      publishReviewedHelp,
       destinationFolderLabel,
       setImportCoverage,
       rightRailSourceKey ? reviewRailStore : null,
@@ -454,7 +470,7 @@ function ScriptsAuthoringContent({
     setSuggestedFolderName,
     renderImportRail('enterprise_archive'),
     railCollapsed,
-    setReviewedHelp,
+    publishReviewedHelp,
     destinationFolderLabel,
     setImportCoverage,
     reviewRailStore,
@@ -554,7 +570,7 @@ function ScriptsAuthoringContent({
       setSuggestedFolderName,
       renderImportRail(protocolRightRailKey),
       railCollapsed,
-      setReviewedHelp,
+      publishReviewedHelp,
       destinationFolderLabel,
       setImportCoverage,
       reviewRailStore,
@@ -664,7 +680,7 @@ function ScriptsAuthoringContent({
     setSuggestedFolderName,
     renderImportRail('bruno'),
     railCollapsed,
-    setReviewedHelp,
+    publishReviewedHelp,
     destinationFolderLabel,
     setImportCoverage,
     reviewRailStore,
@@ -866,7 +882,7 @@ function ScriptsAuthoringContent({
         null,
         renderImportRail('oracle_ebusiness_review'),
         railCollapsed,
-        setReviewedHelp,
+        publishReviewedHelp,
         '',
         setImportCoverage,
         reviewRailStore,

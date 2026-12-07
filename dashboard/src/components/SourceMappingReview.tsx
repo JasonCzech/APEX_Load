@@ -387,6 +387,17 @@ export default function SourceMappingReview({
       let frame = 0
       const scroller = panels.closest<HTMLElement>('.main-content')
       const importRoot = importReview.closest<HTMLElement>('.lr-import, .import-review-layout') || importReview
+      const ancestorChain = () => {
+        const nodes: HTMLElement[] = []
+        let current: HTMLElement | null = panels.parentElement
+        const boundary = scroller || importRoot
+        while (current) {
+          nodes.push(current)
+          if (current === boundary) break
+          current = current.parentElement
+        }
+        return nodes
+      }
       const measure = () => {
         frame = 0
         const bounds = panels.getBoundingClientRect()
@@ -416,26 +427,23 @@ export default function SourceMappingReview({
       }
       const schedule = () => { if (!frame) frame = requestAnimationFrame(measure) }
       const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
-      const observeSiblings = () => {
-        if (!observer) return
-        observer.disconnect()
-        if (scroller) observer.observe(scroller)
-        for (const host of [importRoot, review, panels.parentElement]) {
-          if (!host) continue
-          for (const child of Array.from(host.children)) {
-            if (child !== panels && !child.contains(panels)) observer.observe(child)
-          }
-        }
-        if (tableWrapRef.current) observer.observe(tableWrapRef.current)
-      }
-      observeSiblings()
       const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => {
         observeSiblings()
         schedule()
       })
-      mutations?.observe(review, { childList: true })
-      if (importRoot !== review) mutations?.observe(importRoot, { childList: true })
-      if (panels.parentElement) mutations?.observe(panels.parentElement, { childList: true })
+      const observeSiblings = () => {
+        observer?.disconnect()
+        mutations?.disconnect()
+        if (scroller) observer?.observe(scroller)
+        for (const host of ancestorChain()) {
+          mutations?.observe(host, { childList: true })
+          for (const child of Array.from(host.children)) {
+            if (child !== panels && !child.contains(panels)) observer?.observe(child)
+          }
+        }
+        if (tableWrapRef.current) observer?.observe(tableWrapRef.current)
+      }
+      observeSiblings()
       window.addEventListener('resize', schedule)
       measure()
       return () => {

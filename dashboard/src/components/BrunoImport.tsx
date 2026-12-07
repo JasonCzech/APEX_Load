@@ -1821,7 +1821,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         <ImportWorkflowGuide stage={committed ? 'saved' : inspection ? 'review' : 'source'}/>
       )}
 
-      {protectedSessionLabel && !committed && (!offloadToRail || protectedSessionExpired) && (<div className={`bruno-preflight ${protectedSessionExpired ? 'warning' : ''}`} role={protectedSessionExpired ? 'alert' : 'status'}>
+      {protectedSessionLabel && !committed && (!offloadToRail || !railHost.reviewPanelVisible || protectedSessionExpired) && (<div className={`bruno-preflight ${protectedSessionExpired ? 'warning' : ''}`} role={protectedSessionExpired ? 'alert' : 'status'}>
           {protectedSessionLabel}
         </div>)}
 

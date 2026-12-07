@@ -315,10 +315,15 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
   const parameterizationScript = resultScripts[safeParameterizationScriptIndex]
   const safeSettingsScriptIndex = Math.min(settingsScriptIndex, Math.max(0, resultScripts.length - 1))
   const settingsScript = resultScripts.length > 1 ? resultScripts[safeSettingsScriptIndex] : undefined
+  const fallbackPrimaryScriptName = result?.summary?.file_name || file?.name || 'Imported JMeter Plan'
+  const fallbackPrimaryScript = useMemo(
+    () => buildFallbackPrimaryScript(fallbackPrimaryScriptName),
+    [fallbackPrimaryScriptName],
+  )
   const activeReviewedScript = offloadToRail && result && !result.batch && resultScripts.length > 1
     ? (resultScripts[safeSettingsScriptIndex] || primaryScript)
     : primaryScript
-  const showMultiScriptInRail = offloadToRail && !railHost.railCollapsed && Boolean(result && !result.batch && resultScripts.length > 1)
+  const showMultiScriptInRail = offloadToRail && railHost.reviewPanelVisible && Boolean(result && !result.batch && resultScripts.length > 1)
   const assetPageCount = Math.max(1, Math.ceil(resultScripts.length / JMETER_ASSET_PAGE_SIZE))
   const safeAssetPage = Math.min(assetPage, assetPageCount - 1)
   const assetPageStart = safeAssetPage * JMETER_ASSET_PAGE_SIZE
@@ -1022,7 +1027,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
       </div>
 
       <div className="lr-options">
-        <h3 className="lr-section-title">Conversion Options</h3>
+        <h3 className="lr-section-title">Conversion options</h3>
         <div className="lr-options-grid">
           <label data-help-topic="import.script_name"><span>Script Name Override</span>
             <input value={options.name} disabled={sourceMutationLocked} onChange={event => { invalidateReview(); setOptions(prev => ({ ...prev, name: event.target.value })) }} placeholder="Default: thread group name" />
@@ -1228,9 +1233,10 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
             subtitle={savedResult ? 'Saved to the script library. Open a saved script above or import more files.' : reviewMode === 'validation'
               ? 'This preview came from the dry-run validator. You can still save the reviewed assets if the output looks correct.'
               : 'This preview came from the converter and is ready for final review before saving.'}
-            script={activeReviewedScript || buildFallbackPrimaryScript(result.summary?.file_name || file?.name || 'Imported JMeter Plan')}
+            script={activeReviewedScript || fallbackPrimaryScript}
             previewData={{ scripts: result.scripts, scenario_draft: result.scenario_draft, summary: result.summary }}
             extraReferenceContent={offloadToRail ? <ImportConversionDetails facts={conversionDetailsFacts} /> : undefined}
+            extraReferenceKey={offloadToRail ? conversionDetailsFacts.map(fact => `${fact.label}:${fact.value}`).join('|') : undefined}
             warnings={result.warnings}
             warningsTitle={`Conversion Warnings (${result.warnings.length})`}
             unsupportedElements={result.unsupported_elements}
@@ -1316,7 +1322,7 @@ export default function JMeterImport({ initialFile, projectId, folderId, onImpor
               scopeFor={suggestion => suggestion.source_group_id && result.scripts.length > 1 ? result.scripts[jmeterSourceGroupIndex(result.scripts, suggestion.source_group_id)]?.name : undefined}
             />
             <JMeterMessagingPreview result={result} />
-            {!offloadToRail && <ImportConversionDetails facts={conversionDetailsFacts} />}
+            {(!offloadToRail || !railHost.reviewPanelVisible) && <ImportConversionDetails facts={conversionDetailsFacts} />}
           </ScriptImportReview>
         </div>
       )}

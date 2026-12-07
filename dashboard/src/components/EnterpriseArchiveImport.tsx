@@ -2696,21 +2696,42 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
   }
 
   const openImportedRuntimeSettingsInEditor = (area: string) => {
-    openImportedScriptInEditor({ targetSection: 'runtime', targetRuntimeArea: area })
+    latestConversionDetailsActionsRef.current.openEditor({ targetSection: 'runtime', targetRuntimeArea: area })
   }
 
   const openImportedDataSourceInEditor = (sourceName?: string | null) => {
     const normalizedSourceName = sourceName?.trim()
     if (!normalizedSourceName) return
-    openImportedScriptInEditor({ targetSection: 'parameter-data', targetDataSource: normalizedSourceName })
+    latestConversionDetailsActionsRef.current.openEditor({ targetSection: 'parameter-data', targetDataSource: normalizedSourceName })
   }
 
   const openImportedParameterDataInEditor = (sourceName?: string | null) => {
     const normalizedSourceName = sourceName?.trim()
-    openImportedScriptInEditor({
+    latestConversionDetailsActionsRef.current.openEditor({
       targetSection: 'parameter-data',
       ...(normalizedSourceName ? { targetDataSource: normalizedSourceName } : {}),
     })
+  }
+
+  const relaxMigrationBlockStatus = (status: ReturnType<typeof getRelaxableMigrationBlockStatuses>[number]) => {
+    if (sourceMutationLockedRef.current || !reviewMode) return
+    const nextOptions = getRelaxedMigrationBlockOptions(options, status)
+    if (!nextOptions) return
+
+    replaceOptionsAndInvalidate(nextOptions)
+    const nextMode = reviewMode === 'validation' ? 'validate' : 'convert'
+    void runReview(nextMode, nextOptions, buildMigrationPolicyRefreshNotice(nextMode, nextOptions), selectedItem ? [selectedItem.id] : undefined)
+  }
+
+  const latestConversionDetailsActionsRef = useRef({
+    openEditor: openImportedScriptInEditor,
+    openNativePreview: openSalesforceNativePreviewInEditor,
+    relaxMigrationBlock: relaxMigrationBlockStatus,
+  })
+  latestConversionDetailsActionsRef.current = {
+    openEditor: openImportedScriptInEditor,
+    openNativePreview: openSalesforceNativePreviewInEditor,
+    relaxMigrationBlock: relaxMigrationBlockStatus,
   }
 
   const buildMigrationPolicyRelaxationButtons = (keyPrefix: string): EditorActionButton[] => {
@@ -2724,15 +2745,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
       disabledReason: settingsEditing
         ? 'Apply or cancel the open setting or credential edits before changing the options.'
         : sourceMutationLocked ? 'Wait for the current archive operation to finish before changing the options.' : undefined,
-      onClick: () => {
-        if (sourceMutationLockedRef.current) return
-        const nextOptions = getRelaxedMigrationBlockOptions(options, status)
-        if (!nextOptions) return
-
-        replaceOptionsAndInvalidate(nextOptions)
-        const nextMode = reviewMode === 'validation' ? 'validate' : 'convert'
-        void runReview(nextMode, nextOptions, buildMigrationPolicyRefreshNotice(nextMode, nextOptions), selectedItem ? [selectedItem.id] : undefined)
-      },
+      onClick: () => latestConversionDetailsActionsRef.current.relaxMigrationBlock(status),
     }))
   }
 
@@ -2788,14 +2801,14 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           buttons.push({
             key: 'review-unsupported-action',
             label: 'Open First Unsupported Action In Editor',
-            onClick: () => openImportedScriptInEditor({ targetAction: firstUnsupportedTargetAction }),
+            onClick: () => latestConversionDetailsActionsRef.current.openEditor({ targetAction: firstUnsupportedTargetAction }),
           })
         }
         if (importedEditorAvailable) {
           buttons.push({
             key: 'review-unsupported-script',
             label: 'Open Imported Script In Editor',
-            onClick: () => openImportedScriptInEditor(),
+            onClick: () => latestConversionDetailsActionsRef.current.openEditor(),
           })
         }
         break
@@ -2804,7 +2817,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           buttons.push({
             key: 'review-preserved-runtime',
             label: 'Open runtime settings in editor',
-            onClick: () => openImportedScriptInEditor({ targetSection: 'runtime' }),
+            onClick: () => latestConversionDetailsActionsRef.current.openEditor({ targetSection: 'runtime' }),
           })
         }
         if (importedEditorAvailable && parameterFiles.length > 0) {
@@ -2827,7 +2840,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           buttons.push({
             key: 'review-runtime-parity',
             label: 'Open Runtime Review In Editor',
-            onClick: () => openImportedScriptInEditor({ targetSection: 'runtime' }),
+            onClick: () => latestConversionDetailsActionsRef.current.openEditor({ targetSection: 'runtime' }),
           })
           if (firstRuntimeParityArea) {
             buttons.push({
@@ -2843,7 +2856,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           buttons.push({
             key: 'review-runtime-readiness',
             label: 'Open Runtime Review In Editor',
-            onClick: () => openImportedScriptInEditor({ targetSection: 'runtime' }),
+            onClick: () => latestConversionDetailsActionsRef.current.openEditor({ targetSection: 'runtime' }),
           })
           if (firstRuntimeBlockingArea) {
             buttons.push({
@@ -2860,7 +2873,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
           buttons.push({
             key: 'review-browser-import-script',
             label: 'Open Imported Script In Editor',
-            onClick: () => openImportedScriptInEditor(),
+            onClick: () => latestConversionDetailsActionsRef.current.openEditor(),
           })
         }
         break
@@ -2870,14 +2883,14 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
             key: 'review-salesforce-native-preview',
             label: 'Open Native Preview',
             opensEditor: false,
-            onClick: openSalesforceNativePreviewInEditor,
+            onClick: () => latestConversionDetailsActionsRef.current.openNativePreview(),
           })
         }
         if (importedEditorAvailable) {
           buttons.push({
             key: 'review-salesforce-exact-replay',
             label: 'Open Exact Replay',
-            onClick: () => openImportedScriptInEditor(),
+            onClick: () => latestConversionDetailsActionsRef.current.openEditor(),
           })
         }
         break
@@ -5301,7 +5314,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
       ? 'runtime'
       : validationReviewTab
   const hasCompletedQueueReview = Boolean(result || importItems.some(item => ['validated', 'converted', 'failed'].includes(item.status)))
-  const showQueueInRail = Boolean(offloadToRail && hasCompletedQueueReview && !railHost.railCollapsed)
+  const showQueueInRail = Boolean(offloadToRail && hasCompletedQueueReview && railHost.reviewPanelVisible)
   const optionsIdForOutcomes = importOptionsIdentity(options)
   const railReadinessTone: ImportReviewRailTone = savedReviewScript
     ? 'saved'
@@ -5457,6 +5470,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     resultScripts,
     resultScriptPageStart,
     activeResultScriptIndex,
+    inspectedReadiness,
   ])
 
   const dropzoneNode = (
@@ -5598,7 +5612,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
         )}
       </div>
   )
-  const nestDropzoneInSetup = Boolean(offloadToRail && hasCompletedQueueReview)
+  const nestDropzoneInSetup = Boolean(showQueueInRail || (offloadToRail && result))
 
   return (
     <div className={`lr-import ${result ? 'lr-import-reviewed' : ''}${offloadToRail ? ' lr-import-hosted' : ''}`}>
@@ -5690,7 +5704,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
       <div className="lr-conversion-row">
         <div className="lr-options" id="migration-block-policy-options">
           <div className="lr-options-header">
-            <h2 className="lr-section-title">Conversion Options</h2>
+            <h2 className="lr-section-title">Conversion options</h2>
           </div>
           <div className="lr-options-grid">
             <label data-help-topic="import.script_name"><span>Script Name (optional)</span>
@@ -5884,7 +5898,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
       {displayError && <div className="lr-error" role="alert">{displayError}</div>}
       {displayNotice && (!offloadToRail || !result || !/^Validated \d+|^Validation finished\./i.test(displayNotice)) && <div className="settings-notice">{displayNotice}</div>}
       {unconfirmedSaveChoiceMessage && <div className="settings-notice">{unconfirmedSaveChoiceMessage}</div>}
-      {!importedScript && (!offloadToRail || railHost.railCollapsed) && importItems.some(item => ['validated', 'converted', 'failed'].includes(item.status)) && (
+      {!importedScript && (!offloadToRail || !railHost.reviewPanelVisible) && importItems.some(item => ['validated', 'converted', 'failed'].includes(item.status)) && (
         <div className="lr-validation-review-navigation">{reviewProjectPicker}</div>
       )}
 
@@ -5982,7 +5996,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
                         {repairSuggestion?.target_action && importedEditorAvailable && (
                           <>
                             {' '}
-                            <button className="btn btn-secondary btn-sm" disabled={editorBlocked} title={editorBlocked ? editorBlockedReason : undefined} onClick={() => openImportedScriptInEditor({ targetAction: repairSuggestion.target_action })}>
+                            <button className="btn btn-secondary btn-sm" disabled={editorBlocked} title={editorBlocked ? editorBlockedReason : undefined} onClick={() => latestConversionDetailsActionsRef.current.openEditor({ targetAction: repairSuggestion.target_action })}>
                               Open Fix In Editor
                             </button>
                           </>
@@ -5995,12 +6009,12 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
                   firstUnsupportedTargetAction ? {
                     key: 'unsupported-summary-action',
                     label: 'Open First Unsupported Action In Editor',
-                    onClick: () => openImportedScriptInEditor({ targetAction: firstUnsupportedTargetAction }),
+                    onClick: () => latestConversionDetailsActionsRef.current.openEditor({ targetAction: firstUnsupportedTargetAction }),
                   } : null,
                   {
                     key: 'unsupported-summary-script',
                     label: 'Open Imported Script In Editor',
-                    onClick: () => openImportedScriptInEditor(),
+                    onClick: () => latestConversionDetailsActionsRef.current.openEditor(),
                   },
                 ].filter((button): button is EditorActionButton => Boolean(button)), sectionActionStyle)}
               </details>
@@ -6059,7 +6073,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
                             {
                               key: `${suggestion.id}:target-action`,
                               label: 'Open Target Action In Editor',
-                              onClick: () => openImportedScriptInEditor({ targetAction: suggestion.target_action }),
+                              onClick: () => latestConversionDetailsActionsRef.current.openEditor({ targetAction: suggestion.target_action }),
                             },
                           ])
                         )}
@@ -6068,12 +6082,12 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
                             importedEditorAvailable ? {
                               key: `${suggestion.id}:runtime-review`,
                               label: 'Open Runtime Review In Editor',
-                              onClick: () => openImportedScriptInEditor({ targetSection: 'runtime' }),
+                              onClick: () => latestConversionDetailsActionsRef.current.openEditor({ targetSection: 'runtime' }),
                             } : null,
                             importedEditorAvailable && firstRuntimeBlockingArea && suggestion.id === 'runtime:migration-readiness' ? {
                               key: `${suggestion.id}:blocking-area`,
                               label: 'Open First Blocking Setting In Editor',
-                              onClick: () => openImportedRuntimeSettingsInEditor(firstRuntimeBlockingArea),
+                              onClick: () => latestConversionDetailsActionsRef.current.openEditor({ targetSection: 'runtime', targetRuntimeArea: firstRuntimeBlockingArea }),
                             } : null,
                             ...(
                               suggestion.id === 'runtime:migration-readiness'
@@ -6087,7 +6101,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
                             {
                               key: `${suggestion.id}:open-script`,
                               label: 'Open Imported Draft In Editor',
-                              onClick: () => openImportedScriptInEditor(),
+                              onClick: () => latestConversionDetailsActionsRef.current.openEditor(),
                             },
                           ])
                         )}
@@ -6096,12 +6110,12 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
                             salesforceNativeScript ? {
                               key: `${suggestion.id}:native-preview`,
                               label: 'Open Native Preview',
-                              onClick: openSalesforceNativePreviewInEditor,
+                              onClick: () => latestConversionDetailsActionsRef.current.openNativePreview(),
                             } : null,
                             {
                               key: `${suggestion.id}:exact-replay`,
                               label: 'Open Exact Replay',
-                              onClick: () => openImportedScriptInEditor(),
+                              onClick: () => latestConversionDetailsActionsRef.current.openEditor(),
                             },
                           ].filter((button): button is EditorActionButton => Boolean(button)))
                         )}
@@ -6179,7 +6193,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
               {reviewProjectPicker}
               {validationTabListNode}
             </div>
-          ) : railHost.railCollapsed && reviewProjectPicker ? (
+          ) : !railHost.reviewPanelVisible && reviewProjectPicker ? (
             <div className="lr-collapsed-rail-project-bar">{reviewProjectPicker}</div>
           ) : null}
           <div
@@ -6192,6 +6206,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
             title="Review and resolve"
             externalTabs={offloadToRail ? validationTabListNode : undefined}
             extraReferenceContent={offloadToRail ? conversionDetailsNode : undefined}
+            extraReferenceKey={offloadToRail ? `${projectId || ''}:${selectedItem?.id || ''}:${selectedItem?.reviewGeneration ?? 0}:${activeResultScriptIndex}:${reviewMode || ''}:${folderId || ''}:${importOptionsIdentity(options)}:${importedEditorAvailable}:${Boolean(combinedJavaVuserGate)}:${editRequiresCredentialPreservingSave}:${settingsEditing}:${sourceMutationLocked}:${editorActionPreparing}:${scriptSaveInProgress}:${editorBlocked}:${editorBlockedReason}:${Boolean(browserReplayInProgress)}:${replayValidationSession?.id || ''}:${replayValidationSession?.status || ''}:${validatedItemIds.join(',')}:${importItems.map(item => `${item.id}:${item.status}:${item.reviewGeneration ?? 0}:${item.reviewedDraftEdits ?? 0}`).join(',')}:${replayPreflight?.checks?.filter(check => check.status === 'pass').length ?? 0}:${repairSuggestions.length}:${reviewSections.length}` : undefined}
             hostAllocationPreview
             existingScripts={selectedItem?.result ? {
               choices: reimportChoicesFor(selectedItem.id, selectedItem.result),
@@ -6571,7 +6586,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
               </div>
             )}
 
-            {!offloadToRail && conversionDetailsNode}
+            {(!offloadToRail || !railHost.reviewPanelVisible) && conversionDetailsNode}
             </div>
 
             </ScriptImportReview>

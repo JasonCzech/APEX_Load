@@ -1365,4 +1365,112 @@ describe('ScriptsAuthoringSurface Bruno destination integration', () => {
     })
     expect(focus()).toBe('|')
   })
+
+  it('preserves right-rail Review & save state and Save target across Visual Editor round-trips', async () => {
+    await import('./ProtocolAssetImport')
+    await import('./ImportRightRail')
+    await import('./ImportReviewRailPanel')
+    apiMocks.importOpenAPI.mockResolvedValueOnce({
+      script: {
+        name: 'Orders Contract',
+        version: '1.0.0',
+        protocol: 'http',
+        config: { base_url: 'https://api.example.test' },
+        actions: [{ name: 'List orders', type: 'request', method: 'GET', target: '/orders' }],
+      },
+      scripts: [{
+        name: 'Orders Contract',
+        version: '1.0.0',
+        protocol: 'http',
+        config: { base_url: 'https://api.example.test' },
+        actions: [{ name: 'List orders', type: 'request', method: 'GET', target: '/orders' }],
+      }],
+      warnings: [],
+      diagnostics: [],
+      stats: { operations: 1, converted_actions: 1, skipped_operations: 0, auth_schemes: 0 },
+    })
+
+    const specFile = new File([JSON.stringify({ openapi: '3.0.3', info: { title: 'Orders', version: '1.0' }, paths: {} })], 'orders.json', { type: 'application/json' })
+    const returnTarget = {
+      subView: 'protocol-import' as const,
+      importLauncher: 'openapi',
+      label: 'Back to OpenAPI import',
+      description: 'Return to the OpenAPI import review.',
+      retainedGuardIds: ['ProtocolAssetImport:openapi'],
+    }
+    const baseProps = {
+      importLauncher: 'openapi',
+      importFiles: [specFile],
+      draftScript: { name: 'Orders Contract', version: '1.0.0', protocol: 'http' as const, config: { base_url: 'https://api.example.test' }, actions: [] },
+      draftInitiallyDirty: false,
+      draftEditorFocus: null,
+      authoringNotice: null,
+      editingId: null,
+      editingScript: null,
+      projectId: 'project-1',
+      activeProject: null,
+      onSaved: vi.fn(),
+      onOpenLibrary: vi.fn(),
+      onOpenCreateOptions: vi.fn(),
+      onImported: vi.fn(),
+      onEditDraft: vi.fn(),
+      onReturnToDraftSource: vi.fn(),
+    }
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <Suspense fallback={<div>Loading</div>}>
+            <ScriptsAuthoringSurface {...baseProps} subView="protocol-import" draftReturnTarget={null} />
+          </Suspense>
+        </NavigationGuardProvider>,
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const inspectBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Inspect & review')!
+    expect(inspectBtn).toBeTruthy()
+    await act(async () => {
+      inspectBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('#import-right-rail-tab-review')?.getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('#import-right-rail-panel-review')?.textContent).toContain('Save target')
+    })
+
+    // Round-trip into Visual Editor (subView = 'create') and back to 'protocol-import'
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <Suspense fallback={<div>Loading</div>}>
+            <ScriptsAuthoringSurface {...baseProps} subView="create" draftReturnTarget={returnTarget} />
+          </Suspense>
+        </NavigationGuardProvider>,
+      )
+      await Promise.resolve()
+    })
+    expect(container.querySelector('[data-testid="mock-script-editor"]')).not.toBeNull()
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <Suspense fallback={<div>Loading</div>}>
+            <ScriptsAuthoringSurface {...baseProps} subView="protocol-import" draftReturnTarget={null} />
+          </Suspense>
+        </NavigationGuardProvider>,
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('#import-right-rail-tab-review')?.getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('#import-right-rail-panel-review')?.textContent).toContain('Save target')
+      expect(container.querySelector('#import-right-rail-panel-review [data-testid="outer-destination-folder"]')).not.toBeNull()
+    })
+  })
 })

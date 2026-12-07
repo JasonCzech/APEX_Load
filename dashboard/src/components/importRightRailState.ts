@@ -136,6 +136,7 @@ export interface ImportReviewRailData {
   lanesSection?: ImportReviewRailScriptsSection | null
   destination?: ReactNode
   extraTargets?: ReactNode
+  secondaryTargets?: ReactNode
   saveDisabledReason?: string | null
   referenceSection?: {
     title?: string
@@ -174,7 +175,12 @@ export function createImportReviewRailStore(): ImportReviewRailStore {
         scriptsSection: hostLayer?.scriptsSection !== undefined ? hostLayer.scriptsSection : (baseLayer?.scriptsSection ?? null),
         lanesSection: hostLayer?.lanesSection !== undefined ? hostLayer.lanesSection : (baseLayer?.lanesSection ?? null),
         destination: hostLayer?.destination !== undefined ? hostLayer.destination : baseLayer?.destination,
-        extraTargets: hostLayer?.extraTargets !== undefined ? hostLayer.extraTargets : baseLayer?.extraTargets,
+        extraTargets: baseLayer?.extraTargets !== undefined && hostLayer?.extraTargets !== undefined
+          ? baseLayer.extraTargets
+          : (hostLayer?.extraTargets !== undefined ? hostLayer.extraTargets : baseLayer?.extraTargets),
+        secondaryTargets: baseLayer?.extraTargets !== undefined && hostLayer?.extraTargets !== undefined
+          ? hostLayer.extraTargets
+          : null,
         saveDisabledReason: hostLayer?.saveDisabledReason !== undefined ? hostLayer.saveDisabledReason : (baseLayer?.saveDisabledReason ?? null),
         referenceSection: hostLayer?.referenceSection !== undefined ? hostLayer.referenceSection : (baseLayer?.referenceSection ?? null),
       }
@@ -206,6 +212,7 @@ export function createImportReviewRailStore(): ImportReviewRailStore {
 export interface ImportReviewRailHostInfo {
   hosted: boolean
   railCollapsed: boolean
+  reviewPanelVisible: boolean
   openRailReview: () => void
   destinationLabel: string
 }
@@ -213,6 +220,7 @@ export interface ImportReviewRailHostInfo {
 const DEFAULT_RAIL_HOST_INFO: ImportReviewRailHostInfo = {
   hosted: false,
   railCollapsed: false,
+  reviewPanelVisible: false,
   openRailReview: () => {},
   destinationLabel: '',
 }

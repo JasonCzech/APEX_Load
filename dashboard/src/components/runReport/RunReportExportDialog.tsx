@@ -18,6 +18,8 @@ interface Props {
   canIncludeHar: boolean
   canPublishConfluence: boolean
   onOpenComposer: () => void
+  /** Opens the report builder: choose and arrange blocks, preview, export. */
+  onOpenBuilder?: () => void
   downloadHTML: (id: string, lens: string) => Promise<Blob>
   downloadFormat: (id: string, lens: string, format: 'pdf' | 'csv' | 'docx' | 'analysis_zip') => Promise<Blob>
   downloadDataset?: (id: string, options?: { includeHar?: boolean }) => Promise<Blob>
@@ -36,6 +38,7 @@ export default function RunReportExportDialog({
   canIncludeHar,
   canPublishConfluence,
   onOpenComposer,
+  onOpenBuilder,
   downloadHTML,
   downloadFormat,
   downloadDataset,
@@ -72,6 +75,22 @@ export default function RunReportExportDialog({
         <div className="run-report-export-audience-row">
           <RunReportLensSwitcher activeLens={activeLens} onLensChange={onLensChange} />
         </div>
+
+        {onOpenBuilder && (
+          <section className="run-report-export-builder" aria-label="Build a report">
+            <p>Choose the blocks, keep the views you set on the page, add notes, and preview before you export.</p>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                onClose()
+                onOpenBuilder()
+              }}
+            >
+              Build a report
+            </button>
+          </section>
+        )}
 
         <section className="run-report-export-options-region" aria-label="Report export options">
           <RunReportExportActions

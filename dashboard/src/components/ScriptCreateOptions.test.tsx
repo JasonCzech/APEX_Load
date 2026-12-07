@@ -274,7 +274,29 @@ describe('ScriptCreateOptions concise row actions', () => {
     const reviewsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.script-create-category-tabs [role="tab"]'))
       .find(tab => tab.textContent?.includes('Reviews'))!
     await act(async () => { reviewsTab.click() })
+    const importPanel = container.querySelector<HTMLElement>('.script-create-import-panel')!
+    expect(importPanel.getAttribute('role')).toBe('tabpanel')
+    expect(importPanel.getAttribute('aria-labelledby')).toBe(reviewsTab.id)
     expect(container.querySelectorAll('.script-create-import-table tbody tr')).toHaveLength(1)
     expect(container.querySelector('.script-create-group-note')?.textContent).toContain('do not create a script')
+
+    // Searching across categories keeps one category tab keyboard-focusable (tabIndex=0) and labels the panel.
+    const searchInput = container.querySelector<HTMLInputElement>('.script-create-import-toolbar input[type="search"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(searchInput, 'OpenAPI')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const focusableTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.script-create-category-tabs [role="tab"]'))
+      .filter(tab => tab.tabIndex === 0)
+    expect(focusableTabs).toHaveLength(1)
+    expect(importPanel.getAttribute('aria-label')).toBe('Matching import sources')
+
+    // ArrowRight on the focusable category tab during search navigates to the neighbor category and clears search.
+    await act(async () => {
+      focusableTabs[0].focus()
+      focusableTabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(searchInput.value).toBe('')
+    expect(importPanel.getAttribute('aria-labelledby')).toBeTruthy()
   })
 })
