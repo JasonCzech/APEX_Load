@@ -386,7 +386,7 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 		postShakeoutWaitKind = inferPostShakeoutWaitKind(req)
 	}
 	switch wakeReason {
-	case "worker_slot_admitted", "test_terminal":
+	case "worker_slot_admitted", "test_terminal", "generators_recovered":
 		// Only positive capacity/admission signals clear the slot's generator
 		// wait backoff; worker-side refusals, deferrals, and poll/requeue
 		// wakes preserve it so anti-spin protection stays intact.

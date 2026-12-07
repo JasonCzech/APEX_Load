@@ -1722,16 +1722,28 @@ func (tr *TestRunner) hasOpenInitialArchiveWindow(testID string) bool {
 		return false
 	}
 	if sourceStore := tr.archiveCollectionStore(); sourceStore != nil {
-		if intent, err := sourceStore.GetRunArchiveCollection(testID); err == nil && intent != nil && !intent.Resolved && !intent.Exhausted {
+		intent, err := sourceStore.GetRunArchiveCollection(testID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return true
+		}
+		if err == nil && intent != nil && !intent.Resolved && !intent.Exhausted {
 			return true
 		}
 	}
 	if outbox := tr.archiveFinalizationOutbox(); outbox != nil {
-		if job, err := outbox.GetArchiveFinalizationJob(testID); err == nil && job != nil && strings.TrimSpace(job.RefreshToken) == "" {
+		job, err := outbox.GetArchiveFinalizationJob(testID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return true
+		}
+		if err == nil && job != nil && strings.TrimSpace(job.RefreshToken) == "" {
 			if tr.archiveStore == nil {
 				return true
 			}
-			if catalog, archErr := tr.archiveStore.GetRunArchive(testID); errors.Is(archErr, sql.ErrNoRows) || (archErr == nil && catalog == nil) {
+			catalog, archErr := tr.archiveStore.GetRunArchive(testID)
+			if archErr != nil && !errors.Is(archErr, sql.ErrNoRows) {
+				return true
+			}
+			if (archErr == nil && catalog == nil) || errors.Is(archErr, sql.ErrNoRows) {
 				return true
 			}
 		}

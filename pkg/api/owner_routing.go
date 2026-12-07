@@ -657,6 +657,11 @@ func (s *Server) resolveRouteOwnerTarget(ctx context.Context, r *http.Request, s
 			return s.resolveTargetForSlot(ctx, info.ExecutionSlot, false, true, forceFresh)
 		case terminalTestPreferSlotFallbackPrimary:
 			return s.resolveTargetForSlot(ctx, info.ExecutionSlot, true, false, forceFresh)
+		case terminalTestInWindowPreferSlotFallbackPrimary:
+			if ps == "in_window" {
+				return s.resolveTargetForSlot(ctx, info.ExecutionSlot, true, false, forceFresh)
+			}
+			return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
 		default:
 			if ps == "in_window" {
 				return s.resolveTargetForSlot(ctx, info.ExecutionSlot, false, false, forceFresh)

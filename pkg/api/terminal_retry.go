@@ -41,7 +41,7 @@ func (tr *TestRunner) enqueueTerminalRetryForTermsWithOnStop(
 	leaseTerms []executionLeaseTerm,
 	onAbortedRetry func(),
 ) {
-	if tr == nil || testID == "" || operation == nil || !tr.executionSlotRetryAllowed(leaseTerms...) {
+	if tr == nil || testID == "" || operation == nil || !tr.executionSlotRetryAdmissibleLockFree(leaseTerms...) {
 		if onAbortedRetry != nil {
 			onAbortedRetry()
 		}
@@ -135,7 +135,21 @@ func (tr *TestRunner) enqueueTestCompletionRetry(test *ManagedTest, finalStatus 
 	tr.enqueueTestCompletionRetryWithPendingPromotion(test, finalStatus, endTime, finalError, archiveRecord, true)
 }
 
+func completionTerminalRetryKey(test *ManagedTest, leaseTerms []executionLeaseTerm) string {
+	if test == nil {
+		return ""
+	}
+	if len(leaseTerms) > 0 {
+		return fmt.Sprintf("complete:%s:%p:%s:%d", test.ID, test, leaseTerms[0].ownerID, leaseTerms[0].generation)
+	}
+	return fmt.Sprintf("complete:%s:%p", test.ID, test)
+}
+
 func (tr *TestRunner) enqueueTestCompletionRetryWithPendingPromotion(test *ManagedTest, finalStatus string, endTime time.Time, finalError string, archiveRecord *storage.RunArchiveRecord, promotePending bool) {
+	tr.enqueueTestCompletionRetryWithPendingPromotionForTerms(test, finalStatus, endTime, finalError, archiveRecord, promotePending, nil)
+}
+
+func (tr *TestRunner) enqueueTestCompletionRetryWithPendingPromotionForTerms(test *ManagedTest, finalStatus string, endTime time.Time, finalError string, archiveRecord *storage.RunArchiveRecord, promotePending bool, leaseTerms []executionLeaseTerm) {
 	if test == nil {
 		return
 	}
@@ -150,9 +164,21 @@ func (tr *TestRunner) enqueueTestCompletionRetryWithPendingPromotion(test *Manag
 		}
 		tr.mu.Unlock()
 	}
-	tr.enqueueTerminalRetryForTermsWithOnStop(test.ID, finalStatus, func() error {
+	if tr == nil {
+		return
+	}
+	if len(leaseTerms) == 0 {
+		terms, ok := tr.optionalCurrentLeaseTerms()
+		if !ok {
+			cleanup()
+			return
+		}
+		leaseTerms = terms
+	}
+	retryKey := completionTerminalRetryKey(test, leaseTerms)
+	tr.enqueueTerminalRetryForTermsWithOnStop(retryKey, finalStatus, func() error {
 		return tr.completeTestRunWithPendingPromotion(test, finalStatus, endTime, finalError, archiveRecord, promotePending)
-	}, nil, cleanup)
+	}, leaseTerms, cleanup)
 }
 
 func (tr *TestRunner) enqueueRunArchiveRecordRetry(test *ManagedTest, archiveRecord *storage.RunArchiveRecord) {
@@ -199,14 +225,29 @@ func (tr *TestRunner) optionalCurrentLeaseTerms() ([]executionLeaseTerm, bool) {
 	return []executionLeaseTerm{term}, true
 }
 
-// executionSlotRetryAllowed reports whether a background retry owned by the
-// runner's current execution slot may continue (unlike executionPlanRetryAllowed,
-// it allows worker slots 1..N holding their own lease in addition to slot 0).
-func (tr *TestRunner) executionSlotRetryAllowed(leaseTerms ...executionLeaseTerm) bool {
+// executionSlotRetryAdmissibleLockFree checks leadership, optional lease-term
+// validity, and beginShutdown() without acquiring tr.mu so callers already
+// holding tr.mu.Lock() can enqueue background retries safely.
+func (tr *TestRunner) executionSlotRetryAdmissibleLockFree(leaseTerms ...executionLeaseTerm) bool {
 	if tr == nil || !tr.holdsExecutionLeadership() {
 		return false
 	}
 	if len(leaseTerms) > 0 && tr.executionLeaseTermEnded(leaseTerms[0]) {
+		return false
+	}
+	select {
+	case <-tr.shutdownDone():
+		return false
+	default:
+		return true
+	}
+}
+
+// executionSlotRetryAllowed reports whether a background retry owned by the
+// runner's current execution slot may continue (unlike executionPlanRetryAllowed,
+// it allows worker slots 1..N holding their own lease in addition to slot 0).
+func (tr *TestRunner) executionSlotRetryAllowed(leaseTerms ...executionLeaseTerm) bool {
+	if !tr.executionSlotRetryAdmissibleLockFree(leaseTerms...) {
 		return false
 	}
 	tr.mu.RLock()

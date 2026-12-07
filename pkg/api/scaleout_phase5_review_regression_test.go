@@ -11189,6 +11189,10 @@ func TestPhase5Round28ReviewRegressions(t *testing.T) {
 		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
 		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
 		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
 		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
 
 		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
@@ -11422,6 +11426,10 @@ func TestPhase5Round28ReviewRegressions(t *testing.T) {
 		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
 		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
 		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
 		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
 
 		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
@@ -11608,6 +11616,10 @@ func TestPhase5Round29ReviewRegressions(t *testing.T) {
 		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
 		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
 		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
 		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
 
 		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
@@ -11658,6 +11670,10 @@ func TestPhase5Round29ReviewRegressions(t *testing.T) {
 		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
 		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
 		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
 		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
 
 		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
@@ -11882,6 +11898,10 @@ func TestPhase5Round30ReviewRegressions(t *testing.T) {
 		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
 		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
 		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
 		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
 
 		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
@@ -12001,6 +12021,10 @@ func TestPhase5Round30ReviewRegressions(t *testing.T) {
 		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
 		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
 		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
 		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
 
 		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
@@ -12234,6 +12258,10 @@ func TestPhase5Round31ReviewRegressions(t *testing.T) {
 		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
 		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
 		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
 		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
 
 		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
@@ -12286,6 +12314,10 @@ func TestPhase5Round31ReviewRegressions(t *testing.T) {
 		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
 		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
 		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
 		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
 
 		badTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -12671,6 +12703,10 @@ func TestPhase5Round32ReviewRegressions(t *testing.T) {
 		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
 		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
 		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
 		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
 
 		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
@@ -12731,6 +12767,707 @@ func TestPhase5Round32ReviewRegressions(t *testing.T) {
 		primary.srv.runner.mu.Unlock()
 		if closeErr != nil || !okClosed || gotPS != "completed" {
 			t.Fatalf("expected failScheduledTestBeforeLaunchIfStatusAndTermLocked to set completed, ok=%v err=%v ps=%q", okClosed, closeErr, gotPS)
+		}
+	})
+}
+
+type r33AlwaysBusyStatusStore struct {
+	*wp32LaunchSlotStore
+}
+
+func (s *r33AlwaysBusyStatusStore) UpdateTestStatusIfActive(string, string, *time.Time, string) (storage.TestStatusTransitionResult, error) {
+	return storage.TestStatusTransitionFenced, errors.New("sqlite database is locked (SQLITE_BUSY)")
+}
+
+func (s *r33AlwaysBusyStatusStore) UpdateTestStatusIfActiveWithSummary(string, string, *time.Time, string, string) (storage.TestStatusTransitionResult, error) {
+	return storage.TestStatusTransitionFenced, errors.New("sqlite database is locked (SQLITE_BUSY)")
+}
+
+func (s *r33AlwaysBusyStatusStore) UpdateTestStatusIfActiveAndLeaseHeld(string, string, *time.Time, string, string, string) (storage.TestStatusTransitionResult, error) {
+	return storage.TestStatusTransitionFenced, errors.New("sqlite database is locked (SQLITE_BUSY)")
+}
+
+func (s *r33AlwaysBusyStatusStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(string, string, *time.Time, string, string, string, string) (storage.TestStatusTransitionResult, error) {
+	return storage.TestStatusTransitionFenced, errors.New("sqlite database is locked (SQLITE_BUSY)")
+}
+
+type r33FailingArchiveWindowStore struct {
+	*wp32LaunchSlotStore
+	collectionErr error
+	jobErr        error
+	archiveErr    error
+}
+
+func (s *r33FailingArchiveWindowStore) GetRunArchiveCollection(testID string) (*storage.RunArchiveCollectionIntent, error) {
+	if s.collectionErr != nil {
+		return nil, s.collectionErr
+	}
+	return s.wp32LaunchSlotStore.GetRunArchiveCollection(testID)
+}
+
+func (s *r33FailingArchiveWindowStore) GetArchiveFinalizationJob(testID string) (*storage.ArchiveFinalizationJob, error) {
+	if s.jobErr != nil {
+		return nil, s.jobErr
+	}
+	return s.wp32LaunchSlotStore.GetArchiveFinalizationJob(testID)
+}
+
+func (s *r33FailingArchiveWindowStore) GetRunArchive(testID string) (*storage.RunArchiveRecord, error) {
+	if s.archiveErr != nil {
+		return nil, s.archiveErr
+	}
+	return s.wp32LaunchSlotStore.GetRunArchive(testID)
+}
+
+type r33RoutingInfoStore struct {
+	*wp32LaunchSlotStore
+}
+
+func (s *r33RoutingInfoStore) LookupTestRoutingInfoContext(_ context.Context, idOrRefKey string) (storage.TestRoutingInfo, error) {
+	rec, err := s.GetTest(idOrRefKey)
+	if err != nil {
+		return storage.TestRoutingInfo{}, err
+	}
+	if rec == nil {
+		return storage.TestRoutingInfo{}, nil
+	}
+	return storage.TestRoutingInfo{
+		ID:             rec.ID,
+		ExecutionSlot:  rec.ExecutionSlot,
+		Status:         rec.Status,
+		PlacementState: rec.PlacementState,
+		GrantSlot:      rec.GrantSlot,
+		IntendedSlot:   rec.IntendedSlot,
+		Exists:         true,
+	}, nil
+}
+
+type r33ShakeoutDriftStore struct {
+	*wp32LaunchSlotStore
+	onTransition func(storage.TestShakeoutTransition)
+}
+
+func (s *r33ShakeoutDriftStore) TransitionTestFromShakeout(t storage.TestShakeoutTransition) (storage.TestStatusTransitionResult, error) {
+	if s.onTransition != nil {
+		s.onTransition(t)
+	}
+	return storage.TestStatusTransitionUpdated, nil
+}
+
+type r33TransientShakeoutTermFailStore struct {
+	*wp32LaunchSlotStore
+	armTermFail  atomic.Bool
+	termFailsRem atomic.Int32
+}
+
+func (s *r33TransientShakeoutTermFailStore) SaveTestStartWithGrantAcceptance(test *storage.TestRecord, executionLeaseName, executionLeaseOwnerID string, grant storage.TestStartGrantAcceptance, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string) (bool, error) {
+	ok, err := s.wp32LaunchSlotStore.SaveTestStartWithGrantAcceptance(test, executionLeaseName, executionLeaseOwnerID, grant, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash)
+	if err == nil && ok && test != nil && test.Status == "SHAKEOUT" {
+		s.armTermFail.Store(true)
+	}
+	return ok, err
+}
+
+func (s *r33TransientShakeoutTermFailStore) GetSchedulerLease(name string) (*storage.SchedulerLease, error) {
+	if s.armTermFail.Load() {
+		for {
+			cur := s.termFailsRem.Load()
+			if cur <= 0 {
+				break
+			}
+			if s.termFailsRem.CompareAndSwap(cur, cur-1) {
+				return nil, errors.New("sqlite database is locked (SQLITE_BUSY)")
+			}
+		}
+	}
+	return s.wp32LaunchSlotStore.GetSchedulerLease(name)
+}
+
+func TestPhase5Round33ReviewRegressions(t *testing.T) {
+	t.Run("completed_worker_slot_routes_active_mutating_endpoints_to_primary_not_503", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r33-completed-routing.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		routingStore := &r33RoutingInfoStore{wp32LaunchSlotStore: store}
+		primary.srv.store = routingStore
+		worker.srv.store = routingStore
+
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		completedID := "t-r33-completed-w1"
+		inWindowID := "t-r33-inwindow-w1"
+		for _, spec := range []struct {
+			id, ps string
+		}{
+			{completedID, "completed"},
+			{inWindowID, "in_window"},
+		} {
+			if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+				ID: spec.id, RefKey: "ref-" + spec.id, ProjectID: storage.DefaultProjectID,
+				Name: spec.id, Status: "COMPLETE", TotalVUsers: 2, Duration: 60,
+				StartTime: now, StartedAt: &now, EndTime: &now,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			store.qmu.Lock()
+			store.placements[spec.id] = wp32PlacementOverlay{
+				ExecutionSlot: 1, ExecutionGeneration: 2, PlacementState: spec.ps,
+			}
+			store.qmu.Unlock()
+		}
+
+		for _, route := range []struct {
+			method, pattern, path string
+		}{
+			{http.MethodPost, "POST /api/v1/tests/{id}/stop", "/api/v1/tests/" + completedID + "/stop"},
+			{http.MethodPost, "POST /api/v1/tests/{id}/abort", "/api/v1/tests/" + completedID + "/abort"},
+			{http.MethodPost, "POST /api/v1/ci/runs/{id}/abort", "/api/v1/ci/runs/" + completedID + "/abort"},
+			{http.MethodPatch, "PATCH /api/v1/tests/{id}/vusers", "/api/v1/tests/" + completedID + "/vusers"},
+			{http.MethodPost, "POST /api/v1/tests/{id}/telemetry/client-render", "/api/v1/tests/" + completedID + "/telemetry/client-render"},
+		} {
+			req := httptest.NewRequest(route.method, route.path, nil)
+			req.SetPathValue("id", completedID)
+			target := primary.srv.resolveRouteOwnerTarget(context.Background(), req, routeClassificationTable[route.pattern], false)
+			if target.Slot != 0 || !target.Local {
+				t.Fatalf("completed test on worker slot must route %s to local primary slot 0, got %+v", route.pattern, target)
+			}
+		}
+
+		// End-to-end withOwnerRouting on /stop for a completed worker-slot run returns 409 Conflict (never 503).
+		stopRec := httptest.NewRecorder()
+		stopReq := httptest.NewRequest(http.MethodPost, "/api/v1/tests/"+completedID+"/stop", nil)
+		stopReq.SetPathValue("id", completedID)
+		primary.srv.withOwnerRouting("POST /api/v1/tests/{id}/stop", http.HandlerFunc(primary.srv.handleStopTest)).ServeHTTP(stopRec, stopReq)
+		if stopRec.Code == http.StatusServiceUnavailable {
+			t.Fatalf("expected non-503 on completed worker-slot /stop, got %d %s", stopRec.Code, stopRec.Body.String())
+		}
+
+		// in_window terminal runs still prefer worker slot 1, and live-tables finalize retains PreferSlotFallbackPrimary.
+		for _, route := range []struct {
+			method, pattern, path, id string
+		}{
+			{http.MethodPost, "POST /api/v1/tests/{id}/stop", "/api/v1/tests/" + inWindowID + "/stop", inWindowID},
+			{http.MethodPost, "POST /api/v1/tests/{id}/live-tables/{tableID}/finalize", "/api/v1/tests/" + completedID + "/live-tables/tbl-1/finalize", completedID},
+			{http.MethodPost, "POST /api/v1/tests/{id}/interrupted-stop/resolve", "/api/v1/tests/" + completedID + "/interrupted-stop/resolve", completedID},
+		} {
+			req := httptest.NewRequest(route.method, route.path, nil)
+			req.SetPathValue("id", route.id)
+			target := primary.srv.resolveRouteOwnerTarget(context.Background(), req, routeClassificationTable[route.pattern], false)
+			if target.Slot != 1 || target.Local {
+				t.Fatalf("expected %s to prefer worker slot 1, got %+v", route.pattern, target)
+			}
+		}
+	})
+
+	t.Run("completion_retry_no_collision_term_bound_and_cancelled_eviction_or_refresh", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r33-completion-retry.db"))
+		_, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel)
+
+		tr := primary.srv.runner
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// 1) Occupy raw testID in terminalRetrying (as enqueueScheduledTestFailureRetry does).
+		// Completion retry must use its distinct key so it still runs and cleans up tokens when leadership drops.
+		mt := &ManagedTest{
+			ID: "t-r33-collide", RefKey: "ref-r33-collide", ProjectID: storage.DefaultProjectID,
+			Name: "R33 Collide", Status: "PENDING", CreatedAt: now,
+			passiveOperationToken: "tok-collide", executionFence: term.ownerID, executionGeneration: term.generation,
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name,
+			Status: "PENDING", TotalVUsers: 2, Duration: 60, StartTime: now, PendingSince: &now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.tests[mt.ID] = mt
+		tr.mu.Unlock()
+		if !tr.beginTerminalRetry(mt.ID) {
+			t.Fatal("failed to claim raw testID retry slot")
+		}
+		defer tr.endTerminalRetry(mt.ID)
+
+		retryKey := completionTerminalRetryKey(mt, []executionLeaseTerm{term})
+		if retryKey == mt.ID {
+			t.Fatalf("completionTerminalRetryKey collided with raw testID %q", mt.ID)
+		}
+
+		// Force transient failure so completion retry is enqueued, then drop leadership so onAbortedRetry cleanup fires.
+		failingStore := &r33AlwaysBusyStatusStore{wp32LaunchSlotStore: store}
+		tr.mu.Lock()
+		origTestStore := tr.testStore
+		tr.testStore = failingStore
+		tr.mu.Unlock()
+
+		_ = tr.completeTestRunWithPendingPromotion(mt, "FAILED", now, "boom", nil, false)
+		tr.terminalRetryMu.Lock()
+		_, completionQueued := tr.terminalRetrying[retryKey]
+		tr.terminalRetryMu.Unlock()
+		if !completionQueued {
+			t.Fatalf("expected completion retry key %q to be enqueued alongside %q", retryKey, mt.ID)
+		}
+
+		// Relinquish leadership -> term-bound retry must exit and run cleanup to clear passiveOperationToken & executionFence.
+		primary.srv.leadership.relinquish()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			tr.mu.RLock()
+			tok, fence := mt.passiveOperationToken, mt.executionFence
+			tr.mu.RUnlock()
+			if tok == "" && fence == "" {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		tr.mu.Lock()
+		tr.testStore = origTestStore
+		tokAfter, fenceAfter := mt.passiveOperationToken, mt.executionFence
+		tr.mu.Unlock()
+		if tokAfter != "" || fenceAfter != "" {
+			t.Fatalf("expected term-bound completion retry cleanup to clear tok=%q fence=%q", tokAfter, fenceAfter)
+		}
+
+		// Re-acquire for tombstone/fenced checks (without durable fence requirement).
+		tr2 := NewTestRunner(2, NewHub(), store.SQLiteStore)
+		mtMissing := &ManagedTest{
+			ID: "t-r33-missing", RefKey: "ref-r33-missing", ProjectID: storage.DefaultProjectID,
+			Name: "R33 Missing", Status: "RUNNING", CreatedAt: now,
+			passiveOperationToken: "tok-miss", executionFence: "fence-miss",
+		}
+		tr2.mu.Lock()
+		tr2.tests[mtMissing.ID] = mtMissing
+		tr2.mu.Unlock()
+		if err := tr2.completeTestRunWithPendingPromotion(mtMissing, "COMPLETE", now, "", nil, false); err != nil {
+			t.Fatalf("completeTestRunWithPendingPromotion(missing) = %v, want nil", err)
+		}
+		tr2.mu.RLock()
+		_, stillInMap := tr2.tests[mtMissing.ID]
+		tr2.mu.RUnlock()
+		if stillInMap {
+			t.Fatal("expected errStoredTestMissing cancellation to evict stale entry from tr.tests")
+		}
+
+		// Fenced cancellation refreshes terminal state from durable store.
+		mtFenced := &ManagedTest{
+			ID: "t-r33-fenced", RefKey: "ref-r33-fenced", ProjectID: storage.DefaultProjectID,
+			Name: "R33 Fenced", Status: "PENDING", CreatedAt: now,
+			passiveOperationToken: "tok-fenced",
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mtFenced.ID, RefKey: mtFenced.RefKey, ProjectID: mtFenced.ProjectID,
+			Name: mtFenced.Name, Status: "ABORTED", TotalVUsers: 2, Duration: 60, StartTime: now, EndTime: &now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tr2.mu.Lock()
+		tr2.tests[mtFenced.ID] = mtFenced
+		tr2.mu.Unlock()
+		if err := tr2.completeTestRunWithPendingPromotion(mtFenced, "FAILED", now, "stale", nil, false); err != nil {
+			t.Fatalf("completeTestRunWithPendingPromotion(fenced) = %v, want nil", err)
+		}
+		tr2.mu.RLock()
+		refreshed := tr2.tests[mtFenced.ID]
+		refreshedStatus := ""
+		if refreshed != nil {
+			refreshedStatus = refreshed.Status
+		}
+		tr2.mu.RUnlock()
+		if refreshedStatus != "ABORTED" {
+			t.Fatalf("expected fenced cancellation to refresh projection to ABORTED, got %q", refreshedStatus)
+		}
+	})
+
+	t.Run("shakeout_drift_never_returns_nil_and_parallel_plan_marks_shakeout_review_changed", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r33-shakeout-drift.db"))
+		_, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel)
+
+		tr := primary.srv.runner
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// 1) persistPendingScriptShakeoutOutcomeLocked returns ScriptShakeoutGateError if Status drifted to SHAKEOUT_REVIEW during persistErr==nil.
+		mtReview := &ManagedTest{
+			ID: "t-r33-drift-rev", RefKey: "ref-r33-drift-rev", ProjectID: storage.DefaultProjectID,
+			Name: "R33 Drift Review", Status: "SHAKEOUT", CreatedAt: now,
+			executionFence: term.ownerID, executionGeneration: term.generation,
+			pendingScriptShakeoutOutcome: &pendingScriptShakeoutOutcome{
+				Report:        ScriptShakeoutReport{Passed: false, Summary: "failed shakeout"},
+				ExecutionTerm: term,
+			},
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mtReview.ID, RefKey: mtReview.RefKey, ProjectID: mtReview.ProjectID, Name: mtReview.Name,
+			Status: "SHAKEOUT", TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		origRevStore := tr.testStore
+		tr.mu.Lock()
+		tr.testStore = &r33ShakeoutDriftStore{
+			wp32LaunchSlotStore: store,
+			onTransition: func(st storage.TestShakeoutTransition) {
+				if st.ID == mtReview.ID {
+					tr.mu.Lock()
+					mtReview.Status = "SHAKEOUT_REVIEW"
+					tr.mu.Unlock()
+				}
+			},
+		}
+		tr.tests[mtReview.ID] = mtReview
+		gotErr := tr.persistPendingScriptShakeoutOutcomeLocked(mtReview)
+		tr.testStore = origRevStore
+		tr.mu.Unlock()
+		var gateErr *ScriptShakeoutGateError
+		if !errors.As(gotErr, &gateErr) {
+			t.Fatalf("expected *ScriptShakeoutGateError on SHAKEOUT_REVIEW drift with persistErr==nil, got %v", gotErr)
+		}
+
+		// 2) Concurrent drift to RUNNING during unlocked persistManagedTestShakeoutTransition returns errStartAdmissionEvidenceStale (never nil).
+		mtPass := &ManagedTest{
+			ID: "t-r33-drift-pass", RefKey: "ref-r33-drift-pass", ProjectID: storage.DefaultProjectID,
+			Name: "R33 Drift Pass", Status: "SHAKEOUT", CreatedAt: now,
+			executionFence: term.ownerID, executionGeneration: term.generation,
+			pendingScriptShakeoutOutcome: &pendingScriptShakeoutOutcome{
+				Report:                ScriptShakeoutReport{Passed: true},
+				ExecutableFingerprint: scriptShakeoutInputFingerprint{EvidenceSHA256: "e", ProcessSHA256: "p"},
+				ExecutionTerm:         term,
+				PassStatus:            "QUEUED",
+			},
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mtPass.ID, RefKey: mtPass.RefKey, ProjectID: mtPass.ProjectID, Name: mtPass.Name,
+			Status: "SHAKEOUT", TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		origDriftTestStore := tr.testStore
+		tr.mu.Lock()
+		tr.testStore = &r33ShakeoutDriftStore{
+			wp32LaunchSlotStore: store,
+			onTransition: func(st storage.TestShakeoutTransition) {
+				if st.ID == mtPass.ID {
+					tr.mu.Lock()
+					mtPass.Status = "RUNNING"
+					tr.mu.Unlock()
+				}
+			},
+		}
+		tr.tests[mtPass.ID] = mtPass
+		gotDriftErr := tr.persistPendingScriptShakeoutOutcomeLocked(mtPass)
+		tr.testStore = origDriftTestStore
+		tr.mu.Unlock()
+		if !errors.Is(gotDriftErr, errStartAdmissionEvidenceStale) {
+			t.Fatalf("expected errStartAdmissionEvidenceStale when persistErr==nil on non-SHAKEOUT drift, got %v", gotDriftErr)
+		}
+
+		// 3) Parallel execution-plan handoff treats SHAKEOUT_REVIEW with nil err as changed=true and fails sibling waiting entries.
+		parPlan := &storage.ExecutionPlan{
+			ID: "plan-r33-par", ProjectID: storage.DefaultProjectID, Name: "Par R33", RunMode: "parallel",
+			CreatedAt: now, UpdatedAt: now,
+		}
+		if err := store.SQLiteStore.SaveExecutionPlan(parPlan); err != nil {
+			t.Fatal(err)
+		}
+		reviewRun := &ManagedTest{
+			ID: "t-r33-par-rev", RefKey: "ref-r33-par-rev", ProjectID: storage.DefaultProjectID,
+			Name: "R33 Par Review", Status: "SHAKEOUT_REVIEW", Error: "shakeout gate blocked", CreatedAt: now,
+			MaterializationKey: "mk-1",
+			ExecutionPlan:      &TestExecutionPlanLink{PlanID: parPlan.ID, PlanRunID: "plan-run-r33-par"},
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: reviewRun.ID, RefKey: reviewRun.RefKey, ProjectID: reviewRun.ProjectID, Name: reviewRun.Name,
+			Status: reviewRun.Status, Error: reviewRun.Error, MaterializationKey: reviewRun.MaterializationKey,
+			TotalVUsers: 2, Duration: 60, StartTime: now, Groups: []any{},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.tests[reviewRun.ID] = reviewRun
+		tr.mu.Unlock()
+		parRun := &storage.ExecutionPlanRun{
+			ID: "plan-run-r33-par", PlanID: parPlan.ID, ProjectID: storage.DefaultProjectID,
+			RunMode: "parallel", Status: "running", Revision: 1,
+			CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanRunEntry{
+				{Order: 1, ScenarioID: "sc-1", ScenarioName: "s1", RunName: "Par R33", Status: "created", TestID: reviewRun.ID, MaterializationKey: "mk-1", Detail: executionPlanEntryAwaitingGenerator},
+				{Order: 2, ScenarioID: "sc-2", ScenarioName: "s2", RunName: "Par R33", Status: "created", TestID: "t-r33-par-wait", MaterializationKey: "mk-2", Detail: executionPlanEntryAwaitingGenerator},
+			},
+		}
+		if err := store.SQLiteStore.SaveExecutionPlanRun(parRun); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.handoffParallelExecutionPlanTestsOnceWithTerm(parRun, term); err != nil {
+			t.Fatalf("handoffParallelExecutionPlanTestsOnceWithTerm: %v", err)
+		}
+		if parRun.Status != "failed" || parRun.Entries[0].Status != "failed" || parRun.Entries[1].Status != "failed" {
+			t.Fatalf("expected parallel plan run and both entries to settle failed on SHAKEOUT_REVIEW, got status=%q entries=%+v", parRun.Status, parRun.Entries)
+		}
+	})
+
+	t.Run("worker_shakeout_pre_assignment_retry_installs_outcome_and_settles_bound_idle", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wrapped := &r33TransientShakeoutTermFailStore{wp32LaunchSlotStore: store}
+		wrapped.termFailsRem.Store(2)
+		worker.srv.store = wrapped
+		worker.srv.runner.testStore = wrapped
+		worker.srv.runner.scenarioStore = wrapped
+		worker.srv.leadership.store = wrapped
+
+		if _, err := primary.srv.runner.StoreScriptDurable(&dsl.Script{
+			ID: "script-r33-bad", Name: "R33 Bad Script", Version: "1", Protocol: "definitely-not-supported",
+			ProjectID: storage.DefaultProjectID, Config: dsl.ScriptConfig{BaseURL: "https://example.invalid"},
+			Actions: []dsl.Action{{Name: "hit", Type: "request", Target: "/"}},
+		}); err != nil {
+			t.Fatalf("StoreScriptDurable: %v", err)
+		}
+		testRun, err := primary.srv.runner.CreateTest(CreateTestRequest{
+			Name:           "R33 PreAssign Shake",
+			ScriptID:       "script-r33-bad",
+			VUsers:         1,
+			Duration:       "30s",
+			ScriptShakeout: true,
+		})
+		if err != nil {
+			t.Fatalf("CreateTest: %v", err)
+		}
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		grantID := "grant-r33-preassign"
+		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: testRun.ID, RefKey: testRun.RefKey, ProjectID: storage.DefaultProjectID, StartTime: testRun.CreatedAt,
+			TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			GrantID: grantID, ReservedVUsers: 1, WindowStartAt: now,
+		}); gErr != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+		}
+
+		backend := newWP32BlockingBackend()
+		t.Cleanup(func() {
+			select {
+			case <-backend.release:
+			default:
+				close(backend.release)
+			}
+		})
+		worker.srv.runner.setExecutionBackend(backend)
+
+		resp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID:          testRun.ID,
+			GrantID:         grantID,
+			GrantSlot:       1,
+			GrantOwnerID:    wTerm.ownerID,
+			GrantGeneration: wTerm.generation,
+			AsyncDispatch:   false,
+		})
+		if !resp.CommittedInWindow || resp.OutcomeStatus != "SHAKEOUT" {
+			t.Fatalf("expected SHAKEOUT pre-assignment retry response, got %+v", resp)
+		}
+
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			worker.srv.runner.mu.RLock()
+			cur := worker.srv.runner.tests[testRun.ID]
+			status, ps := "", ""
+			if cur != nil {
+				status = cur.Status
+				ps = managedTestEffectivePlacementState(cur)
+			}
+			worker.srv.runner.mu.RUnlock()
+			if status == "SHAKEOUT_REVIEW" && ps == "bound_idle" {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("expected pre-assignment retry to settle test out of SHAKEOUT into SHAKEOUT_REVIEW (bound_idle)")
+	})
+
+	t.Run("local_pending_failed_shakeout_is_picked_up_by_promotePendingTestsWithTerm_without_spin", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r33-local-fail-shake.db"))
+		_, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel)
+
+		tr := primary.srv.runner
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		mt := &ManagedTest{
+			ID: "t-r33-local-fail-shake", RefKey: "ref-r33-local-fail-shake", ProjectID: storage.DefaultProjectID,
+			Name: "R33 Local Fail Shake", Status: "SHAKEOUT", CreatedAt: now,
+			executionSlot: 0, placementState: "in_window",
+			executionFence: term.ownerID, executionGeneration: term.generation,
+			pendingScriptShakeoutOutcome: &pendingScriptShakeoutOutcome{
+				Report:        ScriptShakeoutReport{Passed: false, Summary: "shakeout step failed"},
+				ExecutionTerm: term,
+			},
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name,
+			Status: "SHAKEOUT", TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.tests[mt.ID] = mt
+		tr.mu.Unlock()
+
+		if err := tr.promotePendingTestsWithTerm(term); err != nil {
+			t.Fatalf("promotePendingTestsWithTerm: %v", err)
+		}
+		tr.mu.RLock()
+		gotStatus := mt.Status
+		gotOutcome := mt.pendingScriptShakeoutOutcome
+		tr.mu.RUnlock()
+		if gotStatus != "SHAKEOUT_REVIEW" || gotOutcome != nil {
+			t.Fatalf("expected failed PassStatus==\"\" shakeout transitioned to SHAKEOUT_REVIEW and outcome cleared, got status=%q outcome=%v", gotStatus, gotOutcome)
+		}
+	})
+
+	t.Run("resolveWorkerPostCommit_rejects_prewindow_aborted_reused_slot_gen_and_hasOpenInitialArchiveWindow_fails_closed", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r33-prewindow-and-archive-err.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// Pre-window ABORTED (StartedAt == nil) reusing worker slot/gen must NOT return Accepted=true.
+		abortedPreWindowID := "t-r33-prewindow-abort"
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: abortedPreWindowID, RefKey: "ref-" + abortedPreWindowID, ProjectID: storage.DefaultProjectID,
+			Name: "R33 PreWindow Abort", Status: "ABORTED", TotalVUsers: 2, Duration: 60,
+			StartTime: now, EndTime: &now, StartedAt: nil,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[abortedPreWindowID] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: wTerm.generation, PlacementState: "completed",
+		}
+		store.qmu.Unlock()
+		resp := worker.srv.resolveWorkerPostCommitOwnershipLossGrantResponse(
+			executeStartGrantRequest{
+				TestID: abortedPreWindowID, GrantID: "g-pre", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			},
+			storage.DefaultProjectID, now, "", "persist initializing grant state", errNotExecutionLeader, true, false,
+		)
+		if resp.Accepted || resp.CommittedInWindow {
+			t.Fatalf("expected pre-window ABORTED with StartedAt==nil rejected, got %+v", resp)
+		}
+
+		// Executed FAILED run (StartedAt != nil) IS accepted with authoritative rec.Status even if worker cache was stale.
+		executedFailedID := "t-r33-exec-failed"
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: executedFailedID, RefKey: "ref-" + executedFailedID, ProjectID: storage.DefaultProjectID,
+			Name: "R33 Executed Failed", Status: "FAILED", Error: "runtime error", TotalVUsers: 2, Duration: 60,
+			StartTime: now, StartedAt: &now, EndTime: &now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[executedFailedID] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: wTerm.generation, PlacementState: "completed",
+		}
+		store.qmu.Unlock()
+		worker.srv.runner.mu.Lock()
+		worker.srv.runner.tests[executedFailedID] = &ManagedTest{
+			ID: executedFailedID, RefKey: "ref-" + executedFailedID, ProjectID: storage.DefaultProjectID,
+			Name: "R33 Executed Failed", Status: "QUEUED", CreatedAt: now,
+		}
+		worker.srv.runner.mu.Unlock()
+		execResp := worker.srv.resolveWorkerPostCommitOwnershipLossGrantResponse(
+			executeStartGrantRequest{
+				TestID: executedFailedID, GrantID: "g-exec", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			},
+			storage.DefaultProjectID, now, "", "persist initializing grant state", errNotExecutionLeader, true, false,
+		)
+		if !execResp.Accepted || !execResp.CommittedInWindow || execResp.OutcomeStatus != "FAILED" || execResp.Test == nil || execResp.Test.Status != "FAILED" {
+			t.Fatalf("expected StartedAt!=nil FAILED accepted with authoritative resp.Test.Status=FAILED, got %+v", execResp)
+		}
+
+		// hasOpenInitialArchiveWindow fails closed (returns true) on non-sql.ErrNoRows errors.
+		failCol := &r33FailingArchiveWindowStore{wp32LaunchSlotStore: store, collectionErr: errors.New("db read error")}
+		trErr := NewTestRunner(1, NewHub(), failCol)
+		trErr.archiveStore = failCol
+		if !trErr.hasOpenInitialArchiveWindow(executedFailedID) {
+			t.Fatal("expected hasOpenInitialArchiveWindow to fail closed on GetRunArchiveCollection error")
+		}
+		failJob := &r33FailingArchiveWindowStore{wp32LaunchSlotStore: store, jobErr: errors.New("outbox read error")}
+		trErr.testStore = failJob
+		trErr.archiveStore = failJob
+		if !trErr.hasOpenInitialArchiveWindow(executedFailedID) {
+			t.Fatal("expected hasOpenInitialArchiveWindow to fail closed on GetArchiveFinalizationJob error")
+		}
+	})
+
+	t.Run("promotePendingTestsWithTerm_does_not_spin_when_gate_failure_returns_cancelled_nil", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r33-promote-nospin.db"))
+		_, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel)
+
+		tr := primary.srv.runner
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		// Stale PENDING CI run in tr.tests whose durable row was deleted (errStoredTestMissing) while failing CI policy.
+		mt := &ManagedTest{
+			ID: "t-r33-deleted-ci-pending", RefKey: "ref-r33-deleted-ci-pending", ProjectID: storage.DefaultProjectID,
+			Name: "R33 Deleted CI Pending", Status: "PENDING", CreatedAt: now,
+			MaterializationKey: `{"source":"ci_run","ci_run_id":"ci-r33"}`,
+			PendingSince:       &now,
+			ScriptShakeout:     false,
+		}
+		tr.mu.Lock()
+		tr.tests[mt.ID] = mt
+		tr.mu.Unlock()
+		done := make(chan error, 1)
+		go func() {
+			done <- tr.promotePendingTestsWithTerm(term)
+		}()
+		select {
+		case gotErr := <-done:
+			if gotErr != nil {
+				t.Fatalf("promotePendingTestsWithTerm = %v, want nil without spinning", gotErr)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("promotePendingTestsWithTerm spun on cancelled pendingID")
 		}
 	})
 }

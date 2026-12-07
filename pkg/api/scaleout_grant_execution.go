@@ -1712,8 +1712,11 @@ func (s *Server) resolveWorkerPostCommitOwnershipLossGrantResponse(
 				(expectedStartTime.IsZero() || rec.StartTime.UTC().Truncate(time.Microsecond).Equal(expectedStartTime)) &&
 				incarnationMatch
 			recPS := recordEffectivePlacementState(rec)
+			ranAndCompleted := isTerminalTestStatus(rec.Status) && recPS == "completed" &&
+				(rec.StartedAt != nil || strings.EqualFold(strings.TrimSpace(rec.Status), "COMPLETE")) &&
+				strings.TrimSpace(rec.GrantID) == ""
 			inWindowOrCompletedDirect := recPS == "in_window" ||
-				(requirePostShakeout && req.GrantSlot > 0 && req.GrantGeneration > 0 && isTerminalTestStatus(rec.Status) && recPS == "completed")
+				(requirePostShakeout && req.GrantSlot > 0 && req.GrantGeneration > 0 && ranAndCompleted)
 			if identityMatch && inWindowOrCompletedDirect &&
 				(req.GrantSlot == 0 || rec.ExecutionSlot == req.GrantSlot) &&
 				(req.GrantGeneration == 0 || rec.ExecutionGeneration >= req.GrantGeneration) {
@@ -1724,9 +1727,13 @@ func (s *Server) resolveWorkerPostCommitOwnershipLossGrantResponse(
 					resp.RefusedPreWindow = false
 					resp.OutcomeStatus = rec.Status
 					if s.runner != nil {
-						if mt, ok := s.runner.GetTest(req.TestID); ok {
+						s.runner.refreshTestProjectionFromStore(req.TestID)
+						if mt, ok := s.runner.GetTest(req.TestID); ok && strings.EqualFold(strings.TrimSpace(mt.Status), strings.TrimSpace(rec.Status)) {
 							resp.Test = maskManagedTest(mt)
 						}
+					}
+					if resp.Test == nil {
+						resp.Test = maskManagedTest(managedTestFromRecord(rec))
 					}
 					return resp
 				}
@@ -2317,73 +2324,134 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		tr.notifyPrimaryMirrorWake()
 		return resp
 	}
-	schedulePendingShakeoutOutcomeRetry := func(clearGrant bool, promoteOnSuccess bool, releaseSlot bool, waitKind string, terminalError string, pendingReason string) {
+	schedulePendingShakeoutOutcomeRetry := func(pendingOutcome pendingScriptShakeoutOutcome, clearGrant bool, promoteOnSuccess bool, releaseSlot bool, waitKind string, terminalError string, pendingReason string) {
 		if s == nil {
 			return
 		}
 		termCopy := workerTerm
 		testID := req.TestID
 		grantIDCopy := req.GrantID
+		outcomeSeed := pendingOutcome
+		outcomeSeed.Report = cloneScriptShakeoutReport(pendingOutcome.Report)
+		outcomeSeed.PendingSince = cloneTimePtr(pendingOutcome.PendingSince)
 		s.launchBackground(func() {
 			delay := 50 * time.Millisecond
 			for tr.executionSlotRetryAllowed(termCopy) {
-				retryErr := tr.resumePendingScriptShakeoutOutcome(testID, &termCopy)
-				var gateErr *ScriptShakeoutGateError
-				if retryErr == nil || errors.As(retryErr, &gateErr) {
-					fanoutDirty := false
-					if clearGrant {
-						tr.mu.Lock()
-						fanoutDirty = tr.clearNonRunningShakeoutGrantStateLocked(tr.tests[testID], grantIDCopy, retryErr == nil && releaseSlot)
-						tr.mu.Unlock()
-					}
-					if fanoutDirty {
-						tr.notifyFanoutStateChanged()
-					}
-					if promoteOnSuccess {
-						tr.notifyPrimaryPromotionWakeWithGrantDetails(testID, grantIDCopy, "post_shakeout_pending", waitKind, pendingReason, terminalError)
-					} else {
-						tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_outcome", terminalError)
-					}
+				tr.mu.Lock()
+				cur := tr.tests[testID]
+				if cur == nil || isTerminalTestStatus(cur.Status) {
+					tr.mu.Unlock()
 					return
 				}
-				if !shakeoutOutcomePersistRetryable(retryErr) {
-					tr.clearNonRunningShakeoutOutcomeOnError(testID)
-					if errors.Is(retryErr, errStoredTestTransitionFenced) && tr.testStore != nil {
-						tr.mu.RLock()
-						stillShakeout := tr.tests[testID] != nil && strings.EqualFold(strings.TrimSpace(tr.tests[testID].Status), "SHAKEOUT") && tr.tests[testID].durableExecutionGeneration > 0
-						tr.mu.RUnlock()
-						if stillShakeout {
-							if rec, recErr := tr.testStore.GetTest(testID); recErr == nil && rec != nil &&
-								!strings.EqualFold(strings.TrimSpace(rec.Status), "SHAKEOUT") &&
-								recordEffectivePlacementState(rec) == "unbound" &&
-								rec.ExecutionSlot == 0 && rec.ExecutionGeneration == 0 {
-								tr.mu.Lock()
-								if cur := tr.tests[testID]; cur != nil && cur.passiveOperationToken == "" && cur.cancel == nil && cur.executionCtx == nil && strings.EqualFold(strings.TrimSpace(cur.Status), "SHAKEOUT") {
-									cur.executionSlot = 0
-									cur.durableExecutionGeneration = 0
-								}
-								tr.mu.Unlock()
-								tr.refreshTestProjectionFromStore(testID)
-							}
+				curStatus := strings.ToUpper(strings.TrimSpace(cur.Status))
+				if curStatus != "SHAKEOUT" {
+					if curStatus == "PENDING" || curStatus == "QUEUED" || curStatus == "SHAKEOUT_REVIEW" {
+						fanoutDirty := false
+						if clearGrant {
+							fanoutDirty = tr.clearNonRunningShakeoutGrantStateLocked(cur, grantIDCopy, curStatus != "SHAKEOUT_REVIEW" && releaseSlot)
 						}
+						tr.mu.Unlock()
+						if fanoutDirty {
+							tr.notifyFanoutStateChanged()
+						}
+						if promoteOnSuccess {
+							tr.notifyPrimaryPromotionWakeWithGrantDetails(testID, grantIDCopy, "post_shakeout_pending", waitKind, pendingReason, terminalError)
+						} else {
+							tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_outcome", terminalError)
+						}
+						return
 					}
-					if errors.Is(retryErr, errStoredTestTransitionFenced) && tr.executionSlotRetryAllowed(termCopy) {
-						tr.mu.RLock()
-						cur := tr.tests[testID]
-						curStatus := ""
-						if cur != nil {
-							curStatus = strings.ToUpper(strings.TrimSpace(cur.Status))
+					tr.mu.Unlock()
+					return
+				}
+				if tr.durableExecutionFence && (cur.executionFence != termCopy.ownerID || cur.executionGeneration != termCopy.generation) {
+					tr.mu.Unlock()
+					return
+				}
+				waitForToken := cur.passiveOperationToken != ""
+				if !waitForToken {
+					clearScriptShakeoutContextLocked(cur)
+					if cur.pendingScriptShakeoutOutcome == nil {
+						outcomeCopy := outcomeSeed
+						outcomeCopy.Report = cloneScriptShakeoutReport(outcomeSeed.Report)
+						outcomeCopy.PendingSince = cloneTimePtr(outcomeSeed.PendingSince)
+						cur.pendingScriptShakeoutOutcome = &outcomeCopy
+					}
+				}
+				tr.mu.Unlock()
+
+				if !waitForToken {
+					retryErr := tr.resumePendingScriptShakeoutOutcome(testID, &termCopy)
+					var gateErr *ScriptShakeoutGateError
+					if retryErr == nil || errors.As(retryErr, &gateErr) {
+						tr.mu.Lock()
+						cur = tr.tests[testID]
+						if cur == nil || isTerminalTestStatus(cur.Status) {
+							tr.mu.Unlock()
+							return
 						}
-						tr.mu.RUnlock()
-						if curStatus == "PENDING" || curStatus == "QUEUED" || curStatus == "SHAKEOUT_REVIEW" {
+						curStatus = strings.ToUpper(strings.TrimSpace(cur.Status))
+						if curStatus == "SHAKEOUT" {
+							tr.mu.Unlock()
+						} else {
+							if curStatus != "PENDING" && curStatus != "QUEUED" && curStatus != "SHAKEOUT_REVIEW" {
+								tr.mu.Unlock()
+								return
+							}
+							fanoutDirty := false
+							if clearGrant {
+								fanoutDirty = tr.clearNonRunningShakeoutGrantStateLocked(cur, grantIDCopy, retryErr == nil && curStatus != "SHAKEOUT_REVIEW" && releaseSlot)
+							}
+							tr.mu.Unlock()
+							if fanoutDirty {
+								tr.notifyFanoutStateChanged()
+							}
 							if promoteOnSuccess {
 								tr.notifyPrimaryPromotionWakeWithGrantDetails(testID, grantIDCopy, "post_shakeout_pending", waitKind, pendingReason, terminalError)
 							} else {
 								tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_outcome", terminalError)
 							}
+							return
 						}
+					} else if !shakeoutOutcomePersistRetryable(retryErr) {
+						tr.clearNonRunningShakeoutOutcomeOnError(testID)
+						if errors.Is(retryErr, errStoredTestTransitionFenced) && tr.testStore != nil {
+							tr.mu.RLock()
+							stillShakeout := tr.tests[testID] != nil && strings.EqualFold(strings.TrimSpace(tr.tests[testID].Status), "SHAKEOUT") && tr.tests[testID].durableExecutionGeneration > 0
+							tr.mu.RUnlock()
+							if stillShakeout {
+								if rec, recErr := tr.testStore.GetTest(testID); recErr == nil && rec != nil &&
+									!strings.EqualFold(strings.TrimSpace(rec.Status), "SHAKEOUT") &&
+									recordEffectivePlacementState(rec) == "unbound" &&
+									rec.ExecutionSlot == 0 && rec.ExecutionGeneration == 0 {
+									tr.mu.Lock()
+									if cur := tr.tests[testID]; cur != nil && cur.passiveOperationToken == "" && cur.cancel == nil && cur.executionCtx == nil && strings.EqualFold(strings.TrimSpace(cur.Status), "SHAKEOUT") {
+										cur.executionSlot = 0
+										cur.durableExecutionGeneration = 0
+									}
+									tr.mu.Unlock()
+									tr.refreshTestProjectionFromStore(testID)
+								}
+							}
+						}
+						if errors.Is(retryErr, errStoredTestTransitionFenced) && tr.executionSlotRetryAllowed(termCopy) {
+							tr.mu.RLock()
+							cur := tr.tests[testID]
+							curStatus := ""
+							if cur != nil {
+								curStatus = strings.ToUpper(strings.TrimSpace(cur.Status))
+							}
+							tr.mu.RUnlock()
+							if curStatus == "PENDING" || curStatus == "QUEUED" || curStatus == "SHAKEOUT_REVIEW" {
+								if promoteOnSuccess {
+									tr.notifyPrimaryPromotionWakeWithGrantDetails(testID, grantIDCopy, "post_shakeout_pending", waitKind, pendingReason, terminalError)
+								} else {
+									tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_outcome", terminalError)
+								}
+							}
+						}
+						return
 					}
-					return
 				}
 				timer := time.NewTimer(delay)
 				select {
@@ -2418,7 +2486,17 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 					req.TestID, report, shakeoutInputFingerprint, verifyPassStatus, verifyPendingSince, verifyPendingReason, &workerTerm, fingerprintErr, false, releasePreExecSlot,
 				)
 				if shakeoutOutcomePersistRetryable(err) {
-					schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, "retry", "", verifyPendingReason)
+					pendingOutcome := pendingScriptShakeoutOutcome{
+						Report:                cloneScriptShakeoutReport(report),
+						ExecutableFingerprint: shakeoutInputFingerprint,
+						ExecutionTerm:         workerTerm,
+						PassStatus:            verifyPassStatus,
+						PendingSince:          cloneTimePtr(verifyPendingSince),
+						PendingReason:         verifyPendingReason,
+						ReleaseSlotPlacement:  releasePreExecSlot,
+						VerificationPending:   true,
+					}
+					schedulePendingShakeoutOutcomeRetry(pendingOutcome, true, wasPending, releasePreExecSlot, "retry", "", verifyPendingReason)
 					resp.OutcomeStatus = "SHAKEOUT"
 				} else {
 					tr.clearNonRunningShakeoutOutcomeOnError(req.TestID)
@@ -2450,7 +2528,11 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		var gateFailedErr *ScriptShakeoutGateError
 		outcomePersisted := errors.As(gateErr, &gateFailedErr)
 		if !outcomePersisted && gateErr != nil && shakeoutOutcomePersistRetryable(gateErr) {
-			schedulePendingShakeoutOutcomeRetry(true, false, false, "", "", "")
+			pendingOutcome := pendingScriptShakeoutOutcome{
+				Report:        cloneScriptShakeoutReport(report),
+				ExecutionTerm: workerTerm,
+			}
+			schedulePendingShakeoutOutcomeRetry(pendingOutcome, true, false, false, "", "", "")
 			resp.OutcomeStatus = "SHAKEOUT"
 		} else if outcomePersisted {
 			tr.mu.Lock()
@@ -2501,7 +2583,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		} else if !isRetryableScheduledRemoteRefusal(failureErr) {
 			terminalWakeErr = failureErr.Error()
 		}
-		outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingScriptShakeoutOutcome{
+		pendingOutcome := pendingScriptShakeoutOutcome{
 			Report:                cloneScriptShakeoutReport(report),
 			ExecutableFingerprint: shakeoutInputFingerprint,
 			ExecutionTerm:         workerTerm,
@@ -2509,7 +2591,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			PendingSince:          pendingSince,
 			PendingReason:         pendingReason,
 			ReleaseSlotPlacement:  releasePreExecSlot,
-		}, &workerTerm)
+		}
+		outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingOutcome, &workerTerm)
 		if outcomeErr == nil {
 			tr.mu.Lock()
 			fanoutDirty := tr.clearNonRunningShakeoutGrantStateLocked(tr.tests[req.TestID], req.GrantID, releasePreExecSlot)
@@ -2544,7 +2627,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			if terminalWakeErr != "" {
 				waitKind = ""
 			}
-			schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, waitKind, terminalWakeErr, pendingReason)
+			schedulePendingShakeoutOutcomeRetry(pendingOutcome, true, wasPending, releasePreExecSlot, waitKind, terminalWakeErr, pendingReason)
 			resp.OutcomeStatus = "SHAKEOUT"
 			encodeStartErrorForGrantResponse(failureErr, &resp)
 		} else {
@@ -2631,7 +2714,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				ts := time.Now().UTC()
 				pendingSince = &ts
 			}
-			outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingScriptShakeoutOutcome{
+			pendingOutcome := pendingScriptShakeoutOutcome{
 				Report:                cloneScriptShakeoutReport(report),
 				ExecutableFingerprint: shakeoutInputFingerprint,
 				ExecutionTerm:         workerTerm,
@@ -2639,10 +2722,11 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				PendingSince:          pendingSince,
 				PendingReason:         podReason,
 				ReleaseSlotPlacement:  releasePreExecSlot,
-			}, &workerTerm)
+			}
+			outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingOutcome, &workerTerm)
 			if outcomeErr != nil {
 				if shakeoutOutcomePersistRetryable(outcomeErr) {
-					schedulePendingShakeoutOutcomeRetry(true, true, releasePreExecSlot, "pod", "", podReason)
+					schedulePendingShakeoutOutcomeRetry(pendingOutcome, true, true, releasePreExecSlot, "pod", "", podReason)
 					resp.OutcomeStatus = "SHAKEOUT"
 				} else {
 					tr.clearNonRunningShakeoutOutcomeOnError(req.TestID)

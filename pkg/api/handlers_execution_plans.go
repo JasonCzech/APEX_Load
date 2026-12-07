@@ -1116,7 +1116,7 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		collected = append(collected, outcome)
 	}
 	for _, outcome := range collected {
-		if outcome.err != nil || outcome.status == "FAILED" || outcome.status == "ABORTED" {
+		if outcome.err != nil || outcome.status == "FAILED" || outcome.status == "ABORTED" || outcome.status == "SHAKEOUT_REVIEW" {
 			changed = true
 		}
 	}

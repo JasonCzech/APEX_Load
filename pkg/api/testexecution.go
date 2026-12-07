@@ -2654,6 +2654,7 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 			test.passiveOperationToken = ""
 			clearScriptShakeoutContextLocked(test)
 			if strings.EqualFold(strings.TrimSpace(test.Status), "QUEUED") ||
+				strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") ||
 				strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW") {
 				// reloadStoredTests adopted the durable result while preserving
 				// process-private runtime fields. The retained pointer is now stale
@@ -2668,7 +2669,16 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 			}
 		}
 		tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, executionFence, executionGeneration)
-		if !shakeoutOutcomePersistRetryable(persistErr) {
+		if persistErr == nil && !outcome.Report.Passed && tr.tests[test.ID] == test &&
+			strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW") &&
+			(!tr.durableExecutionFence || tr.executionLeaseTermLocallyCurrent(executionLeaseTerm{
+				ownerID: executionFence, generation: executionGeneration,
+			})) {
+			releasePassiveExecutionFenceLocked(test)
+			report := cloneScriptShakeoutReport(outcome.Report)
+			return &ScriptShakeoutGateError{TestID: test.ID, Report: &report}
+		}
+		if persistErr != nil && !shakeoutOutcomePersistRetryable(persistErr) {
 			return persistErr
 		}
 		return errors.Join(errStartAdmissionEvidenceStale, persistErr)
@@ -7298,7 +7308,7 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 		}
 		retryErr := fmt.Errorf("persist pre-run test failure: %w", err)
 		slog.Error("failed to persist pre-run test failure; terminal side effects deferred", "test_id", test.ID, "error", retryErr)
-		tr.enqueueTerminalRetry(test.ID, "FAILED before run", func() error {
+		tr.enqueueTerminalRetry("pre-run-fail:"+test.ID, "FAILED before run", func() error {
 			return tr.failTestBeforeRun(test, message)
 		})
 		return retryErr
@@ -7390,15 +7400,28 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	if err := tr.persistStoredTerminalTestStatus(test, finalStatus, &endTime, finalError); err != nil {
 		if isStoredTestTransitionCancelled(err) {
 			// Deletion is a durable tombstone. Treat it as cancellation of this stale
-			// completion, not as a successful terminal commit. Drop only this
-			// process-local claim before reload convergence; the row identity is still
-			// protected by tr.mu and the caller's exact ManagedTest pointer check above.
+			// completion, not as a successful terminal commit. Drop this process-local
+			// claim and either evict the deleted tombstone or refresh from the durable store.
 			releasePassiveOperationTokenLocked(test)
 			releasePassiveExecutionFenceLocked(test)
+			if errors.Is(err, errStoredTestMissing) {
+				tr.evictMissingManagedTestIdentityLocked(test.ID, test)
+				tr.mu.Unlock()
+				return nil
+			}
+			testID := test.ID
 			tr.mu.Unlock()
+			tr.refreshTestProjectionFromStore(testID)
 			return nil
 		}
 		shouldRetry := durableBackgroundRetryable(err)
+		var retryTerms []executionLeaseTerm
+		if shouldRetry && tr.durableExecutionFence && test.executionFence != "" && test.executionGeneration > 0 {
+			retryTerms = []executionLeaseTerm{{
+				ownerID:    test.executionFence,
+				generation: test.executionGeneration,
+			}}
+		}
 		if !shouldRetry {
 			releasePassiveOperationTokenLocked(test)
 			releasePassiveExecutionFenceLocked(test)
@@ -7407,7 +7430,7 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 		retryErr := fmt.Errorf("persist terminal test state: %w", err)
 		slog.Error("failed to persist terminal test state; terminal side effects deferred", "test_id", test.ID, "status", finalStatus, "error", retryErr)
 		if shouldRetry {
-			tr.enqueueTestCompletionRetryWithPendingPromotion(test, finalStatus, endTime, finalError, archiveRecord, promotePending)
+			tr.enqueueTestCompletionRetryWithPendingPromotionForTerms(test, finalStatus, endTime, finalError, archiveRecord, promotePending, retryTerms)
 		}
 		return retryErr
 	}
@@ -7696,7 +7719,7 @@ func (tr *TestRunner) runPendingPromotionRetry(term executionLeaseTerm) {
 		for _, test := range tr.tests {
 			if test != nil && (strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") ||
 				(strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") && test.pendingScriptShakeoutOutcome != nil &&
-					test.pendingScriptShakeoutOutcome.PassStatus == "PENDING")) {
+					(test.pendingScriptShakeoutOutcome.PassStatus == "PENDING" || !test.pendingScriptShakeoutOutcome.Report.Passed))) {
 				hasPending = true
 				break
 			}
@@ -7751,7 +7774,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		pendingOutcomeID := ""
 		for id, test := range tr.tests {
 			if test != nil && test.Status == "SHAKEOUT" && test.pendingScriptShakeoutOutcome != nil &&
-				test.pendingScriptShakeoutOutcome.PassStatus == "PENDING" {
+				(test.pendingScriptShakeoutOutcome.PassStatus == "PENDING" || !test.pendingScriptShakeoutOutcome.Report.Passed) {
 				pendingOutcomeID = id
 				break
 			}
@@ -7835,6 +7858,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			if terminalErr := tr.failCIRunBeforeExecutionDuringPromotion(pendingID, message); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		// The original start attempt can enter PENDING at the quota gate before
@@ -7850,6 +7874,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			} else if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		if archiveErr := tr.checkManagedTestArchivedExecutionByID(pendingID); archiveErr != nil {
@@ -7857,6 +7882,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+archiveErr.Error(), leaseTerm); terminalErr != nil {
 					return terminalErr
 				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			return archiveErr
@@ -7870,6 +7896,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, selErr.Error(), leaseTerm); terminalErr != nil {
 						return terminalErr
 					}
+					deferredPending[pendingID] = struct{}{}
 					continue
 				}
 				return selErr
@@ -7925,6 +7952,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 								if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, altErr.Error(), leaseTerm); terminalErr != nil {
 									return terminalErr
 								}
+								deferredPending[pendingID] = struct{}{}
 								continue
 							}
 							return altErr
@@ -7988,6 +8016,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+err.Error(), leaseTerm); terminalErr != nil {
 							return terminalErr
 						}
+						deferredPending[pendingID] = struct{}{}
 						continue
 					}
 					return err
@@ -7999,6 +8028,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 							return terminalErr
 						}
+						deferredPending[pendingID] = struct{}{}
 						continue
 					}
 					return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("resolve pending test source schedule: %w", sourceScheduleErr))
@@ -8013,10 +8043,12 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						continue
 					}
 					if errors.Is(grantErr, errStoredTestMissing) || errors.Is(grantErr, errStoredTestTransitionFenced) {
+						deferredPending[pendingID] = struct{}{}
 						continue
 					}
 					if errors.Is(grantErr, storage.ErrTestStartIdentityChanged) || errors.Is(grantErr, sql.ErrNoRows) {
 						_ = tr.refreshTestCapacityBindingFromStore(pendingID)
+						deferredPending[pendingID] = struct{}{}
 						continue
 					}
 					if errors.Is(grantErr, errNotExecutionLeader) || errors.Is(grantErr, errStartAdmissionEvidenceStale) {
@@ -8026,6 +8058,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion gate failed: "+grantErr.Error(), leaseTerm); terminalErr != nil {
 							return terminalErr
 						}
+						deferredPending[pendingID] = struct{}{}
 						continue
 					}
 					if retryableStartSecretRequirement(grantErr) {
@@ -8128,6 +8161,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion gate failed: "+verdictErr.Error(), leaseTerm); terminalErr != nil {
 						return terminalErr
 					}
+					deferredPending[pendingID] = struct{}{}
 					continue
 				}
 				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(verdictErr.Error()), leaseTerm); deferErr != nil {
@@ -8164,12 +8198,14 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+err.Error(), leaseTerm); terminalErr != nil {
 					return terminalErr
 				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			return err
 		}
 		if err := tr.refreshTestCapacityBindingFromStore(pendingID); err != nil {
 			if errors.Is(err, errStoredTestMissing) || errors.Is(err, errStoredTestTransitionFenced) {
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			return err
@@ -8192,6 +8228,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 					return terminalErr
 				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			shakeoutInputFingerprint = fingerprint
@@ -8350,6 +8387,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pending.ID, formatScriptShakeoutEvidence(report), leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
 					slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed during local shakeout promotion", "test_id", pending.ID, "error", advErr)
 				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 
@@ -8366,12 +8404,14 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if terminalErr := tr.failCIRunBeforeExecutionDuringPromotion(pendingID, message); terminalErr != nil {
 					return terminalErr
 				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			tr.mu.Lock()
 			pending = tr.tests[pendingID]
 			if pending == nil || pending.Status != "PENDING" {
 				tr.mu.Unlock()
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 		}
@@ -8391,10 +8431,12 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			} else if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		if err := tr.refreshTestCapacityBindingFromStore(pendingID); err != nil {
 			if errors.Is(err, errStoredTestMissing) || errors.Is(err, errStoredTestTransitionFenced) {
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			return err
@@ -8406,6 +8448,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 					return terminalErr
 				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("resolve pending test source schedule: %w", sourceScheduleErr))
@@ -8423,6 +8466,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			if terminalErr := tr.failCIRunBeforeExecutionDuringPromotion(pendingID, message); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
@@ -8468,6 +8512,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			}); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		tr.refreshCapacityAdvisoryLocked(pending)
@@ -8485,6 +8530,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			} else if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		javaConflicts, placementConflicts, runtimeEvidenceErr := tr.startRuntimeGateConflictsLocked(pending, promotionEvidence)
@@ -8504,6 +8550,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			} else if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		if len(placementConflicts) > 0 {
@@ -8543,6 +8590,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion launch window is no longer valid: "+err.Error(), leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(pending, now, promotionEvidence.launchWindow); err != nil {
@@ -8550,6 +8598,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion capacity reservation is no longer valid: "+err.Error(), leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
 			continue
 		}
 		previousStatus := pending.Status
@@ -8628,6 +8677,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+err.Error(), leaseTerm); terminalErr != nil {
 					return terminalErr
 				}
+				deferredPending[pendingID] = struct{}{}
 				continue
 			}
 			slog.Warn("pending test promotion could not persist initializing state", "test_id", pending.ID, "error", err)
