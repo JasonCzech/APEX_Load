@@ -6608,3 +6608,357 @@ func TestPhase5Round16ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+type r17FailingFleetStore struct {
+	*storage.SQLiteStore
+	listGenErr     error
+	listTargetsErr error
+	listPoolsErr   error
+	listMembersErr error
+}
+
+func (f *r17FailingFleetStore) ListGeneratorMetadata(limit, offset int) ([]*storage.GeneratorMetadata, error) {
+	if f.listGenErr != nil {
+		return nil, f.listGenErr
+	}
+	return f.SQLiteStore.ListGeneratorMetadata(limit, offset)
+}
+
+func (f *r17FailingFleetStore) ListExecutionTargets() ([]*storage.ExecutionTarget, error) {
+	if f.listTargetsErr != nil {
+		return nil, f.listTargetsErr
+	}
+	return f.SQLiteStore.ListExecutionTargets()
+}
+
+func (f *r17FailingFleetStore) ListFleetPools(limit, offset int) ([]*storage.FleetPool, error) {
+	if f.listPoolsErr != nil {
+		return nil, f.listPoolsErr
+	}
+	return f.SQLiteStore.ListFleetPools(limit, offset)
+}
+
+func (f *r17FailingFleetStore) ListFleetPoolMembers(poolID string) ([]*storage.FleetPoolMember, error) {
+	if f.listMembersErr != nil {
+		return nil, f.listMembersErr
+	}
+	return f.SQLiteStore.ListFleetPoolMembers(poolID)
+}
+
+func TestPhase5Round17ReviewRegressions(t *testing.T) {
+	t.Run("prepareClassicReplayScriptWithDigest_materializes_cross_pod_java_classpath_assets", func(t *testing.T) {
+		t.Setenv("APEXLOAD_JAVA_VUSER_CLASSPATH_UPLOAD_ENABLED", "true")
+		t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+		t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+
+		store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r17-java-replay.db"))
+		if err != nil {
+			t.Fatalf("NewSQLiteStore: %v", err)
+		}
+		defer store.Close()
+
+		nodeA := NewServer(ServerConfig{Store: store, ImportAssetDir: t.TempDir()})
+		nodeB := NewServer(ServerConfig{Store: store, ImportAssetDir: t.TempDir()})
+		_ = fileasset.RegisterProjectRoot(nodeA.importAssetDir)
+		_ = fileasset.RegisterProjectRoot(nodeB.importAssetDir)
+
+		jarBytes := append([]byte("PK\x03\x04"), []byte("cross-pod-replay-jar-payload")...)
+		sum := sha256.Sum256(jarBytes)
+		digest := hex.EncodeToString(sum[:])
+		storedA, err := storeImportAssetCapabilityFromReader(nodeA.importAssetDir, storage.DefaultProjectID, "imp-r17", digest, bytes.NewReader(jarBytes))
+		if err != nil {
+			t.Fatalf("storeImportAssetCapabilityFromReader: %v", err)
+		}
+		if err := os.WriteFile(storedA+javaCompileProvenanceSuffix, []byte("manifest-digest-r17"), 0o600); err != nil {
+			t.Fatalf("write provenance: %v", err)
+		}
+		if err := nodeA.replicateJavaClasspathCapability(context.Background(), storage.DefaultProjectID, storedA, jarBytes, "manifest-digest-r17"); err != nil {
+			t.Fatalf("replicateJavaClasspathCapability: %v", err)
+		}
+
+		draft := &dsl.Script{
+			ID:        "java-r17-replay-script",
+			Name:      "Java R17 Replay",
+			Version:   "1",
+			Protocol:  "java_vuser",
+			ProjectID: storage.DefaultProjectID,
+			Config: dsl.ScriptConfig{
+				JavaVuser: dsl.JavaVuserConfig{
+					Enabled:   true,
+					Classpath: []string{enterprisearchive.JavaVuserScriptClassesEntry},
+					ClasspathAssets: []dsl.JavaClasspathAsset{{
+						Entry:        enterprisearchive.JavaVuserScriptClassesEntry,
+						SHA256:       digest,
+						SizeBytes:    int64(len(jarBytes)),
+						StorageRef:   "file://" + filepath.ToSlash(storedA),
+						CompiledFrom: "manifest-digest-r17",
+					}},
+				},
+			},
+		}
+
+		rec := httptest.NewRecorder()
+		prepared, _, _, _, _, ok := nodeB.prepareClassicReplayScriptWithDigest(rec, draft, false, true)
+		if !ok || prepared == nil {
+			t.Fatalf("prepareClassicReplayScriptWithDigest failed: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if len(prepared.Config.JavaVuser.ClasspathAssets) != 1 {
+			t.Fatalf("expected 1 classpath asset, got %d", len(prepared.Config.JavaVuser.ClasspathAssets))
+		}
+		gotRef := prepared.Config.JavaVuser.ClasspathAssets[0].StorageRef
+		wantPrefix := "file://" + filepath.ToSlash(nodeB.importAssetDir)
+		if !strings.HasPrefix(gotRef, wantPrefix) {
+			t.Fatalf("expected materialized StorageRef under nodeB %q, got %q", wantPrefix, gotRef)
+		}
+		localPath := strings.TrimPrefix(gotRef, "file://")
+		if _, statErr := os.Stat(localPath); statErr != nil {
+			t.Fatalf("materialized classpath asset missing on nodeB at %q: %v", localPath, statErr)
+		}
+	})
+
+	t.Run("isLongForwardedSyncRoute_covers_har_salesforce_and_java_classpath_upload", func(t *testing.T) {
+		for _, tc := range []struct {
+			path    string
+			pattern string
+		}{
+			{path: "/api/v1/scripts/import/har", pattern: "POST /api/v1/scripts/import/har"},
+			{path: "/api/v1/scripts/import/salesforce", pattern: "POST /api/v1/scripts/import/salesforce"},
+			{path: "/api/v1/scripts/import/imp-123/java-classpath/upload", pattern: "POST /api/v1/scripts/import/{id}/java-classpath/upload"},
+		} {
+			if !isLongForwardedSyncRouteForMethod(http.MethodPost, tc.path) {
+				t.Fatalf("isLongForwardedSyncRouteForMethod(POST, %q) = false, want true", tc.path)
+			}
+			req := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			if !isLongSyncExecutionRequest(req) {
+				t.Fatalf("isLongSyncExecutionRequest(%q) = false, want true", tc.path)
+			}
+			reqWithPattern := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			reqWithPattern.Pattern = tc.pattern
+			if !isLongSyncExecutionRequest(reqWithPattern) {
+				t.Fatalf("isLongSyncExecutionRequest(pattern=%q) = false, want true", tc.pattern)
+			}
+		}
+	})
+
+	t.Run("resolveSpecificHostsSlotConstraint_propagates_fleetStore_errors", func(t *testing.T) {
+		st, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r17-slot-constraint.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		now := time.Now().UTC()
+		if err := st.SaveFleetPool(&storage.FleetPool{
+			ID: "pool-r17", Name: "Pool R17", CloudProvider: "kubernetes", Status: "active",
+			ExecutionSlot: 0, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatalf("SaveFleetPool: %v", err)
+		}
+		if err := st.SaveFleetPoolMembers("pool-r17", []*storage.FleetPoolMember{{
+			ID: "member-r17", PoolID: "pool-r17", GeneratorID: "gen-r17", Target: "10.99.0.10:9090",
+		}}); err != nil {
+			t.Fatalf("SaveFleetPoolMembers: %v", err)
+		}
+
+		boom := errors.New("db unavailable")
+		for _, tc := range []struct {
+			name string
+			wrap *r17FailingFleetStore
+		}{
+			{name: "ListGeneratorMetadata", wrap: &r17FailingFleetStore{SQLiteStore: st, listGenErr: boom}},
+			{name: "ListExecutionTargets", wrap: &r17FailingFleetStore{SQLiteStore: st, listTargetsErr: boom}},
+			{name: "ListFleetPools", wrap: &r17FailingFleetStore{SQLiteStore: st, listPoolsErr: boom}},
+			{name: "ListFleetPoolMembers", wrap: &r17FailingFleetStore{SQLiteStore: st, listMembersErr: boom}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tr := NewTestRunner(10, NewHub(), st)
+				tr.fleetStore = tc.wrap
+				_, _, gotErr := tr.resolveSpecificHostsSlotConstraint([]string{"10.99.0.10:9090"})
+				if !errors.Is(gotErr, errStartAdmissionEvidenceStale) {
+					t.Fatalf("resolveSpecificHostsSlotConstraint err = %v, want errStartAdmissionEvidenceStale", gotErr)
+				}
+			})
+		}
+
+		trMissingPool := NewTestRunner(10, NewHub(), st)
+		trMissingPool.fleetStore = &r17FailingFleetStore{SQLiteStore: st, listMembersErr: sql.ErrNoRows}
+		slot, hasSlot, gotErr := trMissingPool.resolveSpecificHostsSlotConstraint([]string{"10.99.0.10:9090"})
+		if gotErr != nil || hasSlot || slot != 0 {
+			t.Fatalf("expected sql.ErrNoRows on pool members to skip gracefully, got (%d, %v, %v)", slot, hasSlot, gotErr)
+		}
+	})
+
+	t.Run("applyStageHoldTarget_respects_runtimeAdjustmentExclusive_on_equal_target", func(t *testing.T) {
+		tr := NewTestRunner(10, NewHub(), nil)
+		now := time.Now().UTC()
+		rampCtx, rampCancel := context.WithCancel(context.Background())
+		defer rampCancel()
+
+		testID := "test-r17-hold-gate"
+		tr.mu.Lock()
+		tr.tests[testID] = &ManagedTest{
+			ID:        testID,
+			Name:      "Hold Gate Test",
+			Status:    "RUNNING",
+			CreatedAt: now,
+			Groups: []TestGroup{{
+				Name:          "buyers",
+				VUsers:        5,
+				currentVUsers: 5,
+				stageDriven:   true,
+			}},
+			vuserScaleRamps: map[string]*vuserScaleRamp{
+				"buyers": {cancel: rampCancel},
+			},
+		}
+		tr.mu.Unlock()
+
+		unlockExcl := tr.lockTestRuntimeAdjustmentExclusive(testID)
+		holdDone := make(chan error, 1)
+		go func() {
+			holdDone <- tr.applyStageHoldTarget(context.Background(), testID, "buyers", 5)
+		}()
+
+		time.Sleep(40 * time.Millisecond)
+		select {
+		case err := <-holdDone:
+			t.Fatalf("applyStageHoldTarget returned early while exclusive runtime adjustment held: %v", err)
+		default:
+		}
+		if rampCtx.Err() != nil {
+			t.Fatalf("ramp context cancelled while exclusive runtime adjustment was held: %v", rampCtx.Err())
+		}
+
+		unlockExcl()
+		select {
+		case err := <-holdDone:
+			if err != nil {
+				t.Fatalf("applyStageHoldTarget returned error after unlock: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for applyStageHoldTarget after exclusive unlock")
+		}
+		if rampCtx.Err() == nil {
+			t.Fatal("expected ramp context to cancel once applyStageHoldTarget acquired shared gate")
+		}
+	})
+
+	t.Run("resumeRecoveredSequentialPlanRun_handles_SHAKEOUT_REVIEW_without_stranding", func(t *testing.T) {
+		st, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r17-seq-shakeout.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		sc := &storage.Scenario{
+			ID: "sc-r17-seq", ProjectID: storage.DefaultProjectID, Name: "R17 Seq Scenario",
+			Duration: "1m", CreatedAt: now, UpdatedAt: now,
+		}
+		if err := st.SaveScenario(sc, nil); err != nil {
+			t.Fatal(err)
+		}
+		plan := &storage.ExecutionPlan{
+			ID: "plan-r17-seq", ProjectID: storage.DefaultProjectID, Name: "R17 Plan",
+			RunMode: "sequential", CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: sc.ID, FailurePolicy: "halt"}},
+		}
+		if err := st.SaveExecutionPlan(plan); err != nil {
+			t.Fatal(err)
+		}
+
+		ql := newExecutionLeadership(st, "ctrl-r17-seq")
+		ql.tick()
+		defer ql.relinquish()
+		tr := NewTestRunner(10, NewHub(), st, WithExecutionLeadership(ql))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.projectStore = st
+		tr.scenarioStore = st
+		tr.execPlanRunStore = st
+		tr.execPlanScheduleStore = st
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		matKey := "mat-key-r17-shakeout"
+		testRec := &storage.TestRecord{
+			ID: "t-r17-seq-review", RefKey: "RUN-1701", ProjectID: storage.DefaultProjectID,
+			Name: "R17 Seq Shakeout Test", Status: "SHAKEOUT_REVIEW", Error: "shakeout threshold failed",
+			TotalVUsers: 2, Duration: 30, StartTime: now, Groups: []any{},
+			MaterializationKey: matKey,
+		}
+		if err := st.SaveTest(testRec); err != nil {
+			t.Fatal(err)
+		}
+		runRec := &storage.ExecutionPlanRun{
+			ID: "epr-r17-seq", PlanID: plan.ID, ProjectID: storage.DefaultProjectID,
+			RunMode: "sequential", Status: "running", Revision: 1,
+			CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanRunEntry{{
+				Order: 1, ScenarioID: sc.ID, ScenarioName: sc.Name, RunName: plan.Name,
+				FailurePolicy: "halt", Status: "running", TestID: testRec.ID, MaterializationKey: matKey,
+			}},
+		}
+		if err := st.SaveExecutionPlanRun(runRec); err != nil {
+			t.Fatal(err)
+		}
+
+		managed := &ManagedTest{
+			ID: testRec.ID, RefKey: testRec.RefKey, ProjectID: storage.DefaultProjectID,
+			Name: testRec.Name, Status: "SHAKEOUT_REVIEW", Error: testRec.Error,
+			CreatedAt: now, Duration: 30 * time.Second, TotalVUsers: 2,
+			MaterializationKey: matKey,
+		}
+		tr.mu.Lock()
+		tr.tests[managed.ID] = managed
+		tr.mu.Unlock()
+		tr.seqMu.Lock()
+		tr.seqPlanRuns[runRec.ID] = &seqPlanRunState{
+			runID:      runRec.ID,
+			planID:     plan.ID,
+			planName:   plan.Name,
+			projectID:  storage.DefaultProjectID,
+			status:     "running",
+			revision:   runRec.Revision,
+			cursor:     0,
+			entries:    plan.Entries,
+			statuses:   append([]storage.ExecutionPlanRunEntry(nil), runRec.Entries...),
+			createdAt:  now,
+			leaseTerm:  term,
+			rehydrated: true,
+			recovering: true,
+		}
+		tr.seqPlanByTest[managed.ID] = runRec.ID
+		tr.seqMu.Unlock()
+
+		action := sequentialPlanRecoveryAction{
+			runID:     runRec.ID,
+			idx:       0,
+			entry:     plan.Entries[0],
+			snapshot:  runRec.Entries[0],
+			testID:    managed.ID,
+			test:      managed,
+			leaseTerm: term,
+		}
+		if err := tr.resumeRecoveredSequentialPlanRun(action); err != nil {
+			t.Fatalf("resumeRecoveredSequentialPlanRun(SHAKEOUT_REVIEW): %v", err)
+		}
+
+		gotTest, err := st.GetTest(managed.ID)
+		if err != nil || gotTest == nil {
+			t.Fatalf("GetTest: (%v, %v)", gotTest, err)
+		}
+		if gotTest.Status != "FAILED" {
+			t.Fatalf("test status = %q, want FAILED", gotTest.Status)
+		}
+		gotRun, err := st.GetExecutionPlanRun(runRec.ID)
+		if err != nil || gotRun == nil {
+			t.Fatalf("GetExecutionPlanRun: (%v, %v)", gotRun, err)
+		}
+		if gotRun.Status != "halted" || len(gotRun.Entries) != 1 || gotRun.Entries[0].Status != "failed" {
+			t.Fatalf("execution plan run = (status=%q, entries=%+v), want halted with failed entry", gotRun.Status, gotRun.Entries)
+		}
+	})
+}
+

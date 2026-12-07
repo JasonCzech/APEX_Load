@@ -484,49 +484,61 @@ func (tr *TestRunner) resolveSpecificHostsSlotConstraint(targets []string) (int,
 	}
 	targetSlotsByKey := make(map[string]int)
 	if tr.fleetStore != nil {
-		metadata, _ := tr.fleetStore.ListGeneratorMetadata(0, 0)
+		metadata, err := tr.fleetStore.ListGeneratorMetadata(0, 0)
+		if err != nil {
+			return 0, false, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list generator metadata for specific_hosts slot constraint: %w", err))
+		}
 		execTargetSlot := make(map[string]int)
 		if targetLister, ok := tr.fleetStore.(interface {
 			ListExecutionTargets() ([]*storage.ExecutionTarget, error)
 		}); ok {
-			if execTargets, err := targetLister.ListExecutionTargets(); err == nil {
-				for _, et := range execTargets {
-					if et != nil && strings.TrimSpace(et.ID) != "" {
-						execTargetSlot[strings.TrimSpace(et.ID)] = et.ExecutionSlot
-						targetSlotsByKey[strings.TrimSpace(et.ID)] = et.ExecutionSlot
-						for _, addr := range parseStaticExecutionTargetAddresses(et) {
-							if trimmedAddr := strings.TrimSpace(addr); trimmedAddr != "" {
-								targetSlotsByKey[trimmedAddr] = et.ExecutionSlot
-								if key := canonicalGeneratorTargetKey(trimmedAddr); key != "" {
-									targetSlotsByKey[key] = et.ExecutionSlot
-								}
+			execTargets, err := targetLister.ListExecutionTargets()
+			if err != nil {
+				return 0, false, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list execution targets for specific_hosts slot constraint: %w", err))
+			}
+			for _, et := range execTargets {
+				if et != nil && strings.TrimSpace(et.ID) != "" {
+					execTargetSlot[strings.TrimSpace(et.ID)] = et.ExecutionSlot
+					targetSlotsByKey[strings.TrimSpace(et.ID)] = et.ExecutionSlot
+					for _, addr := range parseStaticExecutionTargetAddresses(et) {
+						if trimmedAddr := strings.TrimSpace(addr); trimmedAddr != "" {
+							targetSlotsByKey[trimmedAddr] = et.ExecutionSlot
+							if key := canonicalGeneratorTargetKey(trimmedAddr); key != "" {
+								targetSlotsByKey[key] = et.ExecutionSlot
 							}
 						}
 					}
 				}
 			}
 		}
-		if pools, err := tr.fleetStore.ListFleetPools(0, 0); err == nil {
-			for _, pool := range pools {
-				if pool == nil {
+		pools, err := tr.fleetStore.ListFleetPools(0, 0)
+		if err != nil {
+			return 0, false, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list fleet pools for specific_hosts slot constraint: %w", err))
+		}
+		for _, pool := range pools {
+			if pool == nil {
+				continue
+			}
+			poolCopy := *pool
+			members, mErr := tr.fleetStore.ListFleetPoolMembers(pool.ID)
+			if mErr != nil {
+				if errors.Is(mErr, sql.ErrNoRows) {
 					continue
 				}
-				poolCopy := *pool
-				if members, mErr := tr.fleetStore.ListFleetPoolMembers(pool.ID); mErr == nil {
-					poolCopy.Members = members
-				}
-				for _, target := range fleetPoolTargets(&poolCopy, metadata) {
-					if t := strings.TrimSpace(target); t != "" {
-						targetSlotsByKey[t] = pool.ExecutionSlot
-						if key := canonicalGeneratorTargetKey(t); key != "" {
-							targetSlotsByKey[key] = pool.ExecutionSlot
-						}
+				return 0, false, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list fleet pool %q members for specific_hosts slot constraint: %w", pool.ID, mErr))
+			}
+			poolCopy.Members = members
+			for _, target := range fleetPoolTargets(&poolCopy, metadata) {
+				if t := strings.TrimSpace(target); t != "" {
+					targetSlotsByKey[t] = pool.ExecutionSlot
+					if key := canonicalGeneratorTargetKey(t); key != "" {
+						targetSlotsByKey[key] = pool.ExecutionSlot
 					}
 				}
-				if strings.TrimSpace(pool.ExecutionTargetID) != "" {
-					if slot, ok := execTargetSlot[strings.TrimSpace(pool.ExecutionTargetID)]; ok {
-						targetSlotsByKey[strings.TrimSpace(pool.ExecutionTargetID)] = slot
-					}
+			}
+			if strings.TrimSpace(pool.ExecutionTargetID) != "" {
+				if slot, ok := execTargetSlot[strings.TrimSpace(pool.ExecutionTargetID)]; ok {
+					targetSlotsByKey[strings.TrimSpace(pool.ExecutionTargetID)] = slot
 				}
 			}
 		}

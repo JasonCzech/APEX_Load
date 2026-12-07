@@ -1160,6 +1160,8 @@ func isLongForwardedSyncRoute(path string) bool {
 	switch path {
 	case "/api/v1/scripts/replay",
 		"/api/v1/scripts/{id}/replay",
+		"/api/v1/scripts/import/har",
+		"/api/v1/scripts/import/salesforce",
 		"/api/v1/scripts/import/recorder/replay",
 		"/api/v1/scripts/import/enterprise-script-archive",
 		"/api/v1/scripts/import/enterprise-script-archive/validate",
@@ -1168,11 +1170,13 @@ func isLongForwardedSyncRoute(path string) bool {
 		"/api/v1/tests/{id}/start",
 		"/api/v1/ci/runs",
 		"/api/v1/execution-plans/{id}/runs",
+		"/api/v1/scripts/import/{id}/java-classpath/upload",
 		"/api/v1/scripts/import/{id}/java-compile":
 		return true
 	}
 	if routePathTemplateMatches("/api/v1/tests/{id}/start", path) ||
 		routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) ||
+		routePathTemplateMatches("/api/v1/scripts/import/{id}/java-classpath/upload", path) ||
 		routePathTemplateMatches("/api/v1/scripts/import/{id}/java-compile", path) {
 		return true
 	}

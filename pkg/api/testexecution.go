@@ -4701,10 +4701,12 @@ func (tr *TestRunner) applyStageHoldTarget(ctx context.Context, testID string, g
 		return nil
 	}
 	for {
+		unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 		tr.mu.Lock()
 		currentTest := tr.tests[testID]
 		if currentTest == nil {
 			tr.mu.Unlock()
+			unlockRuntimeAdj()
 			return fmt.Errorf("test not found: %s", testID)
 		}
 		if owner == nil {
@@ -4712,24 +4714,27 @@ func (tr *TestRunner) applyStageHoldTarget(ctx context.Context, testID string, g
 		}
 		if err := stillOwner(currentTest); err != nil {
 			tr.mu.Unlock()
+			unlockRuntimeAdj()
 			return err
 		}
 		if !runtimeGroupAcceptsStagesLocked(currentTest, groupName) {
 			tr.mu.Unlock()
+			unlockRuntimeAdj()
 			return context.Canceled
 		}
 		currentVUsers, found := testGroupVUsers(currentTest, groupName)
 		if found && currentVUsers == targetVUsers {
 			tr.cancelVUserScaleRampLocked(currentTest, groupName)
 			tr.mu.Unlock()
+			unlockRuntimeAdj()
 			return nil
 		}
 		tr.mu.Unlock()
 		if !found {
+			unlockRuntimeAdj()
 			return fmt.Errorf("group not found: %s", groupName)
 		}
 
-		unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 		err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, targetVUsers, true, stillOwner)
 		unlockRuntimeAdj()
 		if err == nil {

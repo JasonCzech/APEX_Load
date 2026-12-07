@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/config"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/recordbridge"
@@ -695,6 +696,11 @@ func (s *Server) prepareClassicReplayScriptWithDigest(
 	)
 	if !prepared {
 		return nil, nil, nil, "", nil, false
+	}
+	if strings.EqualFold(strings.TrimSpace(preparedScript.Protocol), "java_vuser") && config.JavaClasspathUploadEnabled() {
+		for i := range preparedScript.Config.JavaVuser.ClasspathAssets {
+			s.materializeJavaClasspathCapabilityIfMissing(preparedScript.ProjectID, &preparedScript.Config.JavaVuser.ClasspathAssets[i])
+		}
 	}
 	// Linked data pools become rows here, so classic replay, debug sessions
 	// and browser replay all read the same bounded sample. This runs after the

@@ -1092,8 +1092,14 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 			}
 		}
 		return nil
-	case "RUNNING", "PAUSED", "PENDING", "RESERVED", "SCHEDULED", "SHAKEOUT_REVIEW", "STOPPING":
+	case "RUNNING", "PAUSED", "PENDING", "RESERVED", "SCHEDULED", "STOPPING":
 		return nil
+	case "SHAKEOUT_REVIEW":
+		detail := firstNonEmpty(strings.TrimSpace(action.test.Error), "script shakeout evidence failed; full load test has not started")
+		if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.test.ID, detail, action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
+			return stagedTestCleanupFailedError{cause: errors.New(detail), cleanup: cleanupErr}
+		}
+		return tr.failRecoveredSequentialEntry(action, detail)
 	default:
 		return tr.failRecoveredSequentialEntry(action, "recovered test has unsupported status "+action.test.Status)
 	}
