@@ -635,7 +635,12 @@ func (s *wp32LaunchSlotStore) TransitionTestFromShakeout(transition storage.Test
 		s.qmu.Lock()
 		p := s.placements[transition.ID]
 		if transition.Status == "PENDING" || transition.Status == "QUEUED" || transition.Status == "SHAKEOUT_REVIEW" {
-			if p.ExecutionGeneration > 0 || p.ExecutionSlot >= 1 {
+			if transition.ReleaseSlotPlacement && (transition.Status == "PENDING" || transition.Status == "QUEUED") {
+				p.ExecutionSlot = 0
+				p.ExecutionGeneration = 0
+				p.IntendedSlot = 0
+				p.PlacementState = "unbound"
+			} else if p.ExecutionGeneration > 0 || p.ExecutionSlot >= 1 {
 				p.PlacementState = "bound_idle"
 			} else {
 				p.PlacementState = "unbound"

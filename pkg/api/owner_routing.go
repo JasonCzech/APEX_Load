@@ -1181,8 +1181,11 @@ func isLongForwardedSyncRoute(path string) bool {
 		"/api/v1/scripts/import/jmeter/save",
 		"/api/v1/scripts/{id}/diagnose-replay",
 		"/api/v1/scripts/browser-to-http/preview",
+		"/api/v1/browser-recorder/sessions",
 		"/api/v1/browser-replay/sessions/{session_id}/har",
 		"/api/v1/browser-replay/sessions/{session_id}/evidence",
+		"/api/v1/scripts/authoring-sessions",
+		"/api/v1/scripts/authoring-sessions/{id}",
 		"/api/v1/tests/import",
 		"/api/v1/tests/{id}/start",
 		"/api/v1/ci/runs",
@@ -1205,6 +1208,7 @@ func isLongForwardedSyncRoute(path string) bool {
 		routePathTemplateMatches("/api/v1/remotes/{id}/runs", path) ||
 		routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/har", path) ||
 		routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/evidence", path) ||
+		routePathTemplateMatches("/api/v1/scripts/authoring-sessions/{id}", path) ||
 		routePathTemplateMatches("/api/v1/library/remotes/{id}/pull", path) ||
 		routePathTemplateMatches("/api/v1/library/remotes/{id}/push", path) ||
 		routePathTemplateMatches("/api/v1/scripts/{id}/github/push", path) ||
@@ -1228,7 +1232,15 @@ func isLongForwardedSyncRouteForMethod(method, path string) bool {
 		if path == "/api/v1/execution-plans/{id}/runs" ||
 			routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) ||
 			path == "/api/v1/remotes/{id}/runs" ||
-			routePathTemplateMatches("/api/v1/remotes/{id}/runs", path) {
+			routePathTemplateMatches("/api/v1/remotes/{id}/runs", path) ||
+			path == "/api/v1/browser-recorder/sessions" ||
+			path == "/api/v1/scripts/authoring-sessions" {
+			return false
+		}
+	}
+	if trimmedMethod != "" && !strings.EqualFold(trimmedMethod, http.MethodPut) {
+		if path == "/api/v1/scripts/authoring-sessions/{id}" ||
+			routePathTemplateMatches("/api/v1/scripts/authoring-sessions/{id}", path) {
 			return false
 		}
 	}

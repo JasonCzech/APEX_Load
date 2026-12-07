@@ -104,6 +104,7 @@ func (s *Server) handleUploadImportAsset(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		if mirrorErr := s.mirrorImportAssetCapability(projectID, path, data); mirrorErr != nil {
+			_ = os.Remove(path)
 			writeError(w, http.StatusInternalServerError, "failed to mirror uploaded asset: "+mirrorErr.Error())
 			return
 		}

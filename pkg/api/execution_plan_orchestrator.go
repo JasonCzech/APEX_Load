@@ -1568,8 +1568,19 @@ func (tr *TestRunner) reconcileSequentialExecutionPlansFromStore() {
 		}
 		recStatus := strings.ToUpper(strings.TrimSpace(rec.Status))
 		matKey := firstNonEmpty(item.materializationKey, strings.TrimSpace(rec.MaterializationKey))
-		if recStatus == "SHAKEOUT_REVIEW" && rec.StartedAt == nil {
-			detail := firstNonEmpty(strings.TrimSpace(rec.Error), "script shakeout evidence failed; full load test has not started")
+		pendingShakeoutReview := false
+		pendingReviewDetail := ""
+		if recStatus == "PENDING" && rec.StartedAt == nil {
+			tr.mu.RLock()
+			localTest := tr.tests[item.testID]
+			if localTest != nil && strings.HasPrefix(strings.TrimSpace(localTest.PendingReason), pendingScriptShakeoutManualReviewReasonPrefix) {
+				pendingShakeoutReview = true
+				pendingReviewDetail = strings.TrimSpace(localTest.PendingReason)
+			}
+			tr.mu.RUnlock()
+		}
+		if (recStatus == "SHAKEOUT_REVIEW" || pendingShakeoutReview) && rec.StartedAt == nil {
+			detail := firstNonEmpty(strings.TrimSpace(rec.Error), pendingReviewDetail, "script shakeout evidence failed; full load test has not started")
 			if failErr := tr.failExecutionPlanStagedTestWithTerm(rec.ID, detail, item.leaseTerm, matKey); failErr != nil && !errors.Is(failErr, errExecutionPlanTestOwnership) {
 				if !errors.Is(failErr, errNotExecutionLeader) {
 					slog.Warn("sequential execution-plan SHAKEOUT_REVIEW cleanup failed", "test_id", item.testID, "error", failErr)

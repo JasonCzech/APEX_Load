@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -35,7 +36,11 @@ func (s *Server) configureImportAssetObjectStore() {
 	if s == nil {
 		return
 	}
-	fileasset.RegisterMissingFileResolver(s.resolveMissingImportAssetFile)
+	if strings.TrimSpace(s.importAssetDir) != "" {
+		fileasset.RegisterMissingFileResolverForKey(filepath.Clean(s.importAssetDir), s.resolveMissingImportAssetFile)
+	} else {
+		fileasset.RegisterMissingFileResolver(s.resolveMissingImportAssetFile)
+	}
 	if s.importAssets == nil || currentArchiveBackend().Backend == archiveBackendFilesystem {
 		return
 	}

@@ -326,6 +326,7 @@ func (s *Service) HandleStartBrowserRecording(w http.ResponseWriter, r *http.Req
 	if s.Conversion.RequireExecutionLeader != nil && !s.Conversion.RequireExecutionLeader(w) {
 		return
 	}
+	s.extendWriteDeadline(w)
 	availability := s.availability()
 	if !availability.Available {
 		s.writeError(w, http.StatusServiceUnavailable, availability.Reason)
@@ -819,29 +820,38 @@ func (s *Service) HandleExportBrowserRecordingStorageState(w http.ResponseWriter
 	// unless it was kept.
 	savedAt := time.Now().UTC()
 	pruneBrowserStorageStateExports(savedAt, s.retention())
-	persisted := false
-	confinedPath := ""
-	if confined, err := resolveConfinedExportPath(exportBaseDir(), filepath.Dir(relativePath), filepath.Base(relativePath)); err == nil {
-		if mkErr := os.MkdirAll(filepath.Dir(confined), 0o755); mkErr == nil {
-			if writeErr := os.WriteFile(confined, artifact.StorageState, 0o600); writeErr == nil {
-				_ = os.Chtimes(confined, savedAt, savedAt)
-				confinedPath = confined
-				persisted = true
-			}
+	const maxExportBrowserStorageStateBytes = 16 << 20
+	if len(artifact.StorageState) > maxExportBrowserStorageStateBytes {
+		if persistOnly {
+			s.writeError(w, http.StatusRequestEntityTooLarge, "browser storage state exceeds size bounds")
+			return
 		}
 	}
-	if s.ReplicateBrowserStorageState != nil {
-		if repOK, repErr := s.ReplicateBrowserStorageState(r.Context(), browserStorageStateProjectDir(info.ProjectID), stateFile, artifact.StorageState, savedAt); repErr != nil {
-			if confinedPath != "" {
-				_ = os.Remove(confinedPath)
-				confinedPath = ""
+	persisted := false
+	confinedPath := ""
+	if len(artifact.StorageState) <= maxExportBrowserStorageStateBytes {
+		if confined, err := resolveConfinedExportPath(exportBaseDir(), filepath.Dir(relativePath), filepath.Base(relativePath)); err == nil {
+			if mkErr := os.MkdirAll(filepath.Dir(confined), 0o755); mkErr == nil {
+				if writeErr := os.WriteFile(confined, artifact.StorageState, 0o600); writeErr == nil {
+					_ = os.Chtimes(confined, savedAt, savedAt)
+					confinedPath = confined
+					persisted = true
+				}
 			}
-			if persisted {
-				s.logServerError(w, http.StatusInternalServerError, repErr, "action", "replicate_browser_storage_state", "recording_id", info.ID)
+		}
+		if s.ReplicateBrowserStorageState != nil {
+			if repOK, repErr := s.ReplicateBrowserStorageState(r.Context(), browserStorageStateProjectDir(info.ProjectID), stateFile, artifact.StorageState, savedAt); repErr != nil {
+				if confinedPath != "" {
+					_ = os.Remove(confinedPath)
+					confinedPath = ""
+				}
+				if persisted {
+					s.logServerError(w, http.StatusInternalServerError, repErr, "action", "replicate_browser_storage_state", "recording_id", info.ID)
+				}
+				persisted = false
+			} else if repOK {
+				persisted = true
 			}
-			persisted = false
-		} else if repOK {
-			persisted = true
 		}
 	}
 	if persisted {

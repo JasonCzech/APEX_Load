@@ -474,6 +474,57 @@ func TestPostgresPhase3RequeueShakeoutRevertAndArchiveFailureExhaustion(t *testi
 		t.Fatalf("expected quota deleted after shakeout revert, got %v", err)
 	}
 
+	// Case A2: Shakeout -> PENDING with ReleaseSlotPlacement transitions back to unbound/slot 0 and stays idempotent on repeat.
+	runRel := &TestRecord{
+		ID:          "p3-shake-release",
+		RefKey:      "REV-A2",
+		ProjectID:   DefaultProjectID,
+		Name:        "Shakeout Slot Release",
+		Status:      "QUEUED",
+		TotalVUsers: 4,
+		StartTime:   now.Add(500 * time.Millisecond),
+		Groups:      []any{},
+	}
+	if err := s.SaveTest(runRel); err != nil {
+		t.Fatalf("SaveTest(runRel): %v", err)
+	}
+	if ok, _, err := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID: runRel.ID, TargetSlot: 1, GrantOwnerID: term1.OwnerID, GrantGeneration: term1.Generation,
+		GrantID: "grant-rev-a2", ReservedVUsers: 4, WindowStartAt: now,
+	}); err != nil || !ok {
+		t.Fatalf("issue grant A2: %v %v", ok, err)
+	}
+	loadedRel, _ := s.GetTest(runRel.ID)
+	loadedRel.Status = "SHAKEOUT"
+	if ok, err := s.SaveTestStartWithGrantAcceptance(loadedRel, leaseName1, term1.OwnerID, TestStartGrantAcceptance{
+		GrantID: "grant-rev-a2", ExpectedGeneration: term1.Generation,
+	}, DefaultDeploymentLeaseName, "", ""); err != nil || !ok {
+		t.Fatalf("accept grant A2: %v %v", ok, err)
+	}
+	pendingRelAt := now.Add(time.Second)
+	resRel, err := s.TransitionTestFromShakeout(TestShakeoutTransition{
+		ID: runRel.ID, RefKey: runRel.RefKey, ProjectID: DefaultProjectID, StartTime: runRel.StartTime,
+		Status: "PENDING", PendingSince: &pendingRelAt,
+		ExecutionLeaseName: leaseName1, ExecutionLeaseOwnerID: term1.OwnerID, ExecutionLeaseGeneration: term1.Generation,
+		ReleaseSlotPlacement: true,
+	})
+	if err != nil || resRel != TestStatusTransitionUpdated {
+		t.Fatalf("TransitionTestFromShakeout(ReleaseSlotPlacement): (%v, %v)", resRel, err)
+	}
+	loadedRel, _ = s.GetTest(runRel.ID)
+	if loadedRel.ExecutionSlot != 0 || loadedRel.ExecutionGeneration != 0 || loadedRel.IntendedSlot != 0 || loadedRel.PlacementState != "unbound" || loadedRel.Status != "PENDING" {
+		t.Fatalf("expected unbound slot 0 PENDING after ReleaseSlotPlacement, got %+v", loadedRel)
+	}
+	resRelRepeat, err := s.TransitionTestFromShakeout(TestShakeoutTransition{
+		ID: runRel.ID, RefKey: runRel.RefKey, ProjectID: DefaultProjectID, StartTime: runRel.StartTime,
+		Status: "PENDING", PendingSince: &pendingRelAt,
+		ExecutionLeaseName: leaseName1, ExecutionLeaseOwnerID: term1.OwnerID, ExecutionLeaseGeneration: term1.Generation,
+		ReleaseSlotPlacement: true,
+	})
+	if err != nil || resRelRepeat != TestStatusTransitionUnchanged {
+		t.Fatalf("idempotent TransitionTestFromShakeout(ReleaseSlotPlacement): (%v, %v), want unchanged", resRelRepeat, err)
+	}
+
 	// Case B: INITIALIZING -> PENDING requeueBeforePodWork reverts capacity_reservations + 'bound_idle' + deletes quota.
 	runB := &TestRecord{
 		ID:          "p3-init-requeue",

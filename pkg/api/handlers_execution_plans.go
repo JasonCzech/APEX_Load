@@ -813,7 +813,7 @@ func (tr *TestRunner) resumeParallelExecutionPlanRunsAwaitingGenerator(leaseTerm
 			continue
 		}
 		for _, entry := range run.Entries {
-			if entry.Status == "created" && entry.Detail == executionPlanEntryAwaitingGenerator {
+			if entry.Status == "created" && !entry.Stopped && (entry.Detail == executionPlanEntryAwaitingGenerator || tr.parallelPlanEntryNeedsTakeoverHandoff(entry.TestID)) {
 				// Through the per-run retry worker, so this never races a
 				// handoff of the same run already retrying under this term.
 				tr.enqueueParallelExecutionPlanPromotionRetryWithTerm(run.ID, leaseTerm)
@@ -822,6 +822,35 @@ func (tr *TestRunner) resumeParallelExecutionPlanRunsAwaitingGenerator(leaseTerm
 		}
 	}
 	return loadErr
+}
+
+func (tr *TestRunner) parallelPlanEntryNeedsTakeoverHandoff(testID string) bool {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return false
+	}
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	t := tr.tests[strings.TrimSpace(testID)]
+	if t == nil || t.StartedAt != nil {
+		return false
+	}
+	status := strings.ToUpper(strings.TrimSpace(t.Status))
+	ps := managedTestEffectivePlacementState(t)
+	if status == "SHAKEOUT" {
+		return true
+	}
+	if status == "QUEUED" && (ps == "granted" || ps == "in_window") {
+		return true
+	}
+	if tr.scaleOutEnabled && t.executionSlot >= 1 {
+		if status == "SHAKEOUT_REVIEW" {
+			return true
+		}
+		if status == "INITIALIZING" && ps == "in_window" {
+			return true
+		}
+	}
+	return false
 }
 
 // handoffParallelExecutionPlanTestsWithTerm moves a durably materialized
@@ -981,7 +1010,7 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 					continue
 				}
 			}
-			if waiting {
+			if status == "SHAKEOUT" || waiting || (tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && test != nil && test.executionSlot >= 1 && ps == "in_window") {
 				inFlightGrants = append(inFlightGrants, i)
 				if grantUnavailableErr == nil {
 					grantUnavailableErr = &remoteGrantAdmissionUnavailableError{

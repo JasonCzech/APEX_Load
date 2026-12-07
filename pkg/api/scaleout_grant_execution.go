@@ -1016,7 +1016,7 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 		effectiveReason, intendedSlot := tr.workerPodDeferReasonAndIntendedSlot(req.TestID, req.GrantSlot, deferReason)
 		var pendingErr error
 		tr.mu.Lock()
-		if cur := tr.tests[req.TestID]; cur != nil && cur.Status == "QUEUED" {
+		if cur := tr.tests[req.TestID]; cur != nil && testexecIsStartable(cur.Status) {
 			pendingErr = tr.markTestPendingLockedWithExpectedTerm(cur, effectiveReason, &primaryTerm)
 		}
 		tr.mu.Unlock()
@@ -1342,7 +1342,7 @@ func (tr *TestRunner) startTestViaPrimaryPlacement(id string, opts StartTestOpti
 					excludedSlots = make(map[int]bool)
 				}
 				excludedSlots[0] = true
-				retrySel, retryErr := tr.selectEligibleSlotExcludingForTestWithOptions(ctx, resolvedID, opts, false, excludedSlots, availErr != nil && !localPodBlocked)
+				retrySel, retryErr := tr.selectEligibleSlotExcludingForTestWithOptions(ctx, resolvedID, opts, false, excludedSlots, (availErr != nil && !localPodBlocked) || !canLeavePrimarySlotZero(selection.PinnedSlot, tr.effectiveScaleOutMaxSlots()))
 				if retryErr != nil {
 					return retryErr
 				}
@@ -1656,6 +1656,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		resp.ErrorMessage = fmt.Sprintf("grant %s is no longer active (placement_state=%s)", req.GrantID, curPS)
 		return resp
 	}
+	wasUnboundBeforeGrant := test.executionSlot == 0 && test.durableExecutionGeneration == 0 && test.executionGeneration == 0
 	tr.mu.RUnlock()
 
 	_ = s.bindAndValidateSlotGeneratorTargets(req.GrantSlot)
@@ -2071,7 +2072,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		tr.notifyPrimaryMirrorWake()
 		return resp
 	}
-	schedulePendingShakeoutOutcomeRetry := func(clearGrant bool, promoteOnSuccess bool, terminalError string) {
+	schedulePendingShakeoutOutcomeRetry := func(clearGrant bool, promoteOnSuccess bool, releaseSlot bool, terminalError string) {
 		if s == nil {
 			return
 		}
@@ -2087,7 +2088,14 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 					if clearGrant {
 						tr.mu.Lock()
 						if cur := tr.tests[testID]; cur != nil {
-							cur.placementState = "bound_idle"
+							if retryErr == nil && releaseSlot {
+								cur.executionSlot = 0
+								cur.durableExecutionGeneration = 0
+								cur.intendedSlot = 0
+								cur.placementState = "unbound"
+							} else {
+								cur.placementState = "bound_idle"
+							}
 							cur.grantSlot = 0
 							cur.grantOwnerID = ""
 							cur.grantGeneration = 0
@@ -2121,6 +2129,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			}
 		})
 	}
+	releasePreExecSlot := wasUnboundBeforeGrant && shakeoutInputFingerprint.ReusableAfterRestart
 	if report.Passed {
 		currentSHA256, fingerprintErr := tr.scriptShakeoutExecutableFingerprint(req.TestID)
 		switch {
@@ -2139,9 +2148,9 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 					verifyPendingReason = fingerprintErr.Error()
 				}
 				err := tr.markScriptShakeoutVerificationPendingWithExpectedTerm(
-					req.TestID, report, shakeoutInputFingerprint, verifyPassStatus, verifyPendingSince, verifyPendingReason, &workerTerm, fingerprintErr, false,
+					req.TestID, report, shakeoutInputFingerprint, verifyPassStatus, verifyPendingSince, verifyPendingReason, &workerTerm, fingerprintErr, false, releasePreExecSlot,
 				)
-				schedulePendingShakeoutOutcomeRetry(true, wasPending, "")
+				schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, "")
 				resp.OutcomeStatus = verifyPassStatus
 				if latest, ok := tr.GetTest(req.TestID); ok {
 					resp.Test = maskManagedTest(latest)
@@ -2158,12 +2167,13 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			report.Results = append(report.Results, ScriptShakeoutResult{GroupName: "executable inputs", Status: "failed", Error: "the executable snapshot or a versioned secret source changed during shakeout"})
 		default:
 			shakeoutInputFingerprint = currentSHA256
+			releasePreExecSlot = wasUnboundBeforeGrant && currentSHA256.ReusableAfterRestart
 		}
 	}
 	if !report.Passed {
 		gateErr := tr.markScriptShakeoutReviewWithExpectedTerm(req.TestID, report, &workerTerm)
 		if gateErr != nil && durableBackgroundRetryable(gateErr) {
-			schedulePendingShakeoutOutcomeRetry(true, false, "")
+			schedulePendingShakeoutOutcomeRetry(true, false, false, "")
 		} else {
 			fanoutDirty := false
 			tr.mu.Lock()
@@ -2224,12 +2234,20 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			PassStatus:            passStatus,
 			PendingSince:          pendingSince,
 			PendingReason:         pendingReason,
+			ReleaseSlotPlacement:  releasePreExecSlot,
 		}, &workerTerm)
 		if outcomeErr == nil {
 			fanoutDirty := false
 			tr.mu.Lock()
 			if cur := tr.tests[req.TestID]; cur != nil {
-				cur.placementState = "bound_idle"
+				if releasePreExecSlot {
+					cur.executionSlot = 0
+					cur.durableExecutionGeneration = 0
+					cur.intendedSlot = 0
+					cur.placementState = "unbound"
+				} else {
+					cur.placementState = "bound_idle"
+				}
 				cur.grantSlot = 0
 				cur.grantOwnerID = ""
 				cur.grantGeneration = 0
@@ -2253,7 +2271,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				resp.Test = maskManagedTest(latest)
 			}
 		} else if durableBackgroundRetryable(outcomeErr) {
-			schedulePendingShakeoutOutcomeRetry(true, wasPending, terminalWakeErr)
+			schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, terminalWakeErr)
 		}
 		encodeStartErrorForGrantResponse(failureErr, &resp)
 	}
@@ -2331,10 +2349,11 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				PassStatus:            "PENDING",
 				PendingSince:          &pendingSince,
 				PendingReason:         podReason,
+				ReleaseSlotPlacement:  releasePreExecSlot,
 			}, &workerTerm)
 			if outcomeErr != nil {
 				if durableBackgroundRetryable(outcomeErr) {
-					schedulePendingShakeoutOutcomeRetry(true, true, "")
+					schedulePendingShakeoutOutcomeRetry(true, true, releasePreExecSlot, "")
 				}
 				encodeStartErrorForGrantResponse(outcomeErr, &resp)
 				return resp
@@ -2342,7 +2361,14 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			fanoutDirty := false
 			tr.mu.Lock()
 			if cur := tr.tests[req.TestID]; cur != nil {
-				cur.placementState = "bound_idle"
+				if releasePreExecSlot {
+					cur.executionSlot = 0
+					cur.durableExecutionGeneration = 0
+					cur.intendedSlot = 0
+					cur.placementState = "unbound"
+				} else {
+					cur.placementState = "bound_idle"
+				}
 				cur.grantSlot = 0
 				cur.grantOwnerID = ""
 				cur.grantGeneration = 0

@@ -395,9 +395,10 @@ const (
 )
 
 type sealedBrowserStorageStateEnvelope struct {
-	Nonce      string             `json:"nonce"`
-	Wrapped    keywrap.WrappedKey `json:"wrapped"`
-	Ciphertext string             `json:"ciphertext"`
+	Nonce       string             `json:"nonce"`
+	Wrapped     keywrap.WrappedKey `json:"wrapped"`
+	Ciphertext  string             `json:"ciphertext"`
+	SavedAtUnix int64              `json:"saved_at_unix,omitempty"`
 }
 
 func validBrowserStorageStateDirAndFile(projectDir, stateFile string) bool {
@@ -423,7 +424,7 @@ func browserStorageStateAAD(projectDir, stateFile string) []byte {
 	return []byte("apexload/browser-storage-state/v1\x00" + projectDir + "\x00" + stateFile)
 }
 
-func (s *Server) sealBrowserStorageStatePayload(ctx context.Context, projectDir, stateFile string, raw []byte) ([]byte, error) {
+func (s *Server) sealBrowserStorageStatePayload(ctx context.Context, projectDir, stateFile string, raw []byte, savedAt ...time.Time) ([]byte, error) {
 	if len(raw) == 0 || len(raw) > maxBrowserStorageStateBytes {
 		return nil, fmt.Errorf("browser storage state exceeds size bounds")
 	}
@@ -461,10 +462,15 @@ func (s *Server) sealBrowserStorageStatePayload(ctx context.Context, projectDir,
 	if err != nil {
 		return nil, err
 	}
+	var savedAtUnix int64
+	if len(savedAt) > 0 && !savedAt[0].IsZero() {
+		savedAtUnix = savedAt[0].UTC().Unix()
+	}
 	envBytes, err := json.Marshal(sealedBrowserStorageStateEnvelope{
-		Nonce:      base64.RawStdEncoding.EncodeToString(nonce),
-		Wrapped:    wrapped,
-		Ciphertext: base64.RawStdEncoding.EncodeToString(sealed),
+		Nonce:       base64.RawStdEncoding.EncodeToString(nonce),
+		Wrapped:     wrapped,
+		Ciphertext:  base64.RawStdEncoding.EncodeToString(sealed),
+		SavedAtUnix: savedAtUnix,
 	})
 	if err != nil {
 		return nil, err
@@ -476,13 +482,16 @@ func (s *Server) openBrowserStorageStatePayload(ctx context.Context, projectDir,
 	if len(stored) > maxBrowserStorageStateEnvelopeBytes {
 		return nil, fmt.Errorf("browser storage state payload exceeds bounds")
 	}
+	wrapper := s.browserStorageStateKeyWrapper()
 	if !bytes.HasPrefix(stored, []byte(browserStorageStateEnvelopeHeader)) {
+		if wrapper != nil || productionMode() || keywrap.WrappingKeyConfigured() {
+			return nil, fmt.Errorf("unencrypted browser storage state payload is rejected")
+		}
 		if len(stored) > maxBrowserStorageStateBytes {
 			return nil, fmt.Errorf("browser storage state exceeds size bounds")
 		}
 		return stored, nil
 	}
-	wrapper := s.browserStorageStateKeyWrapper()
 	if wrapper == nil {
 		return nil, fmt.Errorf("browser storage state wrapping key is unavailable")
 	}
@@ -582,7 +591,7 @@ func (s *Server) replicateBrowserStorageState(ctx context.Context, projectDir, s
 	if backend.Backend == archiveBackendFilesystem && strings.TrimSpace(backend.LocalRoot) == "" {
 		return false, nil
 	}
-	payload, err := s.sealBrowserStorageStatePayload(ctx, projectDir, stateFile, raw)
+	payload, err := s.sealBrowserStorageStatePayload(ctx, projectDir, stateFile, raw, savedAt)
 	if err != nil {
 		return false, err
 	}
@@ -595,7 +604,11 @@ func (s *Server) replicateBrowserStorageState(ctx context.Context, projectDir, s
 		}
 		defer bucket.Close()
 		key := joinArchiveURI(backend.Prefix, "browser-storage-states", "v1", projectDir, stateFile)
-		if err := bucket.WriteAll(opCtx, key, payload, &blob.WriterOptions{ContentType: "application/octet-stream"}); err != nil {
+		opts := &blob.WriterOptions{ContentType: "application/octet-stream"}
+		if !savedAt.IsZero() {
+			opts.Metadata = map[string]string{"saved_at": savedAt.UTC().Format(time.RFC3339)}
+		}
+		if err := bucket.WriteAll(opCtx, key, payload, opts); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -689,22 +702,26 @@ func (s *Server) handleInternalGetBrowserStorageState(w http.ResponseWriter, r *
 		return
 	}
 	info, statErr := os.Stat(resolved)
-	if statErr != nil {
+	if statErr != nil || !info.Mode().IsRegular() {
 		writeError(w, http.StatusNotFound, "browser storage state not found")
 		return
 	}
-	if defaultBrowserRecordingRetention > 0 && info.ModTime().Before(time.Now().Add(-defaultBrowserRecordingRetention)) {
+	if defaultBrowserRecordingRetention > 0 && (info.ModTime().IsZero() || info.ModTime().Before(time.Now().Add(-defaultBrowserRecordingRetention))) {
 		_ = os.Remove(resolved)
 		writeError(w, http.StatusNotFound, "browser storage state not found")
 		return
 	}
-	raw, readErr := os.ReadFile(ioLimitFilePathReader(resolved))
-	if readErr != nil {
-		writeError(w, http.StatusNotFound, "browser storage state not found")
+	if info.Size() > maxBrowserStorageStateBytes {
+		writeError(w, http.StatusBadGateway, "browser storage state exceeds size bounds")
 		return
 	}
-	if int64(len(raw)) > maxBrowserStorageStateBytes {
-		writeError(w, http.StatusBadGateway, "browser storage state exceeds size bounds")
+	raw, _, readErr := readRegularFileBounded(resolved, maxBrowserStorageStateBytes)
+	if readErr != nil {
+		if strings.Contains(readErr.Error(), "exceeds size bounds") {
+			writeError(w, http.StatusBadGateway, "browser storage state exceeds size bounds")
+			return
+		}
+		writeError(w, http.StatusNotFound, "browser storage state not found")
 		return
 	}
 	writeJSON(w, http.StatusOK, internalGetBrowserStorageStateResponse{
@@ -713,8 +730,30 @@ func (s *Server) handleInternalGetBrowserStorageState(w http.ResponseWriter, r *
 	})
 }
 
-func ioLimitFilePathReader(path string) string {
-	return path
+func readRegularFileBounded(path string, maxBytes int64) ([]byte, os.FileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("file is not a regular file")
+	}
+	if info.Size() > maxBytes {
+		return nil, nil, fmt.Errorf("browser storage state exceeds size bounds")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, nil, fmt.Errorf("browser storage state exceeds size bounds")
+	}
+	return data, info, nil
 }
 
 func (s *Server) handleInternalBrowserRecorderInstall(w http.ResponseWriter, r *http.Request) {
@@ -765,7 +804,7 @@ func (s *Server) listSharedBrowserStorageStates(ctx context.Context, projectDir 
 			return
 		}
 		ts := savedAt.UTC()
-		if !cutoff.IsZero() && !ts.IsZero() && ts.Before(cutoff) {
+		if !cutoff.IsZero() && (ts.IsZero() || ts.Before(cutoff)) {
 			return
 		}
 		if existing, ok := byFile[fileName]; !ok || ts.After(existing) {
@@ -786,7 +825,20 @@ func (s *Server) listSharedBrowserStorageStates(ctx context.Context, projectDir 
 					break
 				}
 				name := strings.TrimPrefix(obj.Key, prefix)
-				recordEntry(name, obj.ModTime)
+				if !recordbridge.ValidBrowserStorageStateFileName(name) {
+					continue
+				}
+				ts := obj.ModTime.UTC()
+				if ts.IsZero() {
+					if attrs, attrErr := bucket.Attributes(opCtx, obj.Key); attrErr == nil {
+						ts = browserStorageStateSavedAtFromAttrs(attrs)
+					}
+				}
+				if !cutoff.IsZero() && (ts.IsZero() || ts.Before(cutoff)) {
+					_ = bucket.Delete(opCtx, obj.Key)
+					continue
+				}
+				recordEntry(name, ts)
 			}
 		}
 	} else if strings.TrimSpace(backend.LocalRoot) != "" {
@@ -797,11 +849,15 @@ func (s *Server) listSharedBrowserStorageStates(ctx context.Context, projectDir 
 					continue
 				}
 				if info, infoErr := de.Info(); infoErr == nil {
-					if !cutoff.IsZero() && !info.ModTime().UTC().IsZero() && info.ModTime().UTC().Before(cutoff) && recordbridge.ValidBrowserStorageStateFileName(de.Name()) {
+					if !info.Mode().IsRegular() {
+						continue
+					}
+					ts := info.ModTime().UTC()
+					if !cutoff.IsZero() && (ts.IsZero() || ts.Before(cutoff)) && recordbridge.ValidBrowserStorageStateFileName(de.Name()) {
 						_ = os.Remove(filepath.Join(mirrorDir, de.Name()))
 						continue
 					}
-					recordEntry(de.Name(), info.ModTime())
+					recordEntry(de.Name(), ts)
 				}
 			}
 		}
@@ -867,23 +923,38 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 			defer bucket.Close()
 			key := joinArchiveURI(backend.Prefix, "browser-storage-states", "v1", projectDir, stateFile)
 			if attrs, attrErr := bucket.Attributes(opCtx, key); attrErr == nil {
-				savedAt = attrs.ModTime.UTC()
-			}
-			if data, readErr := bucket.ReadAll(opCtx, key); readErr == nil {
-				plain, openPayloadErr := s.openBrowserStorageStatePayload(opCtx, projectDir, stateFile, data)
-				if openPayloadErr != nil {
-					slog.Warn("failed to decrypt or decode shared browser storage state", "project_dir", projectDir, "state_file", stateFile, "error", openPayloadErr)
-					return openPayloadErr
+				savedAt = browserStorageStateSavedAtFromAttrs(attrs)
+				if !cutoff.IsZero() && (savedAt.IsZero() || savedAt.Before(cutoff)) {
+					_ = bucket.Delete(opCtx, key)
+					return os.ErrNotExist
 				}
-				raw = plain
-				found = true
+				if attrs.Size > maxBrowserStorageStateEnvelopeBytes {
+					return fmt.Errorf("browser storage state payload exceeds bounds")
+				}
+				if r, readErr := bucket.NewReader(opCtx, key, nil); readErr == nil {
+					data, copyErr := io.ReadAll(io.LimitReader(r, maxBrowserStorageStateEnvelopeBytes+1))
+					closeErr := r.Close()
+					if copyErr == nil && closeErr == nil {
+						plain, openPayloadErr := s.openBrowserStorageStatePayload(opCtx, projectDir, stateFile, data)
+						if openPayloadErr != nil {
+							slog.Warn("failed to decrypt or decode shared browser storage state", "project_dir", projectDir, "state_file", stateFile, "error", openPayloadErr)
+							return openPayloadErr
+						}
+						raw = plain
+						found = true
+					}
+				}
 			}
 		}
 	} else if strings.TrimSpace(backend.LocalRoot) != "" {
 		mirrorPath := filepath.Join(backend.LocalRoot, "_browser_storage_states", projectDir, stateFile)
-		if info, statErr := os.Stat(mirrorPath); statErr == nil {
+		if info, statErr := os.Stat(mirrorPath); statErr == nil && info.Mode().IsRegular() {
 			savedAt = info.ModTime().UTC()
-			if data, readErr := os.ReadFile(mirrorPath); readErr == nil {
+			if !cutoff.IsZero() && (savedAt.IsZero() || savedAt.Before(cutoff)) {
+				_ = os.Remove(mirrorPath)
+				return os.ErrNotExist
+			}
+			if data, _, readErr := readRegularFileBounded(mirrorPath, maxBrowserStorageStateEnvelopeBytes); readErr == nil {
 				plain, openPayloadErr := s.openBrowserStorageStatePayload(ctx, projectDir, stateFile, data)
 				if openPayloadErr != nil {
 					slog.Warn("failed to decrypt or decode mirrored browser storage state", "project_dir", projectDir, "state_file", stateFile, "error", openPayloadErr)
@@ -891,6 +962,8 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 				}
 				raw = plain
 				found = true
+			} else if strings.Contains(readErr.Error(), "exceeds") {
+				return readErr
 			}
 		}
 	}
@@ -931,7 +1004,7 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 	if !found {
 		return os.ErrNotExist
 	}
-	if !cutoff.IsZero() && !savedAt.IsZero() && savedAt.Before(cutoff) {
+	if !cutoff.IsZero() && (savedAt.IsZero() || savedAt.Before(cutoff)) {
 		return os.ErrNotExist
 	}
 	if err := writeAtomicFileBytes(destPath, raw, 0o600); err != nil {
@@ -941,6 +1014,18 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 		_ = os.Chtimes(destPath, savedAt, savedAt)
 	}
 	return nil
+}
+
+func browserStorageStateSavedAtFromAttrs(attrs *blob.Attributes) time.Time {
+	if attrs == nil {
+		return time.Time{}
+	}
+	if raw := strings.TrimSpace(attrs.Metadata["saved_at"]); raw != "" {
+		if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
+			return parsed.UTC()
+		}
+	}
+	return attrs.ModTime.UTC()
 }
 
 func (s *Server) startPeerBrowserRecorderInstall(ctx context.Context) {

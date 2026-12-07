@@ -3678,6 +3678,7 @@ type pendingScriptShakeoutOutcome struct {
 	PassStatus            string
 	PendingSince          *time.Time
 	PendingReason         string
+	ReleaseSlotPlacement  bool
 	// VerificationPending means the externally visible one-shot actions have
 	// completed successfully, but the controller could not re-read the exact
 	// executable-input fingerprint after those actions. The outcome remains

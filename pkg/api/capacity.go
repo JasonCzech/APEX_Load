@@ -944,7 +944,7 @@ func pendingPromotionReasonMustRemainVisible(reason string) bool {
 	reason = strings.TrimSpace(reason)
 	return strings.HasPrefix(reason, "pending test promotion ") ||
 		strings.HasPrefix(reason, "waiting for peak pod capacity:") ||
-		reason == "waiting for controller capacity"
+		strings.HasPrefix(reason, "waiting for controller capacity")
 }
 
 func buildCapacityShortfallStartError(id string, advisory *CapacityAdvisory, opts StartTestOptions) error {

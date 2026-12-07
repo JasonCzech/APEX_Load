@@ -167,6 +167,9 @@ func (s *Server) handleCreateAuthoringSession(w http.ResponseWriter, r *http.Req
 	if !s.requireDataPoolManageForLiveOutputs(w, r, &req.Draft, nil) {
 		return
 	}
+	if len(req.Draft.Config.JavaVuser.ClasspathAssets) > 0 {
+		clearArchiveWriteDeadline(w)
+	}
 	var importAttestationClaim *importDraftAttestationClaim
 	if isCredentialPreservingImport(&req.Draft) {
 		if importDraftAttestationToken(&req.Draft) != "" {
@@ -432,6 +435,9 @@ func (s *Server) handleUpdateAuthoringSession(w http.ResponseWriter, r *http.Req
 	if err := bindStoredScriptProject(&req.Draft, existing.ProjectID, req.ProjectID); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if len(req.Draft.Config.JavaVuser.ClasspathAssets) > 0 || (existing.Draft != nil && len(existing.Draft.Config.JavaVuser.ClasspathAssets) > 0) {
+		clearArchiveWriteDeadline(w)
 	}
 	if err := s.validateAuthoringJavaClasspathAssetMutation(&req.Draft, existing.Draft); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

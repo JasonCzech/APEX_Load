@@ -15,33 +15,66 @@ import (
 
 type StorageRefOpener func(ref string, maxBytes int64) (io.ReadCloser, error)
 
+type missingFileResolverEntry struct {
+	key string
+	fn  func(rawPath string) (string, error)
+}
+
+const maxMissingFileResolvers = 64
+
 var (
 	storageRefOpenerMu    sync.RWMutex
 	storageRefOpeners     = map[string]StorageRefOpener{}
 	missingFileResolverMu sync.RWMutex
-	missingFileResolvers  []func(rawPath string) (string, error)
+	missingFileResolvers  []missingFileResolverEntry
 )
 
 // RegisterMissingFileResolver registers a callback invoked when a file://
 // asset reference points to a path missing on this controller (e.g. saved by
 // another replica with pod-local importAssetDir). Resolvers are checked newest-first.
 func RegisterMissingFileResolver(fn func(rawPath string) (string, error)) {
+	RegisterMissingFileResolverForKey("", fn)
+}
+
+// RegisterMissingFileResolverForKey registers a bounded, deduplicated missing-file
+// resolver keyed by root path or identity so repeated server initializations replace
+// their prior entry rather than growing unboundedly.
+func RegisterMissingFileResolverForKey(key string, fn func(rawPath string) (string, error)) {
 	if fn == nil {
 		return
 	}
+	trimmedKey := strings.TrimSpace(key)
 	missingFileResolverMu.Lock()
-	missingFileResolvers = append(missingFileResolvers, fn)
-	missingFileResolverMu.Unlock()
+	defer missingFileResolverMu.Unlock()
+	if trimmedKey != "" {
+		filtered := missingFileResolvers[:0]
+		for _, entry := range missingFileResolvers {
+			if entry.key == trimmedKey {
+				continue
+			}
+			filtered = append(filtered, entry)
+		}
+		missingFileResolvers = filtered
+	}
+	missingFileResolvers = append(missingFileResolvers, missingFileResolverEntry{key: trimmedKey, fn: fn})
+	if len(missingFileResolvers) > maxMissingFileResolvers {
+		excess := len(missingFileResolvers) - maxMissingFileResolvers
+		missingFileResolvers = append([]missingFileResolverEntry(nil), missingFileResolvers[excess:]...)
+	}
 }
 
 func resolveMissingFile(rawPath string) (string, error) {
 	missingFileResolverMu.RLock()
-	resolvers := append([]func(string) (string, error)(nil), missingFileResolvers...)
+	resolvers := append([]missingFileResolverEntry(nil), missingFileResolvers...)
 	missingFileResolverMu.RUnlock()
+	var lastErr error
 	for i := len(resolvers) - 1; i >= 0; i-- {
-		resolved, err := resolvers[i](rawPath)
+		resolved, err := resolvers[i].fn(rawPath)
 		if err != nil {
-			return "", err
+			if lastErr == nil {
+				lastErr = err
+			}
+			continue
 		}
 		if strings.TrimSpace(resolved) != "" {
 			if _, statErr := os.Stat(resolved); statErr == nil {
@@ -49,7 +82,7 @@ func resolveMissingFile(rawPath string) (string, error) {
 			}
 		}
 	}
-	return "", nil
+	return "", lastErr
 }
 
 func RegisterStorageRefOpener(scheme string, opener StorageRefOpener) error {

@@ -7702,5 +7702,336 @@ func TestPhase5Round19ReviewRegressions(t *testing.T) {
 	})
 }
 
+func TestPhase5Round20ReviewRegressions(t *testing.T) {
+	t.Run("javaClasspath_failClosedReplication_provenanceAndAttestationStorageRef", func(t *testing.T) {
+		t.Setenv("APEXLOAD_JAVA_VUSER_CLASSPATH_UPLOAD_ENABLED", "true")
+		t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+		archiveRoot := t.TempDir()
+		t.Setenv("APEXLOAD_ARCHIVE_DIR", archiveRoot)
+
+		dirA := t.TempDir()
+		dirB := t.TempDir()
+		nodeA := NewServer(ServerConfig{ImportAssetDir: dirA})
+		_ = fileasset.RegisterProjectRoot(dirA)
+		nodeB := NewServer(ServerConfig{ImportAssetDir: dirB})
+		_ = fileasset.RegisterProjectRoot(dirB)
+
+		jarBytes := append([]byte{'P', 'K', 3, 4}, bytes.Repeat([]byte("j"), 64)...)
+		sum := sha256.Sum256(jarBytes)
+		digest := hex.EncodeToString(sum[:])
+		storedA, err := storeImportAssetCapability(dirA, storage.DefaultProjectID, "imp-r20", digest, jarBytes)
+		if err != nil {
+			t.Fatalf("storeImportAssetCapability: %v", err)
+		}
+		// Write provenance sidecar and replicate both via streaming file path.
+		if err := os.WriteFile(storedA+javaCompileProvenanceSuffix, []byte("manifest-r20"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := nodeA.replicateJavaClasspathCapabilityFile(context.Background(), storage.DefaultProjectID, storedA, "manifest-r20"); err != nil {
+			t.Fatalf("replicateJavaClasspathCapabilityFile: %v", err)
+		}
+		// Delete dirA so nodeB must materialize from LocalRoot mirror + provenance.
+		if err := os.RemoveAll(dirA); err != nil {
+			t.Fatal(err)
+		}
+
+		// If the mirror .compiled-from sidecar is missing, nodeB must fail closed and remove partial jar.
+		ns, _ := fileasset.ProjectAssetNamespace(storage.DefaultProjectID)
+		projectDirA, _ := fileasset.ProjectAssetDir(dirA, storage.DefaultProjectID)
+		rel, _ := filepath.Rel(projectDirA, storedA)
+		mirrorProv := filepath.Join(archiveRoot, "_import_java_classpath", ns, rel+javaCompileProvenanceSuffix)
+		provSaved, _ := os.ReadFile(mirrorProv)
+		_ = os.Remove(mirrorProv)
+
+		assetFail := dsl.JavaClasspathAsset{
+			Entry: "__script_classes__", SHA256: digest, SizeBytes: int64(len(jarBytes)),
+			StorageRef: "file://" + filepath.ToSlash(storedA), CompiledFrom: "manifest-r20",
+		}
+		nodeB.materializeJavaClasspathCapabilityIfMissing(storage.DefaultProjectID, &assetFail)
+		if assetFail.StorageRef != "file://"+filepath.ToSlash(storedA) {
+			t.Fatalf("expected assetFail.StorageRef unchanged when provenance missing, got %q", assetFail.StorageRef)
+		}
+		projectDirB, _ := fileasset.ProjectAssetDir(dirB, storage.DefaultProjectID)
+		localPathB := filepath.Join(projectDirB, rel)
+		if _, statErr := os.Stat(localPathB); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected partial local jar removed when provenance missing, statErr=%v", statErr)
+		}
+
+		// Restore mirror provenance and verify materialization + prepareAuthoringJavaClasspathAttestation.
+		if err := writeAtomicFileBytes(mirrorProv, provSaved, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		assetOk := dsl.JavaClasspathAsset{
+			Entry: "__script_classes__", SHA256: digest, SizeBytes: int64(len(jarBytes)),
+			StorageRef: "file://" + filepath.ToSlash(storedA), CompiledFrom: "manifest-r20",
+		}
+		nodeB.materializeJavaClasspathCapabilityIfMissing(storage.DefaultProjectID, &assetOk)
+		if assetOk.StorageRef != "file://"+filepath.ToSlash(localPathB) {
+			t.Fatalf("assetOk.StorageRef = %q, want dirB path", assetOk.StorageRef)
+		}
+		trusted := &dsl.Script{
+			Protocol:  "java_vuser",
+			ProjectID: storage.DefaultProjectID,
+			Config: dsl.ScriptConfig{
+				JavaVuser: dsl.JavaVuserConfig{Classpath: []string{"libs/dep.jar"}},
+			},
+		}
+		assetDep := dsl.JavaClasspathAsset{
+			Entry: "libs/dep.jar", SHA256: digest, SizeBytes: int64(len(jarBytes)),
+			StorageRef: "file://" + filepath.ToSlash(storedA),
+		}
+		submitted := cloneScriptDefinition(trusted)
+		submitted.Config.JavaVuser.ClasspathAssets = []dsl.JavaClasspathAsset{assetDep}
+		_, returnedAssets, attErr := nodeB.prepareAuthoringJavaClasspathAttestation(submitted, trusted)
+		if attErr != nil {
+			t.Fatalf("prepareAuthoringJavaClasspathAttestation: %v", attErr)
+		}
+		if len(returnedAssets) != 1 || returnedAssets[0].StorageRef != "file://"+filepath.ToSlash(localPathB) {
+			t.Fatalf("returnedAssets = %+v, want rewritten StorageRef under dirB (%q)", returnedAssets, localPathB)
+		}
+	})
+
+	t.Run("browserStorageState_rejectsPlaintextWhenSealedExpected_longRoutes_and_fileassetResolverDedup", func(t *testing.T) {
+		wrapper, err := keywrap.NewLocalAESKeyWrapper(keywrap.LocalKeyOptions{
+			Key:   bytes.Repeat([]byte("k"), 32),
+			KeyID: "r20-state-v1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := NewServer(ServerConfig{})
+		srv.brunoArtifactWrapper = nil
+		srv.clusterSecretWrapper = wrapper
+		if _, err := srv.openBrowserStorageStatePayload(context.Background(), "unassigned", "s.json", []byte(`{"cookies":[]}`)); err == nil {
+			t.Fatal("expected unencrypted plaintext storage state rejected when key wrapper is active")
+		}
+
+		if !isLongForwardedSyncRouteForMethod(http.MethodPost, "/api/v1/browser-recorder/sessions") {
+			t.Fatal("POST /api/v1/browser-recorder/sessions should be long forwarded")
+		}
+		if isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/browser-recorder/sessions") {
+			t.Fatal("GET /api/v1/browser-recorder/sessions should not be long forwarded")
+		}
+		if !isLongForwardedSyncRouteForMethod(http.MethodPost, "/api/v1/scripts/authoring-sessions") {
+			t.Fatal("POST /api/v1/scripts/authoring-sessions should be long forwarded")
+		}
+		if !isLongForwardedSyncRouteForMethod(http.MethodPut, "/api/v1/scripts/authoring-sessions/as-1") {
+			t.Fatal("PUT /api/v1/scripts/authoring-sessions/{id} should be long forwarded")
+		}
+		if isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/scripts/authoring-sessions/as-1") {
+			t.Fatal("GET /api/v1/scripts/authoring-sessions/{id} should not be long forwarded")
+		}
+
+		// fileasset.RegisterMissingFileResolverForKey replaces duplicate keys and continues past errors.
+		tmp := t.TempDir()
+		if err := fileasset.RegisterProjectRoot(tmp); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(tmp, "resolved.csv")
+		if err := os.WriteFile(target, []byte("a,b\n1,2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fileasset.RegisterMissingFileResolverForKey("r20-good", func(raw string) (string, error) {
+			if strings.HasSuffix(raw, "/missing.csv") {
+				return target, nil
+			}
+			return "", nil
+		})
+		fileasset.RegisterMissingFileResolverForKey("r20-err", func(raw string) (string, error) {
+			return "", errors.New("transient replica error")
+		})
+		rc, openErr := fileasset.OpenPath(filepath.Join(tmp, "sub", "missing.csv"))
+		if openErr != nil {
+			t.Fatalf("OpenPath should fall through erroring resolver to earlier resolver: %v", openErr)
+		}
+		_ = rc.Close()
+	})
+
+	t.Run("capacityReasonPrefix_postShakeoutPhase2SlotRelease_parallelNonWaitingShakeout_and_seqPendingReview", func(t *testing.T) {
+		if !pendingPromotionReasonMustRemainVisible("waiting for controller capacity: waiting for peak pod capacity: full") {
+			t.Fatal("pendingPromotionReasonMustRemainVisible rejected prefixed waiting-for-controller-capacity reason")
+		}
+		if pendingPromotionReasonMustRemainVisible("waiting for queued predecessor") {
+			t.Fatal("pendingPromotionReasonMustRemainVisible accepted unrelated reason")
+		}
+
+		st := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r20-domain3.db"))
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		sc := &storage.Scenario{ID: "sc-r20", ProjectID: storage.DefaultProjectID, Name: "R20 Sc", Duration: "1m", CreatedAt: now, UpdatedAt: now}
+		_ = st.SaveScenario(sc, nil)
+		plan := &storage.ExecutionPlan{
+			ID: "plan-r20", ProjectID: storage.DefaultProjectID, Name: "R20 Plan",
+			RunMode: "parallel", CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: sc.ID, FailurePolicy: "halt"}},
+		}
+		_ = st.SaveExecutionPlan(plan)
+
+		ql := newExecutionLeadership(st, "ctrl-r20-primary")
+		ql.tick()
+		defer ql.relinquish()
+		tr := NewTestRunner(10, NewHub(), st, WithExecutionLeadership(ql))
+		tr.scaleOutEnabled = true
+		tr.scaleOutMaxSlots = 3
+		tr.durableExecutionFence = true
+		tr.projectStore = st
+		tr.scenarioStore = st
+		tr.execPlanRunStore = st
+		tr.execPlanScheduleStore = st
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Verify PENDING test with "waiting for controller capacity: ..." survives refreshPendingQueueMetadata().
+		pendingTest := &ManagedTest{
+			ID: "t-r20-pending-cap", RefKey: "RUN-2001", ProjectID: storage.DefaultProjectID,
+			Name: "Cap Wait", Status: "PENDING", PendingReason: "waiting for controller capacity: pod limit reached",
+			PendingSince: &now, TotalVUsers: 2, Duration: 30, CreatedAt: now, placementState: "unbound",
+		}
+		tr.mu.Lock()
+		tr.tests[pendingTest.ID] = pendingTest
+		tr.mu.Unlock()
+		tr.refreshPendingQueueMetadata()
+		tr.mu.RLock()
+		gotPendingReason := tr.tests[pendingTest.ID].PendingReason
+		tr.mu.RUnlock()
+		if gotPendingReason != "waiting for controller capacity: pod limit reached" {
+			t.Fatalf("refreshPendingQueueMetadata clobbered PendingReason = %q", gotPendingReason)
+		}
+
+		// Verify markScriptShakeoutOutcome with ReleaseSlotPlacement clears worker slot binding back to unbound/slot 0.
+		leaseName1, _ := storage.ExecutionLeaseNameForSlot(1)
+		slot1 := 1
+		_, _ = st.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
+			ID: "ctrl-r20-w1", ProcessNonce: "nw1", ExecutionSlot: &slot1, State: "accepting", UpdatedAt: now,
+		}, time.Minute)
+		w1Lead := newSlotExecutionLeadership(st, "ctrl-r20-w1", 1)
+		w1Lead.tick()
+		if !w1Lead.IsAdmitted() {
+			t.Fatal("worker slot 1 lease not admitted")
+		}
+		defer w1Lead.relinquish()
+		w1Term, _ := func() (executionLeaseTerm, error) {
+			wRunner := NewTestRunner(10, NewHub(), st, WithExecutionLeadership(w1Lead))
+			wRunner.scaleOutEnabled = true
+			wRunner.durableExecutionFence = true
+			return wRunner.captureExecutionLeaseTerm()
+		}()
+		shakeTestRec := &storage.TestRecord{
+			ID: "t-r20-shake-release", RefKey: "RUN-2002", ProjectID: storage.DefaultProjectID,
+			Name: "Shake Release", Status: "QUEUED", TotalVUsers: 2, Duration: 30, StartTime: now, Groups: []any{},
+		}
+		_ = st.SaveTest(shakeTestRec)
+		okGrant, _, grantErr := st.IssueTestStartGrantIfLeaseHeld(context.Background(), term.ownerID, term.generation, storage.TestStartGrantInput{
+			TestID: shakeTestRec.ID, TargetSlot: 1, GrantOwnerID: w1Term.ownerID, GrantGeneration: w1Term.generation,
+			GrantID: "grant-r20-rel", ReservedVUsers: 2, WindowStartAt: now,
+		})
+		if grantErr != nil || !okGrant {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: ok=%v err=%v", okGrant, grantErr)
+		}
+		loadedShake, _ := st.GetTest(shakeTestRec.ID)
+		loadedShake.Status = "SHAKEOUT"
+		if okAcc, accErr := st.SaveTestStartWithGrantAcceptance(loadedShake, leaseName1, w1Term.ownerID, storage.TestStartGrantAcceptance{
+			GrantID: "grant-r20-rel", ExpectedGeneration: w1Term.generation,
+		}, storage.DefaultDeploymentLeaseName, "", ""); accErr != nil || !okAcc {
+			t.Fatalf("SaveTestStartWithGrantAcceptance: ok=%v err=%v", okAcc, accErr)
+		}
+		pendingTS := now.Add(time.Second)
+		resRel, relErr := st.TransitionTestFromShakeout(storage.TestShakeoutTransition{
+			ID: shakeTestRec.ID, RefKey: shakeTestRec.RefKey, ProjectID: storage.DefaultProjectID, StartTime: shakeTestRec.StartTime,
+			Status: "PENDING", PendingSince: &pendingTS, Error: "",
+			ExecutionLeaseName: leaseName1, ExecutionLeaseOwnerID: w1Term.ownerID, ExecutionLeaseGeneration: w1Term.generation,
+			ReleaseSlotPlacement: true,
+		})
+		if relErr != nil || resRel != storage.TestStatusTransitionUpdated {
+			t.Fatalf("TransitionTestFromShakeout(ReleaseSlotPlacement): res=%v err=%v", resRel, relErr)
+		}
+		afterRel, _ := st.GetTest(shakeTestRec.ID)
+		if afterRel == nil || afterRel.ExecutionSlot != 0 || afterRel.PlacementState != "unbound" || afterRel.Status != "PENDING" {
+			t.Fatalf("after ReleaseSlotPlacement = %+v, want slot=0 unbound PENDING", afterRel)
+		}
+
+		// Non-waiting parallel SHAKEOUT entry must qualify for takeover handoff and stay awaiting generator.
+		parNonWaitTest := &ManagedTest{
+			ID: "t-r20-par-nw", RefKey: "RUN-2003", ProjectID: storage.DefaultProjectID,
+			Name: "Non-Waiting Shakeout", Status: "SHAKEOUT", TotalVUsers: 2, Duration: 30,
+			executionSlot: 1, placementState: "in_window", executionGeneration: w1Term.generation,
+		}
+		tr.mu.Lock()
+		tr.tests[parNonWaitTest.ID] = parNonWaitTest
+		tr.mu.Unlock()
+		if !tr.parallelPlanEntryNeedsTakeoverHandoff(parNonWaitTest.ID) {
+			t.Fatal("parallelPlanEntryNeedsTakeoverHandoff(non-waiting SHAKEOUT) = false, want true")
+		}
+		parRun := &storage.ExecutionPlanRun{
+			ID: "epr-r20-nw", PlanID: plan.ID, ProjectID: storage.DefaultProjectID,
+			RunMode: "parallel", Status: "running", Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanRunEntry{{
+				Order: 1, ScenarioID: sc.ID, ScenarioName: sc.Name, RunName: plan.Name,
+				FailurePolicy: "halt", Status: "created", Detail: "",
+				TestID: parNonWaitTest.ID, MaterializationKey: "mat-r20-nw",
+			}},
+		}
+		_ = st.SaveExecutionPlanRun(parRun)
+		hErr := tr.handoffParallelExecutionPlanTestsOnceWithTerm(parRun, term)
+		var gErr *remoteGrantAdmissionUnavailableError
+		if !errors.As(hErr, &gErr) {
+			t.Fatalf("handoffParallelExecutionPlanTestsOnceWithTerm(non-waiting SHAKEOUT) = %v, want *remoteGrantAdmissionUnavailableError", hErr)
+		}
+		gotPar, _ := st.GetExecutionPlanRun(parRun.ID)
+		if gotPar == nil || len(gotPar.Entries) != 1 || gotPar.Entries[0].Detail != executionPlanEntryAwaitingGenerator {
+			t.Fatalf("non-waiting SHAKEOUT entry after handoff = %+v, want awaiting detail", gotPar)
+		}
+
+		// Sequential PENDING test with pendingScriptShakeoutManualReviewReasonPrefix is reaped cleanly on reconcile.
+		seqPlan := &storage.ExecutionPlan{
+			ID: "plan-r20-seq", ProjectID: storage.DefaultProjectID, Name: "R20 Seq",
+			RunMode: "sequential", CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: sc.ID, FailurePolicy: "halt"}},
+		}
+		_ = st.SaveExecutionPlan(seqPlan)
+		seqMatKey := "mat-r20-seq"
+		seqRec := &storage.TestRecord{
+			ID: "t-r20-seq-pending", RefKey: "RUN-2004", ProjectID: storage.DefaultProjectID,
+			Name: "Seq Pending Review", Status: "PENDING", PendingSince: &now,
+			TotalVUsers: 2, Duration: 30, StartTime: now, Groups: []any{}, MaterializationKey: seqMatKey,
+		}
+		_ = st.SaveTest(seqRec)
+		seqLocal := managedTestFromRecord(seqRec)
+		seqLocal.PendingReason = pendingScriptShakeoutManualReviewReasonPrefix + " unversioned secret"
+		tr.mu.Lock()
+		tr.tests[seqRec.ID] = seqLocal
+		tr.mu.Unlock()
+		seqRun := &storage.ExecutionPlanRun{
+			ID: "epr-r20-seq", PlanID: seqPlan.ID, ProjectID: storage.DefaultProjectID,
+			RunMode: "sequential", Status: "running", Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanRunEntry{{
+				Order: 1, ScenarioID: sc.ID, ScenarioName: sc.Name, RunName: seqPlan.Name,
+				FailurePolicy: "halt", Status: "running", TestID: seqRec.ID, MaterializationKey: seqMatKey,
+			}},
+		}
+		_ = st.SaveExecutionPlanRun(seqRun)
+		tr.seqMu.Lock()
+		tr.seqPlanRuns[seqRun.ID] = &seqPlanRunState{
+			runID: seqRun.ID, planID: seqPlan.ID, planName: seqPlan.Name, projectID: storage.DefaultProjectID,
+			status: "running", revision: 1, cursor: 0, entries: seqPlan.Entries,
+			statuses: append([]storage.ExecutionPlanRunEntry(nil), seqRun.Entries...),
+			createdAt: now, leaseTerm: term,
+		}
+		tr.seqPlanByTest[seqRec.ID] = seqRun.ID
+		tr.seqMu.Unlock()
+
+		tr.reconcileSequentialExecutionPlansFromStore()
+		gotSeqTest, _ := st.GetTest(seqRec.ID)
+		if gotSeqTest == nil || gotSeqTest.Status != "FAILED" {
+			t.Fatalf("sequential PENDING review test after reconcile = %+v, want FAILED", gotSeqTest)
+		}
+		gotSeqRun, _ := st.GetExecutionPlanRun(seqRun.ID)
+		if gotSeqRun == nil || gotSeqRun.Status != "halted" {
+			t.Fatalf("sequential PENDING review run after reconcile = %+v, want halted", gotSeqRun)
+		}
+	})
+}
+
 
 

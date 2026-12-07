@@ -2305,16 +2305,19 @@ func (tr *TestRunner) markScriptShakeoutVerificationPendingWithExpectedTerm(
 	expectedTerm *executionLeaseTerm,
 	verificationErr error,
 	enqueueRecovery bool,
+	releaseSlotPlacement ...bool,
 ) error {
 	if verificationErr == nil {
 		verificationErr = errors.New("post-action executable input evidence is unavailable")
 	}
+	releaseSlot := len(releaseSlotPlacement) > 0 && releaseSlotPlacement[0]
 	outcome := pendingScriptShakeoutOutcome{
 		Report:                cloneScriptShakeoutReport(report),
 		ExecutableFingerprint: fingerprint,
 		PassStatus:            passStatus,
 		PendingSince:          cloneTimePtr(pendingSince),
 		PendingReason:         pendingReason,
+		ReleaseSlotPlacement:  releaseSlot,
 		VerificationPending:   true,
 	}
 	var recoveryIdentity queuedStartRecoveryIdentity
@@ -2519,6 +2522,9 @@ func (tr *TestRunner) resumePendingScriptShakeoutOutcomeForIdentity(id string, e
 	outcome.VerificationPending = false
 	if report.Passed {
 		outcome.ExecutableFingerprint = currentFingerprint
+		outcome.ReleaseSlotPlacement = outcome.ReleaseSlotPlacement && currentFingerprint.ReusableAfterRestart
+	} else {
+		outcome.ReleaseSlotPlacement = false
 	}
 	return tr.persistPendingScriptShakeoutOutcomeLocked(test)
 }
@@ -2569,14 +2575,15 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 	}
 	durableRecord := buildManagedTestRecord(test)
 	durableTransition := storage.TestShakeoutTransition{
-		ID:                 durableRecord.ID,
-		RefKey:             durableRecord.RefKey,
-		ProjectID:          durableRecord.ProjectID,
-		StartTime:          durableRecord.StartTime,
-		Status:             durableRecord.Status,
-		PendingSince:       cloneTimePtr(durableRecord.PendingSince),
-		Error:              durableRecord.Error,
-		StartAuthorization: durableRecord.StartAuthorization,
+		ID:                   durableRecord.ID,
+		RefKey:               durableRecord.RefKey,
+		ProjectID:            durableRecord.ProjectID,
+		StartTime:            durableRecord.StartTime,
+		Status:               durableRecord.Status,
+		PendingSince:         cloneTimePtr(durableRecord.PendingSince),
+		Error:                durableRecord.Error,
+		StartAuthorization:   durableRecord.StartAuthorization,
+		ReleaseSlotPlacement: outcome.Report.Passed && outcome.ReleaseSlotPlacement,
 	}
 	if tr.durableExecutionFence {
 		durableTransition.ExecutionLeaseName = tr.executionLeaseName()
@@ -2662,6 +2669,17 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 	test.StartAuthorization = desiredStartAuthorization
 	test.validatedScriptShakeoutPass = desiredValidatedPass
 	test.validatedScriptShakeoutTerm = desiredValidatedTerm
+	if outcome.Report.Passed && outcome.ReleaseSlotPlacement {
+		test.executionSlot = 0
+		test.durableExecutionGeneration = 0
+		test.intendedSlot = 0
+		test.placementState = "unbound"
+		test.grantSlot = 0
+		test.grantOwnerID = ""
+		test.grantGeneration = 0
+		test.grantID = ""
+		test.reservedVUsers = 0
+	}
 	test.pendingScriptShakeoutOutcome = nil
 	clearScriptShakeoutContextLocked(test)
 	releasePassiveExecutionFenceLocked(test)
@@ -6679,6 +6697,8 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 			excludeScheduleID:           sourceScheduleID,
 			actor:                       pendingGrant.Actor,
 		}
+		pinnedSlot, pinErr := tr.resolveTestSlotConstraint(test.ID)
+		canLeaveZero := pinErr != nil || canLeavePrimarySlotZero(pinnedSlot, tr.effectiveScaleOutMaxSlots())
 		for {
 			retryOther, err := tr.dispatchRemoteStartGrantWithFallback(context.Background(), pendingGrant, leaseTerm, func(refusedSlot int) bool {
 				excludedSlots[refusedSlot] = true
@@ -6686,7 +6706,7 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 				if !excludedSlots[0] && (localZeroBlocked || gateZeroErr != nil) {
 					excludedSlots[0] = true
 				}
-				retrySel, retryErr := tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), test.ID, fallbackOpts, false, excludedSlots, gateZeroErr != nil && !localZeroBlocked)
+				retrySel, retryErr := tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), test.ID, fallbackOpts, false, excludedSlots, (gateZeroErr != nil && !localZeroBlocked) || !canLeaveZero)
 				return retryErr == nil && retrySel.Candidate != nil
 			})
 			if !retryOther {
@@ -6701,7 +6721,7 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 				if !excludedSlots[0] && (localZeroBlocked || gateZeroErr != nil) {
 					excludedSlots[0] = true
 				}
-				altSel, altErr := tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), test.ID, fallbackOpts, false, excludedSlots, gateZeroErr != nil && !localZeroBlocked)
+				altSel, altErr := tr.selectEligibleSlotExcludingForTestWithOptions(context.Background(), test.ID, fallbackOpts, false, excludedSlots, (gateZeroErr != nil && !localZeroBlocked) || !canLeaveZero)
 				if altErr != nil {
 					dispatchErr = altErr
 					break
@@ -7771,6 +7791,11 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
 							return deferErr
 						}
+						if errors.As(err, &gateErr) {
+							if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pendingID, err.Error(), leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+								slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed during pending shakeout validation", "test_id", pendingID, "error", advErr)
+							}
+						}
 						deferredPending[pendingID] = struct{}{}
 						continue
 					}
@@ -7932,6 +7957,11 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				message := messagePrefix + " " + err.Error()
 				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
 					return deferErr
+				}
+				if errors.As(err, &gateErr) {
+					if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pendingID, err.Error(), leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+						slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed during pending shakeout validation", "test_id", pendingID, "error", advErr)
+					}
 				}
 				deferredPending[pendingID] = struct{}{}
 				continue
