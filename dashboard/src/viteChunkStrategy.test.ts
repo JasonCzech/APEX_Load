@@ -171,6 +171,26 @@ describe('chunkNameForModule', () => {
     expect(chunkNameForModule('/repo/dashboard/src/vite/preload-helper.js')).toBeUndefined()
   })
 
+  // EX3.7: the report builder is reached only through RunReportPage's lazy
+  // import, so automatic chunking gives it its own chunk (named after
+  // ReportBuilder.tsx) that the initial shell and the Test execution route
+  // never load. A manual group here would pull it into a shared chunk;
+  // routeStaticImports.test.ts guards the import graph, and
+  // check-bundle-budget.mjs forbids a /ReportBuilder/ asset on the Test
+  // execution route.
+  it.each([
+    'components/ReportBuilder.tsx',
+    'components/runReport/builder/ReportBuilderTray.tsx',
+    'components/runReport/builder/builderModel.ts',
+    'components/runReport/blocks/registry.ts',
+    'components/runReport/blocks/captureFigure.ts',
+    'components/runReport/blocks/BlockStage.tsx',
+  ])('leaves the report builder module %s to its own lazy chunk', suffix => {
+    const id = `/repo/dashboard/src/${suffix}`
+    expect(chunkNameForModule(id)).toBeUndefined()
+    expect(chunkGroups().some(group => group.test(id))).toBe(false)
+  })
+
   it('leaves other first-party modules to automatic chunking', () => {
     expect(chunkNameForModule('/repo/dashboard/src/components/ScriptEditor.tsx')).toBeUndefined()
     expect(chunkNameForModule('/repo/dashboard/src/components/TestExecution.tsx')).toBeUndefined()

@@ -549,6 +549,13 @@ const mib = (value) => value * 1024 * 1024
 // budgets (Initial shell, Scripts library, Test execution), the per-asset
 // limits and the forbidden-asset rules remain the regression guards for what
 // users load. Main measured 13,473,440 bytes raw / 3,957,039 bytes gzip.
+// 2026-12-06 Export track EX3 (block registry, report builder): the builder is
+// its own lazy chunk (ReportBuilder, 56.6 KiB raw / 19.1 KiB gzip, plus a
+// 0.4 KiB TimelineStage chunk), loaded from RunReportPage, which now also
+// loads ReportComposer lazily. JS totals 13.00 MiB raw / 3.82 MiB gzip within
+// the unchanged aggregate limits; Initial shell 211.71 KiB, Scripts library
+// 221.74 KiB, Test execution 481.42 KiB. A /ReportBuilder/ asset is forbidden
+// on the Test execution route.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
@@ -590,7 +597,7 @@ export const DEFAULT_ROUTE_BUDGETS = Object.freeze([
     entryKey: 'src/components/TestExecution.tsx',
     forbiddenEntryKeys: ['index.html'],
     maxGzipBytes: kib(520),
-    forbiddenAssets: [/codemirror/i, /vendor-three/i, /LoadImpact3DHeatmap/i, /LoadImpactDistributionChart/i, /assets\/Waterfall-/, /vendor-virtual/i, /LiveWaterfallPanel/i, /LiveExemplarDrawer/i, /TestExecutionConnectionHealth/i, /RunMonitorTimeline/i, /assets\/MetricSlaLiveStatus-/],
+    forbiddenAssets: [/codemirror/i, /vendor-three/i, /LoadImpact3DHeatmap/i, /LoadImpactDistributionChart/i, /assets\/Waterfall-/, /vendor-virtual/i, /LiveWaterfallPanel/i, /LiveExemplarDrawer/i, /TestExecutionConnectionHealth/i, /RunMonitorTimeline/i, /assets\/MetricSlaLiveStatus-/, /ReportBuilder/],
   }),
 ])
 
