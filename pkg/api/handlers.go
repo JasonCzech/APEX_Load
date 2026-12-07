@@ -2567,14 +2567,7 @@ func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
 	if s.scaleOutEnabled {
 		testID := test.ID
 		fanoutNeeded = func() bool {
-			if !s.runner.holdsExecutionLeadership() {
-				return true
-			}
-			cur, ok := s.runner.GetTest(testID)
-			if !ok {
-				return false
-			}
-			return managedTestEffectiveOwnerSlot(cur) != s.runner.runnerExecutionSlot()
+			return s.runner.testStreamRequiresFanout(testID)
 		}
 	}
 	s.hub.serveTestWSWithDynamicFanout(w, r, test.ID, projectID, fanoutBacked, fanoutNeeded, func() bool {
@@ -2817,7 +2810,7 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 		if isTerminalTestStatus(test.Status) {
 			// A finished run is answered from its archive; drop any
 			// provisional evaluation held for it.
-			s.runner.metricSLALive().evict(id)
+			s.runner.metricSLALive().evict(test.ID)
 			manifest, err := s.runner.GetRunArchiveManifest(id)
 			if err == nil {
 				s.writeArchivedSLAReport(w, id, manifest)

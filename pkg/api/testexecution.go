@@ -6610,28 +6610,39 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 				dispatchErr = err
 				break
 			}
-			if !excludedSlots[0] && slotZeroBlocked() {
-				excludedSlots[0] = true
-			}
-			altSel, altErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, fallbackOpts, false, excludedSlots)
-			if altErr != nil || altSel.Candidate == nil {
-				dispatchErr = errNoUsableGenerator
-				break
-			}
-			if altSel.Candidate.Slot == 0 {
-				if slotZeroBlocked() {
+			pendingGrant = nil
+			var nextGrant *executeStartGrantRequest
+			dispatchedSlotZero := false
+			for {
+				if !excludedSlots[0] && slotZeroBlocked() {
 					excludedSlots[0] = true
-					continue
 				}
-				dispatchErr = tr.startTestWithOptionsAndExpectedTermCore(test.ID, fallbackOpts, &leaseTerm)
+				altSel, altErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, fallbackOpts, false, excludedSlots)
+				if altErr != nil || altSel.Candidate == nil {
+					dispatchErr = errNoUsableGenerator
+					break
+				}
+				if altSel.Candidate.Slot == 0 {
+					if slotZeroBlocked() {
+						excludedSlots[0] = true
+						continue
+					}
+					dispatchErr = tr.startTestWithOptionsAndExpectedTermCore(test.ID, fallbackOpts, &leaseTerm)
+					dispatchedSlotZero = true
+					break
+				}
+				candidateGrant, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), test.ID, *altSel.Candidate, fallbackOpts, leaseTerm)
+				if grantErr != nil || candidateGrant == nil {
+					dispatchErr = grantErr
+					if grantErr == nil && candidateGrant == nil {
+						transitionedPending = true
+					}
+					break
+				}
+				nextGrant = candidateGrant
 				break
 			}
-			nextGrant, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), test.ID, *altSel.Candidate, fallbackOpts, leaseTerm)
-			if grantErr != nil || nextGrant == nil {
-				dispatchErr = grantErr
-				if grantErr == nil && nextGrant == nil {
-					transitionedPending = true
-				}
+			if nextGrant == nil || dispatchedSlotZero {
 				break
 			}
 			pendingGrant = nextGrant
@@ -7560,6 +7571,12 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					if errors.Is(grantErr, errNotExecutionLeader) || errors.Is(grantErr, errStartAdmissionEvidenceStale) {
 						return grantErr
 					}
+					if isTerminalPendingRemotePromotionError(grantErr) {
+						if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion gate failed: "+grantErr.Error(), leaseTerm); terminalErr != nil {
+							return terminalErr
+						}
+						continue
+					}
 					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, grantErr.Error(), leaseTerm); deferErr != nil {
 						return deferErr
 					}
@@ -7616,6 +7633,21 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					deferredPending[pendingID] = struct{}{}
 					deferredRetryable = true
 					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+					continue
+				}
+				var capShortfall *CapacityShortfallError
+				if errors.As(verdictErr, &capShortfall) {
+					message := pendingCapacityAuthorizationReasonPrefix + " " + verdictErr.Error()
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					deferredPending[pendingID] = struct{}{}
+					continue
+				}
+				if isTerminalPendingRemotePromotionError(verdictErr) {
+					if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion gate failed: "+verdictErr.Error(), leaseTerm); terminalErr != nil {
+						return terminalErr
+					}
 					continue
 				}
 				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, verdictErr.Error(), leaseTerm); deferErr != nil {
@@ -8138,6 +8170,33 @@ func (tr *TestRunner) pendingSecretRepairAwaitedLocked() bool {
 // the durable queue. Missing values and resolver outages can be repaired by an
 // operator/provider without rematerializing an immutable test snapshot; malformed
 // script references take the terminal path above instead.
+func isTerminalPendingRemotePromotionError(err error) bool {
+	if err == nil ||
+		isRetryableScheduledRemoteRefusal(err) ||
+		errors.Is(err, errSlotPlacementConflict) ||
+		errors.Is(err, errNotExecutionLeader) ||
+		errors.Is(err, errStartAdmissionEvidenceStale) {
+		return false
+	}
+	var (
+		windowErr    *LaunchWindowConflictError
+		browserErr   *BrowserDensityGateError
+		capErr       *CapacityShortfallError
+		shakeoutErr  *ScriptShakeoutGateError
+		placementErr *StartPlacementConflictError
+	)
+	if errors.As(err, &capErr) || errors.As(err, &shakeoutErr) || errors.As(err, &placementErr) {
+		return false
+	}
+	if errors.As(err, &windowErr) ||
+		errors.As(err, &browserErr) ||
+		errors.Is(err, errLaunchTimeslotInvalid) ||
+		errors.Is(err, errRecoverySpareRequiresPodReservations) {
+		return true
+	}
+	return !strings.Contains(strings.ToLower(err.Error()), "java_vuser_runner_required")
+}
+
 func (tr *TestRunner) deferPendingPromotionGateWithTerm(id, message string, leaseTerm executionLeaseTerm) error {
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		return errNotExecutionLeader

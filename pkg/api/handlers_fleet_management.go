@@ -166,6 +166,9 @@ func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, "atomic fleet pool creation is not supported by this storage backend")
 		return
 	}
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after fleet pool creation", "pool_id", req.ID, "error", err)
+	}
 	s.recordAuditEvent(r, "fleet.pool.create", "success", "fleet_pool", req.ID, "", map[string]any{
 		"name": req.Name, "cloud_provider": req.CloudProvider,
 	})
@@ -429,6 +432,9 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after fleet pool update", "pool_id", existing.ID, "error", err)
+	}
 	s.recordAuditEvent(r, "fleet.pool.update", "success", "fleet_pool", existing.ID, "", map[string]any{"name": existing.Name})
 	s.broadcastFleetEvent("pool_updated", map[string]any{"pool_id": existing.ID, "name": existing.Name, "status": existing.Status})
 	pool, err := s.store.GetFleetPool(existing.ID)
@@ -485,6 +491,9 @@ func (s *Server) handleDeleteFleetPool(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after fleet pool deletion", "pool_id", id, "error", err)
 	}
 	s.recordAuditEvent(r, "fleet.pool.delete", "success", "fleet_pool", id, "", nil)
 	s.broadcastFleetEvent("pool_deleted", map[string]any{"pool_id": id})

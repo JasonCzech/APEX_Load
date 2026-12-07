@@ -243,9 +243,8 @@ func (h *Hub) Run() {
 			return
 
 		case client := <-h.register:
-			needFanout := client.isFanoutBacked()
 			h.clientsMu.Lock()
-			if needFanout && h.fanoutRemoteConfigured && !h.fanoutActive {
+			if client.fanoutBacked && h.fanoutRemoteConfigured && !h.fanoutActive {
 				h.clientsMu.Unlock()
 				if client.authCancel != nil {
 					client.authCancel()
@@ -257,8 +256,12 @@ func (h *Hub) Run() {
 				continue
 			}
 			h.clients[client] = true
+			reconcileFanout := h.fanoutRemoteConfigured && !h.fanoutActive && client.fanoutNeeded != nil
 			clientCount := len(h.clients)
 			h.clientsMu.Unlock()
+			if reconcileFanout {
+				go h.ReconcileFanoutBackedClients()
+			}
 			slog.Info("websocket client connected", "test_filter", client.testID, "project_filter", client.projectID, "clients", clientCount)
 
 		case client := <-h.unregister:
@@ -321,6 +324,23 @@ func (h *Hub) Stop() {
 
 func (c *Client) isFanoutBacked() bool {
 	return c != nil && (c.fanoutBacked || (c.fanoutNeeded != nil && c.fanoutNeeded()))
+}
+
+// ReconcileFanoutBackedClients disconnects active fanout-dependent clients
+// whenever remote fanout is configured and currently disconnected, covering
+// slot transitions and registration/disconnect races without running dynamic
+// callbacks inside Hub.Run().
+func (h *Hub) ReconcileFanoutBackedClients() int {
+	if h == nil {
+		return 0
+	}
+	h.clientsMu.RLock()
+	shouldClose := h.fanoutRemoteConfigured && !h.fanoutActive && len(h.clients) > 0
+	h.clientsMu.RUnlock()
+	if !shouldClose {
+		return 0
+	}
+	return h.CloseFanoutBackedClients()
 }
 
 // CloseFanoutBackedClients closes WebSocket connections served via remote
@@ -684,6 +704,9 @@ func (h *Hub) serveScopedWSWithOptions(w http.ResponseWriter, r *http.Request, t
 	}
 	if len(authorized) > 0 {
 		client.authorized = authorized[0]
+	}
+	if !client.fanoutBacked && client.fanoutNeeded != nil && client.fanoutNeeded() {
+		client.fanoutBacked = true
 	}
 
 	select {

@@ -441,6 +441,8 @@ type TestRunner struct {
 	terminalRetryMu              sync.Mutex
 	terminalRetrying             map[string]struct{}
 	pendingQuotaReleases         map[string]pendingQuotaReleaseRetry
+	quotaRaiseSeq                map[string]uint64
+	fanoutStateChanged           func()
 	// stopTeardownRetries records the strongest pending teardown intent per
 	// test. Versioning lets the deduplicated worker detect a force-abort upgrade
 	// that arrives while a graceful attempt is in flight before it retires.
@@ -2546,6 +2548,7 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 		scriptShakeoutFingerprintKey: newScriptShakeoutFingerprintKey(),
 		terminalRetrying:             make(map[string]struct{}),
 		pendingQuotaReleases:         make(map[string]pendingQuotaReleaseRetry),
+		quotaRaiseSeq:                make(map[string]uint64),
 		stopTeardownRetries:          make(map[string]stopTeardownRetryIntent),
 		fleetStore:                   store,
 		execution:                    localExecutionBackend{},

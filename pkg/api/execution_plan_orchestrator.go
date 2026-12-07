@@ -482,6 +482,13 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 			tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(st.runID, leaseTerm)
 			return tr.acceptedSequentialExecutionPlanRun(runID, initialRun), nil
 		}
+		var handoffErr errExecutionPlanRunRecoveryHandoff
+		if errors.As(err, &handoffErr) {
+			// The post-claim failure discarded in-memory state and handed the
+			// durable running row off to background sequential recovery, which
+			// will resume and drive the run.
+			return tr.acceptedSequentialExecutionPlanRun(runID, initialRun), nil
+		}
 		if errors.Is(err, errNotExecutionLeader) {
 			// The term ended, or the lease could not be read, part-way through
 			// the launch. This term's state is dropped so that recovery, not
@@ -1087,6 +1094,21 @@ func (tr *TestRunner) launchNextPlanEntry(runID string) error {
 	return tr.launchNextPlanEntryWithTerm(runID, leaseTerm)
 }
 
+type errExecutionPlanRunRecoveryHandoff struct {
+	err error
+}
+
+func (e errExecutionPlanRunRecoveryHandoff) Error() string {
+	if e.err == nil {
+		return "execution-plan run handed off to durable recovery"
+	}
+	return e.err.Error()
+}
+
+func (e errExecutionPlanRunRecoveryHandoff) Unwrap() error {
+	return e.err
+}
+
 func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm executionLeaseTerm) error {
 	for {
 		tr.seqMu.Lock()
@@ -1194,7 +1216,7 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 				if failErr := tr.failExecutionPlanStagedTestWithTerm(testID, err.Error(), leaseTerm, test.MaterializationKey); failErr != nil {
 					tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
 					tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
-					return errors.Join(err, failErr)
+					return errExecutionPlanRunRecoveryHandoff{err: errors.Join(err, failErr)}
 				}
 			}
 			halted, recordErr := tr.recordPlanEntryFailureWithTerm(runID, idx, entry, err.Error(), leaseTerm)
@@ -1203,7 +1225,7 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 				// rehydration recovery rather than rewinding claimed state.
 				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
 				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
-				return recordErr
+				return errExecutionPlanRunRecoveryHandoff{err: recordErr}
 			}
 			if halted {
 				return nil
@@ -1242,12 +1264,12 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			if err := tr.skipStoppedPlanEntryWithTerm(runID, idx, leaseTerm); err != nil {
 				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
 				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
-				return errors.Join(err, cleanupErr)
+				return errExecutionPlanRunRecoveryHandoff{err: errors.Join(err, cleanupErr)}
 			}
 			if cleanupErr != nil {
 				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
 				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
-				return cleanupErr
+				return errExecutionPlanRunRecoveryHandoff{err: cleanupErr}
 			}
 			continue
 		}
@@ -1291,13 +1313,13 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			if failErr := tr.failExecutionPlanStagedTestWithTerm(test.ID, err.Error(), leaseTerm, test.MaterializationKey); failErr != nil {
 				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
 				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
-				return errors.Join(err, failErr)
+				return errExecutionPlanRunRecoveryHandoff{err: errors.Join(err, failErr)}
 			}
 			halted, recordErr := tr.recordPlanEntryFailureWithTerm(runID, idx, entry, err.Error(), leaseTerm)
 			if recordErr != nil {
 				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
 				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
-				return recordErr
+				return errExecutionPlanRunRecoveryHandoff{err: recordErr}
 			}
 			if halted {
 				return nil

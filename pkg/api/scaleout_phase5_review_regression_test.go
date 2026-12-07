@@ -33,6 +33,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/fileasset"
+	"github.com/jasonczech/apexload/pkg/keywrap"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -3800,4 +3801,469 @@ func (s *failPlanFailureWriteStore) CompareAndSwapExecutionPlanRunIfLeaseTermHel
 		}
 	}
 	return s.SQLiteStore.CompareAndSwapExecutionPlanRunIfLeaseTermHeld(run, expectedRevision, leaseName, leaseOwnerID, leaseGeneration)
+}
+
+type failingEmptinessStore struct {
+	*storage.SQLiteStore
+}
+
+func (failingEmptinessStore) CheckWorkerSlotEmptinessContext(context.Context, int) (storage.WorkerSlotEmptiness, error) {
+	return storage.WorkerSlotEmptiness{}, errors.New("injected slot emptiness query failure")
+}
+
+func TestPhase5Round7ReviewRegressions(t *testing.T) {
+	t.Run("Domain 1 High 1: import inspect/draft/authoring-session routes co-located on Primary and KMS custody recognized", func(t *testing.T) {
+		for _, route := range []struct {
+			method string
+			path   string
+		}{
+			{"POST", "/api/v1/scripts"},
+			{"POST", "/api/v1/scripts/authoring/sessions"},
+			{"GET", "/api/v1/scripts/authoring/sessions"},
+			{"POST", "/api/v1/scripts/import/openapi"},
+			{"POST", "/api/v1/scripts/import/jmeter"},
+			{"POST", "/api/v1/scripts/import/postman"},
+			{"POST", "/api/v1/scripts/import/repairs/apply"},
+			{"PUT", "/api/v1/scripts/{id}"},
+		} {
+			spec, ok := classifyRoute(route.method, route.path)
+			if !ok || spec.Class != routeClassPrimary {
+				t.Fatalf("classifyRoute(%s %s) = (%v, %v), want routeClassPrimary", route.method, route.path, spec.Class, ok)
+			}
+		}
+		t.Setenv(keywrap.KMSKeyIDEnvVar, "alias/test-scaleout-kms-key")
+		srv := &Server{}
+		if present, err := srv.brunoArtifactStorePresent(); err != nil || !present {
+			t.Fatalf("brunoArtifactStorePresent with %s = (%v, %v), want (true, nil)", keywrap.KMSKeyIDEnvVar, present, err)
+		}
+		if custody := srv.brunoProspectiveKeyCustody(); custody != brunoKeyCustodyOperator {
+			t.Fatalf("brunoProspectiveKeyCustody = %q, want %q", custody, brunoKeyCustodyOperator)
+		}
+	})
+
+	t.Run("Domain 1 High 2: WebSocket Hub.Run avoids dynamic DB callback and ReconcileFanoutBackedClients evicts transitioned stream", func(t *testing.T) {
+		hub := NewHub()
+		go hub.Run()
+		defer hub.Stop()
+		hub.ConfigureRemoteFanout(true)
+		hub.SetFanoutActive(false)
+
+		runner := NewTestRunner(1, hub, nil)
+		runner.tests["t-ws-slot"] = &ManagedTest{
+			ID:             "t-ws-slot",
+			Status:         "RUNNING",
+			executionSlot:  0,
+			placementState: "in_window",
+		}
+		requireFanout := func() bool { return runner.testStreamRequiresFanout("t-ws-slot") }
+		// Slot 0 test does not require fanout even if fanoutActive is false,
+		// and registering should not invoke DB/Redis from Hub.Run().
+		if requireFanout() {
+			t.Fatal("slot 0 test should not require fanout")
+		}
+		client := &Client{
+			hub:          hub,
+			testID:       "t-ws-slot",
+			send:         make(chan hubBroadcast, 1),
+			fanoutNeeded: requireFanout,
+		}
+		var canceled atomic.Bool
+		client.authContext, client.authCancel = context.WithCancel(context.Background())
+		context.AfterFunc(client.authContext, func() { canceled.Store(true) })
+		hub.register <- client
+		deadline := time.Now().Add(time.Second)
+		for {
+			hub.clientsMu.RLock()
+			present := hub.clients[client]
+			hub.clientsMu.RUnlock()
+			if present {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("slot 0 client was not registered")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		// Transition test to remote worker slot while fanoutActive is false,
+		// then invoke ReconcileFanoutBackedClients -> client must be evicted.
+		runner.mu.Lock()
+		runner.tests["t-ws-slot"].executionSlot = 1
+		runner.mu.Unlock()
+		if closed := hub.ReconcileFanoutBackedClients(); closed != 1 {
+			t.Fatalf("ReconcileFanoutBackedClients() = %d, want 1", closed)
+		}
+		if client.authContext.Err() == nil {
+			t.Fatal("expected transitioned client authContext to be canceled")
+		}
+		deadline = time.Now().Add(500 * time.Millisecond)
+		for !canceled.Load() && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if !canceled.Load() {
+			t.Fatal("expected transitioned client authContext AfterFunc callback to run")
+		}
+	})
+
+	t.Run("Domain 1 Medium 1: foreignSlotCachedTestStale detects GoalConfig and Groups changes", func(t *testing.T) {
+		tps50 := 50.0
+		tps120 := 120.0
+		cur := &ManagedTest{
+			ID:          "t-foreign",
+			ProjectID:   storage.DefaultProjectID,
+			Status:      "RUNNING",
+			TotalVUsers: 10,
+			Duration:    time.Minute,
+			GoalConfig:  &GoalConfig{TargetAverageTPS: &tps50},
+			Groups:      []TestGroup{{Name: "g1", VUsers: 10}},
+		}
+		baseRec := &storage.TestRecord{
+			ID:            "t-foreign",
+			ProjectID:     storage.DefaultProjectID,
+			Status:        "RUNNING",
+			TotalVUsers:   10,
+			Duration:      int64(time.Minute),
+			ExecutionSlot: 1,
+			GoalConfig:    &GoalConfig{TargetAverageTPS: &tps50},
+			Groups:        []TestGroup{{Name: "g1", VUsers: 10}},
+		}
+		cur.executionSlot = 1
+		if foreignSlotCachedTestStale(cur, baseRec) {
+			t.Fatal("matching GoalConfig and Groups should not be marked stale")
+		}
+		goalChanged := *baseRec
+		goalChanged.GoalConfig = &GoalConfig{TargetAverageTPS: &tps120}
+		if !foreignSlotCachedTestStale(cur, &goalChanged) {
+			t.Fatal("expected GoalConfig TargetAverageTPS update to invalidate foreign cache")
+		}
+		groupsChanged := *baseRec
+		groupsChanged.Groups = []TestGroup{{Name: "g1", VUsers: 12}}
+		if !foreignSlotCachedTestStale(cur, &groupsChanged) {
+			t.Fatal("expected Groups update with identical TotalVUsers to invalidate foreign cache")
+		}
+	})
+
+	t.Run("Domain 1 Low 1: handleGetTestSLAStatus evicts provisional cache by test.ID when looked up by RefKey", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r7-d1-sla-evict.db")
+		runner := NewTestRunner(1, NewHub(), store)
+		started := time.Now().Add(-time.Minute).UTC()
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID:        "real-uuid-123",
+			RefKey:    "RUN-777",
+			ProjectID: storage.DefaultProjectID,
+			Status:    "COMPLETE",
+			StartTime: started,
+			Duration:  int64(time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		runner.tests["real-uuid-123"] = &ManagedTest{
+			ID:        "real-uuid-123",
+			RefKey:    "RUN-777",
+			ProjectID: storage.DefaultProjectID,
+			Status:    "COMPLETE",
+			CreatedAt: started,
+			StartedAt: &started,
+		}
+		_ = runner.metricSLALive().entry(metricSLALiveRun{id: "real-uuid-123", project: storage.DefaultProjectID, start: started})
+		if got := runner.metricSLALive().len(); got != 1 {
+			t.Fatalf("cache len before GET = %d, want 1", got)
+		}
+
+		srv := &Server{store: store, runner: runner, hub: runner.hub}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/tests/RUN-777/sla-status", nil)
+		req.SetPathValue("id", "RUN-777")
+		rec := httptest.NewRecorder()
+		srv.handleGetTestSLAStatus(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		if remaining := runner.metricSLALive().len(); remaining != 0 {
+			t.Fatalf("expected provisional SLA cache evicted for resolved test ID, got %d entries", remaining)
+		}
+	})
+
+	t.Run("Domain 2 High 2: bumpQuotaRaiseSeqAndClearPendingReleases supersedes stale same-generation shrink retries", func(t *testing.T) {
+		tr := NewTestRunner(1, NewHub(), nil)
+		retryKey := "quota-release:t-q:1:5"
+		tr.pendingQuotaReleases[retryKey] = pendingQuotaReleaseRetry{
+			adj:      runtimeQuotaAdjustment{testID: "t-q", workerSlot: 1, executionGeneration: 5, applied: true},
+			seq:      1,
+			raiseSeq: 0,
+		}
+		tr.bumpQuotaRaiseSeqAndClearPendingReleases("t-q")
+		if _, exists := tr.pendingQuotaReleases[retryKey]; exists {
+			t.Fatal("expected pending quota release cleared after quota raise bump")
+		}
+		if tr.quotaRaiseSeq["t-q"] != 1 {
+			t.Fatalf("quotaRaiseSeq = %d, want 1", tr.quotaRaiseSeq["t-q"])
+		}
+	})
+
+	t.Run("Domain 2 High 3: post-claim execution-plan failure handed to recovery returns accepted run instead of error", func(t *testing.T) {
+		f := newPlanGateFixture(t)
+		f.closed.Store(false)
+		term, err := f.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		plan := &storage.ExecutionPlan{
+			ID:        "post-claim-handoff-plan",
+			Name:      "post-claim-handoff-plan",
+			ProjectID: "plan-gate-project",
+			RunMode:   "sequential",
+			Entries: []storage.ExecutionPlanEntry{
+				{Order: 0, ScenarioID: "missing-scenario", FailurePolicy: "halt"},
+			},
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		badStore := &failPlanFailureWriteStore{SQLiteStore: f.store, runID: "plan-run-handoff"}
+		f.runner.execPlanRunStore = badStore
+		defer func() { f.runner.execPlanRunStore = f.store }()
+		got, startErr := f.runner.startExecutionPlanRunWithIDAndTermActor(plan, "", "", "", "plan-run-handoff", term, testCreationActor{})
+		if startErr != nil || got == nil || got.Status != "running" {
+			t.Fatalf("startExecutionPlanRunWithIDAndTermActor = (%+v, %v), want running run with nil err when handed to recovery", got, startErr)
+		}
+	})
+
+	t.Run("Domain 2 High 4: reconcileAsyncScheduledRemoteStartOutcomeWithTerm reconciles pending outside passive fence and lifecycle lock", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r7-d2-reconcile.db")
+		leadership := newExecutionLeadership(store, "primary-0")
+		leadership.tick()
+		defer leadership.relinquish()
+		runner := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(leadership))
+		runner.scenarioStore = store.SQLiteStore
+		term, err := runner.captureExecutionLeaseTerm()
+		if err != nil || !term.valid() {
+			t.Fatalf("term = (%+v, %v)", term, err)
+		}
+		now := time.Now().UTC()
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID:        "t-sched",
+			ProjectID: storage.DefaultProjectID,
+			Name:      "Sched Test R7",
+			Status:    "QUEUED",
+			StartTime: now,
+			Duration:  int64(time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		scen := &storage.Scenario{ID: "sc1", ProjectID: storage.DefaultProjectID, Name: "sc1", Duration: "1m"}
+		if err := store.SQLiteStore.SaveScenario(scen, nil); err != nil {
+			t.Fatal(err)
+		}
+		sched := &storage.ScenarioSchedule{
+			ID:            "sch1",
+			ScenarioID:    scen.ID,
+			ProjectID:     storage.DefaultProjectID,
+			Name:          "sch1",
+			Enabled:       true,
+			CronExpr:      "* * * * *",
+			Timezone:      "UTC",
+			LastRunAt:     &now,
+			LastRunTestID: "t-sched",
+		}
+		if err := store.SQLiteStore.SaveScenarioSchedule(sched); err != nil {
+			t.Fatal(err)
+		}
+		occ := &storage.ScenarioScheduleOccurrence{
+			ID:             "occ1",
+			ScheduleID:     sched.ID,
+			ScenarioID:     scen.ID,
+			ProjectID:      storage.DefaultProjectID,
+			PlannedAt:      now,
+			Status:         "materialized",
+			ReasonCode:     "started",
+			TestID:         "t-sched",
+			MaterializedAt: &now,
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		}
+		if _, err := store.SQLiteStore.CreateScenarioScheduleOccurrenceIfAbsent(occ); err != nil {
+			t.Fatal(err)
+		}
+		runner.tests["t-sched"] = &ManagedTest{
+			ID:             "t-sched",
+			ProjectID:      storage.DefaultProjectID,
+			ScenarioID:     scen.ID,
+			Status:         "QUEUED",
+			placementState: "unbound",
+			TotalVUsers:    1,
+			Groups:         []TestGroup{{Name: "g1", VUsers: 1}},
+			CreatedAt:      now,
+		}
+		// Retryable refusal moves t-sched -> PENDING; ReconcilePendingTests must run
+		// after apply() releases passiveOperationToken/executionFence/lifecycleControl.
+		runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm("t-sched", errWrongExecutionSlot, term)
+		runner.mu.RLock()
+		cur := runner.tests["t-sched"]
+		tok := ""
+		fence := ""
+		if cur != nil {
+			tok = cur.passiveOperationToken
+			fence = cur.executionFence
+		}
+		runner.mu.RUnlock()
+		if tok != "" || fence != "" {
+			t.Fatalf("expected passiveOperationToken & executionFence released, got tok=%q fence=%q", tok, fence)
+		}
+	})
+
+	t.Run("Domain 2 Medium 1: hasLocalActiveSlotWork fails closed on emptiness check error", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r7-d2-emptiness.db")
+		leadership := newSlotExecutionLeadership(store, "w1", 1)
+		leadership.tick()
+		defer leadership.relinquish()
+		runner := NewTestRunner(1, NewHub(), store)
+		runner.leadership = leadership
+		srv := &Server{
+			store:           failingEmptinessStore{SQLiteStore: store.SQLiteStore},
+			scaleOutEnabled: true,
+			leadership:      leadership,
+			runner:          runner,
+		}
+		if !srv.hasLocalActiveSlotWork(1) {
+			t.Fatal("expected hasLocalActiveSlotWork to fail closed when CheckWorkerSlotEmptinessContext errors")
+		}
+	})
+
+	t.Run("Domain 3 High 1: handleInternalVoidRefusedGrant durably fails QUEUED CI run on non-retryable refusal", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r7-d3-ci-void.db"))
+		leadership := newExecutionLeadership(store, "primary-0")
+		leadership.tick()
+		defer leadership.relinquish()
+		runner := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(leadership))
+		term, _ := runner.captureExecutionLeaseTerm()
+		now := time.Now().UTC()
+		meta, err := encodeCIRunMetadata(ciRunMetadata{
+			SchemaVersion:  ciRunSchemaVersion,
+			Source:         ciTestRunSource("1"),
+			ScriptIdentity: "script_id:ci-void-test",
+			IdempotencySHA: sha256String("ci-key-1"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w1 := newSlotExecutionLeadership(store, "w1", 1)
+		w1.tick()
+		defer w1.relinquish()
+		wOwner, wGen := w1.executionLeaseTerm()
+		rec := &storage.TestRecord{
+			ID:                 "ci-void-test",
+			ProjectID:          storage.DefaultProjectID,
+			Status:             "QUEUED",
+			MaterializationKey: meta,
+			StartTime:          now,
+		}
+		if err := store.SQLiteStore.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		held, _, err := store.IssueTestStartGrantIfLeaseHeld(context.Background(), term.ownerID, term.generation, storage.TestStartGrantInput{
+			TestID:          rec.ID,
+			ProjectID:       storage.DefaultProjectID,
+			StartTime:       now,
+			TargetSlot:      1,
+			GrantOwnerID:    wOwner,
+			GrantGeneration: wGen,
+			GrantID:         "grant-1",
+			ReservedVUsers:  1,
+			WindowStartAt:   now,
+		})
+		if err != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, err)
+		}
+		runner.tests[rec.ID] = &ManagedTest{
+			ID:                 rec.ID,
+			ProjectID:          rec.ProjectID,
+			Status:             "QUEUED",
+			MaterializationKey: meta,
+			placementState:     "granted",
+			grantSlot:          1,
+			grantOwnerID:       wOwner,
+			grantGeneration:    wGen,
+			grantID:            "grant-1",
+			CreatedAt:          now,
+		}
+		srv := &Server{store: store, runner: runner, hub: runner.hub, scaleOutEnabled: true, leadership: leadership}
+		body, _ := json.Marshal(voidRefusedGrantRequest{
+			TestID:          rec.ID,
+			GrantID:         "grant-1",
+			GrantSlot:       1,
+			GrantOwnerID:    wOwner,
+			GrantGeneration: wGen,
+			Response: executeStartGrantResponse{
+				RefusedPreWindow: true,
+				ErrorCode:        "launch_window_conflict",
+				ErrorMessage:     "launch window expired",
+			},
+		})
+		req := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/void-refused-grant", bytes.NewReader(body))
+		recW := httptest.NewRecorder()
+		srv.handleInternalVoidRefusedGrant(recW, req)
+		if recW.Code != http.StatusOK || !strings.Contains(recW.Body.String(), `"voided":true`) {
+			t.Fatalf("status = %d body=%s", recW.Code, recW.Body.String())
+		}
+		stored, err := store.GetTest(rec.ID)
+		if err != nil || stored == nil || stored.Status != "FAILED" {
+			t.Fatalf("expected non-retryable CI refusal to fail durably, got (%+v, %v)", stored, err)
+		}
+		if !term.valid() {
+			t.Fatal("expected valid term")
+		}
+	})
+
+	t.Run("Domain 3 Medium 1 & Medium 2: promotion wake backoff guard and terminal remote promotion classifier", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r7-d3-backoff.db")
+		runner := NewTestRunner(1, NewHub(), store)
+		runner.setSlotGeneratorWaitBackoff(1)
+		srv := &Server{store: store, runner: runner, hub: runner.hub, scaleOutEnabled: true}
+		slotInBackoff := func(slot int) bool {
+			runner.slotPlacementMu.Lock()
+			until := runner.generatorWaitBackoffUntil[slot]
+			runner.slotPlacementMu.Unlock()
+			return until.After(time.Now())
+		}
+
+		for _, reason := range []string{"no_usable_generator", "worker_grant_void", "post_shakeout_pending"} {
+			body, _ := json.Marshal(promotionWakeRequest{ExecutionSlot: 1, Reason: reason})
+			req := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/promotion-wake", bytes.NewReader(body))
+			rec := httptest.NewRecorder()
+			srv.handleInternalPromotionWake(rec, req)
+			if !slotInBackoff(1) {
+				t.Fatalf("reason %q unexpectedly cleared slot 1 generator wait backoff", reason)
+			}
+		}
+
+		body, _ := json.Marshal(promotionWakeRequest{ExecutionSlot: 1, Reason: "worker_slot_admitted"})
+		req := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/promotion-wake", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(rec, req)
+		if slotInBackoff(1) {
+			t.Fatal("expected worker_slot_admitted reason to clear slot 1 generator wait backoff")
+		}
+
+		for _, tc := range []struct {
+			name string
+			err  error
+			want bool
+		}{
+			{"launch_window_conflict", &LaunchWindowConflictError{}, true},
+			{"timeslot_invalid", fmt.Errorf("%w: missing", errLaunchTimeslotInvalid), true},
+			{"recovery_spare", errRecoverySpareRequiresPodReservations, true},
+			{"browser_density", &BrowserDensityGateError{}, true},
+			{"start_rejected", errors.New("start rejected: unsupported"), true},
+			{"capacity_shortfall", &CapacityShortfallError{}, false},
+			{"no_usable_generator", errNoUsableGenerator, false},
+			{"slot_placement", errSlotPlacementConflict, false},
+			{"generator_placement", &StartPlacementConflictError{}, false},
+			{"shakeout_gate", &ScriptShakeoutGateError{}, false},
+			{"java_runner_required", errors.New("java_vuser_runner_required"), false},
+		} {
+			if got := isTerminalPendingRemotePromotionError(tc.err); got != tc.want {
+				t.Errorf("isTerminalPendingRemotePromotionError(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		}
+	})
 }

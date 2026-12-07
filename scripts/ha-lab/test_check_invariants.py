@@ -928,12 +928,12 @@ class CheckerTest(unittest.TestCase):
         self.dir = self.dir.with_name("rep-s23-409")
         rep_c2 = write_rep(self.dir, timeline=[self.scaleout_sample(T0 + s) for s in range(0, 5)], expect={"scaleout": True})
         meta_c2 = json.loads((rep_c2 / "meta.json").read_text())
-        meta_c2["notes"] = {"s23_quota_race": {"results": {"scale0": 409, "scale1": 409, "start2": 200}, "committed_vusers": 20}}
+        meta_c2["notes"] = {"s23_quota_race": {"results": {"scale1": 409, "scale2": 409, "start3": 200}, "committed_vusers": 20}}
         (rep_c2 / "meta.json").write_text(json.dumps(meta_c2))
         verdicts_c2 = {v["id"]: v for v in ci.check_rep(rep_c2)["invariants"]}
         self.assertEqual(verdicts_c2["S4"]["status"], "FAIL")
 
-        meta_c2["notes"] = {"s23_quota_race": {"results": {"scale0": 200, "scale1": 400, "start2": 200}, "committed_vusers": 30}}
+        meta_c2["notes"] = {"s23_quota_race": {"results": {"scale1": 200, "scale2": 400, "start3": 200}, "committed_vusers": 30}}
         (rep_c2 / "meta.json").write_text(json.dumps(meta_c2))
         verdicts_c2_ok = {v["id"]: v for v in ci.check_rep(rep_c2)["invariants"]}
         self.assertEqual(verdicts_c2_ok["S4"]["status"], "PASS")

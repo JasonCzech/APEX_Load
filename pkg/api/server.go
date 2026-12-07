@@ -983,6 +983,13 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.scaleOutDemandHook = s.noteScaleOutDemand
 	runner.rawGeneratorTargetsFn = func() []string { return append([]string(nil), s.rawGeneratorTargets...) }
 	runner.peerCommandCaller = s.postInternalPeerCommand
+	if hub != nil {
+		runner.fanoutStateChanged = func() {
+			s.launchBackground(func() {
+				hub.ReconcileFanoutBackedClients()
+			})
+		}
+	}
 	s.wrappingKey.configErr = wrappingConfigErr
 	s.configureReplaySessionReservations()
 	s.configureSavedScriptDebugRunPruner(cfg.Store)
@@ -995,6 +1002,11 @@ func NewServer(cfg ServerConfig) *Server {
 			s.clearActiveExecutionEndpoint()
 			s.clearBoundSlotGeneratorTargets()
 			s.triggerControllerInstanceHeartbeat()
+			if s.hub != nil {
+				s.launchBackground(func() {
+					s.hub.ReconcileFanoutBackedClients()
+				})
+			}
 			// The epoch cancellation stops the scan; closing a slow directory
 			// stream must not delay generator teardown on lease loss.
 			go runner.closeOrphanArchiveScanner()

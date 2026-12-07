@@ -88,7 +88,8 @@ func (s *Server) brunoProspectiveKeyCustody() string {
 		return brunoKeyCustodyOperator
 	}
 	if strings.TrimSpace(os.Getenv(keywrap.MasterKeyEnvVar)) != "" ||
-		strings.TrimSpace(os.Getenv(keywrap.KeyVaultKeyIDEnvVar)) != "" {
+		strings.TrimSpace(os.Getenv(keywrap.KeyVaultKeyIDEnvVar)) != "" ||
+		strings.TrimSpace(os.Getenv(keywrap.KMSKeyIDEnvVar)) != "" {
 		return brunoKeyCustodyOperator
 	}
 	if productionMode() {

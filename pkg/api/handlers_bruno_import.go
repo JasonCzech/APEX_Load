@@ -4524,7 +4524,9 @@ func (s *Server) brunoArtifactStorePresent() (bool, error) {
 	if s.brunoArtifactWrapper != nil || strings.TrimSpace(s.brunoArtifactDir) != "" || s.desktopMode {
 		return true, nil
 	}
-	if strings.TrimSpace(os.Getenv(keywrap.MasterKeyEnvVar)) != "" || strings.TrimSpace(os.Getenv(keywrap.KeyVaultKeyIDEnvVar)) != "" {
+	if strings.TrimSpace(os.Getenv(keywrap.MasterKeyEnvVar)) != "" ||
+		strings.TrimSpace(os.Getenv(keywrap.KeyVaultKeyIDEnvVar)) != "" ||
+		strings.TrimSpace(os.Getenv(keywrap.KMSKeyIDEnvVar)) != "" {
 		return true, nil
 	}
 	if s.brunoProspectiveKeyCustody() == brunoKeyCustodyLocal {

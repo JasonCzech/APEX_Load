@@ -115,7 +115,17 @@ func (c *ApiClient) doContext(ctx context.Context, method string, path string, b
 	return c.doContextWithHeaders(ctx, method, path, body, contentType, nil)
 }
 
+const longSyncRequestTimeout = 6 * time.Minute
+
 func (c *ApiClient) doContextWithHeaders(ctx context.Context, method string, path string, body io.Reader, contentType string, headers http.Header) (*http.Response, error) {
+	return c.doContextWithHeadersAndTimeout(ctx, method, path, body, contentType, headers, 0)
+}
+
+func (c *ApiClient) doLongSyncContextWithHeaders(ctx context.Context, method string, path string, body io.Reader, contentType string, headers http.Header) (*http.Response, error) {
+	return c.doContextWithHeadersAndTimeout(ctx, method, path, body, contentType, headers, longSyncRequestTimeout)
+}
+
+func (c *ApiClient) doContextWithHeadersAndTimeout(ctx context.Context, method string, path string, body io.Reader, contentType string, headers http.Header, minTimeout time.Duration) (*http.Response, error) {
 	req, err := c.newRequest(method, path, body, contentType)
 	if err != nil {
 		return nil, err
@@ -131,6 +141,9 @@ func (c *ApiClient) doContextWithHeaders(ctx context.Context, method string, pat
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	clientCopy := *client
+	if minTimeout > 0 && clientCopy.Timeout > 0 && clientCopy.Timeout < minTimeout {
+		clientCopy.Timeout = minTimeout
+	}
 	baseRedirectPolicy := client.CheckRedirect
 	clientCopy.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if len(via) >= 10 && baseRedirectPolicy == nil {
@@ -676,7 +689,7 @@ func (c *ApiClient) startTest(testID string) error {
 }
 
 func (c *ApiClient) startTestContext(ctx context.Context, testID string) error {
-	resp, err := c.doContext(ctx, http.MethodPost, "/api/v1/tests/"+url.PathEscape(testID)+"/start", nil, "application/json")
+	resp, err := c.doLongSyncContextWithHeaders(ctx, http.MethodPost, "/api/v1/tests/"+url.PathEscape(testID)+"/start", nil, "application/json", nil)
 	if err != nil {
 		return err
 	}

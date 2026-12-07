@@ -269,29 +269,7 @@ func prepareWorkerSlotAndPrimaryLeasesTx(ctx context.Context, tx *storeTx, diale
 			}
 		}
 		if dialect == storeDialectPostgres && len(missingSlots) > 0 {
-			for _, slot := range missingSlots {
-				leaseName, _ := ExecutionLeaseNameForSlot(slot)
-				if _, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
-					SELECT ?, '', GREATEST(1, COALESCE((SELECT MAX(generation) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'), 0) + 1), ?, ?, ?, ?
-					ON CONFLICT(name) DO NOTHING`,
-					leaseName, ExecutionLeaseName, now, pastExpiry, now, true); err != nil {
-					return false, prep, err
-				}
-				var (
-					owner   string
-					gen     int64
-					expires time.Time
-				)
-				if err := tx.QueryRowContext(ctx, leaseQuery, leaseName).Scan(&owner, &gen, &expires); err != nil {
-					return false, prep, err
-				}
-				prep.slots[slot] = workerSlotLeaseState{
-					leaseName: leaseName,
-					owner:     owner,
-					gen:       gen,
-					expires:   expires,
-				}
-			}
+			return false, prep, fmt.Errorf("worker execution slot lease(s) %v must be created via ensureWorkerSlotLeasesExistBeforeTx prior to transaction", missingSlots)
 		}
 		if fencePrimary {
 			held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)

@@ -2370,7 +2370,10 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 		return
 	}
 	promotePending := false
+	shouldReconcilePending := false
 	apply := func() error {
+		promotePending = false
+		shouldReconcilePending = false
 		if !tr.executionLeaseTermCurrent(leaseTerm) {
 			return nil
 		}
@@ -2629,7 +2632,7 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 			if cStatus != "materialized" || (cReason != "started" && cReason != "recovered") || current.TestID != resolvedID {
 				syncErr := tr.syncScenarioScheduleLifecycleForTest(resolvedID)
 				if syncErr == nil && promotePending {
-					tr.ReconcilePendingTests()
+					shouldReconcilePending = true
 				}
 				return syncErr
 			}
@@ -2637,7 +2640,7 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 		}
 		syncErr := tr.syncScenarioScheduleLifecycleForTest(resolvedID)
 		if syncErr == nil && promotePending {
-			tr.ReconcilePendingTests()
+			shouldReconcilePending = true
 		}
 		return syncErr
 	}
@@ -2647,10 +2650,22 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 			return
 		}
 		if durableBackgroundRetryable(err) || errors.Is(err, errStartAdmissionEvidenceStale) {
-			tr.enqueueTerminalRetryForTerms("schedule-remote-outcome:"+testID, "reconcile async scheduled remote start", apply, []executionLeaseTerm{leaseTerm})
+			tr.enqueueTerminalRetryForTerms("schedule-remote-outcome:"+testID, "reconcile async scheduled remote start", func() error {
+				if err := apply(); err != nil {
+					return err
+				}
+				if shouldReconcilePending {
+					tr.ReconcilePendingTests()
+				}
+				return nil
+			}, []executionLeaseTerm{leaseTerm})
 		} else {
 			slog.Warn("failed to reconcile async scheduled remote start outcome", "test_id", testID, "error", err)
 		}
+		return
+	}
+	if shouldReconcilePending {
+		tr.ReconcilePendingTests()
 	}
 }
 

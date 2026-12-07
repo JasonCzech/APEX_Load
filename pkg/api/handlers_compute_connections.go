@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"sort"
@@ -540,6 +541,9 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after execution target creation", "target_id", target.ID, "error", err)
+	}
 	writeJSON(w, http.StatusCreated, target)
 }
 
@@ -677,6 +681,9 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	if oldSlot != target.ExecutionSlot {
 		s.dropTargetsFromOldSlotAfterRebind(r.Context(), "", oldSlot, target.ID, target.ExecutionSlot)
 	}
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after execution target update", "target_id", target.ID, "error", err)
+	}
 	writeJSON(w, http.StatusOK, target)
 }
 
@@ -734,6 +741,9 @@ func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Requ
 		}
 		writeError(w, http.StatusConflict, "execution target is still referenced by active capacity or domain policy")
 		return
+	}
+	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
+		slog.Warn("failed to rebind slot 0 generator targets after execution target deletion", "target_id", id, "error", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -6,8 +6,10 @@ package api
 // stays in runner.go. Extracted from the runner.go god-file.
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -185,14 +187,32 @@ func foreignSlotCachedTestStale(current *ManagedTest, record *storage.TestRecord
 	if current == nil || record == nil {
 		return true
 	}
-	return cachedRunMetadataStale(current, record) ||
+	if cachedRunMetadataStale(current, record) ||
 		cachedRunPlacementStale(current, record) ||
 		current.Status != record.Status ||
 		!timePtrEqualMicro(current.EndedAt, record.EndTime) ||
 		current.Error != record.Error ||
 		current.executionSlot != record.ExecutionSlot ||
 		current.TotalVUsers != record.TotalVUsers ||
-		current.Duration != time.Duration(record.Duration)
+		current.Duration != time.Duration(record.Duration) {
+		return true
+	}
+	// Detect live goal or group-target mutations on the owning controller
+	// (e.g. PATCH /tests/{id}/goal-targets or VUser-neutral adjustments) that
+	// do not alter Status, TotalVUsers, Duration, metadata, or placement.
+	curGoalsJSON, _ := json.Marshal(current.GoalConfig)
+	recGoalsJSON, _ := json.Marshal(decodeStoredGoalConfig(record.GoalConfig))
+	if !bytes.Equal(curGoalsJSON, recGoalsJSON) {
+		return true
+	}
+	if record.Groups != nil {
+		curGroupsJSON, _ := json.Marshal(current.Groups)
+		recGroupsJSON, _ := json.Marshal(decodeStoredGroups(record.Groups))
+		if !bytes.Equal(curGroupsJSON, recGroupsJSON) {
+			return true
+		}
+	}
+	return false
 }
 
 func terminalOwnSlotMetadataStale(current *ManagedTest, record *storage.TestRecord) bool {

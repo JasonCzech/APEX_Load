@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
 	"sync"
 	"testing"
@@ -300,4 +301,20 @@ func TestIndependentCoordinatorsHaveNoSharedRetryState(t *testing.T) {
 		})
 	}
 	workers.Wait()
+}
+
+func TestRequestRetriesPerAttemptHTTPClientTimeoutWhenCallerContextLive(t *testing.T) {
+	c := coordinator()
+	c.Retry = RetryPolicy{Attempts: 2, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, Window: time.Second}
+	calls := 0
+	got, err := c.Request(t.Context(), func() (response, error) {
+		calls++
+		if calls == 1 {
+			return response{}, &url.Error{Op: "Post", URL: "http://example.invalid/api/v1/ci/runs", Err: context.DeadlineExceeded}
+		}
+		return response{ID: "run-ok"}, nil
+	})
+	if err != nil || calls != 2 || got.ID != "run-ok" {
+		t.Fatalf("got=(%+v, %v) calls=%d, want 2 attempts and run-ok", got, err, calls)
+	}
 }

@@ -61,7 +61,7 @@ func TestPostgresSchedulerLeaseUpsertRequiresTheOwnerItRead(t *testing.T) {
 	upsert := func(expected string) error {
 		var name, owner string
 		return f.a.db.QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
-			leaseName, "owner-b", int64(30_000_000), int64(0), int64(0), "0",
+			leaseName, "owner-b", leaseName, int64(30_000_000), int64(0), int64(0), "0",
 			int64(30_000_000), maxLeaseGeneration, expected).
 			Scan(&name, &owner, new(int64), new(time.Time), new(time.Time), new(time.Time), new(time.Time))
 	}

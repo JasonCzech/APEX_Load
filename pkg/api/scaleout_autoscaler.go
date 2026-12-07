@@ -446,7 +446,7 @@ func (s *Server) hasLocalActiveSlotWork(slot int) bool {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		emptiness, err := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
 		cancel()
-		if err == nil && !emptiness.WorkEmpty() {
+		if err != nil || !emptiness.WorkEmpty() {
 			return true
 		}
 	}

@@ -1188,7 +1188,7 @@ def scaleout_invariants(ev: Evidence) -> list[dict]:
     s23_note = (ev.meta.get("notes") or {}).get("s23_quota_race")
     if isinstance(s23_note, dict):
         s23_results = s23_note.get("results") or {}
-        if any(s23_results.get(k) == 409 for k in ("scale0", "scale1")):
+        if any(s23_results.get(k) == 409 for k in ("scale1", "scale2")):
             s4_problems.append(f"S23 scale-up hit 409 ErrInitialRampInProgress: {s23_results}")
         committed_v = s23_note.get("committed_vusers")
         if isinstance(committed_v, (int, float)) and committed_v > 30:

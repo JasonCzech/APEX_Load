@@ -280,10 +280,16 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
-	if req.ExecutionSlot > 0 {
-		s.runner.clearSlotGeneratorWaitBackoff(req.ExecutionSlot)
-	} else {
-		s.runner.clearSlotGeneratorWaitBackoff(-1)
+	switch strings.TrimSpace(req.Reason) {
+	case "no_usable_generator", "post_shakeout_pending", "worker_grant_void", "worker_grant_poll":
+		// Worker-side refusals/deferrals must preserve the slot's generator wait
+		// backoff so rapid promotion wakes cannot defeat the anti-spin delay.
+	default:
+		if req.ExecutionSlot > 0 {
+			s.runner.clearSlotGeneratorWaitBackoff(req.ExecutionSlot)
+		} else {
+			s.runner.clearSlotGeneratorWaitBackoff(-1)
+		}
 	}
 	wakeTestID := strings.TrimSpace(req.TestID)
 	if wakeTestID != "" {
@@ -692,6 +698,24 @@ func (tr *TestRunner) workerBypassesMirrorQuotaLocked(test, proposal *ManagedTes
 	return workerWithinReservedQuotaWindowLocked(test, proposal, now)
 }
 
+func (tr *TestRunner) bumpQuotaRaiseSeqAndClearPendingReleases(testID string) {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return
+	}
+	prefix := "quota-release:" + testID + ":"
+	tr.terminalRetryMu.Lock()
+	if tr.quotaRaiseSeq == nil {
+		tr.quotaRaiseSeq = make(map[string]uint64)
+	}
+	tr.quotaRaiseSeq[testID]++
+	for key := range tr.pendingQuotaReleases {
+		if strings.HasPrefix(key, prefix) {
+			delete(tr.pendingQuotaReleases, key)
+		}
+	}
+	tr.terminalRetryMu.Unlock()
+}
+
 func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID string, previousReserved int, previousWindowEnd *time.Time, targetCeiling int, targetWindowEnd *time.Time) (runtimeQuotaAdjustment, error) {
 	adj := runtimeQuotaAdjustment{
 		testID:            testID,
@@ -707,6 +731,9 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 	if !needsRaise && !needsWindowExtend {
 		return adj, nil
 	}
+	// Supersede any queued background quota-release retries for this test so
+	// an older same-generation shrink retry cannot clamp down a newer raise.
+	tr.bumpQuotaRaiseSeqAndClearPendingReleases(testID)
 	if tr.runnerExecutionSlot() >= 1 && tr.scaleOutEnabled {
 		adj.workerSlot = tr.runnerExecutionSlot()
 		if tr.leadership != nil {
@@ -958,6 +985,7 @@ type pendingQuotaReleaseRetry struct {
 	floorVUsers     int
 	updateWindowEnd bool
 	seq             uint64
+	raiseSeq        uint64
 }
 
 func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdjustment, floorVUsers int, updateWindowEnd bool) error {
@@ -991,6 +1019,9 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 		}
 		retryTerms = []executionLeaseTerm{captured}
 	}
+	tr.terminalRetryMu.Lock()
+	capturedRaiseSeq := tr.quotaRaiseSeq[adj.testID]
+	tr.terminalRetryMu.Unlock()
 	err := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), adj, floorVUsers, updateWindowEnd)
 	if err != nil {
 		if errors.Is(err, storage.ErrTestQuotaReservationConflict) || errors.Is(err, errNotExecutionLeader) {
@@ -998,6 +1029,10 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 		}
 		retryKey := fmt.Sprintf("quota-release:%s:%d:%d", adj.testID, adj.workerSlot, adj.executionGeneration)
 		tr.terminalRetryMu.Lock()
+		if tr.quotaRaiseSeq[adj.testID] != capturedRaiseSeq {
+			tr.terminalRetryMu.Unlock()
+			return err
+		}
 		if tr.pendingQuotaReleases == nil {
 			tr.pendingQuotaReleases = make(map[string]pendingQuotaReleaseRetry)
 		}
@@ -1011,10 +1046,12 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 				floorVUsers:     floorVUsers,
 				updateWindowEnd: updateWindowEnd,
 				seq:             1,
+				raiseSeq:        capturedRaiseSeq,
 			}
 			entry.adj.previousWindowEnd = cloneTimePtr(adj.previousWindowEnd)
 		} else {
 			entry.seq++
+			entry.raiseSeq = capturedRaiseSeq
 			if adj.executionGeneration > entry.adj.executionGeneration {
 				entry.adj.executionGeneration = adj.executionGeneration
 			}
@@ -1051,22 +1088,19 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 			return err
 		}
 
+		retryTestID := adj.testID
 		go func() {
 			delay := executionPlanRetryInitialDelay
-			for {
-				if !tr.executionSlotRetryAllowed(retryTerms...) || !tr.waitExecutionSlotRetry(delay, retryTerms...) {
-					tr.terminalRetryMu.Lock()
+			runAttempt := func() (done bool) {
+				unlockScaleQuota := tr.lockTestScaleQuota(retryTestID)
+				defer unlockScaleQuota()
+				tr.terminalRetryMu.Lock()
+				snap, ok := tr.pendingQuotaReleases[retryKey]
+				if !ok || tr.quotaRaiseSeq[retryTestID] != snap.raiseSeq {
 					delete(tr.pendingQuotaReleases, retryKey)
 					delete(tr.terminalRetrying, retryKey)
 					tr.terminalRetryMu.Unlock()
-					return
-				}
-				tr.terminalRetryMu.Lock()
-				snap, ok := tr.pendingQuotaReleases[retryKey]
-				if !ok {
-					delete(tr.terminalRetrying, retryKey)
-					tr.terminalRetryMu.Unlock()
-					return
+					return true
 				}
 				snap.adj.previousWindowEnd = cloneTimePtr(snap.adj.previousWindowEnd)
 				tr.terminalRetryMu.Unlock()
@@ -1082,16 +1116,16 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 				relErr := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), snap.adj, curFloor, snap.updateWindowEnd)
 				if relErr == nil || errors.Is(relErr, storage.ErrTestQuotaReservationConflict) {
 					tr.terminalRetryMu.Lock()
-					if cur, still := tr.pendingQuotaReleases[retryKey]; !still || cur.seq == snap.seq {
+					if cur, still := tr.pendingQuotaReleases[retryKey]; !still || cur.seq == snap.seq || tr.quotaRaiseSeq[retryTestID] != cur.raiseSeq {
 						delete(tr.pendingQuotaReleases, retryKey)
 						delete(tr.terminalRetrying, retryKey)
 						tr.terminalRetryMu.Unlock()
-						return
+						return true
 					}
 					tr.terminalRetryMu.Unlock()
 					// A newer tighter quota release merged while the previous one ran; re-run promptly.
 					delay = executionPlanRetryInitialDelay
-					continue
+					return false
 				}
 				slog.Warn("terminal transition retry failed", "test_id", retryKey, "transition", "release runtime quota reservation", "error", relErr)
 				if !durableBackgroundRetryable(relErr) || errors.Is(relErr, errNotExecutionLeader) {
@@ -1099,9 +1133,22 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 					delete(tr.pendingQuotaReleases, retryKey)
 					delete(tr.terminalRetrying, retryKey)
 					tr.terminalRetryMu.Unlock()
-					return
+					return true
 				}
 				delay = min(delay*2, executionPlanRetryMaxDelay)
+				return false
+			}
+			for {
+				if !tr.executionSlotRetryAllowed(retryTerms...) || !tr.waitExecutionSlotRetry(delay, retryTerms...) {
+					tr.terminalRetryMu.Lock()
+					delete(tr.pendingQuotaReleases, retryKey)
+					delete(tr.terminalRetrying, retryKey)
+					tr.terminalRetryMu.Unlock()
+					return
+				}
+				if runAttempt() {
+					return
+				}
 			}
 		}()
 	}

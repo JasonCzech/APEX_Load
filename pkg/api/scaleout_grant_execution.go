@@ -319,6 +319,33 @@ func (tr *TestRunner) refreshTestProjectionFromStore(id string) {
 	)
 }
 
+func (tr *TestRunner) testStreamRequiresFanout(testID string) bool {
+	if tr == nil {
+		return false
+	}
+	if !tr.holdsExecutionLeadership() {
+		return true
+	}
+	ownSlot := tr.runnerExecutionSlot()
+	tr.mu.RLock()
+	cur := tr.tests[tr.resolveRefKeyLocked(testID)]
+	need := cur != nil && managedTestEffectiveOwnerSlot(cur) != ownSlot
+	tr.mu.RUnlock()
+	return need
+}
+
+func (tr *TestRunner) notifyFanoutStateChanged() {
+	if tr == nil {
+		return
+	}
+	tr.mu.RLock()
+	hook := tr.fanoutStateChanged
+	tr.mu.RUnlock()
+	if hook != nil {
+		hook()
+	}
+}
+
 func (tr *TestRunner) applyRemoteWorkerTestOverlay(testID string, remoteTest *ManagedTest) {
 	if tr == nil || remoteTest == nil || strings.TrimSpace(testID) == "" {
 		return
@@ -730,6 +757,7 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			grantedTest = cur
 		}
 		tr.mu.Unlock()
+		tr.notifyFanoutStateChanged()
 
 		grantReq = &executeStartGrantRequest{
 			TestID:                      id,
@@ -941,6 +969,9 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 		s.runner.refreshTestProjectionFromStore(req.TestID)
 		deferReason := strings.TrimSpace(req.Response.DeferToPendingReason)
 		refusalErr := decodeGrantResponseError(req.TestID, &req.Response)
+		if refusalErr == nil && deferReason == "" && (req.Response.RefusedPreWindow || strings.TrimSpace(req.Response.ErrorMessage) != "") {
+			refusalErr = errors.New(firstNonEmpty(strings.TrimSpace(req.Response.ErrorMessage), "worker refused start grant before execution"))
+		}
 		if req.Response.ErrorCode == "no_usable_generator" || deferReason != "" {
 			s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
 			s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, req.GrantSlot, primaryTerm)
@@ -958,17 +989,25 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 				ciIdentity   queuedStartRecoveryIdentity
 				ciIdentityOK bool
 			)
-			if isRetryableScheduledRemoteRefusal(refusalErr) {
-				s.runner.mu.RLock()
-				if cur := s.runner.tests[req.TestID]; cur != nil && queuedCIStartupRecoveryEligible(cur) {
-					if _, ciErr := decodeCIRunMetadata(cur.MaterializationKey); ciErr == nil {
-						ciIdentity, ciIdentityOK = queuedStartRecoveryIdentityForTest(cur)
+			s.runner.mu.RLock()
+			if cur := s.runner.tests[req.TestID]; cur != nil && queuedCIStartupRecoveryEligible(cur) {
+				if _, ciErr := decodeCIRunMetadata(cur.MaterializationKey); ciErr == nil {
+					ciIdentity, ciIdentityOK = queuedStartRecoveryIdentityForTest(cur)
+				}
+			}
+			s.runner.mu.RUnlock()
+			if ciIdentityOK {
+				if isRetryableScheduledRemoteRefusal(refusalErr) {
+					s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(req.TestID, ciIdentity, primaryTerm)
+				} else {
+					message := "remote worker refused queued CI start: " + refusalErr.Error()
+					failFn := func() error {
+						return s.runner.failCIRunBeforeExecutionForIdentityWithTerm(req.TestID, message, true, &primaryTerm, &ciIdentity)
+					}
+					if failErr := failFn(); failErr != nil && !errors.Is(failErr, errNotExecutionLeader) && (durableBackgroundRetryable(failErr) || errors.Is(failErr, errStartAdmissionEvidenceStale)) {
+						s.runner.enqueueTerminalRetryForTerms("ci-void-refusal:"+req.TestID, "fail queued CI run after remote refusal", failFn, []executionLeaseTerm{primaryTerm})
 					}
 				}
-				s.runner.mu.RUnlock()
-			}
-			if ciIdentityOK {
-				s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(req.TestID, ciIdentity, primaryTerm)
 			} else {
 				s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(req.TestID, refusalErr, primaryTerm)
 			}
@@ -2092,6 +2131,7 @@ func (s *Server) sweepGrantPlacementCycle(ctx context.Context, immediate bool) {
 	}
 	ownSlot := s.runner.runnerExecutionSlot()
 	if ownSlot == 0 {
+		_ = s.bindAndValidateSlotGeneratorTargets(0)
 		s.sweepExpiredPrimaryGrants(ctx)
 		return
 	}
@@ -2225,7 +2265,7 @@ func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immed
 				resp.ErrorCode != "execution_term_ended" {
 				vCtx, vCancel := context.WithTimeout(context.Background(), forwardedPeerWriteMinWindow)
 				defer vCancel()
-				_, _ = s.postInternalPeerCommand(vCtx, 0, "void-refused-grant", voidRefusedGrantRequest{
+				vStatus, vErr := s.postInternalPeerCommand(vCtx, 0, "void-refused-grant", voidRefusedGrantRequest{
 					TestID:          c.testID,
 					GrantID:         c.grantID,
 					GrantSlot:       ownSlot,
@@ -2233,13 +2273,16 @@ func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immed
 					GrantGeneration: term.generation,
 					Response:        resp,
 				}, nil, internalCommandMaxBodyBytes)
-				s.runner.notifyPrimaryPromotionWake(c.testID, firstNonEmpty(resp.ErrorCode, "worker_grant_void"))
+				if (vErr != nil || vStatus >= http.StatusBadRequest) && resp.ErrorCode != "no_usable_generator" && resp.DeferToPendingReason == "" {
+					s.runner.notifyPrimaryPromotionWake(c.testID, firstNonEmpty(resp.ErrorCode, "worker_grant_void"))
+				}
 				return
 			}
 			if resp.ErrorCode == "execution_term_ended" {
 				s.runner.refreshTestProjectionFromStore(c.testID)
 			}
-			if resp.RefusedPreWindow || resp.ErrorCode != "" || resp.DeferToPendingReason != "" {
+			if (resp.RefusedPreWindow || resp.ErrorCode != "" || resp.DeferToPendingReason != "") &&
+				resp.ErrorCode != "no_usable_generator" && resp.DeferToPendingReason == "" {
 				s.runner.notifyPrimaryPromotionWake(c.testID, firstNonEmpty(resp.ErrorCode, "worker_grant_poll"))
 			}
 		})

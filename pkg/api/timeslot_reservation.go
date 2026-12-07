@@ -742,6 +742,8 @@ func (tr *TestRunner) reconcileCapacityBindingsForHAListRead(reader testCapacity
 	return nil
 }
 
+var errLaunchTimeslotInvalid = errors.New("bound capacity timeslot invalid for launch")
+
 func (tr *TestRunner) launchTimeslotRevalidationErrorWithEvidenceLocked(test *ManagedTest, now time.Time, evidence launchWindowEvidence) error {
 	if test == nil || test.TimeslotID == nil || tr.reservationStore == nil {
 		return nil
@@ -763,13 +765,13 @@ func (tr *TestRunner) launchTimeslotRevalidationErrorWithEvidenceLocked(test *Ma
 		}
 	}
 	if reservation == nil {
-		return fmt.Errorf("bound capacity timeslot %q is no longer available", slotID)
+		return fmt.Errorf("%w: bound capacity timeslot %q is no longer available", errLaunchTimeslotInvalid, slotID)
 	}
 	if reservation.ApprovalState != "approved" {
-		return fmt.Errorf("bound capacity timeslot %q is no longer approved (state %q)", slotID, reservation.ApprovalState)
+		return fmt.Errorf("%w: bound capacity timeslot %q is no longer approved (state %q)", errLaunchTimeslotInvalid, slotID, reservation.ApprovalState)
 	}
 	if reservation.BoundTestID == nil || *reservation.BoundTestID != test.ID {
-		return fmt.Errorf("bound capacity timeslot %q is no longer bound to this run", slotID)
+		return fmt.Errorf("%w: bound capacity timeslot %q is no longer bound to this run", errLaunchTimeslotInvalid, slotID)
 	}
 	launchStart := now.UTC()
 	if test.StartedAt != nil && !test.StartedAt.IsZero() && (test.Status == "RUNNING" || test.Status == "PAUSED" || test.Status == "STOPPING") {
@@ -784,7 +786,7 @@ func (tr *TestRunner) launchTimeslotRevalidationErrorWithEvidenceLocked(test *Ma
 		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("bound capacity timeslot evidence is stale because the run window changed"))
 	}
 	if err := reservationFitError(reservation, window.StartAt, window.EndAt, test.TotalVUsers); err != nil {
-		return fmt.Errorf("bound capacity timeslot %q no longer fits this run: %w", slotID, err)
+		return fmt.Errorf("%w: bound capacity timeslot %q no longer fits this run: %w", errLaunchTimeslotInvalid, slotID, err)
 	}
 	return nil
 }
