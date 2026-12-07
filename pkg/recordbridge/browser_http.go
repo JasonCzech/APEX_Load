@@ -242,7 +242,7 @@ func (s *Service) HandleListBrowserRecordingStorageStates(w http.ResponseWriter,
 					continue
 				}
 				savedAt := shared.SavedAt.UTC()
-				if !cutoff.IsZero() && !savedAt.IsZero() && savedAt.Before(cutoff) {
+				if !cutoff.IsZero() && (savedAt.IsZero() || savedAt.Before(cutoff)) {
 					continue
 				}
 				if existing, ok := byFile[shared.FileName]; !ok || savedAt.After(existing) {

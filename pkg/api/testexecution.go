@@ -3260,7 +3260,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			tr.enqueueCapacityReservationReleaseRetry(test.ID, slotID)
 		}
 		tr.broadcastEvent("test_aborted", eventSnapshot)
-		if advanceErr := tr.advanceExecutionPlanForTest(test, "ABORTED"); advanceErr != nil {
+		if advanceErr := tr.advanceExecutionPlanForTest(eventSnapshot, "ABORTED"); advanceErr != nil {
 			return errors.Join(releaseErr, fmt.Errorf("persist aborted execution-plan transition: %w", advanceErr))
 		}
 		return releaseErr
@@ -7256,7 +7256,7 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 	}
 	tr.broadcastEvent("test_failed", eventSnapshot)
 	tr.promotePendingTests()
-	if err := tr.advanceExecutionPlanForTest(test, "FAILED"); err != nil {
+	if err := tr.advanceExecutionPlanForTest(eventSnapshot, "FAILED"); err != nil {
 		slog.Error("failed to durably advance execution plan after pre-run failure", "test_id", test.ID, "error", err)
 		return errors.Join(releaseErr, err)
 	}
@@ -7555,11 +7555,12 @@ func (tr *TestRunner) advanceActiveSequentialPlanShakeoutReview(testID, detail s
 		return failErr
 	}
 	tr.mu.RLock()
-	test := tr.tests[testID]
-	tr.mu.RUnlock()
-	if test == nil {
-		test = &ManagedTest{ID: testID, Status: "FAILED", Error: resolvedDetail}
+	errText := resolvedDetail
+	if live := tr.tests[testID]; live != nil && strings.TrimSpace(live.Error) != "" {
+		errText = live.Error
 	}
+	tr.mu.RUnlock()
+	test := &ManagedTest{ID: testID, Status: "FAILED", Error: errText}
 	return tr.advanceExecutionPlanForTestWithTerm(test, "FAILED", leaseTerm)
 }
 
@@ -7974,11 +7975,20 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					tr.mu.RLock()
 					cur := tr.tests[pendingID]
 					stillPending := cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING")
+					pendingReason := ""
+					if cur != nil {
+						pendingReason = strings.TrimSpace(cur.PendingReason)
+					}
 					tr.mu.RUnlock()
 					if stillPending {
 						deferredPending[pendingID] = struct{}{}
-						deferredRetryable = true
-						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+						lowerReason := strings.ToLower(pendingReason)
+						if lowerReason != "waiting for controller capacity" &&
+							!strings.HasPrefix(lowerReason, "waiting for controller capacity:") &&
+							!strings.HasPrefix(lowerReason, "waiting for peak pod capacity:") {
+							deferredRetryable = true
+							tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+						}
 					}
 					continue
 				}

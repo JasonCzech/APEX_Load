@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -8944,6 +8945,412 @@ func TestPhase5Round22ReviewRegressions(t *testing.T) {
 		wg.Wait()
 	})
 }
+
+type r23PeerListStore struct {
+	storage.Store
+	slots []int
+}
+
+func (s *r23PeerListStore) ListLiveControllerInstancesContext(ctx context.Context) ([]storage.ControllerInstanceRecord, error) {
+	out := make([]storage.ControllerInstanceRecord, 0, len(s.slots))
+	for _, slot := range s.slots {
+		sl := slot
+		out = append(out, storage.ControllerInstanceRecord{
+			ID:            fmt.Sprintf("ctrl-%d/owner", sl),
+			ExecutionSlot: &sl,
+			State:         "accepting",
+		})
+	}
+	return out, nil
+}
+
+type r23DeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	writeDeadline time.Time
+	readDeadline  time.Time
+}
+
+func (r *r23DeadlineRecorder) SetWriteDeadline(t time.Time) error {
+	r.writeDeadline = t
+	return nil
+}
+
+func (r *r23DeadlineRecorder) SetReadDeadline(t time.Time) error {
+	r.readDeadline = t
+	return nil
+}
+
+func TestPhase5Round23ReviewRegressions(t *testing.T) {
+	t.Run("grantLargeUploadWindow_preserves_long_sync_write_deadline_on_large_upload_routes", func(t *testing.T) {
+		rec := &r23DeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/library/import/archive", strings.NewReader("archive"))
+		start := time.Now()
+		grantLargeUploadWindow(rec, req)
+		if rec.readDeadline.IsZero() {
+			t.Fatal("expected grantLargeUploadWindow to extend read deadline for large upload route")
+		}
+		if rec.writeDeadline.Sub(start) < 6*time.Minute {
+			t.Fatalf("grantLargeUploadWindow truncated long-sync write deadline to %v, want >= effectiveLongPeerWindow()", rec.writeDeadline.Sub(start))
+		}
+	})
+
+	t.Run("long_forwarded_sync_routing_covers_convert_routes_and_excludes_get_import_reads", func(t *testing.T) {
+		postRoutes := []string{
+			"/api/v1/browser-recorder/sessions/s1/convert",
+			"/api/v1/browser-recorder/sessions/s1/convert/preview",
+			"/api/v1/browser-recorder/sessions/s1/verify",
+			"/api/v1/recorder/r1/convert",
+			"/api/v1/recorder/r1/convert/preview",
+		}
+		for _, route := range postRoutes {
+			if !isLongForwardedSyncRouteForMethod(http.MethodPost, route) {
+				t.Fatalf("isLongForwardedSyncRouteForMethod(POST, %q) = false, want true", route)
+			}
+			if isLongForwardedSyncRouteForMethod(http.MethodGet, route) {
+				t.Fatalf("isLongForwardedSyncRouteForMethod(GET, %q) = true, want false", route)
+			}
+		}
+		fastGetRoutes := []string{
+			"/api/v1/scripts/import/bruno/support-matrix",
+			"/api/v1/scripts/import/bruno/sessions/s1/source",
+		}
+		for _, route := range fastGetRoutes {
+			if isLongForwardedSyncRoute(route) {
+				t.Fatalf("isLongForwardedSyncRoute(%q) = true, want false", route)
+			}
+			if isLongForwardedSyncRouteForMethod(http.MethodGet, route) {
+				t.Fatalf("isLongForwardedSyncRouteForMethod(GET, %q) = true, want false", route)
+			}
+		}
+	})
+
+	t.Run("browserStorageState_seals_peer_fallback_binds_SavedAtUnix_in_AAD_and_fans_out_in_parallel", func(t *testing.T) {
+		wrapper, err := keywrap.NewLocalAESKeyWrapper(keywrap.LocalKeyOptions{
+			Key:   bytes.Repeat([]byte("k"), 32),
+			KeyID: "r23-bss-key",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+		exportRoot := filepath.Join(t.TempDir(), "exports")
+		t.Setenv("APEXLOAD_EXPORT_DIR", exportRoot)
+
+		// Peer server hosts sealed storage state locally in exportBaseDir.
+		peerSrv := &Server{clusterSecretWrapper: wrapper, scaleOutEnabled: true}
+		plainBody := []byte(`{"cookies":[{"name":"sid","value":"secret"}]}`)
+		stateDir := filepath.Join(exportRoot, browserStorageStateDir, "proj-r23")
+		if err := os.MkdirAll(stateDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stateDir, "auth-s1-storage-state.json"), plainBody, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		getReq := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/get-browser-storage-state", strings.NewReader(`{"project_dir":"proj-r23","state_file":"auth-s1-storage-state.json"}`))
+		getRec := httptest.NewRecorder()
+		peerSrv.handleInternalGetBrowserStorageState(getRec, getReq)
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("handleInternalGetBrowserStorageState status=%d body=%s", getRec.Code, getRec.Body.String())
+		}
+		var peerResp internalGetBrowserStorageStateResponse
+		if err := json.Unmarshal(getRec.Body.Bytes(), &peerResp); err != nil {
+			t.Fatal(err)
+		}
+		decodedEnv, err := base64.StdEncoding.DecodeString(peerResp.DataBase64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.HasPrefix(decodedEnv, []byte(browserStorageStateEnvelopeHeader)) {
+			t.Fatalf("expected peer response to be encrypted envelope, got prefix %q", string(decodedEnv[:min(16, len(decodedEnv))]))
+		}
+		// Tampering SavedAtUnix inside envelope must fail AAD authentication.
+		var env sealedBrowserStorageStateEnvelope
+		if err := json.Unmarshal(bytes.TrimPrefix(decodedEnv, []byte(browserStorageStateEnvelopeHeader)), &env); err != nil {
+			t.Fatal(err)
+		}
+		env.SavedAtUnix += 60
+		tamperedBytes, err := json.Marshal(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tamperedPayload := append([]byte(browserStorageStateEnvelopeHeader), tamperedBytes...)
+		if _, _, openErr := peerSrv.openBrowserStorageStatePayload(context.Background(), "proj-r23", "auth-s1-storage-state.json", tamperedPayload); openErr == nil {
+			t.Fatal("expected tampered SavedAtUnix to fail AEAD/keywrap AAD verification")
+		}
+
+		// Local replica with unsealed slot 1, slow unresponsive slot 2, and sealed response on slot 3 succeeds well under 1s.
+		tr := NewTestRunner(2, NewHub(), nil)
+		tr.scaleOutEnabled = true
+		tr.peerCommandCaller = func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error) {
+			out := respOut.(*internalGetBrowserStorageStateResponse)
+			switch targetSlot {
+			case 1:
+				// Unsealed plaintext from peer must be rejected when wrapping is active.
+				out.DataBase64 = base64.StdEncoding.EncodeToString(plainBody)
+				out.SavedAt = time.Now().UTC()
+				return http.StatusOK, nil
+			case 2:
+				select {
+				case <-time.After(2 * time.Second):
+				case <-ctx.Done():
+				}
+				return http.StatusServiceUnavailable, context.DeadlineExceeded
+			case 3:
+				*out = peerResp
+				return http.StatusOK, nil
+			default:
+				return http.StatusNotFound, nil
+			}
+		}
+		localSrv := &Server{
+			store:                &r23PeerListStore{slots: []int{1, 2, 3}},
+			runner:               tr,
+			clusterSecretWrapper: wrapper,
+			scaleOutEnabled:      true,
+		}
+		destPath := filepath.Join(t.TempDir(), "materialized-auth-storage-state.json")
+		started := time.Now()
+		if err := localSrv.materializeBrowserStorageState(context.Background(), "proj-r23", "auth-s1-storage-state.json", destPath, defaultBrowserRecordingRetention); err != nil {
+			t.Fatalf("materializeBrowserStorageState parallel fanout failed: %v", err)
+		}
+		if elapsed := time.Since(started); elapsed > 1200*time.Millisecond {
+			t.Fatalf("expected parallel peer fanout to bypass slow slot 1 quickly, took %v", elapsed)
+		}
+		gotPlain, err := os.ReadFile(destPath)
+		if err != nil || !bytes.Equal(gotPlain, plainBody) {
+			t.Fatalf("materialized bytes = (%q, %v), want %q", gotPlain, err, plainBody)
+		}
+	})
+
+	t.Run("sequential_recovery_and_reconcile_on_terminal_test_are_race_free", func(t *testing.T) {
+		st := newMultiSlotMemoryLeaseStore(t, "r23-seq-term-race.db")
+		l := newExecutionLeadership(st, "ctrl-r23-seq")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(4, NewHub(), st, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.execPlanRunStore = st
+		tr.execPlanScheduleStore = st
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		sc := &storage.Scenario{ID: "sc-r23-seq", ProjectID: storage.DefaultProjectID, Name: "R23 Seq", Duration: "1m", CreatedAt: now, UpdatedAt: now}
+		_ = st.SaveScenario(sc, nil)
+		plan := &storage.ExecutionPlan{
+			ID: "ep-r23-seq", ProjectID: storage.DefaultProjectID, Name: "R23 Seq Plan", RunMode: "sequential",
+			Entries: []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: sc.ID, FailurePolicy: "continue"}},
+		}
+		_ = st.SaveExecutionPlan(plan)
+		matKey := "mat-r23-seq"
+		rec := &storage.TestRecord{
+			ID: "t-r23-seq", RefKey: "RUN-2301", ProjectID: storage.DefaultProjectID, Name: "R23 Seq Term",
+			Status: "FAILED", Error: "initial failure", TotalVUsers: 1, Duration: 30, StartTime: now, MaterializationKey: matKey,
+			Groups: []any{map[string]any{"name": "g1", "vusers": 1}},
+		}
+		_ = st.SaveTest(rec)
+		epr := &storage.ExecutionPlanRun{
+			ID: "epr-r23-seq", PlanID: plan.ID, ProjectID: storage.DefaultProjectID, RunMode: "sequential", Status: "running", Revision: 1,
+			CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanRunEntry{{
+				Order: 1, ScenarioID: sc.ID, ScenarioName: sc.Name, RunName: plan.Name, FailurePolicy: "continue",
+				Status: "running", TestID: rec.ID, MaterializationKey: matKey,
+			}},
+		}
+		_ = st.SaveExecutionPlanRun(epr)
+		mt := managedTestFromRecord(rec)
+		tr.mu.Lock()
+		tr.tests[mt.ID] = mt
+		tr.mu.Unlock()
+		tr.seqMu.Lock()
+		tr.seqPlanRuns[epr.ID] = &seqPlanRunState{
+			runID: epr.ID, planID: plan.ID, planName: plan.Name, projectID: storage.DefaultProjectID,
+			status: "running", revision: 1, cursor: 0, entries: plan.Entries,
+			statuses: append([]storage.ExecutionPlanRunEntry(nil), epr.Entries...), createdAt: now, leaseTerm: term,
+		}
+		tr.seqPlanByTest[mt.ID] = epr.ID
+		tr.seqMu.Unlock()
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				action := sequentialPlanRecoveryAction{
+					runID: epr.ID, idx: 0, testID: mt.ID, leaseTerm: term, snapshot: epr.Entries[0], entry: plan.Entries[0],
+				}
+				tr.populateSequentialRecoveryTest(&action)
+				_ = tr.resumeRecoveredSequentialPlanRun(action)
+				tr.reconcileSequentialExecutionPlansFromStore()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				tr.mu.Lock()
+				applyStoredManagedTestSnapshot(mt, &ManagedTest{
+					ID:                 mt.ID,
+					Status:             "FAILED",
+					Error:              fmt.Sprintf("updated failure %d", i),
+					MaterializationKey: matKey,
+					placementState:     "completed",
+				})
+				tr.mu.Unlock()
+			}
+		}()
+		wg.Wait()
+	})
+
+	t.Run("late_post_shakeout_pending_wake_ignores_PENDING_with_active_granted_fallback", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r23-granted-wake.db"))
+		l := newExecutionLeadership(store, "ctrl-r23-wake")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(4, NewHub(), store, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		var demandHooks atomic.Int32
+		tr.scaleOutDemandHook = func(string) { demandHooks.Add(1) }
+		srv := &Server{store: store, runner: tr, hub: tr.hub, scaleOutEnabled: true}
+
+		tr.mu.Lock()
+		tr.tests["t-r23-pending-granted"] = &ManagedTest{
+			ID:                 "t-r23-pending-granted",
+			ProjectID:          storage.DefaultProjectID,
+			Status:             "PENDING",
+			PendingReason:      "waiting for controller capacity",
+			StartAuthorization: &QueuedStartAuthorization{PendingReason: "waiting for controller capacity"},
+			placementState:     "granted",
+			grantSlot:          2,
+			grantID:            "g-fallback-2",
+			intendedSlot:       2,
+		}
+		tr.mu.Unlock()
+
+		body, err := json.Marshal(promotionWakeRequest{
+			TestID:        "t-r23-pending-granted",
+			Reason:        "post_shakeout_pending",
+			PendingReason: "slot 1 max concurrent tests reached",
+			ExecutionSlot: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wakeReq := httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(body))
+		wakeRec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(wakeRec, wakeReq)
+		srv.backgroundWG.Wait()
+		if wakeRec.Code != http.StatusOK {
+			t.Fatalf("handleInternalPromotionWake status=%d body=%s", wakeRec.Code, wakeRec.Body.String())
+		}
+		if tr.isSlotInGeneratorWaitBackoff(1, time.Now().UTC()) {
+			t.Fatal("stale post_shakeout_pending wake armed slot 1 wait backoff on already-granted PENDING test")
+		}
+		if demandHooks.Load() != 0 {
+			t.Fatalf("stale post_shakeout_pending wake fired scaleOutDemandHook %d times, want 0", demandHooks.Load())
+		}
+		tr.mu.RLock()
+		cur := tr.tests["t-r23-pending-granted"]
+		gotReason := cur.PendingReason
+		gotIntended := cur.intendedSlot
+		gotAuth := ""
+		if cur.StartAuthorization != nil {
+			gotAuth = cur.StartAuthorization.PendingReason
+		}
+		tr.mu.RUnlock()
+		if gotReason != "waiting for controller capacity" || gotAuth != "waiting for controller capacity" || gotIntended != 2 {
+			t.Fatalf("stale wake mutated PENDING+granted state: reason=%q auth=%q intended=%d", gotReason, gotAuth, gotIntended)
+		}
+	})
+
+	t.Run("promotePendingTestsWithTerm_does_not_arm_retry_spinner_on_worker_pod_capacity_deferral", func(t *testing.T) {
+		now := time.Now().UTC()
+		store := &r22PinnedPoolStore{
+			wp32LaunchSlotStore: newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r23-no-spin.db")),
+			pool: &storage.FleetPool{
+				ID:            "pool-r23-w1",
+				Name:          "Worker Slot 1",
+				ExecutionSlot: 1,
+				CreatedAt:     now,
+				UpdatedAt:     now,
+			},
+		}
+		l := newExecutionLeadership(store, "ctrl-r23-spin")
+		l.tick()
+		defer l.relinquish()
+		w1 := newSlotExecutionLeadership(store, "w1-owner", 1)
+		w1.tick()
+		defer w1.relinquish()
+		w1Term, w1Err := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(w1)).captureExecutionLeaseTerm()
+		if w1Err != nil {
+			t.Fatal(w1Err)
+		}
+		tr := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.projectStore = store
+		tr.scenarioStore = store
+		tr.fleetStore = store
+		tr.scaleOutMaxSlots = 2
+		tr.slotCandidateProvider = func(context.Context) ([]slotPlacementCandidate, int, error) {
+			return []slotPlacementCandidate{{Slot: 1, OwnerID: w1Term.ownerID, Generation: w1Term.generation}}, 1, nil
+		}
+		tr.peerCommandCaller = func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error) {
+			if command == "execute-start-grant" {
+				out := respOut.(*executeStartGrantResponse)
+				*out = executeStartGrantResponse{
+					Accepted:             false,
+					RefusedPreWindow:     true,
+					DeferToPendingReason: "insufficient pod capacity on slot 1",
+				}
+				return http.StatusOK, nil
+			}
+			return http.StatusNotFound, nil
+		}
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		storePreflightScript(tr, "sc-r23-nospin", storage.DefaultProjectID)
+		tr.mu.Lock()
+		tr.tests["t-r23-blocker"] = &ManagedTest{ID: "t-r23-blocker", ProjectID: storage.DefaultProjectID, Status: "RUNNING"}
+		tr.mu.Unlock()
+		mt, err := tr.CreateTest(CreateTestRequest{
+			Name:      "R23 No Spin Test",
+			ProjectID: storage.DefaultProjectID,
+			ScriptID:  "sc-r23-nospin",
+			VUsers:    1,
+			Duration:  "1m",
+		})
+		if err != nil {
+			t.Fatalf("CreateTest: %v", err)
+		}
+		tr.mu.Lock()
+		delete(tr.tests, "t-r23-blocker")
+		tr.tests[mt.ID].Assignment = &GeneratorAssignmentSettings{PoolID: "pool-r23-w1"}
+		if err := tr.markTestPendingLockedWithExpectedTerm(tr.tests[mt.ID], "queued", &term); err != nil {
+			tr.mu.Unlock()
+			t.Fatalf("markTestPendingLockedWithExpectedTerm: %v", err)
+		}
+		tr.mu.Unlock()
+		if err := tr.promotePendingTestsWithTerm(term); err != nil {
+			t.Fatalf("promotePendingTestsWithTerm: %v", err)
+		}
+		tr.mu.RLock()
+		retryArmed := tr.pendingPromotionRetryActive
+		pendingReason := tr.tests[mt.ID].PendingReason
+		tr.mu.RUnlock()
+		if !strings.Contains(pendingReason, "capacity") {
+			t.Fatalf("expected worker pod deferral PendingReason, got %q", pendingReason)
+		}
+		if retryArmed {
+			t.Fatal("expected promotePendingTestsWithTerm not to arm pendingPromotionRetryActive on worker pod capacity deferral")
+		}
+	})
+}
+
 
 
 

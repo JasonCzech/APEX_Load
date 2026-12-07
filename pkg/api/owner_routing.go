@@ -1182,7 +1182,12 @@ func isLongForwardedSyncRoute(path string) bool {
 		"/api/v1/scripts/{id}/diagnose-replay",
 		"/api/v1/scripts/browser-to-http/preview",
 		"/api/v1/browser-recorder/sessions",
+		"/api/v1/browser-recorder/sessions/{id}/convert",
+		"/api/v1/browser-recorder/sessions/{id}/convert/preview",
+		"/api/v1/browser-recorder/sessions/{id}/verify",
 		"/api/v1/browser-recorder/sessions/{id}/export",
+		"/api/v1/recorder/{id}/convert",
+		"/api/v1/recorder/{id}/convert/preview",
 		"/api/v1/recorder/{id}/export",
 		"/api/v1/browser-replay/sessions/{session_id}/har",
 		"/api/v1/browser-replay/sessions/{session_id}/evidence",
@@ -1216,7 +1221,12 @@ func isLongForwardedSyncRoute(path string) bool {
 	if routePathTemplateMatches("/api/v1/tests/{id}/start", path) ||
 		routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) ||
 		routePathTemplateMatches("/api/v1/remotes/{id}/runs", path) ||
+		routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/convert", path) ||
+		routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/convert/preview", path) ||
+		routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/verify", path) ||
 		routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/export", path) ||
+		routePathTemplateMatches("/api/v1/recorder/{id}/convert", path) ||
+		routePathTemplateMatches("/api/v1/recorder/{id}/convert/preview", path) ||
 		routePathTemplateMatches("/api/v1/recorder/{id}/export", path) ||
 		routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/har", path) ||
 		routePathTemplateMatches("/api/v1/browser-replay/sessions/{session_id}/evidence", path) ||
@@ -1234,6 +1244,9 @@ func isLongForwardedSyncRoute(path string) bool {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/v1/scripts/import/") {
+		if strings.HasSuffix(path, "/support-matrix") || strings.HasSuffix(path, "/source") {
+			return false
+		}
 		return true
 	}
 	return strings.HasPrefix(path, "/api/v1/scripts/") && (strings.HasSuffix(path, "/replay") || strings.HasSuffix(path, "/diagnose-replay"))
@@ -1250,6 +1263,16 @@ func isLongForwardedSyncRouteForMethod(method, path string) bool {
 			path == "/api/v1/remotes/{id}/runs" ||
 			routePathTemplateMatches("/api/v1/remotes/{id}/runs", path) ||
 			path == "/api/v1/browser-recorder/sessions" ||
+			path == "/api/v1/browser-recorder/sessions/{id}/convert" ||
+			path == "/api/v1/browser-recorder/sessions/{id}/convert/preview" ||
+			path == "/api/v1/browser-recorder/sessions/{id}/verify" ||
+			path == "/api/v1/recorder/{id}/convert" ||
+			path == "/api/v1/recorder/{id}/convert/preview" ||
+			routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/convert", path) ||
+			routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/convert/preview", path) ||
+			routePathTemplateMatches("/api/v1/browser-recorder/sessions/{id}/verify", path) ||
+			routePathTemplateMatches("/api/v1/recorder/{id}/convert", path) ||
+			routePathTemplateMatches("/api/v1/recorder/{id}/convert/preview", path) ||
 			path == "/api/v1/scripts/authoring/sessions" ||
 			path == "/api/v1/scripts/browser-replay/sessions" ||
 			path == "/api/v1/scripts/debug/concurrency/preflight" ||
@@ -1262,7 +1285,8 @@ func isLongForwardedSyncRouteForMethod(method, path string) bool {
 			routePathTemplateMatches("/api/v1/scripts/{id}/browser-replay/sessions", path) ||
 			routePathTemplateMatches("/api/v1/scripts/{id}/debug/concurrency/preflight", path) ||
 			routePathTemplateMatches("/api/v1/scripts/{id}/debug/sessions", path) ||
-			routePathTemplateMatches("/api/v1/scripts/{id}/replay/sessions", path) {
+			routePathTemplateMatches("/api/v1/scripts/{id}/replay/sessions", path) ||
+			strings.HasPrefix(path, "/api/v1/scripts/import/") {
 			return false
 		}
 	}

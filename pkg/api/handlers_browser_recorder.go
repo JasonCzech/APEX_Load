@@ -420,8 +420,8 @@ func (s *Server) browserStorageStateKeyWrapper() keywrap.KeyWrapper {
 	return s.clusterSecretWrapper
 }
 
-func browserStorageStateAAD(projectDir, stateFile string) []byte {
-	return []byte("apexload/browser-storage-state/v1\x00" + projectDir + "\x00" + stateFile)
+func browserStorageStateAAD(projectDir, stateFile string, savedAtUnix int64) []byte {
+	return []byte(fmt.Sprintf("apexload/browser-storage-state/v1\x00%s\x00%s\x00%d", projectDir, stateFile, savedAtUnix))
 }
 
 func (s *Server) sealBrowserStorageStatePayload(ctx context.Context, projectDir, stateFile string, raw []byte, savedAt ...time.Time) ([]byte, error) {
@@ -456,15 +456,15 @@ func (s *Server) sealBrowserStorageStatePayload(ctx context.Context, projectDir,
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return nil, err
 	}
-	aad := browserStorageStateAAD(projectDir, stateFile)
+	var savedAtUnix int64
+	if len(savedAt) > 0 && !savedAt[0].IsZero() {
+		savedAtUnix = savedAt[0].UTC().Unix()
+	}
+	aad := browserStorageStateAAD(projectDir, stateFile, savedAtUnix)
 	sealed := aead.Seal(nil, nonce, raw, aad)
 	wrapped, err := wrapper.WrapKey(ctx, key, aad)
 	if err != nil {
 		return nil, err
-	}
-	var savedAtUnix int64
-	if len(savedAt) > 0 && !savedAt[0].IsZero() {
-		savedAtUnix = savedAt[0].UTC().Unix()
 	}
 	envBytes, err := json.Marshal(sealedBrowserStorageStateEnvelope{
 		Nonce:       base64.RawStdEncoding.EncodeToString(nonce),
@@ -507,7 +507,7 @@ func (s *Server) openBrowserStorageStatePayload(ctx context.Context, projectDir,
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	aad := browserStorageStateAAD(projectDir, stateFile)
+	aad := browserStorageStateAAD(projectDir, stateFile, env.SavedAtUnix)
 	key, err := wrapper.UnwrapKey(ctx, env.Wrapped, aad)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -686,7 +686,7 @@ func (s *Server) handleInternalListBrowserStorageStates(w http.ResponseWriter, r
 			if infoErr != nil {
 				continue
 			}
-			if retention > 0 && info.ModTime().Before(cutoff) {
+			if retention > 0 && (info.ModTime().IsZero() || info.ModTime().Before(cutoff)) {
 				_ = os.Remove(filepath.Join(dirPath, de.Name()))
 				continue
 			}
@@ -746,8 +746,13 @@ func (s *Server) handleInternalGetBrowserStorageState(w http.ResponseWriter, r *
 		writeError(w, http.StatusNotFound, "browser storage state not found")
 		return
 	}
+	payload, sealErr := s.sealBrowserStorageStatePayload(r.Context(), req.ProjectDir, req.StateFile, raw, info.ModTime().UTC())
+	if sealErr != nil {
+		writeError(w, http.StatusInternalServerError, sealErr.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, internalGetBrowserStorageStateResponse{
-		DataBase64: base64.StdEncoding.EncodeToString(raw),
+		DataBase64: base64.StdEncoding.EncodeToString(payload),
 		SavedAt:    info.ModTime().UTC(),
 	})
 }
@@ -963,6 +968,12 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 						if !envSavedAt.IsZero() && (savedAt.IsZero() || envSavedAt.Before(savedAt)) {
 							savedAt = envSavedAt
 						}
+						if !cutoff.IsZero() && (savedAt.IsZero() || savedAt.Before(cutoff)) {
+							delCtx, delCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+							_ = bucket.Delete(delCtx, key)
+							delCancel()
+							return os.ErrNotExist
+						}
 						raw = plain
 						found = true
 					}
@@ -986,6 +997,10 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 				if !envSavedAt.IsZero() && (savedAt.IsZero() || envSavedAt.Before(savedAt)) {
 					savedAt = envSavedAt
 				}
+				if !cutoff.IsZero() && (savedAt.IsZero() || savedAt.Before(cutoff)) {
+					_ = os.Remove(mirrorPath)
+					return os.ErrNotExist
+				}
 				raw = plain
 				found = true
 			} else if strings.Contains(readErr.Error(), "exceeds") {
@@ -1003,28 +1018,61 @@ func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir,
 			fanoutCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 			defer cancel()
 			now := time.Now()
+			type peerStorageStateResult struct {
+				raw     []byte
+				savedAt time.Time
+			}
+			resCh := make(chan peerStorageStateResult, len(peerSlots))
+			var wg sync.WaitGroup
 			for _, slot := range peerSlots {
+				slot := slot
 				target, ok := s.resolveSlotOwner(fanoutCtx, slot, false)
 				if ok && !target.Local && !target.Unavailable && target.PeerAddr != "" && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, now) {
 					continue
 				}
-				var resp internalGetBrowserStorageStateResponse
-				status, err := caller(fanoutCtx, slot, "get-browser-storage-state", internalGetBrowserStorageStateRequest{
-					ProjectDir: projectDir,
-					StateFile:  stateFile,
-				}, &resp, maxBrowserStorageStateEnvelopeBytes)
-				if err != nil || status != http.StatusOK || strings.TrimSpace(resp.DataBase64) == "" {
-					continue
-				}
-				decoded, decErr := base64.StdEncoding.DecodeString(resp.DataBase64)
-				if decErr != nil || len(decoded) > maxBrowserStorageStateBytes {
-					continue
-				}
-				raw = decoded
-				savedAt = resp.SavedAt.UTC()
-				found = true
-				break
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					var resp internalGetBrowserStorageStateResponse
+					status, err := caller(fanoutCtx, slot, "get-browser-storage-state", internalGetBrowserStorageStateRequest{
+						ProjectDir: projectDir,
+						StateFile:  stateFile,
+					}, &resp, maxBrowserStorageStateEnvelopeBytes)
+					if err != nil || status != http.StatusOK || strings.TrimSpace(resp.DataBase64) == "" {
+						return
+					}
+					decoded, decErr := base64.StdEncoding.DecodeString(resp.DataBase64)
+					if decErr != nil || len(decoded) > maxBrowserStorageStateEnvelopeBytes {
+						return
+					}
+					plain, envSavedAt, openErr := s.openBrowserStorageStatePayload(fanoutCtx, projectDir, stateFile, decoded)
+					if openErr != nil {
+						return
+					}
+					peerSavedAt := resp.SavedAt.UTC()
+					if !envSavedAt.IsZero() && (peerSavedAt.IsZero() || envSavedAt.Before(peerSavedAt)) {
+						peerSavedAt = envSavedAt
+					}
+					if !cutoff.IsZero() && (peerSavedAt.IsZero() || peerSavedAt.Before(cutoff)) {
+						return
+					}
+					select {
+					case resCh <- peerStorageStateResult{raw: plain, savedAt: peerSavedAt}:
+					default:
+					}
+				}()
 			}
+			go func() {
+				wg.Wait()
+				close(resCh)
+			}()
+			if res, ok := <-resCh; ok {
+				raw = res.raw
+				savedAt = res.savedAt
+				found = true
+				cancel()
+			}
+			wg.Wait()
 		}
 	}
 	if !found {

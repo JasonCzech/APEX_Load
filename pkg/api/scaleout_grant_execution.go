@@ -2433,7 +2433,9 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			if fanoutDirty {
 				tr.notifyFanoutStateChanged()
 			}
-			tr.notifyPrimaryPromotionWakeWithPendingReason(req.TestID, "post_shakeout_pending", podReason)
+			if req.AsyncDispatch {
+				tr.notifyPrimaryPromotionWakeWithPendingReason(req.TestID, "post_shakeout_pending", podReason)
+			}
 			resp.OutcomeStatus = "PENDING"
 			if latest, ok := tr.GetTest(req.TestID); ok {
 				resp.Test = maskManagedTest(latest)

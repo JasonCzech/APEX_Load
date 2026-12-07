@@ -1626,12 +1626,14 @@ func (tr *TestRunner) reconcileSequentialExecutionPlansFromStore() {
 		}
 		tr.refreshTestProjectionFromStore(item.testID)
 		tr.mu.RLock()
-		test := tr.tests[item.testID]
-		tr.mu.RUnlock()
-		if test == nil {
-			test = &ManagedTest{ID: rec.ID, Status: rec.Status, Error: rec.Error}
+		localTest := tr.tests[item.testID]
+		errText := rec.Error
+		if localTest != nil && strings.TrimSpace(localTest.Error) != "" {
+			errText = localTest.Error
 		}
-		if advErr := tr.advanceExecutionPlanForTestWithTerm(test, rec.Status, item.leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+		tr.mu.RUnlock()
+		testSnap := &ManagedTest{ID: rec.ID, Status: rec.Status, Error: errText}
+		if advErr := tr.advanceExecutionPlanForTestWithTerm(testSnap, rec.Status, item.leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
 			slog.Warn("sequential execution-plan cross-slot advancement failed", "test_id", item.testID, "error", advErr)
 		}
 	}
@@ -1675,6 +1677,11 @@ func (tr *TestRunner) advanceExecutionPlanForTestWithTerm(test *ManagedTest, ter
 		}
 		return termErr
 	}
+	tr.mu.RLock()
+	if live := tr.tests[test.ID]; live == test {
+		test = &ManagedTest{ID: live.ID, Status: live.Status, Error: live.Error}
+	}
+	tr.mu.RUnlock()
 	tr.seqMu.Lock()
 	runID, ok = tr.seqPlanByTest[test.ID]
 	if !ok {

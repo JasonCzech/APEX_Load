@@ -388,10 +388,14 @@ func materializeVerifiedFileAndSidecarFromReader(localPath, expectedSHA256 strin
 		return 0, err
 	}
 	tmpName := tmp.Name()
+	wroteSidecar := false
 	cleanup := true
 	defer func() {
 		if cleanup {
 			_ = os.Remove(tmpName)
+			if wroteSidecar {
+				_ = os.Remove(localPath + sidecarSuffix)
+			}
 		}
 	}()
 	hasher := sha256.New()
@@ -419,6 +423,7 @@ func materializeVerifiedFileAndSidecarFromReader(localPath, expectedSHA256 strin
 		if err := writeAtomicFileBytes(localPath+sidecarSuffix, sidecarBytes, 0o600); err != nil {
 			return 0, err
 		}
+		wroteSidecar = true
 	}
 	if err := os.Rename(tmpName, localPath); err != nil {
 		return 0, err
