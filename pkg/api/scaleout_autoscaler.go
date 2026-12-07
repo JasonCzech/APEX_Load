@@ -664,7 +664,8 @@ func (s *Server) currentControllerScaleStateView(ctx context.Context, live []sto
 	} else if effectiveState.DesiredSlots < 1 {
 		effectiveState.DesiredSlots = 1
 	}
-	desiredReplicas := computeRequiredControllerReplicas(effectiveState, s.effectiveStandbys(), live)
+	activeSlots, _ := s.activeWorkerSlotsContext(ctx)
+	desiredReplicas := computeRequiredControllerReplicasWithActiveSlots(effectiveState, s.effectiveStandbys(), live, activeSlots)
 	if state.HeldDesiredReplicas > desiredReplicas {
 		desiredReplicas = state.HeldDesiredReplicas
 	}
@@ -691,9 +692,42 @@ func nonNilIntSlice(slots []int) []int {
 	return slices.Clone(slots)
 }
 
+func (s *Server) activeWorkerSlotsContext(ctx context.Context) (map[int]bool, error) {
+	if s == nil || s.store == nil {
+		return nil, nil
+	}
+	slotReader, okS := s.store.(highestActiveWorkerSlotReader)
+	if !okS || slotReader == nil {
+		return nil, nil
+	}
+	highestSlot, err := slotReader.HighestActiveWorkerSlotContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if highestSlot < 1 {
+		return nil, nil
+	}
+	limit := min(scaleOutMaxSlotsCap, highestSlot)
+	active := map[int]bool{highestSlot: true}
+	if emptinessReader, okE := s.store.(workerSlotEmptinessReader); okE && emptinessReader != nil {
+		for slot := 1; slot < limit; slot++ {
+			emp, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
+			if checkErr != nil || !emp.WorkEmpty() {
+				active[slot] = true
+			}
+		}
+	}
+	return active, nil
+}
+
 func computeRequiredControllerReplicas(state storage.ControllerScaleState, standbys int, live []storage.ControllerInstanceRecord) int {
+	return computeRequiredControllerReplicasWithActiveSlots(state, standbys, live, nil)
+}
+
+func computeRequiredControllerReplicasWithActiveSlots(state storage.ControllerScaleState, standbys int, live []storage.ControllerInstanceRecord, activeWorkerSlots map[int]bool) int {
 	desiredSlots := max(1, state.DesiredSlots)
 	heldBySlot := make(map[int]bool, len(live))
+	liveExtraSlots := make(map[int]bool)
 	// Never terminate a worker pod still holding a slot >= desiredSlots
 	// (draining, manual-drain, retired, or lowered max_slots) until it finishes
 	// draining and releases its lease.
@@ -704,13 +738,22 @@ func computeRequiredControllerReplicas(state storage.ControllerScaleState, stand
 		}
 		if *inst.ExecutionSlot >= desiredSlots {
 			extraHeld++
+			liveExtraSlots[*inst.ExecutionSlot] = true
 			continue
 		}
 		heldBySlot[*inst.ExecutionSlot] = true
 	}
+	// If a worker pod exited or crashed before relinquishing/recovering active
+	// tests or capacity allocations on a slot >= desiredSlots, retain enough
+	// controller replicas to host a recovery worker on that slot until drained.
+	for slot := range activeWorkerSlots {
+		if slot >= desiredSlots && !liveExtraSlots[slot] {
+			extraHeld++
+		}
+	}
 	inactiveManualRetired := 0
 	for _, slot := range state.ManualDrainSlots {
-		if slot >= 1 && slot < desiredSlots && slices.Contains(state.RetiredSlots, slot) && !heldBySlot[slot] {
+		if slot >= 1 && slot < desiredSlots && slices.Contains(state.RetiredSlots, slot) && !heldBySlot[slot] && !activeWorkerSlots[slot] {
 			inactiveManualRetired++
 		}
 	}
@@ -1182,6 +1225,17 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		s.scaleOutDemandMu.Unlock()
 	}
 
+	activeSlots, activeErr := s.activeWorkerSlotsContext(ctx)
+	if activeErr == nil {
+		for slot := range activeSlots {
+			if slot >= state.DesiredSlots &&
+				!slices.Contains(state.DrainingSlots, slot) &&
+				!slices.Contains(state.ManualDrainSlots, slot) &&
+				!slices.Contains(state.RetiredSlots, slot) {
+				state.DrainingSlots = append(state.DrainingSlots, slot)
+			}
+		}
+	}
 	// 4. Standby pod retirement and Q2 readiness release gate.
 	prevRetiringID := state.RetiringInstanceID
 	prevHeldDesired := state.HeldDesiredReplicas
@@ -1194,7 +1248,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 			}
 		}
 	}
-	requiredReplicas := computeRequiredControllerReplicas(state, standbys, instances)
+	requiredReplicas := computeRequiredControllerReplicasWithActiveSlots(state, standbys, instances, activeSlots)
 	liveCount := len(instances)
 	observedPods := liveCount
 	var kubePods []KubePodRef
@@ -1570,7 +1624,15 @@ func (s *Server) writeControllerScaleOutMetrics(body *strings.Builder) {
 		effectiveState.DesiredSlots = 1
 	}
 	desiredSlots := effectiveState.DesiredSlots
-	requiredReplicas := computeRequiredControllerReplicas(effectiveState, s.effectiveStandbys(), live)
+	activeCtx, activeCancel := context.WithTimeout(context.Background(), time.Second)
+	activeSlots, activeErr := s.activeWorkerSlotsContext(activeCtx)
+	activeCancel()
+	if activeErr != nil {
+		// Skip emitting desired_replicas on transient store failure so we never publish
+		// an understated replica count that omits orphaned active slots.
+		return
+	}
+	requiredReplicas := computeRequiredControllerReplicasWithActiveSlots(effectiveState, s.effectiveStandbys(), live, activeSlots)
 	desiredReplicas := max(requiredReplicas, scaleState.HeldDesiredReplicas)
 	body.WriteString("# HELP apexload_controller_autoscaling Controller fleet autoscaling signal emitted by the admitted primary controller.\n")
 	body.WriteString("# TYPE apexload_controller_autoscaling gauge\n")

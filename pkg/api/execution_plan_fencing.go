@@ -84,6 +84,20 @@ func (tr *TestRunner) executionLeaseTermEnded(term executionLeaseTerm) bool {
 	return known && !current
 }
 
+// requireExecutionLeaseTermCurrent distinguishes an ended lease term
+// (errNotExecutionLeader) from a transient scheduler-lease read failure while
+// local leadership still holds (retryable errStartAdmissionEvidenceStale).
+func (tr *TestRunner) requireExecutionLeaseTermCurrent(term executionLeaseTerm) error {
+	current, known := tr.executionLeaseTermState(term)
+	if current {
+		return nil
+	}
+	if !known {
+		return fmt.Errorf("%w: transient scheduler lease verification error", errStartAdmissionEvidenceStale)
+	}
+	return errNotExecutionLeader
+}
+
 // executionLeaseTermLocallyCurrent is the non-blocking half of the term check.
 // It is safe while tr.mu is held because it consults only leadership's local
 // epoch snapshot. Callers must perform executionLeaseTermCurrent immediately

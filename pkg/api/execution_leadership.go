@@ -137,6 +137,7 @@ type executionLeadership struct {
 	leader              atomic.Bool
 	reconciling         atomic.Bool
 	slotStepDownPending atomic.Bool
+	stepDownMu          sync.Mutex
 
 	// callbackMu guards the ordered leadership-transition callback worker.
 	// Loss cleanup and acquire-time reconciliation share this queue so a loss
@@ -1241,6 +1242,8 @@ func (l *executionLeadership) ReleaseSlotIfRetired(shouldRelease func(slot int) 
 	if l == nil || shouldRelease == nil {
 		return false
 	}
+	l.stepDownMu.Lock()
+	defer l.stepDownMu.Unlock()
 	slot := l.slot()
 	if slot < 1 || !l.leader.Load() {
 		return false

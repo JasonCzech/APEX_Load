@@ -1684,7 +1684,8 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 	}
 	var currentStatus, currentKey, currentPlacement string
 	var currentSlot int
-	if err := tx.QueryRow(`SELECT status, COALESCE(materialization_key, ''), execution_slot, COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`, id).Scan(&currentStatus, &currentKey, &currentSlot, &currentPlacement); err != nil {
+	var currentGen int64
+	if err := tx.QueryRow(`SELECT status, COALESCE(materialization_key, ''), execution_slot, COALESCE(execution_generation, 0), COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`, id).Scan(&currentStatus, &currentKey, &currentSlot, &currentGen, &currentPlacement); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TestStatusTransitionMissing, nil
 		}
@@ -1694,7 +1695,32 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 		return TestStatusTransitionFenced, nil
 	}
 	if slot == 0 {
-		if currentSlot != 0 && currentPlacement != "unbound" && currentPlacement != "bound_idle" && currentPlacement != "granted" {
+		if currentSlot >= 1 && currentPlacement == "in_window" {
+			live, leaseErr := isWorkerSlotLeaseLiveInTransaction(tx, s.db.dialect, currentSlot, currentGen)
+			if leaseErr != nil {
+				return "", leaseErr
+			}
+			if live {
+				return TestStatusTransitionFenced, nil
+			}
+			reclaimRes, reclaimErr := updateMaterializationTestStatus(tx, id, materializationKey, status, endTime, errStr, summary, &currentSlot)
+			if reclaimErr != nil {
+				return "", reclaimErr
+			}
+			if reclaimRes != "" {
+				if err := recordUnconfirmedTerminalArchive(tx, id, status); err != nil {
+					return "", err
+				}
+				if err := finalizeTerminalPlacementAndQuotaTx(tx, id, status); err != nil {
+					return "", err
+				}
+				if err := tx.Commit(); err != nil {
+					return "", err
+				}
+				s.finishPersistedTestHistory(id, status)
+				return reclaimRes, nil
+			}
+		} else if currentSlot != 0 && currentPlacement != "unbound" && currentPlacement != "bound_idle" && currentPlacement != "granted" {
 			return TestStatusTransitionFenced, nil
 		}
 	} else if currentSlot != slot || currentPlacement != "in_window" {
@@ -1704,6 +1730,66 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 		return TestStatusTransitionUnchanged, nil
 	}
 	return TestStatusTransitionFenced, nil
+}
+
+func isWorkerSlotLeaseLiveInTransaction(tx *storeTx, dialect storeDialect, workerSlot int, expectedGen int64) (bool, error) {
+	if tx == nil || workerSlot < 1 {
+		return false, nil
+	}
+	leaseName, err := ExecutionLeaseNameForSlot(workerSlot)
+	if err != nil || leaseName == "" {
+		return false, nil
+	}
+	if dialect == storeDialectPostgres {
+		var (
+			ownerID    string
+			generation int64
+			expiresAt  time.Time
+			dbNow      time.Time
+		)
+		const pgQuery = `WITH locked AS MATERIALIZED (
+			SELECT owner_id, generation, expires_at
+			FROM scheduler_leases
+			WHERE name = ?
+			FOR SHARE
+		)
+		SELECT owner_id, generation, expires_at, clock_timestamp()
+		FROM locked`
+		err := tx.QueryRow(pgQuery, leaseName).Scan(&ownerID, &generation, &expiresAt, &dbNow)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			if tx.fenceDeadlineExceeded() || tx.lockOrStatementTimeoutFromFence(err) {
+				return false, localDeadlineError(err)
+			}
+			return false, err
+		}
+		return strings.TrimSpace(ownerID) != "" && generation > 0 && expiresAt.After(dbNow.UTC()) && (expectedGen <= 0 || generation == expectedGen), nil
+	}
+	var (
+		ownerID    string
+		generation int64
+		expiresAt  time.Time
+	)
+	err = tx.QueryRow(`SELECT owner_id, generation, expires_at FROM scheduler_leases WHERE name = ?`, leaseName).Scan(&ownerID, &generation, &expiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		if tx.fenceDeadlineExceeded() {
+			return false, localDeadlineError(err)
+		}
+		return false, err
+	}
+	dbNow, err := preciseDatabaseTimeContext(context.Background(), tx, dialect)
+	if err != nil {
+		if tx.fenceDeadlineExceeded() {
+			return false, localDeadlineError(err)
+		}
+		return false, fmt.Errorf("read worker-lease database clock: %w", err)
+	}
+	return strings.TrimSpace(ownerID) != "" && generation > 0 && expiresAt.After(dbNow.UTC()) && (expectedGen <= 0 || generation == expectedGen), nil
 }
 
 func (s *SQLiteStore) classifyMaterializationStatusTransition(id, materializationKey, status string) (TestStatusTransitionResult, error) {
@@ -1814,14 +1900,56 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id string,
 	}
 	var current, currentPlacement string
 	var currentSlot int
-	if err := tx.QueryRow(`SELECT status, execution_slot, COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`, id).Scan(&current, &currentSlot, &currentPlacement); err != nil {
+	var currentGen int64
+	if err := tx.QueryRow(`SELECT status, execution_slot, COALESCE(execution_generation, 0), COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`, id).Scan(&current, &currentSlot, &currentGen, &currentPlacement); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TestStatusTransitionMissing, nil
 		}
 		return "", err
 	}
 	if slot == 0 {
-		if currentSlot != 0 && currentPlacement != "unbound" && currentPlacement != "bound_idle" && currentPlacement != "granted" {
+		if currentSlot >= 1 && currentPlacement == "in_window" {
+			live, leaseErr := isWorkerSlotLeaseLiveInTransaction(tx, s.db.dialect, currentSlot, currentGen)
+			if leaseErr != nil {
+				return "", leaseErr
+			}
+			if live {
+				return TestStatusTransitionFenced, nil
+			}
+			reclaimQuery := `UPDATE tests SET status = ?, end_time = ?, error = ?` + summarySet + placementSet + `
+				WHERE id = ? AND execution_slot = ? AND COALESCE(execution_generation, 0) = ? AND COALESCE(placement_state, 'unbound') = 'in_window' AND (status = ? OR status IN ` + activeRunStatusIn + `)`
+			reclaimArgs := joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, currentSlot, currentGen, status}, activeRunStatusArgs)
+			reclaimRes, reclaimErr := tx.Exec(reclaimQuery, reclaimArgs...)
+			if reclaimErr != nil {
+				return "", reclaimErr
+			}
+			reclaimAffected, reclaimAffErr := reclaimRes.RowsAffected()
+			if reclaimAffErr != nil {
+				return "", reclaimAffErr
+			}
+			if reclaimAffected == 1 {
+				if strings.EqualFold(strings.TrimSpace(status), "FAILED") {
+					failedAt := time.Time{}
+					if endTime != nil {
+						failedAt = *endTime
+					}
+					if err := reconcileQueuedScenarioScheduleOccurrenceForTest(tx, id, scenarioScheduleOccurrenceFailed, failedAt, errStr, false); err != nil {
+						return "", fmt.Errorf("reconcile queued scenario occurrence at dead-worker reclaim failure: %w", err)
+					}
+				}
+				if err := recordUnconfirmedTerminalArchive(tx, id, status); err != nil {
+					return "", err
+				}
+				if err := finalizeTerminalPlacementAndQuotaTx(tx, id, status); err != nil {
+					return "", err
+				}
+				if err := tx.Commit(); err != nil {
+					return "", err
+				}
+				s.finishPersistedTestHistory(id, status)
+				return TestStatusTransitionUpdated, nil
+			}
+		} else if currentSlot != 0 && currentPlacement != "unbound" && currentPlacement != "bound_idle" && currentPlacement != "granted" {
 			return TestStatusTransitionFenced, nil
 		}
 	} else if currentSlot != slot || currentPlacement != "in_window" {

@@ -257,3 +257,179 @@ func TestPostgresPhase4ControllerScaleStateAndEmptiness(t *testing.T) {
 		t.Fatalf("expected WorkEmpty=true LiveLease=false after cleanup, got %+v", emptiness)
 	}
 }
+
+func TestPostgresPrimaryReclaimsDeadWorkerInWindowButFencesLiveWorker(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "r11_dead_worker_reclaim")
+	store := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	primaryLeaseName, err := ExecutionLeaseNameForSlot(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerLeaseName, err := ExecutionLeaseNameForSlot(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, term0, err := store.TryAcquireSchedulerLeaseTerm(primaryLeaseName, "primary-reclaim", now, 2*time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("TryAcquireSchedulerLeaseTerm(primary): ok=%v err=%v", ok, err)
+	}
+	ok, term1, err := store.TryAcquireSchedulerLeaseTerm(workerLeaseName, "worker-reclaim-1", now, 2*time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("TryAcquireSchedulerLeaseTerm(worker): ok=%v err=%v", ok, err)
+	}
+
+	proj := &Project{
+		ID:        "proj-r11-reclaim",
+		Name:      "R11 Reclaim",
+		CreatedAt: now,
+	}
+	if err := store.SaveProject(proj); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+
+	matTest := &TestRecord{
+		ID:                 "t-pg-mat-inwindow",
+		RefKey:             "R11-1",
+		ProjectID:          proj.ID,
+		Name:               "PG Mat in-window",
+		Status:             "QUEUED",
+		TotalVUsers:        5,
+		StartTime:          now,
+		Groups:             []any{map[string]any{"name": "g", "vusers": 5}},
+		MaterializationKey: "pg-plan/entry-0",
+	}
+	leaseTest := &TestRecord{
+		ID:          "t-pg-lease-inwindow",
+		RefKey:      "R11-2",
+		ProjectID:   proj.ID,
+		Name:        "PG Lease in-window",
+		Status:      "QUEUED",
+		TotalVUsers: 5,
+		StartTime:   now,
+		Groups:      []any{map[string]any{"name": "g", "vusers": 5}},
+	}
+	superseded := &TestRecord{
+		ID:          "t-pg-superseded-gen-inwindow",
+		RefKey:      "R11-3",
+		ProjectID:   proj.ID,
+		Name:        "PG Superseded gen",
+		Status:      "QUEUED",
+		TotalVUsers: 5,
+		StartTime:   now,
+		Groups:      []any{map[string]any{"name": "g", "vusers": 5}},
+	}
+	targetStatus := map[string]string{
+		matTest.ID:    "SHAKEOUT",
+		leaseTest.ID:  "SHAKEOUT",
+		superseded.ID: "INITIALIZING",
+	}
+	for _, rec := range []*TestRecord{matTest, leaseTest, superseded} {
+		if err := store.SaveTest(rec); err != nil {
+			t.Fatalf("SaveTest(%s): %v", rec.ID, err)
+		}
+		grantID := "grant-" + rec.ID
+		granted, _, err := store.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+			TestID:                   rec.ID,
+			RefKey:                   rec.RefKey,
+			ProjectID:                proj.ID,
+			StartTime:                now,
+			TargetSlot:               1,
+			GrantOwnerID:             term1.OwnerID,
+			GrantGeneration:          term1.Generation,
+			GrantID:                  grantID,
+			ReservedVUsers:           5,
+			WindowStartAt:            now,
+			GlobalMaxConcurrentTests: 10,
+		})
+		if err != nil || !granted {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld(%s): granted=%v err=%v", rec.ID, granted, err)
+		}
+		loaded, err := store.GetTest(rec.ID)
+		if err != nil {
+			t.Fatalf("GetTest(%s): %v", rec.ID, err)
+		}
+		loaded.Status = targetStatus[rec.ID]
+		accepted, err := store.SaveTestStartWithGrantAcceptance(loaded, workerLeaseName, term1.OwnerID, TestStartGrantAcceptance{
+			GrantID:            grantID,
+			ExpectedGeneration: term1.Generation,
+		}, DefaultDeploymentLeaseName, "", "")
+		if err != nil || !accepted {
+			t.Fatalf("SaveTestStartWithGrantAcceptance(%s): accepted=%v err=%v", rec.ID, accepted, err)
+		}
+	}
+
+	endedAt := now.Add(time.Second)
+	matRes, err := store.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(
+		matTest.ID, matTest.MaterializationKey, "FAILED", &endedAt, "premature reclaim",
+		primaryLeaseName, term0.OwnerID, term0.Generation,
+	)
+	if err != nil || matRes != TestStatusTransitionFenced {
+		t.Fatalf("live worker mat transition = (%q, %v), want (%q, nil)", matRes, err, TestStatusTransitionFenced)
+	}
+	leaseRes, err := store.UpdateTestStatusIfActiveAndLeaseHeld(
+		leaseTest.ID, "FAILED", &endedAt, "premature reclaim", primaryLeaseName, term0.OwnerID,
+	)
+	if err != nil || leaseRes != TestStatusTransitionFenced {
+		t.Fatalf("live worker lease transition = (%q, %v), want (%q, nil)", leaseRes, err, TestStatusTransitionFenced)
+	}
+
+	// Expire the worker lease on PostgreSQL database clock -> Primary (slot 0) reclaims matTest.
+	tx, err := store.db.Begin()
+	if err != nil {
+		t.Fatalf("begin expire lease tx: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `SET LOCAL apexload.slot_aware = '1'`); err != nil {
+		tx.Rollback()
+		t.Fatalf("set slot_aware: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE scheduler_leases SET expires_at = clock_timestamp() - interval '1 second' WHERE name = $1`,
+		workerLeaseName,
+	); err != nil {
+		tx.Rollback()
+		t.Fatalf("expire worker lease: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit expire lease tx: %v", err)
+	}
+
+	matRes, err = store.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(
+		matTest.ID, matTest.MaterializationKey, "FAILED", &endedAt, "orphaned worker shakeout",
+		primaryLeaseName, term0.OwnerID, term0.Generation,
+	)
+	if err != nil || matRes != TestStatusTransitionUpdated {
+		t.Fatalf("expired worker mat transition = (%q, %v), want (%q, nil)", matRes, err, TestStatusTransitionUpdated)
+	}
+	// Release worker lease completely (no row) -> Primary (slot 0) reclaims leaseTest.
+	if err := store.ReleaseSchedulerLease(workerLeaseName, term1.OwnerID); err != nil {
+		t.Fatalf("ReleaseSchedulerLease: %v", err)
+	}
+	leaseRes, err = store.UpdateTestStatusIfActiveAndLeaseHeld(
+		leaseTest.ID, "FAILED", &endedAt, "orphaned worker shakeout", primaryLeaseName, term0.OwnerID,
+	)
+	if err != nil || leaseRes != TestStatusTransitionUpdated {
+		t.Fatalf("released worker lease transition = (%q, %v), want (%q, nil)", leaseRes, err, TestStatusTransitionUpdated)
+	}
+
+	// Acquire a new worker generation on slot 1 and ensure Primary can reclaim an older generation row.
+	ok, term2, err := store.TryAcquireSchedulerLeaseTerm(workerLeaseName, "worker-reclaim-2", time.Now().UTC(), 2*time.Minute)
+	if err != nil || !ok || term2.Generation <= term1.Generation {
+		t.Fatalf("TryAcquireSchedulerLeaseTerm(worker-2): ok=%v term2=%+v err=%v", ok, term2, err)
+	}
+	leaseRes, err = store.UpdateTestStatusIfActiveAndLeaseHeld(
+		superseded.ID, "FAILED", &endedAt, "superseded generation reclaim", primaryLeaseName, term0.OwnerID,
+	)
+	if err != nil || leaseRes != TestStatusTransitionUpdated {
+		t.Fatalf("superseded gen lease reclaim = (%q, %v), want (%q, nil)", leaseRes, err, TestStatusTransitionUpdated)
+	}
+	emptiness, err := store.CheckWorkerSlotEmptinessContext(ctx, 1)
+	if err != nil {
+		t.Fatalf("CheckWorkerSlotEmptinessContext: %v", err)
+	}
+	if emptiness.ActiveTests != 0 || emptiness.QuotaReservations != 0 {
+		t.Fatalf("expected ActiveTests=0 QuotaReservations=0 after Primary reclaim, got %+v", emptiness)
+	}
+}

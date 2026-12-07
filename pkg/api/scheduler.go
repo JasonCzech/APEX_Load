@@ -2146,8 +2146,8 @@ func (tr *TestRunner) failRecoveredScenarioScheduleStartForIdentityWithTerm(
 	if tr == nil || tr.scenarioStore == nil || strings.TrimSpace(testID) == "" {
 		return false, nil
 	}
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return false, errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return true, err
 	}
 	tr.mu.RLock()
 	testID = tr.resolveRefKeyLocked(testID)
@@ -2181,7 +2181,11 @@ func (tr *TestRunner) failRecoveredScenarioScheduleStartForIdentityWithTerm(
 		tr.mu.Unlock()
 		return true, nil
 	}
-	failed, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, now, message, "QUEUED", &leaseTerm)
+	expectedStatus := "QUEUED"
+	if test.StartedAt == nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") {
+		expectedStatus = "SHAKEOUT"
+	}
+	failed, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, now, message, expectedStatus, &leaseTerm)
 	tr.mu.Unlock()
 	if failErr != nil {
 		return true, failErr
@@ -2369,15 +2373,29 @@ func isRetryableScheduledRemoteRefusal(err error) bool {
 }
 
 func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID string, dispatchErr error, leaseTerm executionLeaseTerm) {
-	if tr == nil || tr.scenarioStore == nil || strings.TrimSpace(testID) == "" || !tr.executionLeaseTermCurrent(leaseTerm) {
-		return
+	if err := tr.reconcileAsyncScheduledRemoteStartOutcomeErrWithTerm(testID, dispatchErr, leaseTerm); err != nil && !errors.Is(err, errNotExecutionLeader) {
+		slog.Warn("failed to reconcile async scheduled remote start outcome", "test_id", testID, "error", err)
+	}
+}
+
+func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeErrWithTerm(testID string, dispatchErr error, leaseTerm executionLeaseTerm) error {
+	if tr == nil || tr.scenarioStore == nil || strings.TrimSpace(testID) == "" {
+		return nil
+	}
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		if durableBackgroundRetryable(err) || errors.Is(err, errStartAdmissionEvidenceStale) {
+			tr.enqueueTerminalRetryForTerms("schedule-remote-outcome:"+testID, "reconcile async scheduled remote start", func() error {
+				return tr.reconcileAsyncScheduledRemoteStartOutcomeErrWithTerm(testID, dispatchErr, leaseTerm)
+			}, []executionLeaseTerm{leaseTerm})
+		}
+		return err
 	}
 	needsPendingReconcile := false
 	shouldReconcilePending := false
 	apply := func() error {
 		shouldReconcilePending = false
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return nil
+		if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+			return err
 		}
 		tr.refreshTestProjectionFromStore(testID)
 		var gateErr *ScriptShakeoutGateError
@@ -2466,7 +2484,11 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 					}
 					needsPendingReconcile = true
 				} else {
-					if _, fErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(cur, time.Now().UTC(), "remote worker refused scheduled start: "+dispatchErr.Error(), "QUEUED", &leaseTerm); fErr != nil {
+					failReason := firstNonEmpty(strings.TrimSpace(cur.Error), "remote worker voided or exited scheduled start grant")
+					if dispatchErr != nil {
+						failReason = "remote worker refused scheduled start: " + dispatchErr.Error()
+					}
+					if _, fErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(cur, time.Now().UTC(), failReason, "QUEUED", &leaseTerm); fErr != nil {
 						tr.mu.Unlock()
 						return errors.Join(errStartAdmissionEvidenceStale, fErr)
 					}
@@ -2489,8 +2511,8 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 			return err
 		}
 		defer unlockLifecycle()
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return nil
+		if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+			return err
 		}
 		tr.mu.Lock()
 		cur := tr.tests[resolvedID]
@@ -2618,8 +2640,8 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 			return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("persist async scheduled outcome correlation: %w", err))
 		}
 		if !changed {
-			if !tr.executionLeaseTermCurrent(leaseTerm) {
-				return errNotExecutionLeader
+			if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+				return err
 			}
 			current, loadErr := occurrenceStore.GetScenarioScheduleOccurrenceByTestID(resolvedID)
 			if loadErr != nil {
@@ -2648,7 +2670,7 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 
 	if err := apply(); err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
-			return
+			return err
 		}
 		if durableBackgroundRetryable(err) || errors.Is(err, errStartAdmissionEvidenceStale) {
 			tr.enqueueTerminalRetryForTerms("schedule-remote-outcome:"+testID, "reconcile async scheduled remote start", func() error {
@@ -2660,14 +2682,13 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 				}
 				return nil
 			}, []executionLeaseTerm{leaseTerm})
-		} else {
-			slog.Warn("failed to reconcile async scheduled remote start outcome", "test_id", testID, "error", err)
 		}
-		return
+		return err
 	}
 	if shouldReconcilePending {
 		tr.ReconcilePendingTests()
 	}
+	return nil
 }
 
 func scenarioScheduleOccurrenceTestID(occurrenceID string) string {
@@ -2740,13 +2761,20 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	if current.passiveOperationToken != "" {
 		return false, errStartAdmissionEvidenceStale
 	}
+	prevExecutionFence := current.executionFence
+	prevExecutionGeneration := current.executionGeneration
+	reclaimingOrphanedWorker := tr.scaleOutEnabled &&
+		tr.runnerExecutionSlot() == 0 &&
+		current.executionSlot >= 1 &&
+		managedTestEffectivePlacementState(current) == "in_window"
 	if tr.durableExecutionFence {
 		if expectedTerm != nil {
 			if !tr.executionLeaseTermLocallyCurrent(*expectedTerm) {
 				return false, errNotExecutionLeader
 			}
 			if current.executionFence != "" &&
-				(current.executionFence != expectedTerm.ownerID || current.executionGeneration != expectedTerm.generation) {
+				(current.executionFence != expectedTerm.ownerID || current.executionGeneration != expectedTerm.generation) &&
+				!reclaimingOrphanedWorker {
 				return false, errNotExecutionLeader
 			}
 			current.executionFence = expectedTerm.ownerID
@@ -2800,9 +2828,13 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	}
 	current.passiveOperationToken = ""
 	if isStoredTestTransitionCancelled(persistErr) {
+		current.executionFence = prevExecutionFence
+		current.executionGeneration = prevExecutionGeneration
 		return false, nil
 	}
 	if persistErr != nil {
+		current.executionFence = prevExecutionFence
+		current.executionGeneration = prevExecutionGeneration
 		retryErr := fmt.Errorf("persist scheduled test failure: %w", persistErr)
 		slog.Error("failed to persist scheduled test failure; cleanup and notification deferred", "test_id", test.ID, "error", retryErr)
 		tr.enqueueScheduledTestFailureRetry(test, now, message)
@@ -4509,7 +4541,7 @@ func (tr *TestRunner) buildManagedTestForScheduleSweepLockedWithTerm(req CreateT
 		return nil, errNotExecutionLeader
 	}
 	if !tr.managedTestBuildFenceCurrentLocked(revision) {
-		return nil, fmt.Errorf("controller content changed while scheduled run was being compiled; retry next sweep")
+		return nil, fmt.Errorf("%w: controller content changed while scheduled run was being compiled; retry next sweep", errStartAdmissionEvidenceStale)
 	}
 	return test, nil
 }
@@ -4777,7 +4809,7 @@ func (tr *TestRunner) scenarioScheduleConflictSummaryForSweepLocked(schedule *st
 		}
 		quota, quotaOK := projectQuota.quotaFor(preview)
 		if !quotaOK {
-			return "", fmt.Errorf("project quota evidence changed while the scheduled run was evaluated; retry next sweep")
+			return "", fmt.Errorf("%w: project quota evidence changed while the scheduled run was evaluated; retry next sweep", errStartAdmissionEvidenceStale)
 		}
 		if blocked, reason := tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(preview, "", quotaAt, activeSlots, reservationErr, quota); blocked {
 			findings = append(findings, "Quota conflict: "+reason+".")
@@ -4808,7 +4840,7 @@ func (tr *TestRunner) loadScheduleQuotaEvidenceForSweepLocked(leaseTerm executio
 		return quotaAt, nil, reservationErr, projectQuotaEvidence{}, errNotExecutionLeader
 	}
 	if tr.contentRevision != revision {
-		return quotaAt, nil, reservationErr, projectQuotaEvidence{}, fmt.Errorf("controller content changed while scheduled quota evidence was being loaded; retry next sweep")
+		return quotaAt, nil, reservationErr, projectQuotaEvidence{}, fmt.Errorf("%w: controller content changed while scheduled quota evidence was being loaded; retry next sweep", errStartAdmissionEvidenceStale)
 	}
 	return quotaAt, activeSlots, reservationErr, projectQuota, nil
 }

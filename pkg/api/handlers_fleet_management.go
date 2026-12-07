@@ -169,6 +169,9 @@ func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		slog.Warn("failed to rebind slot 0 generator targets after fleet pool creation", "pool_id", req.ID, "error", err)
 	}
+	if req.ExecutionSlot >= 1 {
+		s.rebindSlotGeneratorTargetsBestEffort(r.Context(), req.ExecutionSlot)
+	}
 	s.recordAuditEvent(r, "fleet.pool.create", "success", "fleet_pool", req.ID, "", map[string]any{
 		"name": req.Name, "cloud_provider": req.CloudProvider,
 	})
@@ -435,6 +438,9 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		slog.Warn("failed to rebind slot 0 generator targets after fleet pool update", "pool_id", existing.ID, "error", err)
 	}
+	if oldSlot == existing.ExecutionSlot && existing.ExecutionSlot >= 1 {
+		s.rebindSlotGeneratorTargetsBestEffort(r.Context(), existing.ExecutionSlot)
+	}
 	s.recordAuditEvent(r, "fleet.pool.update", "success", "fleet_pool", existing.ID, "", map[string]any{"name": existing.Name})
 	s.broadcastFleetEvent("pool_updated", map[string]any{"pool_id": existing.ID, "name": existing.Name, "status": existing.Status})
 	pool, err := s.store.GetFleetPool(existing.ID)
@@ -454,23 +460,36 @@ func (s *Server) handleDeleteFleetPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	var err error
+	var (
+		oldPool   *storage.FleetPool
+		err       error
+		notLeader bool
+		leaderErr error
+	)
+	s.slotTopologyMu.Lock()
+	oldPool, _ = s.store.GetFleetPool(id)
 	if fencedDeleter, ok := s.store.(interface {
 		DeleteFleetPoolIfLeaseHeld(context.Context, string, uint64, string) (bool, error)
 	}); ok && s.runner != nil && s.runner.durableExecutionFence {
 		term, termErr := s.runner.captureExecutionLeaseTerm()
 		if termErr != nil {
-			writeNotExecutionLeader(w, "", termErr)
-			return
-		}
-		var held bool
-		held, err = fencedDeleter.DeleteFleetPoolIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
-		if err == nil && !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
-			return
+			notLeader = true
+			leaderErr = termErr
+		} else {
+			var held bool
+			held, err = fencedDeleter.DeleteFleetPoolIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
+			if err == nil && !held {
+				notLeader = true
+				leaderErr = errNotExecutionLeader
+			}
 		}
 	} else {
 		err = s.store.DeleteFleetPool(id)
+	}
+	s.slotTopologyMu.Unlock()
+	if notLeader {
+		writeNotExecutionLeader(w, "", leaderErr)
+		return
 	}
 	if err != nil {
 		if errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
@@ -494,6 +513,13 @@ func (s *Server) handleDeleteFleetPool(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		slog.Warn("failed to rebind slot 0 generator targets after fleet pool deletion", "pool_id", id, "error", err)
+	}
+	if oldPool != nil && oldPool.ExecutionSlot >= 1 {
+		s.rebindSlotGeneratorTargetsBestEffort(r.Context(), oldPool.ExecutionSlot)
+		s.dropPoolTargetsOnSlot(r.Context(), oldPool.ExecutionSlot, dropPoolTargetsRequest{
+			PoolID:            id,
+			ExecutionTargetID: oldPool.ExecutionTargetID,
+		}, oldPool.ExecutionTargetID, false)
 	}
 	s.recordAuditEvent(r, "fleet.pool.delete", "success", "fleet_pool", id, "", nil)
 	s.broadcastFleetEvent("pool_deleted", map[string]any{"pool_id": id})

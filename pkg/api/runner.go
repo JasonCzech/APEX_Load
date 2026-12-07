@@ -442,6 +442,7 @@ type TestRunner struct {
 	terminalRetrying             map[string]struct{}
 	pendingQuotaReleases         map[string]pendingQuotaReleaseRetry
 	quotaRaiseSeq                map[string]uint64
+	quotaKnownUpdatedAtUnixNano  map[string]int64
 	primaryQuotaRaiseSeq         map[string]uint64
 	fanoutStateChanged           func()
 	// stopTeardownRetries records the strongest pending teardown intent per
@@ -2550,6 +2551,7 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 		terminalRetrying:             make(map[string]struct{}),
 		pendingQuotaReleases:         make(map[string]pendingQuotaReleaseRetry),
 		quotaRaiseSeq:                make(map[string]uint64),
+		quotaKnownUpdatedAtUnixNano:  make(map[string]int64),
 		stopTeardownRetries:          make(map[string]stopTeardownRetryIntent),
 		fleetStore:                   store,
 		execution:                    localExecutionBackend{},

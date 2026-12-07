@@ -1240,6 +1240,10 @@ func requestMaxBodyBytes(r *http.Request) int64 {
 		routePathTemplateMatches("/api/v1/monitoring/collectors/{id}/heartbeat", r.URL.Path) {
 		return maxCollectorHeartbeatBytes
 	}
+	if r != nil && r.Method == http.MethodPost && r.URL != nil && strings.HasPrefix(r.URL.Path, "/internal/v1/commands/") {
+		cmd := strings.TrimPrefix(r.URL.Path, "/internal/v1/commands/")
+		return internalPeerCommandMaxBodyBytes(cmd)
+	}
 	// An explicit per-route MaxBodyBytes is authoritative — it may tighten the
 	// default (most import routes) OR raise it for a route that legitimately needs
 	// a larger body (e.g. streamed library archive imports up to ~512 MiB).

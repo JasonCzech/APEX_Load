@@ -5262,3 +5262,250 @@ func TestPhase5Round10ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+type r11TransientLeaseErrStore struct {
+	*wp32LaunchSlotStore
+	failLeaseRead atomic.Bool
+}
+
+func (s *r11TransientLeaseErrStore) GetSchedulerLease(name string) (*storage.SchedulerLease, error) {
+	if s.failLeaseRead.Load() {
+		return nil, errors.New("transient lease db failure")
+	}
+	return s.wp32LaunchSlotStore.GetSchedulerLease(name)
+}
+
+func TestPhase5Round11ReviewRegressions(t *testing.T) {
+	t.Run("Domain 1 High 1: requestMaxBodyBytes honors 16 MiB cap for attach-import-draft-attestation", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/attach-import-draft-attestation", nil)
+		got := requestMaxBodyBytes(req)
+		if got != 16<<20 {
+			t.Fatalf("requestMaxBodyBytes = %d, want %d", got, 16<<20)
+		}
+	})
+
+	t.Run("Domain 1 High 2: getPeerWSHTTPTransport forces HTTP/1.1 with ALPN http/1.1", func(t *testing.T) {
+		s := &Server{}
+		wsTr, err := s.getPeerWSHTTPTransport()
+		if err != nil {
+			t.Fatalf("getPeerWSHTTPTransport: %v", err)
+		}
+		if wsTr.ForceAttemptHTTP2 {
+			t.Fatal("expected ForceAttemptHTTP2 == false on peer WS transport")
+		}
+		if wsTr.TLSNextProto == nil || len(wsTr.TLSNextProto) != 0 {
+			t.Fatalf("expected non-nil empty TLSNextProto map to disable h2 ALPN, got %#v", wsTr.TLSNextProto)
+		}
+		if wsTr.TLSClientConfig == nil || !slices.Equal(wsTr.TLSClientConfig.NextProtos, []string{"http/1.1"}) {
+			t.Fatalf("TLSClientConfig.NextProtos = %v, want [http/1.1]", wsTr.TLSClientConfig)
+		}
+	})
+
+	t.Run("Domain 1 High 3 & Medium 1: scenario CRUD and ruleset/library assignment routes classify as routeClassPrimary", func(t *testing.T) {
+		moved := []string{
+			"POST /api/v1/scenarios",
+			"PUT /api/v1/scenarios/{id}",
+			"DELETE /api/v1/scenarios/{id}",
+			"POST /api/v1/correlation-rulesets/{id}/apply-to-script",
+			"PUT /api/v1/scenarios/{id}/library-assignment",
+			"PUT /api/v1/scripts/{id}/library-assignment",
+		}
+		for _, key := range moved {
+			spec, ok := routeClassificationTable[key]
+			if !ok || spec.Class != routeClassPrimary {
+				t.Fatalf("route %q spec = (%#v, %v), want routeClassPrimary", key, spec, ok)
+			}
+			if routeClassificationAnySet[key] {
+				t.Fatalf("route %q must not remain in routeClassificationAnySet", key)
+			}
+		}
+	})
+
+	t.Run("Domain 2 Critical 1: ReleaseSlotIfRetired serializes concurrent step-downs via stepDownMu", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r11-d2-crit1.db"))
+		l := newSlotExecutionLeadership(store, "worker-1", 1)
+		l.tick()
+		defer l.relinquish()
+		if l.slot() != 1 || !l.IsLeader() {
+			t.Fatalf("expected active leader on slot 1, got slot=%d leader=%v", l.slot(), l.IsLeader())
+		}
+
+		entered := make(chan struct{})
+		releaseGate := make(chan struct{})
+		secondEntered := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+
+		go func() {
+			defer wg.Done()
+			l.ReleaseSlotIfRetired(func(slot int) bool {
+				close(entered)
+				<-releaseGate
+				return true
+			})
+		}()
+		<-entered
+		if !l.SlotStepDownPending() {
+			t.Fatal("expected SlotStepDownPending() == true while first step-down predicate is in flight")
+		}
+		go func() {
+			defer wg.Done()
+			l.ReleaseSlotIfRetired(func(slot int) bool {
+				close(secondEntered)
+				return false
+			})
+		}()
+
+		select {
+		case <-secondEntered:
+			t.Fatal("concurrent ReleaseSlotIfRetired entered callback before first completed")
+		case <-time.After(40 * time.Millisecond):
+		}
+		if !l.SlotStepDownPending() {
+			t.Fatal("concurrent ReleaseSlotIfRetired clobbered SlotStepDownPending")
+		}
+		close(releaseGate)
+		wg.Wait()
+		if l.SlotStepDownPending() {
+			t.Fatal("expected SlotStepDownPending() == false after ReleaseSlotIfRetired finished")
+		}
+	})
+
+	t.Run("Domain 2 High 4: requireExecutionLeaseTermCurrent treats transient lease read error as retryable", func(t *testing.T) {
+		base := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r11-d2-h4.db"))
+		store := &r11TransientLeaseErrStore{wp32LaunchSlotStore: base}
+		l := newExecutionLeadership(store, "p0")
+		l.tick()
+		defer l.relinquish()
+		runner := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(l))
+		runner.durableExecutionFence = true
+		term, err := runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatalf("captureExecutionLeaseTerm: %v", err)
+		}
+		store.failLeaseRead.Store(true)
+		if !runner.executionLeaseTermEnded(term) {
+			// Expected: transient read failure must not look permanently ended while locally current.
+		} else {
+			t.Fatal("executionLeaseTermEnded returned true on transient GetSchedulerLease error while locally current")
+		}
+		reqErr := runner.requireExecutionLeaseTermCurrent(term)
+		if !errors.Is(reqErr, errStartAdmissionEvidenceStale) || errors.Is(reqErr, errNotExecutionLeader) {
+			t.Fatalf("requireExecutionLeaseTermCurrent = %v, want errStartAdmissionEvidenceStale without errNotExecutionLeader", reqErr)
+		}
+	})
+
+	t.Run("Domain 2 High 6: RaiseSeq==0 blocks stale quota shrink and ambiguous reserve bumps worker seq", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r11-d2-h6.db"))
+		srv := NewServer(ServerConfig{Store: store, HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
+		srv.leadership.mu.Lock()
+		srv.leadership.leader.Store(true)
+		srv.leadership.leaseName = storage.ExecutionLeaseName
+		srv.leadership.mu.Unlock()
+		srv.runner.recordPrimaryQuotaRaiseSeq("t-q-seq", 2)
+
+		// RaiseSeq == 0 must still be rejected once primaryQuotaRaiseSeqFor > 0.
+		bodyZero, _ := json.Marshal(releaseRunQuotaRequest{
+			TestID: "t-q-seq", TargetReservedVUsers: 10, FloorVUsers: 10, RaiseSeq: 0,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/release-run-quota", bytes.NewReader(bodyZero))
+		w := httptest.NewRecorder()
+		srv.handleInternalReleaseRunQuota(w, req)
+		var resp runQuotaResponse
+		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Accepted || resp.ErrorCode != "reservation_conflict" {
+			t.Fatalf("RaiseSeq=0 response = %+v, want reservation_conflict", resp)
+		}
+
+		// Verify ambiguous reserve RPC error advances worker quotaRaiseSeq.
+		wLease := newSlotExecutionLeadership(store, "w1", 1)
+		wLease.tick()
+		defer wLease.relinquish()
+		wRunner := &TestRunner{
+			scaleOutEnabled: true,
+			leadership:      wLease,
+			quotaRaiseSeq:   map[string]uint64{"t-q-worker": 1},
+			peerCommandCaller: func(context.Context, int, string, any, any, int64) (int, error) {
+				return http.StatusServiceUnavailable, errors.New("timeout")
+			},
+		}
+		_, ambErr := wRunner.reserveRuntimeQuotaOffLock(context.Background(), "t-q-worker", 10, nil, 25, nil)
+		if ambErr == nil {
+			t.Fatal("expected error from ambiguous reserve RPC")
+		}
+		if got := wRunner.quotaRaiseSeq["t-q-worker"]; got != 2 {
+			t.Fatalf("quotaRaiseSeq after ambiguous RPC = %d, want 2", got)
+		}
+	})
+
+	t.Run("Domain 2 High 7: orphaned active worker slots keep controller replica budget even with zero standbys", func(t *testing.T) {
+		state := storage.ControllerScaleState{DesiredSlots: 1}
+		slot0 := 0
+		live := []storage.ControllerInstanceRecord{{ID: "primary-0", ExecutionSlot: &slot0}}
+		got := computeRequiredControllerReplicasWithActiveSlots(state, 0, live, map[int]bool{2: true})
+		if got < 2 {
+			t.Fatalf("computeRequiredControllerReplicasWithActiveSlots = %d, want >= 2 to host orphaned slot 2", got)
+		}
+	})
+
+	t.Run("Domain 3 High 1 & High 2: archived pending head test fails instead of stalling promotion queue", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r11-d3-arch.db"))
+		l := newExecutionLeadership(store, "p0")
+		l.tick()
+		defer l.relinquish()
+		runner := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(l))
+		runner.scaleOutEnabled = true
+		runner.durableExecutionFence = true
+		term, err := runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		if err := store.SaveScenario(&storage.Scenario{
+			ID: "sc-archived", Name: "Archived", Duration: "1m", ProjectID: storage.DefaultProjectID, CreatedAt: now, UpdatedAt: now,
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		scObj, _, err := store.GetScenario("sc-archived")
+		if err != nil || scObj == nil {
+			t.Fatalf("GetScenario(sc-archived): sc=%v err=%v", scObj, err)
+		}
+		if changed, err := store.SetObjectArchived("scenario", scObj.ID, scObj.UpdatedAt, true); err != nil || !changed {
+			t.Fatalf("SetObjectArchived: changed=%v err=%v", changed, err)
+		}
+		rec := &storage.TestRecord{
+			ID:        "t-pending-archived",
+			RefKey:    "RUN-1101",
+			ProjectID: storage.DefaultProjectID,
+			ScenarioID: "sc-archived",
+			Status:    "PENDING",
+			Duration:  30,
+			StartTime: now,
+		}
+		if err := store.SQLiteStore.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		runner.tests[rec.ID] = &ManagedTest{
+			ID:            rec.ID,
+			RefKey:        rec.RefKey,
+			ProjectID:     rec.ProjectID,
+			ScenarioID:    "sc-archived",
+			Status:        "PENDING",
+			PendingSince:  &now,
+			PendingReason: "quota",
+			Duration:      30 * time.Second,
+			CreatedAt:     now,
+		}
+		if err := runner.promotePendingTestsWithTerm(term); err != nil {
+			t.Fatalf("promotePendingTestsWithTerm: %v", err)
+		}
+		runner.mu.RLock()
+		gotStatus := runner.tests[rec.ID].Status
+		runner.mu.RUnlock()
+		if gotStatus != "FAILED" {
+			t.Fatalf("archived pending test status = %q, want FAILED so queue advances", gotStatus)
+		}
+	})
+}

@@ -692,34 +692,42 @@ func classifyFleetPoolRebindError(err error) (int, error) {
 	}
 }
 
-func (s *Server) executionTargetStillOwnedBySlot(targetID string, slot int) bool {
+func (s *Server) executionTargetOwnedBySlotState(targetID string, slot int) (owned bool, known bool) {
 	targetID = strings.TrimSpace(targetID)
 	if s == nil || s.store == nil || targetID == "" {
-		return false
+		return false, true
 	}
 	targetStore, ok := s.store.(storage.ExecutionTargetStore)
 	if !ok || targetStore == nil {
-		return false
+		return false, true
 	}
 	et, err := targetStore.GetExecutionTarget(targetID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return false
+			return false, true
 		}
+		return false, false
+	}
+	if et == nil {
+		return false, true
+	}
+	if strings.EqualFold(strings.TrimSpace(et.Status), "disabled") {
+		return false, true
+	}
+	if et.ConnectivityMode != storage.ConnectivityReverse {
+		return false, true
+	}
+	return et.ExecutionSlot == slot, true
+}
+
+func (s *Server) executionTargetStillOwnedBySlot(targetID string, slot int) bool {
+	owned, known := s.executionTargetOwnedBySlotState(targetID, slot)
+	if !known {
 		// Fail closed on transient storage errors so live reverse generator sessions
 		// are not spuriously disconnected while ownership cannot be disproved.
 		return true
 	}
-	if et == nil {
-		return false
-	}
-	if strings.EqualFold(strings.TrimSpace(et.Status), "disabled") {
-		return false
-	}
-	if et.ConnectivityMode != storage.ConnectivityReverse {
-		return false
-	}
-	return et.ExecutionSlot == slot
+	return owned
 }
 
 func (s *Server) dropPoolTargetsOnSlot(ctx context.Context, oldSlot int, dropReq dropPoolTargetsRequest, retryTargetID string, guardSlotOwnership bool) {
@@ -748,8 +756,12 @@ func (s *Server) dropPoolTargetsOnSlot(ctx context.Context, oldSlot int, dropReq
 	if needsRetry && s.runner != nil {
 		retryKey := "drop-pool-targets:" + dropReq.PoolID + ":" + dropReq.ExecutionTargetID + ":" + strconv.Itoa(oldSlot)
 		s.runner.enqueueTermFencedRetry(retryKey, "drop pool targets on owning slot", func() error {
-			if guardSlotOwnership && retryTargetID != "" && s.executionTargetStillOwnedBySlot(retryTargetID, oldSlot) {
-				return nil
+			if guardSlotOwnership && retryTargetID != "" {
+				if owned, known := s.executionTargetOwnedBySlotState(retryTargetID, oldSlot); !known {
+					return errStartAdmissionEvidenceStale
+				} else if owned {
+					return nil
+				}
 			}
 			latest := s.resolveTargetForSlot(context.Background(), oldSlot, false, false, true)
 			if latest.Local {

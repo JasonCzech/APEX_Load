@@ -550,13 +550,15 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 			}
 			if quotaAdj.applied {
 				options.inheritedQuota = &runtimeQuotaAdjustment{
-					applied:             true,
-					testID:              preview.TestID,
-					previousReserved:    quotaAdj.previousReserved,
-					previousWindowEnd:   cloneTimePtr(quotaAdj.previousWindowEnd),
-					usedPrimaryRPC:      quotaAdj.usedPrimaryRPC,
-					workerSlot:          quotaAdj.workerSlot,
-					executionGeneration: quotaAdj.executionGeneration,
+					applied:                true,
+					testID:                 preview.TestID,
+					previousReserved:       quotaAdj.previousReserved,
+					previousWindowEnd:      cloneTimePtr(quotaAdj.previousWindowEnd),
+					usedPrimaryRPC:         quotaAdj.usedPrimaryRPC,
+					workerSlot:             quotaAdj.workerSlot,
+					executionGeneration:    quotaAdj.executionGeneration,
+					raiseSeq:               quotaAdj.raiseSeq,
+					knownUpdatedAtUnixNano: quotaAdj.knownUpdatedAtUnixNano,
 				}
 			}
 		}

@@ -5,6 +5,7 @@ package api
 // entry that may have been active when the prior controller stopped.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -1067,7 +1068,22 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 			}
 		}
 		return tr.failRecoveredSequentialEntry(action, "recovered test stayed QUEUED without active placement")
-	case "INITIALIZING", "RUNNING", "PAUSED", "PENDING", "RESERVED", "SCHEDULED", "SHAKEOUT", "SHAKEOUT_REVIEW", "STOPPING":
+	case "SHAKEOUT", "INITIALIZING":
+		if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && action.test.executionSlot >= 1 && managedTestEffectivePlacementState(action.test) == "in_window" {
+			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), action.test.executionSlot, action.test.executionGeneration)
+			if leaseErr != nil {
+				return errors.Join(errStartAdmissionEvidenceStale, leaseErr)
+			}
+			if !active {
+				causeMsg := "worker controller lost slot lease during " + strings.ToLower(strings.TrimSpace(action.test.Status))
+				if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.test.ID, causeMsg, action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
+					return stagedTestCleanupFailedError{cause: errors.New(causeMsg), cleanup: cleanupErr}
+				}
+				return tr.failRecoveredSequentialEntry(action, "recovered test orphaned after worker controller lost slot lease")
+			}
+		}
+		return nil
+	case "RUNNING", "PAUSED", "PENDING", "RESERVED", "SCHEDULED", "SHAKEOUT_REVIEW", "STOPPING":
 		return nil
 	default:
 		return tr.failRecoveredSequentialEntry(action, "recovered test has unsupported status "+action.test.Status)

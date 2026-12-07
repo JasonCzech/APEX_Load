@@ -120,8 +120,14 @@ func (tr *TestRunner) recoverQueuedCIRunWithTerm(id string, term executionLeaseT
 }
 
 func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity queuedStartRecoveryIdentity, term executionLeaseTerm) error {
-	if tr == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil {
 		return errNotExecutionLeader
+	}
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		if errors.Is(err, errStartAdmissionEvidenceStale) {
+			tr.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id, identity, term)
+		}
+		return err
 	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
@@ -135,6 +141,7 @@ func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity 
 	shakeoutReview := strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW")
 	shakeoutReviewSummary := strings.TrimSpace(test.Error)
 	execSlot := test.executionSlot
+	execGen := test.executionGeneration
 	remoteShakeout := tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 	tr.mu.RUnlock()
 	if err != nil {
@@ -152,13 +159,16 @@ func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity 
 		shakeoutReview = strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW")
 		shakeoutReviewSummary = strings.TrimSpace(test.Error)
 		execSlot = test.executionSlot
+		execGen = test.executionGeneration
 		remoteShakeout = tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 		tr.mu.RUnlock()
 		if remoteShakeout && !hasPendingShakeoutOutcome {
-			if tr.isRemoteWorkerInWindowLeaseActive(context.Background(), execSlot) {
+			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), execSlot, execGen)
+			if leaseErr != nil || active {
+				tr.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id, identity, term)
 				return errStartAdmissionEvidenceStale
 			}
-			return nil
+			return tr.failCIRunBeforeExecutionForIdentityWithTerm(id, "controller recovered a queued CI script shakeout orphaned after worker controller lost slot lease", true, &term, &identity)
 		}
 	}
 	if shakeoutReview {
@@ -480,8 +490,11 @@ func (tr *TestRunner) runQueuedCIRecoveryCoordinator(term executionLeaseTerm, wa
 // startup scan remains CI-only—so an unrelated manually queued row is never
 // started implicitly.
 func (tr *TestRunner) recoverQueuedStartWithTerm(id string, term executionLeaseTerm) error {
-	if tr == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil {
 		return errNotExecutionLeader
+	}
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
@@ -494,8 +507,11 @@ func (tr *TestRunner) recoverQueuedStartWithTerm(id string, term executionLeaseT
 }
 
 func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity queuedStartRecoveryIdentity, term executionLeaseTerm) error {
-	if tr == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil {
 		return errNotExecutionLeader
+	}
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
@@ -509,6 +525,7 @@ func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity 
 	hasPendingShakeoutOutcome := test.pendingScriptShakeoutOutcome != nil
 	shakeoutReviewSummary := test.Error
 	execSlot := test.executionSlot
+	execGen := test.executionGeneration
 	remoteShakeout := tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 	tr.mu.RUnlock()
 	if ciMetadataErr == nil {
@@ -526,12 +543,33 @@ func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity 
 		hasPendingShakeoutOutcome = test.pendingScriptShakeoutOutcome != nil
 		shakeoutReviewSummary = test.Error
 		execSlot = test.executionSlot
+		execGen = test.executionGeneration
 		remoteShakeout = tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 		tr.mu.RUnlock()
 		if remoteShakeout && !hasPendingShakeoutOutcome {
-			if tr.isRemoteWorkerInWindowLeaseActive(context.Background(), execSlot) {
+			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), execSlot, execGen)
+			if leaseErr != nil || active {
 				return errStartAdmissionEvidenceStale
 			}
+			causeMsg := "worker controller lost slot lease during script shakeout"
+			if correlated, terminalErr := tr.failRecoveredScenarioScheduleStartForIdentityWithTerm(id, errors.New(causeMsg), &identity, term); correlated {
+				return terminalErr
+			}
+			now := time.Now().UTC()
+			tr.mu.Lock()
+			cur := tr.tests[id]
+			if cur != nil && identity.matches(cur) && cur.StartedAt == nil && strings.EqualFold(strings.TrimSpace(cur.Status), "SHAKEOUT") {
+				failed, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(cur, now, causeMsg, "SHAKEOUT", &term)
+				tr.mu.Unlock()
+				if failErr != nil {
+					return failErr
+				}
+				if failed {
+					return nil
+				}
+				return errStartAdmissionEvidenceStale
+			}
+			tr.mu.Unlock()
 			return nil
 		}
 	}

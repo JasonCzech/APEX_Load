@@ -1254,6 +1254,31 @@ func (s *Server) getPeerHTTPTransport() (*http.Transport, error) {
 	return s.peerTransport, s.peerTransportErr
 }
 
+func (s *Server) getPeerWSHTTPTransport() (*http.Transport, error) {
+	s.peerWSTransportOnce.Do(func() {
+		base, err := s.getPeerHTTPTransport()
+		if err != nil {
+			s.peerWSTransportErr = err
+			return
+		}
+		tr := base.Clone()
+		tr.ForceAttemptHTTP2 = false
+		tr.TLSNextProto = make(map[string]func(authority string, c *tls.Conn) http.RoundTripper)
+		if tr.TLSClientConfig != nil {
+			tlsCfg := tr.TLSClientConfig.Clone()
+			tlsCfg.NextProtos = []string{"http/1.1"}
+			tr.TLSClientConfig = tlsCfg
+		} else {
+			tr.TLSClientConfig = &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				NextProtos: []string{"http/1.1"},
+			}
+		}
+		s.peerWSTransport = tr
+	})
+	return s.peerWSTransport, s.peerWSTransportErr
+}
+
 func (s *Server) getPeerLongHTTPTransport() (*http.Transport, error) {
 	s.peerLongTransportOnce.Do(func() {
 		timeout := peerHeaderTimeoutFromEnv()
@@ -1351,7 +1376,9 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 	if r != nil {
 		method = r.Method
 	}
-	if isLongForwardedSyncRouteForMethod(method, routeKey) {
+	if isWebSocketUpgradeRequest(r) {
+		tr, trErr = s.getPeerWSHTTPTransport()
+	} else if isLongForwardedSyncRouteForMethod(method, routeKey) {
 		tr, trErr = s.getPeerLongHTTPTransport()
 	} else {
 		tr, trErr = s.getPeerHTTPTransport()

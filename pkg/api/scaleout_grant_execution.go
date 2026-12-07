@@ -283,16 +283,39 @@ func (tr *TestRunner) notifyPrimaryPromotionWakeWithTerminalError(testID string,
 		return
 	}
 	slot := tr.runnerExecutionSlot()
+	trimmedErr := strings.TrimSpace(terminalError)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		var resp map[string]any
-		_, _ = tr.peerCommandCaller(ctx, 0, "promotion-wake", promotionWakeRequest{
+		req := promotionWakeRequest{
 			TestID:        testID,
 			ExecutionSlot: slot,
 			Reason:        reason,
-			TerminalError: strings.TrimSpace(terminalError),
-		}, &resp, internalCommandMaxBodyBytes)
+			TerminalError: trimmedErr,
+		}
+		backoffs := []time.Duration{0, 100 * time.Millisecond, 250 * time.Millisecond}
+		for attempt, delay := range backoffs {
+			if delay > 0 {
+				timer := time.NewTimer(delay)
+				timerC := timer.C
+				<-timerC
+				timer.Stop()
+			}
+			tr.mu.RLock()
+			shuttingDown := tr.shuttingDown
+			tr.mu.RUnlock()
+			if shuttingDown || !tr.holdsExecutionLeadership() {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			var resp map[string]any
+			status, err := tr.peerCommandCaller(ctx, 0, "promotion-wake", req, &resp, internalCommandMaxBodyBytes)
+			cancel()
+			if err == nil && status < http.StatusInternalServerError && status != http.StatusServiceUnavailable {
+				return
+			}
+			if attempt+1 == len(backoffs) {
+				slog.Warn("worker promotion-wake notification to primary failed after retries", "test_id", testID, "reason", reason, "status", status, "error", err)
+			}
+		}
 	}()
 }
 
@@ -483,20 +506,20 @@ func (tr *TestRunner) resolveTestIDByRef(id string) string {
 	return tr.resolveRefKeyLocked(id)
 }
 
-func (tr *TestRunner) isRemoteWorkerInWindowLeaseActive(ctx context.Context, slot int) bool {
+func (tr *TestRunner) remoteWorkerInWindowLeaseActiveState(ctx context.Context, slot int, expectedGen uint64) (bool, error) {
 	if tr == nil || !tr.scaleOutEnabled || slot < 1 || slot == tr.runnerExecutionSlot() || tr.testStore == nil {
-		return false
+		return false, nil
 	}
 	leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
 	if err != nil || leaseName == "" {
-		return false
+		return false, nil
 	}
 	type leaseReader interface {
 		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)
 	}
 	reader, ok := tr.testStore.(leaseReader)
 	if !ok || reader == nil {
-		return false
+		return false, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -510,7 +533,17 @@ func (tr *TestRunner) isRemoteWorkerInWindowLeaseActive(ctx context.Context, slo
 		state, found, readErr = reader.SchedulerLeaseStateContext(ctx, leaseName)
 		return readErr
 	})
-	return readErr == nil && found && !state.Expired && strings.TrimSpace(state.OwnerID) != "" && state.Generation > 0
+	if readErr != nil {
+		return false, readErr
+	}
+	active := found && !state.Expired && strings.TrimSpace(state.OwnerID) != "" && state.Generation > 0 &&
+		(expectedGen == 0 || state.Generation == expectedGen)
+	return active, nil
+}
+
+func (tr *TestRunner) isRemoteWorkerInWindowLeaseActive(ctx context.Context, slot int) bool {
+	active, err := tr.remoteWorkerInWindowLeaseActiveState(ctx, slot, 0)
+	return err == nil && active
 }
 
 func (tr *TestRunner) issueGrantForRemoteSlot(
@@ -528,6 +561,9 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 	}
 	id = tr.resolveTestIDByRef(id)
 	if err := tr.validateRetiredExecution(id, opts.PreparationID); err != nil {
+		return nil, nil, err
+	}
+	if err := tr.checkManagedTestArchivedExecutionByID(id); err != nil {
 		return nil, nil, err
 	}
 	if err := tr.validateCIRunPolicyForStart(id); err != nil {
@@ -555,6 +591,7 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			return nil, nil, evErr
 		}
 		if err := tr.validateCIRunPolicyForStartAtProjectRevision(id, evidence.launchWindow.projectQuota.updatedAt); err != nil {
+			preflightErr = err
 			if errors.Is(err, errStartAdmissionEvidenceStale) {
 				continue
 			}
@@ -2559,7 +2596,7 @@ func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immed
 			if resp.ErrorCode == "execution_term_ended" {
 				s.runner.refreshTestProjectionFromStore(c.testID)
 			}
-			if (resp.RefusedPreWindow || resp.ErrorCode != "" || resp.DeferToPendingReason != "") &&
+			if !resp.CommittedInWindow && (resp.RefusedPreWindow || resp.ErrorCode != "" || resp.DeferToPendingReason != "") &&
 				resp.ErrorCode != "no_usable_generator" && resp.DeferToPendingReason == "" {
 				s.runner.notifyPrimaryPromotionWake(c.testID, "worker_grant_poll")
 			}

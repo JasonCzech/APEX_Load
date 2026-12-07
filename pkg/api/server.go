@@ -455,6 +455,9 @@ type Server struct {
 	peerTransportOnce        sync.Once
 	peerTransport            *http.Transport
 	peerTransportErr         error
+	peerWSTransportOnce      sync.Once
+	peerWSTransport          *http.Transport
+	peerWSTransportErr       error
 	peerLongTransportOnce    sync.Once
 	peerLongTransport        *http.Transport
 	peerLongTransportErr     error

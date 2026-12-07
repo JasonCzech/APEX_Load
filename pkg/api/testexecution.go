@@ -2700,16 +2700,7 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 	if !testexec.IsStartableTestStatus(test.Status) {
 		return nil, testexec.StartableTestStatusError(test.Status)
 	}
-	archiveScripts := []string{}
-	for _, group := range test.Groups {
-		archiveScripts = append(archiveScripts, group.ScriptID)
-	}
-	archiveScripts = append(archiveScripts, storage.ExecutionSourceScriptIDs(test.MaterializationKey)...)
-	// Only a scenario the run chose stops it when archived.
-	archiveScenario := ""
-	if storage.ScenarioChosenByRun(test.ScenarioID, test.ScenarioAutoAssigned) {
-		archiveScenario = test.ScenarioID
-	}
+	archiveScenario, archiveScripts := archivedExecutionInputs(test)
 	if err := tr.checkArchivedExecution(archiveScenario, archiveScripts); err != nil {
 		return nil, err
 	}
@@ -2949,6 +2940,10 @@ func (tr *TestRunner) reconcileStaleMaterializedScheduleOccurrences() {
 		switch strings.ToUpper(strings.TrimSpace(test.Status)) {
 		case "PENDING", "FAILED", "ABORTED", "SHAKEOUT_REVIEW":
 			candidates = append(candidates, id)
+		case "QUEUED":
+			if ps := managedTestEffectivePlacementState(test); ps == "unbound" || ps == "bound_idle" {
+				candidates = append(candidates, id)
+			}
 		}
 	}
 	tr.mu.RUnlock()
@@ -7319,8 +7314,40 @@ const (
 	pendingPromotionRetryMaxBackoff     = time.Second
 )
 
+func archivedExecutionInputs(test *ManagedTest) (string, []string) {
+	if test == nil {
+		return "", nil
+	}
+	archiveScripts := make([]string, 0, len(test.Groups)+2)
+	for _, group := range test.Groups {
+		archiveScripts = append(archiveScripts, group.ScriptID)
+	}
+	archiveScripts = append(archiveScripts, storage.ExecutionSourceScriptIDs(test.MaterializationKey)...)
+	archiveScenario := ""
+	if storage.ScenarioChosenByRun(test.ScenarioID, test.ScenarioAutoAssigned) {
+		archiveScenario = test.ScenarioID
+	}
+	return archiveScenario, archiveScripts
+}
+
+func (tr *TestRunner) checkManagedTestArchivedExecutionByID(id string) error {
+	if tr == nil || strings.TrimSpace(id) == "" {
+		return nil
+	}
+	tr.mu.RLock()
+	resolvedID := tr.resolveRefKeyLocked(id)
+	test := tr.tests[resolvedID]
+	if test == nil {
+		tr.mu.RUnlock()
+		return nil
+	}
+	archiveScenario, archiveScripts := archivedExecutionInputs(test)
+	tr.mu.RUnlock()
+	return tr.checkArchivedExecution(archiveScenario, archiveScripts)
+}
+
 func (tr *TestRunner) enqueuePendingPromotionRetryWithTerm(term executionLeaseTerm) {
-	if tr == nil || !tr.executionLeaseTermCurrent(term) {
+	if tr == nil || tr.executionLeaseTermEnded(term) {
 		return
 	}
 	tr.mu.Lock()
@@ -7355,7 +7382,7 @@ func (tr *TestRunner) runPendingPromotionRetry(term executionLeaseTerm) {
 			return
 		case <-timer.C:
 		}
-		if !tr.executionLeaseTermCurrent(term) {
+		if tr.executionLeaseTermEnded(term) {
 			return
 		}
 		tr.mu.RLock()
@@ -7468,8 +7495,8 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		if removedMissingTest {
 			continue
 		}
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return errNotExecutionLeader
+		if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+			return err
 		}
 		tr.mu.Lock()
 		if tr.shuttingDown {
@@ -7519,6 +7546,15 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				return terminalErr
 			}
 			continue
+		}
+		if archiveErr := tr.checkManagedTestArchivedExecutionByID(pendingID); archiveErr != nil {
+			if errors.Is(archiveErr, storage.ErrObjectArchived) {
+				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+archiveErr.Error(), leaseTerm); terminalErr != nil {
+					return terminalErr
+				}
+				continue
+			}
+			return archiveErr
 		}
 		if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 {
 			var excludedSlots map[int]bool
@@ -7965,8 +8001,8 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			}
 			continue
 		}
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return errNotExecutionLeader
+		if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+			return err
 		}
 		tr.mu.Lock()
 		pending = tr.tests[pendingID]
@@ -8145,10 +8181,10 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				continue
 			}
 			tr.mu.Unlock()
-			if errors.Is(err, errRunPolicyConfiguration) {
-				// The project's policies refuse this run until they are fixed.
-				// Fail it visibly instead of leaving it at the head of the queue,
-				// where it would block every other project's queued runs.
+			if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, storage.ErrObjectArchived) {
+				// The project's policies or archived object refuse this run until they
+				// are fixed. Fail it visibly instead of leaving it at the head of the
+				// queue, where it would block every other project's queued runs.
 				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+err.Error(), leaseTerm); terminalErr != nil {
 					return terminalErr
 				}
