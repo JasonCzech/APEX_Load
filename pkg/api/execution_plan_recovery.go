@@ -978,19 +978,23 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 	if stopped && (action.test == nil || (action.start && testexec.IsStartableTestStatus(action.test.Status))) {
 		// Stop plan was asked for before this entry's run started: it never
 		// starts, and the plan run ends.
-		tr.dropSequentialPlanTestMappingWithTerm(action.runID, action.testID, action.leaseTerm)
-		var cleanupErr error
 		if action.test != nil {
-			cleanupErr = tr.abortExecutionPlanStagedTestWithTerm(action.test.ID, stopDetail, action.leaseTerm, action.snapshot.MaterializationKey)
+			if cleanupErr := tr.abortExecutionPlanStagedTestWithTerm(action.test.ID, stopDetail, action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
+				if !errors.Is(cleanupErr, errNotExecutionLeader) {
+					tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(action.runID, action.leaseTerm)
+				}
+				return cleanupErr
+			}
 		}
+		tr.dropSequentialPlanTestMappingWithTerm(action.runID, action.testID, action.leaseTerm)
 		if err := tr.skipStoppedPlanEntryWithTerm(action.runID, action.idx, action.leaseTerm); err != nil {
-			return errors.Join(err, cleanupErr)
+			return err
 		}
 		if err := tr.launchNextPlanEntryWithTerm(action.runID, action.leaseTerm); err != nil {
 			tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(action.runID, action.leaseTerm)
-			return errors.Join(err, cleanupErr)
+			return err
 		}
-		return cleanupErr
+		return nil
 	}
 	if action.test == nil {
 		test, err := tr.materializeRecoveredSequentialTest(action)

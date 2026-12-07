@@ -1063,6 +1063,12 @@ type storedTestApplyScope struct {
 // because a live runtime or a passive operation owns them, so an
 // incremental refresh can read them again.
 func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord, scope storedTestApplyScope, leaderAtStart bool, executionFenceAtStart string) ([]string, error) {
+	var ownerSlotChanged bool
+	defer func() {
+		if ownerSlotChanged {
+			tr.notifyFanoutStateChanged()
+		}
+	}()
 	sameExecutionEpoch := func() bool {
 		if tr.holdsExecutionLeadership() != leaderAtStart {
 			return false
@@ -1197,7 +1203,11 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			heldInterrupted := status == "STOPPING" && hasInterruptedDistributedStopReason(stopReason) &&
 				executionFenceAtStart != "" && current.executionFence == executionFenceAtStart &&
 				!hasInterruptedDistributedStopReason(managedTest.Error) && runAdoptionStatus(managedTest.Status)
+			prevOwnerSlot := managedTestEffectiveOwnerSlot(current)
 			applyStoredManagedTestSnapshot(current, managedTest)
+			if managedTestEffectiveOwnerSlot(current) != prevOwnerSlot {
+				ownerSlotChanged = true
+			}
 			if (pendingStopProof || heldEvacuation || heldInterrupted) && !isTerminalTestStatus(managedTest.Status) {
 				current.Status, current.Error = status, stopReason
 				setContinuityCheckpointLocked(current, checkpoint)
@@ -1223,7 +1233,9 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			tr.mu.Unlock()
 			continue
 		}
+		prevOwnerSlot := -1
 		if currentOK && current != nil {
+			prevOwnerSlot = managedTestEffectiveOwnerSlot(current)
 			tr.removeRefKeyLocked(current.RefKey)
 			tr.forgetRunSnapshotWriteStateLocked(record.ID)
 			tr.archiveReadCaches().forgetRunArchiveCache(record.ID)
@@ -1239,6 +1251,9 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			delete(tr.archives, record.ID)
 		}
 		tr.observeAndIndexRefKeyLocked(managedTest.RefKey, managedTest.ID)
+		if managedTestEffectiveOwnerSlot(managedTest) != prevOwnerSlot {
+			ownerSlotChanged = true
+		}
 		tr.mu.Unlock()
 	}
 	tr.mu.RLock()
@@ -1331,7 +1346,8 @@ func (tr *TestRunner) storedTestReloadDecisionLocked(record *storage.TestRecord,
 		runAdoptionPassInFlightLocked(existing) || staleStoredTestRead(existing, record)
 	priorEpochPassiveFence := sameIdentity && passiveExecutionFenceReleasable(existing) && existing.executionFence != "" && existing.executionFence != executionFence
 	lostTermFence := sameIdentity && lostTermExecutionFence(existing, executionFence)
-	reuseReplicaState := sameIdentity && !staleRuntimeHandle && !passiveOperationInFlight && !priorEpochPassiveFence && !lostTermFence
+	foreignConfigChanged := sameIdentity && !tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record)) && !isTerminalTestStatus(record.Status) && foreignSlotCachedTestConfigStale(existing, record)
+	reuseReplicaState := sameIdentity && !staleRuntimeHandle && !passiveOperationInFlight && !priorEpochPassiveFence && !lostTermFence && !foreignConfigChanged
 	return storedTestReloadDecision{
 		liveLocally:              liveLocally,
 		passiveOperationInFlight: passiveOperationInFlight,
@@ -1463,6 +1479,45 @@ func sameStoredTestIncarnation(test *ManagedTest, record *storage.TestRecord) bo
 // history, archive state, and derived scheduling/capacity projections remain
 // attached to the existing identity and are not repeatedly rebuilt by follower
 // polling.
+func syncStoredTestGroupSnapshots(current, stored []TestGroup) []TestGroup {
+	if stored == nil {
+		return current
+	}
+	next := cloneTestGroupInputSnapshotsLocked(stored)
+	if len(current) != len(next) {
+		return next
+	}
+	for i := range next {
+		if current[i].Name != next[i].Name || current[i].ScriptID != next[i].ScriptID {
+			continue
+		}
+		next[i].browserAuthoredDefinition = current[i].browserAuthoredDefinition
+		next[i].ParameterOverrides = dsl.CloneParameterPatches(current[i].ParameterOverrides)
+		next[i].rampUpDur = current[i].rampUpDur
+		next[i].stageDriven = current[i].stageDriven
+		next[i].initialVUsers = current[i].initialVUsers
+		next[i].currentVUsers = current[i].currentVUsers
+		next[i].browserHARCaptureRequested = current[i].browserHARCaptureRequested
+		next[i].script = current[i].script
+		next[i].scheduleOverriddenScriptIterations = current[i].scheduleOverriddenScriptIterations
+		next[i].javaVuserCapacityPlan = current[i].javaVuserCapacityPlan
+		next[i].javaVuserCapacityPlanKnown = current[i].javaVuserCapacityPlanKnown
+		next[i].runtimeResourcePlan = current[i].runtimeResourcePlan
+		next[i].runtimeResourcePlanKnown = current[i].runtimeResourcePlanKnown
+		next[i].runtimeResourcePlanError = current[i].runtimeResourcePlanError
+		next[i].messagingRuntimeFeatures = append([]string(nil), current[i].messagingRuntimeFeatures...)
+		next[i].requiredRuntimeFeature = current[i].requiredRuntimeFeature
+		next[i].requiredRuntimeFeatureKnown = current[i].requiredRuntimeFeatureKnown
+		next[i].baseScript = current[i].baseScript
+		next[i].scriptRuntime = current[i].scriptRuntime
+		next[i].sharedDataSources = current[i].sharedDataSources
+		next[i].redactionRules = current[i].redactionRules
+		next[i].runtimeSecretValues = current[i].runtimeSecretValues
+		next[i].literalRuntimeIdentities = current[i].literalRuntimeIdentities
+	}
+	return next
+}
+
 func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	if current == nil || stored == nil {
 		return
@@ -1477,6 +1532,16 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	current.ProjectID = stored.ProjectID
 	current.FolderID = cloneStringPtr(stored.FolderID)
 	current.DataPools = cloneScenarioDataPoolBindings(stored.DataPools)
+	if stored.Groups != nil {
+		current.Groups = syncStoredTestGroupSnapshots(current.Groups, stored.Groups)
+	}
+	current.Assignment = cloneGeneratorAssignmentSettings(stored.Assignment)
+	current.GoalConfig = cloneGoalConfig(stored.GoalConfig)
+	current.TrafficProfile = cloneTrafficProfile(stored.TrafficProfile)
+	current.MonitorBindings = cloneMonitorBindings(stored.MonitorBindings)
+	if stored.RuntimeSettings != nil || stored.storedRuntimeSettingsError == "" {
+		current.RuntimeSettings = cloneRuntimeSettings(stored.RuntimeSettings)
+	}
 	current.TotalVUsers = stored.TotalVUsers
 	current.Duration = stored.Duration
 	current.DurationStr = stored.DurationStr

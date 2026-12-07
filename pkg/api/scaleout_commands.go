@@ -281,15 +281,16 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	switch strings.TrimSpace(req.Reason) {
-	case "no_usable_generator", "post_shakeout_pending", "worker_grant_void", "worker_grant_poll":
-		// Worker-side refusals/deferrals must preserve the slot's generator wait
-		// backoff so rapid promotion wakes cannot defeat the anti-spin delay.
-	default:
+	case "worker_slot_admitted", "test_terminal":
+		// Only positive capacity/admission signals clear the slot's generator
+		// wait backoff; worker-side refusals, deferrals, and poll/requeue
+		// wakes preserve it so anti-spin protection stays intact.
 		if req.ExecutionSlot > 0 {
 			s.runner.clearSlotGeneratorWaitBackoff(req.ExecutionSlot)
 		} else {
 			s.runner.clearSlotGeneratorWaitBackoff(-1)
 		}
+	default:
 	}
 	wakeTestID := strings.TrimSpace(req.TestID)
 	if wakeTestID != "" {
@@ -301,7 +302,23 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 		s.launchBackground(func() {
 			if wakeTestID != "" {
 				if term, termErr := s.runner.captureExecutionLeaseTerm(); termErr == nil {
-					s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(wakeTestID, nil, term)
+					var (
+						ciIdentity   queuedStartRecoveryIdentity
+						ciIdentityOK bool
+					)
+					s.runner.mu.RLock()
+					resolvedWakeID := s.runner.resolveRefKeyLocked(wakeTestID)
+					if cur := s.runner.tests[resolvedWakeID]; cur != nil && s.runner.queuedCIStartupRecoveryEligibleLocked(cur) {
+						if _, ciErr := decodeCIRunMetadata(cur.MaterializationKey); ciErr == nil {
+							ciIdentity, ciIdentityOK = queuedStartRecoveryIdentityForTest(cur)
+						}
+					}
+					s.runner.mu.RUnlock()
+					if ciIdentityOK {
+						s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(resolvedWakeID, ciIdentity, term)
+					} else {
+						s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(wakeTestID, nil, term)
+					}
 				}
 			}
 			s.runner.ReconcilePendingTests()

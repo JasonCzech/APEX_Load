@@ -2369,10 +2369,9 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 	if tr == nil || tr.scenarioStore == nil || strings.TrimSpace(testID) == "" || !tr.executionLeaseTermCurrent(leaseTerm) {
 		return
 	}
-	promotePending := false
+	needsPendingReconcile := false
 	shouldReconcilePending := false
 	apply := func() error {
-		promotePending = false
 		shouldReconcilePending = false
 		if !tr.executionLeaseTermCurrent(leaseTerm) {
 			return nil
@@ -2462,7 +2461,7 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 						tr.mu.Unlock()
 						return errors.Join(errStartAdmissionEvidenceStale, pErr)
 					}
-					promotePending = true
+					needsPendingReconcile = true
 				} else {
 					if _, fErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(cur, time.Now().UTC(), "remote worker refused scheduled start: "+dispatchErr.Error(), "QUEUED", &leaseTerm); fErr != nil {
 						tr.mu.Unlock()
@@ -2631,7 +2630,7 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 			cReason := strings.ToLower(strings.TrimSpace(current.ReasonCode))
 			if cStatus != "materialized" || (cReason != "started" && cReason != "recovered") || current.TestID != resolvedID {
 				syncErr := tr.syncScenarioScheduleLifecycleForTest(resolvedID)
-				if syncErr == nil && promotePending {
+				if syncErr == nil && needsPendingReconcile {
 					shouldReconcilePending = true
 				}
 				return syncErr
@@ -2639,7 +2638,7 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 			return errors.Join(errStartAdmissionEvidenceStale, errScheduleConcurrentChange)
 		}
 		syncErr := tr.syncScenarioScheduleLifecycleForTest(resolvedID)
-		if syncErr == nil && promotePending {
+		if syncErr == nil && needsPendingReconcile {
 			shouldReconcilePending = true
 		}
 		return syncErr

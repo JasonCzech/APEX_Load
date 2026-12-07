@@ -318,3 +318,20 @@ func TestRequestRetriesPerAttemptHTTPClientTimeoutWhenCallerContextLive(t *testi
 		t.Fatalf("got=(%+v, %v) calls=%d, want 2 attempts and run-ok", got, err, calls)
 	}
 }
+
+func TestAbortRetriesPerAttemptHTTPClientTimeoutWhenCallerContextLive(t *testing.T) {
+	c := coordinator()
+	c.AbortTimeout = 5 * time.Second
+	c.Retry = RetryPolicy{Attempts: 3, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, Window: time.Second}
+	calls := 0
+	c.Transport.Abort = func(_ context.Context, _ string, _ string) (bool, error) {
+		calls++
+		if calls == 1 {
+			return false, &url.Error{Op: "Post", URL: "http://example.invalid/api/v1/ci/runs/r1/abort", Err: context.DeadlineExceeded}
+		}
+		return true, nil
+	}
+	if err := c.Abort(t.Context(), "r1", "timeout"); err != nil || calls != 2 {
+		t.Fatalf("Abort err=%v calls=%d, want nil and 2 calls", err, calls)
+	}
+}

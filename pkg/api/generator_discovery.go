@@ -114,11 +114,12 @@ type generatorDiscovery struct {
 	shouldRun  func() bool
 	wake       chan struct{}
 
-	mu           sync.Mutex
-	generation   uint64
-	lastApplied  string
-	lastComplete bool
-	lastResolved int
+	mu             sync.Mutex
+	generation     uint64
+	configuredOnce bool
+	lastApplied    string
+	lastComplete   bool
+	lastResolved   int
 }
 
 func newGeneratorDiscovery(static []string, specs []generatorDiscoverySpec, backend *distributedExecutionBackend) *generatorDiscovery {
@@ -142,12 +143,22 @@ func (d *generatorDiscovery) trigger() {
 	}
 }
 
+func (d *generatorDiscovery) isConfiguredOnce() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.configuredOnce
+}
+
 func (d *generatorDiscovery) invalidateApplied() {
 	if d == nil {
 		return
 	}
 	d.mu.Lock()
 	d.generation++
+	d.configuredOnce = false
 	d.lastApplied = ""
 	d.lastComplete = false
 	d.lastResolved = 0
@@ -164,16 +175,73 @@ func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generat
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if slices.Equal(d.static, static) && slices.Equal(d.specs, specs) && maps.Equal(d.disallowed, clonedDisallowed) && (d.lastApplied != "" || d.lastComplete) {
+	if d.configuredOnce && slices.Equal(d.static, static) && slices.Equal(d.specs, specs) && maps.Equal(d.disallowed, clonedDisallowed) {
 		return false
 	}
+	sameSpecsWithRemoteKnowledge := d.configuredOnce && len(specs) > 0 && slices.Equal(d.specs, specs)
+	var preservedResolved []string
+	if sameSpecsWithRemoteKnowledge && d.lastApplied != "" {
+		oldStaticSet := make(map[string]struct{}, len(d.static))
+		for _, s := range d.static {
+			if addr := strings.TrimSpace(strings.SplitN(s, "|", 2)[0]); addr != "" {
+				oldStaticSet[addr] = struct{}{}
+			}
+		}
+		for _, line := range strings.Split(d.lastApplied, "\n") {
+			if line == "" {
+				continue
+			}
+			addr := strings.TrimSpace(strings.SplitN(line, "|", 2)[0])
+			if addr == "" {
+				continue
+			}
+			if _, wasOldStatic := oldStaticSet[addr]; wasOldStatic {
+				continue
+			}
+			if _, blocked := clonedDisallowed[canonicalGeneratorTargetKey(addr)]; blocked {
+				continue
+			}
+			preservedResolved = append(preservedResolved, line)
+		}
+	}
 	d.generation++
+	d.configuredOnce = true
 	d.static = append([]string(nil), static...)
 	d.specs = append([]generatorDiscoverySpec(nil), specs...)
 	d.disallowed = clonedDisallowed
-	d.lastApplied = ""
 	d.lastComplete = false
 	d.lastResolved = 0
+	if sameSpecsWithRemoteKnowledge {
+		merged := make([]string, 0, len(static)+len(preservedResolved))
+		seen := make(map[string]struct{})
+		appendTarget := func(entry string) {
+			addr := strings.TrimSpace(strings.SplitN(entry, "|", 2)[0])
+			if addr == "" {
+				return
+			}
+			if _, blocked := clonedDisallowed[canonicalGeneratorTargetKey(addr)]; blocked {
+				return
+			}
+			if _, dup := seen[addr]; dup {
+				return
+			}
+			seen[addr] = struct{}{}
+			merged = append(merged, entry)
+		}
+		for _, entry := range static {
+			appendTarget(entry)
+		}
+		for _, entry := range preservedResolved {
+			appendTarget(entry)
+		}
+		d.lastApplied = strings.Join(merged, "\n")
+		d.lastResolved = len(merged)
+		if d.backend != nil {
+			d.backend.SetTargets(merged)
+		}
+	} else {
+		d.lastApplied = ""
+	}
 	return true
 }
 
@@ -184,6 +252,7 @@ func (d *generatorDiscovery) clearForStandby() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.generation++
+	d.configuredOnce = false
 	d.static = nil
 	d.specs = nil
 	d.disallowed = nil

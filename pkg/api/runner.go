@@ -3507,6 +3507,7 @@ type StartTestOptions struct {
 	OverrideCapacityShortfall    bool `json:"override_capacity_shortfall,omitempty"`
 	OverrideScriptShakeoutError  bool `json:"override_script_shakeout_failure,omitempty"`
 	SkipLaunchWindowPreflight    bool `json:"-"`
+	excludeScheduleID            string
 	// deferPostShakeoutRecoveryEnqueue lets recurring schedules durably publish
 	// their occurrence and parent-schedule projections before the shared
 	// recovery coordinator is allowed to launch the prepared run.

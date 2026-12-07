@@ -4267,3 +4267,264 @@ func TestPhase5Round7ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestPhase5Round8ReviewRegressions(t *testing.T) {
+	t.Run("Domain 1 High 1 & Low 2: brunoArtifactStorePresent ignores BrunoArtifactDir without operator key custody and advisories mention KMS", func(t *testing.T) {
+		clearConfiguredWrappingKeys(t)
+		t.Setenv(keywrap.KMSKeyIDEnvVar, "")
+
+		localSrv := NewServer(ServerConfig{BrunoArtifactDir: t.TempDir()})
+		if present, err := localSrv.brunoArtifactStorePresent(); err != nil || present {
+			t.Fatalf("non-prod BrunoArtifactDir without operator key: got (%v, %v), want (false, nil)", present, err)
+		}
+
+		t.Setenv("APEXLOAD_ENV", "production")
+		prodSrv := NewServer(ServerConfig{BrunoArtifactDir: t.TempDir()})
+		if present, err := prodSrv.brunoArtifactStorePresent(); err != nil || present {
+			t.Fatalf("prod BrunoArtifactDir without operator key: got (%v, %v), want (false, nil)", present, err)
+		}
+
+		if !strings.Contains(brunoSourceRetentionUnavailableMessage, keywrap.KMSKeyIDEnvVar) {
+			t.Fatalf("unavailable message missing %s: %q", keywrap.KMSKeyIDEnvVar, brunoSourceRetentionUnavailableMessage)
+		}
+		if !strings.Contains(brunoLocalKeyAdvisory, keywrap.KMSKeyIDEnvVar) {
+			t.Fatalf("local key advisory missing %s: %q", keywrap.KMSKeyIDEnvVar, brunoLocalKeyAdvisory)
+		}
+	})
+
+	t.Run("Domain 1 High 2: refreshTestProjectionFromStore notifies fanout hook on owner slot transition", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r8-d1-fanout.db"))
+		pLead := newExecutionLeadership(store, "p0")
+		pLead.tick()
+		defer pLead.relinquish()
+		pOwner, pGen := pLead.executionLeaseTerm()
+		wLead := newSlotExecutionLeadership(store, "w1", 1)
+		wLead.tick()
+		defer wLead.relinquish()
+		wOwner, wGen := wLead.executionLeaseTerm()
+		runner := NewTestRunner(1, NewHub(), store)
+		runner.scaleOutEnabled = true
+		var notifyCount atomic.Int32
+		runner.fanoutStateChanged = func() {
+			notifyCount.Add(1)
+		}
+		now := time.Now().UTC()
+		rec := &storage.TestRecord{
+			ID:        "t-r8-fanout",
+			ProjectID: storage.DefaultProjectID,
+			Status:    "QUEUED",
+			StartTime: now,
+		}
+		if err := store.SQLiteStore.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		runner.refreshTestProjectionFromStore(rec.ID)
+		notifyCount.Store(0)
+
+		if held, _, err := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pOwner, pGen, storage.TestStartGrantInput{
+			TestID: rec.ID, ProjectID: storage.DefaultProjectID, StartTime: now,
+			TargetSlot: 1, GrantOwnerID: wOwner, GrantGeneration: wGen, GrantID: "g-fanout",
+			ReservedVUsers: 1, WindowStartAt: now,
+		}); err != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, err)
+		}
+		lease1, _ := storage.ExecutionLeaseNameForSlot(1)
+		inWindowRec := *rec
+		inWindowRec.Status = "INITIALIZING"
+		inWindowRec.ExecutionSlot = 1
+		inWindowRec.PlacementState = "in_window"
+		inWindowRec.ExecutionGeneration = wGen
+		if accepted, err := store.SaveTestStartWithGrantAcceptance(&inWindowRec, lease1, wOwner, storage.TestStartGrantAcceptance{
+			GrantID: "g-fanout", ExpectedGeneration: wGen,
+		}, storage.DefaultDeploymentLeaseName, "", ""); err != nil || !accepted {
+			t.Fatalf("SaveTestStartWithGrantAcceptance: accepted=%v err=%v", accepted, err)
+		}
+		runner.refreshTestProjectionFromStore(rec.ID)
+		if notifyCount.Load() < 1 {
+			t.Fatalf("expected refreshTestProjectionFromStore to call notifyFanoutStateChanged when owner slot changed 0 -> 1")
+		}
+		beforeOverlay := notifyCount.Load()
+		runner.applyRemoteWorkerTestOverlay(rec.ID, &ManagedTest{Status: "RUNNING"})
+		if notifyCount.Load() <= beforeOverlay {
+			t.Fatalf("expected applyRemoteWorkerTestOverlay to call notifyFanoutStateChanged")
+		}
+	})
+
+	t.Run("Domain 1 Medium 2: import artifact, source-review, and script-delete routes classify as Primary", func(t *testing.T) {
+		for _, route := range []string{
+			"DELETE /api/v1/scripts/{id}",
+			"GET /api/v1/projects/{id}/source-review/texts/{sha256}",
+			"GET /api/v1/scripts/import/bruno/support-matrix",
+			"GET /api/v1/scripts/{id}/bruno-imports/source",
+			"GET /api/v1/scripts/{id}/imports/source",
+		} {
+			spec, ok := routeClassificationTable[route]
+			if !ok || spec.Class != routeClassPrimary {
+				t.Errorf("route %q = (%+v, ok=%v), want routeClassPrimary", route, spec, ok)
+			}
+			if routeClassificationAnySet[route] {
+				t.Errorf("route %q unexpectedly still in routeClassificationAnySet", route)
+			}
+		}
+	})
+
+	t.Run("Domain 1 Medium 3: applyStoredManagedTestSnapshot and foreignSlotCachedTestStale cover GoalConfig, Groups, pause, and RuntimeSettings", func(t *testing.T) {
+		now := atMicrosecond(time.Now().UTC())
+		slot1 := 1
+		minV1, minV2 := 5, 10
+		cur := &ManagedTest{
+			ID:              "t-r8-snap",
+			ProjectID:       storage.DefaultProjectID,
+			Status:          "RUNNING",
+			ExecutionSlot:   &slot1,
+			executionSlot:   1,
+			TotalVUsers:     5,
+			Duration:        time.Minute,
+			CumulativePause: time.Second,
+			GoalConfig:      &GoalConfig{MinVUsers: &minV1},
+			Groups:          []TestGroup{{Name: "g1", ScriptID: "s1", VUsers: 5, TargetDuration: "1m"}},
+		}
+		stored := &ManagedTest{
+			ID:              cur.ID,
+			ProjectID:       cur.ProjectID,
+			Status:          cur.Status,
+			TotalVUsers:     cur.TotalVUsers,
+			Duration:        cur.Duration,
+			CumulativePause: cur.CumulativePause,
+			GoalConfig:      &GoalConfig{MinVUsers: &minV2},
+			Groups:          []TestGroup{{Name: "g1", ScriptID: "s1", VUsers: 5, TargetDuration: "2m"}},
+			RuntimeSettings: &RuntimeSettingsOverride{Pacing: &dsl.PacingConfig{Type: "fixed_delay"}},
+		}
+		applyStoredManagedTestSnapshot(cur, stored)
+		if cur.GoalConfig == nil || cur.GoalConfig.MinVUsers == nil || *cur.GoalConfig.MinVUsers != 10 {
+			t.Fatalf("applyStoredManagedTestSnapshot GoalConfig = %+v, want MinVUsers=10", cur.GoalConfig)
+		}
+		if len(cur.Groups) != 1 || cur.Groups[0].TargetDuration != "2m" {
+			t.Fatalf("applyStoredManagedTestSnapshot Groups = %+v, want TargetDuration=2m", cur.Groups)
+		}
+		if cur.RuntimeSettings == nil || cur.RuntimeSettings.Pacing == nil || cur.RuntimeSettings.Pacing.Type != "fixed_delay" {
+			t.Fatalf("applyStoredManagedTestSnapshot RuntimeSettings = %+v, want pacing fixed_delay", cur.RuntimeSettings)
+		}
+
+		pausedRec := &storage.TestRecord{
+			ID:              cur.ID,
+			ProjectID:       cur.ProjectID,
+			Status:          cur.Status,
+			ExecutionSlot:   1,
+			TotalVUsers:     cur.TotalVUsers,
+			Duration:        int64(cur.Duration),
+			CumulativePause: int64(5 * time.Second),
+			StartedAt:       &now,
+			GoalConfig:      cur.GoalConfig,
+			Groups:          encodeStoredGroups(cur.Groups),
+			RuntimeSettings: cur.RuntimeSettings,
+		}
+		if !foreignSlotCachedTestStale(cur, pausedRec) {
+			t.Fatal("expected foreignSlotCachedTestStale to detect CumulativePause/StartedAt difference")
+		}
+	})
+
+	t.Run("Domain 2 Medium 2: hasLocalActiveSlotWork detects inFlightGrants and archiveCommitGates", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r8-d2-slotwork.db")
+		leadership := newSlotExecutionLeadership(store, "w1", 1)
+		leadership.tick()
+		defer leadership.relinquish()
+		runner := NewTestRunner(1, NewHub(), store)
+		runner.leadership = leadership
+		srv := &Server{store: store, scaleOutEnabled: true, leadership: leadership, runner: runner}
+		if srv.hasLocalActiveSlotWork(1) {
+			t.Fatal("expected idle slot 1 to report hasLocalActiveSlotWork=false")
+		}
+
+		releaseGrant := runner.trackInFlightGrantStart("t-grant")
+		if !srv.hasLocalActiveSlotWork(1) {
+			releaseGrant()
+			t.Fatal("expected hasLocalActiveSlotWork=true while inFlightGrants is non-empty")
+		}
+		releaseGrant()
+
+		unlockArchive := runner.lockArchiveCommitFence("t-arch")
+		if !srv.hasLocalActiveSlotWork(1) {
+			unlockArchive()
+			t.Fatal("expected hasLocalActiveSlotWork=true while archiveCommitGates is non-empty")
+		}
+		unlockArchive()
+	})
+
+	t.Run("Domain 3 High 2 & Medium 2: remote in-window SHAKEOUT eligibility and inverted promotion-wake backoff", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r8-d3-shakeout.db")
+		runner := NewTestRunner(1, NewHub(), store)
+		runner.scaleOutEnabled = true
+		mt := &ManagedTest{
+			ID:             "ci-remote-shakeout",
+			Status:         "SHAKEOUT",
+			executionSlot:  1,
+			placementState: "in_window",
+		}
+		if !runner.queuedCIStartupRecoveryEligibleLocked(mt) {
+			t.Fatal("expected Primary to keep remote in-window SHAKEOUT CI run eligible")
+		}
+
+		runner.setSlotGeneratorWaitBackoff(1)
+		srv := &Server{store: store, runner: runner, hub: runner.hub, scaleOutEnabled: true}
+		slotInBackoff := func() bool {
+			runner.slotPlacementMu.Lock()
+			until := runner.generatorWaitBackoffUntil[1]
+			runner.slotPlacementMu.Unlock()
+			return until.After(time.Now())
+		}
+		for _, reason := range []string{"start_admission_temporarily_unavailable", "requeue_before_pod_work", "post_shakeout_outcome", "worker_grant_poll"} {
+			body, _ := json.Marshal(promotionWakeRequest{ExecutionSlot: 1, Reason: reason})
+			req := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/promotion-wake", bytes.NewReader(body))
+			rec := httptest.NewRecorder()
+			srv.handleInternalPromotionWake(rec, req)
+			if !slotInBackoff() {
+				t.Fatalf("reason %q cleared slot 1 backoff", reason)
+			}
+		}
+		body, _ := json.Marshal(promotionWakeRequest{ExecutionSlot: 1, Reason: "test_terminal"})
+		req := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/promotion-wake", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(rec, req)
+		if slotInBackoff() {
+			t.Fatal("expected test_terminal reason to clear slot 1 backoff")
+		}
+	})
+
+	t.Run("Domain 3 Medium 4: reconfigureForSlot keeps DNS targets on disallowed edits and avoids respin when empty DNS fails", func(t *testing.T) {
+		backend := newDistributedExecutionBackend(nil, time.Second, nil)
+		disc := newGeneratorDiscovery(nil, nil, backend)
+		resolver := &fakeHostResolver{hosts: map[string][]string{"slot0.local": {"10.0.0.10", "10.0.0.11"}}}
+		disc.resolver = resolver
+		specs := []generatorDiscoverySpec{{Host: "slot0.local", Port: "9090"}}
+
+		if !disc.reconfigureForSlot(nil, specs, map[string]struct{}{}) {
+			t.Fatal("expected initial configure true")
+		}
+		disc.runOnce(context.Background())
+		if got := len(backend.configuredTargets()); got != 2 {
+			t.Fatalf("targets = %d, want 2", got)
+		}
+
+		// Cross-slot edit adds another slot's target to disallowed: preserves remaining DNS targets.
+		if !disc.reconfigureForSlot(nil, specs, map[string]struct{}{"10.0.0.11:9090": {}}) {
+			t.Fatal("expected disallowed edit to return true")
+		}
+		resolver.errs = map[string]error{"slot0.local": errors.New("transient dns error")}
+		disc.runOnce(context.Background())
+		if got := backend.configuredTargets(); len(got) != 1 || got[0] != "10.0.0.10:9090" {
+			t.Fatalf("targets after cross-slot disallowed edit + DNS error = %v, want [10.0.0.10:9090]", got)
+		}
+
+		// Empty static + failing DNS once configured stays configuredOnce=true so repeat unchanged bind returns false.
+		discFail := newGeneratorDiscovery(nil, nil, newDistributedExecutionBackend(nil, time.Second, nil))
+		discFail.resolver = &fakeHostResolver{errs: map[string]error{"slot0.local": errors.New("nxdomain")}}
+		if !discFail.reconfigureForSlot(nil, specs, nil) {
+			t.Fatal("expected initial failing configure true")
+		}
+		discFail.runOnce(context.Background())
+		if discFail.reconfigureForSlot(nil, specs, nil) {
+			t.Fatal("expected repeat unchanged reconfigureForSlot to return false even after empty DNS failure")
+		}
+	})
+}

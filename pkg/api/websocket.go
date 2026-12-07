@@ -122,6 +122,7 @@ type Client struct {
 	testProjectID   string
 	fanoutBacked    bool
 	fanoutNeeded    func() bool
+	registered      chan bool
 	authorized      func() bool
 	debugAuthorized func(context.Context, string) bool
 	deliveryAuth    func(context.Context) bool
@@ -252,6 +253,12 @@ func (h *Hub) Run() {
 				closeWebSocketConnAsync(client.conn, "live fanout disconnected; reconnect")
 				close(client.send)
 				client.releaseSlot()
+				if client.registered != nil {
+					select {
+					case client.registered <- false:
+					default:
+					}
+				}
 				slog.Info("rejected fanout-backed websocket client during fanout disconnect", "test_filter", client.testID, "project_filter", client.projectID)
 				continue
 			}
@@ -259,6 +266,12 @@ func (h *Hub) Run() {
 			reconcileFanout := h.fanoutRemoteConfigured && !h.fanoutActive && client.fanoutNeeded != nil
 			clientCount := len(h.clients)
 			h.clientsMu.Unlock()
+			if client.registered != nil {
+				select {
+				case client.registered <- true:
+				default:
+				}
+			}
 			if reconcileFanout {
 				go h.ReconcileFanoutBackedClients()
 			}
@@ -696,6 +709,7 @@ func (h *Hub) serveScopedWSWithOptions(w http.ResponseWriter, r *http.Request, t
 		testProjectID:   strings.TrimSpace(testProjectID),
 		fanoutBacked:    fanoutBacked,
 		fanoutNeeded:    fanoutNeeded,
+		registered:      make(chan bool, 1),
 		debugAuthorized: debugAuthorized,
 		deliveryAuth:    deliveryAuth,
 		authContext:     authContext,
@@ -721,6 +735,15 @@ func (h *Hub) serveScopedWSWithOptions(w http.ResponseWriter, r *http.Request, t
 		authCancel()
 		client.releaseSlot()
 		_ = conn.Close()
+		return
+	}
+
+	select {
+	case accepted := <-client.registered:
+		if !accepted {
+			return
+		}
+	case <-h.done:
 		return
 	}
 

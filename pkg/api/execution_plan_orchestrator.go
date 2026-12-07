@@ -1260,16 +1260,15 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			// it before it starts, and end the plan run.
 			stopDetail := st.stopDetail
 			tr.seqMu.Unlock()
-			cleanupErr := tr.abortExecutionPlanStagedTestWithTerm(test.ID, stopDetail, leaseTerm, test.MaterializationKey)
-			if err := tr.skipStoppedPlanEntryWithTerm(runID, idx, leaseTerm); err != nil {
-				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
-				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
-				return errExecutionPlanRunRecoveryHandoff{err: errors.Join(err, cleanupErr)}
-			}
-			if cleanupErr != nil {
+			if cleanupErr := tr.abortExecutionPlanStagedTestWithTerm(test.ID, stopDetail, leaseTerm, test.MaterializationKey); cleanupErr != nil {
 				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
 				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 				return errExecutionPlanRunRecoveryHandoff{err: cleanupErr}
+			}
+			if err := tr.skipStoppedPlanEntryWithTerm(runID, idx, leaseTerm); err != nil {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: err}
 			}
 			continue
 		}

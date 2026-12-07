@@ -425,23 +425,34 @@ func (s *Server) hasLocalActiveSlotWork(slot int) bool {
 		return false
 	}
 	s.runner.mu.RLock()
-	for _, test := range s.runner.tests {
-		if test == nil {
-			continue
-		}
-		if test.grantSlot == slot && managedTestEffectivePlacementState(test) == "granted" {
-			s.runner.mu.RUnlock()
-			return true
-		}
-		if test.executionSlot != slot {
-			continue
-		}
-		if test.placementState == "in_window" || !runcontract.TerminalRunStatuses.Contains(test.Status) {
-			s.runner.mu.RUnlock()
-			return true
+	s.runner.archiveCommitMu.Lock()
+	localWork := len(s.runner.inFlightGrants) > 0 || len(s.runner.archiveCommitGates) > 0
+	if !localWork {
+		for _, test := range s.runner.tests {
+			if test == nil {
+				continue
+			}
+			ps := managedTestEffectivePlacementState(test)
+			if test.grantSlot == slot && ps == "granted" {
+				localWork = true
+				break
+			}
+			if test.executionSlot != slot {
+				continue
+			}
+			if test.remoteClient != nil || len(test.remoteClientsByTarget) != 0 ||
+				len(test.remoteArchiveClientsByTarget) != 0 || test.remoteLifecycleCancel != nil ||
+				ps == "in_window" || !runcontract.TerminalRunStatuses.Contains(test.Status) {
+				localWork = true
+				break
+			}
 		}
 	}
+	s.runner.archiveCommitMu.Unlock()
 	s.runner.mu.RUnlock()
+	if localWork {
+		return true
+	}
 	if emptinessReader, ok := s.store.(workerSlotEmptinessReader); ok && slot >= 1 {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		emptiness, err := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)

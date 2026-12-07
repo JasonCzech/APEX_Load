@@ -7566,7 +7566,18 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					}
 					return err
 				}
-				grantReq, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), pendingID, *selection.Candidate, StartTestOptions{}, leaseTerm)
+				sourceScheduleID, sourceScheduleErr := tr.scenarioScheduleIDForTest(pendingID)
+				if sourceScheduleErr != nil {
+					if errors.Is(sourceScheduleErr, storage.ErrScenarioScheduleOccurrenceCorrelationAmbiguous) {
+						message := "pending test has ambiguous scenario occurrence correlation: " + sourceScheduleErr.Error()
+						if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, message, leaseTerm); terminalErr != nil {
+							return terminalErr
+						}
+						continue
+					}
+					return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("resolve pending test source schedule: %w", sourceScheduleErr))
+				}
+				grantReq, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), pendingID, *selection.Candidate, StartTestOptions{excludeScheduleID: sourceScheduleID}, leaseTerm)
 				if grantErr != nil {
 					if errors.Is(grantErr, errNotExecutionLeader) || errors.Is(grantErr, errStartAdmissionEvidenceStale) {
 						return grantErr

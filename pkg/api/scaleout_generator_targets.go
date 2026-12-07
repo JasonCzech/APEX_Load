@@ -440,14 +440,16 @@ func (s *Server) bindAndValidateSlotGeneratorTargets(slot int) error {
 	shouldRunOnce := false
 	shouldTrigger := false
 	if s.generatorDiscovery != nil {
-		if hasDist && backend != nil && backend.ActivateSlotBinding(slot) {
+		slotActivated := hasDist && backend != nil && backend.ActivateSlotBinding(slot)
+		if slotActivated {
 			s.generatorDiscovery.invalidateApplied()
 		}
+		wasConfigured := s.generatorDiscovery.isConfiguredOnce()
 		if s.generatorDiscovery.reconfigureForSlot(partition.staticTargets, partition.discoverySpecs, partition.otherSlotAddresses) {
 			if hasDist && backend != nil && len(partition.discoverySpecs) == 0 {
 				backend.BindSlotTargets(slot, partition.staticTargets)
 			}
-			if s.runner.holdsExecutionLeadership() {
+			if s.runner.holdsExecutionLeadership() && (len(partition.discoverySpecs) == 0 || slotActivated || !wasConfigured) {
 				shouldRunOnce = true
 			} else {
 				shouldTrigger = true
@@ -707,49 +709,59 @@ func (s *Server) executionTargetStillOwnedBySlot(targetID string, slot int) bool
 	return et.ExecutionSlot == slot
 }
 
+func (s *Server) dropPoolTargetsOnSlot(ctx context.Context, oldSlot int, dropReq dropPoolTargetsRequest, retryTargetID string, guardSlotOwnership bool) {
+	if s == nil {
+		return
+	}
+	if oldSlot == 0 {
+		s.dropPoolTargetsForCurrentSlot(dropReq)
+		return
+	}
+	if oldSlot < 1 {
+		return
+	}
+	target := s.resolveTargetForSlot(ctx, oldSlot, false, false, true)
+	if !target.Unavailable && !target.Local && strings.TrimSpace(target.PeerAddr) != "" {
+		status, peerErr := s.postInternalPeerCommand(ctx, oldSlot, "drop-pool-targets", dropReq, nil, internalCommandMaxBodyBytes)
+		if peerErr != nil || status >= http.StatusBadRequest {
+			if s.runner != nil {
+				retryKey := "drop-pool-targets:" + dropReq.PoolID + ":" + dropReq.ExecutionTargetID + ":" + strconv.Itoa(oldSlot)
+				s.runner.enqueueTermFencedRetry(retryKey, "drop pool targets on owning slot", func() error {
+					if guardSlotOwnership && retryTargetID != "" && s.executionTargetStillOwnedBySlot(retryTargetID, oldSlot) {
+						return nil
+					}
+					latest := s.resolveTargetForSlot(context.Background(), oldSlot, false, false, true)
+					if latest.Local {
+						if s.runner != nil && s.runner.runnerExecutionSlot() == oldSlot {
+							s.dropPoolTargetsForCurrentSlot(dropReq)
+						}
+						return nil
+					}
+					if latest.Unavailable || strings.TrimSpace(latest.PeerAddr) == "" {
+						return nil
+					}
+					rCtx, cancel := context.WithTimeout(context.Background(), forwardedPeerWriteMinWindow)
+					defer cancel()
+					rStatus, rErr := s.postInternalPeerCommand(rCtx, oldSlot, "drop-pool-targets", dropReq, nil, internalCommandMaxBodyBytes)
+					if rErr != nil {
+						return rErr
+					}
+					if rStatus >= http.StatusBadRequest {
+						return fmt.Errorf("drop-pool-targets slot %d returned status %d", oldSlot, rStatus)
+					}
+					return nil
+				})
+			}
+		}
+	}
+}
+
 func (s *Server) dropTargetsFromOldSlotAfterRebind(ctx context.Context, poolID string, oldSlot int, oldTargetID string, newSlot int) {
 	if s == nil {
 		return
 	}
 	dropReq := dropPoolTargetsRequest{PoolID: poolID, ExecutionTargetID: oldTargetID}
-	if oldSlot == 0 {
-		s.dropPoolTargetsForCurrentSlot(dropReq)
-	} else if oldSlot >= 1 {
-		target := s.resolveTargetForSlot(ctx, oldSlot, false, false, true)
-		if !target.Unavailable && !target.Local && strings.TrimSpace(target.PeerAddr) != "" {
-			status, peerErr := s.postInternalPeerCommand(ctx, oldSlot, "drop-pool-targets", dropReq, nil, internalCommandMaxBodyBytes)
-			if peerErr != nil || status >= http.StatusBadRequest {
-				if s.runner != nil {
-					retryKey := "drop-pool-targets:" + poolID + ":" + oldTargetID + ":" + strconv.Itoa(oldSlot)
-					s.runner.enqueueTermFencedRetry(retryKey, "drop rebound pool targets on source slot", func() error {
-						if oldTargetID != "" && s.executionTargetStillOwnedBySlot(oldTargetID, oldSlot) {
-							return nil
-						}
-						latest := s.resolveTargetForSlot(context.Background(), oldSlot, false, false, true)
-						if latest.Local {
-							if s.runner != nil && s.runner.runnerExecutionSlot() == oldSlot {
-								s.dropPoolTargetsForCurrentSlot(dropReq)
-							}
-							return nil
-						}
-						if latest.Unavailable || strings.TrimSpace(latest.PeerAddr) == "" {
-							return nil
-						}
-						rCtx, cancel := context.WithTimeout(context.Background(), forwardedPeerWriteMinWindow)
-						defer cancel()
-						rStatus, rErr := s.postInternalPeerCommand(rCtx, oldSlot, "drop-pool-targets", dropReq, nil, internalCommandMaxBodyBytes)
-						if rErr != nil {
-							return rErr
-						}
-						if rStatus >= http.StatusBadRequest {
-							return fmt.Errorf("drop-pool-targets slot %d returned status %d", oldSlot, rStatus)
-						}
-						return nil
-					})
-				}
-			}
-		}
-	}
+	s.dropPoolTargetsOnSlot(ctx, oldSlot, dropReq, oldTargetID, true)
 	if newSlot == 0 {
 		_ = s.bindAndValidateSlotGeneratorTargets(0)
 	} else if newSlot >= 1 {

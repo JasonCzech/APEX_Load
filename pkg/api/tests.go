@@ -183,23 +183,13 @@ func cachedRunPlacementStale(current *ManagedTest, record *storage.TestRecord) b
 		!timePtrEqualMicro(current.CapacityWindowEndAt, record.CapacityWindowEndAt)
 }
 
-func foreignSlotCachedTestStale(current *ManagedTest, record *storage.TestRecord) bool {
+func foreignSlotCachedTestConfigStale(current *ManagedTest, record *storage.TestRecord) bool {
 	if current == nil || record == nil {
 		return true
 	}
-	if cachedRunMetadataStale(current, record) ||
-		cachedRunPlacementStale(current, record) ||
-		current.Status != record.Status ||
-		!timePtrEqualMicro(current.EndedAt, record.EndTime) ||
-		current.Error != record.Error ||
-		current.executionSlot != record.ExecutionSlot ||
-		current.TotalVUsers != record.TotalVUsers ||
-		current.Duration != time.Duration(record.Duration) {
-		return true
-	}
-	// Detect live goal or group-target mutations on the owning controller
-	// (e.g. PATCH /tests/{id}/goal-targets or VUser-neutral adjustments) that
-	// do not alter Status, TotalVUsers, Duration, metadata, or placement.
+	// Detect live goal, group-target, or runtime-setting mutations on the
+	// owning controller (e.g. PATCH /tests/{id}/goal-targets or VUser-neutral
+	// adjustments) that do not alter Status, TotalVUsers, Duration, metadata, or placement.
 	curGoalsJSON, _ := json.Marshal(current.GoalConfig)
 	recGoalsJSON, _ := json.Marshal(decodeStoredGoalConfig(record.GoalConfig))
 	if !bytes.Equal(curGoalsJSON, recGoalsJSON) {
@@ -212,7 +202,38 @@ func foreignSlotCachedTestStale(current *ManagedTest, record *storage.TestRecord
 			return true
 		}
 	}
+	recRuntime, _, decodeErr := decodeStoredRuntimeSettingsChecked(record.RuntimeSettings)
+	if decodeErr == nil {
+		curRuntimeJSON, _ := json.Marshal(current.RuntimeSettings)
+		recRuntimeJSON, _ := json.Marshal(recRuntime)
+		if !bytes.Equal(curRuntimeJSON, recRuntimeJSON) {
+			return true
+		}
+	} else if current.storedRuntimeSettingsError == "" {
+		return true
+	}
 	return false
+}
+
+func foreignSlotCachedTestStale(current *ManagedTest, record *storage.TestRecord) bool {
+	if current == nil || record == nil {
+		return true
+	}
+	if cachedRunMetadataStale(current, record) ||
+		cachedRunPlacementStale(current, record) ||
+		current.Status != record.Status ||
+		!timePtrEqualMicro(current.EndedAt, record.EndTime) ||
+		!timePtrEqualMicro(current.StartedAt, record.StartedAt) ||
+		!timePtrEqualMicro(current.PausedAt, record.PausedAt) ||
+		!timePtrEqualMicro(current.ScheduledStartAt, record.ScheduledStartAt) ||
+		current.CumulativePause != time.Duration(record.CumulativePause) ||
+		current.Error != record.Error ||
+		current.executionSlot != record.ExecutionSlot ||
+		current.TotalVUsers != record.TotalVUsers ||
+		current.Duration != time.Duration(record.Duration) {
+		return true
+	}
+	return foreignSlotCachedTestConfigStale(current, record)
 }
 
 func terminalOwnSlotMetadataStale(current *ManagedTest, record *storage.TestRecord) bool {
@@ -331,6 +352,7 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	current := tr.tests[managed.ID]
 	canonical := managed
 	bindingChanged := false
+	ownerSlotChanged := false
 	ownedRecordSlot := tr.ownsExecutionSlot(record.ExecutionSlot)
 	ownedSlot := tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record))
 	stale := (!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && (terminalOwnSlotMetadataStale(current, record) || ownSlotNonRunningPlacementStale(current, record)))
@@ -341,7 +363,9 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 			current.FolderID = cloneStringPtr(record.FolderID)
 		}
 	} else if current == nil || (current.cancel == nil && current.executionCtx == nil && (!ownedRecordSlot || !runAdoptionPassInFlightLocked(current))) {
+		prevOwnerSlot := -1
 		if current != nil {
+			prevOwnerSlot = managedTestEffectiveOwnerSlot(current)
 			tr.removeRefKeyLocked(current.RefKey)
 			tr.forgetRunSnapshotWriteStateLocked(managed.ID)
 			tr.archiveReadCaches().forgetRunArchiveCache(managed.ID)
@@ -357,12 +381,18 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 		} else {
 			delete(tr.archives, managed.ID)
 		}
+		if managedTestEffectiveOwnerSlot(managed) != prevOwnerSlot {
+			ownerSlotChanged = true
+		}
 	}
 	// A stale local execution handle is retained so leadership-loss teardown can
 	// still cancel it, but it is never the serialization source for this durable
 	// identity. Returning managed here is deliberately fail-closed across tenants.
 	cloned := tr.cloneTestSnapshotLocked(canonical, includeHistory)
 	tr.mu.Unlock()
+	if ownerSlotChanged {
+		tr.notifyFanoutStateChanged()
+	}
 	if includeHistory {
 		tr.attachStoredTerminalHistory(cloned)
 	}

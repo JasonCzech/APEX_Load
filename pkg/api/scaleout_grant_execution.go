@@ -350,9 +350,11 @@ func (tr *TestRunner) applyRemoteWorkerTestOverlay(testID string, remoteTest *Ma
 	if tr == nil || remoteTest == nil || strings.TrimSpace(testID) == "" {
 		return
 	}
+	updated := false
 	tr.mu.Lock()
 	cur := tr.tests[testID]
 	if cur != nil {
+		updated = true
 		if strings.TrimSpace(remoteTest.Status) != "" {
 			cur.Status = remoteTest.Status
 		}
@@ -372,6 +374,9 @@ func (tr *TestRunner) applyRemoteWorkerTestOverlay(testID string, remoteTest *Ma
 		}
 	}
 	tr.mu.Unlock()
+	if updated {
+		tr.notifyFanoutStateChanged()
+	}
 }
 
 func (tr *TestRunner) tryRelayRemoteStopFromPrimary(ctx context.Context, id string, abortReason string, actor testCreationActor, forceAbort bool) (bool, error) {
@@ -582,7 +587,7 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			return nil, nil, err
 		}
 		if !opts.SkipLaunchWindowPreflight {
-			if err := tr.launchStartWindowErrorWithEvidenceLocked(test, now, id, "", evidence.launchWindow); err != nil {
+			if err := tr.launchStartWindowErrorWithEvidenceLocked(test, now, id, opts.excludeScheduleID, evidence.launchWindow); err != nil {
 				tr.mu.Unlock()
 				return nil, nil, err
 			}
@@ -846,8 +851,27 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 
 	if resp.RefusedPreWindow && !resp.CommittedInWindow {
 		// Verified peer refusal before entering window: safe to void the grant cleanly.
-		tr.voidVerifiedGrantRefusal(context.Background(), req.TestID, req.GrantID, primaryTerm)
+		held, _, voidErr := tr.voidVerifiedGrantRefusal(context.Background(), req.TestID, req.GrantID, primaryTerm)
+		if !held && tr.testStore != nil {
+			if _, hasGrantStore := tr.testStore.(grantIssuanceStore); hasGrantStore {
+				if voidErr != nil {
+					return false, &remoteGrantAdmissionUnavailableError{message: voidErr.Error(), cause: voidErr}
+				}
+				return false, errNotExecutionLeader
+			}
+		}
+		if voidErr != nil {
+			return false, &remoteGrantAdmissionUnavailableError{message: voidErr.Error(), cause: voidErr}
+		}
 		tr.refreshTestProjectionFromStore(req.TestID)
+		tr.mu.RLock()
+		stillGranted := managedTestEffectivePlacementState(tr.tests[req.TestID]) == "granted"
+		tr.mu.RUnlock()
+		if stillGranted {
+			return false, &remoteGrantAdmissionUnavailableError{
+				message: fmt.Sprintf("start grant %s for test %s remained granted after refusal void attempt", req.GrantID, req.TestID),
+			}
+		}
 		deferReason := strings.TrimSpace(resp.DeferToPendingReason)
 		if resp.ErrorCode == "no_usable_generator" || deferReason != "" {
 			tr.setSlotGeneratorWaitBackoff(req.GrantSlot)
@@ -859,11 +883,15 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 			tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
 		}
 		if deferReason != "" {
+			var pendingErr error
 			tr.mu.Lock()
 			if cur := tr.tests[req.TestID]; cur != nil && testexecIsStartable(cur.Status) {
-				_ = tr.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm)
+				pendingErr = tr.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm)
 			}
 			tr.mu.Unlock()
+			if pendingErr != nil {
+				return false, pendingErr
+			}
 			tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
 			return false, nil
 		}
@@ -883,11 +911,15 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 		if canFallbackToOtherSlot != nil && canFallbackToOtherSlot(req.GrantSlot) {
 			return true, nil
 		}
+		var pendingErr error
 		tr.mu.Lock()
 		if cur := tr.tests[req.TestID]; cur != nil && cur.Status == "QUEUED" {
-			_ = tr.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm)
+			pendingErr = tr.markTestPendingLockedWithExpectedTerm(cur, deferReason, &primaryTerm)
 		}
 		tr.mu.Unlock()
+		if pendingErr != nil {
+			return false, pendingErr
+		}
 		tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, req.GrantSlot, primaryTerm)
 		return false, nil
 	}
@@ -929,21 +961,21 @@ func clearGrantStartOptionsLocked(test *ManagedTest) {
 	}
 }
 
-func (tr *TestRunner) voidVerifiedGrantRefusal(ctx context.Context, testID, grantID string, primaryTerm executionLeaseTerm) bool {
+func (tr *TestRunner) voidVerifiedGrantRefusal(ctx context.Context, testID, grantID string, primaryTerm executionLeaseTerm) (bool, bool, error) {
 	if tr == nil || tr.testStore == nil {
-		return false
+		return false, false, nil
 	}
 	grantStore, ok := tr.testStore.(grantIssuanceStore)
 	if !ok {
-		return false
+		return false, false, nil
 	}
-	var voided bool
-	_ = tr.trackDurableWrite(func() error {
-		_, v, err := grantStore.VoidTestStartGrantIfLeaseHeld(ctx, primaryTerm.ownerID, primaryTerm.generation, testID, grantID, true)
-		voided = v
-		return err
+	var held, voided bool
+	err := tr.trackDurableWrite(func() error {
+		var writeErr error
+		held, voided, writeErr = grantStore.VoidTestStartGrantIfLeaseHeld(ctx, primaryTerm.ownerID, primaryTerm.generation, testID, grantID, true)
+		return writeErr
 	})
-	return voided
+	return held, voided, err
 }
 
 func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.Request) {
@@ -964,7 +996,21 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "test_id and grant_id are required")
 		return
 	}
-	voided := s.runner.voidVerifiedGrantRefusal(r.Context(), req.TestID, req.GrantID, primaryTerm)
+	held, voided, voidErr := s.runner.voidVerifiedGrantRefusal(r.Context(), req.TestID, req.GrantID, primaryTerm)
+	if !held && s.store != nil {
+		if _, hasGrantStore := s.store.(grantIssuanceStore); hasGrantStore {
+			if voidErr != nil {
+				writeError(w, http.StatusServiceUnavailable, voidErr.Error())
+			} else {
+				writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			}
+			return
+		}
+	}
+	if voidErr != nil {
+		writeError(w, http.StatusServiceUnavailable, voidErr.Error())
+		return
+	}
 	if voided {
 		s.runner.refreshTestProjectionFromStore(req.TestID)
 		deferReason := strings.TrimSpace(req.Response.DeferToPendingReason)
@@ -986,19 +1032,23 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 			s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(req.TestID, nil, primaryTerm)
 		} else {
 			var (
-				ciIdentity   queuedStartRecoveryIdentity
-				ciIdentityOK bool
+				ciIdentity        queuedStartRecoveryIdentity
+				ciIdentityOK      bool
+				ciStartupEligible bool
 			)
 			s.runner.mu.RLock()
-			if cur := s.runner.tests[req.TestID]; cur != nil && queuedCIStartupRecoveryEligible(cur) {
+			if cur := s.runner.tests[req.TestID]; cur != nil && ciRunAwaitingExecution(cur) {
 				if _, ciErr := decodeCIRunMetadata(cur.MaterializationKey); ciErr == nil {
 					ciIdentity, ciIdentityOK = queuedStartRecoveryIdentityForTest(cur)
+					ciStartupEligible = queuedCIStartupRecoveryEligible(cur)
 				}
 			}
 			s.runner.mu.RUnlock()
 			if ciIdentityOK {
 				if isRetryableScheduledRemoteRefusal(refusalErr) {
-					s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(req.TestID, ciIdentity, primaryTerm)
+					if ciStartupEligible {
+						s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(req.TestID, ciIdentity, primaryTerm)
+					}
 				} else {
 					message := "remote worker refused queued CI start: " + refusalErr.Error()
 					failFn := func() error {
@@ -1776,7 +1826,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				if wasPending {
 					tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_pending")
 				} else {
-					tr.notifyPrimaryMirrorWake()
+					tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_outcome")
 				}
 				return resp
 			}
@@ -1817,7 +1867,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 					if promoteOnSuccess {
 						tr.notifyPrimaryPromotionWake(testID, "post_shakeout_pending")
 					} else {
-						tr.notifyPrimaryMirrorWake()
+						tr.notifyPrimaryPromotionWake(testID, "post_shakeout_outcome")
 					}
 					return
 				}
@@ -1840,7 +1890,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		if gateErr != nil && durableBackgroundRetryable(gateErr) {
 			schedulePendingShakeoutOutcomeRetry(false, false)
 		} else {
-			tr.notifyPrimaryMirrorWake()
+			tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_outcome")
 		}
 		resp.OutcomeStatus = "SHAKEOUT_REVIEW"
 		if latest, ok := tr.GetTest(req.TestID); ok {
@@ -1885,7 +1935,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			if wasPending {
 				tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_pending")
 			} else {
-				tr.notifyPrimaryMirrorWake()
+				tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_outcome")
 			}
 			resp.OutcomeStatus = passStatus
 			if latest, ok := tr.GetTest(req.TestID); ok {
@@ -2274,7 +2324,7 @@ func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immed
 					Response:        resp,
 				}, nil, internalCommandMaxBodyBytes)
 				if (vErr != nil || vStatus >= http.StatusBadRequest) && resp.ErrorCode != "no_usable_generator" && resp.DeferToPendingReason == "" {
-					s.runner.notifyPrimaryPromotionWake(c.testID, firstNonEmpty(resp.ErrorCode, "worker_grant_void"))
+					s.runner.notifyPrimaryPromotionWake(c.testID, "worker_grant_void")
 				}
 				return
 			}
@@ -2283,7 +2333,7 @@ func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immed
 			}
 			if (resp.RefusedPreWindow || resp.ErrorCode != "" || resp.DeferToPendingReason != "") &&
 				resp.ErrorCode != "no_usable_generator" && resp.DeferToPendingReason == "" {
-				s.runner.notifyPrimaryPromotionWake(c.testID, firstNonEmpty(resp.ErrorCode, "worker_grant_poll"))
+				s.runner.notifyPrimaryPromotionWake(c.testID, "worker_grant_poll")
 			}
 		})
 	}

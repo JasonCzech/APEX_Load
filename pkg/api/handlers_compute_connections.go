@@ -680,6 +680,8 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	}
 	if oldSlot != target.ExecutionSlot {
 		s.dropTargetsFromOldSlotAfterRebind(r.Context(), "", oldSlot, target.ID, target.ExecutionSlot)
+	} else if target.ConnectivityMode == storage.ConnectivityReverse && !executionTargetIsEnabled(target) {
+		s.dropPoolTargetsOnSlot(r.Context(), target.ExecutionSlot, dropPoolTargetsRequest{ExecutionTargetID: target.ID}, target.ID, false)
 	}
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		slog.Warn("failed to rebind slot 0 generator targets after execution target update", "target_id", target.ID, "error", err)
