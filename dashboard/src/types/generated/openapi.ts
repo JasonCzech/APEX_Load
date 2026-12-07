@@ -6233,6 +6233,13 @@ export interface operations {
               "verified"?: boolean;
               "verified_at"?: string;
             }) | null;
+            "interval_scope"?: ({
+              "from"?: string;
+              "to"?: string;
+              "vuser_groups"?: Array<string>;
+              "vusers_max"?: (number) | null;
+              "vusers_min"?: (number) | null;
+            }) | null;
             "iterations"?: ({
               "identities"?: number;
               "identities_evicted"?: number;
@@ -38890,7 +38897,12 @@ export interface operations {
       "query"?: {
         "comparison_id"?: string;
         "format"?: string;
+        "from"?: string;
         "population"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody: {
@@ -98196,12 +98208,13 @@ export interface operations {
       };
       "query"?: {
         "action"?: string;
-        "action_exact"?: string;
+        "action_exact"?: Array<string>;
         "baseline_id"?: string;
         "correlation_id"?: string;
         "dependency_target"?: string;
         "dependency_type"?: string;
         "error_contains"?: string;
+        "from"?: string;
         "group"?: string;
         "group_dimension"?: string;
         "group_value"?: string;
@@ -98228,7 +98241,11 @@ export interface operations {
         "time_from"?: string;
         "time_to"?: string;
         "time_to_exclusive"?: string;
+        "to"?: string;
         "trace_id"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;
@@ -99073,13 +99090,18 @@ export interface operations {
         "id": string;
       };
       "query"?: {
+        "from"?: string;
         "group"?: string;
         "limit"?: number;
-        "name"?: string;
+        "name"?: Array<string>;
         "offset"?: number;
         "population"?: string;
         "reason"?: string;
         "sort"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;
@@ -99443,9 +99465,14 @@ export interface operations {
       };
       "query"?: {
         "buckets"?: string;
+        "from"?: string;
         "group"?: string;
-        "name"?: string;
+        "name"?: Array<string>;
         "population"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;
@@ -102421,9 +102448,14 @@ export interface operations {
         "comparison_id"?: string;
         "download"?: boolean;
         "format"?: string;
+        "from"?: string;
         "include_release_trend"?: string;
         "population"?: string;
         "profile"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;
@@ -107458,6 +107490,13 @@ export interface operations {
               "verified": boolean;
               "verified_at": string;
             }) | null;
+            "interval_scope"?: ({
+              "from"?: string;
+              "to"?: string;
+              "vuser_groups"?: Array<string>;
+              "vusers_max"?: (number) | null;
+              "vusers_min"?: (number) | null;
+            }) | null;
             "iterations"?: ({
               "identities": number;
               "identities_evicted"?: number;
@@ -111832,12 +111871,13 @@ export interface operations {
       };
       "query"?: {
         "action"?: string;
-        "action_exact"?: string;
+        "action_exact"?: Array<string>;
         "correlation_id"?: string;
         "dependency_target"?: string;
         "dependency_type"?: string;
         "error_contains"?: string;
         "format"?: string;
+        "from"?: string;
         "group"?: string;
         "group_dimension"?: string;
         "group_value"?: string;
@@ -111864,7 +111904,11 @@ export interface operations {
         "time_from"?: string;
         "time_to"?: string;
         "time_to_exclusive"?: string;
+        "to"?: string;
         "trace_id"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;
@@ -128561,8 +128605,13 @@ export interface operations {
       };
       "query"?: {
         "comparison_id"?: string;
+        "from"?: string;
         "population"?: string;
         "profile"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;

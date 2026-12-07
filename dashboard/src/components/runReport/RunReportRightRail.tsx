@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   RunArchiveActionStats,
   RunArchiveAnalysisEdge,
@@ -112,6 +112,9 @@ interface Props {
   onOpen?: () => void
   detailsFocusTrigger: number
   helpFocusTrigger: number
+  filtersFocusTrigger?: number
+  filtersSlot?: ReactNode
+  filtersActiveCount?: number
   defaultHelpTopic: WorkspaceHelpTopic
   activeHelpTopic?: WorkspaceHelpTopic | null
   onClearHelpTopic: () => void
@@ -152,6 +155,9 @@ export default function RunReportRightRail({
   onOpen,
   detailsFocusTrigger,
   helpFocusTrigger,
+  filtersFocusTrigger = 0,
+  filtersSlot,
+  filtersActiveCount = 0,
   defaultHelpTopic,
   activeHelpTopic,
   onClearHelpTopic,
@@ -163,12 +169,20 @@ export default function RunReportRightRail({
   onSelectAnalysisItem,
 }: Props) {
   const [copiedToken, setCopiedToken] = useState('')
+  const hasFilters = filtersSlot !== undefined
+  const [railTab, setRailTab] = useState<string>(() => {
+    if (helpFocusTrigger > 0) return 'help'
+    if (detailsFocusTrigger > 0) return 'details'
+    return hasFilters ? 'filters' : 'details'
+  })
 
   // A selection that asks for its details opens a collapsed rail. Only a new
   // request does: collapsing the rail afterwards keeps it collapsed.
   const openRef = useRef(onOpen)
   openRef.current = onOpen
   const seenTriggerRef = useRef(detailsFocusTrigger)
+  const seenHelpTriggerRef = useRef(helpFocusTrigger)
+  const seenFiltersTriggerRef = useRef(filtersFocusTrigger)
   // Below the two-column width the rail is an overlay: a selection moves the
   // focus into its details, and Escape closes it and returns the focus to the
   // row that opened it.
@@ -178,13 +192,28 @@ export default function RunReportRightRail({
     if (seenTriggerRef.current === detailsFocusTrigger) return
     seenTriggerRef.current = detailsFocusTrigger
     if (detailsFocusTrigger <= 0) return
+    if (hasFilters) setRailTab('details')
     if (railIsOverlay()) {
       const active = document.activeElement
       returnFocusRef.current = active instanceof HTMLElement && active !== document.body ? active : null
       focusDetailsRef.current = true
     }
     if (collapsed) openRef.current?.()
-  }, [collapsed, detailsFocusTrigger])
+  }, [collapsed, detailsFocusTrigger, hasFilters])
+  useEffect(() => {
+    if (seenHelpTriggerRef.current === helpFocusTrigger) return
+    seenHelpTriggerRef.current = helpFocusTrigger
+    if (helpFocusTrigger <= 0) return
+    if (hasFilters) setRailTab('help')
+    if (collapsed) openRef.current?.()
+  }, [collapsed, hasFilters, helpFocusTrigger])
+  useEffect(() => {
+    if (seenFiltersTriggerRef.current === filtersFocusTrigger) return
+    seenFiltersTriggerRef.current = filtersFocusTrigger
+    if (filtersFocusTrigger <= 0) return
+    if (hasFilters) setRailTab('filters')
+    if (collapsed) openRef.current?.()
+  }, [collapsed, filtersFocusTrigger, hasFilters])
   useEffect(() => {
     if (collapsed || !focusDetailsRef.current) return
     focusDetailsRef.current = false
@@ -826,13 +855,38 @@ export default function RunReportRightRail({
     )
   }
 
+  const companionTabs = hasFilters
+    ? [
+        {
+          id: 'filters',
+          label: 'Filters',
+          badge: filtersActiveCount > 0 ? String(filtersActiveCount) : undefined,
+          content: (
+            <div className="settings-right-rail-panel-body" data-testid="run-report-right-rail-filters">
+              {filtersSlot}
+            </div>
+          ),
+        },
+        { id: 'details', label: 'Details' },
+        { id: 'help', label: 'Contextual help' },
+      ]
+    : undefined
+
   return (
     <WorkspaceCompanionRail
       storagePrefix="apexload.runReport"
-      ariaLabel="Run report inspector and contextual help"
+      ariaLabel={hasFilters ? 'Run report filters, inspector and contextual help' : 'Run report inspector and contextual help'}
       testId="run-report-right-rail"
-      panelName="run report details & contextual help panel"
-      collapsedLabel="Details & help"
+      panelName={hasFilters ? 'run report filters, details & contextual help panel' : 'run report details & contextual help panel'}
+      collapsedLabel={
+        hasFilters
+          ? (filtersActiveCount > 0 ? `Filters (${filtersActiveCount}) & details` : 'Filters & details')
+          : 'Details & help'
+      }
+      tabs={companionTabs}
+      activeTab={hasFilters ? railTab : undefined}
+      defaultTab={hasFilters ? 'filters' : 'details'}
+      onTabChange={hasFilters ? setRailTab : undefined}
       collapsed={collapsed}
       onToggleCollapsed={onToggleCollapsed}
       detailsFocusTrigger={detailsFocusTrigger}

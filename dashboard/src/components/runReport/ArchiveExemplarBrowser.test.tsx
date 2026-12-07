@@ -348,4 +348,102 @@ describe('ArchiveExemplarBrowser', () => {
     expect(container.querySelector('.run-report-exemplar-count')).toBeNull()
     expect(container.textContent).toContain('No trace exemplars matched this filter.')
   })
+
+  it('supports sorting by column headers, row click selection highlighting, and surfacing an off-page selected sample', async () => {
+    const row = (name: string, duration: number, timestamp: string, success = true, group = 'g1') => ({
+      timestamp,
+      interval_start: timestamp,
+      interval_end: timestamp,
+      population: 'transaction' as const,
+      name,
+      group,
+      duration_ms: duration,
+      success,
+      status_code: success ? 200 : 500,
+      trace_id: `${name}${'0'.repeat(Math.max(0, 32 - name.length))}`,
+      span_id: `span-${name}`,
+      reason: success ? 'slowest_success' as const : 'error' as const,
+      links: [],
+    })
+    const alpha = row('Alpha', 400, '2026-11-28T15:00:02Z', true, 'group-b')
+    const zeta = row('Zeta', 1200, '2026-11-28T15:00:01Z', false, 'group-a')
+    const beta = row('Beta', 800, '2026-11-28T15:00:03Z', true, 'group-c')
+    const offPage = row('OffPageSample', 550, '2026-11-28T15:00:04Z', true, 'group-a')
+
+    mocks.getTestArchiveExemplars.mockResolvedValue({ test_id: 'run-1', total: 10, exemplars: [zeta, beta, alpha] })
+    const onInspect = vi.fn()
+    const onNameFilterChange = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <ArchiveExemplarBrowser
+          {...events}
+          testId="run-1"
+          report={null}
+          population="transaction"
+          selectedTraceId={offPage.trace_id}
+          selectedExemplar={offPage}
+          onInspectExemplar={onInspect}
+          onNameFilterChange={onNameFilterChange}
+        />,
+      )
+    })
+    await act(async () => { await Promise.resolve() })
+
+    const rowNames = () => Array.from(container.querySelectorAll('tbody td.tx-name'), cell => cell.textContent)
+    // Off-page sample selected from scatter plot is included and marked selected.
+    expect(rowNames()).toEqual(['Zeta', 'Beta', 'Alpha', 'OffPageSample'])
+    const selectedTr = container.querySelector<HTMLTableRowElement>('tbody tr[data-selected="true"]')
+    expect(selectedTr?.getAttribute('data-trace-id')).toBe(offPage.trace_id)
+    expect(selectedTr?.classList.contains('selected')).toBe(true)
+
+    // Clicking anywhere on a row triggers onInspectExemplar.
+    const alphaRow = Array.from(container.querySelectorAll<HTMLTableRowElement>('tbody tr')).find(tr => tr.textContent?.includes('Alpha'))!
+    await act(async () => { alphaRow.click() })
+    expect(onInspect).toHaveBeenCalledWith(alpha)
+
+    // Column header sorting: Duration (ms) descending, then toggle ascending.
+    const sortBtn = (label: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.run-report-events-th-sort')).find(btn => btn.textContent?.includes(label))!
+
+    await act(async () => { sortBtn('Duration (ms)').click() })
+    expect(sortBtn('Duration (ms)').closest('th')?.getAttribute('aria-sort')).toBe('descending')
+    expect(rowNames()).toEqual(['Zeta', 'Beta', 'OffPageSample', 'Alpha'])
+
+    await act(async () => { sortBtn('Duration (ms)').click() })
+    expect(sortBtn('Duration (ms)').closest('th')?.getAttribute('aria-sort')).toBe('ascending')
+    expect(rowNames()).toEqual(['Alpha', 'OffPageSample', 'Beta', 'Zeta'])
+
+    // Sort by Name ascending.
+    await act(async () => { sortBtn('Name').click() })
+    expect(rowNames()).toEqual(['Alpha', 'Beta', 'OffPageSample', 'Zeta'])
+
+    // Changing Order exemplars select resets custom column sort back to server order.
+    const order = container.querySelector<HTMLSelectElement>('select[aria-label="Order exemplars"]')!
+    await act(async () => {
+      order.value = 'time'
+      order.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { await Promise.resolve() })
+    expect(sortBtn('Name').closest('th')?.getAttribute('aria-sort')).toBe('none')
+  })
+
+  it('restricts dropdown options and drops out-of-scope initialName when scopedNames is active', async () => {
+    mocks.getTestArchiveExemplars.mockResolvedValue({ test_id: 'run-1', total: 0, exemplars: [] })
+    await act(async () => root.render(
+      <ArchiveExemplarBrowser
+        {...events}
+        testId="run-1"
+        population="transaction"
+        initialName="Zeta"
+        scopedNames={['Alpha']}
+        report={{ by_transaction: { Alpha: { transactions: 5 }, Zeta: { transactions: 8 } } } as unknown as RunArchiveReport}
+      />,
+    ))
+    await act(async () => { await Promise.resolve() })
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Filter exemplars by transaction or action"]')!
+    expect(Array.from(select.querySelectorAll('option')).map(o => o.value)).toEqual(['', 'Alpha'])
+    expect(select.value).toBe('')
+    expect(mocks.getTestArchiveExemplars).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ name: undefined, names: ['Alpha'] }), expect.anything())
+  })
 })

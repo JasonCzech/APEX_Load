@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"sort"
@@ -115,18 +116,54 @@ type LatencyHeatmap struct {
 type latencyDistributionQuery struct {
 	population string // transaction, script or action
 	name       string
+	names      []string
+	nameSet    map[string]struct{}
 	group      string
 	from, to   time.Time
+	scope      archiveIntervalScope
+	matcher    *archiveIntervalMatcher
 	bins       int
 }
 
 func (q latencyDistributionQuery) inWindow(at time.Time) bool {
-	return (q.from.IsZero() || !at.Before(q.from)) && (q.to.IsZero() || !at.After(q.to))
+	if !((q.from.IsZero() || !at.Before(q.from)) && (q.to.IsZero() || !at.After(q.to))) {
+		return false
+	}
+	if q.matcher != nil && !q.matcher.matchesTimestamp(at) {
+		return false
+	}
+	return true
+}
+
+func (q latencyDistributionQuery) selectedNames() []string {
+	if len(q.names) > 0 {
+		return q.names
+	}
+	if q.name != "" {
+		return []string{q.name}
+	}
+	return nil
+}
+
+func (q latencyDistributionQuery) matchesName(name string) bool {
+	if len(q.nameSet) > 0 {
+		_, ok := q.nameSet[name]
+		return ok
+	}
+	if len(q.names) > 0 {
+		for _, candidate := range q.names {
+			if candidate == name {
+				return true
+			}
+		}
+		return false
+	}
+	return q.name == "" || q.name == name
 }
 
 // handleGetRunArchiveLatencyDistribution serves the archived interval
-// distributions of one population (and optionally one name, group and time
-// window) at a size a page can draw.
+// distributions of one population (and optionally one or more names, group,
+// active VUsers bounds and time window) at a size a page can draw.
 func (s *Server) handleGetRunArchiveLatencyDistribution(w http.ResponseWriter, r *http.Request) {
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
@@ -147,6 +184,14 @@ func (s *Server) handleGetRunArchiveLatencyDistribution(w http.ResponseWriter, r
 		writeError(w, http.StatusNotFound, "latency distributions were not captured for this run")
 		return
 	}
+	if query.scope.active() {
+		matcher, err := buildArchiveIntervalMatcher(record, query.scope)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read archive interval summaries: "+err.Error())
+			return
+		}
+		query.matcher = matcher
+	}
 	out, err := buildArchiveLatencyDistribution(r.Context(), record, manifest, query)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read archive latency distributions: "+err.Error())
@@ -156,7 +201,7 @@ func (s *Server) handleGetRunArchiveLatencyDistribution(w http.ResponseWriter, r
 	// exact count of every scope. It is only read when cached: rebuilding a
 	// whole report for a chart is not worth it, so a miss leaves the
 	// coverage unstated.
-	if query.from.IsZero() && query.to.IsZero() && out.UnavailableReason == "" {
+	if query.from.IsZero() && query.to.IsZero() && !query.scope.hasVUsersFilter() && out.UnavailableReason == "" {
 		applyLatencyCoverage(out, s.archiveReadCaches().reports.peek(runArchiveReportCacheKey(record)), query)
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -174,24 +219,33 @@ func applyLatencyCoverage(out *ArchiveLatencyDistribution, report *RunArchiveRep
 	if query.population == latencyPopulationAction {
 		population = latencyPopulationAction
 	}
+	selectedNames := query.selectedNames()
 	switch {
 	case query.group != "":
 		breakdown, ok := report.GroupBreakdown[population][query.group]
-		if !ok || query.population == latencyPopulationScript && query.name == "" {
+		if !ok || query.population == latencyPopulationScript && len(selectedNames) == 0 {
 			break
 		}
-		if query.name == "" {
+		if len(selectedNames) == 0 {
 			expected, known = breakdown.Totals.Transactions, true
-		} else if item, ok := breakdown.Items[query.name]; ok {
-			expected, known = item.Transactions, true
+		} else {
+			for _, name := range selectedNames {
+				if item, ok := breakdown.Items[name]; ok {
+					expected += item.Transactions
+					known = true
+				}
+			}
 		}
-	case query.name != "":
+	case len(selectedNames) > 0:
 		rows := report.ByTransaction
 		if population == latencyPopulationAction {
 			rows = report.ByRequest
 		}
-		if row, ok := rows[query.name]; ok && (query.population != latencyPopulationScript || row.Origin != archiveTransactionOriginAutoRequest) {
-			expected, known = row.Transactions, true
+		for _, name := range selectedNames {
+			if row, ok := rows[name]; ok && (query.population != latencyPopulationScript || row.Origin != archiveTransactionOriginAutoRequest) {
+				expected += row.Transactions
+				known = true
+			}
 		}
 	default:
 		metrics, ok := report.MetricPopulations[population]
@@ -215,6 +269,35 @@ func applyLatencyCoverage(out *ArchiveLatencyDistribution, report *RunArchiveRep
 	}
 }
 
+func parseArchiveScopedNames(rawNames []string) (map[string]struct{}, []string, string) {
+	if len(rawNames) == 0 {
+		return nil, nil, ""
+	}
+	nameSet := make(map[string]struct{}, len(rawNames))
+	names := make([]string, 0, len(rawNames))
+	for _, raw := range rawNames {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if len(trimmed) > latencyDistributionMaxQuery {
+			return nil, nil, "name and group must be at most 512 bytes"
+		}
+		if _, exists := nameSet[trimmed]; exists {
+			continue
+		}
+		if len(nameSet) >= maxScopeExactNames {
+			return nil, nil, fmt.Sprintf("name must contain at most %d names", maxScopeExactNames)
+		}
+		nameSet[trimmed] = struct{}{}
+		names = append(names, trimmed)
+	}
+	if len(nameSet) == 0 {
+		return nil, nil, ""
+	}
+	return nameSet, names, ""
+}
+
 func parseLatencyDistributionQuery(r *http.Request) (latencyDistributionQuery, string) {
 	values := r.URL.Query()
 	query := latencyDistributionQuery{bins: latencyDistributionMaxBins}
@@ -228,25 +311,28 @@ func parseLatencyDistributionQuery(r *http.Request) (latencyDistributionQuery, s
 	default:
 		return query, "invalid population: want transaction, script, action or request"
 	}
-	query.name, query.group = strings.TrimSpace(values.Get("name")), strings.TrimSpace(values.Get("group"))
-	if len(query.name) > latencyDistributionMaxQuery || len(query.group) > latencyDistributionMaxQuery {
+	query.group = strings.TrimSpace(values.Get("group"))
+	if len(query.group) > latencyDistributionMaxQuery {
 		return query, "name and group must be at most 512 bytes"
 	}
-	for _, bound := range []struct {
-		key string
-		at  *time.Time
-	}{{"from", &query.from}, {"to", &query.to}} {
-		if raw := strings.TrimSpace(values.Get(bound.key)); raw != "" {
-			parsed, err := time.Parse(time.RFC3339Nano, raw)
-			if err != nil {
-				return query, "invalid " + bound.key + ": want an RFC 3339 time"
-			}
-			*bound.at = parsed.UTC()
+	if rawNames := values["name"]; len(rawNames) > 0 {
+		nameSet, names, nameErr := parseArchiveScopedNames(rawNames)
+		if nameErr != "" {
+			return query, nameErr
+		}
+		query.nameSet = nameSet
+		query.names = names
+		if len(query.names) > 0 {
+			query.name = query.names[0]
 		}
 	}
-	if !query.from.IsZero() && !query.to.IsZero() && query.to.Before(query.from) {
-		return query, "to must not be before from"
+	scope, scopeErr := parseArchiveIntervalScopeQuery(values)
+	if scopeErr != "" {
+		return query, scopeErr
 	}
+	query.scope = scope
+	query.from = scope.from
+	query.to = scope.to
 	if raw := strings.TrimSpace(values.Get("buckets")); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed < 1 || parsed > latencyDistributionMaxBins {
@@ -365,7 +451,7 @@ func buildArchiveLatencyDistribution(ctx context.Context, record *storage.RunArc
 			return err
 		}
 		for name, metric := range metrics {
-			if query.name != "" && name != query.name || metric.Count <= 0 {
+			if !query.matchesName(name) || metric.Count <= 0 {
 				continue
 			}
 			f := facts[name]
@@ -400,7 +486,7 @@ func buildArchiveLatencyDistribution(ctx context.Context, record *storage.RunArc
 		return nil, err
 	}
 	selected := func(name string) bool {
-		if query.name != "" && name != query.name {
+		if !query.matchesName(name) {
 			return false
 		}
 		if query.population == latencyPopulationScript {

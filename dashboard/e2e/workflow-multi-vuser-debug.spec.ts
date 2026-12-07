@@ -289,7 +289,7 @@ test('verifies unique-data contention grouping, light/dark themes, and narrow wi
   await page.goto(`/#/scripts?mode=edit&scriptId=${id}&${scopeQuery(workspace)}`)
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
 
-  const themePicker = page.getByRole('combobox', { name: 'Dashboard color theme', exact: true })
+  const themePicker = page.getByRole('radiogroup', { name: 'Dashboard color theme', exact: true })
   const assertNoDocumentOverflow = async () => {
     const metrics = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
@@ -299,7 +299,7 @@ test('verifies unique-data contention grouping, light/dark themes, and narrow wi
   }
 
   // Switch theme -> light before opening debugger workspace and verify narrow layout fits.
-  await themePicker.selectOption('light')
+  await themePicker.locator('[data-theme-option="light"]').click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
   const mode = page.getByRole('group', { name: 'Script workspace' })
@@ -358,7 +358,7 @@ test('verifies unique-data contention grouping, light/dark themes, and narrow wi
   }
 
   // Toggle theme to dark on the live summary and verify CSS theme tokens apply without overflow.
-  await themePicker.selectOption('dark')
+  await themePicker.locator('[data-theme-option="dark"]').click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await expect.poll(async () => summary.evaluate(el => ({

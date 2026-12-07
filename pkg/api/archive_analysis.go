@@ -388,6 +388,13 @@ func filterArchiveAnalysisTransactions(transactions []TransactionEvent, filter t
 }
 
 func archiveAnalysisRunFromRecord(id string, name string, record *storage.RunArchiveRecord, filter transactionEventFilter, page *archivePage) (archiveAnalysisRun, error) {
+	if (filter.IntervalScopeActive || filter.VUsersMin != nil || filter.VUsersMax != nil) && filter.IntervalMatcher == nil {
+		matcher, err := buildArchiveIntervalMatcher(record, buildArchiveIntervalScopeFromFilter(filter))
+		if err != nil {
+			return archiveAnalysisRun{}, err
+		}
+		filter.IntervalMatcher = matcher
+	}
 	run := archiveAnalysisRun{
 		ID:       id,
 		Name:     name,
@@ -547,11 +554,31 @@ func archiveAnalysisFilterSummary(filter transactionEventFilter) map[string]any 
 	if filter.Action != "" {
 		out["action"] = filter.Action
 	}
+	if len(filter.ActionExactNames) > 0 {
+		out["action_exact"] = filter.ActionExactNames
+	} else if filter.ActionExact != "" {
+		out["action_exact"] = filter.ActionExact
+	}
 	if filter.SOAPOperation != "" {
 		out["soap_operation"] = filter.SOAPOperation
 	}
 	if filter.Group != "" {
 		out["group"] = filter.Group
+	}
+	if filter.TimeFrom != nil && !filter.TimeFrom.IsZero() {
+		out["time_from"] = filter.TimeFrom.UTC().Format(time.RFC3339Nano)
+	}
+	if filter.TimeTo != nil && !filter.TimeTo.IsZero() {
+		out["time_to"] = filter.TimeTo.UTC().Format(time.RFC3339Nano)
+	}
+	if filter.VUsersMin != nil {
+		out["vusers_min"] = *filter.VUsersMin
+	}
+	if filter.VUsersMax != nil {
+		out["vusers_max"] = *filter.VUsersMax
+	}
+	if len(filter.VUserGroups) > 0 {
+		out["vuser_group"] = filter.VUserGroups
 	}
 	if filter.CorrelationID != "" {
 		out["correlation_id"] = filter.CorrelationID

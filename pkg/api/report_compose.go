@@ -169,6 +169,11 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	intervalScope, scopeErr := parseArchiveIntervalScopeQuery(r.URL.Query())
+	if scopeErr != "" {
+		writeError(w, http.StatusBadRequest, scopeErr)
+		return
+	}
 
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
@@ -179,6 +184,13 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to build archive report: "+err.Error())
 		return
+	}
+	if intervalScope.active() {
+		report, err = buildScopedRunArchiveReport(r.Context(), record, report, intervalScope)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to scope archive report: "+err.Error())
+			return
+		}
 	}
 	// The audit integrity check keys on the base profile, as on the GET routes.
 	if definition.BaseProfile == "audit" {

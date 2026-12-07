@@ -482,7 +482,12 @@ func (s *Server) handleGetRunArchiveExemplars(w http.ResponseWriter, r *http.Req
 		return
 	}
 	query := r.URL.Query()
-	name, group, population := strings.TrimSpace(query.Get("name")), strings.TrimSpace(query.Get("group")), strings.TrimSpace(query.Get("population"))
+	nameSet, _, nameErr := parseArchiveScopedNames(query["name"])
+	if nameErr != "" {
+		writeError(w, http.StatusBadRequest, nameErr)
+		return
+	}
+	group, population := strings.TrimSpace(query.Get("group")), strings.TrimSpace(query.Get("population"))
 	reason := strings.TrimSpace(query.Get("reason"))
 	if reason != "" && !validExemplarReason(reason) {
 		writeError(w, http.StatusBadRequest, "invalid reason: want error, slowest_success or near_median")
@@ -497,20 +502,20 @@ func (s *Server) handleGetRunArchiveExemplars(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, "invalid sort: want duration_desc or time")
 		return
 	}
-	// from and to bound the exemplars' timestamps, inclusive.
-	var from, to time.Time
-	for _, bound := range []struct {
-		key string
-		at  *time.Time
-	}{{"from", &from}, {"to", &to}} {
-		if raw := strings.TrimSpace(query.Get(bound.key)); raw != "" {
-			parsed, err := time.Parse(time.RFC3339Nano, raw)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, "invalid "+bound.key+": want an RFC 3339 time")
-				return
-			}
-			*bound.at = parsed
+	// from, to, and active VUser bounds filter the exemplars' timestamps.
+	scope, scopeErr := parseArchiveIntervalScopeQuery(query)
+	if scopeErr != "" {
+		writeError(w, http.StatusBadRequest, scopeErr)
+		return
+	}
+	var matcher *archiveIntervalMatcher
+	if scope.active() {
+		builtMatcher, err := buildArchiveIntervalMatcher(record, scope)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read archive interval summaries: "+err.Error())
+			return
 		}
+		matcher = builtMatcher
 	}
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
@@ -562,9 +567,15 @@ func (s *Server) handleGetRunArchiveExemplars(w http.ResponseWriter, r *http.Req
 			writeError(w, http.StatusInternalServerError, "archived exemplar is invalid")
 			return
 		}
-		if name != "" && exemplar.Name != name || group != "" && exemplar.Group != group || population != "" && exemplar.Population != population ||
+		if len(nameSet) > 0 {
+			if _, ok := nameSet[exemplar.Name]; !ok {
+				continue
+			}
+		}
+		if group != "" && exemplar.Group != group || population != "" && exemplar.Population != population ||
 			reason != "" && exemplar.Reason != reason ||
-			!from.IsZero() && exemplar.Timestamp.Before(from) || !to.IsZero() && exemplar.Timestamp.After(to) {
+			!scope.matchesTimestamp(exemplar.Timestamp) ||
+			(matcher != nil && !matcher.matchesTimestamp(exemplar.Timestamp.UTC())) {
 			continue
 		}
 		out.Total++

@@ -166,12 +166,12 @@ export function parseTimelineTime(value: string, mode: 'relative' | 'clock', ori
 
 // Manual time entry needs a chronological clock for every row. Legacy history
 // without timestamps can still use the categorical chart and index sliders.
-export function timelineTimeBounds(data: MetricsHistoryPoint[]): [number, number] | null {
+export function timelineTimeBounds(data: readonly MetricsHistoryPoint[]): [number, number] | null {
   if (!data.length || data.some((point, index) => !Number.isFinite(point.timestampMs) || (index > 0 && point.timestampMs! < data[index - 1].timestampMs!))) return null
   return [data[0].timestampMs!, data[data.length - 1].timestampMs!]
 }
 
-export function timelineTimeWindow(data: MetricsHistoryPoint[], start: number, end: number, runStart?: number): [number, number] | null {
+export function timelineTimeWindow(data: readonly MetricsHistoryPoint[], start: number, end: number, runStart?: number): [number, number] | null {
   const bounds = timelineTimeBounds(data)
   if (!bounds) return null
   const [first, last] = bounds

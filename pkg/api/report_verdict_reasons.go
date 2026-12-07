@@ -65,11 +65,67 @@ type reportSLAAssessment struct {
 	note            string
 }
 
+func scopedTransactionRTSLAState(results []TransactionResponseTimeSLAResult) (configured, evaluated bool, reasons []ReportVerdictReason) {
+	var judged, failed int64
+	var worst *TransactionResponseTimeSLAResult
+	var worstGap float64
+	for i := range results {
+		r := &results[i]
+		if r.ThresholdMs <= 0 {
+			continue
+		}
+		configured = true
+		switch r.Status {
+		case "pass":
+			judged++
+		case "fail":
+			judged++
+			failed++
+			gap := r.RequiredMetPct - r.MetPct
+			if worst == nil || gap > worstGap {
+				worst = r
+				worstGap = gap
+			}
+		}
+	}
+	evaluated = judged > 0
+	if failed > 0 && worst != nil {
+		criterion := fmt.Sprintf("response-time SLA (>= %s%% <= %s ms)", reportReasonNumber(worst.RequiredMetPct, 1), reportReasonNumber(worst.ThresholdMs, 1))
+		sentence := fmt.Sprintf("%s missed %s: worst %s at %s%% met (%d missed of %d).",
+			reportCountNoun(failed, "transaction", "transactions"),
+			criterion,
+			worst.Transaction,
+			reportReasonNumber(worst.MetPct, 1),
+			worst.MissedCount,
+			worst.EligibleSuccessCount,
+		)
+		reasons = []ReportVerdictReason{{
+			Kind:      reportVerdictReasonLatency,
+			Criterion: criterion,
+			Limit:     worst.RequiredMetPct,
+			Unit:      "percent",
+			Failed:    failed,
+			Evaluated: judged,
+			Worst:     &ReportVerdictReasonWorst{Name: worst.Transaction, Value: worst.MetPct},
+			sentence:  sentence,
+		}}
+	}
+	return configured, evaluated, reasons
+}
+
 func assessReportSLA(report *RunArchiveReport) reportSLAAssessment {
+	scoped := isScopedReport(report)
 	rows := buildSLAComplianceRowMap(report)
 	assessment := reportSLAAssessment{rollup: buildSLARollup(rows)}
 	assessment.breached = assessment.rollup.Failed > 0
-	if report.Manifest != nil {
+	var rtReasons []ReportVerdictReason
+	if scoped {
+		_, _, rtReasons = scopedTransactionRTSLAState(report.TransactionResponseTimeSLAResults)
+		if len(rtReasons) > 0 {
+			assessment.breached = true
+		}
+	}
+	if report.Manifest != nil && !scoped {
 		assessment.breached = assessment.breached || report.Manifest.SLABreached
 		assessment.manifestDetails = report.Manifest.SLADetails
 	}
@@ -91,6 +147,10 @@ func assessReportSLA(report *RunArchiveReport) reportSLAAssessment {
 		return assessment
 	}
 	assessment.reasons = reportTransactionVerdictReasons(report, rows)
+	if scoped {
+		assessment.reasons = append(assessment.reasons, rtReasons...)
+		return assessment
+	}
 	metricReasons, metricStated := reportMetricSLAVerdictReasons(reportArchiveMetricSLAResults(report))
 	assessment.reasons = append(assessment.reasons, metricReasons...)
 	if report.Manifest != nil {

@@ -325,7 +325,12 @@ export default function ReportBuilder({ testId, testName, projectId, lens, secti
       setProgress(null)
       setStatus(format === 'html' ? 'Composing the preview…' : `Composing the ${FORMAT_NAMES[format]} file…`)
       posted = true
-      const { blob, filename } = await composeReport(testId, format, { definition, snapshots, time_zone: ctx.timeZone }, { comparisonId: ctx.comparisonId, signal: abort.signal })
+      const { blob, filename } = await composeReport(
+        testId,
+        format,
+        { definition, snapshots, time_zone: ctx.timeZone },
+        { comparisonId: ctx.comparisonId, ...(ctx.intervalScope || {}), signal: abort.signal },
+      )
       const droppedNote = droppedEntries ? ` ${droppedEntries} ${droppedEntries === 1 ? 'name' : 'names'} made only of characters a report cannot hold ${droppedEntries === 1 ? 'was' : 'were'} left out of the saved views.` : ''
       if (format === 'html') {
         setPreviewHtml(await blob.text())

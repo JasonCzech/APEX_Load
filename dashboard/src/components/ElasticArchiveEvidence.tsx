@@ -13,7 +13,7 @@ import ElasticEvidenceTable, { ElasticTraceWaterfall } from './ElasticEvidenceTa
 import DesktopApiResourceLink from './DesktopApiResourceLink'
 
 export default function ElasticArchiveEvidence({ report, testId, history = [], hideDuplicateFileDownloads = false }: { report: RunArchiveReport; testId: string; history?: MetricsHistoryPoint[]; hideDuplicateFileDownloads?: boolean }) {
-  const coverage = report.manifest.monitor_coverage?.filter(source => source.elastic) || []
+  const coverage = report.manifest?.monitor_coverage?.filter(source => source.elastic) || []
   const [records, setRecords] = useState<ElasticRecord[]>()
   const [points, setPoints] = useState<AnalysisPoint[]>([])
   const [series, setSeries] = useState('')
@@ -23,7 +23,7 @@ export default function ElasticArchiveEvidence({ report, testId, history = [], h
   const [error, setError] = useState('')
   useEffect(() => { setRecords(undefined); setPoints([]); setSeries(''); setLoad(undefined); setLoading(false); setError('') }, [testId])
   useEffect(() => {
-    const name = load?.kind === 'records' ? report.manifest.monitor_diagnostics_file : report.manifest.monitor_evidence_file
+    const name = load?.kind === 'records' ? report.manifest?.monitor_diagnostics_file : report.manifest?.monitor_evidence_file
     if (!load || load.testId !== testId || !name) return
     const controller = new AbortController(); setLoading(true); setError('')
     void apiFetch(`/tests/${encodeURIComponent(testId)}/archive/files/${encodeURIComponent(name)}`, { signal: controller.signal }).then(async response => {
@@ -31,16 +31,16 @@ export default function ElasticArchiveEvidence({ report, testId, history = [], h
       else { const result = await readBoundedMonitorArchive(response, ['elasticsearch', 'opensearch']); if (!controller.signal.aborted) { setPoints(result); setSeries(result[0] ? monitorSeriesIdentity(result[0]) : '') } }
     }).catch(err => { if (!controller.signal.aborted) setError(String(err)) }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [testId, load, report.manifest.monitor_diagnostics_file, report.manifest.monitor_evidence_file])
+  }, [testId, load, report.manifest?.monitor_diagnostics_file, report.manifest?.monitor_evidence_file])
   const evidence: ElasticRecord[] = records || (report.monitor_diagnostics || []).map(row => ({ ...row.diagnostic, source_id: row.source_id } as ElasticRecord)).filter(record => record.provider === 'elasticsearch' || record.provider === 'opensearch')
   const timeError = elasticEvidenceTimeError(filters.from, filters.until)
   if (!coverage.length && !evidence.length) return null
   const filtered = evidence.filter(record => (!filters.kind || record.kind === filters.kind) && (!filters.service || record.service === filters.service) && (!filters.severity || record.severity === filters.severity || record.log?.level === filters.severity) && (!filters.trace_id || record.span?.trace_id === filters.trace_id || record.entity_ids?.trace === filters.trace_id) && ((!filters.from && !filters.until) || Boolean(record.timestamp_utc) && (!filters.from || elasticEvidenceTimestampKey(record.timestamp_utc!) >= elasticEvidenceTimestampKey(filters.from)) && (!filters.until || elasticEvidenceTimestampKey(record.timestamp_utc!) < elasticEvidenceTimestampKey(filters.until))))
   const identities = [...new Map(points.map(point => [monitorSeriesIdentity(point), point])).entries()]
-  return <section className="elastic-evidence" aria-label="Archived Elastic evidence"><h3>Elasticsearch / OpenSearch archive evidence</h3><p>Monitoring: {report.manifest.monitoring_status || 'Unknown'}. Source selections, query revisions, projections and coverage were frozen when the archive closed.</p>
+  return <section className="elastic-evidence" aria-label="Archived Elastic evidence"><h3>Elasticsearch / OpenSearch archive evidence</h3><p>Monitoring: {report.manifest?.monitoring_status || 'Unknown'}. Source selections, query revisions, projections and coverage were frozen when the archive closed.</p>
     <ul>{coverage.map(source => <li key={source.job_id}>{source.source_id} · source revision {source.source_revision} · connection revision {source.connection_revision ?? 'Not recorded'} · {source.state}{source.required ? ' · required' : ' · optional'}{source.reason ? ` · ${source.reason}` : ''}{source.elastic && <p>{source.elastic.product} · mapping revision {source.elastic.mapping_revision}{source.elastic.queries?.map(query => <span key={query.id}> · {query.id} {query.language}/{query.signal} revision {query.revision}</span>)}</p>}{source.provider_coverage && <ul>{Object.entries(source.provider_coverage).map(([name, capability]) => <li key={name}>{name}: {capability.status}{capability.truncated ? ' · truncated' : ''}{capability.message ? ` · ${capability.message}` : ''}</li>)}</ul>}</li>)}</ul>
-    {report.manifest.monitor_diagnostics_file && <><button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => setLoad({ kind: 'records', testId })}>Load archived Elastic projections</button>{!hideDuplicateFileDownloads && <DesktopApiResourceLink href={`/api/v1/tests/${encodeURIComponent(testId)}/archive/files/${encodeURIComponent(report.manifest.monitor_diagnostics_file)}`} filename={report.manifest.monitor_diagnostics_file} onError={setError}>Download retained monitoring records</DesktopApiResourceLink>}</>}
-    {report.manifest.monitor_evidence_file && <><button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => setLoad({ kind: 'points', testId })}>Load archived Elastic timeline</button>{!hideDuplicateFileDownloads && <DesktopApiResourceLink href={`/api/v1/tests/${encodeURIComponent(testId)}/archive/files/${encodeURIComponent(report.manifest.monitor_evidence_file)}`} filename={report.manifest.monitor_evidence_file} onError={setError}>Download retained monitoring metrics</DesktopApiResourceLink>}</>}
+    {report.manifest?.monitor_diagnostics_file && <><button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => setLoad({ kind: 'records', testId })}>Load archived Elastic projections</button>{!hideDuplicateFileDownloads && <DesktopApiResourceLink href={`/api/v1/tests/${encodeURIComponent(testId)}/archive/files/${encodeURIComponent(report.manifest?.monitor_diagnostics_file)}`} filename={report.manifest?.monitor_diagnostics_file} onError={setError}>Download retained monitoring records</DesktopApiResourceLink>}</>}
+    {report.manifest?.monitor_evidence_file && <><button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => setLoad({ kind: 'points', testId })}>Load archived Elastic timeline</button>{!hideDuplicateFileDownloads && <DesktopApiResourceLink href={`/api/v1/tests/${encodeURIComponent(testId)}/archive/files/${encodeURIComponent(report.manifest?.monitor_evidence_file)}`} filename={report.manifest?.monitor_evidence_file} onError={setError}>Download retained monitoring metrics</DesktopApiResourceLink>}</>}
     {error && <p role="alert">{error}</p>}{loading && <p role="status">Loading archived Elastic evidence…</p>}
     <fieldset><legend>Archived Elastic record filters</legend>{Object.entries(filters).map(([name, value]) => <label key={name}>Archived Elastic {name.replace(/_/g, ' ')}<input className="settings-input" value={value} onChange={event => setFilters({ ...filters, [name]: event.target.value })} /></label>)}</fieldset>
     {timeError ? <p role="alert">{timeError}</p> : <><ElasticEvidenceTable evidence={filtered} /><ElasticTraceWaterfall evidence={filtered} /></>}

@@ -17,6 +17,8 @@ interface Props {
   population: MetricPopulation
   /** The page's name for the population ("Transactions", "All recorded rows"); the shared name otherwise. */
   populationLabel?: string
+  /** Optional summary of active report scope (e.g. filtered window & VUsers). */
+  scopeSummary?: string
   canIncludeHar: boolean
   canPublishConfluence: boolean
   onOpenComposer: () => void
@@ -38,6 +40,7 @@ export default function RunReportExportDialog({
   onLensChange,
   population,
   populationLabel,
+  scopeSummary,
   canIncludeHar,
   canPublishConfluence,
   onOpenComposer,
@@ -53,7 +56,7 @@ export default function RunReportExportDialog({
       open={open}
       onClose={onClose}
       title="Export & share report"
-      subtitle={`${populationLabel ?? populationLabels[population]} · whole captured run`}
+      subtitle={`${populationLabel ?? populationLabels[population]} · ${scopeSummary || 'whole captured run'}`}
       size="lg"
       dataTestId="run-report-export-dialog"
       footer={

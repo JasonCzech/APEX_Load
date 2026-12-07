@@ -156,6 +156,13 @@ export interface BlockContext {
   baselineId?: string
   slaPoliciesByGroup?: TransactionSlaPolicyMap
   slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>
+  intervalScope?: {
+    from?: string
+    to?: string
+    vusersMin?: number
+    vusersMax?: number
+    vuserGroups?: readonly string[]
+  }
   scoreboard: {
     rows: RunArchiveSLARow[]
     actionsStats?: Record<string, RunArchiveActionStats>

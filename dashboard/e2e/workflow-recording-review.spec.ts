@@ -110,7 +110,7 @@ async function scrollStudioToTop(page: Page) {
 }
 
 async function runRecordingAxeScan(page: Page, theme: 'dark' | 'light', label: string) {
-  await page.getByRole('combobox', { name: 'Dashboard color theme' }).selectOption(theme)
+  await page.getByRole('radiogroup', { name: 'Dashboard color theme' }).locator(`[data-theme-option="${theme}"]`).click()
   await page.waitForFunction(expectedTheme => document.documentElement.dataset.theme === expectedTheme, theme)
   await waitForAnimationsSettled(page)
   const violations = await page.evaluate(async () => (

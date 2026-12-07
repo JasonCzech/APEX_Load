@@ -556,28 +556,81 @@
   gap: 6px;
 }
 
-/* The theme picker is one pill-shaped select; the wrapper only positions it.
-   (The old three-button toggle styles drew a second pill around the select.) */
+/* The theme picker is a horizontal pill strip of circular palette swatches. */
 .theme-toggle {
+  position: relative;
   display: inline-flex;
   align-items: center;
-}
-
-.theme-select {
+  gap: 4px;
   min-height: 32px;
-  padding: 4px 28px 4px 12px;
+  padding: 3px 6px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.2;
-  box-shadow: none;
-  cursor: pointer;
+  background: var(--bg-secondary);
 }
 
-.theme-select:hover:not(:disabled) {
+.theme-swatch-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.theme-swatch-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1.5px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.theme-swatch-btn:hover {
+  transform: scale(1.08);
   border-color: var(--accent-border);
+}
+
+.theme-swatch-btn.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent-soft);
+}
+
+.theme-swatch-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.theme-swatch-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.theme-swatch-tooltip {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  z-index: 40;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 @media (max-width: 1500px) {
@@ -711,7 +764,13 @@
   }
 
   .theme-toggle {
-    width: 100%;
+    width: auto;
+    align-self: flex-start;
+  }
+
+  .theme-swatch-tooltip {
+    left: 0;
+    right: auto;
   }
 
   .main-topbar-actions {

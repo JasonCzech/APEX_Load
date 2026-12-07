@@ -364,6 +364,7 @@ func (s *Server) handleGetRunArchiveTransactions(w http.ResponseWriter, r *http.
 		"offset":       page.Offset,
 		"filters": map[string]any{
 			"action":             filter.Action,
+			"action_exact":       filter.ActionExactNames,
 			"soap_operation":     filter.SOAPOperation,
 			"group":              filter.Group,
 			"region":             filter.Region,
@@ -374,6 +375,9 @@ func (s *Server) handleGetRunArchiveTransactions(w http.ResponseWriter, r *http.
 			"has_detail":         filter.HasDetail,
 			"time_from":          filter.TimeFrom,
 			"time_to":            filter.TimeTo,
+			"vusers_min":         filter.VUsersMin,
+			"vusers_max":         filter.VUsersMax,
+			"vuser_group":        filter.VUserGroups,
 			"status":             filter.Status,
 			"min_duration_ms":    filter.MinDurationMs,
 			"max_duration_ms":    filter.MaxDurationMs,
@@ -522,6 +526,11 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		}
 		return lookupRunArchiveReportProfile(profileID)
 	}
+	scope, scopeErr := parseArchiveIntervalScopeQuery(r.URL.Query())
+	if scopeErr != "" {
+		writeError(w, http.StatusBadRequest, scopeErr)
+		return
+	}
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
 		return
@@ -531,6 +540,13 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to build archive report: "+err.Error())
 		return
+	}
+	if scope.active() {
+		report, err = buildScopedRunArchiveReport(r.Context(), record, report, scope)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to scope archive report: "+err.Error())
+			return
+		}
 	}
 	// The audit integrity check keys on the rendered base profile, so a
 	// definition over the audit profile verifies the archive too.
@@ -679,7 +695,9 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 	}
 	// Interactive result summaries can omit the release-wide scan. Full reports
 	// retain the prior-run trend by default.
-	attachReportVerdictAndSLA(report)
+	if !scope.active() {
+		attachReportVerdictAndSLA(report)
+	}
 	// The provenance and change-attribution panels name the run's project,
 	// application, release and scenario rather than their ids.
 	s.attachIdentityNames(report)
@@ -687,8 +705,10 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		s.attachReleaseTrend(report)
 	}
 	s.attachDashboardPanels(report)
-	s.attachRootCause(report)
-	s.attachRootCauseSummary(r.Context(), report)
+	if !scope.active() {
+		s.attachRootCause(report)
+		s.attachRootCauseSummary(r.Context(), report)
+	}
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("download")), "true") {
 		testID := sanitizeFilename(r.PathValue("id"))
 		w.Header().Set("Content-Disposition", "attachment; filename=\"apexload-archive-report-"+testID+".json\"")
@@ -1123,6 +1143,11 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	scope, scopeErr := parseArchiveIntervalScopeQuery(r.URL.Query())
+	if scopeErr != "" {
+		writeError(w, http.StatusBadRequest, scopeErr)
+		return
+	}
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
 		return
@@ -1132,6 +1157,13 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to build archive report: "+err.Error())
 		return
+	}
+	if scope.active() {
+		report, err = buildScopedRunArchiveReport(r.Context(), record, report, scope)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to scope archive report: "+err.Error())
+			return
+		}
 	}
 	if reportRequestNeedsIntegrity(r, definition, hasDefinition) {
 		report.Integrity = verifyRunArchiveIntegrity(record, report.Manifest)
@@ -1274,10 +1306,28 @@ func parseTransactionEventFilter(w http.ResponseWriter, r *http.Request) (transa
 		Status:            strings.TrimSpace(query.Get("status")),
 		ErrorContains:     strings.TrimSpace(query.Get("error_contains")),
 	}
-	if len(filter.ActionExact) > 256 {
-		writeError(w, http.StatusBadRequest, "action identity exceeds limit")
+	actionExactNames, actionNamesErr := parseArchiveExactActionNames(query)
+	if actionNamesErr != "" {
+		writeError(w, http.StatusBadRequest, actionNamesErr)
 		return transactionEventFilter{}, false
 	}
+	if len(actionExactNames) > 0 {
+		filter.ActionExactNames = actionExactNames
+		filter.ActionExact = actionExactNames[0]
+		filter.ActionExactSet = make(map[string]struct{}, len(actionExactNames))
+		for _, name := range actionExactNames {
+			filter.ActionExactSet[name] = struct{}{}
+		}
+	}
+	scope, scopeErr := parseArchiveIntervalScopeQuery(query)
+	if scopeErr != "" {
+		writeError(w, http.StatusBadRequest, scopeErr)
+		return transactionEventFilter{}, false
+	}
+	filter.IntervalScopeActive = scope.active()
+	filter.VUsersMin = scope.vusersMin
+	filter.VUsersMax = scope.vusersMax
+	filter.VUserGroups = scope.groupList
 	if (filter.PropertyName == "") != (filter.PropertyValue == "") || len(filter.PropertyName) > 64 || len(filter.PropertyValue) > 64 {
 		writeError(w, http.StatusBadRequest, "property filters require a bounded name and value")
 		return transactionEventFilter{}, false
@@ -1317,6 +1367,18 @@ func parseTransactionEventFilter(w http.ResponseWriter, r *http.Request) (transa
 			return transactionEventFilter{}, false
 		}
 		filter.TimeTo = &parsed
+	}
+	if !scope.from.IsZero() {
+		fromUTC := scope.from.UTC()
+		if filter.TimeFrom == nil || fromUTC.After(*filter.TimeFrom) {
+			filter.TimeFrom = &fromUTC
+		}
+	}
+	if !scope.to.IsZero() {
+		toUTC := scope.to.UTC()
+		if filter.TimeTo == nil || toUTC.Before(*filter.TimeTo) {
+			filter.TimeTo = &toUTC
+		}
 	}
 	if filter.TimeFrom != nil && filter.TimeTo != nil && filter.TimeFrom.After(*filter.TimeTo) {
 		writeError(w, http.StatusBadRequest, "time_from cannot be after time_to")

@@ -52,6 +52,10 @@ type ReportVerdict struct {
 	Note string `json:"note,omitempty"`
 }
 
+func isScopedReport(report *RunArchiveReport) bool {
+	return report != nil && report.IntervalScope != nil
+}
+
 // deriveReportVerdict separates acceptance from execution and evidence coverage.
 // Analyst sign-off is retained separately and never changes the computed result.
 func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
@@ -60,6 +64,7 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 			Explanation: "No archived run evidence was available to evaluate this test."}
 	}
 
+	scoped := isScopedReport(report)
 	sla := assessReportSLA(report)
 	rollup := sla.rollup
 	panelConfigured, panelEvaluated, panelUnevaluated := sla.panelConfigured, sla.panelEvaluated, sla.panelUnevaluated
@@ -67,32 +72,56 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 	if sla.breached {
 		return ReportVerdict{Status: reportVerdictFail, Failed: true, Explanation: sla.explanation(), Reasons: sla.reasons, Note: sla.note}
 	}
-	if report.Manifest != nil && monitoringAcceptanceIncomplete(report.Manifest) {
+	if !scoped && report.Manifest != nil && monitoringAcceptanceIncomplete(report.Manifest) {
 		return ReportVerdict{Status: reportVerdictConditional, Conditional: true, Explanation: "Required monitoring evidence or configured monitoring criteria were incomplete."}
 	}
 
 	_, latencyConfigured, _, errorConfigured := reportGoalThresholds(report)
 	configured := latencyConfigured || errorConfigured || panelConfigured
 	evaluated := rollup.Evaluated > 0 || panelEvaluated
-	if report.Manifest != nil {
+	wholeRunOnlyCriteria := false
+	if scoped {
+		rtConfigured, rtEvaluated, _ := scopedTransactionRTSLAState(report.TransactionResponseTimeSLAResults)
+		configured = configured || rtConfigured
+		evaluated = evaluated || rtEvaluated
+		if report.Manifest != nil {
+			metricConfigured, _ := metricSLAVerdictState(report.Manifest)
+			var hasGoalOtherThanGlobal bool
+			if goals := report.Manifest.Provenance.GoalConfig; goals != nil {
+				remaining := *goals
+				remaining.P95LatencyMs, remaining.MaxErrorPct = nil, nil
+				hasGoalOtherThanGlobal = hasReportAcceptanceCriteria(&remaining)
+			}
+			wholeRunOnlyCriteria = len(monitorRulesFromManifest(report.Manifest)) > 0 ||
+				len(report.Manifest.TransactionRuleResults) > 0 ||
+				metricConfigured ||
+				hasGoalOtherThanGlobal
+		}
+	} else if report.Manifest != nil {
 		metricConfigured, metricEvaluated := metricSLAVerdictState(report.Manifest)
 		configured = configured || len(monitorRulesFromManifest(report.Manifest)) > 0 || hasReportAcceptanceCriteria(report.Manifest.Provenance.GoalConfig) || len(report.Manifest.TransactionRuleResults) > 0 || manifestHasTransactionResponseTimeSLACriteria(report.Manifest) || metricConfigured
 		evaluated = evaluated || report.Manifest.SLAEvaluated || metricEvaluated
 	}
 	if !configured {
+		if scoped && wholeRunOnlyCriteria {
+			return ReportVerdict{Status: reportVerdictConditional, Conditional: true, Explanation: "Configured acceptance criteria apply to the whole run and cannot be evaluated on a filtered window."}
+		}
 		return ReportVerdict{Status: reportVerdictNotAssessed, Conditional: true, Explanation: "No acceptance criteria were configured. Performance acceptance has not been assessed."}
 	}
 	if !evaluated {
 		return ReportVerdict{Status: reportVerdictConditional, Conditional: true, Explanation: "Acceptance criteria were configured but not evaluated."}
 	}
 	concerns := reportConditionalConcerns(report)
+	if scoped && wholeRunOnlyCriteria {
+		concerns = append(concerns, "whole-run metric or transaction criteria are not re-evaluated on a filtered window")
+	}
 	if panelUnevaluated {
 		concerns = append(concerns, "a configured dashboard threshold was not evaluated")
 	}
 	if (latencyConfigured || errorConfigured) && rollup.NA > 0 {
 		concerns = append(concerns, "a configured transaction criterion has no samples")
 	}
-	if report.Manifest != nil {
+	if !scoped && report.Manifest != nil {
 		if goals := report.Manifest.Provenance.GoalConfig; goals != nil {
 			if len(goals.TransactionRules) > len(report.Manifest.TransactionRuleResults) {
 				concerns = append(concerns, "configured transaction rules have missing evaluations")
@@ -109,17 +138,21 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 				break
 			}
 		}
-		for _, result := range report.Manifest.TransactionResponseTimeSLAResults {
-			if result.Status == "not_evaluated" {
-				concerns = append(concerns, "a configured transaction response-time SLA was not evaluated")
-				break
-			}
+	}
+	rtResults := report.TransactionResponseTimeSLAResults
+	if !scoped && len(rtResults) == 0 && report.Manifest != nil {
+		rtResults = report.Manifest.TransactionResponseTimeSLAResults
+	}
+	for _, result := range rtResults {
+		if result.Status == "not_evaluated" {
+			concerns = append(concerns, "a configured transaction response-time SLA was not evaluated")
+			break
 		}
 	}
 	if report.Manifest == nil || report.Manifest.TerminationReason != "workload_completed" {
 		concerns = append(concerns, "intended workload completion is not confirmed")
 	}
-	if report.Manifest != nil && report.Manifest.Provenance.TotalVUsers > 0 && report.Overview.PeakActiveVUsers < int64(report.Manifest.Provenance.TotalVUsers) {
+	if !scoped && report.Manifest != nil && report.Manifest.Provenance.TotalVUsers > 0 && report.Overview.PeakActiveVUsers < int64(report.Manifest.Provenance.TotalVUsers) {
 		concerns = append(concerns, "the intended VUser load was not observed")
 	}
 	if report.Completeness.Status == "" {
@@ -593,14 +626,19 @@ func attachReportVerdictAndSLA(report *RunArchiveReport) {
 	report.Verdict = &verdict
 	report.GeneratedFindings = deriveReportFindings(report)
 	report.SLARows = buildSLAComplianceRowMap(report)
-	if report.Manifest != nil {
+	if report.Manifest != nil && !isScopedReport(report) {
 		report.TransactionResponseTimeSLAResults = append([]TransactionResponseTimeSLAResult(nil), report.Manifest.TransactionResponseTimeSLAResults...)
 	}
 	rollup := buildSLARollup(report.SLARows)
 	report.SLARollup = &rollup
-	report.MetricSLAResults = reportMetricSLAResults(report.Manifest)
-	metricRollup := buildMetricSLARollup(report.MetricSLAResults)
-	report.MetricSLARollup = &metricRollup
+	if isScopedReport(report) {
+		report.MetricSLAResults = nil
+		report.MetricSLARollup = nil
+	} else {
+		report.MetricSLAResults = reportMetricSLAResults(report.Manifest)
+		metricRollup := buildMetricSLARollup(report.MetricSLAResults)
+		report.MetricSLARollup = &metricRollup
+	}
 }
 
 // reportGoalThresholds extracts the global p95 latency SLA and max error-rate
