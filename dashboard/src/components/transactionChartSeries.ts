@@ -55,6 +55,15 @@ export function groupTransactionTpsSeriesKey(group: string, transaction: string)
   return `group-transaction:${encodeURIComponent(group)}:${encodeURIComponent(transaction)}:tps`
 }
 
+/**
+ * A transaction's attempts or errors in one archived interval, kept so a
+ * subset of transactions (the script ones) can have its own error rate. The
+ * prefix keeps it out of the transaction charts.
+ */
+export function transactionCountKey(name: string, count: 'attempts' | 'errors') {
+  return `transaction-count:${encodeURIComponent(name)}:${count}`
+}
+
 export function transactionChartSeriesName(key: string): string | undefined {
   if (!key.startsWith(TRANSACTION_SERIES_PREFIX)) return undefined
   const metric = TRANSACTION_SERIES_METRICS.find(candidate => key.endsWith(`:${candidate}`))

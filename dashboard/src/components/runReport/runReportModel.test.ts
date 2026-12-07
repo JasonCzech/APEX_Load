@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
-import { alignBaselineTimeline, buildBreachWindows, buildReportKpis, mergeTimelineHistory, slaRowsForReport } from './runReportModel'
+import { alignBaselineTimeline, buildBreachWindows, buildReportKpis, markLostIntervals, mergeTimelineHistory, slaRowsForReport } from './runReportModel'
 
 const point = (time: string, timestampMs: number, values: Partial<MetricsHistoryPoint> = {}): MetricsHistoryPoint => ({
   time,
@@ -155,5 +155,89 @@ describe('runReportModel', () => {
 
     const onGoal = { ...report, overview: { ...report.overview, goal_attainment: { ...report.overview.goal_attainment!, within_windows: 12, over_windows: 0 } } } as RunArchiveReport
     expect(buildReportKpis(onGoal, []).find(kpi => kpi.id === 'goalTps')).toMatchObject({ tone: 'good', delta: 'On target (±10%) throughout' })
+  })
+})
+
+const lostCount = (history: readonly MetricsHistoryPoint[]) => history.filter(item => item.isGapBoundary === 1).length
+
+describe('lost intervals', () => {
+  // One-second windows ending each second, as the controller archives them.
+  const second = (at: number, values: Partial<MetricsHistoryPoint> = {}) => point(String(at), at * 1000, { sampleWindowSeconds: 1, ...values })
+
+  it('marks a whole unobserved window as a gap and leaves shorter slips alone', () => {
+    // 1→2 covered; 2→3.5 leaves 0.5 s unobserved (a slip); 3.5→6.5 leaves 2 s (lost).
+    const history = [second(1), second(2), second(3.5), second(6.5), second(7.5)]
+    const marked = markLostIntervals(history)
+    expect(lostCount(marked)).toBe(1)
+    const marker = marked.find(item => item.isGapBoundary === 1)!
+    expect(marker.timestampMs).toBe(4500)
+    expect([marker.tps, marker.avgMs, marker.errorPct, marker.p95]).toEqual([null, null, null, null])
+    expect(Number.isNaN(marker.vusers)).toBe(true)
+    expect(marked.filter(item => item.isGapBoundary !== 1)).toEqual(history)
+  })
+
+  it('reads a window longer than usual as covering its own spacing', () => {
+    expect(lostCount(markLostIntervals([second(1), second(2), second(5, { sampleWindowSeconds: 3 }), second(6)]))).toBe(0)
+  })
+
+  it('uses the spacing when windows are not recorded, and does nothing to a downsampled history', () => {
+    const bare = [1, 2, 3, 6, 7].map(at => point(String(at), at * 1000))
+    expect(lostCount(markLostIntervals(bare))).toBe(1)
+    expect(markLostIntervals(bare, true)).toBe(bare)
+  })
+})
+
+describe('lost intervals in a downsampled history', () => {
+  // As the server samples (pkg/api/archive_loaders.go): equal-count buckets of
+  // the run's one-second intervals, each keeping its first and last interval
+  // and a few extremes, here at pseudo-random places.
+  const sampledHistory = (intervals: number, buckets: number, outage?: { at: number; seconds: number }) => {
+    let seed = 7
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+    const timeOf = (index: number) => (index + (outage && index >= outage.at ? outage.seconds : 0)) * 1000
+    const kept = new Set<number>()
+    for (let bucket = 0; bucket < buckets; bucket++) {
+      const first = Math.floor(bucket * intervals / buckets)
+      const last = Math.floor((bucket + 1) * intervals / buckets) - 1
+      kept.add(first)
+      kept.add(last)
+      for (let extreme = 0; extreme < 6; extreme++) kept.add(first + Math.floor(random() * (last - first + 1)))
+    }
+    return [...kept].sort((a, b) => a - b).map(index => point(String(index), timeOf(index), { sampleWindowSeconds: 1 }))
+  }
+
+  it('marks nothing in a normal sampled run', () => {
+    const history = sampledHistory(36_000, 277)
+    expect(markLostIntervals(history, true)).toBe(history)
+  })
+
+  it('marks an outage far longer than a bucket', () => {
+    // Buckets are about 130 s; telemetry lost 20 minutes.
+    const marked = markLostIntervals(sampledHistory(36_000, 277, { at: 18_000, seconds: 1_200 }), true)
+    expect(lostCount(marked)).toBe(1)
+    const marker = marked.find(item => item.isGapBoundary === 1)!
+    expect(marker.timestampMs).toBeGreaterThan(18_000_000)
+    expect(marker.timestampMs).toBeLessThan(19_200_000 + 18_000_000)
+  })
+})
+
+describe('breach windows across gaps', () => {
+  it('ends a window at a lost interval, and keeps one across an interval that measured nothing', () => {
+    const lost: MetricsHistoryPoint = { time: 'lost', timestampMs: 2500, vusers: Number.NaN, tps: null, avgMs: null, errorPct: null, p50: null, p90: null, p95: null, p99: null, isGapBoundary: 1 }
+    const empty = point('empty', 3000, { tps: 0, avgMs: null, errorPct: null, p50: null, p90: null, p95: null, p99: null })
+    const history = [
+      point('a', 1000, { p95: 100 }),
+      point('b', 2000, { p95: 900 }),
+      lost,
+      empty,
+      point('c', 4000, { p95: 950 }),
+      point('d', 5000, { p95: 100 }),
+    ]
+    // Nothing says the breach held through the lost interval.
+    expect(buildBreachWindows(history, 500)).toEqual([{ start: 'b', end: 'b' }, { start: 'c', end: 'c' }])
+    // Observed but idle: the window continues.
+    expect(buildBreachWindows(history.filter(item => item !== lost), 500)).toEqual([{ start: 'b', end: 'c' }])
+    // A gap never opens a window of its own.
+    expect(buildBreachWindows([point('a', 1000), lost, empty, point('d', 5000)], 500, 1)).toEqual([])
   })
 })

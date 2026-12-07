@@ -1255,7 +1255,7 @@ export default function CommandCenterPrototype({
     liveMode ? (displayTest.project_id || projectId) : undefined,
   )
   const sentRequests = metricPopulation === 'requests'
-  const noRequestSamples = liveMode && (!displayTest.live_metrics || (displayTest.live_metrics.total_transactions === 0 && !sentRequests)) && archiveSummaryHistory.length === 0 && !localMetricsHistory.some(point => point.tps > 0 || (point.requestRate ?? 0) > 0 || point.avgMs > 0 || point.errorPct > 0)
+  const noRequestSamples = liveMode && (!displayTest.live_metrics || (displayTest.live_metrics.total_transactions === 0 && !sentRequests)) && archiveSummaryHistory.length === 0 && !localMetricsHistory.some(point => (point.tps ?? 0) > 0 || (point.requestRate ?? 0) > 0 || (point.avgMs ?? 0) > 0 || (point.errorPct ?? 0) > 0)
   const totalCurrent = groups.reduce((sum, group) => sum + group.current, 0)
   const totalTarget = groups.reduce((sum, group) => sum + group.target, 0)
   const targetMode = groups[0]?.targetMode ?? 'vusers'

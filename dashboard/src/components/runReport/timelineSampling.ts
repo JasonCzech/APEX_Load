@@ -2,7 +2,10 @@ import type { MetricsHistoryPoint } from '../../types'
 
 // Keep original observations, including each bucket's extrema for every visible
 // series. A time bucket is wider as the visible window grows. No averages or
-// invented values are substituted for retained observations.
+// invented values are substituted for retained observations. The first sample
+// of every run of explicit gaps (a null value: an interval that measured
+// nothing, or a lost interval) is kept too, so a line breaks there instead of
+// bridging it.
 export function sampleTimeline(data: MetricsHistoryPoint[], keys: string[], width: number): MetricsHistoryPoint[] {
   const budget = Math.max(32, keys.length * 4 + 2, Math.min(2000, Math.floor(width * 2)))
   if (data.length <= budget || keys.length === 0) return data
@@ -12,12 +15,20 @@ export function sampleTimeline(data: MetricsHistoryPoint[], keys: string[], widt
   const timed = data.every(point => Number.isFinite(point.timestampMs)) && last! > first!
   const endpoints = new Map<string, [number, number]>()
   const groups = Array.from({ length: buckets }, () => new Map<string, [number, number]>())
+  const gapStarts = new Set<number>()
+  const inGap = new Set<string>()
   data.forEach((point, index) => {
     const fraction = timed && Number.isFinite(point.timestampMs) ? (point.timestampMs! - first!) / (last! - first!) : index / (data.length - 1)
     const group = groups[Math.max(0, Math.min(buckets - 1, Math.floor(fraction * buckets)))]
     for (const key of keys) {
       const value = point[key]
+      if (value === null) {
+        if (!inGap.has(key)) gapStarts.add(index)
+        inGap.add(key)
+        continue
+      }
       if (typeof value !== 'number' || !Number.isFinite(value)) continue
+      inGap.delete(key)
       const endpoint = endpoints.get(key)
       if (endpoint) endpoint[1] = index
       else endpoints.set(key, [index, index])
@@ -29,7 +40,7 @@ export function sampleTimeline(data: MetricsHistoryPoint[], keys: string[], widt
       }
     }
   })
-  const selected = new Set([0, data.length - 1])
+  const selected = new Set([0, data.length - 1, ...gapStarts])
   for (const [first, last] of endpoints.values()) { selected.add(first); selected.add(last) }
   for (const group of groups) for (const [min, max] of group.values()) { selected.add(min); selected.add(max) }
   return [...selected].sort((a, b) => a - b).map(index => data[index])

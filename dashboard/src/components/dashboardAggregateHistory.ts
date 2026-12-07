@@ -1,5 +1,15 @@
 import type { MetricsHistoryPoint } from '../types'
 
+function finiteOrNull(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+// The bucket's rate sums the tests that reported one; a bucket no test
+// reported a rate for is a gap (null), not 0.
+function sumRates(left: number | null, right: number | null): number | null {
+  return left === null ? right : right === null ? left : left + right
+}
+
 export function aggregateDashboardTpsHistory(
   testIds: readonly string[],
   histories: Record<string, MetricsHistoryPoint[]>,
@@ -17,7 +27,7 @@ export function aggregateDashboardTpsHistory(
       const key = `${absolute ? 'absolute' : 'relative'}:${order}`
       const current = buckets.get(key)
       if (current) {
-        current.point.tps += Number.isFinite(point.tps) ? point.tps : 0
+        current.point.tps = sumRates(finiteOrNull(current.point.tps), finiteOrNull(point.tps))
         current.point.vusers += Number.isFinite(point.vusers) ? point.vusers : 0
       } else {
         buckets.set(key, {
@@ -26,7 +36,7 @@ export function aggregateDashboardTpsHistory(
             ...point,
             timestampMs: absolute ? order : undefined,
             time: absolute ? new Date(order).toISOString() : point.time,
-            tps: Number.isFinite(point.tps) ? point.tps : 0,
+            tps: finiteOrNull(point.tps),
             vusers: Number.isFinite(point.vusers) ? point.vusers : 0,
           },
         })

@@ -1,11 +1,11 @@
 import type { MetricsHistoryPoint } from '../../types'
 import { transactionChartSeriesKey, type TransactionChartMetric } from '../transactionChartSeries'
-import { metricLabel, metricUnit } from './metricVocabulary'
+import { countBasisLabel, metricLabel, metricUnit, type TimelineCountBasis } from './metricVocabulary'
 
 export const MAX_TIMELINE_GRAPHS = 6
 export const MAX_TIMELINE_TRANSACTIONS = 12
 
-interface TimelineSeries {
+export interface TimelineSeries {
   key: string
   name: string
   transactionMetric?: TransactionChartMetric
@@ -25,6 +25,12 @@ export interface TimelineGraph {
   stacked?: boolean
   /** Sections whose timeline shows this graph by default. */
   defaultIn?: readonly TimelineGraphSection[]
+  /**
+   * Drawn from the load generators' resource samples, a stream sampled apart
+   * from the interval summaries: a lost summary interval is not a gap in it,
+   * and its lines connect the samples it has.
+   */
+  fromResources?: true
 }
 
 export const TIMELINE_GRAPHS: TimelineGraph[] = [
@@ -85,6 +91,7 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   })),
   {
     id: 'cpu',
+    fromResources: true,
     title: 'CPU Usage',
     group: 'Resources',
     unit: '%',
@@ -95,6 +102,7 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   {
     id: 'memory',
+    fromResources: true,
     title: 'Memory',
     group: 'Resources',
     unit: 'MB',
@@ -105,6 +113,7 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   {
     id: 'network',
+    fromResources: true,
     title: 'Network Throughput',
     group: 'Resources',
     unit: 'KB/s',
@@ -115,6 +124,7 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   {
     id: 'disk',
+    fromResources: true,
     title: 'Disk Throughput',
     group: 'Resources',
     unit: 'KB/s',
@@ -125,6 +135,7 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   {
     id: 'cpuPressure',
+    fromResources: true,
     title: 'CPU Pressure',
     group: 'Resources',
     unit: '%',
@@ -135,6 +146,7 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   {
     id: 'containerCPU',
+    fromResources: true,
     title: 'Container CPU',
     group: 'Resources',
     unit: '%',
@@ -142,6 +154,7 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   {
     id: 'containerMemory',
+    fromResources: true,
     title: 'Container Memory',
     group: 'Resources',
     unit: '%',
@@ -149,12 +162,13 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   {
     id: 'diskBusy',
+    fromResources: true,
     title: 'Disk Utilization',
     group: 'Resources',
     unit: '%',
     series: [{ key: 'diskIOTimePct', name: 'I/O time' }],
   },
-  { id: 'gc', title: 'GC Pause', group: 'Diagnostics', unit: 'ms', series: [{ key: 'gcPauseMs', name: 'GC pause' }] },
+  { id: 'gc', title: 'GC Pause', group: 'Diagnostics', unit: 'ms', fromResources: true, series: [{ key: 'gcPauseMs', name: 'GC pause' }] },
   {
     id: 'networkPhases',
     title: 'Network Timing',
@@ -174,6 +188,7 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   {
     id: 'networkHealth',
+    fromResources: true,
     title: 'Network Health',
     group: 'Diagnostics',
     unit: '/s',
@@ -185,6 +200,7 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   {
     id: 'throttling',
+    fromResources: true,
     title: 'CPU throttling',
     group: 'Diagnostics',
     unit: 's/s',
@@ -192,6 +208,7 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   {
     id: 'oom',
+    fromResources: true,
     title: 'OOM kills',
     group: 'Diagnostics',
     unit: 'kills / interval',
@@ -224,6 +241,19 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
     ],
   },
 ]
+
+/** The whole-run series whose count follows the page's population (TimelineCountBasis). */
+const COUNTED_SERIES = new Set(['tps', 'baselineTps', 'errorPct', 'baselineErrorPct'])
+
+/** A lane whose whole-run figures count what the population counts: throughput and error rate. */
+export function timelineLaneCounts(lane: Pick<TimelineGraph, 'series'>): boolean {
+  return lane.series.some(series => COUNTED_SERIES.has(series.key))
+}
+
+/** A whole-run series' name, saying what it counts: "Throughput · script transactions". */
+export function timelineSeriesName(series: Pick<TimelineSeries, 'key' | 'name'>, basis?: TimelineCountBasis): string {
+  return basis && COUNTED_SERIES.has(series.key) ? `${series.name} · ${countBasisLabel(basis, 'sentence')}` : series.name
+}
 
 export const DEFAULT_TIMELINE_GRAPHS = ['vusers', 'throughput', 'latency', 'errors']
 

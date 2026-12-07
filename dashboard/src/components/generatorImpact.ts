@@ -204,15 +204,16 @@ function rowFromHistoryPoint(point: MetricsHistoryPoint | undefined): GeneratorI
     tcp_retransmits_per_sec: metrics.tcpRetransmitsPerSec,
     disk_io_time_pct: metrics.diskIOTimePct,
   }
-  const classified = classifyGeneratorImpact(resources, point.p95, point.errorPct)
+  // An interval that measured no response has no P95 or error rate (null).
+  const classified = classifyGeneratorImpact(resources, point.p95 ?? undefined, point.errorPct ?? undefined)
   return {
     id: 'archive',
     target: 'Archived resources',
     activeVusers: point.vusers,
-    tps: point.tps,
-    p95Ms: point.p95,
-    p99Ms: point.p99,
-    errorPct: point.errorPct,
+    tps: point.tps ?? undefined,
+    p95Ms: point.p95 ?? undefined,
+    p99Ms: point.p99 ?? undefined,
+    errorPct: point.errorPct ?? undefined,
     verdict: classified.verdict,
     reasons: classified.reasons,
     metrics,

@@ -25,6 +25,13 @@ describe('timeline sampling', () => {
     expect(small.every((p, i) => i === 0 || p.timestampMs! > small[i - 1].timestampMs!)).toBe(true)
     expect(data).toHaveLength(10000)
   })
+  it('keeps the first sample of each run of explicit gaps, so a downsampled line still breaks there', () => {
+    const data = Array.from({ length: 10000 }, (_, i) => point(i, { tps: (i >= 2000 && i < 2003) || i === 7777 ? null : 5 }))
+    const sampled = sampleTimeline(data, ['tps'], 100)
+    expect(sampled).toContain(data[2000])
+    expect(sampled).not.toContain(data[2001])
+    expect(sampled).toContain(data[7777])
+  })
   it('keeps each series first and last finite samples even when neither is a bucket extremum', () => {
     const data = Array.from({ length: 10000 }, (_, i) => point(i, {
       tps: i >= 10 && i <= 90 ? (i === 11 ? 0 : i === 12 ? 10 : 5) : NaN,
