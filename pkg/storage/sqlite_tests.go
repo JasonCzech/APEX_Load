@@ -1781,9 +1781,15 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 				return TestStatusTransitionFenced, nil
 			}
 		} else if currentSlot != 0 && currentPlacement != "unbound" && currentPlacement != "bound_idle" && currentPlacement != "granted" {
+			if currentPlacement == "completed" && currentStatus == status && runcontract.TerminalRunStatuses.Contains(status) {
+				return TestStatusTransitionUnchanged, nil
+			}
 			return TestStatusTransitionFenced, nil
 		}
 	} else if currentSlot != slot || currentPlacement != "in_window" {
+		if currentSlot == slot && currentPlacement == "completed" && currentStatus == status && runcontract.TerminalRunStatuses.Contains(status) {
+			return TestStatusTransitionUnchanged, nil
+		}
 		return TestStatusTransitionFenced, nil
 	}
 	if currentStatus == status {
@@ -2095,9 +2101,15 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id string,
 			}
 			return TestStatusTransitionFenced, nil
 		} else if currentSlot != 0 && currentPlacement != "unbound" && currentPlacement != "bound_idle" && currentPlacement != "granted" {
+			if currentPlacement == "completed" && current == status && runcontract.TerminalRunStatuses.Contains(status) {
+				return TestStatusTransitionUnchanged, nil
+			}
 			return TestStatusTransitionFenced, nil
 		}
 	} else if currentSlot != slot || currentPlacement != "in_window" {
+		if currentSlot == slot && currentPlacement == "completed" && current == status && runcontract.TerminalRunStatuses.Contains(status) {
+			return TestStatusTransitionUnchanged, nil
+		}
 		return TestStatusTransitionFenced, nil
 	}
 	if current == status {

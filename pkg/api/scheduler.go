@@ -3104,6 +3104,18 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 					return true, nil, nil, err
 				}
 				status = "failed"
+			case "SHAKEOUT_REVIEW":
+				if recovered.StartedAt == nil && (existing.ReasonCode == "started" || existing.ReasonCode == "recovered") {
+					markScenarioScheduleOccurrenceShakeoutReview(existing, recovered, firstNonEmpty(strings.TrimSpace(recovered.Error), "script shakeout evidence requires operator review; full load test has not started"))
+					existing.UpdatedAt = now
+					if err := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm); err != nil {
+						return true, nil, nil, err
+					}
+					if schedule.LastRunTestID == recovered.ID {
+						schedule.LastRunAt = nil
+					}
+					status = "blocked"
+				}
 			}
 		}
 	}
@@ -3236,8 +3248,18 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 				return true, nil, nil, err
 			}
 			status = "failed"
+		} else if strings.EqualFold(strings.TrimSpace(recovered.Status), "SHAKEOUT_REVIEW") && recovered.StartedAt == nil {
+			markScenarioScheduleOccurrenceShakeoutReview(existing, recovered, firstNonEmpty(strings.TrimSpace(recovered.Error), "script shakeout evidence requires operator review; full load test has not started"))
+			existing.UpdatedAt = now
+			if err := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm); err != nil {
+				return true, nil, nil, err
+			}
+			if schedule.LastRunTestID == recovered.ID {
+				schedule.LastRunAt = nil
+			}
+			status = "blocked"
 		}
-		if status != "failed" && status != "queued" {
+		if status != "failed" && status != "queued" && status != "blocked" {
 			existing.Status = "materialized"
 			existing.ReasonCode = "recovered"
 			if existing.MaterializedAt == nil {

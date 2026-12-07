@@ -481,7 +481,7 @@ func (s *Server) handleCreateCIRun(w http.ResponseWriter, r *http.Request) {
 		// require_sla when every added metric SLA is shadowed: that run could
 		// only end as an execution error, so it is refused up front (checked
 		// against today's defaults; admission freezes its own set).
-		defaults := s.runner.GetSystemSettings().MetricSLAs.Defaults
+		defaults := s.runner.GetSystemSettingsDurable().MetricSLAs.Defaults
 		if ciRequireSLAOnlyByShadowedMetricSLAs(req.Goals, defaults, script) {
 			writeError(w, 400, "goals.require_sla is true but every added metric SLA uses the id of a system default, so it is set aside and never judged; rename them or add another SLA threshold")
 			return
@@ -1031,6 +1031,9 @@ func (s *Server) resolveCIRunScript(req ciRunCreateRequest) (*dsl.Script, string
 			return nil, "", false, fmt.Errorf("invalid inline script: %w", err)
 		}
 		return script, identity, true, nil
+	}
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
 	}
 	stored, ok := s.runner.GetScript(strings.TrimSpace(req.ScriptID))
 	if !ok || stored == nil || stored.Script == nil {

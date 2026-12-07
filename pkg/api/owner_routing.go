@@ -1824,7 +1824,7 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				return false, true
 			}
 			if transportErr != nil {
-				if spec.Class == routeClassSessionCreate && isPeerDialError(transportErr) {
+				if isPeerDialError(transportErr) {
 					return true, false
 				}
 				writeScaleOutUnavailable(w, target.PrimaryScope, "", 0, "")
@@ -1853,6 +1853,14 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 		}
 
 		target2 := s.resolveRouteOwnerTarget(r.Context(), r, spec, true)
+		if target2.SessionHostLost && canRetryAfterOwnerMismatch(r) {
+			if err := resetRequestBodyForRetry(r); err != nil {
+				writeScaleOutUnavailable(w, target2.PrimaryScope, "", 0, "")
+				return
+			}
+			s.handleSessionHostLost(w, r, method, path, spec, target2.SessionProjectID, next)
+			return
+		}
 		if target2.Unavailable || !ownerTargetsDiffer(target1, target2) || !canRetryAfterOwnerMismatch(r) {
 			primaryScope := target2.PrimaryScope || (target1.PrimaryScope && target2.Slot == 0)
 			if target2.Slot == 0 {

@@ -507,4 +507,33 @@ func TestPostgresPrimaryReclaimsDeadWorkerInWindowButFencesLiveWorker(t *testing
 	if err != nil || postRow == nil || postRow.Error != "worker-original-error" || postRow.PlacementState != "in_window" || postRow.Status != "FAILED" {
 		t.Fatalf("expected post-launch row untouched (status='FAILED', error='worker-original-error', placement='in_window'), got %+v (err=%v)", postRow, err)
 	}
+
+	// Idempotent terminal retry on a placement_state='completed' worker-slot row must return Unchanged (not Fenced) for both worker slot 1 and Primary slot 0.
+	if _, _, err := store.TryAcquireSchedulerLeaseTerm(workerLeaseName, term2.OwnerID+"-retry", time.Now().UTC(), 2*time.Minute); err != nil {
+		t.Fatalf("re-acquire worker lease for completed retry check: %v", err)
+	}
+	txComp, err := store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := txComp.Exec(`SELECT set_config('apexload.slot_aware', '1', true)`); err != nil {
+		_ = txComp.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := txComp.Exec(`UPDATE tests SET placement_state = 'completed' WHERE id = $1`, runningWorker.ID); err != nil {
+		_ = txComp.Rollback()
+		t.Fatal(err)
+	}
+	if err := txComp.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := store.UpdateTestStatusIfActiveAndLeaseHeld(runningWorker.ID, "FAILED", &endedAt, "worker-original-error", workerLeaseName, term2.OwnerID+"-retry"); err != nil || res != TestStatusTransitionUnchanged {
+		t.Fatalf("completed worker retry (lease, slot 1) = (%q, %v), want %q", res, err, TestStatusTransitionUnchanged)
+	}
+	if res, err := store.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(runningWorker.ID, runningWorker.MaterializationKey, "FAILED", &endedAt, "worker-original-error", "", primaryLeaseName, term0.OwnerID, term0.Generation); err != nil || res != TestStatusTransitionUnchanged {
+		t.Fatalf("completed worker retry (mat, slot 0) = (%q, %v), want %q", res, err, TestStatusTransitionUnchanged)
+	}
+	if res, err := store.UpdateTestStatusIfActiveAndLeaseHeld(runningWorker.ID, "ABORTED", &endedAt, "wrong-terminal", workerLeaseName, term2.OwnerID+"-retry"); err != nil || res != TestStatusTransitionFenced {
+		t.Fatalf("completed worker mismatched terminal status = (%q, %v), want %q", res, err, TestStatusTransitionFenced)
+	}
 }

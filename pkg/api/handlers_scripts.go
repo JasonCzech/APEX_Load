@@ -694,7 +694,7 @@ func (s *Server) handleDeleteScript(w http.ResponseWriter, r *http.Request) {
 	}()
 	var importSourceArtifacts []storage.ImportSourceArtifact
 	if importSourceStore, ok := s.store.(storage.ImportSourceStore); ok {
-		revisions, listErr := importSourceStore.ListImportSourceRevisions(id, stored.ProjectID)
+		revisions, listErr := importSourceStore.ListImportSourceRevisions(stored.ID, stored.ProjectID)
 		if listErr != nil {
 			writeError(w, http.StatusInternalServerError, "failed to prepare retained import source cleanup")
 			return

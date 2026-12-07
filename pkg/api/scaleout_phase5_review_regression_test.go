@@ -6462,3 +6462,149 @@ func TestPhase5Round15ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestPhase5Round16ReviewRegressions(t *testing.T) {
+	t.Run("dial_error_retries_primary_route_and_worker_script_archive_refresh", func(t *testing.T) {
+		store, _, primary, worker, _ := setupWP25Cluster(t, func(auth *AuthSettings) {
+			*auth = AuthSettings{
+				Mode:              authModeTrustedHeaders,
+				UserHeader:        "X-Auth-User",
+				NameHeader:        "X-Auth-Name",
+				EmailHeader:       "X-Auth-Email",
+				TrustedProxyCIDRs: []string{"127.0.0.1/32", "::1/128", "192.0.2.0/24"},
+			}
+		})
+		const projID = storage.DefaultProjectID
+		saveWP25TrustedUsers(t, store, projID)
+		_, primaryOwner, _ := primary.srv.leadership.executionLeaseTermWithName()
+
+		// Poison worker's cached slot-0 peer address with a closed local port while durable store
+		// holds primary's real address: a routeClassPrimary GET must dial-retry and return 200.
+		deadLn, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadAddr := deadLn.Addr().String()
+		_ = deadLn.Close()
+		worker.srv.slotPeerCacheMu.Lock()
+		if worker.srv.slotPeerCache == nil {
+			worker.srv.slotPeerCache = make(map[int]slotPeerCacheEntry)
+		}
+		worker.srv.slotPeerCache[0] = slotPeerCacheEntry{
+			controllerID: primary.srv.controllerID,
+			peerAddr:     deadAddr,
+			resolvedAt:   time.Now(),
+		}
+		worker.srv.slotPeerCacheMu.Unlock()
+		_ = primaryOwner
+
+		recReq, _ := http.NewRequest(http.MethodGet, worker.http.URL+"/api/v1/browser-recorder/sessions", nil)
+		recReq.Header.Set("X-Auth-User", "admin@example.com")
+		recResp, err := http.DefaultClient.Do(recReq)
+		if err != nil {
+			t.Fatalf("GET /api/v1/browser-recorder/sessions with stale closed peer cache: %v", err)
+		}
+		_ = recResp.Body.Close()
+		if recResp.StatusCode != http.StatusOK {
+			t.Fatalf("dial-error retry on routeClassPrimary = %d, want 200", recResp.StatusCode)
+		}
+
+		// Warm Primary's script cache, insert a brand-new script directly into store (simulating Worker save),
+		// and verify Primary's POST /api/v1/scripts/{id}/archive succeeds without a 250ms 404.
+		_ = primary.srv.runner.ListScripts()
+		now := time.Now().UTC()
+		const newScriptID = "script-r16-worker-saved"
+		newScript := &dsl.Script{ID: newScriptID, ProjectID: projID, Name: "Worker Saved R16", Protocol: "http", CreatedAt: now, UpdatedAt: now}
+		if err := store.SaveScript(newScript); err != nil {
+			t.Fatalf("SaveScript: %v", err)
+		}
+		savedScript, err := store.GetScript(newScriptID)
+		if err != nil || savedScript == nil {
+			t.Fatalf("GetScript(%s): (%v, %v)", newScriptID, savedScript, err)
+		}
+		archPayload, _ := json.Marshal(map[string]any{"updated_at": savedScript.UpdatedAt})
+		archReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/api/v1/scripts/"+newScriptID+"/archive", bytes.NewReader(archPayload))
+		archReq.Header.Set("Content-Type", "application/json")
+		archReq.Header.Set("X-Auth-User", "admin@example.com")
+		archResp, err := http.DefaultClient.Do(archReq)
+		if err != nil {
+			t.Fatalf("POST /api/v1/scripts/%s/archive: %v", newScriptID, err)
+		}
+		archRaw, _ := io.ReadAll(archResp.Body)
+		_ = archResp.Body.Close()
+		if archResp.StatusCode != http.StatusOK {
+			t.Fatalf("archive recently saved worker script = %d %s, want 200", archResp.StatusCode, archRaw)
+		}
+	})
+
+	t.Run("reconcileScenarioScheduleOccurrence_preserves_SHAKEOUT_REVIEW_blocked_state", func(t *testing.T) {
+		st, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r16_sched_review.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		now := time.Now().UTC()
+		proj := &storage.Project{ID: "proj-r16-sched", Name: "R16 Sched", CreatedAt: now, UpdatedAt: now}
+		if err := st.SaveProject(proj); err != nil {
+			t.Fatal(err)
+		}
+		sc := &storage.Scenario{ID: "sc-r16-review", Name: "R16 Review Scenario", Duration: "1m", ProjectID: proj.ID, CreatedAt: now, UpdatedAt: now}
+		if err := st.SaveScenario(sc, nil); err != nil {
+			t.Fatal(err)
+		}
+		plannedAt := now.Add(-time.Minute).Truncate(time.Millisecond)
+		sched := &storage.ScenarioSchedule{
+			ID: "sch-r16-review", ScenarioID: sc.ID, ProjectID: proj.ID, Name: "R16 Schedule",
+			Enabled: true, CronExpr: "*/5 * * * *", Timezone: "UTC",
+			NextRunAt: &plannedAt, CreatedAt: now, UpdatedAt: now,
+		}
+		if err := st.SaveScenarioSchedule(sched); err != nil {
+			t.Fatal(err)
+		}
+		ql := newExecutionLeadership(st, "ctrl-r16-review")
+		ql.tick()
+		defer ql.relinquish()
+		tr := NewTestRunner(10, NewHub(), st, WithExecutionLeadership(ql))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.projectStore = st
+		tr.scenarioStore = st
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		reviewTest := &storage.TestRecord{
+			ID: "t-r16-sched-review", RefKey: "RUN-1601", ProjectID: proj.ID,
+			Name: "R16 Review Test", Status: "SHAKEOUT_REVIEW", TotalVUsers: 2, Duration: 30, StartTime: now, Groups: []any{},
+		}
+		if err := st.SaveTest(reviewTest); err != nil {
+			t.Fatal(err)
+		}
+		occ := &storage.ScenarioScheduleOccurrence{
+			ID: "occ-r16-review", ScheduleID: sched.ID, ScenarioID: sc.ID, ProjectID: proj.ID,
+			PlannedAt: plannedAt, Status: "materializing", ReasonCode: "creating_test", TestID: reviewTest.ID,
+			CreatedAt: now, UpdatedAt: now,
+		}
+		if err := st.SaveScenarioScheduleOccurrence(occ); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.tests[reviewTest.ID] = &ManagedTest{
+			ID: reviewTest.ID, RefKey: reviewTest.RefKey, ProjectID: proj.ID, Name: reviewTest.Name,
+			Status: "SHAKEOUT_REVIEW", CreatedAt: now, Duration: 30 * time.Second, TotalVUsers: 2,
+		}
+		handled, _, _, recErr := tr.reconcileScenarioScheduleOccurrenceLocked(sched, plannedAt, now, term)
+		tr.mu.Unlock()
+		if recErr != nil || !handled {
+			t.Fatalf("reconcileScenarioScheduleOccurrenceLocked = (%v, %v), want (true, nil)", handled, recErr)
+		}
+		reloadedOcc, err := st.GetScenarioScheduleOccurrenceByScheduleAndPlannedAt(sched.ID, plannedAt.UTC())
+		if err != nil || reloadedOcc == nil {
+			t.Fatalf("GetScenarioScheduleOccurrenceByScheduleAndPlannedAt: (%v, %v)", reloadedOcc, err)
+		}
+		if reloadedOcc.Status != "blocked" || reloadedOcc.ReasonCode != "script_shakeout_review" || sched.NextRequiredAction != "operator_decision_required" {
+			t.Fatalf("expected blocked/script_shakeout_review & operator_decision_required, got occ=(%q,%q) action=%q", reloadedOcc.Status, reloadedOcc.ReasonCode, sched.NextRequiredAction)
+		}
+	})
+}

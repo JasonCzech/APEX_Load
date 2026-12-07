@@ -4165,6 +4165,7 @@ func (tr *TestRunner) runVUserScaleRamp(ctx context.Context, ramp *vuserScaleRam
 		}
 
 		for {
+			unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
 			err := tr.scaleVUsersNowWithAdmissionGuard(id, groupName, nextTarget, false, func(current *ManagedTest) error {
 				// Cancellation may arrive while this step waits for another group
 				// control or admission read. Check ownership at the commit boundary,
@@ -4177,6 +4178,7 @@ func (tr *TestRunner) runVUserScaleRamp(ctx context.Context, ramp *vuserScaleRam
 				}
 				return nil
 			})
+			unlockRuntimeAdj()
 			if err == nil {
 				break
 			}
@@ -4430,7 +4432,7 @@ func (tr *TestRunner) runStageSchedule(ctx context.Context, testID string, group
 		// first hold/ramp duration while no load is running.
 		tr.mu.RLock()
 		currentTest := tr.tests[testID]
-		currentVUsers, found := testGroupVUsers(currentTest, groupName)
+		_, found := testGroupVUsers(currentTest, groupName)
 		distributed := false
 		if currentTest != nil {
 			_, distributed = tr.resolveBackend(currentTest).(initialRampReadinessProbeExecutionBackend)
@@ -4441,7 +4443,16 @@ func (tr *TestRunner) runStageSchedule(ctx context.Context, testID string, group
 		}
 		if distributed && found {
 			for {
-				err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, currentVUsers, false, ownsRun)
+				unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
+				tr.mu.RLock()
+				probeTarget, probeFound := testGroupVUsers(tr.tests[testID], groupName)
+				tr.mu.RUnlock()
+				if !probeFound {
+					unlockRuntimeAdj()
+					break
+				}
+				err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, probeTarget, false, ownsRun)
+				unlockRuntimeAdj()
 				if err == nil {
 					break
 				}
@@ -4572,7 +4583,10 @@ func (tr *TestRunner) runStageSchedule(ctx context.Context, testID string, group
 		if !tr.waitTestRunning(ctx, testID) {
 			return
 		}
-		if err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, 0, false, ownsRun); err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+		unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
+		err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, 0, false, ownsRun)
+		unlockRuntimeAdj()
+		if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 			slog.Warn("closed VUser group stop failed", "test_id", testID, "group", groupName, "error", err)
 		}
 	}
