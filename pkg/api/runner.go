@@ -864,6 +864,7 @@ type ManagedTest struct {
 	grantHistory                   []string
 	grantStateSeq                  uint64
 	reservedVUsers                 int
+	inFlightGrantToken             string
 	inFlightGrantReservationVUsers int
 	pendingGrantAcceptance         *storage.TestStartGrantAcceptance
 	pendingInlineShakeoutLaunch    *storage.TestStartInlineShakeoutLaunch

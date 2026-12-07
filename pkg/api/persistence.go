@@ -1484,8 +1484,23 @@ func sameStoredTestIdentity(test *ManagedTest, record *storage.TestRecord) bool 
 // apply it nor replace test with it (an adoption, a hold or a stop of the newer
 // term would be lost, and the run left active with no owner).
 func staleStoredTestRead(test *ManagedTest, record *storage.TestRecord) bool {
-	return test != nil && record != nil && test.ID == record.ID &&
-		record.ExecutionGeneration < test.durableExecutionGeneration && sameStoredTestIncarnation(test, record)
+	if test == nil || record == nil || test.ID != record.ID ||
+		record.ExecutionGeneration >= test.durableExecutionGeneration || !sameStoredTestIncarnation(test, record) {
+		return false
+	}
+	// ReleaseSlotPlacement on post-shakeout failure resets DB execution_slot and
+	// execution_generation to 0. A subsequent grant with an unseen GrantID while
+	// this replica holds no active runtime or passive operation is strictly newer
+	// than the released generation, not a stale pre-start read.
+	if test.cancel == nil && test.executionCtx == nil && test.passiveOperationToken == "" &&
+		!isTerminalTestStatus(record.Status) && recordEffectivePlacementState(record) == "granted" {
+		if recGrant := strings.TrimSpace(record.GrantID); recGrant != "" &&
+			recGrant != strings.TrimSpace(test.grantID) &&
+			!slices.Contains(test.grantHistory, recGrant) {
+			return false
+		}
+	}
+	return true
 }
 
 func stalePreGrantStoredTestRead(current *ManagedTest, record *storage.TestRecord, readSeq uint64) bool {
@@ -1516,10 +1531,87 @@ func staleOrInFlightGrantRead(current *ManagedTest, record *storage.TestRecord, 
 	if !sameStoredTestIdentity(current, record) || isTerminalTestStatus(record.Status) {
 		return false
 	}
-	if current.inFlightGrantReservationVUsers > 0 {
+	if current.inFlightGrantReservationVUsers > 0 || strings.TrimSpace(current.inFlightGrantToken) != "" {
 		return true
 	}
 	return scope.hasGrantStateReadSeq && stalePreGrantStoredTestRead(current, record, scope.grantStateReadSeq)
+}
+
+func applyTerminalPlacementCleanupLocked(test *ManagedTest, keepInWindow bool) bool {
+	if test == nil {
+		return false
+	}
+	prevOwnerSlot := managedTestEffectiveOwnerSlot(test)
+	if keepInWindow && managedTestEffectivePlacementState(test) == "in_window" {
+		test.placementState = "in_window"
+	} else {
+		test.placementState = "completed"
+	}
+	test.grantSlot = 0
+	test.grantOwnerID = ""
+	test.grantGeneration = 0
+	test.grantID = ""
+	test.reservedVUsers = 0
+	return managedTestEffectiveOwnerSlot(test) != prevOwnerSlot
+}
+
+func (tr *TestRunner) hasOpenInitialArchiveWindow(testID string) bool {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return false
+	}
+	if sourceStore := tr.archiveCollectionStore(); sourceStore != nil {
+		if intent, err := sourceStore.GetRunArchiveCollection(testID); err == nil && intent != nil && !intent.Resolved && !intent.Exhausted {
+			return true
+		}
+	}
+	if outbox := tr.archiveFinalizationOutbox(); outbox != nil {
+		if job, err := outbox.GetArchiveFinalizationJob(testID); err == nil && job != nil && strings.TrimSpace(job.RefreshToken) == "" {
+			if tr.archiveStore == nil {
+				return true
+			}
+			if catalog, archErr := tr.archiveStore.GetRunArchive(testID); errors.Is(archErr, sql.ErrNoRows) || (archErr == nil && catalog == nil) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (tr *TestRunner) closeTerminalArchivePlacementWindowIfResolved(testID string) {
+	if tr == nil || strings.TrimSpace(testID) == "" || tr.hasOpenInitialArchiveWindow(testID) {
+		return
+	}
+	ownerSlotChanged := false
+	tr.mu.Lock()
+	if cur := tr.tests[testID]; cur != nil && isTerminalTestStatus(cur.Status) {
+		ownerSlotChanged = applyTerminalPlacementCleanupLocked(cur, false)
+	}
+	tr.mu.Unlock()
+	if ownerSlotChanged {
+		tr.notifyFanoutStateChanged()
+	}
+}
+
+func (tr *TestRunner) evictMissingStoredTest(id string, readSeq uint64) error {
+	if tr == nil || strings.TrimSpace(id) == "" {
+		return nil
+	}
+	tr.testReloadMu.Lock()
+	defer tr.testReloadMu.Unlock()
+	_, err := tr.applyStoredTestRecordsLocked(
+		nil,
+		storedTestApplyScope{
+			limitDeletes:         true,
+			deleteCandidates:     map[string]bool{id: true},
+			missingConfirmed:     true,
+			readRefresh:          true,
+			grantStateReadSeq:    readSeq,
+			hasGrantStateReadSeq: true,
+		},
+		tr.holdsExecutionLeadership(),
+		tr.currentExecutionFenceToken(),
+	)
+	return err
 }
 
 // sameStoredTestIncarnation is sameStoredTestIdentity without the execution

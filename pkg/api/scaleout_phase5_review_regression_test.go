@@ -11182,3 +11182,325 @@ func TestPhase5Round27ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestPhase5Round28ReviewRegressions(t *testing.T) {
+	t.Run("prestart_stop_granted_and_worker_complete_clear_placement_and_enable_delete_and_scalein", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r28-f1-cleanup.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// 1) Primary pre-start StopTest on a "granted" test must clear placementState/grant* so Delete succeeds.
+		grantedRec := &storage.TestRecord{
+			ID: "t-r28-abort-granted", RefKey: "ref-r28-abort-granted", ProjectID: storage.DefaultProjectID,
+			Name: "R28 Abort Granted", Status: "QUEUED", TotalVUsers: 3, Duration: 60, StartTime: now,
+			PlacementState: "granted", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			GrantID: "g-r28-abort", ReservedVUsers: 3, Groups: []any{map[string]any{"name": "g1", "vusers": 3}},
+		}
+		if err := store.SQLiteStore.SaveTest(grantedRec); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[grantedRec.ID] = wp32PlacementOverlay{
+			PlacementState: "granted", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			GrantID: "g-r28-abort", ReservedVUsers: 3,
+		}
+		store.qmu.Unlock()
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[grantedRec.ID] = &ManagedTest{
+			ID: grantedRec.ID, RefKey: grantedRec.RefKey, ProjectID: grantedRec.ProjectID, Name: grantedRec.Name,
+			Status: "QUEUED", TotalVUsers: 3, Duration: time.Minute, CreatedAt: now,
+			placementState: "granted", grantSlot: 1, grantOwnerID: wTerm.ownerID, grantGeneration: wTerm.generation,
+			grantID: "g-r28-abort", reservedVUsers: 3, Groups: []TestGroup{{Name: "g1", VUsers: 3}},
+		}
+		primary.srv.runner.mu.Unlock()
+
+		if err := primary.srv.runner.stopTest(grantedRec.ID, true); err != nil {
+			t.Fatalf("stopTest(granted): %v", err)
+		}
+		primary.srv.runner.mu.RLock()
+		aborted := primary.srv.runner.tests[grantedRec.ID]
+		gotPS := aborted.placementState
+		gotSlot := aborted.grantSlot
+		gotGrant := aborted.grantID
+		gotReserved := aborted.reservedVUsers
+		gotStatus := aborted.Status
+		primary.srv.runner.mu.RUnlock()
+		if gotStatus != "ABORTED" || gotPS != "completed" || gotSlot != 0 || gotGrant != "" || gotReserved != 0 {
+			t.Fatalf("expected ABORTED/completed with zeroed grant fields, got status=%q ps=%q slot=%d grant=%q reserved=%d",
+				gotStatus, gotPS, gotSlot, gotGrant, gotReserved)
+		}
+		store.qmu.Lock()
+		ov := store.placements[grantedRec.ID]
+		ov.PlacementState = "completed"
+		ov.GrantSlot = 0
+		ov.GrantOwnerID = ""
+		ov.GrantGeneration = 0
+		ov.GrantID = ""
+		ov.ReservedVUsers = 0
+		store.placements[grantedRec.ID] = ov
+		store.qmu.Unlock()
+		if deleted, delErr := primary.srv.runner.DeleteTestWithError(grantedRec.ID); delErr != nil || !deleted {
+			t.Fatalf("expected DeleteTestWithError to succeed after aborting granted run, deleted=%v err=%v", deleted, delErr)
+		}
+
+		// 2) Worker completeTestRun without open archive job/intent clears in_window -> completed so slot 1 can retire.
+		_ = pTerm
+		var fanoutCount atomic.Int32
+		worker.srv.runner.mu.Lock()
+		origFanout := worker.srv.runner.fanoutStateChanged
+		worker.srv.runner.fanoutStateChanged = func() {
+			fanoutCount.Add(1)
+			if origFanout != nil {
+				origFanout()
+			}
+		}
+		wRun := &ManagedTest{
+			ID: "t-r28-worker-complete", RefKey: "ref-r28-worker-complete", ProjectID: storage.DefaultProjectID,
+			Name: "R28 Worker Complete", Status: "RUNNING", TotalVUsers: 2, Duration: time.Minute, CreatedAt: now,
+			placementState: "in_window", executionSlot: 1, durableExecutionGeneration: wTerm.generation,
+			executionFence: wTerm.ownerID, executionGeneration: wTerm.generation,
+			grantSlot: 1, grantID: "g-r28-complete", reservedVUsers: 2, Groups: []TestGroup{{Name: "g1", VUsers: 2}},
+		}
+		worker.srv.runner.tests[wRun.ID] = wRun
+		worker.srv.runner.mu.Unlock()
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: wRun.ID, RefKey: wRun.RefKey, ProjectID: wRun.ProjectID, Name: wRun.Name, Status: "RUNNING",
+			TotalVUsers: 2, Duration: int64(time.Minute), StartTime: now, Groups: []any{map[string]any{"name": "g1", "vusers": 2}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[wRun.ID] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: wTerm.generation, PlacementState: "in_window",
+			GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, GrantID: "g-r28-complete", ReservedVUsers: 2,
+		}
+		store.qmu.Unlock()
+		if !worker.srv.hasLocalActiveSlotWork(1) {
+			t.Fatal("expected running worker in_window test to count as active slot work")
+		}
+		fanoutCount.Store(0)
+		if err := worker.srv.runner.completeTestRun(wRun, "COMPLETE", now.Add(5*time.Second), "", nil); err != nil {
+			t.Fatalf("completeTestRun: %v", err)
+		}
+		worker.srv.runner.mu.RLock()
+		wGotPS := wRun.placementState
+		wGotOwner := managedTestEffectiveOwnerSlot(wRun)
+		worker.srv.runner.mu.RUnlock()
+		if wGotPS != "completed" || wGotOwner != 0 {
+			t.Fatalf("expected worker completeTestRun to clear placementState to completed (owner=0), got ps=%q owner=%d", wGotPS, wGotOwner)
+		}
+		if fanoutCount.Load() == 0 {
+			t.Fatal("expected worker completeTestRun to notifyFanoutStateChanged when owner slot cleared")
+		}
+		if worker.srv.hasLocalActiveSlotWork(1) {
+			t.Fatal("expected hasLocalActiveSlotWork(1)=false after worker run completed cleanly")
+		}
+	})
+
+	t.Run("stale_worker_in_window_rehydrates_for_new_grant_and_never_wildcards_empty_lastGrantID", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		okTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer okTarget.Close()
+		script := makeWP32LaunchScript(t, primary, worker, okTarget.URL, "r28-rehydrate-script")
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+
+		// Case 1: worker cached stale SHAKEOUT + in_window + lastGrantID="g-r28-old", while DB already holds PENDING + granted ("g-r28-new").
+		now1 := time.Now().UTC().Truncate(time.Microsecond)
+		rec1 := &storage.TestRecord{
+			ID: "t-r28-stale-shakeout", RefKey: "ref-r28-stale-shakeout", ProjectID: storage.DefaultProjectID,
+			Name: "R28 Stale Shakeout", Status: "PENDING", TotalVUsers: 1, Duration: int64(2 * time.Second), StartTime: now1,
+			PendingSince: &now1, Groups: []any{map[string]any{"name": "g1", "script_id": script.ID, "vusers": 1}},
+		}
+		if err := store.SQLiteStore.SaveTest(rec1); err != nil {
+			t.Fatal(err)
+		}
+		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: rec1.ID, RefKey: rec1.RefKey, ProjectID: rec1.ProjectID, StartTime: now1,
+			TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			GrantID: "g-r28-new", ReservedVUsers: 1, WindowStartAt: now1,
+		}); gErr != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld(rec1): held=%v err=%v", held, gErr)
+		}
+		worker.srv.runner.mu.Lock()
+		worker.srv.runner.tests[rec1.ID] = &ManagedTest{
+			ID: rec1.ID, RefKey: rec1.RefKey, ProjectID: rec1.ProjectID, Name: rec1.Name,
+			Status: "SHAKEOUT", TotalVUsers: 1, Duration: 2 * time.Second, CreatedAt: now1,
+			executionSlot: 1, placementState: "in_window", lastGrantID: "g-r28-old",
+			grantHistory: []string{"g-r28-old"}, durableExecutionGeneration: wTerm.generation,
+			Groups: []TestGroup{{Name: "g1", ScriptID: script.ID, VUsers: 1}},
+		}
+		worker.srv.runner.mu.Unlock()
+
+		backend := newWP32BlockingBackend()
+		t.Cleanup(func() {
+			select {
+			case <-backend.release:
+			default:
+				close(backend.release)
+			}
+		})
+		worker.srv.runner.setExecutionBackend(backend)
+
+		resp1 := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: rec1.ID, GrantID: "g-r28-new", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, AsyncDispatch: true,
+		})
+		if !resp1.Accepted || !resp1.CommittedInWindow || resp1.ErrorCode != "" {
+			t.Fatalf("expected executeWorkerStartGrant to rehydrate stale SHAKEOUT/in_window and accept g-r28-new, got %+v", resp1)
+		}
+
+		// Case 2: worker cached terminal COMPLETE + in_window + lastGrantID="" while DB holds recreated QUEUED + granted ("g-r28-recreated").
+		now2Old := now1.Add(-5 * time.Minute)
+		now2New := time.Now().UTC().Truncate(time.Microsecond)
+		rec2 := &storage.TestRecord{
+			ID: "t-r28-stale-term", RefKey: "ref-r28-stale-term", ProjectID: storage.DefaultProjectID,
+			Name: "R28 Recreated", Status: "QUEUED", TotalVUsers: 1, Duration: int64(2 * time.Second), StartTime: now2New,
+			Groups: []any{map[string]any{"name": "g1", "script_id": script.ID, "vusers": 1}},
+		}
+		if err := store.SQLiteStore.SaveTest(rec2); err != nil {
+			t.Fatal(err)
+		}
+		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: rec2.ID, RefKey: rec2.RefKey, ProjectID: rec2.ProjectID, StartTime: now2New,
+			TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			GrantID: "g-r28-recreated", ReservedVUsers: 1, WindowStartAt: now2New,
+		}); gErr != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld(rec2): held=%v err=%v", held, gErr)
+		}
+		worker.srv.runner.mu.Lock()
+		worker.srv.runner.tests[rec2.ID] = &ManagedTest{
+			ID: rec2.ID, RefKey: rec2.RefKey, ProjectID: rec2.ProjectID, Name: "Old Terminated",
+			Status: "COMPLETE", TotalVUsers: 1, Duration: 2 * time.Second, CreatedAt: now2Old,
+			executionSlot: 1, placementState: "in_window", lastGrantID: "",
+			Groups: []TestGroup{{Name: "g1", ScriptID: script.ID, VUsers: 1}},
+		}
+		worker.srv.runner.mu.Unlock()
+
+		resp2 := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: rec2.ID, GrantID: "g-r28-recreated", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, AsyncDispatch: true,
+		})
+		if !resp2.Accepted || !resp2.CommittedInWindow || resp2.OutcomeStatus == "COMPLETE" {
+			t.Fatalf("expected recreated run with empty cached lastGrantID to execute g-r28-recreated instead of wildcard replay, got %+v", resp2)
+		}
+	})
+
+	t.Run("issueGrantForRemoteSlot_excludes_racing_caller_and_stopTest_during_inflight_grant", func(t *testing.T) {
+		baseStore := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r28-f3-inflight.db"))
+		testID := "t-r28-inflight-race"
+		store := &r27PreGrantReadStore{
+			wp32LaunchSlotStore: baseStore,
+			testID:              testID,
+			issueStarted:        make(chan struct{}),
+			allowGrantWrite:     make(chan struct{}),
+		}
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		mt := &ManagedTest{
+			ID: testID, RefKey: "ref-r28-inflight", ProjectID: storage.DefaultProjectID,
+			Name: "R28 InFlight Race", Status: "PENDING", TotalVUsers: 5, Duration: time.Minute,
+			CreatedAt: now, PendingSince: &now, placementState: "unbound",
+			Groups: []TestGroup{{Name: "g1", VUsers: 5}},
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name, Status: "PENDING",
+			TotalVUsers: 5, Duration: int64(time.Minute), StartTime: now, PendingSince: &now,
+			Groups: []any{map[string]any{"name": "g1", "vusers": 5}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[mt.ID] = mt
+		primary.srv.runner.mu.Unlock()
+
+		candidate := slotPlacementCandidate{Slot: 1, OwnerID: wTerm.ownerID, Generation: wTerm.generation}
+		type grantOut struct {
+			req *executeStartGrantRequest
+			err error
+		}
+		firstDone := make(chan grantOut, 1)
+		go func() {
+			req, _, gErr := primary.srv.runner.issueGrantForRemoteSlot(context.Background(), mt.ID, candidate, StartTestOptions{}, pTerm)
+			firstDone <- grantOut{req: req, err: gErr}
+		}()
+		<-store.issueStarted
+
+		// Racing second caller must be rejected without wiping the first caller's inFlightGrantReservationVUsers / token.
+		_, _, secondErr := primary.srv.runner.issueGrantForRemoteSlot(context.Background(), mt.ID, candidate, StartTestOptions{}, pTerm)
+		var unavail *remoteGrantAdmissionUnavailableError
+		if !errors.As(secondErr, &unavail) {
+			close(store.allowGrantWrite)
+			t.Fatalf("expected remoteGrantAdmissionUnavailableError for racing caller, got %v", secondErr)
+		}
+		// Concurrent StopTest while grant write is in flight must return retryable errStartAdmissionEvidenceStale.
+		if stopErr := primary.srv.runner.stopTest(mt.ID, true); !errors.Is(stopErr, errStartAdmissionEvidenceStale) {
+			close(store.allowGrantWrite)
+			t.Fatalf("expected stopTest during in-flight grant to return errStartAdmissionEvidenceStale, got %v", stopErr)
+		}
+		primary.srv.runner.mu.RLock()
+		stillReserved := mt.inFlightGrantReservationVUsers
+		stillToken := mt.inFlightGrantToken
+		primary.srv.runner.mu.RUnlock()
+		if stillReserved <= 0 || stillToken == "" {
+			close(store.allowGrantWrite)
+			t.Fatalf("expected first caller's inFlightGrant state intact, got reserved=%d token=%q", stillReserved, stillToken)
+		}
+
+		// Also verify: if Status turned non-startable before post-grant re-lock, issueGrantForRemoteSlot refuses to stamp "granted".
+		primary.srv.runner.mu.Lock()
+		mt.Status = "ABORTED"
+		primary.srv.runner.mu.Unlock()
+		close(store.allowGrantWrite)
+		out := <-firstDone
+		if !errors.Is(out.err, errStartAdmissionEvidenceStale) || out.req != nil {
+			t.Fatalf("expected post-grant re-lock on ABORTED to return errStartAdmissionEvidenceStale without grantReq, got req=%v err=%v", out.req, out.err)
+		}
+		primary.srv.runner.mu.RLock()
+		finalStatus := mt.Status
+		finalPS := mt.placementState
+		finalReserved := mt.inFlightGrantReservationVUsers
+		finalToken := mt.inFlightGrantToken
+		primary.srv.runner.mu.RUnlock()
+		if finalStatus != "ABORTED" || finalPS == "granted" || finalReserved != 0 || finalToken != "" {
+			t.Fatalf("expected ABORTED preserved without granted overwrite or leaked inFlight token, got status=%q ps=%q reserved=%d token=%q",
+				finalStatus, finalPS, finalReserved, finalToken)
+		}
+	})
+}

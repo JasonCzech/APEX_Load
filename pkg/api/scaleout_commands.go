@@ -600,6 +600,10 @@ func (s *Server) handleInternalRecordClockObservation(w http.ResponseWriter, r *
 }
 
 func (s *Server) ensureManagedTestHydratedForCommand(idOrRef string) error {
+	return s.ensureManagedTestHydratedForCommandWithGrant(idOrRef, "")
+}
+
+func (s *Server) ensureManagedTestHydratedForCommandWithGrant(idOrRef, expectedGrantID string) error {
 	if s == nil || s.runner == nil || s.store == nil {
 		return nil
 	}
@@ -607,14 +611,17 @@ func (s *Server) ensureManagedTestHydratedForCommand(idOrRef string) error {
 	if id == "" {
 		return nil
 	}
+	trimmedGrantID := strings.TrimSpace(expectedGrantID)
 	s.runner.mu.RLock()
 	resolved := s.runner.resolveRefKeyLocked(id)
 	existing := s.runner.tests[resolved]
 	inWindowOnSlot := existing != nil &&
+		!isTerminalTestStatus(existing.Status) &&
 		!strings.EqualFold(strings.TrimSpace(existing.Status), "PENDING") &&
 		!strings.EqualFold(strings.TrimSpace(existing.Status), "QUEUED") &&
 		managedTestEffectivePlacementState(existing) == "in_window" &&
-		existing.executionSlot == s.runner.runnerExecutionSlot()
+		existing.executionSlot == s.runner.runnerExecutionSlot() &&
+		(trimmedGrantID == "" || strings.TrimSpace(existing.lastGrantID) == trimmedGrantID)
 	s.runner.mu.RUnlock()
 
 	if inWindowOnSlot {
@@ -624,11 +631,17 @@ func (s *Server) ensureManagedTestHydratedForCommand(idOrRef string) error {
 	record, err := s.store.GetTest(resolved)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			if trimmedGrantID != "" {
+				return s.runner.evictMissingStoredTest(resolved, readSeq)
+			}
 			return nil
 		}
 		return err
 	}
 	if record == nil {
+		if trimmedGrantID != "" {
+			return s.runner.evictMissingStoredTest(resolved, readSeq)
+		}
 		return nil
 	}
 	s.runner.testReloadMu.Lock()

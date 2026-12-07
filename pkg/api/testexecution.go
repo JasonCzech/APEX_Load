@@ -989,7 +989,7 @@ func (tr *TestRunner) claimPassiveExecutionFenceLocked(test *ManagedTest, expect
 		return false, nil
 	}
 	reclaimingWorker := tr.canPrimaryReclaimOrphanedWorkerPreExecutionLocked(test)
-	if test.passiveOperationToken != "" || (tr.durableExecutionFence && test.executionFence != "" && !reclaimingWorker) {
+	if test.passiveOperationToken != "" || test.inFlightGrantToken != "" || (tr.durableExecutionFence && test.executionFence != "" && !reclaimingWorker) {
 		return false, errStartAdmissionEvidenceStale
 	}
 	test.passiveOperationToken = uuid.NewString()
@@ -3112,8 +3112,8 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			return err
 		}
 	}
-	if test.passiveOperationToken != "" {
-		// A pending/start/shakeout transition is persisting this passive row with
+	if test.passiveOperationToken != "" || test.inFlightGrantToken != "" {
+		// A pending/start/shakeout/grant transition is persisting this passive row with
 		// tr.mu released. Its storage operation owns an identity/status CAS; a
 		// concurrent Stop must not mutate the local projection or race a second
 		// durable lifecycle write. The caller may retry after the short operation
@@ -3209,6 +3209,12 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		previousQueuePosition := test.QueuePosition
 		previousEndedAt := cloneTimePtr(test.EndedAt)
 		previousScheduledStartAt := cloneTimePtr(test.ScheduledStartAt)
+		previousPlacementState := test.placementState
+		previousGrantSlot := test.grantSlot
+		previousGrantOwnerID := test.grantOwnerID
+		previousGrantGeneration := test.grantGeneration
+		previousGrantID := test.grantID
+		previousReservedVUsers := test.reservedVUsers
 		test.Status = "ABORTED"
 		test.PendingSince = nil
 		test.PendingReason = ""
@@ -3218,6 +3224,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		if test.Error == "" {
 			test.Error = "test cancelled before start"
 		}
+		ownerSlotChanged := applyTerminalPlacementCleanupLocked(test, false)
 		if err := tr.saveManagedTestRecord(test); err != nil {
 			test.Status = status
 			test.PendingSince = previousPendingSince
@@ -3226,6 +3233,12 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			test.EndedAt = previousEndedAt
 			test.ScheduledStartAt = previousScheduledStartAt
 			test.Error = previousError
+			test.placementState = previousPlacementState
+			test.grantSlot = previousGrantSlot
+			test.grantOwnerID = previousGrantOwnerID
+			test.grantGeneration = previousGrantGeneration
+			test.grantID = previousGrantID
+			test.reservedVUsers = previousReservedVUsers
 			if actorChanged {
 				restoreTestStoppedByActor(test, actorSnapshot)
 			}
@@ -3252,6 +3265,9 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		eventSnapshot := cloneManagedTestFieldsLocked(test)
 		compactTerminalManagedTestLocked(test)
 		tr.mu.Unlock()
+		if ownerSlotChanged {
+			tr.notifyFanoutStateChanged()
+		}
 		if err := tr.syncScenarioScheduleLifecycleForTest(test.ID); err != nil {
 			slog.Warn("aborted test transition could not refresh scenario occurrence cache", "test_id", test.ID, "error", err)
 		}
@@ -3260,6 +3276,10 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			tr.enqueueCapacityReservationReleaseRetry(test.ID, slotID)
 		}
 		tr.broadcastEvent("test_aborted", eventSnapshot)
+		tr.promotePendingTests()
+		if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
+			tr.notifyPrimaryPromotionWake(eventSnapshot.ID, "test_terminal")
+		}
 		if advanceErr := tr.advanceExecutionPlanForTest(eventSnapshot, "ABORTED"); advanceErr != nil {
 			return errors.Join(releaseErr, fmt.Errorf("persist aborted execution-plan transition: %w", advanceErr))
 		}
@@ -7257,9 +7277,13 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 	test.EndedAt = &now
 	test.cancel = nil
 	test.executionCtx = nil
+	ownerSlotChanged := applyTerminalPlacementCleanupLocked(test, false)
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	compactTerminalManagedTestLocked(test)
 	tr.mu.Unlock()
+	if ownerSlotChanged {
+		tr.notifyFanoutStateChanged()
+	}
 	tr.finishLiveTables(test, "FAILED")
 	releaseErr := tr.releaseCapacityReservationForTerminalStatus(eventSnapshot.ID, "FAILED")
 	if releaseErr != nil && eventSnapshot.TimeslotID != nil {
@@ -7267,6 +7291,9 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 	}
 	tr.broadcastEvent("test_failed", eventSnapshot)
 	tr.promotePendingTests()
+	if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
+		tr.notifyPrimaryPromotionWake(eventSnapshot.ID, "test_terminal")
+	}
 	if err := tr.advanceExecutionPlanForTest(eventSnapshot, "FAILED"); err != nil {
 		slog.Error("failed to durably advance execution plan after pre-run failure", "test_id", eventSnapshot.ID, "error", err)
 		return errors.Join(releaseErr, err)
@@ -7311,6 +7338,7 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	if test != nil {
 		tr.finishLiveTables(test, finalStatus)
 	}
+	keepWindowForArchive := archiveRecord == nil && test != nil && tr.hasOpenInitialArchiveWindow(test.ID)
 	tr.mu.Lock()
 	if test == nil || tr.tests[test.ID] != test {
 		tr.mu.Unlock()
@@ -7352,6 +7380,7 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	test.EndedAt = &endTime
 	test.cancel = nil
 	test.executionCtx = nil
+	ownerSlotChanged := applyTerminalPlacementCleanupLocked(test, keepWindowForArchive)
 	releasePassiveOperationTokenLocked(test)
 	clearDistributedRunSecretSnapshotsLocked(test)
 	// A local run's archive is published before the run is terminal in
@@ -7373,6 +7402,9 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	compactTerminalManagedTestLocked(test)
 	tr.mu.Unlock()
+	if ownerSlotChanged {
+		tr.notifyFanoutStateChanged()
+	}
 	if announceArchive {
 		tr.notifyArchiveAttached(test.ID)
 	}

@@ -2102,7 +2102,7 @@ func managedTestDeletionBlocked(test *ManagedTest) bool {
 	// Passive transitions temporarily release tr.mu while their identity-fenced
 	// storage write is in flight. Deletion must not remove that incarnation in
 	// the gap, even when its public status is otherwise deletable.
-	if strings.TrimSpace(test.passiveOperationToken) != "" {
+	if strings.TrimSpace(test.passiveOperationToken) != "" || strings.TrimSpace(test.inFlightGrantToken) != "" || test.inFlightGrantReservationVUsers > 0 {
 		return true
 	}
 	if managedTestEffectivePlacementState(test) == "granted" || test.grantSlot > 0 {
