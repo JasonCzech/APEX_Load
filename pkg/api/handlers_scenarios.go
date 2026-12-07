@@ -578,6 +578,9 @@ func goalSizingNeedsBaseline(req GoalSizingRequest) bool {
 
 func (s *Server) handleDeleteScenario(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScenariosForHARead(true)
+	}
 	scenario, ok := s.runner.GetScenario(id)
 	if !ok {
 		// Ownership is resolved before any condition is parsed, as on PUT.

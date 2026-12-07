@@ -436,7 +436,7 @@ func (tr *TestRunner) BuildRunCalendar(from time.Time, to time.Time, projectID s
 // returned date keys line up with the dashboard's local-day calendar cells.
 // Read-only; reuses the same reservation math as admission.
 func (tr *TestRunner) buildRunCalendarCapacity(from, to time.Time, projectID string, tz string) *RunCalendarCapacity {
-	settings := tr.GetSystemSettings()
+	settings := tr.GetSystemSettingsDurable()
 	location := scheduleEvalLocation(tz)
 	var boundSlots []*storage.CapacityReservation
 	if tr.reservationStore != nil {

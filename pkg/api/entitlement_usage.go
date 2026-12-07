@@ -76,7 +76,7 @@ func (s *Server) activeTestStats(projectID string) (tests int, vusers int) {
 // globalEntitlementLimits projects the deployment-wide limits. Active VUsers has
 // no global cap, so it is shown as unlimited (used-only, for visibility).
 func (s *Server) globalEntitlementLimits() []entitlementLimitView {
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	tests, vusers := s.activeTestStats("")
 	return []entitlementLimitView{
 		makeEntitlementLimitView("concurrent_tests", "Concurrent tests", "global", tests, settings.General.MaxConcurrentTests),

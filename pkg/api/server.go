@@ -874,7 +874,7 @@ func NewServer(cfg ServerConfig) *Server {
 		RequireLoopback:  cfg.DesktopMode,
 	})
 	browserRecording := NewBrowserRecordingManager(hub)
-	browserRecording.SetHARArtifactDir(runner.GetSystemSettings().ArchiveRetention.HARArtifactDir)
+	browserRecording.SetHARArtifactDir(runner.GetSystemSettingsDurable().ArchiveRetention.HARArtifactDir)
 
 	scheduler := newScenarioScheduler(runner)
 	startupCtx, startupCancel := context.WithCancel(context.Background())

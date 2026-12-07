@@ -1209,6 +1209,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		}
 	}
 
+	clearEmptyTicksForSlot := 0
 	if state.DesiredSlots > maxSlots && maxSlots >= 1 {
 		// 3a. Admin lowered max_slots: initiate drain for every worker slot >= maxSlots.
 		for targetSlot := maxSlots; targetSlot < state.DesiredSlots; targetSlot++ {
@@ -1220,9 +1221,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		// 3b. Sustained low load across all open slots: enter DrainingSlots first
 		// so in-flight placements/grants observe drain before transitioning to RetiredSlots.
 		state.DrainingSlots = append(state.DrainingSlots, targetInSlot)
-		s.scaleOutDemandMu.Lock()
-		s.scaleOutEmptyTicks[targetInSlot] = 0
-		s.scaleOutDemandMu.Unlock()
+		clearEmptyTicksForSlot = targetInSlot
 	}
 
 	activeSlots, activeErr := s.activeWorkerSlotsContext(ctx)
@@ -1230,13 +1229,15 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		return state, activeErr
 	}
 	clearScaleOutDemandNow := func() {
-		if !clearScaleOutDemandSignals {
-			return
-		}
 		s.scaleOutDemandMu.Lock()
-		s.scaleOutHighLoadTicks = 0
-		s.scaleOutPlacementDemand = time.Time{}
-		s.scaleOutSessionRefusalAt = time.Time{}
+		if clearScaleOutDemandSignals {
+			s.scaleOutHighLoadTicks = 0
+			s.scaleOutPlacementDemand = time.Time{}
+			s.scaleOutSessionRefusalAt = time.Time{}
+		}
+		if clearEmptyTicksForSlot >= 1 {
+			s.scaleOutEmptyTicks[clearEmptyTicksForSlot] = 0
+		}
 		s.scaleOutDemandMu.Unlock()
 	}
 	for slot := range activeSlots {

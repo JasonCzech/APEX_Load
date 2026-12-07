@@ -21,6 +21,7 @@ type Service struct {
 	Library                   *MemoryScriptLibrary
 	Recording                 *BrowserRecordingManager
 	ListPeerBrowserRecordings func(ctx context.Context, projectID string) []*BrowserRecordingSession
+	BrowserHARArtifactDir     func() string
 	Replay                *BrowserReplayManager
 	Recorder              *recorder.Recorder
 	Install               *InstallState

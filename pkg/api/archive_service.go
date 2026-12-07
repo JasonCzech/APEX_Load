@@ -81,7 +81,7 @@ func (service *testRunnerArchiveService) RetentionInputs() (ArchiveRetentionSett
 	if service == nil || service.runner == nil {
 		return ArchiveRetentionSettings{}, nil
 	}
-	return service.runner.GetSystemSettings().ArchiveRetention, service.runner.listOperationalTestSnapshots()
+	return service.runner.GetSystemSettingsDurable().ArchiveRetention, service.runner.listOperationalTestSnapshots()
 }
 
 // GetRetentionArchive preserves the retention handler's historical fallback to

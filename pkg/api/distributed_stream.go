@@ -1548,6 +1548,8 @@ func (tr *TestRunner) scaleDistributedGoalVUsersNow(test *ManagedTest, groupName
 	if tr == nil || test == nil {
 		return fmt.Errorf("%w: managed test is unavailable", errStaleDistributedGoalScale)
 	}
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(test.ID)
+	defer unlockRuntimeAdj()
 	return tr.scaleVUsersNowWithAdmissionGuard(test.ID, groupName, target, false, func(current *ManagedTest) error {
 		if current != test ||
 			!tr.isExecutionLeader() ||

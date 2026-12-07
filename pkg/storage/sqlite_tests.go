@@ -1624,9 +1624,10 @@ func updateMaterializationTestStatus(tx *storeTx, id, materializationKey, status
 		slotPredicate += ` AND COALESCE(execution_generation, 0) = ?`
 		slotArgs = append(slotArgs, expectedGen[0])
 	}
+	workerReclaim := expectedSlot != nil && *expectedSlot > 0 && len(expectedGen) > 0
 	statusClause := ` AND status IN ` + activeRunStatusIn
 	statusArgs := activeRunStatusArgs
-	if expectedSlot != nil && *expectedSlot > 0 && len(expectedGen) > 0 {
+	if workerReclaim {
 		statusClause = ` AND status IN ` + workerPreExecutionReclaimStatusIn
 		statusArgs = nil
 	}
@@ -1637,6 +1638,11 @@ func updateMaterializationTestStatus(tx *storeTx, id, materializationKey, status
 	}
 	if affected, err := result.RowsAffected(); err != nil || affected == 1 {
 		return TestStatusTransitionUpdated, err
+	}
+	if workerReclaim {
+		// Pre-execution worker reclaim must never re-stamp or side-effect
+		// post-launch/terminal worker rows; let the caller classify read-only.
+		return "", nil
 	}
 	result, err = tx.Exec(update+slotPredicate+` AND status = ?`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey}, slotArgs, []any{status})...)
 	if err != nil {

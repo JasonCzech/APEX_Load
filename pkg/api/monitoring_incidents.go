@@ -202,7 +202,7 @@ func (s *Server) handleListThresholdIncidents(w http.ResponseWriter, r *http.Req
 		writeError(w, 500, "failed to read incident counts")
 		return
 	}
-	policies := s.runner.GetSystemSettings().Thresholds
+	policies := s.runner.GetSystemSettingsDurable().Thresholds
 	count := 0
 	for _, value := range []*float64{policies.MaxErrorRatePct, policies.MaxP99LatencyMs, policies.MaxAvgServerProcessingMs, policies.MaxAvgTransferMs} {
 		if value != nil {

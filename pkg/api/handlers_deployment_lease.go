@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -165,7 +166,15 @@ func (s *Server) handleReleaseDeploymentLease(w http.ResponseWriter, r *http.Req
 	s.recordAuditEvent(r, "system.deployment_lease.release", "success", "deployment_lease", req.OwnerID, "", details)
 	if s.runner != nil {
 		s.launchBackground(func() {
-			s.runner.promotePendingTests()
+			if s.runner.isPrimaryExecutionLeader() {
+				s.runner.promotePendingTests()
+				return
+			}
+			if s.scaleOutEnabled {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_, _ = s.postInternalPeerCommand(ctx, 0, "promotion-wake", promotionWakeRequest{Reason: "deployment_lease_released"}, nil, internalCommandMaxBodyBytes)
+			}
 		})
 	}
 	writeJSON(w, http.StatusOK, deploymentLeaseResponse{Status: "released", Lease: lease})

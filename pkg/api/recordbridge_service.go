@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/recordbridge"
@@ -13,6 +14,12 @@ func (s *Server) recordingHTTPService() *recordbridge.Service {
 	service := &recordbridge.Service{
 		Recording:                 s.browserRecording,
 		ListPeerBrowserRecordings: s.listPeerBrowserRecordings,
+		BrowserHARArtifactDir: func() string {
+			if s == nil || s.runner == nil {
+				return ""
+			}
+			return strings.TrimSpace(s.runner.GetSystemSettingsDurable().ArchiveRetention.HARArtifactDir)
+		},
 		Recorder:                  s.recorder,
 		Retention:           defaultBrowserRecordingRetention,
 		Availability:        s.browserRecordingAvailability,

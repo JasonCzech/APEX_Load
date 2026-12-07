@@ -6304,3 +6304,161 @@ func TestPhase5Round14ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestPhase5Round15ReviewRegressions(t *testing.T) {
+	t.Run("validate_script_fails_closed_after_deletion_and_recorder_status_scrubs_worker_active_recording", func(t *testing.T) {
+		store, _, primary, worker, _ := setupWP25Cluster(t, func(auth *AuthSettings) {
+			*auth = AuthSettings{
+				Mode:              authModeTrustedHeaders,
+				UserHeader:        "X-Auth-User",
+				NameHeader:        "X-Auth-Name",
+				EmailHeader:       "X-Auth-Email",
+				TrustedProxyCIDRs: []string{"127.0.0.1/32", "::1/128", "192.0.2.0/24"},
+			}
+		})
+		const projID = storage.DefaultProjectID
+		saveWP25TrustedUsers(t, store, projID)
+		now := time.Now().UTC()
+
+		// 1) POST /api/v1/scripts/{id}/validate must return 404 after script deletion even within 250ms cache TTL.
+		const delScriptID = "script-r15-validate-del"
+		delScript := &dsl.Script{ID: delScriptID, ProjectID: projID, Name: "Validate Deleted R15", Protocol: "http", CreatedAt: now, UpdatedAt: now}
+		if err := store.SaveScript(delScript); err != nil {
+			t.Fatalf("SaveScript: %v", err)
+		}
+		primary.srv.runner.refreshScriptsForHARead(true)
+		_ = primary.srv.runner.ListScripts()
+		if _, cachedOK := primary.srv.runner.GetScript(delScriptID); !cachedOK {
+			t.Fatalf("expected %s cached on primary before delete", delScriptID)
+		}
+		if err := store.DeleteScript(delScriptID); err != nil {
+			t.Fatalf("DeleteScript: %v", err)
+		}
+		valReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/api/v1/scripts/"+delScriptID+"/validate", strings.NewReader(`{}`))
+		valReq.Header.Set("Content-Type", "application/json")
+		valReq.Header.Set("X-Auth-User", "admin@example.com")
+		valResp, err := http.DefaultClient.Do(valReq)
+		if err != nil {
+			t.Fatalf("POST /scripts/%s/validate: %v", delScriptID, err)
+		}
+		valRaw, _ := io.ReadAll(valResp.Body)
+		_ = valResp.Body.Close()
+		if valResp.StatusCode != http.StatusNotFound {
+			t.Fatalf("validate deleted script = %d %s, want 404", valResp.StatusCode, valRaw)
+		}
+
+		// 2) Active worker browser recording with ScrubSensitive=false must surface in GET /api/v1/recorder/status
+		// on Primary, scrubbed when requested by RoleViewer.
+		workerArt := &recbrowser.Session{
+			ID:        "rec-worker-r15-active",
+			StartedAt: now,
+			StartURL:  "https://user:secret@example.test/login?token=leak123",
+		}
+		installBrowserRecorderBackend(t, worker.srv, newFakeBrowserRecorder(workerArt))
+		startedRec, err := worker.srv.browserRecording.Start(BrowserRecordingStartRequest{
+			Name:           "Worker Active R15",
+			StartURL:       "https://user:secret@example.test/login?token=leak123",
+			ProjectID:      projID,
+			ScrubSensitive: false,
+		})
+		if err != nil {
+			t.Fatalf("worker browserRecording.Start: %v", err)
+		}
+		defer func() { _, _ = worker.srv.browserRecording.Stop(startedRec.ID) }()
+
+		statusReq, _ := http.NewRequest(http.MethodGet, primary.http.URL+"/api/v1/recorder/status?project_id="+projID, nil)
+		statusReq.Header.Set("X-Auth-User", "viewer@example.com")
+		statusResp, err := http.DefaultClient.Do(statusReq)
+		if err != nil {
+			t.Fatalf("GET /api/v1/recorder/status: %v", err)
+		}
+		statusRaw, _ := io.ReadAll(statusResp.Body)
+		_ = statusResp.Body.Close()
+		if statusResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /api/v1/recorder/status = %d %s, want 200", statusResp.StatusCode, statusRaw)
+		}
+		var statusPayload struct {
+			Browser struct {
+				Active *BrowserRecordingSession `json:"active"`
+			} `json:"browser"`
+		}
+		if err := json.Unmarshal(statusRaw, &statusPayload); err != nil {
+			t.Fatalf("decode recorder status: %v", err)
+		}
+		if statusPayload.Browser.Active == nil || statusPayload.Browser.Active.ID != startedRec.ID {
+			t.Fatalf("expected worker active browser recording %q in recorder/status, got %s", startedRec.ID, statusRaw)
+		}
+		if strings.Contains(statusPayload.Browser.Active.StartURL, "leak123") || strings.Contains(statusPayload.Browser.Active.StartURL, "secret") {
+			t.Fatalf("viewer received unscrubbed start_url %q in recorder/status", statusPayload.Browser.Active.StartURL)
+		}
+	})
+
+	t.Run("seq_plan_preserves_transition_token_on_unknown_commit_and_hands_off_conflict", func(t *testing.T) {
+		st := &seqPlanRunState{
+			runID:     "run-r15-tok",
+			planID:    "plan-r15-tok",
+			projectID: storage.DefaultProjectID,
+			status:    "running",
+			revision:  2,
+			createdAt: time.Now().UTC(),
+			entries:   []storage.ExecutionPlanEntry{{ScenarioID: "sc-e1", Order: 1}},
+			statuses:  []storage.ExecutionPlanRunEntry{{Order: 1, Status: "running", TestID: "t1"}},
+		}
+		first := st.nextTransitionStorageRun()
+		first.TransitionToken = "tok-r15-fixed"
+		st.recordDurableOutcome(first, fmt.Errorf("%w: net timeout", errExecutionPlanRunCommitUnknown))
+		retried := st.nextTransitionStorageRun()
+		if retried.TransitionToken != "tok-r15-fixed" {
+			t.Fatalf("retried TransitionToken = %q, want %q", retried.TransitionToken, "tok-r15-fixed")
+		}
+		st.recordDurableOutcome(retried, nil)
+		fresh := st.nextTransitionStorageRun()
+		if fresh.TransitionToken != "" {
+			t.Fatalf("expected cleared TransitionToken after durable commit, got %q", fresh.TransitionToken)
+		}
+	})
+
+	t.Run("failScheduledTestBeforeLaunch_preserves_SHAKEOUT_REVIEW_and_autoscaler_preserves_empty_ticks_on_error", func(t *testing.T) {
+		st, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r15_sched.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		now := time.Now().UTC()
+		proj := &storage.Project{ID: "proj-r15-sched", Name: "R15 Sched", CreatedAt: now, UpdatedAt: now}
+		if err := st.SaveProject(proj); err != nil {
+			t.Fatal(err)
+		}
+		ql := newExecutionLeadership(st, "ctrl-r15-sched")
+		ql.tick()
+		defer ql.relinquish()
+		tr := NewTestRunner(10, NewHub(), st, WithExecutionLeadership(ql))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatalf("captureExecutionLeaseTerm: %v", err)
+		}
+		reviewRec := &storage.TestRecord{
+			ID: "t-r15-shakeout-review", RefKey: "RUN-1501", ProjectID: proj.ID,
+			Name: "Shakeout Review R15", Status: "SHAKEOUT_REVIEW", TotalVUsers: 2, Duration: 30, StartTime: now, Groups: []any{},
+		}
+		if err := st.SaveTest(reviewRec); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.tests[reviewRec.ID] = &ManagedTest{
+			ID: reviewRec.ID, RefKey: reviewRec.RefKey, ProjectID: reviewRec.ProjectID, Name: reviewRec.Name,
+			Status: "SHAKEOUT_REVIEW", CreatedAt: now, Duration: 30 * time.Second, TotalVUsers: 2,
+		}
+		failed, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(tr.tests[reviewRec.ID], now, "prepare scheduled test: gate failed", "", &term)
+		tr.mu.Unlock()
+		if failErr != nil || failed {
+			t.Fatalf("failScheduledTestBeforeLaunch on SHAKEOUT_REVIEW = (%v, %v), want (false, nil)", failed, failErr)
+		}
+		got, err := st.GetTest(reviewRec.ID)
+		if err != nil || got.Status != "SHAKEOUT_REVIEW" {
+			t.Fatalf("test status = %q (err=%v), want SHAKEOUT_REVIEW preserved", got.Status, err)
+		}
+	})
+}

@@ -89,7 +89,47 @@ type seqPlanRunState struct {
 	recovering    bool // one recovery/resume action is currently claimed
 	// stopDetail is set once Stop plan has been asked for: no further entry
 	// starts, and the run ends halted when its running entry ends.
-	stopDetail string
+	stopDetail        string
+	pendingTransition *storage.ExecutionPlanRun
+}
+
+func sameExecutionPlanTransitionIntent(a, b *storage.ExecutionPlanRun) bool {
+	if a == nil || b == nil || a.Revision != b.Revision || a.Status != b.Status || len(a.Entries) != len(b.Entries) {
+		return false
+	}
+	aEntries, aErr := json.Marshal(a.Entries)
+	bEntries, bErr := json.Marshal(b.Entries)
+	return aErr == nil && bErr == nil && string(aEntries) == string(bEntries)
+}
+
+func cloneExecutionPlanRunForTransitionRetry(src *storage.ExecutionPlanRun) *storage.ExecutionPlanRun {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	cp.Entries = append([]storage.ExecutionPlanRunEntry(nil), src.Entries...)
+	cp.CompletedAt = cloneTimePtr(src.CompletedAt)
+	return &cp
+}
+
+func (st *seqPlanRunState) nextTransitionStorageRun() *storage.ExecutionPlanRun {
+	next := st.toStorageRun()
+	if st.pendingTransition != nil && sameExecutionPlanTransitionIntent(st.pendingTransition, next) {
+		return cloneExecutionPlanRunForTransitionRetry(st.pendingTransition)
+	}
+	return next
+}
+
+func (st *seqPlanRunState) recordDurableOutcome(run *storage.ExecutionPlanRun, err error) {
+	if err == nil {
+		st.pendingTransition = nil
+		return
+	}
+	if errors.Is(err, errExecutionPlanRunCommitUnknown) {
+		st.pendingTransition = cloneExecutionPlanRunForTransitionRetry(run)
+		return
+	}
+	st.pendingTransition = nil
 }
 
 func (st *seqPlanRunState) toStorageRun() *storage.ExecutionPlanRun {
@@ -918,8 +958,10 @@ func (tr *TestRunner) failExecutionPlanRunDurablyWithTerm(runID, detail string, 
 			delete(tr.seqPlanByTest, st.statuses[i].TestID)
 		}
 	}
-	run := st.toStorageRun()
-	if err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm); err != nil {
+	run := st.nextTransitionStorageRun()
+	err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm)
+	st.recordDurableOutcome(run, err)
+	if err != nil {
 		st.status = previousStatus
 		st.statuses = previousEntries
 		for _, entry := range previousEntries {
@@ -928,6 +970,11 @@ func (tr *TestRunner) failExecutionPlanRunDurablyWithTerm(runID, detail string, 
 			}
 		}
 		tr.seqMu.Unlock()
+		if errors.Is(err, errExecutionPlanRunConflict) {
+			tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return errExecutionPlanRunRecoveryHandoff{err: err}
+		}
 		return executionPlanPersistenceError("persist failed execution-plan run after launch transition failure", err)
 	}
 	st.revision = run.Revision
@@ -1159,11 +1206,18 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			if st.stopDetail != "" || executionPlanRunStopped(st.statuses) {
 				st.status = "halted"
 			}
-			run := st.toStorageRun()
-			if err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm); err != nil {
+			run := st.nextTransitionStorageRun()
+			err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm)
+			st.recordDurableOutcome(run, err)
+			if err != nil {
 				st.cursor = previousCursor
 				st.status = previousStatus
 				tr.seqMu.Unlock()
+				if errors.Is(err, errExecutionPlanRunConflict) {
+					tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+					tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+					return errExecutionPlanRunRecoveryHandoff{err: err}
+				}
 				return executionPlanPersistenceError("persist completed execution-plan transition", err)
 			}
 			st.revision = run.Revision
@@ -1190,13 +1244,20 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 		// Claim this entry durably before creating its queued test. This is the
 		// side-effect fence for HA recovery: only the controller that advances the
 		// run revision from pending to running may materialize the entry.
-		claimRun := st.toStorageRun()
-		if err := tr.persistExecutionPlanRunDurableWithTerm(claimRun, st.leaseTerm); err != nil {
+		claimRun := st.nextTransitionStorageRun()
+		claimErr := tr.persistExecutionPlanRunDurableWithTerm(claimRun, st.leaseTerm)
+		st.recordDurableOutcome(claimRun, claimErr)
+		if claimErr != nil {
 			st.cursor = previousCursor
 			st.timeslotUsed = previousTimeslotUsed
 			st.statuses[idx] = previousEntry
 			tr.seqMu.Unlock()
-			return executionPlanPersistenceError("claim execution-plan entry before materialization", err)
+			if errors.Is(claimErr, errExecutionPlanRunConflict) {
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return errExecutionPlanRunRecoveryHandoff{err: claimErr}
+			}
+			return executionPlanPersistenceError("claim execution-plan entry before materialization", claimErr)
 		}
 		st.revision = claimRun.Revision
 		entryContext := executionPlanRunEntryContext(claimRun, claimRun.Entries[idx].PlanName, idx)
@@ -1409,11 +1470,18 @@ func (tr *TestRunner) recordPlanEntryFailureWithTerm(runID string, idx int, entr
 		st.status = "halted"
 		markRemainingHalted(st, idx+1)
 	}
-	run := st.toStorageRun()
-	if err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm); err != nil {
+	run := st.nextTransitionStorageRun()
+	err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm)
+	st.recordDurableOutcome(run, err)
+	if err != nil {
 		st.status = previousStatus
 		st.statuses = previousEntries
 		tr.seqMu.Unlock()
+		if errors.Is(err, errExecutionPlanRunConflict) {
+			tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return halted, errExecutionPlanRunRecoveryHandoff{err: err}
+		}
 		return halted, executionPlanPersistenceError("persist execution-plan entry failure", err)
 	}
 	st.revision = run.Revision
@@ -1621,11 +1689,18 @@ func (tr *TestRunner) advanceExecutionPlanForTestWithTerm(test *ManagedTest, ter
 		st.status = "halted"
 		markRemainingHalted(st, idx+1)
 	}
-	run := st.toStorageRun()
-	if err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm); err != nil {
+	run := st.nextTransitionStorageRun()
+	err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm)
+	st.recordDurableOutcome(run, err)
+	if err != nil {
 		st.status = previousStatus
 		st.statuses = previousEntries
 		tr.seqMu.Unlock()
+		if errors.Is(err, errExecutionPlanRunConflict) {
+			tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return errExecutionPlanRunRecoveryHandoff{err: err}
+		}
 		retryErr := executionPlanPersistenceError("persist execution-plan terminal entry transition", err)
 		tr.enqueueExecutionPlanTestAdvanceRetryWithTerm(test.ID, terminalStatus, leaseTerm)
 		return retryErr
@@ -1709,6 +1784,9 @@ func (tr *TestRunner) enqueueExecutionPlanTestAdvanceRetryWithTerm(testID, termi
 			if err := tr.advanceExecutionPlanForTestWithTerm(snap, terminalStatus, leaseTerm); err == nil {
 				return
 			} else {
+				if isExecutionPlanRecoveryHandoff(err) {
+					return
+				}
 				slog.Warn("execution-plan terminal transition retry failed", "test_id", testID, "status", terminalStatus, "error", err)
 				if !durableBackgroundRetryable(err) {
 					return
@@ -2189,8 +2267,10 @@ func (tr *TestRunner) skipStoppedPlanEntryWithTerm(runID string, idx int, leaseT
 	st.statuses[idx].Status = "skipped"
 	st.statuses[idx].Detail = st.stopDetail
 	st.statuses[idx].Stopped = true
-	run := st.toStorageRun()
-	if err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm); err != nil {
+	run := st.nextTransitionStorageRun()
+	err := tr.persistExecutionPlanRunDurableWithTerm(run, st.leaseTerm)
+	st.recordDurableOutcome(run, err)
+	if err != nil {
 		st.statuses[idx] = previous
 		return executionPlanPersistenceError("persist an entry stopped before it started", err)
 	}

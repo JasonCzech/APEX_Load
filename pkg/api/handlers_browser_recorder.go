@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/recordbridge"
@@ -190,16 +191,30 @@ func (s *Server) listPeerBrowserRecordings(ctx context.Context, projectID string
 		caller = s.postInternalPeerCommand
 	}
 	reqBody := internalListBrowserRecordingsRequest{ProjectID: projectID}
-	var out []*BrowserRecordingSession
-	for _, slot := range orderedSlots {
-		peerCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		var resp internalListBrowserRecordingsResponse
-		status, err := caller(peerCtx, slot, "list-browser-recordings", reqBody, &resp, peerListBrowserRecordingsMaxRespBytes)
-		cancel()
-		if err != nil || status != http.StatusOK {
+	fanoutCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	now := time.Now()
+	perSlot := make([][]*BrowserRecordingSession, len(orderedSlots))
+	var wg sync.WaitGroup
+	for i, slot := range orderedSlots {
+		target, ok := s.resolveSlotOwner(fanoutCtx, slot, false)
+		if ok && !target.Local && !target.Unavailable && target.PeerAddr != "" && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, now) {
 			continue
 		}
-		out = append(out, resp.Sessions...)
+		wg.Add(1)
+		go func(idx, targetSlot int) {
+			defer wg.Done()
+			var resp internalListBrowserRecordingsResponse
+			status, err := caller(fanoutCtx, targetSlot, "list-browser-recordings", reqBody, &resp, peerListBrowserRecordingsMaxRespBytes)
+			if err == nil && status == http.StatusOK {
+				perSlot[idx] = resp.Sessions
+			}
+		}(i, slot)
+	}
+	wg.Wait()
+	var out []*BrowserRecordingSession
+	for _, batch := range perSlot {
+		out = append(out, batch...)
 	}
 	return out
 }

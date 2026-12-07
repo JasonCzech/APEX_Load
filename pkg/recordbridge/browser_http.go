@@ -123,6 +123,15 @@ func (s *Service) HandleListBrowserRecordingStorageStates(w http.ResponseWriter,
 	}
 	// Name each state by the recording it came from while that recording is kept.
 	recordings := map[string]*BrowserRecordingSession{}
+	if s.ListPeerBrowserRecordings != nil {
+		for _, session := range s.ListPeerBrowserRecordings(r.Context(), projectID) {
+			if session != nil {
+				if key := sanitizeDownloadName(session.ID); key != "" {
+					recordings[key] = session
+				}
+			}
+		}
+	}
 	for _, session := range s.Recording.List(projectID) {
 		if session != nil {
 			recordings[sanitizeDownloadName(session.ID)] = session
@@ -288,6 +297,9 @@ func (s *Service) HandleStartBrowserRecording(w http.ResponseWriter, r *http.Req
 		req.StorageStatePath = confined
 	}
 
+	if s.BrowserHARArtifactDir != nil && s.Recording != nil {
+		s.Recording.SetHARArtifactDir(s.BrowserHARArtifactDir())
+	}
 	executionCtx, releaseExecutionCtx := s.executionContext()
 	req.ExecutionContext = executionCtx
 	req.ReleaseExecutionContext = releaseExecutionCtx

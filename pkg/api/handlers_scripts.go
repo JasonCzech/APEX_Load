@@ -415,6 +415,9 @@ type scriptExportRequest struct {
 // Exports a script as a JSON DSL file to disk.
 func (s *Server) handleExportScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -663,6 +666,9 @@ func (s *Server) handleUpdateScript(w http.ResponseWriter, r *http.Request) {
 // handleDeleteScript handles DELETE /api/v1/scripts/{id}
 func (s *Server) handleDeleteScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")

@@ -467,4 +467,44 @@ func TestPostgresPrimaryReclaimsDeadWorkerInWindowButFencesLiveWorker(t *testing
 	if emptiness.ActiveTests != 1 || emptiness.QuotaReservations != 1 {
 		t.Fatalf("expected ActiveTests=1 QuotaReservations=1 (only live RUNNING test preserved) after Primary reclaim, got %+v", emptiness)
 	}
+
+	// Even when the worker lease is released and a worker-launched run is transitioned
+	// directly to a terminal state still carrying in_window, UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary
+	// must NOT overwrite error/summary or run terminal side effects via the pre-execution worker reclaim path.
+	if err := store.ReleaseSchedulerLease(workerLeaseName, term2.OwnerID); err != nil {
+		t.Fatalf("ReleaseSchedulerLease(term2): %v", err)
+	}
+	txPostLaunch, err := store.db.Begin()
+	if err != nil {
+		t.Fatalf("begin post-launch setup tx: %v", err)
+	}
+	if _, err := txPostLaunch.Exec(`SELECT set_config('apexload.slot_aware', '1', true)`); err != nil {
+		_ = txPostLaunch.Rollback()
+		t.Fatalf("set_config apexload.slot_aware: %v", err)
+	}
+	if _, err := txPostLaunch.Exec(`UPDATE tests SET status = 'FAILED', error = 'worker-original-error' WHERE id = $1`, runningWorker.ID); err != nil {
+		_ = txPostLaunch.Rollback()
+		t.Fatalf("mark runningWorker FAILED in-window: %v", err)
+	}
+	if err := txPostLaunch.Commit(); err != nil {
+		t.Fatalf("commit post-launch setup tx: %v", err)
+	}
+	matPostLaunchRes, err := store.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(
+		runningWorker.ID, runningWorker.MaterializationKey, "FAILED", &endedAt, "primary-must-not-overwrite", "",
+		primaryLeaseName, term0.OwnerID, term0.Generation,
+	)
+	if err != nil || matPostLaunchRes != TestStatusTransitionUnchanged {
+		t.Fatalf("Primary reclaim on post-launch terminal worker run (mat FAILED) = (%q, %v), want (%q, nil)", matPostLaunchRes, err, TestStatusTransitionUnchanged)
+	}
+	matPostLaunchAbortRes, err := store.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(
+		runningWorker.ID, runningWorker.MaterializationKey, "ABORTED", &endedAt, "primary-must-not-abort", "",
+		primaryLeaseName, term0.OwnerID, term0.Generation,
+	)
+	if err != nil || matPostLaunchAbortRes != TestStatusTransitionFenced {
+		t.Fatalf("Primary reclaim on post-launch terminal worker run (mat ABORTED) = (%q, %v), want (%q, nil)", matPostLaunchAbortRes, err, TestStatusTransitionFenced)
+	}
+	postRow, err := store.GetTest(runningWorker.ID)
+	if err != nil || postRow == nil || postRow.Error != "worker-original-error" || postRow.PlacementState != "in_window" || postRow.Status != "FAILED" {
+		t.Fatalf("expected post-launch row untouched (status='FAILED', error='worker-original-error', placement='in_window'), got %+v (err=%v)", postRow, err)
+	}
 }

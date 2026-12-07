@@ -1982,6 +1982,22 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 			}
 			return nil, err
 		}
+		var gateErr *ScriptShakeoutGateError
+		if errors.As(err, &gateErr) && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW") {
+			markScenarioScheduleOccurrenceShakeoutReview(occurrence, test, err.Error())
+			occurrence.UpdatedAt = now
+			if saveErr := tr.saveScenarioScheduleOccurrenceForSweepLocked(occurrence, leaseTerm); saveErr != nil {
+				return nil, saveErr
+			}
+			if schedule.LastRunTestID == test.ID {
+				schedule.LastRunAt = nil
+			}
+			schedule.LastOccurrence = cloneScenarioScheduleOccurrence(occurrence)
+			schedule.LastError = occurrence.ConflictSummary
+			schedule.NextRequiredAction = "operator_decision_required"
+			schedule.UpdatedAt = now
+			return nil, tr.saveScenarioScheduleForSweepLocked(schedule, leaseTerm)
+		}
 		if scenarioScheduleStartRetryableForSweep(test, err) {
 			markScenarioScheduleOccurrenceStartRetrying(occurrence, test, err)
 			occurrence.UpdatedAt = now
@@ -2870,7 +2886,11 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	case "COMPLETE", "FAILED", "ABORTED":
 		return false, nil
 	}
-	if expectedStatus != "" && !strings.EqualFold(strings.TrimSpace(current.Status), expectedStatus) {
+	if expectedStatus != "" {
+		if !strings.EqualFold(strings.TrimSpace(current.Status), expectedStatus) {
+			return false, nil
+		}
+	} else if strings.EqualFold(strings.TrimSpace(current.Status), "SHAKEOUT_REVIEW") {
 		return false, nil
 	}
 	if current.passiveOperationToken != "" {
@@ -3124,7 +3144,15 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 						releaseRecoveredStartLifecycle()
 						return true, nil, nil, err
 					}
-					if scenarioScheduleStartRetryableForSweep(recovered, err) {
+					var gateErr *ScriptShakeoutGateError
+					if errors.As(err, &gateErr) && strings.EqualFold(strings.TrimSpace(recovered.Status), "SHAKEOUT_REVIEW") {
+						markScenarioScheduleOccurrenceShakeoutReview(existing, recovered, err.Error())
+						existing.UpdatedAt = now
+						if saveErr := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm); saveErr != nil {
+							return true, nil, nil, errors.Join(err, saveErr)
+						}
+						status = "blocked"
+					} else if scenarioScheduleStartRetryableForSweep(recovered, err) {
 						markScenarioScheduleOccurrenceStartRetrying(existing, recovered, err)
 						existing.UpdatedAt = now
 						if saveErr := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm); saveErr != nil {

@@ -1513,6 +1513,9 @@ func (s *Server) handleGetScript(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleValidateScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	script, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -1522,31 +1525,37 @@ func (s *Server) handleValidateScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate the durable revision when the store keeps one, and name it, so
-	// the result binds to the exact stored document it describes.
-	// Without one (no revision store, a failed read, a moved script) the
-	// response names no revision and the editor validates its baseline as a
-	// draft instead.
+	// Validate the durable revision when the store keeps one, and fail closed if
+	// the script was deleted or reassigned across projects after the cache read.
 	durable, found, err := s.runner.GetScriptAuthoringDurable(id)
-	if err != nil {
-		slog.Warn("durable script read for validation failed", "script_id", id, "error", err)
-	}
-	if err == nil && found && durable != nil && durable.Script != nil &&
-		durable.ID == script.ID && durable.ProjectID == script.ProjectID && durable.ContentRevision != "" {
-		binding := s.runner.secretBindingForScript(durable.Script)
+	if errors.Is(err, errScriptAuthoringUnsupported) {
+		binding := s.runner.secretBindingForScript(script.Script)
 		resolver := s.runner.secretResolverForBinding(binding)
-		response := buildScriptValidationResponse(id, durable.Script, resolver)
-		response.ValidatedContentRevision = durable.ContentRevision
-		s.applyLinkedDataPoolReplayReadiness(&response, durable.Script)
-		s.attachValidationContext(r, &response, durable.ProjectID, durable.Script, binding, resolver)
+		response := buildScriptValidationResponse(id, script.Script, resolver)
+		s.applyLinkedDataPoolReplayReadiness(&response, script.Script)
+		s.attachValidationContext(r, &response, script.ProjectID, script.Script, binding, resolver)
 		writeJSON(w, http.StatusOK, response)
 		return
 	}
-	binding := s.runner.secretBindingForScript(script.Script)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, storage.ErrScriptAuthoringNotFound) {
+			writeError(w, http.StatusNotFound, "script not found")
+			return
+		}
+		slog.Warn("durable script read for validation failed", "script_id", id, "error", err)
+		writeError(w, http.StatusServiceUnavailable, "script is temporarily unavailable")
+		return
+	}
+	if !found || durable == nil || durable.Script == nil || durable.ID != script.ID || normalizeProjectID(durable.ProjectID) != normalizeProjectID(script.ProjectID) {
+		writeError(w, http.StatusNotFound, "script not found")
+		return
+	}
+	binding := s.runner.secretBindingForScript(durable.Script)
 	resolver := s.runner.secretResolverForBinding(binding)
-	response := buildScriptValidationResponse(id, script.Script, resolver)
-	s.applyLinkedDataPoolReplayReadiness(&response, script.Script)
-	s.attachValidationContext(r, &response, script.ProjectID, script.Script, binding, resolver)
+	response := buildScriptValidationResponse(id, durable.Script, resolver)
+	response.ValidatedContentRevision = durable.ContentRevision
+	s.applyLinkedDataPoolReplayReadiness(&response, durable.Script)
+	s.attachValidationContext(r, &response, durable.ProjectID, durable.Script, binding, resolver)
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -1809,6 +1818,9 @@ func (s *Server) draftForSecretBinding(script *dsl.Script) (*dsl.Script, error) 
 
 func (s *Server) handleMoveScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -2821,7 +2833,7 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 		}
-		metricSLAs, frozen := metricSLAStatusForTest(test, s.runner.GetSystemSettings())
+		metricSLAs, frozen := metricSLAStatusForTest(test, s.runner.GetSystemSettingsDurable())
 		var metricResults []analysis.MetricSLAResult
 		var provisional *runcontract.MetricSLAProvisional
 		if frozen && !isTerminalTestStatus(test.Status) {

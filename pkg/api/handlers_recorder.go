@@ -453,8 +453,34 @@ func (s *Server) handleRecorderStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	browserActive := s.browserRecording.Active()
-	if browserActive != nil && projectID != "" && normalizeProjectID(browserActive.ProjectID) != normalizeProjectID(projectID) {
-		browserActive = nil
+	if browserActive != nil {
+		if projectID != "" && normalizeProjectID(browserActive.ProjectID) != normalizeProjectID(projectID) {
+			browserActive = nil
+		} else if !s.requestCanViewProjectPayload(r, browserActive.ProjectID) {
+			browserActive = nil
+		}
+	}
+	if browserActive == nil && s.scaleOutEnabled {
+		for _, candidate := range s.listPeerBrowserRecordings(r.Context(), projectID) {
+			if candidate == nil {
+				continue
+			}
+			if candidate.Status != BrowserRecordingActive && candidate.Status != BrowserRecordingPaused {
+				continue
+			}
+			if projectID != "" && normalizeProjectID(candidate.ProjectID) != normalizeProjectID(projectID) {
+				continue
+			}
+			if !s.requestCanViewProjectPayload(r, candidate.ProjectID) {
+				continue
+			}
+			if browserActive == nil || candidate.StartedAt.After(browserActive.StartedAt) {
+				browserActive = candidate
+			}
+		}
+	}
+	if browserActive != nil && (browserActive.ScrubSensitive || !s.canExportRawRecording(r, browserActive.ProjectID)) {
+		browserActive = recordbridge.SanitizeBrowserRecordingSessionForResponse(browserActive)
 	}
 	localClient := s.recorderClientIsLocal(r)
 	resp := map[string]any{
