@@ -1542,8 +1542,8 @@ func (s *Server) hasDueUnboundQueuedRun(now time.Time) bool {
 	if s == nil || s.runner == nil {
 		return false
 	}
+	var candidateIDs []string
 	s.runner.mu.RLock()
-	defer s.runner.mu.RUnlock()
 	for _, test := range s.runner.tests {
 		if test == nil || test.executionSlot != 0 {
 			continue
@@ -1569,7 +1569,15 @@ func (s *Server) hasDueUnboundQueuedRun(now time.Time) bool {
 		default:
 			continue
 		}
-		return true
+		candidateIDs = append(candidateIDs, test.ID)
+	}
+	s.runner.mu.RUnlock()
+	maxSlots := s.runner.effectiveScaleOutMaxSlots()
+	for _, id := range candidateIDs {
+		pinned, err := s.runner.resolveTestSlotConstraint(id)
+		if err == nil && canLeavePrimarySlotZero(pinned, maxSlots) {
+			return true
+		}
 	}
 	return false
 }
@@ -1578,14 +1586,22 @@ func (s *Server) hasPendingControllerCapacityTest() bool {
 	if s == nil || s.runner == nil {
 		return false
 	}
+	var candidateIDs []string
 	s.runner.mu.RLock()
-	defer s.runner.mu.RUnlock()
 	for _, test := range s.runner.tests {
 		if test == nil {
 			continue
 		}
 		if strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
 			strings.Contains(strings.ToLower(strings.TrimSpace(test.PendingReason)), "controller capacity") {
+			candidateIDs = append(candidateIDs, test.ID)
+		}
+	}
+	s.runner.mu.RUnlock()
+	maxSlots := s.runner.effectiveScaleOutMaxSlots()
+	for _, id := range candidateIDs {
+		pinned, err := s.runner.resolveTestSlotConstraint(id)
+		if err == nil && canLeavePrimarySlotZero(pinned, maxSlots) {
 			return true
 		}
 	}

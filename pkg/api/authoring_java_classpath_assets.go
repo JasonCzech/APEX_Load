@@ -194,29 +194,40 @@ func (s *Server) replicateJavaClasspathCapabilityStream(ctx context.Context, pro
 		}
 		defer bucket.Close()
 		jarKey := joinArchiveURI(backend.Prefix, "import-assets", "v1", namespace, "java-classpath", relSlash)
+		if compiledFrom != "" {
+			if err := bucket.WriteAll(opCtx, jarKey+javaCompileProvenanceSuffix, []byte(compiledFrom), &blob.WriterOptions{ContentType: "text/plain; charset=utf-8"}); err != nil {
+				return err
+			}
+		}
 		bw, err := bucket.NewWriter(opCtx, jarKey, &blob.WriterOptions{ContentType: "application/java-archive"})
 		if err != nil {
+			if compiledFrom != "" {
+				_ = bucket.Delete(opCtx, jarKey+javaCompileProvenanceSuffix)
+			}
 			return err
 		}
 		written, copyErr := io.Copy(bw, io.LimitReader(r, sizeBytes+1))
 		closeErr := bw.Close()
 		if copyErr != nil {
 			_ = bucket.Delete(opCtx, jarKey)
+			if compiledFrom != "" {
+				_ = bucket.Delete(opCtx, jarKey+javaCompileProvenanceSuffix)
+			}
 			return copyErr
 		}
 		if closeErr != nil {
 			_ = bucket.Delete(opCtx, jarKey)
+			if compiledFrom != "" {
+				_ = bucket.Delete(opCtx, jarKey+javaCompileProvenanceSuffix)
+			}
 			return closeErr
 		}
 		if written != sizeBytes {
 			_ = bucket.Delete(opCtx, jarKey)
-			return fmt.Errorf("short write replicating java classpath asset")
-		}
-		if compiledFrom != "" {
-			if err := bucket.WriteAll(opCtx, jarKey+javaCompileProvenanceSuffix, []byte(compiledFrom), &blob.WriterOptions{ContentType: "text/plain; charset=utf-8"}); err != nil {
-				_ = bucket.Delete(opCtx, jarKey)
-				return err
+			if compiledFrom != "" {
+				_ = bucket.Delete(opCtx, jarKey+javaCompileProvenanceSuffix)
 			}
+			return fmt.Errorf("short write replicating java classpath asset")
 		}
 		return nil
 	}
@@ -224,19 +235,24 @@ func (s *Server) replicateJavaClasspathCapabilityStream(ctx context.Context, pro
 		return nil
 	}
 	mirrorPath := filepath.Join(backend.LocalRoot, "_import_java_classpath", namespace, filepath.FromSlash(relSlash))
+	if compiledFrom != "" {
+		if err := writeAtomicFileBytes(mirrorPath+javaCompileProvenanceSuffix, []byte(compiledFrom), 0o600); err != nil {
+			return err
+		}
+	}
 	written, err := writeAtomicFileFromReader(mirrorPath, r, fileasset.MaxJarBytes, 0o600)
 	if err != nil {
+		if compiledFrom != "" {
+			_ = os.Remove(mirrorPath + javaCompileProvenanceSuffix)
+		}
 		return err
 	}
 	if written != sizeBytes {
 		_ = os.Remove(mirrorPath)
-		return fmt.Errorf("short write mirroring java classpath asset")
-	}
-	if compiledFrom != "" {
-		if err := writeAtomicFileBytes(mirrorPath+javaCompileProvenanceSuffix, []byte(compiledFrom), 0o600); err != nil {
-			_ = os.Remove(mirrorPath)
-			return err
+		if compiledFrom != "" {
+			_ = os.Remove(mirrorPath + javaCompileProvenanceSuffix)
 		}
+		return fmt.Errorf("short write mirroring java classpath asset")
 	}
 	return nil
 }
@@ -255,8 +271,13 @@ func (s *Server) materializeJavaClasspathCapabilityIfMissing(projectID string, a
 	}
 	cleanedRefPath := filepath.Clean(ref.Path)
 	if rel, relErr := filepath.Rel(projectDir, cleanedRefPath); relErr == nil && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, "..") {
-		if _, statErr := os.Stat(cleanedRefPath); statErr == nil {
-			return
+		if info, statErr := os.Stat(cleanedRefPath); statErr == nil && info.Mode().IsRegular() {
+			if asset.CompiledFrom == "" {
+				return
+			}
+			if _, provErr := os.Stat(cleanedRefPath + javaCompileProvenanceSuffix); provErr == nil {
+				return
+			}
 		}
 	}
 	namespace, err := fileasset.ProjectAssetNamespace(normalizeProjectID(projectID))
@@ -271,7 +292,7 @@ func (s *Server) materializeJavaClasspathCapabilityIfMissing(projectID string, a
 	}
 	relSlash := strings.TrimPrefix(slashPath[idx+len(marker):], "/")
 	parts := strings.Split(relSlash, "/")
-	if len(parts) != 4 || safeImportAssetSegment(parts[0]) != parts[0] || len(asset.SHA256) < 2 || parts[1] != asset.SHA256[:2] || parts[3] != asset.SHA256 {
+	if len(parts) != 4 || safeImportAssetSegment(parts[0]) != parts[0] || !isLowerHexLen(asset.SHA256, 64) || parts[1] != asset.SHA256[:2] || parts[3] != asset.SHA256 {
 		return
 	}
 	if capBytes, hexErr := hex.DecodeString(parts[2]); hexErr != nil || len(capBytes) != 32 {
@@ -281,7 +302,6 @@ func (s *Server) materializeJavaClasspathCapabilityIfMissing(projectID string, a
 		return
 	}
 	localPath := filepath.Join(projectDir, filepath.FromSlash(relSlash))
-	var compiledFrom []byte
 	backend := currentArchiveBackend()
 	if backend.Backend != archiveBackendFilesystem {
 		timeout := max(5*time.Minute, configuredArchiveMaterializationTimeout())
@@ -293,75 +313,109 @@ func (s *Server) materializeJavaClasspathCapabilityIfMissing(projectID string, a
 		}
 		defer bucket.Close()
 		jarKey := joinArchiveURI(backend.Prefix, "import-assets", "v1", namespace, "java-classpath", relSlash)
-		br, readErr := bucket.NewReader(opCtx, jarKey, nil)
-		if readErr != nil {
-			return
-		}
-		if br.Size() >= 0 && br.Size() > fileasset.MaxJarBytes {
-			_ = br.Close()
-			return
-		}
-		_, writeErr := writeAtomicFileFromReader(localPath, br, fileasset.MaxJarBytes, 0o600)
-		closeErr := br.Close()
-		if writeErr != nil || closeErr != nil {
-			_ = os.Remove(localPath)
-			return
-		}
+		var compiledFrom []byte
 		if asset.CompiledFrom != "" {
 			pr, provErr := bucket.NewReader(opCtx, jarKey+javaCompileProvenanceSuffix, nil)
 			if provErr != nil {
-				_ = os.Remove(localPath)
 				return
 			}
 			provData, provReadErr := io.ReadAll(io.LimitReader(pr, 1025))
 			provCloseErr := pr.Close()
-			if provReadErr != nil || provCloseErr != nil || len(provData) == 0 || len(provData) > 1024 {
-				_ = os.Remove(localPath)
+			if provReadErr != nil || provCloseErr != nil || len(provData) == 0 || len(provData) > 1024 || string(provData) != asset.CompiledFrom {
 				return
 			}
 			compiledFrom = provData
 		}
+		br, readErr := bucket.NewReader(opCtx, jarKey, nil)
+		if readErr != nil {
+			return
+		}
+		defer br.Close()
+		if br.Size() >= 0 && br.Size() > fileasset.MaxJarBytes {
+			return
+		}
+		if _, err := materializeVerifiedFileAndSidecarFromReader(localPath, asset.SHA256, fileasset.MaxJarBytes, br, javaCompileProvenanceSuffix, compiledFrom); err != nil {
+			return
+		}
 	} else if strings.TrimSpace(backend.LocalRoot) != "" {
 		mirrorPath := filepath.Join(backend.LocalRoot, "_import_java_classpath", namespace, filepath.FromSlash(relSlash))
-		f, openErr := os.Open(mirrorPath)
-		if openErr != nil {
-			return
-		}
-		info, statErr := f.Stat()
-		if statErr != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > fileasset.MaxJarBytes {
-			_ = f.Close()
-			return
-		}
-		_, writeErr := writeAtomicFileFromReader(localPath, io.LimitReader(f, info.Size()), fileasset.MaxJarBytes, 0o600)
-		closeErr := f.Close()
-		if writeErr != nil || closeErr != nil {
-			_ = os.Remove(localPath)
-			return
-		}
+		var compiledFrom []byte
 		if asset.CompiledFrom != "" {
 			pf, provOpenErr := os.Open(mirrorPath + javaCompileProvenanceSuffix)
 			if provOpenErr != nil {
-				_ = os.Remove(localPath)
 				return
 			}
 			provData, provReadErr := io.ReadAll(io.LimitReader(pf, 1025))
 			provCloseErr := pf.Close()
-			if provReadErr != nil || provCloseErr != nil || len(provData) == 0 || len(provData) > 1024 {
-				_ = os.Remove(localPath)
+			if provReadErr != nil || provCloseErr != nil || len(provData) == 0 || len(provData) > 1024 || string(provData) != asset.CompiledFrom {
 				return
 			}
 			compiledFrom = provData
 		}
+		f, openErr := os.Open(mirrorPath)
+		if openErr != nil {
+			return
+		}
+		defer f.Close()
+		info, statErr := f.Stat()
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > fileasset.MaxJarBytes {
+			return
+		}
+		if _, err := materializeVerifiedFileAndSidecarFromReader(localPath, asset.SHA256, fileasset.MaxJarBytes, io.LimitReader(f, info.Size()), javaCompileProvenanceSuffix, compiledFrom); err != nil {
+			return
+		}
 	} else {
 		return
 	}
-	if asset.CompiledFrom != "" {
-		if err := writeAtomicFileBytes(localPath+javaCompileProvenanceSuffix, compiledFrom, 0o600); err != nil {
-			_ = os.Remove(localPath)
-			return
+	asset.StorageRef = (&url.URL{Scheme: "file", Path: localPath}).String()
+}
+
+func materializeVerifiedFileAndSidecarFromReader(localPath, expectedSHA256 string, maxBytes int64, r io.Reader, sidecarSuffix string, sidecarBytes []byte) (int64, error) {
+	if err := os.MkdirAll(filepath.Dir(localPath), 0o700); err != nil {
+		return 0, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(localPath), ".java-asset-*")
+	if err != nil {
+		return 0, err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	hasher := sha256.New()
+	written, err := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		_ = tmp.Close()
+		return 0, err
+	}
+	if written == 0 || written > maxBytes {
+		_ = tmp.Close()
+		return 0, fmt.Errorf("file asset size %d outside bounds (1..%d)", written, maxBytes)
+	}
+	if expectedSHA256 != "" && hex.EncodeToString(hasher.Sum(nil)) != expectedSHA256 {
+		_ = tmp.Close()
+		return 0, fmt.Errorf("file asset digest mismatch")
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return 0, err
+	}
+	if err := tmp.Close(); err != nil {
+		return 0, err
+	}
+	if sidecarSuffix != "" && len(sidecarBytes) > 0 {
+		if err := writeAtomicFileBytes(localPath+sidecarSuffix, sidecarBytes, 0o600); err != nil {
+			return 0, err
 		}
 	}
-	asset.StorageRef = (&url.URL{Scheme: "file", Path: localPath}).String()
+	if err := os.Rename(tmpName, localPath); err != nil {
+		return 0, err
+	}
+	cleanup = false
+	return written, nil
 }
 
 func writeAtomicFileFromReader(path string, r io.Reader, maxBytes int64, perm os.FileMode) (int64, error) {

@@ -123906,6 +123906,8 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -133210,6 +133212,8 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -142509,6 +142513,8 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -151820,6 +151826,8 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -161131,6 +161139,8 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -170442,6 +170452,8 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -179753,6 +179765,8 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -506446,6 +506460,8 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      pending_reason:
+                        type: string
                       script_shakeout:
                         type: object
                         properties:
@@ -530397,6 +530413,8 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      pending_reason:
+                        type: string
                       script_shakeout:
                         type: object
                         properties:
@@ -615381,6 +615399,8 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      pending_reason:
+                        type: string
                       script_shakeout:
                         type: object
                         properties:
@@ -639171,6 +639191,8 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      pending_reason:
+                        type: string
                       script_shakeout:
                         type: object
                         properties:
@@ -672341,6 +672363,8 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      pending_reason:
+                        type: string
                       script_shakeout:
                         type: object
                         properties:
@@ -720159,6 +720183,8 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:

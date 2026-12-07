@@ -135,7 +135,7 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 	if status != "SHAKEOUT" {
 		placementMatches := !leaseRequested ||
 			(releaseSlot && durableSlot == 0 && placementState == "unbound") ||
-			(!releaseSlot && durableSlot == fencedSlot && (fencedSlot == 0 || placementState == "bound_idle"))
+			(!releaseSlot && durableSlot == fencedSlot && ((fencedSlot == 0 && (placementState == "unbound" || placementState == "bound_idle")) || (fencedSlot >= 1 && placementState == "bound_idle")))
 		if status == transition.Status &&
 			placementMatches &&
 			shakeoutTransitionTimeEqual(durablePendingSince, transition.PendingSince, s.db.dialect) &&

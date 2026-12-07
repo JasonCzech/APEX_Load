@@ -698,6 +698,12 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 	runStatus := "completed"
 	if failed > 0 {
 		runStatus = "failed"
+	} else {
+		for i := range runEntries {
+			if runEntries[i].Status == "created" && runEntries[i].Detail == "" {
+				runEntries[i].Detail = executionPlanEntryAwaitingGenerator
+			}
+		}
 	}
 	finalRun := &storage.ExecutionPlanRun{
 		ID:          runID,
@@ -836,21 +842,16 @@ func (tr *TestRunner) parallelPlanEntryNeedsTakeoverHandoff(testID string) bool 
 	}
 	status := strings.ToUpper(strings.TrimSpace(t.Status))
 	ps := managedTestEffectivePlacementState(t)
-	if status == "SHAKEOUT" {
+	switch status {
+	case "QUEUED":
+		return ps == "granted" || ps == "in_window" || ps == "bound_idle"
+	case "SHAKEOUT", "SHAKEOUT_REVIEW", "FAILED", "ABORTED":
 		return true
+	case "INITIALIZING":
+		return tr.scaleOutEnabled && t.executionSlot >= 1 && ps == "in_window"
+	default:
+		return false
 	}
-	if status == "QUEUED" && (ps == "granted" || ps == "in_window") {
-		return true
-	}
-	if tr.scaleOutEnabled && t.executionSlot >= 1 {
-		if status == "SHAKEOUT_REVIEW" {
-			return true
-		}
-		if status == "INITIALIZING" && ps == "in_window" {
-			return true
-		}
-	}
-	return false
 }
 
 // handoffParallelExecutionPlanTestsWithTerm moves a durably materialized

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -209,10 +210,6 @@ func (s *Server) resolveMissingImportAssetFile(rawPath string) (string, error) {
 	if s == nil || strings.TrimSpace(s.importAssetDir) == "" {
 		return "", nil
 	}
-	backend := currentArchiveBackend()
-	if backend.Backend != archiveBackendFilesystem || strings.TrimSpace(backend.LocalRoot) == "" {
-		return "", nil
-	}
 	slash := filepath.ToSlash(filepath.Clean(strings.TrimSpace(rawPath)))
 	idx := strings.LastIndex(slash, "/projects/")
 	if idx < 0 {
@@ -234,27 +231,91 @@ func (s *Server) resolveMissingImportAssetFile(rawPath string) (string, error) {
 		_ = fileasset.RegisterProjectRoot(s.importAssetDir)
 		return localPath, nil
 	}
-	mirrorPath := filepath.Join(backend.LocalRoot, "_import_assets", namespace, importID, prefix, capHex, digest)
-	f, err := os.Open(mirrorPath)
-	if err != nil {
+	backend := currentArchiveBackend()
+	relSlash := strings.Join([]string{importID, prefix, capHex, digest}, "/")
+	if backend.Backend != archiveBackendFilesystem {
+		timeout := max(5*time.Minute, configuredArchiveMaterializationTimeout())
+		opCtx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		bucket, openErr := backend.openBucket(opCtx)
+		if openErr != nil {
+			return "", nil
+		}
+		defer bucket.Close()
+		jarKey := joinArchiveURI(backend.Prefix, "import-assets", "v1", namespace, "java-classpath", relSlash)
+		br, readErr := bucket.NewReader(opCtx, jarKey, nil)
+		if readErr != nil {
+			return "", nil
+		}
+		defer br.Close()
+		if br.Size() >= 0 && br.Size() > fileasset.MaxJarBytes {
+			return "", nil
+		}
+		var provData []byte
+		if pr, provErr := bucket.NewReader(opCtx, jarKey+javaCompileProvenanceSuffix, nil); provErr == nil {
+			if rawProv, provReadErr := io.ReadAll(io.LimitReader(pr, 1025)); provReadErr == nil && len(rawProv) > 0 && len(rawProv) <= 1024 {
+				provData = rawProv
+			}
+			_ = pr.Close()
+		}
+		if regErr := fileasset.RegisterProjectRoot(s.importAssetDir); regErr != nil {
+			return "", regErr
+		}
+		if _, err := materializeVerifiedFileAndSidecarFromReader(localPath, digest, fileasset.MaxJarBytes, br, javaCompileProvenanceSuffix, provData); err != nil {
+			return "", nil
+		}
+		return localPath, nil
+	}
+	if strings.TrimSpace(backend.LocalRoot) == "" {
 		return "", nil
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, fileasset.MaxBytes+1))
-	if err != nil || int64(len(data)) > fileasset.MaxBytes {
-		return "", nil
+	type mirrorCandidate struct {
+		path          string
+		maxBytes      int64
+		sidecarSuffix string
 	}
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != digest {
-		return "", nil
+	candidates := []mirrorCandidate{
+		{
+			path:     filepath.Join(backend.LocalRoot, "_import_assets", namespace, importID, prefix, capHex, digest),
+			maxBytes: fileasset.MaxBytes,
+		},
+		{
+			path:          filepath.Join(backend.LocalRoot, "_import_java_classpath", namespace, importID, prefix, capHex, digest),
+			maxBytes:      fileasset.MaxJarBytes,
+			sidecarSuffix: javaCompileProvenanceSuffix,
+		},
 	}
-	if regErr := fileasset.RegisterProjectRoot(s.importAssetDir); regErr != nil {
-		return "", regErr
+	for _, cand := range candidates {
+		f, err := os.Open(cand.path)
+		if err != nil {
+			continue
+		}
+		info, statErr := f.Stat()
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > cand.maxBytes {
+			_ = f.Close()
+			continue
+		}
+		var provData []byte
+		if cand.sidecarSuffix != "" {
+			if pf, provErr := os.Open(cand.path + cand.sidecarSuffix); provErr == nil {
+				if rawProv, provReadErr := io.ReadAll(io.LimitReader(pf, 1025)); provReadErr == nil && len(rawProv) > 0 && len(rawProv) <= 1024 {
+					provData = rawProv
+				}
+				_ = pf.Close()
+			}
+		}
+		if regErr := fileasset.RegisterProjectRoot(s.importAssetDir); regErr != nil {
+			_ = f.Close()
+			return "", regErr
+		}
+		_, matErr := materializeVerifiedFileAndSidecarFromReader(localPath, digest, cand.maxBytes, io.LimitReader(f, info.Size()), cand.sidecarSuffix, provData)
+		_ = f.Close()
+		if matErr != nil {
+			return "", nil
+		}
+		return localPath, nil
 	}
-	if writeErr := writeAtomicFileBytes(localPath, data, 0o600); writeErr != nil {
-		return "", writeErr
-	}
-	return localPath, nil
+	return "", nil
 }
 
 func safeImportAssetSegment(value string) string {

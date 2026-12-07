@@ -317,8 +317,17 @@ func decodeStoredInitialProvenance(value any) *RunArchiveProvenance {
 	return &masked
 }
 
+func isEmptyQueuedStartAuthorization(authorization *QueuedStartAuthorization) bool {
+	return authorization == nil ||
+		(authorization.CapacityShortfall == nil &&
+			authorization.ScriptShakeout == nil &&
+			authorization.ScriptShakeoutPass == nil &&
+			authorization.GrantStartOptions == nil &&
+			strings.TrimSpace(authorization.PendingReason) == "")
+}
+
 func startAuthorizationForStorage(authorization *QueuedStartAuthorization) any {
-	if authorization == nil {
+	if isEmptyQueuedStartAuthorization(authorization) {
 		return nil
 	}
 	return cloneQueuedStartAuthorization(authorization)
@@ -336,7 +345,7 @@ func decodeStoredStartAuthorization(value any) *QueuedStartAuthorization {
 	if err := json.Unmarshal(data, &authorization); err != nil {
 		return nil
 	}
-	if authorization.CapacityShortfall == nil && authorization.ScriptShakeout == nil && authorization.ScriptShakeoutPass == nil {
+	if isEmptyQueuedStartAuthorization(&authorization) {
 		return nil
 	}
 	return cloneQueuedStartAuthorization(&authorization)

@@ -355,7 +355,7 @@ func (tr *TestRunner) selectEligibleSlotExcludingForTestWithOptions(ctx context.
 			AllCandidatesInBackoff: true,
 		}, nil
 	}
-	if !suppressDemandOnEmpty && tr.scaleOutEnabled && tr.scaleOutDemandHook != nil {
+	if !suppressDemandOnEmpty && pinnedSlot == nil && tr.scaleOutEnabled && tr.effectiveScaleOutMaxSlots() > 1 && tr.scaleOutDemandHook != nil {
 		tr.scaleOutDemandHook("test_placement")
 	}
 	return slotSelectionResult{

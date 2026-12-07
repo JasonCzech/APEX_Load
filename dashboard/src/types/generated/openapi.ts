@@ -51243,6 +51243,7 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -65690,6 +65691,7 @@ export interface operations {
                 "override_script_shakeout_error"?: boolean;
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
+              "pending_reason"?: string;
               "script_shakeout"?: ({
                 "approved_at": string;
                 "approved_by_display_name"?: string;
@@ -97578,6 +97580,7 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -125856,6 +125859,7 @@ export interface operations {
                 "override_script_shakeout_error"?: boolean;
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
+              "pending_reason"?: string;
               "script_shakeout"?: ({
                 "approved_at": string;
                 "approved_by_display_name"?: string;
@@ -135856,6 +135860,7 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -159170,6 +159175,7 @@ export interface operations {
                 "override_script_shakeout_error"?: boolean;
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
+              "pending_reason"?: string;
               "script_shakeout"?: ({
                 "approved_at": string;
                 "approved_by_display_name"?: string;
@@ -178235,6 +178241,7 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -181198,6 +181205,7 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -184161,6 +184169,7 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -187124,6 +187133,7 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -190087,6 +190097,7 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -200504,6 +200515,7 @@ export interface operations {
                 "override_script_shakeout_error"?: boolean;
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
+              "pending_reason"?: string;
               "script_shakeout"?: ({
                 "approved_at": string;
                 "approved_by_display_name"?: string;
@@ -242132,6 +242144,7 @@ export interface operations {
                 "override_script_shakeout_error"?: boolean;
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
+              "pending_reason"?: string;
               "script_shakeout"?: ({
                 "approved_at": string;
                 "approved_by_display_name"?: string;

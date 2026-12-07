@@ -2,6 +2,8 @@ package recordbridge
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,12 +48,63 @@ type browserRecordingControlPanelRequest struct {
 	BridgeConnection *BrowserRecordingBridgeConnectionSeed `json:"bridge_connection,omitempty"`
 }
 
+func isCanonicalBrowserStorageStateProjectSlug(projectID string) bool {
+	if projectID == "" {
+		return false
+	}
+	for i := 0; i < len(projectID); i++ {
+		c := projectID[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return sanitizeDownloadName(projectID) == projectID
+}
+
 func browserStorageStateProjectDir(projectID string) string {
-	dir := sanitizeDownloadName(normalizeProjectID(projectID))
-	if dir == "" {
+	norm := normalizeProjectID(projectID)
+	if norm == "" {
 		return "unassigned"
 	}
-	return dir
+	if isCanonicalBrowserStorageStateProjectSlug(norm) {
+		return norm
+	}
+	slug := sanitizeDownloadName(norm)
+	if slug == "" {
+		slug = "proj"
+	}
+	sum := sha256.Sum256([]byte(norm))
+	return slug + "_" + hex.EncodeToString(sum[:8])
+}
+
+func writeAtomicStorageStateFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".storage-state-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // ValidBrowserStorageStateFileName validates that name is a confined
@@ -831,8 +884,8 @@ func (s *Service) HandleExportBrowserRecordingStorageState(w http.ResponseWriter
 	confinedPath := ""
 	if len(artifact.StorageState) <= maxExportBrowserStorageStateBytes {
 		if confined, err := resolveConfinedExportPath(exportBaseDir(), filepath.Dir(relativePath), filepath.Base(relativePath)); err == nil {
-			if mkErr := os.MkdirAll(filepath.Dir(confined), 0o755); mkErr == nil {
-				if writeErr := os.WriteFile(confined, artifact.StorageState, 0o600); writeErr == nil {
+			if mkErr := os.MkdirAll(filepath.Dir(confined), 0o700); mkErr == nil {
+				if writeErr := writeAtomicStorageStateFile(confined, artifact.StorageState); writeErr == nil {
 					_ = os.Chtimes(confined, savedAt, savedAt)
 					confinedPath = confined
 					persisted = true

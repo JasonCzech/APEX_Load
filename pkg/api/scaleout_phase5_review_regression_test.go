@@ -7802,7 +7802,7 @@ func TestPhase5Round20ReviewRegressions(t *testing.T) {
 		srv := NewServer(ServerConfig{})
 		srv.brunoArtifactWrapper = nil
 		srv.clusterSecretWrapper = wrapper
-		if _, err := srv.openBrowserStorageStatePayload(context.Background(), "unassigned", "s.json", []byte(`{"cookies":[]}`)); err == nil {
+		if _, _, err := srv.openBrowserStorageStatePayload(context.Background(), "unassigned", "s.json", []byte(`{"cookies":[]}`)); err == nil {
 			t.Fatal("expected unencrypted plaintext storage state rejected when key wrapper is active")
 		}
 
@@ -7812,14 +7812,29 @@ func TestPhase5Round20ReviewRegressions(t *testing.T) {
 		if isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/browser-recorder/sessions") {
 			t.Fatal("GET /api/v1/browser-recorder/sessions should not be long forwarded")
 		}
-		if !isLongForwardedSyncRouteForMethod(http.MethodPost, "/api/v1/scripts/authoring-sessions") {
-			t.Fatal("POST /api/v1/scripts/authoring-sessions should be long forwarded")
+		if !isLongForwardedSyncRouteForMethod(http.MethodPost, "/api/v1/scripts/authoring/sessions") {
+			t.Fatal("POST /api/v1/scripts/authoring/sessions should be long forwarded")
 		}
-		if !isLongForwardedSyncRouteForMethod(http.MethodPut, "/api/v1/scripts/authoring-sessions/as-1") {
-			t.Fatal("PUT /api/v1/scripts/authoring-sessions/{id} should be long forwarded")
+		if isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/scripts/authoring/sessions") {
+			t.Fatal("GET /api/v1/scripts/authoring/sessions should not be long forwarded")
 		}
-		if isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/scripts/authoring-sessions/as-1") {
-			t.Fatal("GET /api/v1/scripts/authoring-sessions/{id} should not be long forwarded")
+		if !isLongForwardedSyncRouteForMethod(http.MethodPut, "/api/v1/scripts/authoring/sessions/as-1") {
+			t.Fatal("PUT /api/v1/scripts/authoring/sessions/{id} should be long forwarded")
+		}
+		if isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/scripts/authoring/sessions/as-1") {
+			t.Fatal("GET /api/v1/scripts/authoring/sessions/{id} should not be long forwarded")
+		}
+		if !isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/browser-recorder/sessions/rec-1/export") {
+			t.Fatal("GET /api/v1/browser-recorder/sessions/{id}/export should be long forwarded")
+		}
+		if isLongForwardedSyncRouteForMethod(http.MethodPost, "/api/v1/browser-recorder/sessions/rec-1/export") {
+			t.Fatal("POST /api/v1/browser-recorder/sessions/{id}/export should not be long forwarded")
+		}
+		if !isLongForwardedSyncRouteForMethod(http.MethodGet, "/api/v1/recorder/rec-1/export") {
+			t.Fatal("GET /api/v1/recorder/{id}/export should be long forwarded")
+		}
+		if isLongForwardedSyncRouteForMethod(http.MethodPost, "/api/v1/recorder/rec-1/export") {
+			t.Fatal("POST /api/v1/recorder/{id}/export should not be long forwarded")
 		}
 
 		// fileasset.RegisterMissingFileResolverForKey replaces duplicate keys and continues past errors.
@@ -8031,6 +8046,490 @@ func TestPhase5Round20ReviewRegressions(t *testing.T) {
 			t.Fatalf("sequential PENDING review run after reconcile = %+v, want halted", gotSeqRun)
 		}
 	})
+}
+
+func TestPhase5Round21ReviewRegressions(t *testing.T) {
+	t.Run("domain1_javaClasspathMissingResolver_compiledProvenance_authoringHash_and_storageStateProjectDir", func(t *testing.T) {
+		rootArchive := t.TempDir()
+		t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+		t.Setenv("APEXLOAD_ARCHIVE_DIR", rootArchive)
+
+		dirA := t.TempDir()
+		dirB := t.TempDir()
+		srvA := NewServer(ServerConfig{ImportAssetDir: dirA})
+		srvB := NewServer(ServerConfig{ImportAssetDir: dirB})
+
+		ns, err := fileasset.ProjectAssetNamespace(storage.DefaultProjectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		jarBytes := append([]byte{'P', 'K', 3, 4}, bytes.Repeat([]byte("classdata"), 32)...)
+		sum := sha256.Sum256(jarBytes)
+		digest := hex.EncodeToString(sum[:])
+		capHex := strings.Repeat("ab", 32)
+		compiledFrom := "manifest-r21-compiled"
+
+		pathOnA := filepath.Join(dirA, "projects", ns, "imp-r21", digest[:2], capHex, digest)
+		if err := os.MkdirAll(filepath.Dir(pathOnA), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pathOnA, jarBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := srvA.replicateJavaClasspathCapabilityFile(context.Background(), storage.DefaultProjectID, pathOnA, compiledFrom); err != nil {
+			t.Fatalf("replicateJavaClasspathCapabilityFile: %v", err)
+		}
+
+		// Provenance sidecar is mirrored before JAR in filesystem mirror; short write cleans provenance.
+		shortPath := filepath.Join(dirA, "projects", ns, "imp-r21-short", digest[:2], strings.Repeat("cd", 32), digest)
+		if err := srvA.replicateJavaClasspathCapabilityStream(context.Background(), storage.DefaultProjectID, shortPath, bytes.NewReader([]byte("PK\x03\x04short")), int64(len(jarBytes)), compiledFrom); err == nil {
+			t.Fatal("expected short stream write error")
+		}
+		mirrorShortProv := filepath.Join(rootArchive, "_import_java_classpath", ns, "imp-r21-short", digest[:2], strings.Repeat("cd", 32), digest+javaCompileProvenanceSuffix)
+		if _, statErr := os.Stat(mirrorShortProv); !os.IsNotExist(statErr) {
+			t.Fatalf("expected provenance cleaned after short write failure, stat err=%v", statErr)
+		}
+
+		// Delete dirA so OpenStorageRefLimited must resolve via srvB's resolveMissingImportAssetFile.
+		if err := os.RemoveAll(dirA); err != nil {
+			t.Fatal(err)
+		}
+		// Replicate to replica B missing local copy -> OpenStorageRefLimited triggers resolveMissingImportAssetFile on srvB.
+		if err := fileasset.RegisterProjectRoot(dirB); err != nil {
+			t.Fatal(err)
+		}
+		fileasset.RegisterMissingFileResolverForKey("r21-srvB-classpath", srvB.resolveMissingImportAssetFile)
+		t.Cleanup(func() {
+			fileasset.RegisterMissingFileResolverForKey("r21-srvB-classpath", nil)
+		})
+		refFromA := "file://" + pathOnA
+		rc, err := fileasset.OpenStorageRefLimited(refFromA, fileasset.MaxJarBytes)
+		if err != nil {
+			t.Fatalf("OpenStorageRefLimited across replica B missing classpath file: %v", err)
+		}
+		gotBytes, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil || !bytes.Equal(gotBytes, jarBytes) {
+			t.Fatalf("materialized bytes mismatch (err=%v, len=%d)", err, len(gotBytes))
+		}
+		expectedOnB := filepath.Join(dirB, "projects", ns, "imp-r21", digest[:2], capHex, digest)
+		if err := verifyJavaCompiledProvenance(dsl.JavaClasspathAsset{
+			StorageRef:   "file://" + expectedOnB,
+			CompiledFrom: compiledFrom,
+		}); err != nil {
+			t.Fatalf("expected compiled provenance copied to replica B: %v", err)
+		}
+
+		// Cross-replica authoringSessionCreateRequestHash must match across dirA and dirB paths.
+		draftA := &dsl.Script{
+			Name:      "Java Script",
+			Protocol:  "java_vuser",
+			ProjectID: storage.DefaultProjectID,
+			Config: dsl.ScriptConfig{
+				JavaVuser: dsl.JavaVuserConfig{
+					ClasspathAssets: []dsl.JavaClasspathAsset{{
+						Entry:        enterprisearchive.JavaVuserScriptClassesEntry,
+						SizeBytes:    int64(len(jarBytes)),
+						SHA256:       digest,
+						StorageRef:   "file://" + pathOnA,
+						CompiledFrom: compiledFrom,
+					}},
+				},
+			},
+		}
+		draftB := canonicalizeAuthoringDraftForHash(draftA)
+		draftB = &dsl.Script{
+			Name:      "Java Script",
+			Protocol:  "java_vuser",
+			ProjectID: storage.DefaultProjectID,
+			Config: dsl.ScriptConfig{
+				JavaVuser: dsl.JavaVuserConfig{
+					ClasspathAssets: []dsl.JavaClasspathAsset{{
+						Entry:        enterprisearchive.JavaVuserScriptClassesEntry,
+						SizeBytes:    int64(len(jarBytes)),
+						SHA256:       digest,
+						StorageRef:   "file://" + expectedOnB,
+						CompiledFrom: compiledFrom,
+					}},
+				},
+			},
+		}
+		hashA := authoringSessionCreateRequestHash(&storage.AuthoringSession{ProjectID: storage.DefaultProjectID, Source: "manual", Name: "Java", Draft: draftA})
+		hashB := authoringSessionCreateRequestHash(&storage.AuthoringSession{ProjectID: storage.DefaultProjectID, Source: "manual", Name: "Java", Draft: draftB})
+		if hashA == "" || hashA != hashB {
+			t.Fatalf("expected cross-replica request hash match: %q != %q", hashA, hashB)
+		}
+
+		// browserStorageStateProjectDir keeps canonical slugs & avoids punctuation/case collisions.
+		if got := browserStorageStateProjectDir("proj-1"); got != "proj-1" {
+			t.Fatalf("proj-1 dir = %q, want proj-1", got)
+		}
+		if got := browserStorageStateProjectDir(""); got != "unassigned" {
+			t.Fatalf("empty project dir = %q, want unassigned", got)
+		}
+		if browserStorageStateProjectDir("proj_1") == browserStorageStateProjectDir("proj-1") ||
+			browserStorageStateProjectDir("Proj-1") == browserStorageStateProjectDir("proj-1") ||
+			browserStorageStateProjectDir("UNASSIGNED") == browserStorageStateProjectDir("unassigned") {
+			t.Fatalf("expected distinct project dirs for colliding punctuation/case inputs")
+		}
+
+		// openBrowserStorageStatePayload returns envelope SavedAtUnix and materializeBrowserStorageState honors it on mirror expiry.
+		exportDir := t.TempDir()
+		t.Setenv("APEXLOAD_EXPORT_DIR", exportDir)
+		wrapper, err := keywrap.NewLocalAESKeyWrapper(keywrap.LocalKeyOptions{Key: bytes.Repeat([]byte("z"), 32), KeyID: "r21-bss-k1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srvA.clusterSecretWrapper = wrapper
+		srvA.scaleOutEnabled = true
+		expiredAt := time.Now().Add(-2 * defaultBrowserRecordingRetention).UTC()
+		sealedExpired, err := srvA.sealBrowserStorageStatePayload(context.Background(), "proj-1", "expired-env-state.json", []byte(`{"cookies":[]}`), expiredAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain, envSavedAt, err := srvA.openBrowserStorageStatePayload(context.Background(), "proj-1", "expired-env-state.json", sealedExpired)
+		if err != nil || len(plain) == 0 || envSavedAt.Unix() != expiredAt.Unix() {
+			t.Fatalf("openBrowserStorageStatePayload = (%d, %v, %v), want unix %d", len(plain), envSavedAt, err, expiredAt.Unix())
+		}
+		mirrorExpired := filepath.Join(rootArchive, "_browser_storage_states", "proj-1", "expired-env-state.json")
+		if err := os.MkdirAll(filepath.Dir(mirrorExpired), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mirrorExpired, sealedExpired, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Touch mirror file mtime to now so only envelope SavedAtUnix catches expiry.
+		nowTouch := time.Now().UTC()
+		_ = os.Chtimes(mirrorExpired, nowTouch, nowTouch)
+		if err := srvA.materializeBrowserStorageState(context.Background(), "proj-1", "expired-env-state.json", filepath.Join(exportDir, "out.json"), defaultBrowserRecordingRetention); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected expired SavedAtUnix in envelope to return os.ErrNotExist, got %v", err)
+		}
+	})
+
+	t.Run("domain3_workerDeferrals_durablePendingReason_takeoverHandoff_pinnedSuppression_and_seqRetry", func(t *testing.T) {
+		st := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r21-d3.db"))
+		t.Cleanup(func() { _ = st.Close() })
+
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		ctx := context.Background()
+		pOwner := "primary-r21"
+		ql := newExecutionLeadership(st, pOwner)
+		ql.tick()
+		defer ql.relinquish()
+
+		srv := NewServer(ServerConfig{
+			Store:                 st,
+			HAExecutionLeadership: true,
+			ScaleOutEnabled:       true,
+			ScaleOutMaxSlots:      3,
+		})
+		srv.leadership = ql
+		tr := srv.runner
+		tr.leadership = ql
+		tr.scaleOutEnabled = true
+		tr.scaleOutMaxSlots = 3
+		tr.durableExecutionFence = true
+		tr.projectStore = st
+		tr.scenarioStore = st
+		tr.execPlanRunStore = st
+		tr.execPlanScheduleStore = st
+		pTerm, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var demandHooks atomic.Int32
+		tr.scaleOutDemandHook = func(string) { demandHooks.Add(1) }
+
+		// Create QUEUED test -> transition to PENDING with waiting for controller capacity -> verify DB + reload preserves PendingReason.
+		const httpScriptID = "r21-http-script"
+		storePreflightScript(tr, httpScriptID, storage.DefaultProjectID)
+		capTest, err := tr.CreateTest(CreateTestRequest{
+			Name:      "R21 Durable Pending",
+			ScriptID:  httpScriptID,
+			ProjectID: storage.DefaultProjectID,
+			VUsers:    5,
+			Duration:  "1m",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.markTestWaitingForControllerCapacity(capTest.ID, 2, &pTerm); err != nil {
+			t.Fatalf("markTestWaitingForControllerCapacity: %v", err)
+		}
+		recCap, err := st.GetTest(capTest.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reloaded := managedTestFromRecord(recCap)
+		if reloaded.PendingReason != "waiting for controller capacity" {
+			t.Fatalf("reloaded PendingReason = %q, want waiting for controller capacity", reloaded.PendingReason)
+		}
+
+		// PENDING -> PENDING update to manual-review prefix persists and resists blocked queue metadata overwrite.
+		manualMsg := pendingScriptShakeoutManualReviewReasonPrefix + " unversioned secret changed"
+		if err := tr.deferPendingPromotionGateWithTerm(capTest.ID, manualMsg, pTerm); err != nil {
+			t.Fatalf("deferPendingPromotionGateWithTerm: %v", err)
+		}
+		recCap2, _ := st.GetTest(capTest.ID)
+		if reloaded2 := managedTestFromRecord(recCap2); reloaded2.PendingReason != manualMsg {
+			t.Fatalf("reloaded manual review PendingReason = %q, want %q", reloaded2.PendingReason, manualMsg)
+		}
+		tr.mu.Lock()
+		tr.tests[capTest.ID].PendingReason = manualMsg
+		tr.refreshPendingQueueMetadataWithTimeslotsLocked(time.Now().UTC(), nil, nil, nil)
+		if tr.tests[capTest.ID].PendingReason != manualMsg {
+			tr.mu.Unlock()
+			t.Fatalf("blocked queue metadata overwrote protected PendingReason: %q", tr.tests[capTest.ID].PendingReason)
+		}
+		tr.mu.Unlock()
+
+		// handleInternalPromotionWake with post_shakeout_pending sets slot backoff and preserves capacity context.
+		tr.slotCandidateProvider = func(context.Context) ([]slotPlacementCandidate, int, error) {
+			return []slotPlacementCandidate{{Slot: 1, OwnerID: "w1-owner", Generation: 1}}, 1, nil
+		}
+		postTest, err := tr.CreateTest(CreateTestRequest{
+			Name: "R21 Post Shakeout Pending", ProjectID: storage.DefaultProjectID, ScriptID: httpScriptID, VUsers: 2, Duration: "1m",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		if err := tr.markTestPendingLockedWithExpectedTerm(tr.tests[postTest.ID], "awaiting capacity", &pTerm); err != nil {
+			tr.mu.Unlock()
+			t.Fatal(err)
+		}
+		tr.mu.Unlock()
+		wakeBody, _ := json.Marshal(promotionWakeRequest{
+			TestID:        postTest.ID,
+			ExecutionSlot: 1,
+			Reason:        "post_shakeout_pending",
+			PendingReason: "slot 1 max concurrent tests reached",
+		})
+		wakeReq := httptest.NewRequest(http.MethodPost, "/internal/v1/promotion-wake", bytes.NewReader(wakeBody))
+		wakeRec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(wakeRec, wakeReq)
+		if wakeRec.Code != http.StatusOK {
+			t.Fatalf("handleInternalPromotionWake status = %d body=%s", wakeRec.Code, wakeRec.Body.String())
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if tr.isSlotInGeneratorWaitBackoff(1, time.Now().UTC()) {
+				tr.mu.RLock()
+				pr := tr.tests[postTest.ID].PendingReason
+				tr.mu.RUnlock()
+				if strings.HasPrefix(pr, "waiting for controller capacity:") {
+					break
+				}
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !tr.isSlotInGeneratorWaitBackoff(1, time.Now().UTC()) {
+			t.Fatal("expected post_shakeout_pending wake to arm slot 1 wait backoff")
+		}
+		tr.mu.RLock()
+		gotPostReason := tr.tests[postTest.ID].PendingReason
+		tr.mu.RUnlock()
+		if !strings.HasPrefix(gotPostReason, "waiting for controller capacity:") {
+			t.Fatalf("post_shakeout_pending PendingReason = %q, want waiting for controller capacity prefix", gotPostReason)
+		}
+
+		// handleInternalVoidRefusedGrant with DeferToPendingReason arms slot wait backoff too.
+		w2Lead := newSlotExecutionLeadership(st, "ctrl-r21-w2", 2)
+		w2Lead.tick()
+		defer w2Lead.relinquish()
+		w2Runner := NewTestRunner(10, NewHub(), st, WithExecutionLeadership(w2Lead))
+		w2Term, err := w2Runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if okGrant, _, gErr := st.IssueTestStartGrantIfLeaseHeld(ctx, pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: postTest.ID, TargetSlot: 2, GrantOwnerID: w2Term.ownerID, GrantGeneration: w2Term.generation,
+			GrantID: "grant-void-2", ReservedVUsers: 2, WindowStartAt: now,
+		}); gErr != nil || !okGrant {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: ok=%v err=%v", okGrant, gErr)
+		}
+		tr.clearSlotGeneratorWaitBackoff(2)
+		voidBody, _ := json.Marshal(voidRefusedGrantRequest{
+			TestID:    postTest.ID,
+			GrantID:   "grant-void-2",
+			GrantSlot: 2,
+			Response:  executeStartGrantResponse{RefusedPreWindow: true, DeferToPendingReason: "slot 2 peak pod capacity"},
+		})
+		voidReq := httptest.NewRequest(http.MethodPost, "/internal/v1/void-refused-grant", bytes.NewReader(voidBody))
+		voidRec := httptest.NewRecorder()
+		srv.handleInternalVoidRefusedGrant(voidRec, voidReq)
+		if voidRec.Code != http.StatusOK {
+			t.Fatalf("handleInternalVoidRefusedGrant status = %d body=%s", voidRec.Code, voidRec.Body.String())
+		}
+		if !tr.isSlotInGeneratorWaitBackoff(2, time.Now().UTC()) {
+			t.Fatal("expected void-refused-grant DeferToPendingReason to arm slot 2 wait backoff")
+		}
+
+		// parallelPlanEntryNeedsTakeoverHandoff covers bound_idle QUEUED, slot-0 SHAKEOUT_REVIEW, and pre-start FAILED/ABORTED,
+		// while leaving unmarked unbound QUEUED alone (TestParallelExecutionPlanResumeLeavesUnmarkedEntriesAlone).
+		startedNow := time.Now().UTC()
+		tr.mu.Lock()
+		tr.tests["r21-q-unbound"] = &ManagedTest{ID: "r21-q-unbound", Status: "QUEUED", placementState: "unbound"}
+		tr.tests["r21-q-bound"] = &ManagedTest{ID: "r21-q-bound", Status: "QUEUED", placementState: "bound_idle", executionSlot: 1}
+		tr.tests["r21-sr0"] = &ManagedTest{ID: "r21-sr0", Status: "SHAKEOUT_REVIEW", executionSlot: 0}
+		tr.tests["r21-fail"] = &ManagedTest{ID: "r21-fail", Status: "FAILED"}
+		tr.tests["r21-ran"] = &ManagedTest{ID: "r21-ran", Status: "FAILED", StartedAt: &startedNow}
+		tr.mu.Unlock()
+		if tr.parallelPlanEntryNeedsTakeoverHandoff("r21-q-unbound") {
+			t.Fatal("expected unmarked unbound QUEUED parallelPlanEntryNeedsTakeoverHandoff == false")
+		}
+		for _, id := range []string{"r21-q-bound", "r21-sr0", "r21-fail"} {
+			if !tr.parallelPlanEntryNeedsTakeoverHandoff(id) {
+				t.Fatalf("expected parallelPlanEntryNeedsTakeoverHandoff(%q) == true", id)
+			}
+		}
+		if tr.parallelPlanEntryNeedsTakeoverHandoff("r21-ran") {
+			t.Fatal("expected started test parallelPlanEntryNeedsTakeoverHandoff == false")
+		}
+
+		// Slot-0-pinned runs suppress demand hook and autoscaler triggers.
+		tr.clearSlotGeneratorWaitBackoff(-1)
+		demandHooks.Store(0)
+		tr.slotCandidateProvider = func(context.Context) ([]slotPlacementCandidate, int, error) {
+			return nil, 0, nil
+		}
+		pinnedTest, err := tr.CreateTest(CreateTestRequest{
+			Name:      "R21 Pinned Slot 0",
+			ProjectID: storage.DefaultProjectID,
+			ScriptID:  httpScriptID,
+			VUsers:    2,
+			Duration:  "1m",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.tests[pinnedTest.ID].DataPools = []storage.ScenarioDataPoolBinding{{
+			ID: "bp-r21", Alias: "q", AccessMode: "live", SelectionStrategy: "manual",
+			Scope: "project", ProjectTableID: "shared-q",
+		}}
+		tr.mu.Unlock()
+		if _, err := tr.selectEligibleSlotExcludingForTestWithOptions(ctx, pinnedTest.ID, StartTestOptions{}, false, nil, false); err != nil {
+			t.Fatal(err)
+		}
+		if demandHooks.Load() != 0 {
+			t.Fatalf("expected 0 scaleOutDemandHook calls for slot-0 pinned test, got %d", demandHooks.Load())
+		}
+		if err := tr.markTestWaitingForControllerCapacity(pinnedTest.ID, 1, &pTerm); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.RLock()
+		pinnedPendingReason := tr.tests[pinnedTest.ID].PendingReason
+		tr.mu.RUnlock()
+		if strings.Contains(pinnedPendingReason, "controller capacity") {
+			t.Fatalf("slot-0 pinned test should not receive controller capacity wait reason, got %q", pinnedPendingReason)
+		}
+		tr.mu.Lock()
+		delete(tr.tests, capTest.ID)
+		delete(tr.tests, postTest.ID)
+		tr.mu.Unlock()
+		if srv.hasPendingControllerCapacityTest() || srv.hasDueUnboundQueuedRun(time.Now().UTC()) {
+			t.Fatal("slot-0 pinned test must not trigger hasPendingControllerCapacityTest or hasDueUnboundQueuedRun")
+		}
+
+		// Phase-2 no_usable_generator on CommittedInWindow allows cross-slot fallback.
+		tr.peerCommandCaller = func(ctx context.Context, slot int, cmd string, payload any, out any, maxBytes int64) (int, error) {
+			if cmd == "execute-start-grant" {
+				ptr := out.(*executeStartGrantResponse)
+				*ptr = executeStartGrantResponse{CommittedInWindow: true, Accepted: false, ErrorCode: "no_usable_generator"}
+				return http.StatusOK, nil
+			}
+			return http.StatusOK, nil
+		}
+		fbFallback := false
+		retryOther, fbErr := tr.dispatchRemoteStartGrantWithFallback(ctx, &executeStartGrantRequest{
+			TestID: pinnedTest.ID, GrantSlot: 1, GrantID: "g-fb",
+		}, pTerm, func(refused int) bool {
+			fbFallback = refused == 1
+			return true
+		})
+		if fbErr != nil || !retryOther || !fbFallback {
+			t.Fatalf("expected Phase-2 no_usable_generator cross-slot fallback, got retryOther=%v fbFallback=%v err=%v", retryOther, fbFallback, fbErr)
+		}
+
+		// Sequential advanceActiveSequentialPlanShakeoutReview retries after transient UpdateTestStatus failure in !scaleOutEnabled mode.
+		seqDB := newOneShotSeqPlanFailStore(st, errors.New("transient sqlite busy"))
+		seqTr := NewTestRunner(4, NewHub(), seqDB)
+		seqTr.scaleOutEnabled = false
+		seqTr.execPlanRunStore = st
+		seqTr.execPlanScheduleStore = st
+		seqSc := &storage.Scenario{ID: "sc-r21-seq", ProjectID: storage.DefaultProjectID, Name: "R21 Seq", Duration: "1m", CreatedAt: now, UpdatedAt: now}
+		_ = st.SaveScenario(seqSc, nil)
+		seqPlan := &storage.ExecutionPlan{ID: "ep-r21-seq", ProjectID: storage.DefaultProjectID, Name: "R21 Seq Plan", RunMode: "sequential", Entries: []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: seqSc.ID, FailurePolicy: "halt"}}}
+		_ = st.SaveExecutionPlan(seqPlan)
+		matKey := "mat-r21-seq"
+		seqTestRec := &storage.TestRecord{ID: "t-r21-seq", RefKey: "RUN-2199", ProjectID: storage.DefaultProjectID, Name: "R21 Seq Run", Status: "PENDING", PendingSince: &now, TotalVUsers: 1, Duration: 60, StartTime: now, Groups: []any{}, MaterializationKey: matKey}
+		_ = st.SaveTest(seqTestRec)
+		seqRun := &storage.ExecutionPlanRun{ID: "epr-r21-seq", PlanID: seqPlan.ID, ProjectID: storage.DefaultProjectID, RunMode: "sequential", Status: "running", Revision: 1, CreatedAt: now, UpdatedAt: now, Entries: []storage.ExecutionPlanRunEntry{{Order: 1, ScenarioID: seqSc.ID, ScenarioName: seqSc.Name, RunName: seqPlan.Name, FailurePolicy: "halt", Status: "running", TestID: seqTestRec.ID, MaterializationKey: matKey}}}
+		_ = st.SaveExecutionPlanRun(seqRun)
+		seqTerm, err := seqTr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		seqTr.mu.Lock()
+		seqTr.tests[seqTestRec.ID] = managedTestFromRecord(seqTestRec)
+		seqTr.mu.Unlock()
+		seqTr.seqMu.Lock()
+		seqTr.seqPlanRuns[seqRun.ID] = &seqPlanRunState{runID: seqRun.ID, planID: seqPlan.ID, planName: seqPlan.Name, projectID: storage.DefaultProjectID, status: "running", revision: 1, cursor: 0, entries: seqPlan.Entries, statuses: append([]storage.ExecutionPlanRunEntry(nil), seqRun.Entries...), createdAt: now, leaseTerm: seqTerm}
+		seqTr.seqPlanByTest[seqTestRec.ID] = seqRun.ID
+		seqTr.seqMu.Unlock()
+		if advErr := seqTr.advanceActiveSequentialPlanShakeoutReview(seqTestRec.ID, "manual review required", seqTerm); advErr == nil {
+			t.Fatal("expected initial transient error from advanceActiveSequentialPlanShakeoutReview")
+		}
+		waitDeadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(waitDeadline) {
+			gotRun, _ := st.GetExecutionPlanRun(seqRun.ID)
+			if gotRun != nil && gotRun.Status == "halted" {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		gotRun, _ := st.GetExecutionPlanRun(seqRun.ID)
+		if gotRun == nil || gotRun.Status != "halted" {
+			t.Fatalf("expected transient advanceActiveSequentialPlanShakeoutReview retry to halt plan, got %+v", gotRun)
+		}
+	})
+}
+
+type oneShotSeqPlanFailStore struct {
+	storage.Store
+	remaining atomic.Int32
+	err       error
+}
+
+func newOneShotSeqPlanFailStore(base storage.Store, err error) *oneShotSeqPlanFailStore {
+	s := &oneShotSeqPlanFailStore{Store: base, err: err}
+	s.remaining.Store(int32(durableTransitionAttempts))
+	return s
+}
+
+func (s *oneShotSeqPlanFailStore) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(id, key, status string, end *time.Time, errStr, summary string) (storage.TestStatusTransitionResult, error) {
+	if s.remaining.Add(-1) >= 0 {
+		return storage.TestStatusTransitionFenced, s.err
+	}
+	if updater, ok := s.Store.(interface {
+		UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(string, string, string, *time.Time, string, string) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return updater.UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(id, key, status, end, errStr, summary)
+	}
+	return storage.TestStatusTransitionUpdated, nil
+}
+
+func (s *oneShotSeqPlanFailStore) UpdateTestStatusIfActiveAndMaterializationKey(id, key, status string, end *time.Time, errStr string) (storage.TestStatusTransitionResult, error) {
+	if s.remaining.Add(-1) >= 0 {
+		return storage.TestStatusTransitionFenced, s.err
+	}
+	if updater, ok := s.Store.(interface {
+		UpdateTestStatusIfActiveAndMaterializationKey(string, string, string, *time.Time, string) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return updater.UpdateTestStatusIfActiveAndMaterializationKey(id, key, status, end, errStr)
+	}
+	return storage.TestStatusTransitionUpdated, nil
 }
 
 

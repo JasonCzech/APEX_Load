@@ -837,6 +837,7 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 	previousPendingReason := test.PendingReason
 	previousQueuePosition := test.QueuePosition
 	previousError := test.Error
+	previousStartAuthorization := cloneQueuedStartAuthorization(test.StartAuthorization)
 	previousStatusForCAS := strings.ToUpper(strings.TrimSpace(previousStatus))
 	now := time.Now()
 	test.Status = "PENDING"
@@ -844,6 +845,12 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 		test.PendingSince = &now
 	}
 	test.PendingReason = reason
+	persistedPendingReason := ""
+	if pendingPromotionReasonMustRemainVisible(reason) {
+		persistedPendingReason = strings.TrimSpace(reason)
+	}
+	pendingReasonStorageChanged := storedStartAuthorizationPendingReason(previousStartAuthorization) != persistedPendingReason
+	setQueuedStartAuthorizationPendingReason(test, persistedPendingReason)
 	test.QueuePosition = 0
 	test.Error = ""
 	rollback := func() {
@@ -852,12 +859,12 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 		test.PendingReason = previousPendingReason
 		test.QueuePosition = previousQueuePosition
 		test.Error = previousError
+		test.StartAuthorization = cloneQueuedStartAuthorization(previousStartAuthorization)
 	}
-	if previousStatusForCAS == "PENDING" {
-		// pending_reason and queue position are process-local projections today;
-		// pending_since is already durable. Do not issue another durable lifecycle
-		// CAS with the revision captured by the original QUEUED->PENDING decision,
-		// which would retry forever after unrelated admission content advances.
+	ps := managedTestEffectivePlacementState(test)
+	if previousStatusForCAS == "PENDING" && (!pendingReasonStorageChanged || (ps != "" && ps != "unbound" && ps != "bound_idle")) {
+		// Unchanged visible pending reasons (and non-idle placements) keep the
+		// fast process-local update without an extra storage write.
 		tr.broadcastEvent("test_pending", cloneManagedTestLifecycleEvent(test))
 		return nil
 	}
@@ -869,6 +876,12 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 			rollback()
 			return errors.New("test persistence does not support identity-fenced pending transitions")
 		}
+		expectedAdmissionRevision := test.expectedStartAdmissionRevision
+		if previousStatusForCAS == "PENDING" {
+			// When updating pending_reason inside an already-PENDING row, do
+			// not fence against a historical QUEUED->PENDING admission revision.
+			expectedAdmissionRevision = 0
+		}
 		transition := storage.TestPendingTransition{
 			ID:                             test.ID,
 			RefKey:                         test.RefKey,
@@ -879,7 +892,7 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 			StartAuthorization:             startAuthorizationForStorage(test.StartAuthorization),
 			StartedBySubject:               test.StartedBySubject,
 			StartedByDisplayName:           test.StartedByDisplayName,
-			ExpectedStartAdmissionRevision: test.expectedStartAdmissionRevision,
+			ExpectedStartAdmissionRevision: expectedAdmissionRevision,
 		}
 		if tr.durableExecutionFence {
 			transition.ExecutionLeaseName = tr.executionLeaseName()
@@ -1028,6 +1041,7 @@ func (tr *TestRunner) markTestInitializingLockedWithExpectedTerm(test *ManagedTe
 	test.priorPendingSince = cloneTimePtr(test.PendingSince)
 	test.PendingSince = nil
 	test.PendingReason = ""
+	setQueuedStartAuthorizationPendingReason(test, "")
 	test.QueuePosition = 0
 	test.Error = ""
 	test.executionBackend = tr.execution
@@ -1520,7 +1534,7 @@ func clearScriptShakeoutPass(test *ManagedTest) {
 	if test.StartAuthorization != nil {
 		authorization := cloneQueuedStartAuthorization(test.StartAuthorization)
 		authorization.ScriptShakeoutPass = nil
-		if authorization.CapacityShortfall == nil && authorization.ScriptShakeout == nil {
+		if isEmptyQueuedStartAuthorization(authorization) {
 			test.StartAuthorization = nil
 		} else {
 			test.StartAuthorization = authorization
@@ -1538,7 +1552,7 @@ func clearScriptShakeoutAuthorizations(test *ManagedTest) {
 		authorization := cloneQueuedStartAuthorization(test.StartAuthorization)
 		authorization.ScriptShakeout = nil
 		authorization.ScriptShakeoutPass = nil
-		if authorization.CapacityShortfall == nil {
+		if isEmptyQueuedStartAuthorization(authorization) {
 			test.StartAuthorization = nil
 		} else {
 			test.StartAuthorization = authorization
@@ -1581,7 +1595,7 @@ func applyRequestedStartAuthorizations(test *ManagedTest, opts StartTestOptions,
 			ReviewEvidenceSHA256:  sha256String(strings.TrimSpace(test.Error)),
 		}
 	}
-	if authorization.CapacityShortfall == nil && authorization.ScriptShakeout == nil && authorization.ScriptShakeoutPass == nil {
+	if isEmptyQueuedStartAuthorization(authorization) {
 		return
 	}
 	test.StartAuthorization = authorization
@@ -2179,6 +2193,7 @@ func (tr *TestRunner) beginScriptShakeoutWithEvidenceLocked(id string, opts Star
 	test.shakeoutAdmissionReservation = opts.shakeoutAdmissionReservation
 	test.PendingSince = nil
 	test.PendingReason = ""
+	setQueuedStartAuthorizationPendingReason(test, "")
 	test.QueuePosition = 0
 	test.Error = ""
 	if owned, err := tr.persistManagedTestStartOutsideLockLocked(test, "SHAKEOUT"); err != nil {
@@ -2563,6 +2578,11 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 		}
 		test.PendingSince = cloneTimePtr(outcome.PendingSince)
 		test.PendingReason = outcome.PendingReason
+		persistedPending := ""
+		if strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") && pendingPromotionReasonMustRemainVisible(outcome.PendingReason) {
+			persistedPending = strings.TrimSpace(outcome.PendingReason)
+		}
+		setQueuedStartAuthorizationPendingReason(test, persistedPending)
 		test.QueuePosition = 0
 		test.Error = ""
 		applyScriptShakeoutPass(test, outcome.ExecutableFingerprint, outcome.Report, outcome.ExecutionTerm)
@@ -2570,6 +2590,7 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 		test.Status = "SHAKEOUT_REVIEW"
 		test.PendingSince = nil
 		test.PendingReason = ""
+		setQueuedStartAuthorizationPendingReason(test, "")
 		test.QueuePosition = 0
 		test.Error = formatScriptShakeoutEvidence(outcome.Report)
 	}
@@ -7447,6 +7468,59 @@ func canLeavePrimarySlotZero(pinnedSlot *int, maxSlots int) bool {
 	return (pinnedSlot == nil || *pinnedSlot != 0) && maxSlots > 1
 }
 
+func storedStartAuthorizationPendingReason(auth *QueuedStartAuthorization) string {
+	if auth == nil {
+		return ""
+	}
+	return strings.TrimSpace(auth.PendingReason)
+}
+
+func setQueuedStartAuthorizationPendingReason(test *ManagedTest, reason string) {
+	if test == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(reason)
+	if trimmed == "" {
+		if test.StartAuthorization == nil {
+			return
+		}
+		test.StartAuthorization.PendingReason = ""
+		if isEmptyQueuedStartAuthorization(test.StartAuthorization) {
+			test.StartAuthorization = nil
+		}
+		return
+	}
+	if test.StartAuthorization == nil {
+		test.StartAuthorization = &QueuedStartAuthorization{}
+	}
+	test.StartAuthorization.PendingReason = trimmed
+}
+
+func pendingTestRequiresSequentialShakeoutManualReview(rec *storage.TestRecord, localTest *ManagedTest) (bool, string) {
+	if localTest != nil {
+		if reason := strings.TrimSpace(localTest.PendingReason); strings.HasPrefix(reason, pendingScriptShakeoutManualReviewReasonPrefix) {
+			return true, reason
+		}
+		if localTest.StartAuthorization != nil {
+			if reason := strings.TrimSpace(localTest.StartAuthorization.PendingReason); strings.HasPrefix(reason, pendingScriptShakeoutManualReviewReasonPrefix) {
+				return true, reason
+			}
+		}
+	}
+	if rec != nil {
+		if auth := decodeStoredStartAuthorization(rec.StartAuthorization); auth != nil {
+			if reason := strings.TrimSpace(auth.PendingReason); strings.HasPrefix(reason, pendingScriptShakeoutManualReviewReasonPrefix) {
+				return true, reason
+			}
+		}
+	}
+	return false, ""
+}
+
+func managedTestRequiresSequentialShakeoutManualReview(test *ManagedTest) (bool, string) {
+	return pendingTestRequiresSequentialShakeoutManualReview(nil, test)
+}
+
 func (tr *TestRunner) advanceActiveSequentialPlanShakeoutReview(testID, detail string, leaseTerm executionLeaseTerm) error {
 	if tr == nil || strings.TrimSpace(testID) == "" {
 		return nil
@@ -7466,6 +7540,11 @@ func (tr *TestRunner) advanceActiveSequentialPlanShakeoutReview(testID, detail s
 	}
 	resolvedDetail := firstNonEmpty(strings.TrimSpace(detail), "script shakeout evidence failed; full load test has not started")
 	if failErr := tr.failExecutionPlanStagedTestWithTerm(testID, resolvedDetail, leaseTerm, matKey); failErr != nil {
+		if !errors.Is(failErr, errNotExecutionLeader) && !errors.Is(failErr, errExecutionPlanTestOwnership) {
+			tr.enqueueTermFencedRetry("seq-shakeout-review:"+testID, "advance sequential execution plan after shakeout review", func() error {
+				return tr.advanceActiveSequentialPlanShakeoutReview(testID, resolvedDetail, leaseTerm)
+			})
+		}
 		return failErr
 	}
 	tr.mu.RLock()
@@ -7707,10 +7786,19 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				continue
 			}
 			if selection.ControllerCapacityWait || selection.Candidate == nil {
-				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, "waiting for controller capacity", leaseTerm); deferErr != nil {
+				leaveSlotZero := canLeavePrimarySlotZero(selection.PinnedSlot, tr.effectiveScaleOutMaxSlots())
+				waitReason := "waiting for controller capacity"
+				intended := selection.IntendedSlot
+				if !leaveSlotZero {
+					waitReason = "waiting for peak pod capacity: primary slot 0 at capacity"
+					if selection.PinnedSlot != nil && *selection.PinnedSlot == 0 {
+						intended = 0
+					}
+				}
+				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, waitReason, leaseTerm); deferErr != nil {
 					return deferErr
 				}
-				tr.setTestIntendedSlotBestEffort(context.Background(), pendingID, selection.IntendedSlot, leaseTerm)
+				tr.setTestIntendedSlotBestEffort(context.Background(), pendingID, intended, leaseTerm)
 				deferredPending[pendingID] = struct{}{}
 				continue
 			}
@@ -8054,9 +8142,11 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			previousPendingReason := pending.PendingReason
 			previousQueuePosition := pending.QueuePosition
 			previousError := pending.Error
+			previousStartAuthorization := cloneQueuedStartAuthorization(pending.StartAuthorization)
 			pending.Status = "SHAKEOUT"
 			pending.PendingSince = nil
 			pending.PendingReason = ""
+			setQueuedStartAuthorizationPendingReason(pending, "")
 			pending.QueuePosition = 0
 			pending.Error = ""
 			pending.expectedProjectUpdatedAt = shakeoutEvidence.launchWindow.projectQuota.updatedAt
@@ -8076,6 +8166,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					pending.PendingReason = previousPendingReason
 					pending.QueuePosition = previousQueuePosition
 					pending.Error = previousError
+					pending.StartAuthorization = previousStartAuthorization
 				}
 				if isQuotaExceeded {
 					if strings.TrimSpace(quotaErr.Reason) != "" && pending.PendingReason != quotaErr.Reason {

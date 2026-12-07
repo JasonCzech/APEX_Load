@@ -1581,6 +1581,14 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	current.StoppedBySubject = stored.StoppedBySubject
 	current.StoppedByDisplayName = stored.StoppedByDisplayName
 	current.StartAuthorization = cloneQueuedStartAuthorization(stored.StartAuthorization)
+	if !strings.EqualFold(strings.TrimSpace(current.Status), "PENDING") {
+		current.PendingReason = ""
+	} else if current.StartAuthorization != nil && strings.TrimSpace(current.StartAuthorization.PendingReason) != "" {
+		persistedReason := strings.TrimSpace(current.StartAuthorization.PendingReason)
+		if strings.TrimSpace(current.PendingReason) == "" || pendingPromotionReasonMustRemainVisible(persistedReason) {
+			current.PendingReason = persistedReason
+		}
+	}
 	current.ExecutionPlanApproval = cloneRunArchiveExecutionPlanApprovalSnapshot(stored.ExecutionPlanApproval)
 	current.ExecutionPlan = cloneTestExecutionPlanLink(stored.ExecutionPlan)
 	current.executionSlot = stored.executionSlot
@@ -1853,6 +1861,11 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 	managedTest.durableExecutionGeneration = record.ExecutionGeneration
 	managedTest.TelemetryAcceptancePolicyID = record.TelemetryAcceptancePolicyID
 	managedTest.TelemetryBudgetPolicyID = record.TelemetryBudgetPolicyID
+	if strings.EqualFold(strings.TrimSpace(managedTest.Status), "PENDING") &&
+		managedTest.StartAuthorization != nil &&
+		strings.TrimSpace(managedTest.StartAuthorization.PendingReason) != "" {
+		managedTest.PendingReason = strings.TrimSpace(managedTest.StartAuthorization.PendingReason)
+	}
 	if record.EndTime != nil {
 		managedTest.EndedAt = record.EndTime
 	}

@@ -1573,11 +1573,8 @@ func (tr *TestRunner) reconcileSequentialExecutionPlansFromStore() {
 		if recStatus == "PENDING" && rec.StartedAt == nil {
 			tr.mu.RLock()
 			localTest := tr.tests[item.testID]
-			if localTest != nil && strings.HasPrefix(strings.TrimSpace(localTest.PendingReason), pendingScriptShakeoutManualReviewReasonPrefix) {
-				pendingShakeoutReview = true
-				pendingReviewDetail = strings.TrimSpace(localTest.PendingReason)
-			}
 			tr.mu.RUnlock()
+			pendingShakeoutReview, pendingReviewDetail = pendingTestRequiresSequentialShakeoutManualReview(rec, localTest)
 		}
 		if (recStatus == "SHAKEOUT_REVIEW" || pendingShakeoutReview) && rec.StartedAt == nil {
 			detail := firstNonEmpty(strings.TrimSpace(rec.Error), pendingReviewDetail, "script shakeout evidence failed; full load test has not started")

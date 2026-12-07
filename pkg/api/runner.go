@@ -3591,6 +3591,7 @@ type QueuedStartAuthorization struct {
 	ScriptShakeout     *ScriptShakeoutStartAuthorization    `json:"script_shakeout,omitempty"`
 	ScriptShakeoutPass *ScriptShakeoutPassEvidence          `json:"script_shakeout_pass,omitempty"`
 	GrantStartOptions  *GrantStartOptionsSnapshot           `json:"grant_start_options,omitempty"`
+	PendingReason      string                               `json:"pending_reason,omitempty"`
 }
 
 type CapacityShortfallStartAuthorization struct {

@@ -65,6 +65,7 @@ type promotionWakeRequest struct {
 	ExecutionSlot int    `json:"execution_slot,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	TerminalError string `json:"terminal_error,omitempty"`
+	PendingReason string `json:"pending_reason,omitempty"`
 }
 
 type stopTestPeerCommandRequest struct {
@@ -332,6 +333,10 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 		} else {
 			s.runner.clearSlotGeneratorWaitBackoff(-1)
 		}
+	case "post_shakeout_pending":
+		if req.ExecutionSlot > 0 {
+			s.runner.setSlotGeneratorWaitBackoff(req.ExecutionSlot)
+		}
 	default:
 	}
 	wakeTestID := strings.TrimSpace(req.TestID)
@@ -381,6 +386,21 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 					default:
 						return s.runner.reconcileAsyncScheduledRemoteStartOutcomeErrWithTerm(wakeTestID, errors.New(termMsg), term)
 					}
+				}
+				if strings.TrimSpace(req.Reason) == "post_shakeout_pending" &&
+					strings.TrimSpace(req.PendingReason) != "" &&
+					req.ExecutionSlot >= 1 {
+					effectiveReason, intendedSlot := s.runner.workerPodDeferReasonAndIntendedSlot(resolvedWakeID, req.ExecutionSlot, req.PendingReason)
+					var pendingErr error
+					s.runner.mu.Lock()
+					if cur := s.runner.tests[resolvedWakeID]; cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING") {
+						pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(cur, effectiveReason, &term)
+					}
+					s.runner.mu.Unlock()
+					if pendingErr != nil {
+						return pendingErr
+					}
+					s.runner.setTestIntendedSlotBestEffort(context.Background(), resolvedWakeID, intendedSlot, term)
 				}
 				if ciIdentityOK {
 					s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(resolvedWakeID, ciIdentity, term)

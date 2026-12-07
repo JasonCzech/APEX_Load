@@ -927,10 +927,12 @@ func (tr *TestRunner) refreshPendingQueueMetadataWithTimeslotsLocked(now time.Ti
 		if quotaOK {
 			blocked, reason = tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test, "", now, activeSlots, reservationErr, projectQuota)
 		}
-		if blocked {
-			test.PendingReason = reason
-		} else if !pendingPromotionReasonMustRemainVisible(test.PendingReason) {
-			test.PendingReason = "ready to start when the queue advances"
+		if !pendingPromotionReasonMustRemainVisible(test.PendingReason) {
+			if blocked {
+				test.PendingReason = reason
+			} else {
+				test.PendingReason = "ready to start when the queue advances"
+			}
 		}
 	}
 }
