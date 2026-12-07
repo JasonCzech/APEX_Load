@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, useState, type ReactNode } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useNavigationGuardRunner } from '../hooks/NavigationGuardProvider'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
+import ImportRightRail from './ImportRightRail'
+import {
+  createImportReviewRailStore,
+  ImportCoverageContext,
+  ImportReviewRailHostContext,
+  ImportReviewRailStoreContext,
+  type ImportCoverageData,
+} from './importRightRailState'
 import ProtocolAssetImport from './ProtocolAssetImport'
 import { harImportTimeoutMessage } from '../hooks/api/useScriptApi'
 import { ApiError } from '../hooks/apiClient'
@@ -1979,25 +1987,24 @@ describe('ProtocolAssetImport', () => {
     })
 
     await act(async () => {
-      root.render(<ProtocolAssetImport kind="devweb" projectId="project-1" />)
+      root.render(
+        <ProtocolCoverageHarness sourceKey="devweb">
+          <ProtocolAssetImport kind="devweb" projectId="project-1" />
+        </ProtocolCoverageHarness>,
+      )
     })
     await flushPromises()
 
-    const coverage = container.querySelector('[aria-label="DevWeb Source coverage"]') as HTMLElement | null
-    expect(coverage).not.toBeNull()
-    const coverageButton = coverage?.querySelector('button') as HTMLButtonElement | null
-    expect(coverageButton).not.toBeNull()
-    await act(async () => {
-      coverageButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    expect(coverage?.textContent).toContain('Supported protocols')
-    expect(coverage?.textContent).toContain('HTTP')
-    expect(coverage?.textContent).toContain('WebSocket')
-    expect(coverage?.textContent).toContain('gRPC unary')
-    expect(coverage?.textContent).toContain('Review required')
-    expect(coverage?.textContent).toContain('client.invoke(service, method, payload)')
-    expect(coverage?.textContent).toContain('Review-only')
-    expect(coverage?.textContent).toContain('dynamic variables, loops, custom modules, async control flow')
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Import Coverage')).toBe(false)
+    const coverage = await openImportCoverage(container)
+    expect(coverage.textContent).toContain('Supported protocols')
+    expect(coverage.textContent).toContain('HTTP')
+    expect(coverage.textContent).toContain('WebSocket')
+    expect(coverage.textContent).toContain('gRPC unary')
+    expect(coverage.textContent).toContain('Review required')
+    expect(coverage.textContent).toContain('client.invoke(service, method, payload)')
+    expect(coverage.textContent).toContain('Review-only')
+    expect(coverage.textContent).toContain('dynamic variables, loops, custom modules, async control flow')
   })
 
   it('renders Postman supported protocols and limitations from its support matrix', async () => {
@@ -2011,22 +2018,21 @@ describe('ProtocolAssetImport', () => {
     })
 
     await act(async () => {
-      root.render(<ProtocolAssetImport kind="postman" projectId="project-1" />)
+      root.render(
+        <ProtocolCoverageHarness sourceKey="postman">
+          <ProtocolAssetImport kind="postman" projectId="project-1" />
+        </ProtocolCoverageHarness>,
+      )
     })
     await flushPromises()
 
-    const coverage = container.querySelector('[aria-label="Postman Collection coverage"]') as HTMLElement | null
-    expect(coverage).not.toBeNull()
-    const coverageButton = coverage?.querySelector('button') as HTMLButtonElement | null
-    expect(coverageButton).not.toBeNull()
-    await act(async () => {
-      coverageButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    expect(coverage?.textContent).toContain('Supported protocols')
-    expect(coverage?.textContent).toContain('HTTP')
-    expect(coverage?.textContent).toContain('oauth2')
-    expect(coverage?.textContent).toContain('Token acquisition must be configured before replay.')
-    expect(coverage?.textContent).toContain('pre-request / test scripts')
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Import Coverage')).toBe(false)
+    const coverage = await openImportCoverage(container)
+    expect(coverage.textContent).toContain('Supported protocols')
+    expect(coverage.textContent).toContain('HTTP')
+    expect(coverage.textContent).toContain('oauth2')
+    expect(coverage.textContent).toContain('Token acquisition must be configured before replay.')
+    expect(coverage.textContent).toContain('pre-request / test scripts')
   })
 
   it('reviews OpenAPI correlations and replaces by operation id', async () => {
@@ -2108,17 +2114,20 @@ describe('ProtocolAssetImport', () => {
     })
 
     await act(async () => {
-      root.render(<ProtocolAssetImport kind="openapi" projectId="project-1" onImported={onImported} />)
+      root.render(
+        <ProtocolCoverageHarness sourceKey="openapi">
+          <ProtocolAssetImport kind="openapi" projectId="project-1" onImported={onImported} />
+        </ProtocolCoverageHarness>,
+      )
     })
     await flushPromises()
 
-    expect(container.textContent).toContain('Import Coverage')
-    await openImportCoverage(container)
-    expect(container.textContent).toContain('Supported protocols')
-    expect(container.textContent).toContain('HTTP / REST')
-    expect(container.textContent).toContain('Review required')
-    expect(container.textContent).toContain('cross-operation chaining')
-    await closeImportCoverage(container)
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Import Coverage')).toBe(false)
+    const coveragePanel = await openImportCoverage(container)
+    expect(coveragePanel.textContent).toContain('Supported protocols')
+    expect(coveragePanel.textContent).toContain('HTTP / REST')
+    expect(coveragePanel.textContent).toContain('Review required')
+    expect(coveragePanel.textContent).toContain('cross-operation chaining')
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement | null
     expect(fileInput).toBeTruthy()
@@ -2160,7 +2169,7 @@ describe('ProtocolAssetImport', () => {
       .toContain('Select the existing script that this OpenAPI import should replace')
 
     const scriptSelect = Array.from(container.querySelectorAll('select')).find(select => select.closest('label')?.textContent?.includes('Script')) as HTMLSelectElement | undefined
-    const replaceModeSelect = Array.from(container.querySelectorAll('select')).find(select => select.closest('label')?.textContent?.includes('Replace Mode')) as HTMLSelectElement | undefined
+    const replaceModeSelect = Array.from(container.querySelectorAll('select')).find(select => select.closest('label')?.textContent?.includes('Replace mode')) as HTMLSelectElement | undefined
     expect(scriptSelect).toBeTruthy()
     expect(replaceModeSelect).toBeTruthy()
     if (!scriptSelect || !replaceModeSelect) return
@@ -2604,17 +2613,20 @@ describe('ProtocolAssetImport', () => {
       notes: ['RAML import targets common HTTP/JSON API specifications.'],
     })
     await act(async () => {
-      root.render(<ProtocolAssetImport kind="raml" projectId="project-1" />)
+      root.render(
+        <ProtocolCoverageHarness sourceKey="raml">
+          <ProtocolAssetImport kind="raml" projectId="project-1" />
+        </ProtocolCoverageHarness>,
+      )
     })
     await flushPromises()
 
     expect(container.textContent).toContain('RAML / Anypoint')
-    // RAML support-matrix panel (G2)
-    expect(container.textContent).toContain('Import Coverage')
-    await openImportCoverage(container)
-    expect(container.textContent).toContain('HTTP / REST')
-    expect(container.textContent).toContain('RAML data types / schemas')
-    await closeImportCoverage(container)
+    // RAML support-matrix panel (G2) in the right-rail Import coverage tab
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Import Coverage')).toBe(false)
+    const coveragePanel = await openImportCoverage(container)
+    expect(coveragePanel.textContent).toContain('HTTP / REST')
+    expect(coveragePanel.textContent).toContain('RAML data types / schemas')
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement | null
     expect(fileInput).toBeTruthy()
@@ -2658,20 +2670,23 @@ describe('ProtocolAssetImport', () => {
       notes: ['MQTT operations are review-only.'],
     })
     await act(async () => {
-      root.render(<ProtocolAssetImport kind="asyncapi" projectId="project-1" />)
+      root.render(
+        <ProtocolCoverageHarness sourceKey="asyncapi">
+          <ProtocolAssetImport kind="asyncapi" projectId="project-1" />
+        </ProtocolCoverageHarness>,
+      )
     })
     await flushPromises()
 
     expect(container.textContent).toContain('AsyncAPI / Kafka')
-    expect(container.textContent).toContain('Import Coverage')
-    await openImportCoverage(container)
-    expect(container.textContent).toContain('Kafka')
-    expect(container.textContent).toContain('JMS Solace')
-    expect(container.textContent).toContain('avro schemaFormat')
-    expect(container.textContent).toContain('MQTT operations are review-only.')
-    await closeImportCoverage(container)
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Import Coverage')).toBe(false)
+    const coveragePanel = await openImportCoverage(container)
+    expect(coveragePanel.textContent).toContain('Kafka')
+    expect(coveragePanel.textContent).toContain('JMS Solace')
+    expect(coveragePanel.textContent).toContain('avro schemaFormat')
+    expect(coveragePanel.textContent).toContain('MQTT operations are review-only.')
     expect(container.textContent).not.toContain('Validate Only')
-    expect(container.textContent).toContain('Broker Override')
+    expect(container.textContent).toContain('Broker override')
     expect(container.textContent).not.toContain('Base URL Override')
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement | null
@@ -2684,8 +2699,8 @@ describe('ProtocolAssetImport', () => {
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
-    const brokerInput = Array.from(container.querySelectorAll('input')).find(input => input.closest('label')?.textContent?.includes('Broker Override')) as HTMLInputElement | undefined
-    const channelInput = Array.from(container.querySelectorAll('input')).find(input => input.closest('label')?.textContent?.includes('Channel Filter')) as HTMLInputElement | undefined
+    const brokerInput = Array.from(container.querySelectorAll('input')).find(input => input.closest('label')?.textContent?.includes('Broker override')) as HTMLInputElement | undefined
+    const channelInput = Array.from(container.querySelectorAll('input')).find(input => input.closest('label')?.textContent?.includes('Channel filter')) as HTMLInputElement | undefined
     const registryInput = Array.from(container.querySelectorAll('input')).find(input => input.closest('label')?.textContent?.includes('Schema Registry URL')) as HTMLInputElement | undefined
     const schemaIDInput = Array.from(container.querySelectorAll('input')).find(input => input.closest('label')?.textContent?.includes('Schema ID')) as HTMLInputElement | undefined
     const subjectInput = Array.from(container.querySelectorAll('input')).find(input => input.closest('label')?.textContent?.includes('Subject')) as HTMLInputElement | undefined
@@ -6005,6 +6020,122 @@ describe('ProtocolAssetImport', () => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('300.0 MB')
       expect(container.querySelector('[aria-label="Selected file run-too-big.har"]')).toBeNull()
     })
+
+    it('updates hosted right-rail AsyncAPI batch save with latest folderId and Imported before choices', async () => {
+      await import('./ImportReviewRailPanel')
+      apiMock.importAsyncAPI.mockResolvedValueOnce({
+        script: {
+          name: 'Orders Kafka',
+          version: '1.0.0',
+          protocol: 'kafka',
+          config: { base_url: '', kafka: { brokers: ['override-a:9092'], mock: true } },
+          actions: [{ name: 'Publish Order', type: 'kafka_produce', target: 'orders.created' }],
+        },
+        scripts: [
+          {
+            name: 'Orders Kafka',
+            version: '1.0.0',
+            protocol: 'kafka',
+            config: { base_url: '', kafka: { brokers: ['override-a:9092'], mock: true } },
+            actions: [{ name: 'Publish Order', type: 'kafka_produce', target: 'orders.created' }],
+          },
+          {
+            name: 'Shipments Kafka',
+            version: '1.0.0',
+            protocol: 'kafka',
+            config: { base_url: '', kafka: { brokers: ['override-a:9092'], mock: true } },
+            actions: [{ name: 'Publish Shipment', type: 'kafka_produce', target: 'shipments.created' }],
+          },
+        ],
+        existing_scripts: [
+          { script_id: 'existing-orders-id', name: 'Orders Kafka', same_source: true, matches: 1 },
+          null,
+        ],
+        warnings: [],
+        diagnostics: [],
+        stats: {
+          format: 'asyncapi',
+          asyncapi_version: '3.0.0',
+          total_channels: 2,
+          total_operations: 2,
+          converted_actions: 2,
+        },
+      })
+
+      const store = createImportReviewRailStore()
+      const specFile = new File(['asyncapi: 3.0.0'], 'orders-asyncapi.yaml', { type: 'application/yaml' })
+      function HostedAsyncAPIHarness({ folderId }: { folderId: string | null }) {
+        return (
+          <ImportReviewRailStoreContext.Provider value={store}>
+            <ImportReviewRailHostContext.Provider value={{ hosted: true, railCollapsed: false, reviewPanelVisible: true, openRailReview: vi.fn(), destinationLabel: folderId || 'Project root' }}>
+              <div className="scripts-import-layout">
+                <ProtocolAssetImport kind="asyncapi" initialFile={specFile} projectId="project-1" folderId={folderId} />
+                <ImportRightRail
+                  sourceKey="asyncapi"
+                  collapsed={false}
+                  onToggleCollapsed={vi.fn()}
+                  activeTab="review"
+                  onSelectTab={vi.fn()}
+                  reviewRailStore={store}
+                />
+              </div>
+            </ImportReviewRailHostContext.Provider>
+          </ImportReviewRailStoreContext.Provider>
+        )
+      }
+
+      await act(async () => {
+        root.render(<HostedAsyncAPIHarness folderId={null} />)
+        await Promise.resolve()
+      })
+      const inspectBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Inspect & review')!
+      await act(async () => {
+        inspectBtn.click()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      const railPanel = container.querySelector<HTMLElement>('#import-right-rail-panel-review')!
+      await vi.waitFor(() => {
+        expect(railPanel.textContent).toContain('Save All 2 Scripts')
+        expect(railPanel.textContent).toContain('Imported before')
+      })
+
+      // Change folderId prop, switch selected AsyncAPI script via the rail list, AND flip Imported before choice from Update existing to Create a copy inside the rail
+      await act(async () => {
+        root.render(<HostedAsyncAPIHarness folderId="folder-99" />)
+        await Promise.resolve()
+      })
+      const shipmentsRailBtn = Array.from(railPanel.querySelectorAll<HTMLButtonElement>('[data-testid="import-rail-scripts"] button'))
+        .find(btn => btn.textContent?.includes('Shipments Kafka'))!
+      expect(shipmentsRailBtn).toBeTruthy()
+      await act(async () => {
+        shipmentsRailBtn.click()
+        await Promise.resolve()
+      })
+      expect(shipmentsRailBtn.getAttribute('aria-pressed')).toBe('true')
+
+      const reimportSelect = railPanel.querySelector<HTMLSelectElement>('.import-existing-scripts select')!
+      expect(reimportSelect).toBeTruthy()
+      await act(async () => {
+        reimportSelect.value = 'copy'
+        reimportSelect.dispatchEvent(new Event('change', { bubbles: true }))
+        await Promise.resolve()
+      })
+
+      const saveAllBtn = Array.from(railPanel.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.includes('Save All 2 Scripts'))!
+      expect(saveAllBtn).toBeTruthy()
+      await act(async () => {
+        saveAllBtn.click()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(apiMock.commitAsyncAPIImportBatch).toHaveBeenCalledTimes(1)
+      const batchArg = apiMock.commitAsyncAPIImportBatch.mock.calls[0][0]
+      expect(batchArg.folder_id).toBe('folder-99')
+      expect(batchArg.update_targets).toBeUndefined()
+    })
   })
 })
 
@@ -6014,22 +6145,35 @@ async function flushPromises() {
   })
 }
 
-async function openImportCoverage(container: HTMLElement) {
-  const coverageButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Import Coverage')
-  expect(coverageButton).toBeTruthy()
-  if (!coverageButton) return
-  await act(async () => {
-    coverageButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
+function ProtocolCoverageHarness({ sourceKey, children }: { sourceKey: string; children: ReactNode }) {
+  const [coverage, setCoverage] = useState<ImportCoverageData | null>(null)
+  const [activeTab, setActiveTab] = useState<'review' | 'help' | 'coverage'>('help')
+  return (
+    <ImportCoverageContext.Provider value={setCoverage}>
+      <div className="scripts-import-layout">
+        <div className="scripts-import-main">{children}</div>
+        <ImportRightRail
+          sourceKey={sourceKey}
+          collapsed={false}
+          onToggleCollapsed={vi.fn()}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          coverage={coverage}
+        />
+      </div>
+    </ImportCoverageContext.Provider>
+  )
 }
 
-async function closeImportCoverage(container: HTMLElement) {
-  const closeButton = container.querySelector('.import-coverage-modal-header button') as HTMLButtonElement | null
-  expect(closeButton).toBeTruthy()
-  if (!closeButton) return
+async function openImportCoverage(container: HTMLElement): Promise<HTMLElement> {
+  const coverageTab = container.querySelector<HTMLButtonElement>('#import-right-rail-tab-coverage')!
+  expect(coverageTab).toBeTruthy()
   await act(async () => {
-    closeButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    coverageTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
+  const panel = container.querySelector<HTMLElement>('#import-right-rail-panel-coverage')!
+  expect(panel.hidden).toBe(false)
+  return panel
 }
 
 function setInputValue(input: HTMLInputElement, value: string) {

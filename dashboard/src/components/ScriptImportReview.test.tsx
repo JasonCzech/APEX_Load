@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type Parameterization } from '../types/scriptImports'
 import { type ScriptDefinition } from '../types/scripts'
+import {
+  ImportReviewRailHostContext,
+  ImportReviewRailStoreContext,
+  createImportReviewRailStore,
+} from './importRightRailState'
 import ScriptImportReview from './ScriptImportReview'
 import { CategoryActions } from './ImportSettingsContext'
 import { ImportSourceIssueFocusContext } from './ImportSourceIssueFocus'
@@ -1565,6 +1570,132 @@ it('focuses the review summary only on initial script arrival and adds group sem
       )
     })
     expect(document.activeElement).toBe(tab)
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+  }
+})
+
+it('never renders a Save & editor behavior disclosure and offloads metadata to the right rail when hosted', () => {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  const store = createImportReviewRailStore()
+  const onSave = vi.fn()
+  try {
+    act(() => {
+      root.render(
+        <ImportReviewRailStoreContext.Provider value={store}>
+          <ImportReviewRailHostContext.Provider value={{ hosted: true, railCollapsed: false, reviewPanelVisible: true, openRailReview: vi.fn(), destinationLabel: 'Project root' }}>
+            <ScriptImportReview
+              tabbed
+              title="Review Generated Script"
+              subtitle="3 actions generated from OpenAPI operations. This preview came from a dry-run validation."
+              script={script}
+              warnings={['Minor note']}
+              diagnostics={[{ element: 'lr_think_time', detail: 'Converted think time.', severity: 'info' }]}
+              protectedImportSessionExpiresAt="2999-01-01T00:00:00Z"
+              saveDisabled
+              saveDisabledReason="Choose a folder first."
+              onSave={onSave}
+            />
+          </ImportReviewRailHostContext.Provider>
+        </ImportReviewRailStoreContext.Provider>,
+      )
+    })
+
+    expect(container.textContent).not.toContain('Save & editor behavior')
+    expect(container.textContent).toContain('3 actions generated from OpenAPI operations.')
+    // Save CTA sits in the unified sticky tab topbar rather than a duplicate header block
+    expect(container.querySelector('.import-review-topbar-actions .script-import-review-actions')).not.toBeNull()
+    expect(container.querySelector('.script-import-review-header .script-import-review-actions')).toBeNull()
+    // Readiness and conversion notes are offloaded to the rail store while Review & save is visible
+    expect(container.querySelector('.import-review-readiness')).toBeNull()
+    expect(container.querySelector('.script-import-review-save-disabled-reason')).toBeNull()
+    const railSnapshot = store.getSnapshot()
+    expect(railSnapshot).not.toBeNull()
+    expect(railSnapshot?.active).toBe(true)
+    expect(railSnapshot?.saveDisabledReason).toBe('Choose a folder first.')
+    expect(railSnapshot?.referenceSection?.notes?.length).toBeGreaterThan(0)
+
+    // When the rail switches to Help/Import coverage (uncollapsed, reviewPanelVisible=false) or collapses, save-disabled reason and session banners surface inline
+    for (const railCollapsed of [false, true]) {
+      act(() => {
+        root.render(
+          <ImportReviewRailStoreContext.Provider value={store}>
+            <ImportReviewRailHostContext.Provider value={{ hosted: true, railCollapsed, reviewPanelVisible: false, openRailReview: vi.fn(), destinationLabel: 'Project root' }}>
+              <ScriptImportReview
+                tabbed
+                title="Review Generated Script"
+                subtitle="3 actions generated from OpenAPI operations."
+                script={script}
+                warnings={['Minor note']}
+                diagnostics={[{ element: 'lr_think_time', detail: 'Converted think time.', severity: 'info' }]}
+                protectedImportSessionExpiresAt="2999-01-01T00:00:00Z"
+                saveDisabled
+                saveDisabledReason="Choose a folder first."
+                onSave={onSave}
+              />
+            </ImportReviewRailHostContext.Provider>
+          </ImportReviewRailStoreContext.Provider>,
+        )
+      })
+      expect(container.querySelector('.script-import-review-save-disabled-reason')?.textContent).toContain('Choose a folder first.')
+      expect(container.querySelector('.script-import-review-session')?.textContent).toContain('Review this draft before the session expires.')
+      expect(container.querySelector('.script-import-review-original-diagnostics')).not.toBeNull()
+    }
+
+    // In showCredentials={false} (credentialsTabHidden) mode, toggling onCredentialSetup and updating conversionNotes text refreshes the rail snapshot
+    const onCredA = vi.fn()
+    act(() => {
+      root.render(
+        <ImportReviewRailStoreContext.Provider value={store}>
+          <ImportReviewRailHostContext.Provider value={{ hosted: true, railCollapsed: false, reviewPanelVisible: true, openRailReview: vi.fn(), destinationLabel: 'Project root' }}>
+            <ScriptImportReview
+              tabbed
+              showCredentials={false}
+              title="Review Generated Script"
+              script={script}
+              secretBindingRequirements={[{ id: 'req-1', path: 'actions[0].headers.Authorization', label: 'Authorization', context: 'header', suggested_name: 'API_KEY' }]}
+              diagnostics={[{ element: 'lr_think_time', detail: 'Note alpha.', severity: 'info' }]}
+              compactReview
+              importDraftExpiresAt="2999-01-01T12:00:10Z"
+              onSave={onSave}
+            />
+          </ImportReviewRailHostContext.Provider>
+        </ImportReviewRailStoreContext.Provider>,
+      )
+    })
+    expect(store.getSnapshot()?.readiness?.onSelectCredentials).toBeUndefined()
+    expect(store.getSnapshot()?.referenceSection?.notes?.[0]?.description).toContain('Note alpha.')
+    const expiryLabelBefore = store.getSnapshot()?.sessionExpiry?.label || ''
+    expect(expiryLabelBefore).toContain(':10')
+
+    act(() => {
+      root.render(
+        <ImportReviewRailStoreContext.Provider value={store}>
+          <ImportReviewRailHostContext.Provider value={{ hosted: true, railCollapsed: false, reviewPanelVisible: true, openRailReview: vi.fn(), destinationLabel: 'Project root' }}>
+            <ScriptImportReview
+              tabbed
+              showCredentials={false}
+              onCredentialSetup={onCredA}
+              title="Review Generated Script"
+              script={script}
+              secretBindingRequirements={[{ id: 'req-1', path: 'actions[0].headers.Authorization', label: 'Authorization', context: 'header', suggested_name: 'API_KEY' }]}
+              diagnostics={[{ element: 'lr_think_time', detail: 'Note bravo.', severity: 'info' }]}
+              compactReview
+              importDraftExpiresAt="2999-01-01T12:00:45Z"
+              onSave={onSave}
+            />
+          </ImportReviewRailHostContext.Provider>
+        </ImportReviewRailStoreContext.Provider>,
+      )
+    })
+    expect(store.getSnapshot()?.readiness?.onSelectCredentials).toBeTypeOf('function')
+    expect(store.getSnapshot()?.referenceSection?.notes?.[0]?.description).toContain('Note bravo.')
+    expect(store.getSnapshot()?.sessionExpiry?.label).toContain(':45')
+    store.getSnapshot()?.readiness?.onSelectCredentials?.()
+    expect(onCredA).toHaveBeenCalledTimes(1)
   } finally {
     act(() => root.unmount())
     container.remove()

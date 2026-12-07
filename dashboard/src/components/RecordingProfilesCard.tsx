@@ -561,7 +561,7 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
   return (
     <div className="rec-controls-card rec-profiles-card" data-testid="recording-profiles-card" hidden={hidden || undefined}>
       <div className="rec-profile-picker">
-        <label className="rec-profile-field">
+        <label className="rec-profile-field" data-help-topic="recording_profile">
           <span className="rec-label">Recording profile</span>
           <select className="rec-input" aria-label="Recording profile" value={selectedId} disabled={disabled} onChange={event => onSelect(event.target.value, profiles.find(profile => profile.id === event.target.value))}>
             <option value="">None (recorder defaults)</option>

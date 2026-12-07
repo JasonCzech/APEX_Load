@@ -42,7 +42,7 @@ test('Aura HAR review exposes HTTP200 failures and missing responses with safe s
   await expect(page.getByRole('button', { name: new RegExp(`Workspace context\\..*${workspace.label} project`) })).toBeVisible()
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('HAR Traffic')
-  await page.getByRole('button', { name: /^HAR HAR Traffic/ }).click()
+  await page.getByRole('button', { name: 'Open HAR Traffic', exact: true }).click()
   const capture = { log: { version: '1.2', creator: { name: 'synthetic', version: '1' }, entries: [
     entry('/app.js', '', '/* static asset before Aura */', 'application/javascript'),
     entry('/aura', requestMessage([`${sourceID}-1`, `${sourceID}-2`]), JSON.stringify({ actions: [{ id: `${sourceID}-2`, state: 'ERROR', error: [{ message: 'private-server-error-payload' }] }, { id: `${sourceID}-1`, state: 'SUCCESS', returnValue: {} }] })),
@@ -99,7 +99,7 @@ test('Aura parameter review applies one nested field without changing repeated s
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('HAR Traffic')
-  await page.getByRole('button', { name: /^HAR HAR Traffic/ }).click()
+  await page.getByRole('button', { name: 'Open HAR Traffic', exact: true }).click()
   const literal = '001D000000IqhSLIAZ'
   const nested = JSON.stringify({ records: [{ recordId: literal }, { recordId: literal }], note: literal })
   const body = new URLSearchParams({ message: JSON.stringify({ actions: [{ id: 'synthetic-action', descriptor: 'synthetic://Account/ACTION$save', params: { input: nested, recordId: literal } }] }) }).toString()
@@ -158,7 +158,7 @@ test('native correlation review preserves exact original source navigation throu
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('HAR Traffic')
-  await page.getByRole('button', { name: /^HAR HAR Traffic/ }).click()
+  await page.getByRole('button', { name: 'Open HAR Traffic', exact: true }).click()
   const clientId = 'synthetic-bayeux-client'
   const jobId = '7508c00000QRYA6AAL'
   const comet = (id: string, channel: string, extra: Record<string, unknown>, response: Record<string, unknown>) => entry('/cometd/60.0', new URLSearchParams({ message: JSON.stringify([{ id, channel, ...extra }]) }).toString(), JSON.stringify([{ id, channel, successful: true, ...response }]))

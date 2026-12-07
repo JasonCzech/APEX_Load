@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -10,6 +11,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { dashboardZoom } from './floatingPlacement'
+import { SuppressWorkspaceFieldHelpContext } from './fieldHelpContext'
 import './ux.css'
 
 const MARGIN = 8
@@ -55,6 +57,8 @@ export interface FieldHelpTipProps {
   /** Preferred side relative to the ? trigger; flips automatically near viewport edges. */
   placement?: 'below' | 'above' | 'right'
   className?: string
+  /** Keep visible even inside workspaces that route inline field help to the companion rail. */
+  allowInSuppressedContext?: boolean
   children: ReactNode
 }
 
@@ -69,8 +73,10 @@ export default function FieldHelpTip({
   title,
   placement = 'below',
   className = '',
+  allowInSuppressedContext = false,
   children,
 }: FieldHelpTipProps) {
+  const suppressWorkspaceHelp = useContext(SuppressWorkspaceFieldHelpContext)
   const panelId = useId()
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
@@ -283,6 +289,10 @@ export default function FieldHelpTip({
       if (frame) window.cancelAnimationFrame(frame)
     }
   }, [clearHideTimer, dismissAll, open, portalTarget, updatePosition])
+
+  if (suppressWorkspaceHelp && !allowInSuppressedContext) {
+    return null
+  }
 
   return (
     <span className={`ux-field-help-wrap${className ? ` ${className}` : ''}`}>

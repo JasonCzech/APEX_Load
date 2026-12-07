@@ -270,7 +270,7 @@ test('HAR capture guide, 2-HAR Salesforce Correlation Studio, draft exclusion, a
 
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('HAR Traffic')
-  await page.getByRole('button', { name: /^HAR HAR Traffic/ }).click()
+  await page.getByRole('button', { name: 'Open HAR Traffic', exact: true }).click()
 
   const controls = page.getByRole('group', { name: 'Script import controls' })
 

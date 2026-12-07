@@ -31,19 +31,20 @@ test('source catalog search and importer guidance stay consistent across formats
     ['Broker Config', 'Import Broker Config', 'Broker Config'],
   ]) {
     await search.fill(query)
-    await page.locator('.script-create-option').filter({ has: page.getByRole('heading', { name: sourceHeading, exact: true }) }).click()
+    await page.getByRole('button', { name: `Open ${sourceHeading}`, exact: true }).click()
     await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { level: 2, name: sourceHeading, exact: true })).toBeVisible()
     const guide = page.getByRole('list', { name: 'Import workflow', exact: true })
     await expect(guide).toBeVisible()
     await expect(guide.locator('[aria-current="step"]')).toContainText('Provide source')
     if (query === 'JMeter') {
-      const action = page.getByRole('button', { name: 'Inspect & review' })
-      const coverageButton = page.getByRole('button', { name: 'Import Coverage', exact: true })
-      expect(await action.evaluate((button, trigger) => Boolean(trigger && (button.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING)), await coverageButton.elementHandle())).toBe(true)
-      await coverageButton.click()
-      await expect(page.getByRole('heading', { name: 'Import Coverage', exact: true })).toBeVisible()
-      await page.getByRole('button', { name: 'Close', exact: true }).click()
+      await expect(page.getByRole('group', { name: 'Script import controls' }).getByRole('button', { name: 'Import Coverage', exact: true })).toHaveCount(0)
+      const rail = page.getByRole('complementary', { name: 'Import companion' })
+      await rail.getByRole('tab', { name: 'Import coverage', exact: true }).click()
+      const coveragePanel = rail.locator('#import-right-rail-panel-coverage')
+      await expect(coveragePanel).toBeVisible()
+      await expect(coveragePanel).toContainText('Coverage breakdown')
+      await rail.getByRole('tab', { name: 'Help', exact: true }).click()
     }
     if (query === 'Request / Response') await expect(page.getByRole('textbox', { name: 'Primary sample', exact: true })).toBeVisible()
     if (query === 'HAR Traffic') await expect(page.getByRole('button', { name: 'Drop an optional comparison HAR file here' })).toBeVisible()
@@ -69,7 +70,7 @@ test('import addresses name their importer, survive a reload and keep the old ad
   await page.goto(`/#/scripts?mode=create&${scope}`)
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('HAR Traffic')
-  await page.locator('.script-create-option').filter({ has: page.getByRole('heading', { name: 'HAR Traffic', exact: true }) }).click()
+  await page.getByRole('button', { name: 'Open HAR Traffic', exact: true }).click()
   await expect(title('Import HAR Traffic')).toBeVisible()
   await expect(page).toHaveURL(/mode=import&launcher=traffic_har&importMode=auto_detect/)
   await page.reload()
@@ -92,7 +93,7 @@ test('Oracle review clears obsolete findings and never offers a script destinati
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('Oracle')
-  await page.locator('.script-create-option').click()
+  await page.locator('.script-create-import-table tbody tr').getByRole('button', { name: /^Review / }).click()
   await expect(page.getByText('Review only: this page produces findings and next actions.', { exact: false })).toBeVisible()
   await expect(page.getByText('Save destination', { exact: false })).toHaveCount(0)
   const run = page.getByRole('button', { name: 'Run Review', exact: true })
@@ -120,7 +121,7 @@ test('Postman inspection sends project scope before collection bytes', async ({ 
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('Postman')
-  await page.locator('.script-create-option').click()
+  await page.locator('.script-create-import-table tbody tr').getByRole('button', { name: 'Open Postman Collection', exact: true }).click()
   const controls = page.getByRole('group', { name: 'Script import controls' })
   await controls.locator('input[type=file]').first().setInputFiles({
     name: 'orders.postman_collection.json', mimeType: 'application/json',
@@ -144,7 +145,7 @@ test('HAR comparison can be removed and upload errors recover accessibly', async
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('HAR Traffic')
-  await page.getByRole('button', { name: /^HAR HAR Traffic/ }).click()
+  await page.getByRole('button', { name: 'Open HAR Traffic', exact: true }).click()
   const inputs = page.getByRole('group', { name: 'Script import controls' }).locator('input[type=file]')
   await inputs.nth(0).setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('invalid') })
   await expect(page.locator('.sample-import-error[role=alert]')).toBeVisible()
@@ -169,7 +170,7 @@ test('JMeter review uses the shared six tabs and retains project scope during up
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('JMeter')
-  await page.locator('.script-create-option').click()
+  await page.locator('.script-create-import-table tbody tr').getByRole('button', { name: 'Open JMeter Test Plan', exact: true }).click()
   const controls = page.getByRole('group', { name: 'Script import controls' })
   await controls.locator('input[type=file]').setInputFiles({
     name: 'review.jmx', mimeType: 'application/xml', buffer: Buffer.from(`<?xml version="1.0"?><jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3"><hashTree><TestPlan testname="Review" enabled="true"/><hashTree><ThreadGroup testname="Orders" enabled="true"><stringProp name="ThreadGroup.num_threads">2</stringProp></ThreadGroup><hashTree><HTTPSamplerProxy testname="Get orders" enabled="true"><stringProp name="HTTPSampler.domain">example.invalid</stringProp><stringProp name="HTTPSampler.protocol">https</stringProp><stringProp name="HTTPSampler.path">/orders</stringProp><stringProp name="HTTPSampler.method">GET</stringProp></HTTPSamplerProxy><hashTree/></hashTree></hashTree></hashTree></jmeterTestPlan>`),
@@ -195,8 +196,11 @@ test('JMeter review uses the shared six tabs and retains project scope during up
   const expectMappingFillsViewport = async () => {
     await expect.poll(() => mappingPanels.evaluate(element => {
       const bounds = element.getBoundingClientRect()
-      return Math.abs(bounds.bottom - (window.innerHeight - 24))
-    })).toBeLessThan(2)
+      const gapToBottom = window.innerHeight - bounds.bottom
+      const scroller = element.closest<HTMLElement>('.main-content')
+      const noExtraOverflow = !scroller || scroller.scrollHeight <= scroller.clientHeight + 2
+      return gapToBottom >= 16 && gapToBottom <= 64 && noExtraOverflow
+    })).toBe(true)
     const bounds = await mappingPanels.boundingBox()
     expect(bounds!.height).toBeGreaterThan(620)
     for (const editor of await mappingPanels.locator('.source-map-panel:not(.hidden) .cm-editor').all()) {
@@ -215,6 +219,21 @@ test('JMeter review uses the shared six tabs and retains project scope during up
   await controls.getByRole('button', { name: 'Return to comparison', exact: true }).click()
   await expect(mappingPanels.locator('.source-map-panel:not(.hidden)')).toHaveCount(2)
   await page.screenshot({ path: testInfo.outputPath('mapping-height.png') })
+  await page.setViewportSize({ width: 1440, height: 720 })
+  await expect.poll(async () => {
+    const h = (await mappingPanels.boundingBox())?.height ?? 0
+    return h >= 360 && h < 600
+  }).toBe(true)
+  const heightBeforeScroll = Math.round((await mappingPanels.boundingBox())!.height)
+  await page.locator('.main-content').evaluate(el => { el.scrollTop = el.scrollHeight })
+  await page.waitForTimeout(100)
+  const afterScroll = await mappingPanels.evaluate(el => {
+    const r = el.getBoundingClientRect()
+    return { height: Math.round(r.height), gapToBottom: Math.round(window.innerHeight - r.bottom) }
+  })
+  expect(afterScroll.height).toBe(heightBeforeScroll)
+  expect(afterScroll.gapToBottom).toBeLessThanOrEqual(64)
+  await page.locator('.main-content').evaluate(el => { el.scrollTop = 0 })
   await page.setViewportSize({ width: 760, height: 900 })
   for (const pane of await mappingPanels.locator('.source-map-panel:not(.hidden)').all()) {
     await pane.scrollIntoViewIfNeeded()
@@ -266,17 +285,17 @@ test('JMeter review uses the shared six tabs and retains project scope during up
   await tabs.getByRole('tab', { name: /^Data & parameters(,|$)/ }).click()
   const dataViews = controls.getByRole('tablist', { name: 'Data views' })
   await expect(dataViews).toBeVisible()
-  expect(await dataViews.evaluate(nav => getComputedStyle(nav).flexDirection)).toBe('column')
+  expect(await dataViews.evaluate(nav => getComputedStyle(nav).flexDirection)).toBe('row')
   await page.setViewportSize({ width: 760, height: 900 })
   await dataViews.scrollIntoViewIfNeeded()
-  expect(await dataViews.evaluate(nav => getComputedStyle(nav).flexDirection)).toBe('column')
+  expect(await dataViews.evaluate(nav => getComputedStyle(nav).flexDirection)).toBe('row')
   await page.screenshot({ path: testInfo.outputPath('jmeter-data-review-narrow.png') })
   await page.setViewportSize({ width: 1280, height: 900 })
   await tabs.getByRole('tab', { name: 'DSL Preview', exact: true }).click()
   await expect(controls.getByRole('tabpanel')).toContainText('Get orders')
   await tabs.getByRole('tab', { name: /^Review(,|$)/ }).click()
   await expect(controls.locator('.import-source-setup')).not.toHaveAttribute('open')
-  const reference = controls.locator('.import-conversion-details')
+  const reference = page.locator('.import-conversion-details')
   await expect(reference).not.toHaveAttribute('open')
   await reference.locator('summary').click()
   await expect(reference.locator('dt', { hasText: 'Converted Samplers' }).locator('..').locator('dd')).toHaveText('1')
@@ -296,7 +315,7 @@ test('HAR picker accepts captures above 50 MiB and rejects files above 300 MiB',
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
   await page.getByRole('tab', { name: 'Import', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Find a source format' }).fill('HAR Traffic')
-  await page.getByRole('button', { name: /^HAR HAR Traffic/ }).click()
+  await page.getByRole('button', { name: 'Open HAR Traffic', exact: true }).click()
   const controls = page.getByRole('group', { name: 'Script import controls' })
   const inputs = controls.locator('input[type=file]')
   const directory = await mkdtemp(join(tmpdir(), 'apex-har-picker-'))

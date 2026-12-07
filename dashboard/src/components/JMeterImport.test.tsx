@@ -1,11 +1,33 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, useState, type ReactNode } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import ImportRightRail from './ImportRightRail'
+import { ImportCoverageContext, type ImportCoverageData } from './importRightRailState'
 import JMeterImport from './JMeterImport'
 import { ApiError } from '../hooks/apiClient'
+
+function JMeterCoverageHarness({ children }: { children: ReactNode }) {
+  const [coverage, setCoverage] = useState<ImportCoverageData | null>(null)
+  const [activeTab, setActiveTab] = useState<'review' | 'help' | 'coverage'>('help')
+  return (
+    <ImportCoverageContext.Provider value={setCoverage}>
+      <div className="scripts-import-layout">
+        <div className="scripts-import-main">{children}</div>
+        <ImportRightRail
+          sourceKey="jmeter"
+          collapsed={false}
+          onToggleCollapsed={vi.fn()}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          coverage={coverage}
+        />
+      </div>
+    </ImportCoverageContext.Provider>
+  )
+}
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -427,9 +449,13 @@ describe('JMeterImport', () => {
     expect(clickSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('renders inline coverage details and captured variables after validation', async () => {
+  it('renders right-rail coverage details and captured variables after validation', async () => {
     await act(async () => {
-      root.render(<JMeterImport projectId="project-1" />)
+      root.render(
+        <JMeterCoverageHarness>
+          <JMeterImport projectId="project-1" />
+        </JMeterCoverageHarness>,
+      )
     })
 
     await flushPromises()
@@ -438,16 +464,18 @@ describe('JMeterImport', () => {
     expect(container.textContent).toContain('native database/network scripts')
     expect(container.textContent).toContain('JMS')
 
-    const coverageButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Import Coverage')
-    expect(coverageButton).toBeTruthy()
-    if (!coverageButton) return
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Import Coverage')).toBe(false)
+    const coverageTab = container.querySelector<HTMLButtonElement>('#import-right-rail-tab-coverage')!
+    expect(coverageTab).toBeTruthy()
     await act(async () => {
-      coverageButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      coverageTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(container.textContent).toContain('Coverage Details')
+    const coveragePanel = container.querySelector<HTMLElement>('#import-right-rail-panel-coverage')!
+    expect(coveragePanel.hidden).toBe(false)
+    expect(coveragePanel.textContent).toContain('Coverage details')
 
-    const coverageDetails = container.querySelector('details') as HTMLDetailsElement | null
+    const coverageDetails = coveragePanel.querySelector('details') as HTMLDetailsElement | null
     expect(coverageDetails).toBeTruthy()
     if (!coverageDetails) {
       return
@@ -456,15 +484,8 @@ describe('JMeterImport', () => {
     coverageDetails.open = true
     coverageDetails.dispatchEvent(new Event('toggle'))
 
-    expect(container.textContent).toContain('Regex Extractor')
-    expect(container.textContent).toContain('JSON Extractor')
-
-    const closeCoverageButton = container.querySelector('.import-coverage-modal-header button') as HTMLButtonElement | null
-    if (closeCoverageButton) {
-      await act(async () => {
-        closeCoverageButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      })
-    }
+    expect(coveragePanel.textContent).toContain('Regex Extractor')
+    expect(coveragePanel.textContent).toContain('JSON Extractor')
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement | null
     expect(fileInput).toBeTruthy()
@@ -528,29 +549,33 @@ describe('JMeterImport', () => {
     })
 
     await act(async () => {
-      root.render(<JMeterImport projectId="project-1" />)
+      root.render(
+        <JMeterCoverageHarness>
+          <JMeterImport projectId="project-1" />
+        </JMeterCoverageHarness>,
+      )
     })
 
     await flushPromises()
 
-    expect(container.textContent).toContain('Import Coverage')
-    const coverageButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Import Coverage')
-    expect(coverageButton).toBeTruthy()
-    if (!coverageButton) return
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Import Coverage')).toBe(false)
+    const coverageTab = container.querySelector<HTMLButtonElement>('#import-right-rail-tab-coverage')!
+    expect(coverageTab).toBeTruthy()
     await act(async () => {
-      coverageButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      coverageTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(container.textContent).toContain('Mapped')
-    expect(container.textContent).toContain('Review required')
-    expect(container.textContent).toContain('Adapter required')
+    const coveragePanel = container.querySelector<HTMLElement>('#import-right-rail-panel-coverage')!
+    expect(coveragePanel.textContent).toContain('Mapped')
+    expect(coveragePanel.textContent).toContain('Review required')
+    expect(coveragePanel.textContent).toContain('Adapter required')
 
-    const adapterDetails = container.querySelector('details[data-coverage="adapter_required"]') as HTMLDetailsElement | null
+    const adapterDetails = coveragePanel.querySelector('details[data-coverage="adapter_required"]') as HTMLDetailsElement | null
     expect(adapterDetails).not.toBeNull()
     expect(adapterDetails?.textContent).toContain('JMS Publisher / Subscriber / point-to-point samplers')
     expect(adapterDetails?.textContent).toContain('Requires selecting a JMS provider before running')
     // adapter_required must be a distinct category from generic review.
-    expect(container.querySelector('details[data-coverage="mapped"]')).not.toBeNull()
-    expect(container.querySelector('.lr-preserved-card.coverage-adapter_required')).not.toBeNull()
+    expect(coveragePanel.querySelector('details[data-coverage="mapped"]')).not.toBeNull()
+    expect(coveragePanel.querySelector('[data-coverage-summary="adapter_required"]')).not.toBeNull()
   })
 
   it('routes the reviewed script through the shared edit handoff', async () => {

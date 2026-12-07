@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from 'react'
 
 import type { TransactionSLAConfig, TransactionSLATarget } from '../types/scripts'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
+import { DurationHint } from './MillisecondsInput'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import type { RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
 import {
@@ -11,10 +12,12 @@ import {
 import {
   BUILTIN_TRANSACTION_SLA_REQUIRED_MET_PCT,
   clearScriptTransactionSlaEntry,
+  formatTransactionSlaMsInput,
   formatTransactionSlaPctInput,
   formatTransactionSlaSecondsInput,
   MAX_TRANSACTION_SLA_ENTRIES,
   parseTransactionSlaRequiredMetPct,
+  parseTransactionSlaThresholdMs,
   parseTransactionSlaThresholdSeconds,
   resolveEffectiveScriptTransactionSla,
   setScriptTransactionSlaDefaults,
@@ -219,7 +222,7 @@ export function TransactionSlaRuntimeSection({
       ? slaConfig.default_required_met_pct
       : BUILTIN_TRANSACTION_SLA_REQUIRED_MET_PCT
 
-  const committedDefaultThreshold = formatTransactionSlaSecondsInput(defaultThresholdMs)
+  const committedDefaultThreshold = formatTransactionSlaMsInput(defaultThresholdMs)
   const committedDefaultPct = formatTransactionSlaPctInput(slaConfig?.default_required_met_pct)
   const [defaultThresholdErr, setDefaultThresholdErr] = useState('')
   const [defaultPctErr, setDefaultPctErr] = useState('')
@@ -243,7 +246,7 @@ export function TransactionSlaRuntimeSection({
   const commitDefaultField = (field: 'threshold' | 'pct', rawValue: string) => {
     const thresholdStr = field === 'threshold' ? rawValue : committedDefaultThreshold
     const pctStr = field === 'pct' ? rawValue : committedDefaultPct
-    const nextT = parseTransactionSlaThresholdSeconds(thresholdStr)
+    const nextT = parseTransactionSlaThresholdMs(thresholdStr)
     const nextP = parseTransactionSlaRequiredMetPct(pctStr)
     if (!nextT.valid || !nextP.valid) return
     const nextScript = setScriptTransactionSlaDefaults(script, {
@@ -351,13 +354,13 @@ export function TransactionSlaRuntimeSection({
                 data-catalog-path="config.transaction_sla.default_threshold_ms"
                 draftScope={`script-default:${script.id || script.name}:threshold`}
                 value={committedDefaultThreshold}
-                placeholder="None (in seconds, e.g. 2)"
+                placeholder="None (e.g. 2000)"
                 aria-describedby={defaultError ? defaultErrId : undefined}
-                validateRaw={parseTransactionSlaThresholdSeconds}
+                validateRaw={parseTransactionSlaThresholdMs}
                 onDraftValidityChange={setDefaultThresholdErr}
                 onCommit={val => commitDefaultField('threshold', val)}
               />
-              <small>Seconds per transaction sample (saved in milliseconds)</small>
+              <DurationHint valueMs={defaultThresholdMs} />
             </label>
             <label>
               <span>{runtimeConfigFieldDisplayLabel('config.transaction_sla.default_required_met_pct')}</span>

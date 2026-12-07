@@ -412,6 +412,26 @@ export function formatTransactionSlaSecondsInput(ms?: number | null): string {
   return String(Number((ms / 1000).toFixed(3)))
 }
 
+export function formatTransactionSlaMsInput(ms?: number | null): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return ''
+  return String(ms)
+}
+
+export function parseTransactionSlaThresholdMs(
+  raw: string,
+): { valid: true; ms?: number } | { valid: false; error: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { valid: true, ms: undefined }
+  const ms = Number(trimmed)
+  if (!Number.isFinite(ms) || ms <= 0) {
+    return { valid: false, error: 'Default transaction response-time SLA must be a finite duration greater than 0 ms.' }
+  }
+  if (ms > MAX_TRANSACTION_SLA_THRESHOLD_MS) {
+    return { valid: false, error: 'Default transaction response-time SLA must be at most 3,600,000 ms.' }
+  }
+  return { valid: true, ms }
+}
+
 export function formatTransactionSlaPctInput(pct?: number | null): string {
   if (typeof pct !== 'number' || !Number.isFinite(pct) || pct <= 0) return ''
   return String(Number(pct.toFixed(2)))

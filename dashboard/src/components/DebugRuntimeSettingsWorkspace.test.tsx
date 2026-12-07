@@ -180,14 +180,55 @@ describe('DebugRuntimeSettingsWorkspace', () => {
     })
     expect(onSelectField).toHaveBeenLastCalledWith('config.http.default_headers')
 
-    // A non-catalog data-override-path clears any previously selected field.
-    const synthNonCatalog = document.createElement('div')
-    synthNonCatalog.setAttribute('data-override-path', 'soap.ws_security.timestamp')
-    const synthInput = document.createElement('input')
-    synthNonCatalog.appendChild(synthInput)
-    host.querySelector('.debug-runtime-workspace')!.appendChild(synthNonCatalog)
+    // Switch to Script defaults (read-only) and verify root-level protocol/version do not get a 'config.' prefix.
+    const defaultsBtn = host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-view-defaults"]')!
+    await act(async () => { defaultsBtn.click() })
     await act(async () => {
-      synthInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      await vi.dynamicImportSettled()
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const versionControl = host.querySelector<HTMLElement>('[data-catalog-path="version"] input, [data-catalog-path="version"] select')!
+    expect(versionControl).toBeTruthy()
+    await act(async () => {
+      versionControl.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(onSelectField).toHaveBeenLastCalledWith('version')
+
+    // Switch back to Session overrides & effective on a real SOAP script and verify focusing WS-Security timestamp clears selection to null.
+    const effectiveBtn = host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-view-effective"]')!
+    await act(async () => { effectiveBtn.click() })
+    await act(async () => {
+      root.render(
+        <DebugRuntimeSettingsWorkspace
+          script={{ ...sampleScript(), protocol: 'soap' }}
+          replayOptions={DEFAULT_REPLAY_OPTIONS}
+          onChangeReplayOptions={vi.fn()}
+          disabled={false}
+          storedUnmodified
+          activeHTTPTransportTab="request_defaults"
+          activeSection="script_config"
+          onSelectHTTPTransportTab={vi.fn()}
+          onSelectSection={vi.fn()}
+          onEditInAuthor={vi.fn()}
+          onOpenDebugOptions={onOpenDebugOptions}
+          onSelectField={onSelectField}
+          onActiveGroupChange={onActiveGroupChange}
+        />,
+      )
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await Promise.resolve()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    const securityTab = host.querySelector<HTMLButtonElement>('[data-testid="runtime-settings-canonical-group-security_proxy_auth"]')!
+    await act(async () => { securityTab.click() })
+    const wsTimestampControl = host.querySelector<HTMLElement>('[data-override-path="soap.ws_security.timestamp"] select, [data-override-path="soap.ws_security.timestamp"] input')!
+    expect(wsTimestampControl).toBeTruthy()
+    onSelectField.mockClear()
+    await act(async () => {
+      wsTimestampControl.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     })
     expect(onSelectField).toHaveBeenLastCalledWith(null)
   })

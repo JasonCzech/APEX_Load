@@ -324,30 +324,30 @@ describe('ScriptsAuthoringShell', () => {
     expect(container.textContent).toContain('Broker Config')
     expect(container.textContent).toContain('Oracle E-Business / Siebel Review')
     expect(container.textContent).not.toContain('Import SOAP Assets')
-    expect(container.querySelectorAll('.script-create-import-groups .script-create-option')).toHaveLength(16)
-    expect(Array.from(container.querySelectorAll('button')).filter(button => button.textContent?.includes('OpenAPI / Swagger'))).toHaveLength(1)
-    expect(Array.from(container.querySelectorAll('button')).filter(button => button.textContent?.includes('Postman Collection'))).toHaveLength(1)
-    expect(Array.from(container.querySelectorAll('button')).filter(button => button.textContent?.includes('WSDL / SOAP'))).toHaveLength(1)
-    expect(Array.from(container.querySelectorAll('button')).filter(button => button.textContent?.includes('RAML / Anypoint'))).toHaveLength(1)
-    expect(Array.from(container.querySelectorAll('button')).filter(button => button.textContent?.includes('HAR Traffic'))).toHaveLength(1)
-    expect(Array.from(container.querySelectorAll('button')).filter(button => button.textContent?.includes('DevWeb Source'))).toHaveLength(1)
+    expect(container.querySelectorAll('.script-create-import-table tbody tr')).toHaveLength(16)
+    expect(Array.from(container.querySelectorAll('button')).filter(button => button.getAttribute('aria-label') === 'Open OpenAPI / Swagger')).toHaveLength(1)
+    expect(Array.from(container.querySelectorAll('button')).filter(button => button.getAttribute('aria-label') === 'Open Postman Collection')).toHaveLength(1)
+    expect(Array.from(container.querySelectorAll('button')).filter(button => button.getAttribute('aria-label') === 'Open WSDL / SOAP')).toHaveLength(1)
+    expect(Array.from(container.querySelectorAll('button')).filter(button => button.getAttribute('aria-label') === 'Open RAML / Anypoint')).toHaveLength(1)
+    expect(Array.from(container.querySelectorAll('button')).filter(button => button.getAttribute('aria-label') === 'Open HAR Traffic')).toHaveLength(1)
+    expect(Array.from(container.querySelectorAll('button')).filter(button => button.getAttribute('aria-label') === 'Open DevWeb Source')).toHaveLength(1)
 
-    await clickButton('OpenAPI / Swagger')
+    await clickButton('Open OpenAPI / Swagger')
     expect(actions.openImportSurface).toHaveBeenCalledWith('openapi', null)
 
-    await clickButton('Postman Collection')
+    await clickButton('Open Postman Collection')
     expect(actions.openImportSurface).toHaveBeenCalledWith('postman', null)
 
-    await clickButton('HAR Traffic')
+    await clickButton('Open HAR Traffic')
     expect(actions.openImportSurface).toHaveBeenCalledWith('traffic_har', 'auto_detect')
 
-    await clickButton('RAML / Anypoint')
+    await clickButton('Open RAML / Anypoint')
     expect(actions.openImportSurface).toHaveBeenCalledWith('raml', null)
 
-    await clickButton('Import Loadrunner Script Archive')
+    await clickButton('Open Import Loadrunner Script Archive')
     expect(actions.openImportSurface).toHaveBeenCalledWith('enterprise_archive', null)
 
-    await clickButton('Oracle E-Business / Siebel Review')
+    await clickButton('Review Oracle E-Business / Siebel Review')
     expect(actions.openImportSurface).toHaveBeenCalledWith('oracle_ebusiness_review', null)
 
     await clickButton('Script library')
@@ -479,7 +479,7 @@ describe('ScriptsAuthoringShell', () => {
     expect(container.textContent).toContain('Contracts & collections')
     expect(container.textContent).not.toContain('Copy a script')
 
-    await clickButton('OpenAPI / Swagger')
+    await clickButton('Open OpenAPI / Swagger')
     expect(container.textContent).toContain('subview:protocol-import')
     expect(container.textContent).toContain('launcher:openapi')
 

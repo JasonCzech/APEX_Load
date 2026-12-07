@@ -34,18 +34,32 @@
 .wf-toolbar-group { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: safe center; min-width: 0; }
 .wf-toolbar-caller { flex: 1 1 260px; }
 .wf-toolbar-caller label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
-.wf-toolbar-caller input[type='search'], .wf-toolbar-caller input:not([type]) { min-width: 160px; }
+.wf-toolbar-caller input[type='search'], .wf-toolbar-caller input:not([type]) {
+  min-width: 160px;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control, 6px);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.wf-toolbar-caller input[type='search']:focus-visible, .wf-toolbar-caller input:not([type]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
 .wf-toolbar-note { font-size: 11px; color: var(--text-muted); }
 .wf-inline-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
 .wf-inline-label select { font-size: 12px; }
 .wf-segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.wf-segmented button { border: 0; background: transparent; color: var(--text-secondary); font-size: 12px; padding: 4px 10px; cursor: pointer; }
+.wf-segmented button { border: 0; background: transparent; color: var(--text-secondary); font-size: 12px; padding: 4px 10px; min-height: 28px; cursor: pointer; }
 .wf-segmented button + button { border-inline-start: 1px solid var(--border); }
 .wf-root .wf-segmented button:focus-visible { outline-offset: -2px; }
 .wf-segmented button.active { background: var(--accent-soft, var(--bg-hover)); color: var(--accent-text, var(--text-primary)); font-weight: 600; }
 .wf-chip-toggle, .wf-text-btn, .wf-icon-btn {
   border: 1px solid var(--border); background: var(--bg-primary); color: var(--text-primary);
-  border-radius: 6px; font-size: 12px; padding: 4px 10px; cursor: pointer; line-height: 1.3;
+  border-radius: 6px; font-size: 12px; padding: 4px 10px; min-height: 28px; cursor: pointer; line-height: 1.3;
 }
 .wf-icon-btn { min-width: 28px; padding: 4px 6px; font-weight: 600; }
 .wf-chip-toggle.active { border-color: var(--accent-border, var(--accent)); color: var(--accent-text, var(--accent)); background: var(--accent-soft, transparent); }
@@ -55,7 +69,7 @@
 
 .wf-legend { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; padding: 0; list-style: none; }
 .wf-legend-chip {
-  display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; font-size: 11px;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 2px 8px; font-size: 11px;
   border: 1px solid var(--border); border-radius: 999px; background: var(--bg-primary); color: var(--text-secondary); cursor: pointer;
 }
 .wf-legend-chip.off { opacity: 0.45; text-decoration: line-through; }
@@ -130,7 +144,7 @@ button.wf-sink:hover { background: var(--bg-hover); }
 .wf-status-text.passed { color: var(--success-text, inherit); }
 .wf-status-text.incomplete, .wf-status-text.not_run { color: var(--text-muted); }
 .wf-cell-name { gap: 4px; }
-.wf-toggle { border: 0; background: transparent; color: var(--text-secondary); inline-size: 18px; block-size: 18px; padding: 0; cursor: pointer; flex-shrink: 0; font-size: 11px; }
+.wf-toggle { border: 0; background: transparent; color: var(--text-secondary); inline-size: 24px; block-size: 24px; padding: 0; cursor: pointer; flex-shrink: 0; font-size: 11px; }
 .wf-toggle-spacer { inline-size: 18px; flex-shrink: 0; }
 .wf-status-dot { inline-size: 7px; block-size: 7px; border-radius: 50%; flex-shrink: 0; background: var(--text-muted); }
 .wf-status-dot.passed { background: var(--success, #16a34a); }
@@ -267,7 +281,7 @@ button.wf-sink:hover { background: var(--bg-hover); }
 /* Container queries last: they add no specificity, so they must follow the base rules. */
 /* Narrow docks: fold the status column (the dot keeps status visible and the
    text stays available to assistive technology) so rows fit without scrolling. */
-@container wf (max-width: 980px) {
+@container wf (max-width: 680px) {
   .wf-layout.has-drawer { grid-template-columns: minmax(0, 1fr); }
   /* In the dock, a stacked drawer gets a bounded share so the grid keeps its rows. */
   .debug-execution-timeline .wf-layout.has-drawer { grid-template-rows: minmax(180px, 1fr) minmax(0, 45%); }

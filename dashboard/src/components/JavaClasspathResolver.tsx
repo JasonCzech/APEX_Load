@@ -215,7 +215,7 @@ export function JavaClasspathResolver({ classpath, assets, onChange, onUpload, c
                   {compilable && (
                     <button
                       type="button"
-                      className="row-add"
+                      className="btn btn-secondary btn-sm row-add"
                       disabled={disabled || busyEntry !== null}
                       onClick={() => void handleCompile(entry)}
                     >
@@ -224,7 +224,7 @@ export function JavaClasspathResolver({ classpath, assets, onChange, onUpload, c
                   )}
                   <button
                     type="button"
-                    className="row-add"
+                    className="btn btn-secondary btn-sm row-add"
                     disabled={disabled || busyEntry !== null}
                     onClick={() => inputs.current[entry]?.click()}
                   >

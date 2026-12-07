@@ -10,6 +10,7 @@ import BrunoImport from './BrunoImport'
 
 vi.unmock('./ux/DialogLayer')
 import { ImportDestinationContext } from './importDestinationContext'
+import { ImportReviewRailHostContext } from './importRightRailState'
 import { brunoDestinationFolderOptions } from './brunoFolderOptions'
 import { nativeReviewGuidance } from './brunoNativeReviewGuidance'
 import { aggregateBrunoSecretRequirements } from './brunoSecretRequirements'
@@ -2976,6 +2977,40 @@ describe('BrunoImport', () => {
     // Its unresolved input still blocks replay; unknown secrets never read as ready.
     expect(container.textContent).toContain('Replay: Blocked')
     expect(container.querySelector('.bruno-unset-secrets')?.textContent).toContain('could not be checked')
+  })
+
+  it('surfaces unexpired protected-session notice inline when hosted right rail hides Review & save', async () => {
+    const inspection = {
+      ...nativeInspectionFixture(),
+      expires_at: '2999-01-01T00:00:00Z',
+    }
+    const file = new File(['version: 1'], 'opencollection.yml', { type: 'application/yaml' })
+    apiMock.inspectBrunoImport.mockResolvedValueOnce(inspection)
+
+    await act(async () => {
+      root.render(
+        <ImportReviewRailHostContext.Provider value={{ hosted: true, railCollapsed: false, reviewPanelVisible: true, openRailReview: vi.fn(), destinationLabel: 'Project root' }}>
+          <BrunoImport initialFiles={[file]} projectId="project-1" folderId="folder-1" />
+        </ImportReviewRailHostContext.Provider>,
+      )
+      await Promise.resolve()
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Inspect & review'))?.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('.bruno-preflight')).toBeNull()
+
+    await act(async () => {
+      root.render(
+        <ImportReviewRailHostContext.Provider value={{ hosted: true, railCollapsed: false, reviewPanelVisible: false, openRailReview: vi.fn(), destinationLabel: 'Project root' }}>
+          <BrunoImport initialFiles={[file]} projectId="project-1" folderId="folder-1" />
+        </ImportReviewRailHostContext.Provider>,
+      )
+      await Promise.resolve()
+    })
+    expect(container.querySelector('.bruno-preflight')?.textContent).toContain('This import review expires')
   })
 })
 
