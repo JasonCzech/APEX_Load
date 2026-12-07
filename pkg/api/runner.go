@@ -860,6 +860,7 @@ type ManagedTest struct {
 	grantGeneration                uint64
 	grantID                        string
 	lastGrantID                    string
+	grantHistory                   []string
 	reservedVUsers                 int
 	inFlightGrantReservationVUsers int
 	pendingGrantAcceptance         *storage.TestStartGrantAcceptance

@@ -183,11 +183,13 @@ func TestImportAssetDirFromEnv(t *testing.T) {
 		}
 	})
 	t.Run("production requires durable configuration", func(t *testing.T) {
-		t.Setenv("APEXLOAD_ENV", "production")
-		t.Setenv("APEXLOAD_IMPORT_ASSET_DIR", "")
-		t.Setenv("APEXLOAD_ARCHIVE_BACKEND", "filesystem")
-		if _, err := importAssetDirFromEnv(); err == nil {
-			t.Fatal("expected production import storage error")
+		for _, envName := range []string{"production", "prod", " PROD "} {
+			t.Setenv("APEXLOAD_ENV", envName)
+			t.Setenv("APEXLOAD_IMPORT_ASSET_DIR", "")
+			t.Setenv("APEXLOAD_ARCHIVE_BACKEND", "filesystem")
+			if _, err := importAssetDirFromEnv(); err == nil {
+				t.Fatalf("expected production import storage error for APEXLOAD_ENV=%q", envName)
+			}
 		}
 	})
 	t.Run("production accepts object-backed asset storage", func(t *testing.T) {

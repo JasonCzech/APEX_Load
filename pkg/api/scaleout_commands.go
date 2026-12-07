@@ -478,8 +478,8 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 					if postShakeoutWaitKind == "pod" && req.ExecutionSlot >= 1 {
 						effectiveReason, intendedSlot = s.runner.workerPodDeferReasonAndIntendedSlot(resolvedWakeID, req.ExecutionSlot, req.PendingReason)
 						hasIntended = true
-					} else if !pendingPromotionReasonMustRemainVisible(effectiveReason) {
-						effectiveReason = "pending test promotion deferred: " + effectiveReason
+					} else {
+						effectiveReason = formatPendingPromotionDeferralReason(effectiveReason)
 					}
 					var (
 						pendingErr     error

@@ -666,7 +666,8 @@ func importAssetDirFromEnv() (string, error) {
 		}
 		return dir, nil
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("APEXLOAD_ENV")), "production") {
+	appEnv := strings.ToLower(strings.TrimSpace(os.Getenv("APEXLOAD_ENV")))
+	if appEnv == "production" || appEnv == "prod" {
 		switch strings.ToLower(strings.TrimSpace(os.Getenv("APEXLOAD_ARCHIVE_BACKEND"))) {
 		case "s3", "azure_blob", "gcs":
 			// Import assets share the configured object backend and retain their

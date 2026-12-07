@@ -949,6 +949,14 @@ func pendingPromotionReasonMustRemainVisible(reason string) bool {
 		strings.HasPrefix(reason, "waiting for controller capacity")
 }
 
+func formatPendingPromotionDeferralReason(reason string) string {
+	trimmed := strings.TrimSpace(reason)
+	if trimmed == "" || pendingPromotionReasonMustRemainVisible(trimmed) {
+		return trimmed
+	}
+	return "pending test promotion deferred: " + trimmed
+}
+
 func buildCapacityShortfallStartError(id string, advisory *CapacityAdvisory, opts StartTestOptions) error {
 	if advisory == nil || !advisory.RequiresOverride || opts.OverrideCapacityShortfall {
 		return nil

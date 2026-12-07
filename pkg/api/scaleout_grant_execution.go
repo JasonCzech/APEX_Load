@@ -836,17 +836,22 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			var qErr *storage.TestQuotaExceededError
 			if errors.As(grantErr, &qErr) {
 				tr.mu.Lock()
-				if cur := tr.tests[id]; cur != nil {
-					cur.inFlightGrantReservationVUsers = 0
-					authSnap := cloneQueuedStartAuthorization(cur.StartAuthorization)
-					actorSnap, actorChanged := applyTestStartedByActor(cur, opts.actor)
-					applyRequestedStartAuthorizations(cur, opts, now)
-					if err := tr.markTestPendingLockedWithExpectedTerm(cur, qErr.Reason, &primaryTerm); err != nil {
-						cur.StartAuthorization = authSnap
-						if actorChanged {
-							restoreTestStartedByActor(cur, actorSnap)
-						}
+				cur := tr.tests[id]
+				if cur == nil {
+					tr.mu.Unlock()
+					return nil, nil, sql.ErrNoRows
+				}
+				cur.inFlightGrantReservationVUsers = 0
+				authSnap := cloneQueuedStartAuthorization(cur.StartAuthorization)
+				actorSnap, actorChanged := applyTestStartedByActor(cur, opts.actor)
+				applyRequestedStartAuthorizations(cur, opts, now)
+				if err := tr.markTestPendingLockedWithExpectedTerm(cur, qErr.Reason, &primaryTerm); err != nil {
+					cur.StartAuthorization = authSnap
+					if actorChanged {
+						restoreTestStartedByActor(cur, actorSnap)
 					}
+					tr.mu.Unlock()
+					return nil, nil, err
 				}
 				tr.mu.Unlock()
 				tr.setTestIntendedSlotBestEffort(ctx, id, candidate.Slot, primaryTerm)
@@ -883,7 +888,7 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			cur.grantOwnerID = candidate.OwnerID
 			cur.grantGeneration = candidate.Generation
 			cur.grantID = grantID
-			cur.lastGrantID = grantID
+			recordObservedGrantIDLocked(cur, grantID)
 			cur.StartAuthorization = cloneQueuedStartAuthorization(grantAuth)
 			if startedSubj != "" {
 				cur.StartedBySubject = startedSubj
@@ -1252,7 +1257,7 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 				case errors.Is(refusalErr, errNoUsableGenerator):
 					s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
 					deferFn := func() error {
-						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, refusalErr.Error(), primaryTerm)
+						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, formatPendingPromotionDeferralReason(refusalErr.Error()), primaryTerm)
 					}
 					pendingErr = deferFn()
 					enqueueDeferRetry("pending-void-defer:"+req.TestID, deferFn, pendingErr)
@@ -1299,7 +1304,7 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 				default:
 					s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
 					deferFn := func() error {
-						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, refusalErr.Error(), primaryTerm)
+						return s.runner.deferPendingPromotionGateWithTerm(req.TestID, formatPendingPromotionDeferralReason(refusalErr.Error()), primaryTerm)
 					}
 					pendingErr = deferFn()
 					enqueueDeferRetry("pending-void-default:"+req.TestID, deferFn, pendingErr)

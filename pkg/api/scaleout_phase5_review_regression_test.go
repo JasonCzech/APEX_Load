@@ -10434,3 +10434,354 @@ func TestPhase5Round25ReviewRegressions(t *testing.T) {
 
 
 
+
+type r26QuotaPendingFailStore struct {
+	*wp32LaunchSlotStore
+	pendingErr error
+}
+
+func (s *r26QuotaPendingFailStore) IssueTestStartGrantIfLeaseHeld(ctx context.Context, ownerID string, generation uint64, grant storage.TestStartGrantInput) (bool, *storage.TestQuotaReservation, error) {
+	return true, nil, &storage.TestQuotaExceededError{Reason: "waiting for project quota capacity"}
+}
+
+func (s *r26QuotaPendingFailStore) TransitionTestToPending(transition storage.TestPendingTransition) (storage.TestStatusTransitionResult, error) {
+	if s.pendingErr != nil {
+		return storage.TestStatusTransitionUnchanged, s.pendingErr
+	}
+	return s.wp32LaunchSlotStore.TransitionTestToPending(transition)
+}
+
+func TestPhase5Round26ReviewRegressions(t *testing.T) {
+	t.Run("preserve_lastGrantID_across_execution_generation_updates_and_stale_reads", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r26-lastgrant.db"))
+		l := newExecutionLeadership(store, "ctrl-r26-grant")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(2, NewHub(), store, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.projectStore = store
+		tr.scenarioStore = store
+
+		srv := &Server{runner: tr}
+		now := time.Now().UTC()
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mt := &ManagedTest{
+			ID:                    "t-r26-lastgrant",
+			RefKey:                "ref-r26-lastgrant",
+			ProjectID:             storage.DefaultProjectID,
+			Name:                  "R26 LastGrant",
+			Status:                "PENDING",
+			PendingReason:         "waiting for controller capacity",
+			placementState:        "pending",
+			intendedSlot:          1,
+			grantSlot:             1,
+			grantID:               "g-r26-1",
+			lastGrantID:           "g-r26-1",
+			grantHistory:          []string{"g-r26-1"},
+			executionGeneration:   term.generation,
+			executionFence:        term.ownerID,
+			CreatedAt:             now,
+			Groups:                []TestGroup{{Name: "g1", VUsers: 1}},
+			StartAuthorization:    &QueuedStartAuthorization{PendingReason: "waiting for controller capacity"},
+			CapacityWindowStartAt: &now,
+		}
+		if err := store.SaveTest(&storage.TestRecord{
+			ID:                    mt.ID,
+			RefKey:                mt.RefKey,
+			ProjectID:             mt.ProjectID,
+			Name:                  mt.Name,
+			Status:                "PENDING",
+			TotalVUsers:           1,
+			Duration:              60,
+			StartTime:             now,
+			Groups:                []any{map[string]any{"name": "g1", "vusers": 1}},
+			PlacementState:        "granted",
+			ExecutionSlot:         1,
+			GrantSlot:             1,
+			GrantID:               "g-r26-1",
+			ExecutionGeneration:   1,
+			StartAuthorization:    startAuthorizationForStorage(mt.StartAuthorization),
+			CapacityWindowStartAt: &now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.tests[mt.ID] = mt
+		tr.mu.Unlock()
+
+		// Simulate worker returning from inline shakeout to PENDING (clears grant_id and bumps execution_generation).
+		rec, err := store.GetTest(mt.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.PlacementState = "bound_idle"
+		rec.GrantID = ""
+		rec.GrantSlot = 0
+		rec.ExecutionGeneration = 2
+		if err := store.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		tr.refreshTestProjectionFromStore(mt.ID)
+
+		tr.mu.RLock()
+		cur := tr.tests[mt.ID]
+		gotGrant1 := ""
+		if cur != nil {
+			gotGrant1 = cur.lastGrantID
+		}
+		tr.mu.RUnlock()
+		if gotGrant1 != "g-r26-1" {
+			t.Fatalf("expected lastGrantID g-r26-1 preserved after execution_generation increment, got %q", gotGrant1)
+		}
+
+		// Advance to g-r26-2 under lock, then advance execution_generation with empty grant_id and verify durable refresh + getTestSnapshot keep g-r26-2.
+		tr.mu.Lock()
+		if c := tr.tests[mt.ID]; c != nil {
+			c.grantID = "g-r26-2"
+			recordObservedGrantIDLocked(c, "g-r26-2")
+		}
+		tr.mu.Unlock()
+		rec.PlacementState = "in_window"
+		rec.ExecutionSlot = 1
+		rec.Status = "INITIALIZING"
+		rec.GrantID = ""
+		rec.ExecutionGeneration = 3
+		if err := store.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		tr.refreshTestProjectionFromStore(mt.ID)
+
+		tr.mu.RLock()
+		cur2 := tr.tests[mt.ID]
+		gotGrant2 := ""
+		if cur2 != nil {
+			gotGrant2 = cur2.lastGrantID
+		}
+		tr.mu.RUnlock()
+		if gotGrant2 != "g-r26-2" {
+			t.Fatalf("expected lastGrantID g-r26-2 preserved across INITIALIZING generation increment, got %q", gotGrant2)
+		}
+
+		// Force getTestSnapshot durable replacement path with a stale non-empty GrantID ("g-r26-1") and bumped ExecutionGeneration;
+		// lastGrantID must stay "g-r26-2" rather than regressing to "g-r26-1".
+		rec.Status = "PENDING"
+		rec.PlacementState = "bound_idle"
+		rec.ExecutionSlot = 1
+		rec.GrantID = "g-r26-1"
+		rec.ExecutionGeneration = 4
+		if err := store.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := tr.getTestSnapshot(mt.ID, false); !ok {
+			t.Fatal("expected getTestSnapshot to find test")
+		}
+		tr.mu.RLock()
+		cur3 := tr.tests[mt.ID]
+		gotGrant3 := ""
+		if cur3 != nil {
+			gotGrant3 = cur3.lastGrantID
+		}
+		tr.mu.RUnlock()
+		if gotGrant3 != "g-r26-2" {
+			t.Fatalf("expected lastGrantID g-r26-2 not to regress on stale GrantID g-r26-1, got %q", gotGrant3)
+		}
+
+		// Clear grant_id at execution_generation=5 and send delayed g-r26-1 TerminalError wake; must be rejected as stale.
+		rec.GrantID = ""
+		rec.ExecutionGeneration = 5
+		if err := store.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		staleBody, _ := json.Marshal(promotionWakeRequest{
+			TestID:        mt.ID,
+			GrantID:       "g-r26-1",
+			ExecutionSlot: 1,
+			Reason:        "post_shakeout_pending",
+			TerminalError: "stale grant 1 failure must not kill later attempt",
+		})
+		staleRec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(staleRec, httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(staleBody)))
+		srv.backgroundWG.Wait()
+		if staleRec.Code != http.StatusOK {
+			t.Fatalf("wake status=%d body=%s", staleRec.Code, staleRec.Body.String())
+		}
+		tr.mu.RLock()
+		after := tr.tests[mt.ID]
+		afterStatus, afterErr, afterGrant := "", "", ""
+		if after != nil {
+			afterStatus = after.Status
+			afterErr = after.Error
+			afterGrant = after.lastGrantID
+		}
+		tr.mu.RUnlock()
+		if afterStatus != "PENDING" || afterGrant != "g-r26-2" {
+			t.Fatalf("stale wake corrupted test state: status=%q err=%q lastGrantID=%q", afterStatus, afterErr, afterGrant)
+		}
+	})
+
+	t.Run("issueGrantForRemoteSlot_propagates_markTestPending_error_on_quota_exceeded", func(t *testing.T) {
+		baseStore := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r26-quota-err.db"))
+		injectedErr := errors.New("simulated pending transition failure")
+		store := &r26QuotaPendingFailStore{wp32LaunchSlotStore: baseStore, pendingErr: injectedErr}
+		l := newExecutionLeadership(store, "ctrl-r26-quota")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(2, NewHub(), store, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.projectStore = store
+		tr.scenarioStore = store
+
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		mt := &ManagedTest{
+			ID:             "t-r26-quota-err",
+			RefKey:         "ref-r26-quota-err",
+			ProjectID:      storage.DefaultProjectID,
+			Name:           "R26 Quota Err",
+			Status:         "QUEUED",
+			placementState: "unbound",
+			CreatedAt:      now,
+			Groups:         []TestGroup{{Name: "g1", VUsers: 1}},
+			groupSpecs:     []engine.GroupConfig{{Name: "g1", VUsers: 1, Script: &dsl.Script{ID: "s-r26", Name: "S", ProjectID: storage.DefaultProjectID}}},
+		}
+		if err := store.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name, Status: "QUEUED",
+			TotalVUsers: 1, Duration: 60, StartTime: now, Groups: []any{map[string]any{"name": "g1", "vusers": 1}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.tests[mt.ID] = mt
+		tr.mu.Unlock()
+
+		grantReq, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), mt.ID, slotPlacementCandidate{Slot: 1, OwnerID: "w1", Generation: 1}, StartTestOptions{}, term)
+		if grantReq != nil || grantErr == nil {
+			t.Fatalf("expected non-nil error when markTestPending fails after TestQuotaExceededError, got grant=%v err=%v", grantReq, grantErr)
+		}
+		if !errors.Is(grantErr, errStartAdmissionEvidenceStale) {
+			t.Fatalf("expected retryable classified error wrapping %v, got %v", injectedErr, grantErr)
+		}
+		tr.mu.RLock()
+		cur := tr.tests[mt.ID]
+		status := ""
+		if cur != nil {
+			status = cur.Status
+		}
+		tr.mu.RUnlock()
+		if status != "QUEUED" {
+			t.Fatalf("expected rolled-back QUEUED status, got %q", status)
+		}
+	})
+
+	t.Run("slotGeneratorBackoffKind_skips_slot0_and_earliestRemaining_skips_podCapacityOnly", func(t *testing.T) {
+		tr := NewTestRunner(2, NewHub(), nil)
+		tr.scaleOutEnabled = true
+		tr.scaleOutMaxSlots = 2
+		tr.slotCandidateProvider = func(context.Context) ([]slotPlacementCandidate, int, error) {
+			return []slotPlacementCandidate{{Slot: 0, OwnerID: "primary", Generation: 1}}, 0, nil
+		}
+		tr.setSlotGeneratorWaitBackoff(0)
+		active, podOnly := tr.slotGeneratorBackoffKind(0, time.Now().UTC())
+		if !active || podOnly {
+			t.Fatalf("expected slot 0 backoff active=true podOnly=false, got (%v, %v)", active, podOnly)
+		}
+		tr.mu.Lock()
+		tr.tests["t-r26-slot0"] = &ManagedTest{ID: "t-r26-slot0", ProjectID: storage.DefaultProjectID, Status: "PENDING"}
+		tr.mu.Unlock()
+		sel, selErr := tr.selectEligibleSlotForTest(context.Background(), "t-r26-slot0", StartTestOptions{}, true)
+		if selErr != nil {
+			t.Fatal(selErr)
+		}
+		if sel.Candidate != nil || !sel.AllCandidatesInBackoff || !sel.AllCandidatesInGeneratorBackoff {
+			t.Fatalf("expected slot 0 backoff to skip slot 0 cleanly, got %+v", sel)
+		}
+
+		// Pod-capacity-only backoff must not show up in earliestSlotGeneratorWaitBackoffRemaining.
+		tr.clearSlotGeneratorWaitBackoff(-1)
+		tr.setSlotPodCapacityWaitBackoff(1)
+		if rem, found := tr.earliestSlotGeneratorWaitBackoffRemaining(time.Now().UTC()); found {
+			t.Fatalf("expected earliestSlotGeneratorWaitBackoffRemaining to skip podCapacityOnly slot 1, got rem=%v found=%v", rem, found)
+		}
+		tr.setSlotGeneratorWaitBackoff(2)
+		if rem, found := tr.earliestSlotGeneratorWaitBackoffRemaining(time.Now().UTC()); !found || rem <= 0 {
+			t.Fatalf("expected earliestSlotGeneratorWaitBackoffRemaining to return slot 2 generator backoff, got rem=%v found=%v", rem, found)
+		}
+	})
+
+	t.Run("sync_deferral_reason_preserved_across_queue_refresh", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r26-defer-reason.db"))
+		l := newExecutionLeadership(store, "ctrl-r26-reason")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(2, NewHub(), store, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.projectStore = store
+		tr.scenarioStore = store
+
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		mt := &ManagedTest{
+			ID:             "t-r26-defer-reason",
+			RefKey:         "ref-r26-defer-reason",
+			ProjectID:      storage.DefaultProjectID,
+			Name:           "R26 Defer Reason",
+			Status:         "PENDING",
+			PendingSince:   &now,
+			placementState: "unbound",
+			CreatedAt:      now,
+			Groups:         []TestGroup{{Name: "g1", VUsers: 1}},
+		}
+		if err := store.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name, Status: "PENDING",
+			PendingSince: &now, TotalVUsers: 1, Duration: 60, StartTime: now,
+			Groups: []any{map[string]any{"name": "g1", "vusers": 1}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.tests[mt.ID] = mt
+		tr.mu.Unlock()
+
+		reason := formatPendingPromotionDeferralReason(errNoUsableGenerator.Error())
+		if !pendingPromotionReasonMustRemainVisible(reason) {
+			t.Fatalf("expected formatted reason %q to remain visible", reason)
+		}
+		if err := tr.deferPendingPromotionGateWithTerm(mt.ID, reason, term); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.refreshPendingQueueMetadataWithTimeslotsLocked(time.Now().UTC(), nil, nil, nil)
+		gotReason := tr.tests[mt.ID].PendingReason
+		tr.mu.Unlock()
+		if !strings.Contains(gotReason, errNoUsableGenerator.Error()) {
+			t.Fatalf("expected refreshed PendingReason to retain generator reason, got %q", gotReason)
+		}
+	})
+
+	t.Run("long_peer_and_artifact_write_deadlines_honor_upload_floors", func(t *testing.T) {
+		t.Setenv("APEXLOAD_ARCHIVE_MATERIALIZATION_TIMEOUT", "10s")
+		wantPeerFloor := largeUploadReadWindow + harImportProcessingTimeout + 15*time.Second
+		if got := effectiveLongPeerWindow(); got < wantPeerFloor {
+			t.Fatalf("effectiveLongPeerWindow() = %v, want >= %v even when archive timeout is 10s", got, wantPeerFloor)
+		}
+		rec := &archiveDeadlineRecorder{}
+		started := time.Now()
+		clearArchiveWriteDeadline(rec)
+		wantArtifactMin := started.Add(largeUploadReadWindow + largeUploadWriteGrace - time.Second)
+		if rec.deadline.Before(wantArtifactMin) {
+			t.Fatalf("clearArchiveWriteDeadline deadline = %v, want >= %v even when archive timeout is 10s", rec.deadline, wantArtifactMin)
+		}
+	})
+}

@@ -107,7 +107,7 @@ func (tr *TestRunner) isSlotPodCapacityBackoff(slot int, now time.Time) bool {
 }
 
 func (tr *TestRunner) slotGeneratorBackoffKind(slot int, now time.Time) (active bool, podCapacityOnly bool) {
-	if tr == nil || slot < 1 {
+	if tr == nil || slot < 0 {
 		return false, false
 	}
 	tr.slotPlacementMu.Lock()
@@ -142,6 +142,9 @@ func (tr *TestRunner) earliestSlotGeneratorWaitBackoffRemaining(now time.Time) (
 		if !now.Before(until) {
 			delete(tr.generatorWaitBackoffUntil, slot)
 			delete(tr.generatorWaitBackoffCapacityOnly, slot)
+			continue
+		}
+		if tr.generatorWaitBackoffCapacityOnly != nil && tr.generatorWaitBackoffCapacityOnly[slot] {
 			continue
 		}
 		rem := until.Sub(now)

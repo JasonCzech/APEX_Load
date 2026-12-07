@@ -1121,6 +1121,9 @@ func isWebSocketUpgradeRequest(r *http.Request) bool {
 
 func effectiveLongPeerWindow() time.Duration {
 	window := forwardedPeerWriteMinWindow
+	if uploadAndProcessWindow := largeUploadReadWindow + harImportProcessingTimeout + 15*time.Second; uploadAndProcessWindow > window {
+		window = uploadAndProcessWindow
+	}
 	if archiveWindow := configuredArchiveMaterializationTimeout() + 15*time.Second; archiveWindow > window {
 		window = archiveWindow
 	}
@@ -1543,6 +1546,9 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 			}
 			res.Header.Del(ownerMismatchHeader)
 			deduplicatePeerResponseHeaders(w.Header(), res.Header)
+			if isLongForwardedSyncRouteForMethod(method, routeKey) {
+				extendLongSyncWriteDeadline(w, r)
+			}
 			responseCommitted = true
 			return nil
 		},

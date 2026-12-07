@@ -365,6 +365,7 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	} else if current == nil || (current.cancel == nil && current.executionCtx == nil && (!ownedRecordSlot || !runAdoptionPassInFlightLocked(current))) {
 		prevOwnerSlot := -1
 		if current != nil {
+			preserveLastGrantIDLocked(managed, current, record)
 			prevOwnerSlot = managedTestEffectiveOwnerSlot(current)
 			tr.removeRefKeyLocked(current.RefKey)
 			tr.forgetRunSnapshotWriteStateLocked(managed.ID)
@@ -1365,6 +1366,7 @@ func cloneManagedTestFieldsLocked(test *ManagedTest) *ManagedTest {
 	cloned.Continuity = runContinuityStatusLocked(test)
 	cloned.EvacuationQuarantine = runEvacuationQuarantineStatusLocked(test)
 	cloned.continuityFailovers = append([]RunFailover(nil), test.continuityFailovers...)
+	cloned.grantHistory = append([]string(nil), test.grantHistory...)
 	cloned.http3Preflight = cloneHTTP3Preflight(test.http3Preflight)
 	cloned.TrafficProfile = cloneTrafficProfile(test.TrafficProfile)
 	cloned.RuntimeSettings = cloneRuntimeSettings(test.RuntimeSettings)

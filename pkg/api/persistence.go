@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1248,6 +1249,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		}
 		prevOwnerSlot := -1
 		if currentOK && current != nil {
+			preserveLastGrantIDLocked(managedTest, current, record)
 			prevOwnerSlot = managedTestEffectiveOwnerSlot(current)
 			tr.removeRefKeyLocked(current.RefKey)
 			tr.forgetRunSnapshotWriteStateLocked(record.ID)
@@ -1600,9 +1602,10 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	current.grantOwnerID = stored.grantOwnerID
 	current.grantGeneration = stored.grantGeneration
 	current.grantID = stored.grantID
-	if strings.TrimSpace(stored.grantID) != "" {
-		current.lastGrantID = stored.grantID
+	if len(current.grantHistory) == 0 && strings.TrimSpace(current.lastGrantID) != "" {
+		current.grantHistory = []string{strings.TrimSpace(current.lastGrantID)}
 	}
+	recordObservedGrantIDLocked(current, stored.grantID)
 	current.reservedVUsers = stored.reservedVUsers
 	current.durableExecutionGeneration = stored.durableExecutionGeneration
 	current.initialArchiveProvenance = decodeStoredInitialProvenance(stored.initialArchiveProvenance)
@@ -1612,6 +1615,64 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 		current.ImportedFrom = cloneRunArchiveImportProvenance(stored.ImportedFrom)
 	}
 	current.Error = stored.Error
+}
+
+const maxObservedGrantHistory = 32
+
+func recordObservedGrantIDLocked(test *ManagedTest, grantID string) {
+	if test == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(grantID)
+	if trimmed == "" {
+		return
+	}
+	if len(test.grantHistory) == 0 && strings.TrimSpace(test.lastGrantID) != "" {
+		test.grantHistory = append(test.grantHistory, strings.TrimSpace(test.lastGrantID))
+	}
+	if slices.Contains(test.grantHistory, trimmed) {
+		if strings.TrimSpace(test.lastGrantID) == "" && len(test.grantHistory) > 0 {
+			test.lastGrantID = test.grantHistory[len(test.grantHistory)-1]
+		}
+		return
+	}
+	if len(test.grantHistory) >= maxObservedGrantHistory {
+		copy(test.grantHistory, test.grantHistory[1:])
+		test.grantHistory[len(test.grantHistory)-1] = trimmed
+	} else {
+		test.grantHistory = append(test.grantHistory, trimmed)
+	}
+	test.lastGrantID = trimmed
+}
+
+func preserveLastGrantIDLocked(next, prev *ManagedTest, record *storage.TestRecord) {
+	if next == nil || prev == nil || record == nil {
+		return
+	}
+	if !sameStoredTestIncarnation(prev, record) || next.durableExecutionGeneration < prev.durableExecutionGeneration {
+		return
+	}
+	var history []string
+	for _, gid := range prev.grantHistory {
+		if trimmed := strings.TrimSpace(gid); trimmed != "" && !slices.Contains(history, trimmed) {
+			history = append(history, trimmed)
+		}
+	}
+	if prevLast := strings.TrimSpace(prev.lastGrantID); prevLast != "" && !slices.Contains(history, prevLast) {
+		history = append(history, prevLast)
+	}
+	if prevCur := strings.TrimSpace(prev.grantID); prevCur != "" && !slices.Contains(history, prevCur) {
+		history = append(history, prevCur)
+	}
+	if len(history) > maxObservedGrantHistory {
+		history = history[len(history)-maxObservedGrantHistory:]
+	}
+	if len(history) == 0 {
+		return
+	}
+	next.grantHistory = append([]string(nil), history...)
+	next.lastGrantID = history[len(history)-1]
+	recordObservedGrantIDLocked(next, record.GrantID)
 }
 
 func (tr *TestRunner) reconcileStoredActiveTest(test *ManagedTest) error {
@@ -1862,9 +1923,7 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 	managedTest.grantOwnerID = record.GrantOwnerID
 	managedTest.grantGeneration = record.GrantGeneration
 	managedTest.grantID = record.GrantID
-	if strings.TrimSpace(record.GrantID) != "" {
-		managedTest.lastGrantID = record.GrantID
-	}
+	recordObservedGrantIDLocked(managedTest, record.GrantID)
 	managedTest.reservedVUsers = record.ReservedVUsers
 	managedTest.durableExecutionGeneration = record.ExecutionGeneration
 	managedTest.TelemetryAcceptancePolicyID = record.TelemetryAcceptancePolicyID
