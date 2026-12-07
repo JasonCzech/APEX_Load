@@ -2476,7 +2476,7 @@ describe('MonitoringPage', () => {
     expect(container.querySelector('.run-calendar-detail-panel')?.className).not.toContain('collapsed')
 
     const openButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find(button => button.textContent === 'Open Test')
+      .find(button => button.textContent === 'Open test')
     expect(openButton).not.toBeUndefined()
 
     await act(async () => {
@@ -3263,6 +3263,20 @@ describe('MonitoringPage', () => {
       timeslotsAction?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     })
     expect(container.querySelector('[data-testid="monitoring-card-help"]')?.textContent).toContain('Run Calendar')
+
+    await clickMonitorTab('Telemetry')
+    await flushAsyncWork()
+    const apmSummary = container.querySelector<HTMLElement>('[data-card-id="apm-integrations"] details > summary')
+    await act(async () => {
+      apmSummary?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="monitoring-card-help"]')?.textContent).toContain('APM Profiles')
+
+    const packsRegion = container.querySelector<HTMLElement>('[data-card-id="monitor-packs"] [role="region"][tabindex="0"]')
+    await act(async () => {
+      packsRegion?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="monitoring-card-help"]')?.textContent).toContain('Monitor Packs')
   })
 
   it('clears fleet-config when canManageSystem drops and syncs tel-evidence across live globalObservers changes', async () => {

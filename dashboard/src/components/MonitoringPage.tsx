@@ -2489,6 +2489,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
             ) : activeVisibleCards.map(card => {
               const isFullWidthCard =
                 card.id === 'threshold-alerts'
+                || (card.id === 'production-readiness' && activeCategoryId === 'alerts')
                 || card.id === 'run-monitor-sources'
                 || card.id === 'monitor-packs'
                 || card.id === 'collectors'
@@ -3100,7 +3101,7 @@ function RunCalendarPanel({
 
           <div className="monitor-calendar-options">
             <span>Display timezone: {Intl.DateTimeFormat().resolvedOptions().timeZone}</span>
-            <label><input type="checkbox" checked={showQueued} onChange={event => onShowQueuedChange(event.target.checked)} /> Show queued runs</label>
+            <label className="run-calendar-checkbox"><input type="checkbox" checked={showQueued} onChange={event => onShowQueuedChange(event.target.checked)} /> Show queued runs</label>
             {onScheduleForDate && <button type="button" className="btn btn-primary btn-sm" onClick={() => onScheduleForDate(formatDatetimeLocalValue(new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate(), 9)))}>Schedule run</button>}
           </div>
           <p className="monitor-hint">Counts reflect this range and filter. Cron, Ad-hoc and Plans count runs, Upcoming counts runs a schedule or plan will start, and Current (queued to stopping) is part of the runs. Bookings reserve capacity; scheduling a run creates work.</p>
@@ -3220,7 +3221,7 @@ function RunCalendarPanel({
                 <div className="run-calendar-detail-actions">
                   <button type="button" className="btn btn-secondary btn-sm" onClick={onCloseDetails}>Close</button>
                   {canOpenSelectedTest && (
-                    <button type="button" className="btn btn-primary btn-sm" onClick={onOpenSelectedTest}>Open Test</button>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={onOpenSelectedTest}>Open test</button>
                   )}
                 </div>
               </div>

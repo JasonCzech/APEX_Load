@@ -4533,6 +4533,29 @@
   flex-shrink: 0;
 }
 
+.run-calendar-detail-icon-actions .btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.run-calendar-detail-icon-actions .btn-icon:hover {
+  background: var(--bg-hover);
+}
+
+.run-calendar-detail-icon-actions .btn-icon:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .run-calendar-source {
   color: var(--text-muted);
   font-size: 11px;

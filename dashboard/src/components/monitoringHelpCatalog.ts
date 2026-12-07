@@ -407,10 +407,10 @@ export function resolveMonitoringFieldFromEventTarget(target: EventTarget | null
 
   if (actionEl) return null
 
-  const formControl = target.closest<HTMLElement>('input, select, textarea')
-  if (!formControl) return null
+  const focusableMonitorTarget = target.closest<HTMLElement>('input, select, textarea, summary, [role="region"][tabindex="0"]')
+  if (!focusableMonitorTarget) return null
 
-  const owningCard = formControl.closest<HTMLElement>('[data-card-id]')
+  const owningCard = focusableMonitorTarget.closest<HTMLElement>('[data-card-id]')
   if (owningCard?.dataset.cardId && MONITORING_CARD_HELP[owningCard.dataset.cardId]) {
     return { key: owningCard.dataset.cardId }
   }

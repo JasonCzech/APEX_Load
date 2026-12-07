@@ -14,7 +14,10 @@
 .monitor-advisories > div > span { flex: 1; }
 .monitoring-topbar-advisory { cursor: pointer; font: inherit; }
 .monitor-calendar-options { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
-.monitor-calendar-options label { display: inline-flex; align-items: center; gap: 6px; }
+.monitor-calendar-options label,
+.run-calendar-checkbox { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; cursor: pointer; }
+.monitor-card details > summary { min-height: 24px; cursor: pointer; }
+.monitor-card .monitor-body details:not(.monitor-healthy-services-disclosure) > summary { display: inline-flex; align-items: center; gap: 6px; }
 button.run-calendar-more { cursor: pointer; min-height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-secondary); color: var(--text-primary); }
 .monitor-workflow-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .monitor-workflow-actions label { display: flex; align-items: center; gap: 6px; }
