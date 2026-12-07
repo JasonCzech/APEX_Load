@@ -23,7 +23,10 @@
 .capture-form-grid fieldset > button { grid-column: 1 / -1; justify-self: start; }
 .capture-form-grid .capture-metric-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 10px; margin-bottom: 12px; grid-column: 1 / -1; }
 .capture-connections .capture-setup-help { background: var(--bg-secondary); padding: 16px; border-radius: 8px; margin: 16px 0; }
-.capture-connections .capture-connection-row { border: 1px solid var(--border); padding: 16px; border-radius: 8px; margin-bottom: 16px; }
+.capture-connection-list { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.capture-connection-list-bounded { max-block-size: 280px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-right: 4px; }
+.capture-connection-list-bounded:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 6px; }
+.capture-connections .capture-connection-row { border: 1px solid var(--border); padding: 16px; border-radius: 8px; margin-bottom: 0; }
 .capture-connections .capture-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0; grid-column: 1 / -1; }
 .capture-connections [role="group"] { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-basis: 100%; }
 .capture-connections [role="group"] p { flex-basis: 100%; margin: 4px 0; }

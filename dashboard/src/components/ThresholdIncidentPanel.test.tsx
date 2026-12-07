@@ -68,3 +68,29 @@ it('ignores a delayed response from the previous project', async()=>{
  expect(container.textContent).not.toContain('Checkout')
  expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Acknowledge')).toBe(false)
 })
+
+it('contains incidents inside a keyboard-scrollable region, formats decimal metrics cleanly, and pins range and pagination outside the scroller', async () => {
+ const longFloatIncident: Incident = {
+  ...incident,
+  id: 'float-1',
+  severity: 'warning',
+  active: false,
+  payload: { metric: 'throughput_rps', value: 42.134632792160794, threshold: 50, transaction: 'Login' },
+ }
+ vi.mocked(request).mockResolvedValue({ ...base, incidents: [longFloatIncident], active_count: 0 })
+ await act(async () => root.render(<Panel projectId="p" canManage onHealth={vi.fn()} onSelectTest={vi.fn()} />))
+
+ const historySection = container.querySelector('.monitor-incident-history')!
+ expect(historySection.querySelector('details')).toBeNull()
+ const scrollRegion = historySection.querySelector<HTMLElement>('.monitor-alert-history-scroll[role="region"][tabindex="0"]')
+ expect(scrollRegion).not.toBeNull()
+ expect(scrollRegion?.textContent).toContain('42.13 / threshold 50')
+ expect(scrollRegion?.textContent).not.toContain('42.13463279')
+
+ const pagination = historySection.querySelector<HTMLElement>('.monitor-incident-pagination')
+ expect(pagination).not.toBeNull()
+ expect(scrollRegion?.contains(pagination)).toBe(false)
+ expect(pagination?.textContent).toContain('Showing 1–1')
+ expect(pagination?.textContent).toContain('Newer incidents')
+ expect(pagination?.textContent).toContain('Older incidents')
+})

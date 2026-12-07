@@ -620,5 +620,6 @@ describe('MonitoringCollectorsCard', () => {
 			expect(container.querySelector(`button[aria-label="Rotate token for collector ${label}"]`)).toBeTruthy()
 			expect(container.querySelector(`button[aria-label="Delete collector ${label}"]`)).toBeTruthy()
 		}
+		expect(container.querySelector('.pp-list[role="region"][tabindex="0"][aria-label="Registered monitoring collectors"]')).toBeTruthy()
 	})
 })

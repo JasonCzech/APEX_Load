@@ -32,6 +32,8 @@
 .analysis-workspace input[type="file"] { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
 .analysis-workspace input[type="file"]::file-selector-button { margin-right: 8px; padding: 5px 12px; border: 1px solid var(--accent-border); border-radius: var(--radius-control); background: var(--accent-soft); color: var(--accent-text); font: inherit; font-weight: 600; cursor: pointer; }
 :where(.analysis-workspace) small { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.run-monitor-source-scroll { max-block-size: 280px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-right: 4px; }
+.run-monitor-source-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 6px; }
 .run-monitor-source-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .run-monitor-source-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .analysis-measure { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; width: 100%; padding-top: 8px; border-top: 1px solid var(--border-subtle, var(--border)); }

@@ -496,7 +496,7 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
       ) : collectors.length === 0 ? (
         <EmptyState title="No monitoring collectors yet." hint="Collectors are restricted-network agents that report scoped metric packs." />
       ) : (
-        <div className="pp-list">
+        <div className="pp-list" tabIndex={0} role="region" aria-label="Registered monitoring collectors">
           {collectors.map(collector => {
             const collectorLabel = collectorLabels.get(collector.id) ?? (collector.name.trim() || collector.id)
             return (
@@ -759,7 +759,7 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
               {metrics.snapshot.packs.length === 0 ? (
                 <EmptyState title="No metrics ingested yet." hint="Run the collector agent to push a heartbeat." />
               ) : (
-                <div className="pp-list">
+                <div className="pp-list" tabIndex={0} role="region" aria-label="Latest captured collector metrics">
                   {metrics.snapshot.packs.map(pack => (
                     <div className="pp-row" key={pack.pack}>
                       <div className="pp-row-main">

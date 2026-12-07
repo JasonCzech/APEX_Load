@@ -513,7 +513,7 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
       ) : timeslots.length === 0 ? (
         <EmptyState title="No capacity reservations yet." hint="Reserve a future window of generator capacity for a planned run." />
       ) : (
-        <div className="pp-list">
+        <div className="pp-list" tabIndex={0} role="region" aria-label="Capacity reservations">
           {timeslots.map(slot => {
             const labels = slotLabels.get(slot.id) ?? {
               windowLabel: `${fmt(slot.start_at, slot.timezone)} → ${fmt(slot.end_at, slot.timezone)}`,

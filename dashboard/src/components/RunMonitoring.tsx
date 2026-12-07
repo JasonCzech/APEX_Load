@@ -144,7 +144,11 @@ export function RunMonitorSources({
     <p className="monitor-status-note">Sources are captured when a run starts. Edits apply to subsequent runs. Collection continues through pauses.</p>
     {(error || fetchError) && <p className="form-error" role="alert">{error || fetchError}</p>}
     {draft.id && draft.management_scope && <ManagementCollectionState key={`${projectId}:${draft.id}`} projectId={projectId} sourceId={draft.id} canManage={canManage} />}
-    {sources.length > 0 && <ul className="run-monitor-source-list">{sources.map(source => <li key={source.id}>{source.name} · {source.pack} · revision {source.revision} · {source.enabled ? 'enabled' : 'disabled'} {canManage && <button type="button" className="btn btn-secondary btn-sm" disabled={busy || source.pack === 'appdynamics'} onClick={() => setDraft(source)}>Edit {source.name}</button>}</li>)}</ul>}
+    {sources.length > 0 && (
+      <div className="run-monitor-source-scroll" tabIndex={0} role="region" aria-label="Saved run monitor sources">
+        <ul className="run-monitor-source-list">{sources.map(source => <li key={source.id}>{source.name} · {source.pack} · revision {source.revision} · {source.enabled ? 'enabled' : 'disabled'} {canManage && <button type="button" className="btn btn-secondary btn-sm" disabled={busy || source.pack === 'appdynamics'} onClick={() => setDraft(source)}>Edit {source.name}</button>}</li>)}</ul>
+      </div>
+    )}
     {canManage && <fieldset disabled={busy}>
       <legend>{draft.id ? 'Edit source' : 'New source'}</legend>
       <label>Name (required)<input value={draft.name} maxLength={256} required aria-required="true" onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>

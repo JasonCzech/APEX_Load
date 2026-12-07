@@ -795,6 +795,15 @@ describe('TimeslotsPanel', () => {
 		expect(links).toHaveLength(2)
 		expect(links.every(link => link.classList.contains('related-link'))).toBe(true)
 	})
+
+	it('renders reservations inside a keyboard-scrollable region', async () => {
+		capacityApiMock.listTimeslots.mockResolvedValue({ timeslots: [slot({ approval_state: 'pending' })], count: 1 })
+		await act(async () => {
+			root.render(<TimeslotsPanel projectId="proj-a" canManage />)
+		})
+		await flush()
+		expect(container.querySelector('.pp-list[role="region"][tabindex="0"][aria-label="Capacity reservations"]')).not.toBeNull()
+	})
 })
 
 async function flushFocus() {

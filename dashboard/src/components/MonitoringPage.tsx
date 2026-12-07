@@ -1606,7 +1606,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
                 <span className="monitor-label">Fields</span>
                 <span className="monitor-value">{apmProfiles.generic_correlation.correlation_fields.slice(0, 4).join(', ')}</span>
               </div>
-              <div className="monitor-scroll-area">
+              <div className="monitor-scroll-area" tabIndex={0} role="region" aria-label="Supported APM integration profiles">
                 <div className="monitor-warning-list">
                   {apmProfiles.profiles.map(profile => (
                     <details key={profile.id}>
@@ -1673,7 +1673,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
                   <span className="telemetry-summary-label">Total</span>
                 </div>
               </div>
-              <div className="monitor-scroll-area">
+              <div className="monitor-scroll-area" tabIndex={0} role="region" aria-label="Infrastructure monitor packs">
                 <div className="monitor-warning-list">
                   {monitorPacks.packs.map(pack => (
                     <details key={pack.id}><summary>{pack.name}: {monitorPackStatusLabel(pack.status)}</summary><p>{pack.signals.join(', ')}</p><ul>{pack.setup_actions?.map(action => <li key={action}>{action}</li>)}</ul></details>
@@ -1904,7 +1904,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
                 : generators.length ? 'No fleet placement alerts detected from live generator inventory.' : 'No generator inventory available for fleet alert evaluation.'}
             </p>
           ) : (
-            <div className="monitor-scroll-area">
+            <>
               {fleetAlertActionError && <p className="monitor-action-message text-danger">{fleetAlertActionError}</p>}
               {fleetAlertList.length > FLEET_ALERT_PAGE && (
                 <div className="fleet-alert-filters" role="search" aria-label="Filter fleet alerts">
@@ -1914,32 +1914,39 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
                   <span role="status">Showing {visibleFleetAlerts.length} of {filteredFleetAlerts.length} matching ({fleetAlertList.length} total)</span>
                 </div>
               )}
-              {fleetAlertList.length > FLEET_ALERT_PAGE && filteredFleetAlerts.length === 0 && <p className="monitor-hint">No alerts match these filters.</p>}
-              <div className="monitor-warning-list">
-                {(fleetAlertList.length > FLEET_ALERT_PAGE ? visibleFleetAlerts : fleetAlertList).map(alert => (
-                  <div key={alert.id || `${alert.type}:${alert.target}`} className="monitor-warning-row">
-                    <p className={alert.severity === 'danger' ? 'text-danger' : ''}>
-                      {alert.summary}
-                      {alert.acknowledged ? <span className="monitor-alert-ack">acknowledged</span> : null}
-                    </p>
-                    {canManageSystem && alert.id ? (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={fleetAlertActionBusy === alert.id}
-                        onClick={() => void toggleFleetAlertAck(alert)}
-                        aria-label={`${alert.acknowledged ? 'Clear acknowledgement of' : 'Acknowledge'} ${alert.target || alert.summary}`}
-                      >
-                        {fleetAlertActionBusy === alert.id ? 'Saving…' : alert.acknowledged ? 'Clear' : 'Ack'}
-                      </button>
-                    ) : null}
+              {fleetAlertList.length > FLEET_ALERT_PAGE && filteredFleetAlerts.length === 0 ? (
+                <p className="monitor-hint">No alerts match these filters.</p>
+              ) : (
+                <div className="monitor-scroll-area" tabIndex={0} role="region" aria-label="Fleet alerts list">
+                  <div className="monitor-warning-list">
+                    {(fleetAlertList.length > FLEET_ALERT_PAGE ? visibleFleetAlerts : fleetAlertList).map(alert => (
+                      <div key={alert.id || `${alert.type}:${alert.target}`} className="monitor-warning-row">
+                        <p className={alert.severity === 'danger' ? 'text-danger' : ''}>
+                          {alert.summary}
+                          {alert.acknowledged ? <span className="monitor-alert-ack">acknowledged</span> : null}
+                        </p>
+                        {canManageSystem && alert.id ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={fleetAlertActionBusy === alert.id}
+                            onClick={() => void toggleFleetAlertAck(alert)}
+                            aria-label={`${alert.acknowledged ? 'Clear acknowledgement of' : 'Acknowledge'} ${alert.target || alert.summary}`}
+                          >
+                            {fleetAlertActionBusy === alert.id ? 'Saving…' : alert.acknowledged ? 'Clear' : 'Ack'}
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-              {fleetAlertList.length > FLEET_ALERT_PAGE && visibleFleetAlerts.length < filteredFleetAlerts.length && (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFleetAlertFilter(current => ({ ...current, limit: current.limit + FLEET_ALERT_PAGE }))}>Show {Math.min(FLEET_ALERT_PAGE, filteredFleetAlerts.length - visibleFleetAlerts.length)} more</button>
+                </div>
               )}
-            </div>
+              {fleetAlertList.length > FLEET_ALERT_PAGE && visibleFleetAlerts.length < filteredFleetAlerts.length && (
+                <div className="monitor-inline-link-row">
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFleetAlertFilter(current => ({ ...current, limit: current.limit + FLEET_ALERT_PAGE }))}>Show {Math.min(FLEET_ALERT_PAGE, filteredFleetAlerts.length - visibleFleetAlerts.length)} more</button>
+                </div>
+              )}
+            </>
           )}
         </div>
       ),

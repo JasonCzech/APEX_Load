@@ -1103,6 +1103,13 @@ describe('MonitoringPage', () => {
     expect(ackButtons()).toHaveLength(25)
     expect(new Set(ackButtons().map(button => button.getAttribute('aria-label'))).size).toBe(25)
     expect(container.textContent).toContain('Showing 25 of 30 matching')
+    const fleetAlertsScroll = container.querySelector<HTMLElement>('[data-card-id="fleet-alerts"] .monitor-scroll-area[role="region"][tabindex="0"]')
+    const fleetAlertFilters = container.querySelector<HTMLElement>('[aria-label="Filter fleet alerts"]')
+    expect(fleetAlertsScroll).not.toBeNull()
+    expect(fleetAlertsScroll?.contains(fleetAlertFilters)).toBe(false)
+    const showMoreBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Show 5 more')
+    expect(showMoreBtn).toBeDefined()
+    expect(fleetAlertsScroll?.contains(showMoreBtn!)).toBe(false)
     const severity = container.querySelector('[aria-label="Filter fleet alerts"] select') as HTMLSelectElement
     await act(async () => { severity.value = 'danger'; severity.dispatchEvent(new Event('change', { bubbles: true })) })
     expect(ackButtons()).toHaveLength(5)
@@ -3424,6 +3431,9 @@ describe('MonitoringPage', () => {
     expect(guideLinks[0]?.getAttribute('href')).toContain('projectId=project-1')
     expect(guideLinks[0]?.getAttribute('href')).toContain('applicationId=app-9')
     expect(guideLinks[0]?.getAttribute('href')).toContain('releaseId=rel-2')
+    expect(apmCard?.querySelector('.monitor-scroll-area[role="region"][tabindex="0"][aria-label="Supported APM integration profiles"]')).not.toBeNull()
+    const packsCard = container.querySelector('[data-card-id="monitor-packs"]')
+    expect(packsCard?.querySelector('.monitor-scroll-area[role="region"][tabindex="0"][aria-label="Infrastructure monitor packs"]')).not.toBeNull()
 
     await clickMonitorTab('Fleet')
     await flushAsyncWork()
