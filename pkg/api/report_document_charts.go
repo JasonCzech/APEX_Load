@@ -34,6 +34,8 @@ type reportDocumentChartSpec struct {
 	Stacks      []reportChartStack
 	HighlightAt float64
 	Height      int
+	// Bands shade a line chart's breach windows (EX5.3).
+	Bands []reportChartBand
 }
 
 type reportDocumentChart struct {
@@ -77,11 +79,16 @@ func reportDocumentChartSpecs(report *RunArchiveReport) []reportDocumentChartSpe
 				break
 			}
 		}
+		bands := reportBreachBands(report)
 		if completeP95 {
-			specs = append(specs, base("response-time", "Response time (P95, ms)", "ms", reportChartSeries{Label: "p95 latency", Color: reportChartAccent, Values: series(func(p RunArchiveSummaryPoint) float64 { return p.P95Ms })}))
+			responseTime := base("response-time", "Response time (P95, ms)", "ms", reportChartSeries{Label: "p95 latency", Color: reportChartAccent, Values: series(func(p RunArchiveSummaryPoint) float64 { return p.P95Ms })})
+			responseTime.Bands = bands
+			specs = append(specs, responseTime)
 		}
+		errorRate := base("error-rate", "Error rate (%)", "%", reportChartSeries{Label: "Error %", Color: reportChartAccent2, Values: series(func(p RunArchiveSummaryPoint) float64 { return p.ErrorPct })})
+		errorRate.Bands = bands
 		specs = append(specs,
-			base("error-rate", "Error rate (%)", "%", reportChartSeries{Label: "Error %", Color: reportChartAccent2, Values: series(func(p RunArchiveSummaryPoint) float64 { return p.ErrorPct })}),
+			errorRate,
 			base("vusers", "Active VUsers", "VUsers", reportChartSeries{Label: "Active VUsers", Color: reportChartAccent, Values: series(func(p RunArchiveSummaryPoint) float64 { return float64(p.ActiveVUsers) })}),
 		)
 	}
@@ -161,7 +168,17 @@ var (
 	chartInk    = color.RGBA{31, 41, 51, 255}
 	chartMuted  = color.RGBA{91, 104, 117, 255}
 	chartBorder = color.RGBA{226, 232, 240, 255}
+	chartBand   = color.RGBA{253, 226, 226, 255}
 )
+
+// reportChartPointCount is the longest series' length: the x axis's points.
+func reportChartPointCount(series []reportChartSeries) int {
+	count := 0
+	for _, s := range series {
+		count = max(count, len(s.Values))
+	}
+	return count
+}
 
 func rasterizeReportChart(spec reportDocumentChartSpec, regular, bold font.Face) (reportDocumentChart, error) {
 	const scale = 2
@@ -215,6 +232,13 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 	}
 	if maxValue <= 0 {
 		maxValue = 1
+	}
+	if points := reportChartPointCount(spec.Series); points >= 2 {
+		for _, band := range spec.Bands {
+			x1 := left + int(band.From*float64(right-left)/float64(points-1))
+			x2 := left + int(band.To*float64(right-left)/float64(points-1))
+			chartFillRect(img, x1, top, max(x2, x1+2*scale), bottom, chartBand)
+		}
 	}
 	for _, fraction := range []float64{0, 0.5, 1} {
 		y := bottom - int(fraction*float64(bottom-top))

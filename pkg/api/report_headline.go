@@ -10,60 +10,50 @@ import (
 // reportHeadlineMetrics is the metric population that every human-readable
 // report headline (HTML/PDF KPIs, summary strips, generated narratives) uses.
 //
-// It mirrors the dashboard's defaultReportPopulation/reportPopulationOverview
-// (dashboard/src/components/runReport/reportPresentation.ts), so a number in an
-// exported headline equals the on-screen KPI scorecard. The archive Overview
-// mixes actions with their enclosing named transactions and takes its peak
-// from successful transactions only, so headlines must not read it directly.
+// It is the population of the export's KPI set (reportSelectedKPIKey, EX5.1):
+// the analyst's choice, else the population the Run Results page opens on,
+// with named transactions read as script transactions when the archive tells
+// them apart from the automatic per-request rows. So a number in an exported
+// headline equals the page's KPI tile. The archive Overview mixes actions
+// with their enclosing named transactions and takes its peak from successful
+// transactions only, so headlines must not read it directly.
 type reportHeadlineMetrics struct {
+	// Population is the metric population ("action", "transaction",
+	// "unknown"; empty for an archive without populations); Key is the KPI
+	// set ("script" for script transactions).
 	Population string
+	Key        string
 	// Label names the population and window beside each headline number,
-	// e.g. "Requests / actions · whole run".
+	// e.g. "Transactions · whole run".
 	Label string
 	RunArchiveActionStats
+}
+
+// PopulationKey is the population a request names for this headline: the
+// KPI set ("script" for script transactions), or "" for an archive without
+// populations.
+func (h reportHeadlineMetrics) PopulationKey() string {
+	if h.Population == "" {
+		return ""
+	}
+	return h.Key
 }
 
 func reportHeadline(report *RunArchiveReport) reportHeadlineMetrics {
 	if report == nil {
 		return reportHeadlineMetrics{Label: "No archive records"}
 	}
-	if report.MetricPopulations != nil {
-		if sel := strings.TrimSpace(report.SelectedPopulation); sel == "action" || sel == "transaction" || sel == "unknown" {
-			if metrics, ok := report.MetricPopulations[sel]; ok && metrics.Transactions > 0 {
-				return reportHeadlineMetrics{
-					Population:            sel,
-					Label:                 reportPopulationLabel(sel) + " · whole run",
-					RunArchiveActionStats: metrics.RunArchiveActionStats,
-				}
-			}
-		}
-		for _, key := range []string{"action", "transaction", "unknown"} {
-			if metrics, ok := report.MetricPopulations[key]; ok && metrics.Transactions > 0 {
-				return reportHeadlineMetrics{
-					Population:            key,
-					Label:                 reportPopulationLabel(key) + " · whole run",
-					RunArchiveActionStats: metrics.RunArchiveActionStats,
-				}
-			}
-		}
+	source := reportKPIStatsFor(report, reportSelectedKPIKey(report))
+	population := source.Population
+	if report.MetricPopulations == nil {
+		// Archives written before populations existed only have the mixed overview.
+		population = ""
 	}
-	// Archives written before populations existed only have the mixed overview.
-	ov := report.Overview
 	return reportHeadlineMetrics{
-		Label: "Archive records (unclassified) · whole run",
-		RunArchiveActionStats: RunArchiveActionStats{
-			Transactions:  ov.Transactions,
-			Errors:        ov.Errors,
-			ErrorPct:      ov.ErrorPct,
-			AvgResponseMs: ov.AvgResponseMs,
-			MinResponseMs: ov.MinResponseMs,
-			MaxResponseMs: ov.MaxResponseMs,
-			PeakTPS:       ov.PeakTPS,
-			P50Ms:         ov.P50Ms,
-			P90Ms:         ov.P90Ms,
-			P95Ms:         ov.P95Ms,
-			P99Ms:         ov.P99Ms,
-		},
+		Population:            population,
+		Key:                   source.Key,
+		Label:                 source.Label + " · whole run",
+		RunArchiveActionStats: source.Stats,
 	}
 }
 
@@ -74,11 +64,23 @@ func reportPopulationActions(report *RunArchiveReport) (map[string]RunArchiveAct
 	if report.MetricPopulations == nil {
 		return report.ByAction, report.Overview.AvgResponseMs
 	}
-	pop := strings.TrimSpace(report.SelectedPopulation)
-	if pop == "" {
-		pop = reportHeadline(report).Population
-	}
+	// The rows of the population the headline reads (EX5.1): script
+	// transactions are the named-transaction rows that are not automatic
+	// per-request rows, averaged as the script-only totals are.
+	pop := reportSelectedKPIKey(report)
 	switch pop {
+	case reportKPIPopulationScript:
+		rows := make(map[string]RunArchiveActionStats, len(report.ByTransaction))
+		for name, stats := range report.ByTransaction {
+			if stats.Origin != archiveTransactionOriginAutoRequest {
+				rows[name] = stats
+			}
+		}
+		average := report.MetricPopulations["transaction"].AvgResponseMs
+		if scriptOnly := report.MetricPopulations["transaction"].ScriptOnly; scriptOnly != nil {
+			average = scriptOnly.AvgResponseMs
+		}
+		return rows, average
 	case "transaction":
 		if len(report.ByTransaction) > 0 || report.MetricPopulations["transaction"].Transactions > 0 {
 			return report.ByTransaction, report.MetricPopulations["transaction"].AvgResponseMs
@@ -104,10 +106,12 @@ func parseOptionalReportPopulation(w http.ResponseWriter, r *http.Request) (stri
 }
 
 // validReportPopulation reports whether pop names a selectable metric
-// population.
+// population. "script" is the page's collapsed Transactions (script
+// transactions only); "transaction" is every named-transaction row as
+// recorded, as an older link meant it.
 func validReportPopulation(pop string) bool {
 	switch pop {
-	case "action", "transaction", "unknown":
+	case "action", "transaction", "unknown", reportKPIPopulationScript:
 		return true
 	}
 	return false

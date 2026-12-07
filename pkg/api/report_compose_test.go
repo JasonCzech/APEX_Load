@@ -1057,6 +1057,10 @@ func TestComposeRouteRendersCapturedBlocks(t *testing.T) {
 	if !strings.Contains(html, "Dec 6, 2026, 12:00:00 PM UTC") {
 		t.Fatal("the header no longer states UTC")
 	}
+	// EX5.4: the composed export states its times in the viewer's zone and names it.
+	if !strings.Contains(html, "Times are in America/Chicago (CST); generated Dec 6, 2026, 12:00:00 PM UTC.") || !strings.Contains(html, "Dec 6, 2026, 6:00:00 AM CST") {
+		t.Fatal("the composed export does not state the viewer's zone")
+	}
 	for _, format := range []string{"pdf", "docx"} {
 		reply := composeHTTP(t, server, "/api/v1/tests/native/report/compose?format="+format, composeRequestBody(t, request), headers)
 		if reply.Code != http.StatusOK || reply.Body.Len() == 0 {

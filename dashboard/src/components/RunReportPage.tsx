@@ -110,6 +110,9 @@ import {
   alignBaselineTimeline,
   buildBaselineOverviewDiff,
   buildReportKpis,
+  breachWindowsAsTimeline,
+  reportKpiKey,
+  serverBreachWindows,
   markLostIntervals,
   mergeTimelineHistory,
   slaRowsForReport,
@@ -189,6 +192,18 @@ function archiveReadyTest(test: TestSummary | null, status: string): TestSummary
 }
 
 type VerdictDraft = { status: string; explanation: string }
+
+/**
+ * The population a saved narrative names: "Transactions" for script
+ * transactions; a "transaction" recorded before EX5 stated every row's
+ * figures, so it is named as an earlier population, never as a match.
+ */
+function narrativePopulationText(annotations: Pick<ReportAnnotations, 'narrative_population' | 'narrative_population_version'>): string {
+  const population = annotations.narrative_population ?? ''
+  if (population === 'script') return COLLAPSED_POPULATION_LABELS.transaction
+  if (population === 'transaction' && !annotations.narrative_population_version) return 'an earlier population (all recorded rows)'
+  return populationLabels[population as MetricPopulation] ?? population
+}
 
 function verdictDraftFrom(report: RunArchiveReport | null, annotations: ReportAnnotations | null): VerdictDraft {
   void report
@@ -354,6 +369,10 @@ export default function RunReportPage({
   const canCollapseTransactions = transactionCollapse.basis !== 'none' && scriptTransactions !== undefined
   const collapsingTransactions = population === 'transaction' && !allRecordedRows && canCollapseTransactions
   const pageCollapse = collapsingTransactions ? transactionCollapse : undefined
+  // What the export routes are asked for: "script" for collapsed
+  // Transactions, so an export of "All recorded rows" (transaction) counts
+  // every row as the page does (EX5).
+  const exportPopulation: MetricPopulation | 'script' = collapsingTransactions ? 'script' : population
   const recordedPopulations = archiveModel.archiveReport?.metric_populations
   // A report that can be collapsed reads Requests / Transactions / All recorded
   // rows (page-local names); any other keeps the shared population names.
@@ -510,9 +529,12 @@ export default function RunReportPage({
     return () => window.clearTimeout(timer)
   }, [hasCurrentTest, testId])
   const reportPending = Boolean(currentTest?.archive) && !archiveModel.archiveError && (archiveModel.archiveLoading || annotationWaitOverFor !== testId)
-  const annotationPopulation: MetricPopulation | null | undefined = populationRunId !== testId || !currentTest
+  const pagePopulation: MetricPopulation | null | undefined = populationRunId !== testId || !currentTest
     ? null
     : populationChoice ?? (currentReport ? defaultReportPopulation(currentReport) : reportPending ? null : undefined)
+  // The narrative is generated for what the page shows: script transactions
+  // when it collapses them (EX5).
+  const annotationPopulation: MetricPopulation | 'script' | null | undefined = pagePopulation === 'transaction' && collapsingTransactions ? 'script' : pagePopulation
   useEffect(() => {
     const requestGeneration = ++annotationRequestGenerationRef.current
     let cancelled = false
@@ -649,9 +671,14 @@ export default function RunReportPage({
       baselineDiff,
       population,
       population === 'transaction' || !archiveModel.archiveReport?.metric_populations ? timelineHistory : [],
+      reportKpiKey(population, collapsingTransactions),
     ),
-    [archiveModel.archiveReport?.metric_populations, headlineReport, baselineDiff, timelineHistory, population],
+    [archiveModel.archiveReport?.metric_populations, headlineReport, baselineDiff, timelineHistory, population, collapsingTransactions],
   )
+  // The report's breach windows (EX5.3) for the timeline's count basis; an
+  // older report without them leaves the timeline and strip to find their own.
+  const reportBreachWindows = useMemo(() => serverBreachWindows(archiveModel.archiveReport, timelineBasis), [archiveModel.archiveReport, timelineBasis])
+  const sustainedBreachBands = useMemo(() => reportBreachWindows ? breachWindowsAsTimeline(reportBreachWindows.sustained) : undefined, [reportBreachWindows])
   const slaPopulation: MetricPopulation = archiveModel.archiveReport?.metric_populations ? 'transaction' : 'unknown'
   const slaRows = useMemo(() => slaRowsForReport(archiveModel.archiveReport), [archiveModel.archiveReport])
   const goalConfig = archiveModel.archiveReport?.manifest?.provenance?.goal_config
@@ -1236,6 +1263,7 @@ export default function RunReportPage({
     kpis,
     population,
     populationLabel,
+    exportPopulation,
     comparisonId: initialComparisonId,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     startedAt: test.started_at,
@@ -1585,6 +1613,7 @@ export default function RunReportPage({
                         errorLimitPct={goalConfig?.max_error_pct}
                         runStartMs={runStartMs}
                         onSelectWindow={openRunWindow}
+                        sustainedWindows={sustainedBreachBands}
                       />
                     </div>
                   </div>
@@ -1643,6 +1672,7 @@ export default function RunReportPage({
                   error={archiveSummaryError || archiveResourceError}
                   showBaseline={timelineShowsBaseline}
                   countBasis={timelineBasis}
+                  breachWindows={reportBreachWindows?.raw}
                   viewState={viewState}
                   onViewStateChange={changeViewState}
                 />
@@ -2236,12 +2266,13 @@ export default function RunReportPage({
           activeLens={activeLens}
           onLensChange={setLens}
           population={population}
+          populationLabel={populationLabel}
           canIncludeHar={canManageTests}
           canPublishConfluence={canPublishConfluence}
           onOpenComposer={() => setShowComposer(true)}
           onOpenBuilder={openReportBuilder}
-          downloadHTML={(id, lens) => api.downloadTestReport(id, lens, { comparisonId: initialComparisonId, population })}
-          downloadFormat={(id, lens, format) => api.downloadTestReportFormat(id, lens, format, { comparisonId: initialComparisonId, population })}
+          downloadHTML={(id, lens) => api.downloadTestReport(id, lens, { comparisonId: initialComparisonId, population: exportPopulation })}
+          downloadFormat={(id, lens, format) => api.downloadTestReportFormat(id, lens, format, { comparisonId: initialComparisonId, population: exportPopulation })}
           downloadDataset={(id, options) => datasetApi.downloadTestDataset(id, options)}
           publishPowerBI={api.publishTestToPowerBI}
           getPowerBIStatus={api.getPowerBIPublishStatus}
@@ -2309,8 +2340,8 @@ export default function RunReportPage({
               {annotations?.executive_narrative?.trim() ? (
                 <>
                   {/* A saved narrative keeps the population it was written for. */}
-                  {annotations.narrative_population && annotations.narrative_population !== population && (
-                    <span className="ux-type-chip">written for {populationLabels[annotations.narrative_population as MetricPopulation] ?? annotations.narrative_population}</span>
+                  {annotations.narrative_population && annotations.narrative_population !== exportPopulation && (
+                    <span className="ux-type-chip">written for {narrativePopulationText(annotations)}</span>
                   )}
                   <p>{annotations.executive_narrative}</p>
                 </>
@@ -2355,6 +2386,7 @@ export default function RunReportPage({
           <ReportComposer
             comparisonId={initialComparisonId}
             population={population}
+            requestPopulation={exportPopulation}
             testId={testId}
             testName={test.name}
             profile={activeLens}

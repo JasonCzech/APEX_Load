@@ -1,0 +1,453 @@
+{
+  "registered": [
+    "card.kpi_scorecard",
+    "card.sla_scoreboard",
+    "card.timeline"
+  ],
+  "cases": {
+    "main": {
+      "card.kpi_scorecard": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Avg response time",
+            "value": "502 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P95 response time",
+            "value": "≈ 1,007 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P99 response time",
+            "value": "≈ 1,444 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "Error rate",
+            "value": "0.58%",
+            "tone": "bad"
+          },
+          {
+            "label": "Peak throughput",
+            "value": "8.0 /s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "12",
+            "tone": "neutral"
+          }
+        ]
+      },
+      "card.sla_scoreboard": {
+        "population": "script",
+        "columns": [
+          "Transaction",
+          "Count",
+          "Avg response time (ms)",
+          "P95 (ms)",
+          "P99 (ms)",
+          "SLA (ms)",
+          "Error rate (%)",
+          "Result"
+        ],
+        "rows": [
+          [
+            "Checkout",
+            "1,000",
+            "520",
+            "≈ 1,007",
+            "≈ 1,450",
+            "800",
+            "0.30",
+            "Fail"
+          ],
+          [
+            "Search",
+            "400",
+            "95.3",
+            "≈ 299",
+            "≈ 640",
+            "800",
+            "1.50",
+            "Fail — error rate"
+          ],
+          [
+            "Login",
+            "150",
+            "411",
+            "≈ 753",
+            "≈ 980",
+            "800",
+            "0.00",
+            "Pass — near limit (94%)"
+          ],
+          [
+            "Group: Other requests (1) · 1 shown",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "Login_POST_auth",
+            "600",
+            "301",
+            "≈ 610",
+            "≈ 900",
+            "800",
+            "0.00",
+            "Pass"
+          ]
+        ]
+      }
+    },
+    "error_goal": {
+      "card.kpi_scorecard": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Avg response time",
+            "value": "231 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P95 response time",
+            "value": "≈ 420 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P99 response time",
+            "value": "≈ 650 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "Error rate",
+            "value": "1.60%",
+            "tone": "bad"
+          },
+          {
+            "label": "Throughput / target",
+            "value": "19.4 / 20.0 /s (3 of 24 10-second windows under target)",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "6",
+            "tone": "neutral"
+          }
+        ]
+      },
+      "card.sla_scoreboard": {
+        "population": "script",
+        "columns": [
+          "Transaction",
+          "Count",
+          "Avg response time (ms)",
+          "P95 (ms)",
+          "P99 (ms)",
+          "SLA (ms)",
+          "Error rate (%)",
+          "Result"
+        ],
+        "rows": [
+          [
+            "Login",
+            "12,000",
+            "231",
+            "≈ 420",
+            "≈ 650",
+            "—",
+            "1.60",
+            "Pass"
+          ],
+          [
+            "Group: Other requests (1) · 1 shown",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "Login_POST",
+            "12,000",
+            "211",
+            "≈ 400",
+            "≈ 610",
+            "—",
+            "0.00",
+            "Pass"
+          ]
+        ]
+      },
+      "card.run_shape": {
+        "population": "script",
+        "metric": "error_pct",
+        "sustained": [
+          [
+            1795899865000,
+            1795899904000
+          ]
+        ],
+        "raw": [
+          [
+            1795899860000,
+            1795899860000
+          ],
+          [
+            1795899862000,
+            1795899862000
+          ],
+          [
+            1795899864000,
+            1795899865000
+          ],
+          [
+            1795899867000,
+            1795899867000
+          ],
+          [
+            1795899869000,
+            1795899870000
+          ],
+          [
+            1795899872000,
+            1795899872000
+          ],
+          [
+            1795899874000,
+            1795899875000
+          ],
+          [
+            1795899877000,
+            1795899877000
+          ],
+          [
+            1795899879000,
+            1795899880000
+          ],
+          [
+            1795899882000,
+            1795899882000
+          ],
+          [
+            1795899884000,
+            1795899885000
+          ],
+          [
+            1795899887000,
+            1795899887000
+          ],
+          [
+            1795899889000,
+            1795899890000
+          ],
+          [
+            1795899892000,
+            1795899892000
+          ],
+          [
+            1795899894000,
+            1795899895000
+          ],
+          [
+            1795899897000,
+            1795899897000
+          ],
+          [
+            1795899899000,
+            1795899900000
+          ],
+          [
+            1795899902000,
+            1795899902000
+          ],
+          [
+            1795899904000,
+            1795899905000
+          ],
+          [
+            1795899907000,
+            1795899907000
+          ],
+          [
+            1795899909000,
+            1795899909000
+          ],
+          [
+            1795899953000,
+            1795899953000
+          ],
+          [
+            1795899955000,
+            1795899955000
+          ],
+          [
+            1795899957000,
+            1795899958000
+          ],
+          [
+            1795899960000,
+            1795899960000
+          ],
+          [
+            1795899962000,
+            1795899963000
+          ]
+        ]
+      }
+    },
+    "legacy": {
+      "card.kpi_scorecard": {
+        "population": "unknown",
+        "facts": [
+          {
+            "label": "Avg response time",
+            "value": "300 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P95 response time",
+            "value": "≈ 481 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P99 response time",
+            "value": "≈ 900 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "Error rate",
+            "value": "1.00%",
+            "tone": "bad"
+          },
+          {
+            "label": "Peak throughput",
+            "value": "12.5 /s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "4",
+            "tone": "neutral"
+          }
+        ]
+      },
+      "card.sla_scoreboard": {
+        "population": "unknown",
+        "columns": [
+          "Transaction",
+          "Count",
+          "Avg response time (ms)",
+          "P95 (ms)",
+          "P99 (ms)",
+          "SLA (ms)",
+          "Error rate (%)",
+          "Result"
+        ],
+        "rows": [
+          [
+            "Search",
+            "300",
+            "380",
+            "≈ 521",
+            "≈ 990",
+            "500",
+            "2.00",
+            "Fail"
+          ],
+          [
+            "Home",
+            "600",
+            "211",
+            "≈ 420",
+            "≈ 700",
+            "500",
+            "0.50",
+            "Pass"
+          ]
+        ]
+      }
+    },
+    "no_script": {
+      "card.kpi_scorecard": {
+        "population": "transaction",
+        "facts": [
+          {
+            "label": "Avg response time",
+            "value": "456 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P95 response time",
+            "value": "≈ 760 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "P99 response time",
+            "value": "≈ 1,210 ms",
+            "tone": "neutral"
+          },
+          {
+            "label": "Error rate",
+            "value": "1.00%",
+            "tone": "bad"
+          },
+          {
+            "label": "Peak throughput",
+            "value": "7.4 /s",
+            "tone": "neutral"
+          },
+          {
+            "label": "Peak VUsers",
+            "value": "6",
+            "tone": "neutral"
+          }
+        ]
+      },
+      "card.sla_scoreboard": {
+        "population": "transaction",
+        "columns": [
+          "Transaction",
+          "Count",
+          "Avg response time (ms)",
+          "P95 (ms)",
+          "P99 (ms)",
+          "SLA (ms)",
+          "Error rate (%)",
+          "Result"
+        ],
+        "rows": [
+          [
+            "Checkout",
+            "500",
+            "521",
+            "≈ 790",
+            "≈ 1,251",
+            "800",
+            "0.20",
+            "Pass — near limit (99%)"
+          ],
+          [
+            "Browse",
+            "400",
+            "370",
+            "≈ 610",
+            "≈ 880",
+            "800",
+            "2.00",
+            "Pass"
+          ]
+        ]
+      }
+    }
+  }
+}

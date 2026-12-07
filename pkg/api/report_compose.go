@@ -188,9 +188,11 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	// so a one-archive budget cannot deadlock on its own baseline/trend read.
 	lease.Release()
 	if selectedPopulation == "" {
-		selectedPopulation = definition.Population
+		selectedPopulation = definition.populationFor(report)
 	}
 	report.SelectedPopulation = selectedPopulation
+	// A composed export states times in the viewer's zone (EX5.4).
+	report.TimeLocation = location
 	if !s.attachSelectedBaselineComparison(w, r, report, r.URL.Query().Get("comparison_id")) {
 		return
 	}

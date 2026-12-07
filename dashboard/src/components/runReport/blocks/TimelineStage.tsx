@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 
 import SynchronizedTimeline from '../SynchronizedTimeline'
+import { serverBreachWindows } from '../runReportModel'
 import { resolveTimelineView, type TimelineBlockView } from './timelineView'
 import type { BlockContext } from './types'
 
@@ -23,6 +24,7 @@ export default function TimelineStage({ ctx, view }: { ctx: BlockContext; view: 
       baselineId={ctx.baselineId}
       viewState={resolved}
       countBasis={ctx.timelineBasis}
+      breachWindows={serverBreachWindows(ctx.report, ctx.timelineBasis ?? 'recorded')?.raw}
       syncId="report-block-stage"
     />
   )

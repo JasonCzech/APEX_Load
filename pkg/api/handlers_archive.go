@@ -545,7 +545,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if selectedPopulation == "" && hasDefinition {
-		selectedPopulation = definition.Population
+		selectedPopulation = definition.populationFor(report)
 	}
 	report.SelectedPopulation = selectedPopulation
 	if !s.attachSelectedBaselineComparison(w, r, report, r.URL.Query().Get("comparison_id")) {
@@ -1144,7 +1144,7 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if selectedPopulation == "" && hasDefinition {
-		selectedPopulation = definition.Population
+		selectedPopulation = definition.populationFor(report)
 	}
 	report.SelectedPopulation = selectedPopulation
 	if !s.attachSelectedBaselineComparison(w, r, report, r.URL.Query().Get("comparison_id")) {

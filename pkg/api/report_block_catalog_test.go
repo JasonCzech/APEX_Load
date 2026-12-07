@@ -181,3 +181,86 @@ func TestReportBlockCatalogTSIsFresh(t *testing.T) {
 		}
 	}
 }
+
+// TestSLAStatusVocabularyIsShared (EX5.2): every status evaluateSLARow can
+// return is in the catalog's vocabulary, its label is the vocabulary's, and
+// the generated dashboard copy carries every status with its kind.
+func TestSLAStatusVocabularyIsShared(t *testing.T) {
+	stats := func(transactions int64, p95, errorPct float64) RunArchiveActionStats {
+		return RunArchiveActionStats{Transactions: transactions, P95Ms: p95, ErrorPct: errorPct}
+	}
+	cases := []struct {
+		evaluation slaRowEvaluation
+		status     string
+		label      string
+	}{
+		{evaluateSLARow(stats(10, 900, 0), true, 800, true, 1), slaRowKindFail, "Fail"},
+		{evaluateSLARow(stats(10, 100, 5), true, 800, true, 1), slaRowStatusFailErrorRate, "Fail — error rate"},
+		{evaluateSLARow(stats(10, 752.9, 0), true, 800, true, 1), slaRowKindWarn, "Pass — near limit (94%)"},
+		// 94.5% rounds up, as the dashboard's Math.round does; 94.46% is
+		// rounded once, to 94%, never first to 94.5%.
+		{evaluateSLARow(stats(10, 756, 0), true, 800, false, 0), slaRowKindWarn, "Pass — near limit (95%)"},
+		{evaluateSLARow(stats(10, 755.68, 0), true, 800, false, 0), slaRowKindWarn, "Pass — near limit (94%)"},
+		// 720 of 800 is exactly 90%: near the limit; 719.6 (89.95%) is not.
+		{evaluateSLARow(stats(10, 720, 0), true, 800, false, 0), slaRowKindWarn, "Pass — near limit (90%)"},
+		{evaluateSLARow(stats(10, 719.6, 0), true, 800, false, 0), slaRowKindPass, "Pass"},
+		{evaluateSLARow(stats(10, 100, 0), true, 800, true, 1), slaRowKindPass, "Pass"},
+		{evaluateSLARow(stats(0, 0, 0), true, 800, true, 1), slaRowKindNotObserved, "Not observed"},
+		{evaluateSLARow(stats(10, 100, 0), false, 0, false, 0), slaRowKindNoSLA, "No SLA"},
+	}
+	generated, err := GenerateReportBlockCatalogTS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		got := tc.evaluation
+		if got.Status != tc.status || got.Label != tc.label {
+			t.Errorf("evaluation = %+v, want status %s label %q", got, tc.status, tc.label)
+		}
+		found := false
+		for _, entry := range reportSLAStatusVocabulary {
+			if entry.Status == got.Status {
+				found = true
+				if entry.Kind != got.Kind {
+					t.Errorf("status %s has kind %s in the vocabulary, %s from evaluateSLARow", got.Status, entry.Kind, got.Kind)
+				}
+				if !strings.Contains(string(generated), `{"status":"`+entry.Status+`","kind":"`+entry.Kind+`","label":"`+entry.Label+`"`) {
+					t.Errorf("status %s is not in the generated dashboard vocabulary", entry.Status)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("evaluateSLARow returned status %q, which the vocabulary lacks", got.Status)
+		}
+	}
+	// Every kind's base status is its kind, so the filter word is a label.
+	for _, kind := range []string{slaRowKindFail, slaRowKindWarn, slaRowKindPass, slaRowKindNotObserved, slaRowKindNoSLA} {
+		if reportSLAStatusKind(kind) != kind {
+			t.Errorf("kind %s has no base status", kind)
+		}
+	}
+	// Rows built before the status key existed still carry one in exports.
+	if got := slaRowResultStatus(SLAComplianceRow{ResultKind: "fail", Result: "Fail — error rate"}); got != slaRowStatusFailErrorRate {
+		t.Errorf("legacy error-rate failure status = %q", got)
+	}
+	rows := buildSLAComplianceRows(&RunArchiveReport{
+		Manifest:          &RunArchiveManifest{Provenance: RunArchiveProvenance{GoalConfig: &GoalConfig{P95LatencyMs: floatPtrForSLATest(800), MaxErrorPct: floatPtrForSLATest(1)}}},
+		MetricPopulations: map[string]ArchiveMetricPopulation{"transaction": {}},
+		ByTransaction:     map[string]RunArchiveActionStats{"Search": stats(10, 100, 5)},
+	})
+	if len(rows) != 1 || rows[0].ResultStatus != slaRowStatusFailErrorRate || rows[0].Result != "Fail — error rate" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	var csv []string
+	if err := csvSLARows(func(section, key, metric, value string) error {
+		csv = append(csv, metric+"="+value)
+		return nil
+	}, "sla", rows); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(csv, "result=Fail — error rate") || !slices.Contains(csv, "result_status=fail_error_rate") || !slices.Contains(csv, "result_kind=fail") {
+		t.Errorf("SLA CSV keeps the text and adds the status key: %v", csv)
+	}
+}
+
+func floatPtrForSLATest(value float64) *float64 { return &value }

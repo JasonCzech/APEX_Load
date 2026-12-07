@@ -1,0 +1,385 @@
+{
+  "by_action": {},
+  "by_request": {
+    "Login_POST_auth": {
+      "transactions": 600,
+      "errors": 0,
+      "error_pct": 0,
+      "avg_response_ms": 300.5,
+      "min_response_ms": 50,
+      "max_response_ms": 1100,
+      "p50_ms": 280,
+      "p90_ms": 520,
+      "p95_ms": 610.1,
+      "p99_ms": 900.4,
+      "percentile_quality": "approximate"
+    }
+  },
+  "by_transaction": {
+    "Checkout": {
+      "transactions": 1000,
+      "errors": 3,
+      "error_pct": 0.3,
+      "avg_response_ms": 520.4,
+      "min_response_ms": 60,
+      "max_response_ms": 2400,
+      "p50_ms": 420,
+      "p90_ms": 800,
+      "p95_ms": 1006.6,
+      "p99_ms": 1450.2,
+      "percentile_quality": "approximate",
+      "origin": "script"
+    },
+    "Login": {
+      "transactions": 150,
+      "errors": 0,
+      "error_pct": 0,
+      "avg_response_ms": 410.75,
+      "min_response_ms": 70,
+      "max_response_ms": 1200,
+      "p50_ms": 380,
+      "p90_ms": 700,
+      "p95_ms": 752.9,
+      "p99_ms": 980.3,
+      "percentile_quality": "approximate",
+      "origin": "script"
+    },
+    "Search": {
+      "transactions": 400,
+      "errors": 6,
+      "error_pct": 1.5,
+      "avg_response_ms": 95.25,
+      "min_response_ms": 55,
+      "max_response_ms": 900,
+      "p50_ms": 80,
+      "p90_ms": 200,
+      "p95_ms": 299.4,
+      "p99_ms": 640,
+      "percentile_quality": "approximate",
+      "origin": "script"
+    },
+    "Login_POST_auth": {
+      "transactions": 600,
+      "errors": 0,
+      "error_pct": 0,
+      "avg_response_ms": 300.5,
+      "min_response_ms": 50,
+      "max_response_ms": 1100,
+      "p50_ms": 280,
+      "p90_ms": 520,
+      "p95_ms": 610.1,
+      "p99_ms": 900.4,
+      "percentile_quality": "approximate",
+      "origin": "auto_request"
+    }
+  },
+  "change_attribution": {},
+  "compatibility": {
+    "status": "compatible",
+    "report_schema_version": "apexload.archive_report.v1"
+  },
+  "completeness": {
+    "score_pct": 100,
+    "status": "complete"
+  },
+  "identity_names": {},
+  "insights": [],
+  "insights_not_evaluated": [],
+  "kpi_default": "script",
+  "kpis": {
+    "action": {
+      "population": "action",
+      "label": "Requests",
+      "count": 2150,
+      "errors": 9,
+      "kpis": [
+        {
+          "id": "avgResponseTime",
+          "label": "Avg response time",
+          "unit": "ms",
+          "value": 380.25
+        },
+        {
+          "id": "p95",
+          "label": "P95 response time",
+          "unit": "ms",
+          "value": 812.4,
+          "percentile_source": "approximate",
+          "approximate": true
+        },
+        {
+          "id": "p99",
+          "label": "P99 response time",
+          "unit": "ms",
+          "value": 1390.6,
+          "percentile_source": "approximate",
+          "approximate": true
+        },
+        {
+          "id": "errorRate",
+          "label": "Error rate",
+          "unit": "%",
+          "value": 0.4186
+        },
+        {
+          "id": "throughputPeak",
+          "label": "Peak throughput",
+          "unit": "/s",
+          "value": 15.24
+        },
+        {
+          "id": "vusersPeak",
+          "label": "Peak VUsers",
+          "unit": "",
+          "value": 12
+        }
+      ]
+    },
+    "script": {
+      "population": "transaction",
+      "label": "Transactions",
+      "count": 1550,
+      "errors": 9,
+      "kpis": [
+        {
+          "id": "avgResponseTime",
+          "label": "Avg response time",
+          "unit": "ms",
+          "value": 501.7
+        },
+        {
+          "id": "p95",
+          "label": "P95 response time",
+          "unit": "ms",
+          "value": 1006.6,
+          "percentile_source": "approximate",
+          "approximate": true
+        },
+        {
+          "id": "p99",
+          "label": "P99 response time",
+          "unit": "ms",
+          "value": 1443.8,
+          "percentile_source": "approximate",
+          "approximate": true
+        },
+        {
+          "id": "errorRate",
+          "label": "Error rate",
+          "unit": "%",
+          "value": 0.580645
+        },
+        {
+          "id": "throughputPeak",
+          "label": "Peak throughput",
+          "unit": "/s",
+          "value": 8.04
+        },
+        {
+          "id": "vusersPeak",
+          "label": "Peak VUsers",
+          "unit": "",
+          "value": 12
+        }
+      ]
+    },
+    "transaction": {
+      "population": "transaction",
+      "label": "All recorded rows",
+      "count": 2150,
+      "errors": 9,
+      "kpis": [
+        {
+          "id": "avgResponseTime",
+          "label": "Avg response time",
+          "unit": "ms",
+          "value": 422.1
+        },
+        {
+          "id": "p95",
+          "label": "P95 response time",
+          "unit": "ms",
+          "value": 960.8,
+          "percentile_source": "approximate",
+          "approximate": true
+        },
+        {
+          "id": "p99",
+          "label": "P99 response time",
+          "unit": "ms",
+          "value": 1420.2,
+          "percentile_source": "approximate",
+          "approximate": true
+        },
+        {
+          "id": "errorRate",
+          "label": "Error rate",
+          "unit": "%",
+          "value": 0.4186
+        },
+        {
+          "id": "throughputPeak",
+          "label": "Peak throughput",
+          "unit": "/s",
+          "value": 15.3
+        },
+        {
+          "id": "vusersPeak",
+          "label": "Peak VUsers",
+          "unit": "",
+          "value": 12
+        }
+      ]
+    }
+  },
+  "manifest": {
+    "test_id": "parity-run",
+    "test_name": "Parity fixture",
+    "termination_reason": "workload_completed",
+    "provenance": {
+      "duration": "10m",
+      "total_vusers": 12,
+      "goal_config": {
+        "p95_latency_ms": 800,
+        "max_error_pct": 1
+      }
+    }
+  },
+  "metric_populations": {
+    "action": {
+      "transactions": 2150,
+      "errors": 9,
+      "error_pct": 0.4186,
+      "avg_response_ms": 380.25,
+      "min_response_ms": 50,
+      "max_response_ms": 2400,
+      "peak_tps": 15.24,
+      "p50_ms": 300,
+      "p90_ms": 700,
+      "p95_ms": 812.4,
+      "p99_ms": 1390.6,
+      "percentile_quality": "approximate"
+    },
+    "transaction": {
+      "transactions": 2150,
+      "errors": 9,
+      "error_pct": 0.4186,
+      "avg_response_ms": 422.1,
+      "min_response_ms": 55,
+      "max_response_ms": 2400,
+      "peak_tps": 15.3,
+      "p50_ms": 350,
+      "p90_ms": 780,
+      "p95_ms": 960.8,
+      "p99_ms": 1420.2,
+      "percentile_quality": "approximate",
+      "script_only": {
+        "transactions": 1550,
+        "errors": 9,
+        "error_pct": 0.580645,
+        "avg_response_ms": 501.7,
+        "min_response_ms": 60,
+        "max_response_ms": 2400,
+        "peak_tps": 8.04,
+        "p50_ms": 410,
+        "p90_ms": 790,
+        "p95_ms": 1006.6,
+        "p99_ms": 1443.8,
+        "percentile_quality": "approximate"
+      }
+    }
+  },
+  "overview": {
+    "transactions": 4300,
+    "errors": 18,
+    "error_pct": 0.4186,
+    "avg_response_ms": 401.2,
+    "min_response_ms": 50,
+    "max_response_ms": 2400,
+    "p50_ms": 330,
+    "p90_ms": 760,
+    "p95_ms": 912.5,
+    "p99_ms": 1410.25,
+    "percentile_quality": "approximate",
+    "resource_samples": 0,
+    "interval_summaries": 0,
+    "peak_tps": 30.5,
+    "peak_active_vusers": 12
+  },
+  "resource_peaks": {},
+  "schema_version": "apexload.archive_report.v1",
+  "sla_rows": {
+    "Checkout": {
+      "name": "Checkout",
+      "volume": 1000,
+      "p95_ms": 1006.6,
+      "min_ms": 60,
+      "p50_ms": 420,
+      "p90_ms": 800,
+      "p99_ms": 1450.2,
+      "max_ms": 2400,
+      "sla_ms": 800,
+      "has_sla": true,
+      "error_pct": 0.3,
+      "result": "Fail",
+      "result_kind": "fail",
+      "result_status": "fail",
+      "limit_pct": 125.825,
+      "percentile_quality": "approximate"
+    },
+    "Login": {
+      "name": "Login",
+      "volume": 150,
+      "p95_ms": 752.9,
+      "min_ms": 70,
+      "p50_ms": 380,
+      "p90_ms": 700,
+      "p99_ms": 980.3,
+      "max_ms": 1200,
+      "sla_ms": 800,
+      "has_sla": true,
+      "error_pct": 0,
+      "result": "Pass — near limit (94%)",
+      "result_kind": "warn",
+      "result_status": "warn",
+      "limit_pct": 94.1125,
+      "percentile_quality": "approximate"
+    },
+    "Login_POST_auth": {
+      "name": "Login_POST_auth",
+      "volume": 600,
+      "p95_ms": 610.1,
+      "min_ms": 50,
+      "p50_ms": 280,
+      "p90_ms": 520,
+      "p99_ms": 900.4,
+      "max_ms": 1100,
+      "sla_ms": 800,
+      "has_sla": true,
+      "error_pct": 0,
+      "result": "Pass",
+      "result_kind": "pass",
+      "result_status": "pass",
+      "limit_pct": 76.2625,
+      "percentile_quality": "approximate"
+    },
+    "Search": {
+      "name": "Search",
+      "volume": 400,
+      "p95_ms": 299.4,
+      "min_ms": 55,
+      "p50_ms": 80,
+      "p90_ms": 200,
+      "p99_ms": 640,
+      "max_ms": 900,
+      "sla_ms": 800,
+      "has_sla": true,
+      "error_pct": 1.5,
+      "result": "Fail — error rate",
+      "result_kind": "fail",
+      "result_status": "fail_error_rate",
+      "limit_pct": 37.425,
+      "percentile_quality": "approximate"
+    }
+  }
+}

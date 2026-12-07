@@ -1,7 +1,8 @@
 import LiveTableReportSummary from './LiveTableReportSummary'
 import DialogLayer from './ux/DialogLayer'
 import RunOutcomeSummary from './RunOutcomeSummary'
-import { reportAcceptance, formatReportPercent, defaultReportPopulation, populationLabels, reportPopulationOverview, type MetricPopulation } from './runReport/reportPresentation'
+import { reportAcceptance, formatReportPercent, defaultReportPopulation, exportPopulationFor, populationLabels, reportPopulationOverview, type MetricPopulation } from './runReport/reportPresentation'
+import { COLLAPSED_POPULATION_LABELS, scriptOnlyHeadlineReport } from './runReport/transactionCollapseModel'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import Logo from './Logo'
@@ -42,6 +43,8 @@ const PROFILE_LABEL: Record<string, string> = REPORT_LENS_LABELS
 interface Props {
   comparisonId?: string
   population?: MetricPopulation
+  /** The population the export routes are asked for: "script" for the page's collapsed Transactions (EX5). Defaults to `population`. */
+  requestPopulation?: MetricPopulation | 'script'
   testId: string
   testName: string
   profile: ReportProfileId
@@ -66,7 +69,7 @@ function reportDraftSnapshot(annotations: EditableReportAnnotations): string {
   })
 }
 
-export default function ReportComposer({ testId, testName, profile, onClose, comparisonId, population, onAnnotationsSaved }: Props) {
+export default function ReportComposer({ testId, testName, profile, onClose, comparisonId, population, requestPopulation, onAnnotationsSaved }: Props) {
   const api = useApi()
   const { runGuarded } = useNavigationGuardRunner()
   const dialogRef = useRef<HTMLDivElement | null>(null)
@@ -237,12 +240,17 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
   // Headline numbers use the selected metric population (or the run report's
   // default population) so the preview and export match the on-screen KPIs.
   const headlinePopulation = effectivePopulation ?? defaultReportPopulation(report)
+  // A transaction view of a run that tells script rows apart is script
+  // transactions, as the Run Results page shows it (EX5): the server reads
+  // "transaction" as every row as recorded.
+  const queryPopulation = requestPopulation ?? (effectivePopulation ? exportPopulationFor(report, effectivePopulation) : undefined)
+  const scriptView = queryPopulation === 'script'
 
   const handleDownloadHtml = useCallback(async () => {
     if (isDirty && !(await persist())) return
     try {
-      const options = (comparisonId || effectivePopulation)
-        ? { ...(comparisonId ? { comparisonId } : {}), ...(effectivePopulation ? { population: effectivePopulation } : {}) }
+      const options = (comparisonId || queryPopulation)
+        ? { ...(comparisonId ? { comparisonId } : {}), ...(queryPopulation ? { population: queryPopulation } : {}) }
         : undefined
       const blob = await (options ? api.downloadTestReport(testId, profile, options) : api.downloadTestReport(testId, profile))
       const slug = (testName || testId).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
@@ -250,7 +258,7 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
     } catch (err: unknown) {
       setStatus(getErrorMessage(err, 'Download failed'))
     }
-  }, [api, isDirty, persist, testId, testName, profile, comparisonId, effectivePopulation])
+  }, [api, isDirty, persist, testId, testName, profile, comparisonId, queryPopulation])
 
   const handlePrint = useCallback(() => {
     previewFrameRef.current?.contentWindow?.print()
@@ -267,8 +275,8 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
     let cancelled = false
     setPreviewLoading(true)
     setPreviewError('')
-    const options = (comparisonId || effectivePopulation)
-      ? { ...(comparisonId ? { comparisonId } : {}), ...(effectivePopulation ? { population: effectivePopulation } : {}) }
+    const options = (comparisonId || queryPopulation)
+      ? { ...(comparisonId ? { comparisonId } : {}), ...(queryPopulation ? { population: queryPopulation } : {}) }
       : undefined
     const previewDownload = options ? api.downloadTestReport(testId, profile, options) : api.downloadTestReport(testId, profile)
     previewDownload.then(blob => blob.text())
@@ -276,10 +284,10 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
       .catch((err: unknown) => { if (!cancelled) setPreviewError(getErrorMessage(err, 'Unable to render report preview')) })
       .finally(() => { if (!cancelled) setPreviewLoading(false) })
     return () => { cancelled = true }
-  }, [api, editing, loading, report, testId, profile, annotationsUpdatedAt, comparisonId, effectivePopulation])
+  }, [api, editing, loading, report, testId, profile, annotationsUpdatedAt, comparisonId, queryPopulation])
 
   const overview = report?.overview
-  const headline = reportPopulationOverview(report, headlinePopulation)
+  const headline = reportPopulationOverview(scriptView ? scriptOnlyHeadlineReport(report) : report, headlinePopulation)
   const manifest = report?.manifest
   const slaBreached = manifest?.sla_breached ?? false
   const profileLabel = PROFILE_LABEL[profile] || profile
@@ -340,14 +348,15 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
     const source = !report?.metric_populations
       ? report?.by_action
       : headlinePopulation === 'transaction'
-        ? report.by_transaction
+        // Script transactions leave the automatic per-request rows out, as the page does.
+        ? scriptView ? Object.fromEntries(Object.entries(report.by_transaction ?? {}).filter(([, stats]) => stats.origin !== 'auto_request')) : report.by_transaction
         : headlinePopulation === 'unknown'
           ? report.by_unknown
           : report.by_request
     const entries = Object.entries(source || {})
     entries.sort((a, b) => b[1].transactions - a[1].transactions)
     return entries.slice(0, profile === 'executive' ? 5 : 20)
-  }, [headlinePopulation, profile, report?.by_action, report?.by_request, report?.by_transaction, report?.by_unknown, report?.metric_populations])
+  }, [headlinePopulation, scriptView, profile, report?.by_action, report?.by_request, report?.by_transaction, report?.by_unknown, report?.metric_populations])
 
   const appendSelectedNoteToSummary = useCallback(() => {
     if (!selectedNote) return
@@ -466,7 +475,7 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
               <Metric label={headlinePopulation === 'transaction' ? 'Peak TPS (transactions/s)' : 'Peak TPS (attempts/s)'} value={formatNumber(headline?.peak_tps, 1)} />
               <Metric label="Peak VUsers" value={formatInt(overview?.peak_active_vusers)} />
             </section>
-            <p className="report-hint">Headline metrics: {populationLabels[headlinePopulation]} · whole run</p>
+            <p className="report-hint">Headline metrics: {scriptView ? COLLAPSED_POPULATION_LABELS.transaction : populationLabels[headlinePopulation]} · whole run</p>
 
             <section className="report-section">
               <h2>Analyst assessment</h2>

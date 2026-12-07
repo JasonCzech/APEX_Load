@@ -80,7 +80,7 @@ func TestNormalizeReportDefinitionAcceptsAndTrims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.SchemaVersion != 1 || out.Name != "Release review" || out.BaseProfile != "engineer" || out.Blocks[1].Title != "Outcome" {
+	if out.SchemaVersion != reportDefinitionSchemaVersion || out.Name != "Release review" || out.BaseProfile != "engineer" || out.Blocks[1].Title != "Outcome" {
 		t.Fatalf("not trimmed: %+v", out)
 	}
 	if out.Blocks[0].View != nil {
@@ -108,7 +108,7 @@ func TestNormalizeReportDefinitionRejects(t *testing.T) {
 		mutate func(*ReportDefinition)
 		want   string
 	}{
-		{"future schema", func(d *ReportDefinition) { d.SchemaVersion = 2 }, "schema_version"},
+		{"future schema", func(d *ReportDefinition) { d.SchemaVersion = 3 }, "schema_version"},
 		{"no name", func(d *ReportDefinition) { d.Name = "  " }, "name is required"},
 		{"long name", func(d *ReportDefinition) { d.Name = strings.Repeat("n", maxReportDefinitionNameBytes+1) }, "name is"},
 		{"unknown base profile", func(d *ReportDefinition) { d.BaseProfile = "marketing" }, "base_profile"},
@@ -168,5 +168,45 @@ func TestNormalizeReportDefinitionRejects(t *testing.T) {
 				t.Fatalf("error = %v, want one containing %q", err, test.want)
 			}
 		})
+	}
+}
+
+// EX5: a version 1 definition (a draft or template saved before EX5) that
+// names "transaction" was built from the page's collapsed Transactions, so it
+// asks for script transactions; version 2 reads "transaction" as every row.
+func TestReportDefinitionPopulationFollowsSchemaVersion(t *testing.T) {
+	collapsible := &RunArchiveReport{MetricPopulations: map[string]ArchiveMetricPopulation{"transaction": {ScriptOnly: &ArchiveScriptOnlyPopulation{}}}}
+	plain := &RunArchiveReport{MetricPopulations: map[string]ArchiveMetricPopulation{"transaction": {}}}
+	v1 := validReportDefinitionForTest()
+	v1.SchemaVersion, v1.Population = reportDefinitionSchemaVersionV1, "transaction"
+	// Read: a stored version 1 definition keeps its version.
+	stored, err := normalizeReportDefinitionShape(v1)
+	if err != nil || stored.SchemaVersion != reportDefinitionSchemaVersionV1 {
+		t.Fatalf("a stored version 1 definition must keep its version: %+v %v", stored, err)
+	}
+	// Write: a new save must use version 2.
+	if _, err := normalizeReportDefinition(v1); err == nil || !strings.Contains(err.Error(), "read only") {
+		t.Fatalf("a version 1 save was accepted: %v", err)
+	}
+	for _, tc := range []struct {
+		version    int
+		population string
+		report     *RunArchiveReport
+		want       string
+	}{
+		{reportDefinitionSchemaVersionV1, "transaction", collapsible, "script"},
+		{reportDefinitionSchemaVersionV1, "transaction", plain, "transaction"},
+		{reportDefinitionSchemaVersionV1, "action", collapsible, "action"},
+		{reportDefinitionSchemaVersion, "transaction", collapsible, "transaction"},
+		{reportDefinitionSchemaVersion, "script", collapsible, "script"},
+	} {
+		def := ReportDefinition{SchemaVersion: tc.version, Population: tc.population}
+		if got := def.populationFor(tc.report); got != tc.want {
+			t.Errorf("v%d %q = %q, want %q", tc.version, tc.population, got, tc.want)
+		}
+	}
+	fresh := validReportDefinitionForTest()
+	if out, err := normalizeReportDefinition(fresh); err != nil || out.SchemaVersion != reportDefinitionSchemaVersion {
+		t.Fatalf("a new definition is written as version %d: %+v %v", reportDefinitionSchemaVersion, out, err)
 	}
 }

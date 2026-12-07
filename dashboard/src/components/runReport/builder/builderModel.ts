@@ -41,11 +41,12 @@ export function draftToDefinition(draft: ReportDraft, ctx: Pick<BlockContext, 'p
     return ref
   })
   return {
-    schema_version: 1,
+    // Version 2: population "transaction" is every row as recorded; collapsed Transactions are "script" (EX5).
+    schema_version: 2,
     id: '',
     name: draft.name.trim() || BASE_PROFILE_LABELS[draft.base_profile],
     base_profile: draft.base_profile,
-    population: ctx.population,
+    population: ctx.exportPopulation ?? ctx.population,
     blocks,
   }
 }

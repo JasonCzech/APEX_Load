@@ -766,6 +766,18 @@ type RunArchiveReport struct {
 	// InsightsNotEvaluated names the rules that lacked an input.
 	Insights             []ReportInsight             `json:"insights"`
 	InsightsNotEvaluated []ReportInsightNotEvaluated `json:"insights_not_evaluated"`
+	// KPIs are the headline numbers per population (EX5.1), computed once
+	// so the page's tiles and every export's overview agree: "action",
+	// "transaction" (every named-transaction row as recorded), "unknown",
+	// and "script" (script transactions only) when the run's automatic
+	// per-request rows can be told apart. KPIDefault is the set the page
+	// opens on.
+	KPIs       map[string]ReportKPISet `json:"kpis,omitempty"`
+	KPIDefault string                  `json:"kpi_default,omitempty"`
+	// BreachWindows are the intervals over the run's goal limits (EX5.3):
+	// raw, as the timeline shades them, and sustained, as the run-shape
+	// strip shades them. Omitted when the run has no goal limit.
+	BreachWindows *RunArchiveBreachWindows `json:"breach_windows,omitempty"`
 	// Targets are the hosts and ports the run's requests called, by request
 	// count: at most 20, then one "other" row.
 	Targets                 []RunArchiveTarget                     `json:"targets,omitempty"`
@@ -836,6 +848,13 @@ type RunArchiveReport struct {
 	// SelectedPopulation is the analyst-chosen metric population ("action",
 	// "transaction", or "unknown") for a single report export request.
 	SelectedPopulation string `json:"-"`
+	// TimeLocation is the zone an export states times in (EX5.4): the
+	// viewer's for a composed export, nil (UTC) for every server-only render.
+	TimeLocation *time.Location `json:"-"`
+	// RootCauseApplies says whether the rca section renders: the project's
+	// root-cause gate is on or the run has a saved analysis. Nil when the
+	// export could not tell (no store), which keeps the section.
+	RootCauseApplies *bool `json:"-"`
 	// TimelineAnnotations holds active run timeline annotations for report
 	// exports that include the graphs section.
 	TimelineAnnotations []storage.RunAnnotation `json:"-"`
