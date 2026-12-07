@@ -112,6 +112,7 @@ var profileHTMLFuncMap = template.FuncMap{
 		return template.HTML(`<span class="approx" title="` + template.HTMLEscapeString(description) + `">≈</span> `)
 	},
 	"headline":        reportHeadline,
+	"kpis":            reportExportKPISet,
 	"fms":             formatReportMs,
 	"executionLabel":  reportExecutionLabel,
 	"elapsedDuration": reportElapsedDuration,

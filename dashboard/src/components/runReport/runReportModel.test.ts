@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
-import { alignBaselineTimeline, buildBreachWindows, buildReportKpis, markLostIntervals, mergeTimelineHistory, slaRowsForReport } from './runReportModel'
+import type { MetricsHistoryPoint, RunArchiveBreachWindows, RunArchiveReport, RunArchiveReportKpiSet } from '../../types'
+import { formatMetric } from './metricVocabulary'
+import { alignBaselineTimeline, breachWindowsAsTimeline, buildBreachWindows, buildReportKpis, clipBreachWindows, markLostIntervals, mergeTimelineHistory, reportKpiKey, serverBreachWindows, slaRowsForReport } from './runReportModel'
 
 const point = (time: string, timestampMs: number, values: Partial<MetricsHistoryPoint> = {}): MetricsHistoryPoint => ({
   time,
@@ -239,5 +240,100 @@ describe('breach windows across gaps', () => {
     expect(buildBreachWindows(history.filter(item => item !== lost), 500)).toEqual([{ start: 'b', end: 'c' }])
     // A gap never opens a window of its own.
     expect(buildBreachWindows([point('a', 1000), lost, empty, point('d', 5000)], 500, 1)).toEqual([])
+  })
+})
+
+// EX5.1: the page reads the KPIs the server computed, so its tiles and the
+// exports print the same numbers.
+describe('server KPIs', () => {
+  const serverSet: RunArchiveReportKpiSet = {
+    population: 'transaction', label: 'Transactions', count: 31_963, errors: 0,
+    kpis: [
+      { id: 'avgResponseTime', label: 'Avg response time', unit: 'ms', value: 612.0015 },
+      { id: 'p95', label: 'P95 response time', unit: 'ms', value: 1007.3164, percentile_source: 'approximate', approximate: true },
+      { id: 'p99', label: 'P99 response time', unit: 'ms', value: 1443.8206, percentile_source: 'approximate', approximate: true },
+      { id: 'errorRate', label: 'Error rate', unit: '%', value: 0 },
+      { id: 'throughputPeak', label: 'Peak throughput', unit: '/s', value: 41.9205 },
+      { id: 'vusersPeak', label: 'Peak VUsers', unit: '', value: 20 },
+    ],
+  }
+  // The populations say something else on purpose: the tiles must not read them.
+  const report = {
+    overview: { transactions: 95_907, errors: 0, error_pct: 0, avg_response_ms: 1, min_response_ms: 1, max_response_ms: 1, peak_tps: 125.8, peak_active_vusers: 99, resource_samples: 0, interval_summaries: 0 },
+    metric_populations: { transaction: { transactions: 63_935, errors: 0, error_pct: 0, avg_response_ms: 602, min_response_ms: 1, max_response_ms: 1, p95_ms: 987, peak_tps: 83.8 } },
+    kpis: { script: serverSet },
+  } as unknown as RunArchiveReport
+
+  it('passes the server values through, formatting them only', () => {
+    const kpis = buildReportKpis(report, [], {}, 'transaction', [], reportKpiKey('transaction', true))
+    expect(kpis.map(kpi => [kpi.id, kpi.label, kpi.value])).toEqual([
+      ['avgLatency', 'Avg response time', formatMetric('avgResponseTime', 612.0015)],
+      ['p95', 'P95 response time', formatMetric('p95', 1007.3164)],
+      ['p99', 'P99 response time', formatMetric('p99', 1443.8206)],
+      ['errorRate', 'Error rate', formatMetric('errorRate', 0)],
+      ['peakTps', 'Peak throughput', formatMetric('throughputPeak', 41.9205)],
+      ['peakVusers', 'Peak VUsers', formatMetric('vusersPeak', 20)],
+    ])
+    expect(kpis.find(kpi => kpi.id === 'p95')?.percentileQuality).toBe('approximate')
+    expect(kpis.find(kpi => kpi.id === 'avgLatency')?.percentileQuality).toBeUndefined()
+  })
+
+  it('reads the script set when transactions are collapsed and the population set otherwise', () => {
+    expect(reportKpiKey('transaction', true)).toBe('script')
+    expect(reportKpiKey('transaction', false)).toBe('transaction')
+    expect(reportKpiKey('action', true)).toBe('action')
+    // No "transaction" set on this report: the one guarded fallback derives the tiles.
+    expect(buildReportKpis(report, [], {}, 'transaction', [], 'transaction').find(kpi => kpi.id === 'peakTps')?.value).toBe(formatMetric('throughputPeak', 83.8))
+  })
+
+  it('shows a dash for a value the server did not measure', () => {
+    const empty = { ...report, kpis: { script: { ...serverSet, kpis: serverSet.kpis.map(kpi => kpi.id === 'vusersPeak' ? kpi : { ...kpi, value: null }) } } } as RunArchiveReport
+    const kpis = buildReportKpis(empty, [], {}, 'transaction', [], 'script')
+    expect(kpis.filter(kpi => kpi.id !== 'peakVusers').every(kpi => kpi.value === '—')).toBe(true)
+    expect(kpis.find(kpi => kpi.id === 'errorRate')?.tone).toBe('neutral')
+  })
+
+  it('keeps a goal run\'s attainment wording with the server\'s throughput and target', () => {
+    const goal = {
+      ...report,
+      overview: { ...report.overview, goal_attainment: { target_average_tps: 20, achieved_average_tps: 24.5, window_seconds: 10, tolerance_pct: 10, windows: 12, within_windows: 12, over_windows: 0, under_windows: 0 } },
+      kpis: { script: { ...serverSet, kpis: serverSet.kpis.map(kpi => kpi.id === 'throughputPeak' ? { id: 'throughput', label: 'Throughput / target', unit: '/s', value: 24.5, target: 20 } : kpi) } },
+    } as unknown as RunArchiveReport
+    expect(buildReportKpis(goal, [], {}, 'transaction', [], 'script').find(kpi => kpi.id === 'goalTps'))
+      .toMatchObject({ label: 'Throughput / target', value: '24.5 / 20.0 /s', tone: 'good', delta: 'On target (±10%) throughout' })
+  })
+})
+
+// EX5.3: the timeline shades the server's windows, clipped to its zoom window.
+describe('server breach windows', () => {
+  const windows: RunArchiveBreachWindows = {
+    basis: 'script', p95_limit_ms: 800, max_error_pct: 1, interval_count: 10, gap_count: 0,
+    raw: [{ start_ms: 1_000, end_ms: 3_000 }, { start_ms: 5_000, end_ms: 5_000 }, { start_ms: 7_000, end_ms: 9_000 }],
+    sustained_metric: 'p95', sustained_window_ms: 15_000, sustained: [{ start_ms: 1_000, end_ms: 9_000 }],
+  }
+
+  it('clips server windows to the zoom window as the samples alone would', () => {
+    expect(clipBreachWindows(windows.raw, 0, 10_000)).toEqual([{ start: 1_000, end: 3_000 }, { start: 5_000, end: 5_000 }, { start: 7_000, end: 9_000 }])
+    expect(clipBreachWindows(windows.raw, 2_000, 8_000)).toEqual([{ start: 2_000, end: 3_000 }, { start: 5_000, end: 5_000 }, { start: 7_000, end: 8_000 }])
+    expect(clipBreachWindows(windows.raw, 3_500, 4_500)).toEqual([])
+    expect(clipBreachWindows(windows.raw, 5_000, 5_000)).toEqual([{ start: 5_000, end: 5_000 }])
+    expect(clipBreachWindows(windows.raw, 9_000, 1_000)).toEqual([])
+
+    // The same windows buildBreachWindows finds among the zoomed samples.
+    const history = Array.from({ length: 10 }, (_, index) => point(String(index), index * 1_000, { p95: [100, 900, 900, 900, 100, 900, 100, 900, 900, 900][index] }))
+    const zoomed = history.slice(2, 9)
+    expect(clipBreachWindows(windows.raw, zoomed[0].timestampMs!, zoomed[zoomed.length - 1].timestampMs!))
+      .toEqual(buildBreachWindows(zoomed, 800, undefined, item => item.timestampMs!))
+  })
+
+  it('applies to the timeline unless its error rate counts differently', () => {
+    const report = { breach_windows: windows } as RunArchiveReport
+    expect(serverBreachWindows(report, 'script')).toBe(windows)
+    expect(serverBreachWindows(report, 'requests')).toBeUndefined()
+    // Without an error-rate limit the basis does not matter: P95 is the interval's.
+    const p95Only = { breach_windows: { ...windows, max_error_pct: undefined } } as RunArchiveReport
+    expect(serverBreachWindows(p95Only, 'requests')).toBe(p95Only.breach_windows)
+    expect(serverBreachWindows({} as RunArchiveReport, 'script')).toBeUndefined()
+    expect(breachWindowsAsTimeline(windows.sustained)).toEqual([{ start: 1_000, end: 9_000 }])
   })
 })

@@ -722,6 +722,8 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	slaMs, _ := reportInsightLatencyLimit(report)
 	report.Scalability = buildRunArchiveScalability(report.LoadLevelSummaries, archiveScriptStageThroughput(summaries, report.ByTransaction, report.GroupBreakdown), archiveLoadLevelSpans(summaries), slaMs)
 	report.Insights, report.InsightsNotEvaluated = buildReportInsights(report, archiveGeneratorMemoryByStage(resources, summaries))
+	attachReportKPIs(report)
+	report.BreachWindows = buildRunArchiveBreachWindows(report, summaries)
 	return report, nil
 }
 

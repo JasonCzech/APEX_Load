@@ -132,6 +132,15 @@ func pdfHeading(lines *[]string, heading string) {
 // appendPerformanceIntervalTable keeps a printable evidence sample in PDF and
 // Word instead of pointing the reader to another format for every timeline.
 func appendPerformanceIntervalTable(lines *[]string, timeline []RunArchiveSummaryPoint) {
+	appendPerformanceIntervalTableIn(lines, timeline, time.UTC)
+}
+
+// appendPerformanceIntervalTableIn is appendPerformanceIntervalTable with
+// its times in the report's zone, named in the column header.
+func appendPerformanceIntervalTableIn(lines *[]string, timeline []RunArchiveSummaryPoint, location *time.Location) {
+	if location == nil {
+		location = time.UTC
+	}
 	if len(timeline) == 0 {
 		*lines = append(*lines, "No interval timeline was captured for this run.", "")
 		return
@@ -155,14 +164,14 @@ func appendPerformanceIntervalTable(lines *[]string, timeline []RunArchiveSummar
 		indices = append(indices, index)
 	}
 	sort.Ints(indices)
-	*lines = append(*lines, "Representative intervals show start, peak throughput, slowest p95, and end.", "|Time (UTC)|VUsers|TPS|p95 ms|Error %|")
+	*lines = append(*lines, "Representative intervals show start, peak throughput, slowest p95, and end.", "|Time ("+reportZoneName(location)+")|VUsers|TPS|p95 ms|Error %|")
 	for _, index := range indices {
 		point := timeline[index]
 		p95 := "n/a"
 		if point.HasP95() {
 			p95 = fmt.Sprintf("%.0f", point.P95Ms)
 		}
-		*lines = append(*lines, fmt.Sprintf("|%s|%d|%.1f|%s|%.2f|", point.Timestamp.UTC().Format("02 Jan 15:04"), point.ActiveVUsers, point.TPS, p95, point.ErrorPct))
+		*lines = append(*lines, fmt.Sprintf("|%s|%d|%.1f|%s|%.2f|", point.Timestamp.In(location).Format("02 Jan 15:04"), point.ActiveVUsers, point.TPS, p95, point.ErrorPct))
 	}
 	*lines = append(*lines, "")
 }
@@ -394,6 +403,7 @@ func csvSLARows(write reportCSVWriteFunc, section string, rows []SLAComplianceRo
 			{"error_pct", formatCSVFloat(row.ErrorPct)},
 			{"result", row.Result},
 			{"result_kind", row.ResultKind},
+			{"result_status", slaRowResultStatus(row)},
 		}
 		for _, entry := range entries {
 			if err := write(section, row.Name, entry[0], entry[1]); err != nil {
@@ -641,9 +651,12 @@ var reportSectionApplies = map[string]func(d *runArchiveHTMLReportData) bool{
 	reportSectionBrowserFindings: func(d *runArchiveHTMLReportData) bool { return !d.BrowserFindingsView().NotCaptured },
 	reportSectionInteractionMap:  func(d *runArchiveHTMLReportData) bool { return !d.InteractionMapView().NotCaptured },
 	reportSectionJourneyRisk:     func(d *runArchiveHTMLReportData) bool { return !d.JourneyRiskView().NotCaptured },
-	reportSectionInsights:        reportInsightsApply,
-	reportSectionScalability:     reportScalabilityApply,
-	reportSectionTargets:         reportTargetsApply,
+	// The generated root cause renders only where the page presents it
+	// (EX5.4): the project's root-cause gate is on or a saved analysis exists.
+	"rca":                    reportRootCauseApplies,
+	reportSectionInsights:    reportInsightsApply,
+	reportSectionScalability: reportScalabilityApply,
+	reportSectionTargets:     reportTargetsApply,
 }
 
 // buildReportSectionRegistry constructs the registry. Each entry ports the
@@ -726,17 +739,25 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 					*lines = append(*lines, fmt.Sprintf("%s: %d records, %d errors, p95 %.1f ms%s, average %s/s", reportPopulationLabel(key), population.Transactions, population.Errors, population.P95Ms, reportPercentileQualitySuffix(population.PercentileQuality), reportPopulationRate(population.AverageRate)))
 				}
 			}
+			// The page's KPI tiles, from the report's one KPI list (EX5.1).
+			kpis := reportExportKPISet(report)
 			headline := reportHeadline(report)
 			*lines = append(*lines,
 				fmt.Sprintf("Archive records: %s", formatPDFInt(report.Overview.Transactions)),
-				"Headline metrics: "+headline.Label,
-				fmt.Sprintf("Error rate: %s (%s of %s)", formatReportPercentage(headline.ErrorPct), formatPDFInt(headline.Errors), formatPDFInt(headline.Transactions)),
-				fmt.Sprintf("P95 latency: %s%s; average %s (min %.1f ms / max %.1f ms)", formatReportMs(headline.P95Ms), reportPercentileQualitySuffix(headline.PercentileQuality), formatReportMs(headline.AvgResponseMs), headline.MinResponseMs, headline.MaxResponseMs),
-				fmt.Sprintf("Peak TPS (attempts/s): %.1f", headline.PeakTPS),
-				fmt.Sprintf("Peak active VUsers: %s", formatPDFInt(report.Overview.PeakActiveVUsers)),
+				"Headline metrics: "+kpis.Label+" · whole run",
+				fmt.Sprintf("Error rate: %s (%s of %s)", kpis.Tile(reportKPIErrorRate).Value, formatPDFInt(kpis.Errors), formatPDFInt(kpis.Count)),
 			)
+			for _, tile := range kpis.Tiles() {
+				if tile.ID == reportKPIErrorRate {
+					continue
+				}
+				*lines = append(*lines, fmt.Sprintf("%s: %s%s", tile.Label, tile.Value, reportPercentileQualitySuffix(tile.Quality)))
+			}
+			if headline.Transactions > 0 {
+				*lines = append(*lines, fmt.Sprintf("Response range: %.1f ms to %.1f ms", headline.MinResponseMs, headline.MaxResponseMs))
+			}
 			if report.Overview.PeakTargetTPS > 0 {
-				*lines = append(*lines, fmt.Sprintf("Peak target TPS: %.1f", report.Overview.PeakTargetTPS))
+				*lines = append(*lines, "Peak throughput target: "+formatReportMetric("/s", report.Overview.PeakTargetTPS, true))
 			}
 			*lines = append(*lines, "")
 		}
@@ -774,7 +795,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 					return err
 				}
 			}
-			return nil
+			return csvKPIRows(write, report)
 		}
 	}
 	add(reportSectionRenderer{ID: "executive_overview", Label: "Executive Overview",
@@ -833,7 +854,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			for _, chart := range reportDocumentChartSpecs(d.Report) {
 				*lines = append(*lines, reportDocumentChartMarker+chart.ID)
 			}
-			appendPerformanceIntervalTable(lines, d.Report.SummaryTimeline)
+			appendPerformanceIntervalTableIn(lines, d.Report.SummaryTimeline, reportTimeLocation(d.Report))
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
 			return csvNote(write, "graphs", "Time-series graphs are available in the HTML report; see summary_timeline rows for the underlying data.")

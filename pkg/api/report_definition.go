@@ -13,8 +13,12 @@ import (
 // page as an ordered list of blocks over a base profile. The three built-in
 // profiles are expressed as definitions; project templates join in EX4.
 const (
-	reportDefinitionSchemaVersion = 1
-	reportDefinitionBuiltinPrefix = "builtin:"
+	// Version 2 (EX5) reads population "transaction" as every named-transaction
+	// row as recorded; a version 1 definition was saved from the page's
+	// collapsed Transactions and meant script transactions (populationFor).
+	reportDefinitionSchemaVersion   = 2
+	reportDefinitionSchemaVersionV1 = 1
+	reportDefinitionBuiltinPrefix   = "builtin:"
 
 	maxReportDefinitionBlocks      = 40
 	maxReportDefinitionIDBytes     = 128
@@ -184,7 +188,24 @@ func normalizeReportDefinition(def ReportDefinition) (ReportDefinition, error) {
 	if strings.HasPrefix(strings.ToLower(id), reportDefinitionBuiltinPrefix) {
 		return ReportDefinition{}, fmt.Errorf("id %q is in the reserved %q namespace", id, reportDefinitionBuiltinPrefix)
 	}
+	// A new save states populations under version 2 (EX5); version 1 is only
+	// read, from definitions stored before it.
+	if def.SchemaVersion != 0 && def.SchemaVersion < reportDefinitionSchemaVersion {
+		return ReportDefinition{}, fmt.Errorf("schema_version %d is read only; save version %d, where population %q is every row as recorded and %q is script transactions", def.SchemaVersion, reportDefinitionSchemaVersion, reportKPIPopulationTransaction, reportKPIPopulationScript)
+	}
 	return normalizeReportDefinitionShape(def)
+}
+
+// populationFor is the population a definition asks a run's export for. A
+// version 1 definition (saved before EX5) that names "transaction" was made
+// from the page's collapsed Transactions, so it means script transactions
+// when the run can tell them apart; version 2 reads "transaction" literally.
+func (def ReportDefinition) populationFor(report *RunArchiveReport) string {
+	population := strings.TrimSpace(def.Population)
+	if def.SchemaVersion == reportDefinitionSchemaVersionV1 && population == reportKPIPopulationTransaction && reportKPICollapsible(report) {
+		return reportKPIPopulationScript
+	}
+	return population
 }
 
 // normalizeReportDefinitionShape is normalizeReportDefinition without the id
@@ -197,6 +218,9 @@ func normalizeReportDefinitionShape(def ReportDefinition) (ReportDefinition, err
 	switch def.SchemaVersion {
 	case 0, reportDefinitionSchemaVersion:
 		out.SchemaVersion = reportDefinitionSchemaVersion
+	case reportDefinitionSchemaVersionV1:
+		// Kept, so its population is read as it was meant (populationFor).
+		out.SchemaVersion = reportDefinitionSchemaVersionV1
 	default:
 		return ReportDefinition{}, fmt.Errorf("schema_version %d is not supported", def.SchemaVersion)
 	}
@@ -217,7 +241,7 @@ func normalizeReportDefinitionShape(def ReportDefinition) (ReportDefinition, err
 	}
 	out.Population = strings.TrimSpace(def.Population)
 	if out.Population != "" && !validReportPopulation(out.Population) {
-		return ReportDefinition{}, fmt.Errorf("population %q is not action, transaction or unknown", def.Population)
+		return ReportDefinition{}, fmt.Errorf("population %q is not action, transaction, script or unknown", def.Population)
 	}
 	if len(def.Blocks) == 0 {
 		return ReportDefinition{}, fmt.Errorf("a definition needs at least one block")

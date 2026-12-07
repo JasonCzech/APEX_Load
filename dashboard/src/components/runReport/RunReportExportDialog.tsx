@@ -15,6 +15,8 @@ interface Props {
   activeLens: ReportLens
   onLensChange: (lens: ReportLens) => void
   population: MetricPopulation
+  /** The page's name for the population ("Transactions", "All recorded rows"); the shared name otherwise. */
+  populationLabel?: string
   canIncludeHar: boolean
   canPublishConfluence: boolean
   onOpenComposer: () => void
@@ -35,6 +37,7 @@ export default function RunReportExportDialog({
   activeLens,
   onLensChange,
   population,
+  populationLabel,
   canIncludeHar,
   canPublishConfluence,
   onOpenComposer,
@@ -50,7 +53,7 @@ export default function RunReportExportDialog({
       open={open}
       onClose={onClose}
       title="Export & share report"
-      subtitle={`${populationLabels[population]} · whole captured run`}
+      subtitle={`${populationLabel ?? populationLabels[population]} · whole captured run`}
       size="lg"
       dataTestId="run-report-export-dialog"
       footer={

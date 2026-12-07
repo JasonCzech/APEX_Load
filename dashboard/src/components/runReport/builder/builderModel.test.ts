@@ -45,6 +45,10 @@ describe('report builder model', () => {
     }, { population: 'action', history: [] })
     expect(definition.name).toBe('Executive')
     expect(definition.population).toBe('action')
+    // EX5: collapsed Transactions export as script transactions; All recorded rows as transaction.
+    const draft = { name: '', base_profile: 'engineer' as const, blocks: [{ id: 'b1', block: 'section.verdict' }] }
+    expect(draftToDefinition(draft, { population: 'transaction', exportPopulation: 'script', history: [] }).population).toBe('script')
+    expect(draftToDefinition(draft, { population: 'transaction', exportPopulation: 'transaction', history: [] }).population).toBe('transaction')
     expect(definition.blocks[0]).toEqual({ id: 'b1', block: 'section.verdict' })
     expect(new TextEncoder().encode(definition.blocks[1].title).byteLength).toBeLessThanOrEqual(REPORT_LIMITS.titleBytes)
     expect(definition.blocks[1].note).toBe('Line one\nLine two')

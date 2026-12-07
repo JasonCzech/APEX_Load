@@ -1,11 +1,13 @@
 /**
  * The Run Results vocabulary: one label, unit and rounding rule per metric, and
- * the one rule for how a run's times are shown. The id set is closed, and the
- * file imports nothing, so any card can read it at no cost to its route.
+ * the one rule for how a run's times are shown. The id set is closed. The file
+ * imports only the server's generated SLA status vocabulary (EX5.2), a small
+ * constant, so any card can read it at little cost to its route.
  *
  * Only the quantities every protocol shares are here. Messaging, LLM and
  * browser cards keep their own domain terms.
  */
+import { REPORT_SLA_STATUS_VOCABULARY } from '../../types/generated/reportBlockCatalog'
 
 /** [label, unit]. Throughput and VUsers carry their qualifiers as ids of their own. */
 const METRICS = {
@@ -61,19 +63,33 @@ export interface SlaStatusDetail {
   warningOnly?: boolean
 }
 
+/** A stable SLA status key of the catalog's vocabulary ("fail_error_rate"). */
+export type SlaStatusKey = (typeof REPORT_SLA_STATUS_VOCABULARY)[number]['status']
+
+/**
+ * A status's words from the server's one vocabulary (the generated catalog):
+ * its detail with the observed percentage of the limit when it has one and
+ * the percentage is known, else its label. An unknown status reads "No SLA".
+ */
+export function slaStatusText(status: string, nearLimitPct?: number): string {
+  const entry = REPORT_SLA_STATUS_VOCABULARY.find(item => item.status === status)
+    ?? REPORT_SLA_STATUS_VOCABULARY.find(item => item.status === 'no_sla')!
+  if ('detail' in entry && typeof nearLimitPct === 'number' && Number.isFinite(nearLimitPct)) {
+    return entry.detail.replace('{pct}', String(Math.round(nearLimitPct)))
+  }
+  return entry.label
+}
+
+/** The status key of a kind and its detail: an error-rate failure or a missed warning-only limit are their own. */
+export function slaStatusKey(kind: SlaStatusKind, detail: SlaStatusDetail = {}): SlaStatusKey {
+  if (kind === 'fail' && detail.errorRate) return 'fail_error_rate'
+  if (kind === 'warn' && detail.warningOnly) return 'warn_warning_only'
+  return kind
+}
+
 /** The one label of an SLA status; without detail it is the filter's word for the kind. */
 export function slaStatusLabel(kind: SlaStatusKind, detail: SlaStatusDetail = {}): string {
-  switch (kind) {
-    case 'pass': return 'Pass'
-    case 'warn':
-      if (detail.warningOnly) return 'Missed — warning only'
-      return typeof detail.nearLimitPct === 'number' && Number.isFinite(detail.nearLimitPct)
-        ? `Pass — near limit (${Math.round(detail.nearLimitPct)}%)`
-        : 'Pass — near limit'
-    case 'fail': return detail.errorRate ? 'Fail — error rate' : 'Fail'
-    case 'not_observed': return 'Not observed'
-    default: return 'No SLA'
-  }
+  return slaStatusText(slaStatusKey(kind, detail), detail.nearLimitPct)
 }
 
 /**
@@ -100,14 +116,26 @@ export function slaRowStatusKind(row: { result_kind?: string; result?: string; v
  * A transaction SLA row's one label: a near-limit pass carries its P95 as a
  * percentage of the limit, and a failure of the error-rate limit alone says so.
  */
-export function slaRowStatusLabel(row: { result_kind?: string; result?: string; volume?: number; p95_ms?: number; sla_ms?: number; has_sla?: boolean; limit_pct?: number | null }): string {
+export function slaRowStatusLabel(row: { result_kind?: string; result_status?: string; result?: string; volume?: number; p95_ms?: number; sla_ms?: number; has_sla?: boolean; limit_pct?: number | null }): string {
   const kind = slaRowStatusKind(row)
   const limit = row.has_sla ? row.sla_ms : undefined
   // The controller's percentage when it sent one; an older archive's from the row.
   const nearLimitPct = kind !== 'warn' ? undefined
     : typeof row.limit_pct === 'number' ? row.limit_pct
-      : limit && limit > 0 && row.p95_ms && row.p95_ms > 0 ? row.p95_ms / limit * 100 : undefined
-  return slaStatusLabel(kind, { nearLimitPct, errorRate: kind === 'fail' && /error rate/i.test(row.result ?? '') })
+      : limit && limit > 0 && row.p95_ms && row.p95_ms > 0 ? row.p95_ms * 100 / limit : undefined
+  return slaStatusText(slaRowStatusKey(row), nearLimitPct)
+}
+
+/**
+ * A transaction SLA row's stable status key: the controller's
+ * (`result_status`) when it is one of the row's kind, else the kind, with an
+ * older archive's error-rate failure told by its label.
+ */
+export function slaRowStatusKey(row: { result_kind?: string; result_status?: string; result?: string; volume?: number }): SlaStatusKey {
+  const kind = slaRowStatusKind(row)
+  const known = REPORT_SLA_STATUS_VOCABULARY.find(item => item.status === row.result_status && item.kind === kind)
+  if (known) return known.status
+  return slaStatusKey(kind, { errorRate: kind === 'fail' && /error rate/i.test(row.result ?? '') })
 }
 
 /** A metric SLA result's kind (pkg/analysis statuses). */

@@ -1,6 +1,6 @@
 import { REPORT_SLA_STATUS_VOCABULARY } from '../../../types/generated/reportBlockCatalog'
 import { percentileQualityDescription } from '../../../utils/percentileQuality'
-import { formatMetric, metricLabel, SLA_SCOREBOARD_LABEL } from '../metricVocabulary'
+import { formatMetric, metricLabel, SLA_SCOREBOARD_LABEL, slaRowStatusLabel, slaStatusLabel } from '../metricVocabulary'
 import { MISSING_VALUE } from '../reportPresentation'
 import { REPORT_SCOREBOARD_RESULTS, REPORT_SCOREBOARD_SORT_KEYS, type ReportScoreboardResult, type ReportScoreboardSortKey, type ReportViewState } from '../reportViewState'
 import { formatMsValue, formatNumber } from '../runReportModel'
@@ -20,21 +20,12 @@ type StatusKind = (typeof REPORT_SLA_STATUS_VOCABULARY)[number]['kind']
 
 /** A status's words, from the generated catalog (the server's vocabulary), not the component. */
 export function catalogStatusText(kind: StatusKind, detail: { nearLimitPct?: number; errorRate?: boolean } = {}): string {
-  const entry = REPORT_SLA_STATUS_VOCABULARY.find(status => status.kind === kind) ?? REPORT_SLA_STATUS_VOCABULARY[REPORT_SLA_STATUS_VOCABULARY.length - 1]
-  if (entry.kind === 'warn' && typeof detail.nearLimitPct === 'number' && Number.isFinite(detail.nearLimitPct)) {
-    return entry.variants.near_limit_pct.replace('{pct}', String(Math.round(detail.nearLimitPct)))
-  }
-  if (entry.kind === 'fail' && detail.errorRate) return entry.variants.error_rate
-  return entry.label
+  return slaStatusLabel(kind, detail)
 }
 
-/** A row's status as the catalog words it ("Pass — near limit (94%)", "Fail — error rate"). */
+/** A row's status as the catalog words it ("Pass — near limit (94%)", "Fail — error rate"), by its stable key. */
 export function scoreboardStatusText(row: ScoreboardItem): string {
-  const limit = row.has_sla ? row.sla_ms : undefined
-  const nearLimitPct = row.status !== 'warn' ? undefined
-    : typeof row.limit_pct === 'number' ? row.limit_pct
-      : limit && limit > 0 && row.p95_ms && row.p95_ms > 0 ? row.p95_ms / limit * 100 : undefined
-  return catalogStatusText(row.status, { nearLimitPct, errorRate: row.status === 'fail' && /error rate/i.test(row.result ?? '') })
+  return slaRowStatusLabel({ ...row, result_kind: row.status })
 }
 
 const SORT_LABELS: Record<ReportScoreboardSortKey, string> = {

@@ -363,6 +363,33 @@ describe('ReportComposer test notes source panel', () => {
     expect(container.textContent).toContain('Headline metrics: Named transactions · whole run')
   })
 
+  // EX5: opened without a population (Test execution), a run that tells
+  // script rows apart is previewed and exported as script transactions.
+  it('defaults to script transactions when the run tells them apart', async () => {
+    apiMock.getTestArchiveReport.mockResolvedValueOnce({
+      ...sampleReport(),
+      metric_populations: {
+        transaction: {
+          transactions: 1200, errors: 0, error_pct: 0, avg_response_ms: 600, min_response_ms: 20, max_response_ms: 4200, p95_ms: 987, peak_tps: 83.8,
+          script_only: { transactions: 600, errors: 0, error_pct: 0, avg_response_ms: 612, min_response_ms: 20, max_response_ms: 4200, p95_ms: 1007, peak_tps: 41.9 },
+        },
+      },
+      by_transaction: {
+        Inquire: { transactions: 600, errors: 0, error_pct: 0, avg_response_ms: 612, min_response_ms: 20, max_response_ms: 4200, origin: 'script' },
+        Inquire_POST_auto: { transactions: 600, errors: 0, error_pct: 0, avg_response_ms: 590, min_response_ms: 20, max_response_ms: 4200, origin: 'auto_request' },
+      },
+    })
+
+    await renderComposer('engineer')
+
+    expect(apiMock.downloadTestReport).toHaveBeenCalledWith('test-1', 'engineer', { population: 'script' })
+    const metrics = container.querySelector('.report-metrics')?.textContent ?? ''
+    expect(metrics).toContain('41.9')
+    expect(metrics).not.toContain('83.8')
+    expect(container.textContent).toContain('Headline metrics: Transactions · whole run')
+    expect(container.textContent).not.toContain('Inquire_POST_auto')
+  })
+
   it('previews the generated root cause apart from the analyst findings', async () => {
     apiMock.getTestArchiveReport.mockResolvedValueOnce({ ...sampleReport(), root_cause_view: rcaTestReportView() })
     await renderComposer('executive')

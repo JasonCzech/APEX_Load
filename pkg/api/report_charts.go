@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -34,6 +35,54 @@ type reportChartBar struct {
 	Label string
 	Value float64
 }
+
+// reportChartBand is a shaded span of a line chart's x axis, in fractional
+// point indices (the charts space their points evenly).
+type reportChartBand struct {
+	From float64
+	To   float64
+}
+
+// reportBreachBands maps the run's raw breach windows (EX5.3) onto the
+// summary timeline's x axis by time, so the exported P95 and error-rate
+// charts shade the intervals the page's timeline shades, a window that falls
+// between two plotted points included.
+func reportBreachBands(report *RunArchiveReport) []reportChartBand {
+	if report == nil || report.BreachWindows == nil || len(report.BreachWindows.Raw) == 0 || len(report.SummaryTimeline) < 2 {
+		return nil
+	}
+	points := report.SummaryTimeline
+	first, last := points[0].Timestamp.UnixMilli(), points[len(points)-1].Timestamp.UnixMilli()
+	bands := make([]reportChartBand, 0, len(report.BreachWindows.Raw))
+	for _, window := range report.BreachWindows.Raw {
+		if window.EndMs < first || window.StartMs > last || window.EndMs < window.StartMs {
+			continue
+		}
+		bands = append(bands, reportChartBand{From: reportChartPosition(points, window.StartMs), To: reportChartPosition(points, window.EndMs)})
+	}
+	return bands
+}
+
+// reportChartPosition is a time's fractional point index on the timeline:
+// between the points around it, in proportion to time.
+func reportChartPosition(points []RunArchiveSummaryPoint, at int64) float64 {
+	after := sort.Search(len(points), func(i int) bool { return points[i].Timestamp.UnixMilli() >= at })
+	if after == 0 {
+		return 0
+	}
+	if after >= len(points) {
+		return float64(len(points) - 1)
+	}
+	before := after - 1
+	start, end := points[before].Timestamp.UnixMilli(), points[after].Timestamp.UnixMilli()
+	if end <= start {
+		return float64(after)
+	}
+	return float64(before) + float64(at-start)/float64(end-start)
+}
+
+// reportChartBandFill is the breach band's tint (the page's breach shading).
+const reportChartBandFill = "#fde2e2"
 
 const (
 	reportChartWidth   = 820
@@ -89,12 +138,15 @@ func buildReportCharts(report *RunArchiveReport) reportCharts {
 			throughputSeries = append(throughputSeries, reportChartSeries{Label: "Target TPS", Color: reportChartAccent2, Values: target})
 		}
 		charts.Throughput = svgLineChart("Throughput (TPS)", "TPS", startLabel, endLabel, throughputSeries)
+		// The P95 and error-rate charts shade the run's breach windows, the
+		// intervals the page's timeline shades (EX5.3).
+		bands := reportBreachBands(report)
 		if hasCompleteP95 {
-			charts.ResponseTime = svgLineChart("Response time (P95, ms)", "ms", startLabel, endLabel,
-				[]reportChartSeries{{Label: "p95 latency", Color: reportChartAccent, Values: p95}})
+			charts.ResponseTime = svgLineChartWithBands("Response time (P95, ms)", "ms", startLabel, endLabel,
+				[]reportChartSeries{{Label: "p95 latency", Color: reportChartAccent, Values: p95}}, bands)
 		}
-		charts.ErrorRate = svgLineChart("Error rate (%)", "%", startLabel, endLabel,
-			[]reportChartSeries{{Label: "Error %", Color: reportChartAccent2, Values: errPct}})
+		charts.ErrorRate = svgLineChartWithBands("Error rate (%)", "%", startLabel, endLabel,
+			[]reportChartSeries{{Label: "Error %", Color: reportChartAccent2, Values: errPct}}, bands)
 		charts.VUsers = svgLineChart("Active VUsers", "VUsers", startLabel, endLabel,
 			[]reportChartSeries{{Label: "Active VUsers", Color: reportChartAccent, Values: vusers}})
 	}
@@ -150,6 +202,11 @@ func topActionLatencyBars(actions map[string]RunArchiveActionStats, limit int) [
 
 // svgLineChart renders one or more series sharing an evenly-spaced x axis.
 func svgLineChart(title, unit, startLabel, endLabel string, series []reportChartSeries) template.HTML {
+	return svgLineChartWithBands(title, unit, startLabel, endLabel, series, nil)
+}
+
+// svgLineChartWithBands is svgLineChart with shaded bands behind the series.
+func svgLineChartWithBands(title, unit, startLabel, endLabel string, series []reportChartSeries, bands []reportChartBand) template.HTML {
 	plotW := reportChartWidth - reportChartPadL - reportChartPadR
 	plotH := reportChartHeight - reportChartPadT - reportChartPadB
 	baseY := reportChartPadT + plotH
@@ -186,6 +243,18 @@ func svgLineChart(title, unit, startLabel, endLabel string, series []reportChart
 			reportChartPadL, y, reportChartPadL+plotW, y, reportChartGrid, gridDash(frac))
 		fmt.Fprintf(&b, `<text x="%d" y="%.1f" fill="%s" font-family="Avenir Next, Segoe UI, sans-serif" font-size="11" text-anchor="end">%s</text>`,
 			reportChartPadL-8, y+4, reportChartMuted, svgText(formatChartValue(maxVal*frac)))
+	}
+
+	// Breach bands, behind the series.
+	if len(bands) > 0 {
+		step := float64(plotW) / float64(count-1)
+		fmt.Fprintf(&b, `<g data-breach-bands="%d">`, len(bands))
+		for _, band := range bands {
+			x := float64(reportChartPadL) + band.From*step
+			width := math.Max(2, (band.To-band.From)*step)
+			fmt.Fprintf(&b, `<rect x="%.1f" y="%d" width="%.1f" height="%d" fill="%s"/>`, x, reportChartPadT, width, plotH, reportChartBandFill)
+		}
+		b.WriteString(`</g>`)
 	}
 
 	// Series polylines.

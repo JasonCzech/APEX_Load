@@ -190,6 +190,17 @@ describe('RunShapeStrip', () => {
     expect(bands).toEqual(p95Only.map(window => [window.start, window.end]))
   })
 
+  it('draws the report\'s sustained periods when it has them (EX5.3)', async () => {
+    const data = history()
+    const server = [{ start: RUN_START_MS + 120_000, end: RUN_START_MS + 180_000 }, { start: RUN_START_MS + 400_000, end: RUN_START_MS + 420_000 }]
+    const container = await mount(<RunShapeStrip history={data} slaMs={SLA_MS} stages={[]} sustainedWindows={server} />)
+    const bands = [...container.querySelectorAll('.rr-run-shape-band')].map(band => [Number(band.getAttribute('data-start')), Number(band.getAttribute('data-end'))])
+    expect(bands).toEqual(server.map(window => [window.start, window.end]))
+    // Without a limit there is still nothing to band.
+    const unlimited = await mount(<RunShapeStrip history={data} stages={[]} sustainedWindows={server} />)
+    expect(unlimited.querySelector('.rr-run-shape-band')).toBeNull()
+  })
+
   it('draws no rule and no bands without a limit', async () => {
     const data = history()
     const container = await mount(<RunShapeStrip history={data} stages={[]} />)

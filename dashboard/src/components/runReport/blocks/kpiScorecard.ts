@@ -10,7 +10,9 @@ const TONES: Record<ReportKpi['tone'], NonNullable<SnapshotFact['tone']>> = { ne
 export function kpiFacts(kpis: readonly ReportKpi[]): SnapshotFact[] {
   return kpis.slice(0, REPORT_LIMITS.factsPerBlock).map(kpi => {
     const approximate = percentileQualityDescription(kpi.percentileQuality) !== undefined
-    const value = `${approximate ? '≈ ' : ''}${kpi.value}${kpi.delta ? ` (${kpi.delta} vs baseline)` : ''}`
+    // A goal tile's note is its attainment over the run, not a baseline delta.
+    const note = !kpi.delta ? '' : kpi.id === 'goalTps' ? ` (${kpi.delta})` : ` (${kpi.delta} vs baseline)`
+    const value = `${approximate ? '≈ ' : ''}${kpi.value}${note}`
     return {
       label: clipText(kpi.label, REPORT_LIMITS.factLabelBytes),
       value: clipText(value, REPORT_LIMITS.factValueBytes),

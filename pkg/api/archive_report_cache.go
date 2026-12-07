@@ -353,10 +353,17 @@ func (c *archiveReadCaches) cachedRunArchiveReport(record *storage.RunArchiveRec
 	return cloneRunArchiveReport(report)
 }
 
+// runArchiveReportComputationRevision names what buildRunArchiveReport
+// computes; it ends the report cache key, so a controller never serves a
+// report cached before a change to the computed fields. Bump it with every
+// such change (EX5: server KPIs, breach windows and SLA status keys).
+const runArchiveReportComputationRevision = "report-compute.ex5"
+
 func runArchiveReportCacheKey(record *storage.RunArchiveRecord) string {
 	if record == nil {
 		return ""
 	}
+	// The test id leads: deleteTest drops a run's entries by that prefix.
 	parts := []string{
 		strings.TrimSpace(record.TestID),
 		strings.TrimSpace(record.ManifestPath),
@@ -365,6 +372,7 @@ func runArchiveReportCacheKey(record *storage.RunArchiveRecord) string {
 		strconv.FormatInt(record.TransactionCount, 10),
 		strconv.FormatInt(record.ResourceSampleCount, 10),
 		strconv.FormatInt(record.IntervalSummaryCount, 10),
+		runArchiveReportComputationRevision,
 	}
 	return strings.Join(parts, "|")
 }

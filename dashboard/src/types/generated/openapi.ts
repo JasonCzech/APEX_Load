@@ -2749,6 +2749,23 @@ export interface operations {
                 "current"?: Record<string, unknown>;
               }) | null;
             }) | null;
+            "breach_windows"?: ({
+              "basis"?: string;
+              "gap_count"?: number;
+              "interval_count"?: number;
+              "max_error_pct"?: (number) | null;
+              "p95_limit_ms"?: (number) | null;
+              "raw"?: Array<{
+                "end_ms"?: number;
+                "start_ms"?: number;
+              }>;
+              "sustained"?: Array<{
+                "end_ms"?: number;
+                "start_ms"?: number;
+              }>;
+              "sustained_metric"?: string;
+              "sustained_window_ms"?: number;
+            }) | null;
             "browser_authored_pages"?: ({
               "bindings"?: Array<({
                 "association"?: string;
@@ -6259,6 +6276,14 @@ export interface operations {
               "truncated"?: boolean;
               "untimed_iterations"?: number;
             }) | null;
+            "kpi_default"?: string;
+            "kpis"?: Record<string, {
+              "count"?: number;
+              "errors"?: number;
+              "kpis"?: Array<Record<string, unknown>>;
+              "label"?: string;
+              "population"?: string;
+            }>;
             "llm"?: ({
               "by_action"?: Record<string, ({
                 "cache_hit_rate_pct"?: number;
@@ -8195,6 +8220,7 @@ export interface operations {
               "response_time_sla_threshold_source"?: string;
               "result"?: string;
               "result_kind"?: string;
+              "result_status"?: string;
               "sla_ms"?: number;
               "volume"?: number;
             }>;
@@ -97938,6 +97964,7 @@ export interface operations {
                 "title": string;
               }>;
               "narrative_population"?: string;
+              "narrative_population_version"?: number;
               "prepared_by": string;
               "profile": string;
               "section_comments": Record<string, string>;
@@ -103481,6 +103508,23 @@ export interface operations {
                 };
               }) | null;
             }) | null;
+            "breach_windows"?: ({
+              "basis": string;
+              "gap_count": number;
+              "interval_count": number;
+              "max_error_pct"?: (number) | null;
+              "p95_limit_ms"?: (number) | null;
+              "raw": Array<{
+                "end_ms": number;
+                "start_ms": number;
+              }>;
+              "sustained": Array<{
+                "end_ms": number;
+                "start_ms": number;
+              }>;
+              "sustained_metric": string;
+              "sustained_window_ms": number;
+            }) | null;
             "browser_authored_pages"?: ({
               "bindings": Array<({
                 "association"?: string;
@@ -107457,6 +107501,22 @@ export interface operations {
               "truncated": boolean;
               "untimed_iterations"?: number;
             }) | null;
+            "kpi_default"?: string;
+            "kpis"?: Record<string, {
+              "count": number;
+              "errors": number;
+              "kpis": Array<{
+                "approximate"?: boolean;
+                "id": string;
+                "label": string;
+                "percentile_source"?: string;
+                "target"?: (number) | null;
+                "unit": string;
+                "value": (number) | null;
+              }>;
+              "label": string;
+              "population": string;
+            }>;
             "llm"?: ({
               "by_action"?: Record<string, ({
                 "cache_hit_rate_pct"?: number;
@@ -110899,6 +110959,7 @@ export interface operations {
               "response_time_sla_threshold_source"?: string;
               "result": string;
               "result_kind": string;
+              "result_status"?: string;
               "sla_ms"?: number;
               "volume": number;
             }>;
@@ -209512,6 +209573,7 @@ export interface operations {
                 "title": string;
               }>;
               "narrative_population"?: string;
+              "narrative_population_version"?: number;
               "prepared_by": string;
               "profile": string;
               "section_comments": Record<string, string>;

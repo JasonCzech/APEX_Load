@@ -29,12 +29,19 @@ func headlineTestReport() *RunArchiveReport {
 }
 
 func TestReportHeadlineUsesDashboardDefaultPopulation(t *testing.T) {
+	// The page opens on named transactions when they counted something
+	// (defaultReportPopulation), and so do the exports (EX5.1).
 	headline := reportHeadline(headlineTestReport())
-	if headline.Population != "action" || headline.P95Ms != 1533 || headline.PeakTPS != 61.2 || headline.ErrorPct != 1.0 {
-		t.Fatalf("headline = %+v, want the requests/actions population", headline)
+	if headline.Population != "transaction" || headline.P95Ms != 1538 || headline.PeakTPS != 19.0 || headline.ErrorPct != 0.8 {
+		t.Fatalf("headline = %+v, want the named-transaction population", headline)
 	}
-	if headline.Label != "Requests / actions · whole run" {
+	if headline.Label != "Named transactions · whole run" {
 		t.Fatalf("label = %q", headline.Label)
+	}
+	selected := headlineTestReport()
+	selected.SelectedPopulation = "action"
+	if got := reportHeadline(selected); got.Population != "action" || got.P95Ms != 1533 || got.PeakTPS != 61.2 || got.Label != "Requests / actions · whole run" {
+		t.Fatalf("selected requests headline = %+v", got)
 	}
 
 	legacy := headlineTestReport()
@@ -59,6 +66,7 @@ func TestReportHeadlineUsesDashboardDefaultPopulation(t *testing.T) {
 
 func TestExportHeadlinesMatchOnScreenKPIs(t *testing.T) {
 	report := headlineTestReport()
+	report.SelectedPopulation = "action"
 	for _, profileID := range []string{"executive", "engineer"} {
 		t.Run(profileID, func(t *testing.T) {
 			html, err := renderRunArchiveHTMLReportWithProfile(report, profileID)
@@ -66,7 +74,7 @@ func TestExportHeadlinesMatchOnScreenKPIs(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := string(html)
-			for _, want := range []string{"Requests / actions · whole run", "61.2", "1.00%"} {
+			for _, want := range []string{"Requests / actions · whole run", "61.2 /s", "1.00%"} {
 				if !strings.Contains(body, want) {
 					t.Errorf("%s export is missing headline %q", profileID, want)
 				}
@@ -147,7 +155,7 @@ func TestReportHeadlineAndActionsHonorSelectedPopulationAndTimelineAnnotations(t
 }
 
 func TestParseOptionalReportPopulation(t *testing.T) {
-	for _, valid := range []string{"", "action", "transaction", "unknown"} {
+	for _, valid := range []string{"", "action", "transaction", "unknown", "script"} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/tests/t1/report?population="+valid, nil)
 		got, ok := parseOptionalReportPopulation(rec, req)
