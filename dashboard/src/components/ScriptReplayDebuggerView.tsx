@@ -303,6 +303,7 @@ export interface ScriptReplayDebuggerViewProps {
   promoteSessionOverridesBlockedReason?: string
   concurrencyProgress?: ScriptDebugConcurrencyProgress | null
   onStopReplay?: () => void
+  onSelectDebugHelpOption?: (optionKey: string | null) => void
 }
 
 function DebugOptionDisclosure({
@@ -458,6 +459,7 @@ export function ScriptReplayDebuggerView({
   promoteSessionOverridesBlockedReason,
   concurrencyProgress,
   onStopReplay,
+  onSelectDebugHelpOption,
 }: ScriptReplayDebuggerViewProps) {
   // The Base URL applies only to relative action targets.
   const absoluteTargetCount = [...(script.init || []), ...(script.actions || []), ...(script.teardown || [])].filter(action => /^https?:\/\//i.test(action.target || "")).length
@@ -778,7 +780,7 @@ export function ScriptReplayDebuggerView({
     setReplayOptions(prev => ({ ...prev, runtimeOverrides: promoted.reduce(resetSessionOverride, prev.runtimeOverrides) }))
     return promoted.length
   } : undefined
-  const jumpToEvent = (index: number) => { setExpandedReplayEvent(index); setDebuggerTab(current => (current === 'help' || current === 'agent' || current === 'run-config' ? current : 'variables')); onOpenRequestResponse?.(); setDebugDetailCollapsed(false); setNarrowPane('editor') }
+  const jumpToEvent = (index: number) => { onSelectDebugHelpOption?.(null); setExpandedReplayEvent(index); setDebuggerTab(current => (current === 'help' || current === 'agent' || current === 'run-config' ? current : 'variables')); onOpenRequestResponse?.(); setDebugDetailCollapsed(false); setNarrowPane('editor') }
   const debugOutlineState = useMemo(() => buildDebugOutline({
     events: debugEvents,
     eventIndexByLocation,
@@ -821,6 +823,7 @@ export function ScriptReplayDebuggerView({
   }), [script])
   const selectDebugOutlineItem = (item: DebugRailRenderRow) => {
     const eventIndex = debugOutlineState.eventIndex(item)
+    onSelectDebugHelpOption?.(null)
     onSelectDebugItem(item, eventIndex != null)
     setNarrowPane('editor')
     setDebuggerTab(current => (current === 'help' || current === 'agent' || current === 'run-config' ? current : 'variables'))
@@ -856,6 +859,16 @@ export function ScriptReplayDebuggerView({
             className={`config-panel replay-panel script-ide-debugger debugger-dialog open ${replayReport ? 'has-report' : ''}`}
             role="region"
             aria-label="Script Debugger"
+            onFocusCapture={event => {
+              const target = event.target instanceof Element ? event.target : null
+              const opt = target?.closest('[data-debug-option]')?.getAttribute('data-debug-option')
+              if (opt) onSelectDebugHelpOption?.(opt)
+            }}
+            onClickCapture={event => {
+              const target = event.target instanceof Element ? event.target : null
+              const opt = target?.closest('[data-debug-option]')?.getAttribute('data-debug-option')
+              if (opt) onSelectDebugHelpOption?.(opt)
+            }}
           >
             {/* One session bar: the run's status, its step controls and its options.
                 The selection tools and disclosures share the row below it. */}
@@ -975,7 +988,7 @@ export function ScriptReplayDebuggerView({
                 <fieldset className="replay-options-grid debug-core-options-grid" disabled={replaying}>
                   <legend className="sr-only">Execution and capture options</legend>
                   <div className="debugger-toggle-row">
-                    <label className="checkbox-label replay-checkbox">
+                    <label className="checkbox-label replay-checkbox" data-debug-option="start_paused">
                       <input
                         type="checkbox"
                         checked={replayOptions.startPaused}
@@ -983,7 +996,7 @@ export function ScriptReplayDebuggerView({
                       />
                       <span>Step through (start paused)</span>
                     </label>
-                    <label className="checkbox-label replay-checkbox" title={concurrencyLive ? 'Not available for a multi-VUser run' : 'Pause at a failed action so you can inspect it; Continue then does what After a failure says.'}>
+                    <label className="checkbox-label replay-checkbox" data-debug-option="break_on_failure" title={concurrencyLive ? 'Not available for a multi-VUser run' : 'Pause at a failed action so you can inspect it; Continue then does what After a failure says.'}>
                       <input
                         type="checkbox"
                         disabled={concurrencyLive}
@@ -992,7 +1005,7 @@ export function ScriptReplayDebuggerView({
                       />
                       <span>Break on failure</span>
                     </label>
-                    <label className="checkbox-label replay-checkbox">
+                    <label className="checkbox-label replay-checkbox" data-debug-option="ignore_think_time">
                       <input
                         type="checkbox"
                         checked={replayOptions.ignoreThinkTime}
@@ -1001,17 +1014,18 @@ export function ScriptReplayDebuggerView({
                       <span>Ignore think time</span>
                     </label>
                   </div>
-                  <label>
+                  <label data-debug-option="after_failure">
                     <span>After a failure</span>
-                    <select aria-label="After a failure" value={replayOptions.afterFailure} onChange={e => setReplayOptions(prev => ({ ...prev, afterFailure: e.target.value as typeof prev.afterFailure }))}>
+                    <select aria-label="After a failure" title={`After a failure: ${replayOptions.afterFailure}`} value={replayOptions.afterFailure} onChange={e => setReplayOptions(prev => ({ ...prev, afterFailure: e.target.value as typeof prev.afterFailure }))}>
                       <option value="test-run">As a test run: {testRunContinues ? 'continue to the next action' : 'stop this iteration'}</option>
                       <option value="continue">Continue to the next action</option>
                       <option value="stop">Stop this iteration</option>
                     </select>
                   </label>
-                  <label>
+                  <label data-debug-option="log_level">
                     <span>Log level</span>
                     <select
+                      title={`Log level: ${replayOptions.logLevel}`}
                       value={replayOptions.logLevel}
                       onChange={e => setReplayOptions(prev => ({ ...prev, logLevel: e.target.value as ScriptDebugLogLevel }))}
                     >
@@ -1020,9 +1034,9 @@ export function ScriptReplayDebuggerView({
                       ))}
                     </select>
                   </label>
-                  <label className="full-width">
+                  <label className="full-width" data-debug-option="capture">
                     <span>Evidence capture</span>
-                    <select value={replayOptions.capture || 'diagnostic'} onChange={e => setReplayOptions(prev => ({ ...prev, capture: e.target.value as 'diagnostic' | 'errors' | 'script' }))}>
+                    <select title={`Evidence capture: ${replayOptions.capture || 'diagnostic'}`} value={replayOptions.capture || 'diagnostic'} onChange={e => setReplayOptions(prev => ({ ...prev, capture: e.target.value as 'diagnostic' | 'errors' | 'script' }))}>
                       <option value="diagnostic">Diagnostic — bounded detailed capture</option>
                       <option value="errors">Failures only</option>
                       <option value="script">Use saved runtime settings (custom)</option>
@@ -1107,7 +1121,7 @@ export function ScriptReplayDebuggerView({
                   resetVersion={sessionVariablesResetVersion}
                   testId="debug-section-session-variables"
                 >
-                  <fieldset className="replay-options-grid" disabled={replaying}>
+                  <fieldset className="replay-options-grid" disabled={replaying} data-debug-option="session_variables">
                     <legend className="sr-only">Session variables</legend>
                     <DebugSessionVariables
                       hideHeading
@@ -1130,7 +1144,7 @@ export function ScriptReplayDebuggerView({
                     resetVersion={sessionVariablesResetVersion}
                     testId="debug-section-live-tables"
                   >
-                    <fieldset className="replay-options-grid" disabled={replaying}>
+                    <fieldset className="replay-options-grid" disabled={replaying} data-debug-option="live_tables">
                       <legend className="sr-only">Isolated live tables</legend>
                       <LiveTableSandboxEditor
                         hideHeading
@@ -1151,7 +1165,7 @@ export function ScriptReplayDebuggerView({
                   resetVersion={sessionVariablesResetVersion}
                   testId="debug-section-identity-profiles"
                 >
-                  <fieldset className="replay-options-grid debug-identity-options-grid" disabled={replaying}>
+                  <fieldset className="replay-options-grid debug-identity-options-grid" disabled={replaying} data-debug-option="run_identity">
                     <legend className="sr-only">Run identity and profiles</legend>
                     <label>
                       <span>Debugger group</span>
@@ -1242,7 +1256,7 @@ export function ScriptReplayDebuggerView({
                     className="btn btn-sm btn-ghost"
                     onClick={() => {
                       onActivateDebug()
-                      setDebuggerTab('variables')
+                      setDebuggerTab(current => (current === 'help' || current === 'agent' || current === 'run-config' ? current : 'variables'))
                       onOpenRequestResponse?.()
                       setDebugDetailCollapsed(false)
                       setNarrowPane('editor')
@@ -1715,7 +1729,10 @@ export function ScriptReplayDebuggerView({
                         index={selectedReplayEventIndex}
                         script={script}
                         tab={inspectorTab}
-                        onTabChange={setInspectorTab}
+                        onTabChange={tab => {
+                          setInspectorTab(tab)
+                          onSelectDebugHelpOption?.(`inspector_tab.${tab}`)
+                        }}
                         replaying={replaying}
                         replayMatchesCurrentScript={replayMatchesCurrentScript}
                         runtimeVariablesUnavailable={runtimeVariablesUnavailable}
@@ -1833,7 +1850,7 @@ export function ScriptReplayDebuggerView({
                       <div className="debug-raw-toolbar"><label><input type="checkbox" checked={rawLogs} onChange={e => setRawLogs(e.target.checked)} />Raw text</label>
                         <label>
                           <span>Level</span>
-                          <select value={debugRawLevel} onChange={e => setDebugRawLevel(e.target.value as ScriptDebugLogLevel | 'all')}>
+                          <select title={`Log filter level: ${debugRawLevel}`} value={debugRawLevel} onChange={e => setDebugRawLevel(e.target.value as ScriptDebugLogLevel | 'all')}>
                             <option value="all">All</option>
                             {DEBUG_LOG_LEVELS.map(level => <option key={level} value={level}>{level.toUpperCase()}+</option>)}
                           </select>
@@ -1843,6 +1860,7 @@ export function ScriptReplayDebuggerView({
                             <span>VUser</span>
                             <select
                               aria-label="Filter logs by VUser"
+                              title={`Filter logs by VUser (${vuserFilterSelectValue})`}
                               value={vuserFilterSelectValue}
                               onChange={e => {
                                 const val = e.target.value
@@ -1922,7 +1940,7 @@ export function ScriptReplayDebuggerView({
                                   style={virtualItem ? { transform: `translateY(${virtualItem.start}px)` } : undefined}
                                   onClick={() => {
                                     if (jumpPosition == null) return
-                                    setDebuggerTab('variables')
+                                    setDebuggerTab(current => (current === 'help' || current === 'agent' || current === 'run-config' ? current : 'variables'))
                                     setExpandedReplayEvent(jumpPosition)
                                     onOpenRequestResponse?.()
                                     setDebugDetailCollapsed(false)
@@ -1954,6 +1972,7 @@ export function ScriptReplayDebuggerView({
                                 <span>VUser</span>
                                 <select
                                   aria-label="Filter timeline by VUser"
+                                  title={`Filter timeline by VUser (${vuserFilterSelectValue})`}
                                   value={vuserFilterSelectValue}
                                   onChange={e => {
                                     const val = e.target.value

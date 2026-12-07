@@ -601,6 +601,20 @@
   outline-offset: 2px;
 }
 
+.ux-dialog-layer .ux-field-help-tip,
+[aria-modal='true'] .ux-field-help-tip {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.settings-right-rail .related-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
 .ux-field-help-panel {
   position: fixed;
   z-index: var(--z-popover, 120);

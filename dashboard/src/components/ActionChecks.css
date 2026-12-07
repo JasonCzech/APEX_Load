@@ -5,8 +5,27 @@
 .action-checks-list > h4 { margin: 0; }
 .action-checks-list > .btn { justify-self: start; }
 .action-check-row { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
-.action-check-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
-.action-check-fields > label { display: grid; gap: 4px; min-width: 0; flex: 1 1 140px; }
+.action-check-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
+.action-check-fields > label { display: grid; gap: 4px; min-width: 0; flex: 1 1 140px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.action-check-fields > label input:not([type="checkbox"]):not([type="radio"]),
+.action-check-fields > label select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control, 6px);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.action-check-fields > label input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+.action-check-fields > label select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
 .action-check-fields > label.checkbox-inline { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; }
 .action-check-fields > label.action-check-reference { flex: 2 1 200px; }
 .action-check-fields > label.action-check-wide { flex: 3 1 220px; }

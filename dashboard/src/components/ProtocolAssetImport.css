@@ -2,7 +2,7 @@
    scrolls: one compact row, never taller than 88px. */
 .har-stage2-toolbar {
   position: sticky;
-  top: 0;
+  top: var(--rec-review-sticky-top, 36px);
   z-index: 3;
   box-sizing: border-box;
   display: flex;
@@ -67,6 +67,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+}
+@media (max-width: 760px) {
+  .har-stage2-toolbar { flex-wrap: wrap; max-height: none; }
 }
 @media (max-width: 720px) {
   .har-stage2-toolbar { position: static; flex-wrap: wrap; max-height: none; overflow: visible; }

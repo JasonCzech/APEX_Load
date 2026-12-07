@@ -30,6 +30,7 @@ import { createReplaySessionId } from './scriptEditorUtils'
 import { requirementsPreserveDestinationValues } from './secretBindingUtils'
 import { importWarningsText } from './importSaveWarnings'
 import type { ImportedSaveResult } from './useScriptsAuthoringState'
+import type { DeviceCaptureDetailsSummary } from './RecordingRightRail'
 
 const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 
@@ -50,6 +51,7 @@ interface DeviceCapturePanelProps {
   // Whether "Scrub sensitive credentials and headers" is enabled in Recording Studio.
   scrubSensitive?: boolean
   onIncludeHostsChange?: (hosts: string[]) => void
+  onDeviceSummaryChange?: (summary: DeviceCaptureDetailsSummary) => void
 }
 
 interface DeviceCaptureSaveOperation {
@@ -107,6 +109,7 @@ export default function DeviceCapturePanel({
   recordingProfile,
   scrubSensitive,
   onIncludeHostsChange,
+  onDeviceSummaryChange,
 }: DeviceCapturePanelProps) {
   const api = useMemo(() => deviceCaptureApi(connection), [connection])
   const navigationGuardRunner = useNavigationGuardRunner()
@@ -226,6 +229,22 @@ export default function DeviceCapturePanel({
   useEffect(() => {
     onStageChange?.(deviceStage)
   }, [deviceStage, onStageChange])
+  const onDeviceSummaryChangeRef = useRef(onDeviceSummaryChange)
+  onDeviceSummaryChangeRef.current = onDeviceSummaryChange
+  useEffect(() => {
+    onDeviceSummaryChangeRef.current?.({
+      name: capture?.name || name || 'Device capture',
+      status: deviceStage === 'capture' ? 'capturing' : deviceStage === 'review' ? 'stopped' : 'setup',
+      address: address || capture?.host || '',
+      setupUrl: capture?.setup_url,
+      host: capture?.host,
+      port: capture?.port,
+      requestCount: capture?.request_count ?? 0,
+      lastHost: capture?.last_host,
+      filteredRequests: capture?.filtered_requests,
+      rejectedRequests: capture?.rejected_requests,
+    })
+  }, [address, capture, deviceStage, name])
   const previewDraftExpired = Boolean(
     pendingSave === null
     && preview?.import_draft_expires_at
@@ -727,7 +746,7 @@ export default function DeviceCapturePanel({
 
       {!recording && (
         <div className="rec-start-form">
-          <label className="rec-form-row">
+          <label className="rec-form-row" data-help-topic="device_network_address">
             <span className="rec-label">Network address</span>
             <select className="rec-input" value={address} onChange={e => setAddress(e.target.value)} aria-label="Network address">
               {interfaces.length === 0 && <option value="">No network address found</option>}
@@ -736,11 +755,11 @@ export default function DeviceCapturePanel({
               ))}
             </select>
           </label>
-          <label className="rec-form-row">
+          <label className="rec-form-row" data-help-topic="session_name">
             <span className="rec-label">Capture name</span>
             <input className="rec-input" value={name} onChange={e => setName(e.target.value)} aria-label="Capture name" />
           </label>
-          <label className="rec-form-row">
+          <label className="rec-form-row" data-help-topic="include_hosts">
             <span className="rec-label">Record only these hosts</span>
             <input
               className="rec-input"
@@ -906,16 +925,18 @@ export default function DeviceCapturePanel({
             )}
             optionsStrip={hasStoppedCapture ? (
               <div className="rec-review-options-group" aria-label="Device capture conversion options">
-                <HTTPVersionModeField
-                  className="rec-checkbox-row rec-http-version-mode"
-                  value={httpVersionMode}
-                  disabled={busy || !!pendingSave}
-                  onChange={mode => {
-                    setHTTPVersionMode(mode)
-                    if (preview) setStaleReason('options')
-                  }}
-                />
-                <label className="rec-checkbox-row">
+                <div data-help-topic="http_version_mode">
+                  <HTTPVersionModeField
+                    className="rec-checkbox-row rec-http-version-mode"
+                    value={httpVersionMode}
+                    disabled={busy || !!pendingSave}
+                    onChange={mode => {
+                      setHTTPVersionMode(mode)
+                      if (preview) setStaleReason('options')
+                    }}
+                  />
+                </div>
+                <label className="rec-checkbox-row" data-help-topic="parameterize_inputs">
                   <input
                     type="checkbox"
                     checked={parameterizeInputs}

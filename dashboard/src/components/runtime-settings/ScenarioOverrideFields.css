@@ -207,6 +207,18 @@
 .runtime-diagnostic-card > .form-hint {
   margin: 0;
 }
+.runtime-diagnostic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  align-items: start;
+  gap: 12px;
+}
+.runtime-diagnostic-grid > .form-hint {
+  grid-column: 1 / -1;
+}
+.property-analytics-fieldset {
+  container: property-analytics / inline-size;
+}
 .property-analytics-row {
   display: grid;
   grid-template-columns: minmax(140px, 1fr) minmax(140px, 1fr) minmax(180px, 1.4fr) auto;
@@ -231,7 +243,7 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-@media (max-width: 720px) {
+@container property-analytics (max-width: 720px) {
   .property-analytics-row {
     grid-template-columns: minmax(0, 1fr);
     align-items: stretch;

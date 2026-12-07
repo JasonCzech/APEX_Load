@@ -743,8 +743,10 @@ test('Companion Help | Agent persists across Author non-runtime tabs into Debug 
     await page.locator('.action-editor-panel [data-author-field="target"]').click()
     await expect(authorSidebar.getByTestId('contextual-help-focused-item')).toContainText(/target/i)
 
-    // Switch to DSL -> Full Script JSON -> click visible "error_handling" section and scrolled "base_url" field inside real CodeMirror -> Help explains each via /api/v1/dsl/help-catalog.
+    // Switch to DSL -> Context (Parameters sub-tab) -> Full Script JSON -> click visible "error_handling" section and scrolled "base_url" field inside real CodeMirror -> Help explains each via /api/v1/dsl/help-catalog.
     await page.getByRole('tab', { name: 'DSL', exact: true }).click()
+    await expect(authorSidebar.getByRole('tab', { name: 'Context', exact: true })).toBeVisible()
+    await authorSidebar.getByRole('tab', { name: 'Context', exact: true }).click()
     await expect(authorSidebar.getByRole('tab', { name: 'Parameters', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Full Script JSON', exact: true }).click()
     await authorSidebar.getByRole('tab', { name: 'Help', exact: true }).click()

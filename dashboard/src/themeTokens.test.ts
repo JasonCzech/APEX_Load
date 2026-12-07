@@ -111,7 +111,6 @@ const DYNAMIC_INLINE_CSS_VARS = new Set([
   'settings-right-rail-max-height',
   'snapshot-preview-max-height',
   'source-map-panels-room',
-  'source-map-panels-top',
   'vars-w',
   'window-end',
   'window-start',

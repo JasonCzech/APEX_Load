@@ -28,7 +28,6 @@ import {
 } from './sourceSecretSession'
 import { createProjectSecretsInBatches } from './secretBindingBatches'
 import SecretReferenceValueControl from './SecretReferenceValueControl'
-import ImportCategoryHeading from './ImportCategoryHeading'
 import { credentialNoun } from './secretBindingNoun'
 import './ScriptImportReview.css'
 
@@ -1915,13 +1914,12 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
         )}
       </div>
 
-      {inlineEditing && <ImportCategoryHeading label="Credential handling" details={<p>Preserve a server-confirmed imported value or use a project-secret reference. Entered values are write-only; existing secret values are never revealed or overwritten here. Apply updates this draft in place. You can also leave a reference to configure later in Project Secrets.</p>} />}
       {inlineEditing && editing && <p role="status">Apply or cancel credential edits before saving or changing this import. New secret values stay private in this editor.</p>}
       <div className="credentials-card-summary" role="status">
         <span>{prepared.configureLaterCount} {prepared.configureLaterCount === 1 ? 'binding needs' : 'bindings need'} setup</span>
-        <span>{preservedGroupCount} imported value{preservedGroupCount === 1 ? '' : 's'} preserved</span>
+        {(preservedGroupCount > 0 || keptAsRecordedGroupCount > 0) && <span>{preservedGroupCount} imported value{preservedGroupCount === 1 ? '' : 's'} preserved</span>}
         {keptAsRecordedGroupCount > 0 && <span>{keptAsRecordedGroupCount} kept as recorded, to edit before running</span>}
-        <span>{prepared.secrets.length} value{prepared.secrets.length === 1 ? '' : 's'} entered, not yet saved</span>
+        {prepared.secrets.length > 0 && <span>{prepared.secrets.length} value{prepared.secrets.length === 1 ? '' : 's'} entered, not yet saved</span>}
         <span>
           {scopedProbeState === 'loading'
             ? 'Checking project secret store…'
@@ -1929,7 +1927,7 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
               ? 'Credential status unavailable'
               : scopedProbeState === 'idle'
                 ? providerLabel
-                : `${providerLabel}${scopedStoreWritable ? '' : ' · read-only'}`}
+                : `${providerLabel}${scopedStoreWritable || /read-only/i.test(providerLabel) ? '' : ' · read-only'}`}
         </span>
       </div>
 
@@ -1973,7 +1971,7 @@ const SecretBindingReview = forwardRef<SecretBindingReviewHandle, Props>(functio
       {sourceSessionNotice && <div className="secret-binding-review-error" role="alert">{sourceSessionNotice}</div>}
       {error && <div className="secret-binding-review-error" role="alert">{error}</div>}
 
-      <div className="import-review-toolbar">
+      <div className="import-review-toolbar" data-help-topic="import.credentials_review">
         <label>Search credential locations<input type="search" autoComplete="off" disabled={applying || disabled} value={credentialSearch} onChange={event => { setCredentialSearch(event.target.value); setCredentialPage(0) }} /></label>
         <label>Credential state<select disabled={applying || disabled} value={credentialState} onChange={event => { setCredentialState(event.target.value); setCredentialPage(0) }}><option value="all">All groups</option><option value="setup">Needs setup</option><option value="recorded">Kept as recorded</option><option value="preserved">Preserved</option><option value="ready">Configured or value entered</option></select></label>
         <label><input type="checkbox" disabled={applying || disabled} checked={attentionOnly} onChange={event => { setAttentionOnly(event.target.checked); setCredentialPage(0) }} /> Show bindings needing review</label>

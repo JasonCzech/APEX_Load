@@ -19,6 +19,7 @@ import {
   scriptHasLLMActions,
 } from './scriptEditorRuntimeSettingsModel'
 import { type RuntimeSettingsSectionProps } from './ScriptRuntimeSettingsProtocolSections'
+import { useRuntimeCompanionRail } from './runtime-settings/RuntimeCompanionRailContext'
 
 // The DSL pacing type carries every field this editor sets (arrival process, rate stages, quota).
 type ExtendedPacingConfig = NonNullable<ScriptConfig['pacing']>
@@ -29,6 +30,7 @@ type ExtendedPacingConfig = NonNullable<ScriptConfig['pacing']>
  * and run logic (count limits, workload model, auto transactions, blocks).
  */
 export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField }: RuntimeSettingsSectionProps) {
+  const companionRail = useRuntimeCompanionRail()
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
@@ -74,7 +76,9 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
       </button>
       {runtimeSectionIsActive('pacing') && (
         <div className="section-body">
-          <p>TPS controls the group iteration rate: open mode schedules arrivals, and closed mode shares a limiter across VUsers. It is not the number of HTTP requests per second. Scenario distribution determines each generator&apos;s share.</p>
+          {!companionRail && (
+            <p>TPS controls the group iteration rate: open mode schedules arrivals, and closed mode shares a limiter across VUsers. It is not the number of HTTP requests per second. Scenario distribution determines each generator&apos;s share.</p>
+          )}
           {pacingIsOpenWorkload && <p>Open workloads require TPS pacing. Change the workload model in Run logic to choose a delay or interval mode.</p>}
           <div className="form-grid">
             <label className="full-width" data-catalog-path="config.pacing.type">
@@ -235,12 +239,12 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
                     </button>
                   </div>
                   {(pacingConfig?.rate_stages || []).length > 0 && (
-                    <div className="pair-row runtime-rate-stage-row runtime-rate-stage-header" style={{ marginTop: 8 }} data-testid="pacing-rate-stage-columns">
+                    <div className="runtime-rate-stage-row runtime-rate-stage-header" style={{ marginTop: 8 }} data-testid="pacing-rate-stage-columns">
                       {RATE_STAGE_COLUMNS.map(column => <span key={column}>{column}</span>)}
                     </div>
                   )}
                   {(pacingConfig?.rate_stages || []).map((stage, stageIdx) => (
-                    <div key={`rate-stage-${stageIdx}`} className="pair-row runtime-rate-stage-row" style={{ marginTop: 8 }}>
+                    <div key={`rate-stage-${stageIdx}`} className="runtime-rate-stage-row" style={{ marginTop: 8 }}>
                       <input
                         type="number"
                         min="1"
@@ -437,6 +441,7 @@ export function PacingRuntimeSection({ script, sectionIsActive, onSelectSection,
 }
 
 export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField }: RuntimeSettingsSectionProps) {
+  const companionRail = useRuntimeCompanionRail()
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
@@ -468,8 +473,15 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
               </select>
             </label>
             {pacingIsOpenWorkload && <>
-              <label>Arrival target (iterations / second)<input aria-label="Arrival target" type="number" min="0" step="any" value={script.config.pacing?.tps ?? ''} onChange={event => updateField('config.pacing', { ...script.config.pacing, type: 'tps', tps: Number(event.target.value) })} /></label>
-              <label data-catalog-path="config.run_logic.max_in_flight">{runtimeConfigFieldDisplayLabel('config.run_logic.max_in_flight')}<input aria-label={runtimeConfigFieldDisplayLabel('config.run_logic.max_in_flight')} type="number" min="0" value={script.config.run_logic?.max_in_flight ?? 0} onChange={event => updateField('config.run_logic', { ...script.config.run_logic, max_in_flight: Number(event.target.value) })} /><small>0 uses the engine-derived limit. Excess arrivals are shed when the limit is reached.</small></label>
+              <label data-catalog-path="config.pacing.tps">
+                <span>{runtimeConfigFieldDisplayLabel('config.pacing.tps')}</span>
+                <input aria-label={runtimeConfigFieldDisplayLabel('config.pacing.tps')} type="number" min="0" step="any" value={script.config.pacing?.tps ?? ''} onChange={event => updateField('config.pacing', { ...script.config.pacing, type: 'tps', tps: Number(event.target.value) })} />
+              </label>
+              <label data-catalog-path="config.run_logic.max_in_flight">
+                <span>{runtimeConfigFieldDisplayLabel('config.run_logic.max_in_flight')}</span>
+                <input aria-label={runtimeConfigFieldDisplayLabel('config.run_logic.max_in_flight')} type="number" min="0" value={script.config.run_logic?.max_in_flight ?? 0} onChange={event => updateField('config.run_logic', { ...script.config.run_logic, max_in_flight: Number(event.target.value) })} />
+                <small>0 uses the engine-derived limit. Excess arrivals are shed when the limit is reached.</small>
+              </label>
             </>}
             <label data-catalog-path="config.run_logic.auto_transactions">
               <span>{runtimeConfigFieldDisplayLabel('config.run_logic.auto_transactions')}</span>
@@ -539,7 +551,7 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
                 </button>
               </div>
               {(script.config.run_logic?.blocks || []).map((block, blockIdx) => (
-                <div key={`run-block-${blockIdx}`} className="pair-row" style={{ marginTop: 8 }}>
+                <div key={`run-block-${blockIdx}`} className="runtime-run-block-row" style={{ marginTop: 8 }}>
                   <input
                     aria-label={`Run block ${blockIdx + 1} name`}
                     value={block.name || ''}
@@ -619,7 +631,9 @@ export function RunLogicRuntimeSection({ script, sectionIsActive, onSelectSectio
                 </div>
               ))}
             </div>
-            <p className="full-width">Lifecycle: init → authored actions → teardown. When run blocks are set, they decide each iteration&apos;s action order. Imported block scheduling and action sequence values are preserved under Imported source runtime settings and do not change execution order.</p>
+            {!companionRail && (
+              <p className="full-width">Lifecycle: init → authored actions → teardown. When run blocks are set, they decide each iteration&apos;s action order. Imported block scheduling and action sequence values are preserved under Imported source runtime settings and do not change execution order.</p>
+            )}
 
           </div>
         </div>

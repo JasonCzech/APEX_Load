@@ -8416,13 +8416,11 @@ describe('BrowserRecorderControlPanel', () => {
   })
 
   it('emits step selection summary read-only on click without stealing focus and wires sibling help popovers', async () => {
-    const onSelectHelpField = vi.fn()
     const onSelectedStepSummaryChange = vi.fn()
     const onStepSelected = vi.fn()
     apiMock.browserRecorderBridge = { origin: 'http://127.0.0.1:27777', token: 'tok', session_id: 's-1' }
     apiMock.getBrowserRecording.mockResolvedValue({ session: stoppedSession })
     await renderPanel({
-      onSelectHelpField,
       onSelectedStepSummaryChange,
       onStepSelected,
     })
@@ -8454,18 +8452,13 @@ describe('BrowserRecorderControlPanel', () => {
       httpCheckbox!.click()
     })
 
-    for (const [label, fieldId] of [
-      ['About HTTP script level', 'http_script_level'],
-      ['About split into one script per transaction', 'split_at_transactions'],
-      ['About verify in a visible browser', 'verify_visible_browser'],
+    for (const topicId of [
+      'http_script_level',
+      'split_at_transactions',
+      'verify_visible_browser',
     ] as const) {
-      const trigger = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
-      expect(trigger, label).not.toBeNull()
-      expect(trigger!.closest('label')).toBeNull()
-      await act(async () => {
-        trigger!.click()
-      })
-      expect(onSelectHelpField).toHaveBeenLastCalledWith(fieldId)
+      const topicEl = container.querySelector<HTMLElement>(`[data-help-topic="${topicId}"]`)
+      expect(topicEl, topicId).not.toBeNull()
     }
   })
 

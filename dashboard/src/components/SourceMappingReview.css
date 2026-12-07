@@ -170,16 +170,16 @@
 .lr-validation-review-panel .source-map-toolbar label {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  flex: 1 1 88px;
-  width: 88px;
-  min-width: 80px;
-  max-width: 160px;
+  gap: 4px;
+  flex: 1 1 180px;
+  width: auto;
+  min-width: 140px;
+  max-width: 280px;
 }
 
 .source-map-toolbar span {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   text-transform: var(--label-case, uppercase);
   letter-spacing: var(--label-tracking, 0.03em);
@@ -191,22 +191,25 @@
 .source-map-toolbar select,
 .source-map-toolbar input,
 .lr-validation-review-panel .source-map-toolbar :is(input, select) {
-  min-height: 28px;
-  height: 28px;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  height: 32px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-secondary);
   color: var(--text-primary);
-  padding: 3px 6px;
-  font-size: 11.5px;
+  padding: 4px 8px;
+  font-size: 12px;
   box-sizing: border-box;
 }
 
 .source-map-toolbar .btn {
-  min-height: 28px;
-  height: 28px;
-  padding: 3px 6px;
-  font-size: 11px;
+  min-height: 32px;
+  height: 32px;
+  padding: 4px 8px;
+  font-size: 11.5px;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -323,11 +326,17 @@
   overflow: hidden;
 }
 
-/* Import review has no fixed-height parent to stretch into. Use its measured
-   viewport offset, retaining room to read code on shorter screens. */
-.script-import-review-preview-aside .source-map-panels {
-  height: max(360px, calc(100dvh - var(--source-map-panels-top, 0px) - 24px));
+/* Import review scrolls inside the center pane (.main-content). Size the code
+   windows from their scroll-invariant available room so they default to near
+   the bottom of the center pane without stretching on scroll. */
+.script-import-review-preview-aside .source-map-panels,
+.lr-result .source-map-panels {
+  height: max(360px, var(--source-map-panels-room, 420px));
   max-height: none;
+}
+
+.import-review-panel .script-import-review-preview-aside > .source-map-review {
+  padding: 6px 4px 0;
 }
 
 .source-map-panel-header {

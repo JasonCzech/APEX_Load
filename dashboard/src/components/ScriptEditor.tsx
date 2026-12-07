@@ -108,6 +108,7 @@ import { DatasetChangeReview, type DatasetChange } from './DatasetChangeReview'
 import { parameterUsages, removeScriptDataSource, removeScriptParameter, renameScriptParameter, renameDatasetColumn, validateDatasetReplacement } from './parameterIntegrity'
 import TabList from './ux/TabList'
 import DialogLayer from './ux/DialogLayer'
+import { SuppressWorkspaceFieldHelpContext } from './ux/fieldHelpContext'
 import PanelToggle from "./ux/PanelToggle"
 import { dashboardZoom } from './ux/floatingPlacement'
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
@@ -2436,6 +2437,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     } catch { /* storage may be unavailable */ }
   }, [workspaceTab])
   const isParameterDataTabActive = effectiveActiveCenterTabId === 'parameter-data'
+  const prevAutoCollapseTabRef = useRef<CenterWorkbenchTabId>(effectiveActiveCenterTabId)
+  useEffect(() => {
+    if (prevAutoCollapseTabRef.current === effectiveActiveCenterTabId) return
+    prevAutoCollapseTabRef.current = effectiveActiveCenterTabId
+    if (workspaceTab !== 'author') return
+    if (effectiveActiveCenterTabId !== 'parameter-data' && effectiveActiveCenterTabId !== 'imported-metadata') return
+    const width = editorElementRef.current?.clientWidth ?? 0
+    if (width > 0 && width <= 1200) {
+      setAuthorOutlineCollapsed(true)
+    }
+  }, [effectiveActiveCenterTabId, workspaceTab])
   const parameterMergeSummary = useMemo(() => summarizeParameterSourceMerge(script), [script])
   useEffect(() => {
     if (!isParameterDataTabActive) return
@@ -2580,6 +2592,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [focusedActionField, setFocusedActionField] = useState<{ path: string; nested: boolean; actionType?: string } | null>(null)
   const [bodyTemplateToken, setBodyTemplateToken] = useState<string | null>(null)
   const [focusedDataField, setFocusedDataField] = useState<{ kind: 'parameter' | 'data_source'; name: string; draft?: boolean } | null>(null)
+  const [focusedDebugOption, setFocusedDebugOption] = useState<string | null>(null)
   const [helpFocusCue, setHelpFocusCue] = useState<{ label: string; tabId: CenterWorkbenchTabId } | null>(null)
   const [selectedSourceMapping, setSelectedSourceMapping] = useState<SourceReviewMapping | null>(null)
   const importedRuntimeFiles = useMemo(() => readImportedRuntimeFiles(script.metadata?.import), [script.metadata?.import])
@@ -11766,12 +11779,39 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setPendingBodyFocus(previous => ({ scopePath: activeInspectorScope.path, nonce: (previous?.nonce ?? 0) + 1 }))
   }
 
-  const renderActionInspectorContent = (): ReactNode => (
-    activeInspectorScope ? (
+  const renderActionInspectorContent = (): ReactNode => {
+    if (!activeInspectorScope) return null
+    const stepKey = debugSequenceKey(activeInspectorScope.phase, activeInspectorScope.actionIndex)
+    const { measure, selectedMarkerName } = resolveActionTransactionSelection(activeInspectorScope)
+    const buildInlineSlaProps = (name: string) => ({
+      defaultThresholdMs: script.config.transaction_sla?.default_threshold_ms,
+      defaultRequiredMetPct: script.config.transaction_sla?.default_required_met_pct,
+      effective: resolveEffectiveScriptTransactionSla(script, name),
+    })
+    return (
       <ForEachSourceContext.Provider value={forEachSources}>
       <ReferenceFieldContext.Provider value={referenceFieldContext}>
         <CatalogFieldDraftContext.Provider value={catalogFieldDrafts.forAction(activeInspectorScope.key, activeInspectorScope.action, { disabled: saving || (savedScriptOpening && !scriptId) || jsonDirty, sourcePending: jsonDirty })}>
         <p className="inspector-selection-path" title={`${actionBreadcrumb(script, authorCodeFocus || activeInspectorScope)} (${activeInspectorScope.path})`}>{actionBreadcrumb(script, authorCodeFocus || activeInspectorScope)}<small>{activeInspectorScope.path}</small></p>
+        {measure && (
+          <OutlineMeasureCard
+            measure={measure}
+            label={outlineModel.stepsByKey.get(stepKey)?.label || activeInspectorScope.label}
+            sla={buildInlineSlaProps(measure.name)}
+            onSaveSla={draft => updateTransactionSlaEntry(measure.name, draft)}
+            onClearSla={() => clearTransactionSlaByName(measure.name)}
+            onRename={fullName => renameSubTransaction(measure, fullName)}
+            onRemove={() => removeSubTransaction(measure)}
+          />
+        )}
+        {selectedMarkerName && (
+          <TransactionMarkerSlaCard
+            transactionName={selectedMarkerName}
+            sla={buildInlineSlaProps(selectedMarkerName)}
+            onSaveSla={draft => updateTransactionSlaEntry(selectedMarkerName, draft)}
+            onClearSla={() => clearTransactionSlaByName(selectedMarkerName)}
+          />
+        )}
         <ActionEditor
           inspector
           initialSection={inspectorFocusSection}
@@ -11849,8 +11889,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         </CatalogFieldDraftContext.Provider>
       </ReferenceFieldContext.Provider>
       </ForEachSourceContext.Provider>
-    ) : null
-  )
+    )
+  }
   // A new table step at the insertion point: what is set before it, and the names in use.
   const insertSharedData = useMemo((): InsertSharedData => ({
     usage: dataUsage,
@@ -11988,13 +12028,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                           )}
                         </>
                       )}
-                      <button className="btn btn-sm btn-primary" onClick={() => addAction('action')}>+ Add</button>
                     </div>
                   </div>
                   {!outlineActionListCollapsed && (
                     scriptPhaseActionRows.length === 0 ? (
                       <div className="action-list">
-                        <div className="action-empty">No actions yet. Click "+ Add" to create one.</div>
+                        <div className="action-empty">No actions yet. Click &quot;+ Add Action&quot; above to create one.</div>
                       </div>
                     ) : (
                     <>
@@ -13228,19 +13267,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   // The rail tells what the form does not: what the action reads, what it
   // extracts, who reads that, and how its last debug run went.
-  const renderActionContextCard = () => {
-    if (!activeInspectorScope) return null
-    const context = summarizeActionContext(script, activeInspectorScope.phase, activeInspectorScope.actionIndex, effectiveReplayReport?.events, activeInspectorScope.subAction ? activeInspectorScope.action : undefined)
-    if (!context) return null
-    const references = (items: string[], empty: string) => items.length
-      ? <ul className="action-context-tokens">{items.map(item => <li key={item}><code>{item}</code></li>)}</ul>
-      : <p className="action-context-empty">{empty}</p>
-    const debug = context.lastDebug
-    const stepKey = debugSequenceKey(activeInspectorScope.phase, activeInspectorScope.actionIndex)
-    const measure = activeInspectorScope.subAction ? undefined : outlineModel.measureByAction.get(stepKey)
+  const resolveActionTransactionSelection = (scope: NonNullable<typeof activeInspectorScope>) => {
+    const stepKey = debugSequenceKey(scope.phase, scope.actionIndex)
+    const measure = scope.subAction ? undefined : outlineModel.measureByAction.get(stepKey)
     const selectedMarkerName = (() => {
-      if (measure || activeInspectorScope.subAction) return ''
-      const act = activeInspectorScope.action
+      if (measure || scope.subAction) return ''
+      const act = scope.action
       const marker = actionTransactionMarker(act)
       if (marker) return marker.name
       const canonical = (act.type || '').trim().toLowerCase()
@@ -13254,28 +13286,36 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (canonical === 'transaction') return (act.name || '').trim()
       return ''
     })()
-    const buildInlineSlaProps = (name: string) => ({
-      defaultThresholdMs: script.config.transaction_sla?.default_threshold_ms,
-      defaultRequiredMetPct: script.config.transaction_sla?.default_required_met_pct,
-      effective: resolveEffectiveScriptTransactionSla(script, name),
-    })
+    return { measure, selectedMarkerName }
+  }
+  const renderActionContextCard = () => {
+    if (!activeInspectorScope) return null
+    const context = summarizeActionContext(script, activeInspectorScope.phase, activeInspectorScope.actionIndex, effectiveReplayReport?.events, activeInspectorScope.subAction ? activeInspectorScope.action : undefined)
+    if (!context) return null
+    const references = (items: string[], empty: string) => items.length
+      ? <ul className="action-context-tokens">{items.map(item => <li key={item}><code>{item}</code></li>)}</ul>
+      : <p className="action-context-empty">{empty}</p>
+    const debug = context.lastDebug
+    const { measure, selectedMarkerName } = resolveActionTransactionSelection(activeInspectorScope)
+    const activeTransactionName = measure?.name || selectedMarkerName
+    const effectiveSla = activeTransactionName ? resolveEffectiveScriptTransactionSla(script, activeTransactionName) : null
     return (
       <>
-      {measure && <OutlineMeasureCard
-        measure={measure}
-        label={outlineModel.stepsByKey.get(stepKey)?.label || activeInspectorScope.label}
-        sla={buildInlineSlaProps(measure.name)}
-        onSaveSla={draft => updateTransactionSlaEntry(measure.name, draft)}
-        onClearSla={() => clearTransactionSlaByName(measure.name)}
-        onRename={fullName => renameSubTransaction(measure, fullName)}
-        onRemove={() => removeSubTransaction(measure)}
-      />}
-      {selectedMarkerName && <TransactionMarkerSlaCard
-        transactionName={selectedMarkerName}
-        sla={buildInlineSlaProps(selectedMarkerName)}
-        onSaveSla={draft => updateTransactionSlaEntry(selectedMarkerName, draft)}
-        onClearSla={() => clearTransactionSlaByName(selectedMarkerName)}
-      />}
+      {activeTransactionName && effectiveSla && (
+        <div className="utility-card action-context-card transaction-context-summary" data-testid="action-context-transaction-summary">
+          <h3>{measure ? 'Sub-transaction' : 'Transaction'}</h3>
+          <dl>
+            <dt>Name</dt>
+            <dd><code>{activeTransactionName}</code></dd>
+            <dt>Effective SLA</dt>
+            <dd>
+              {effectiveSla.thresholdMs !== undefined ? `${effectiveSla.thresholdMs} ms` : 'No threshold'}
+              {effectiveSla.requiredMetPct !== undefined ? ` · ≥ ${effectiveSla.requiredMetPct}% met` : ''}
+            </dd>
+          </dl>
+          <p className="form-hint">Edit transaction bounds and SLA overrides in the Action editor.</p>
+        </div>
+      )}
       <div className="utility-card action-context-card">
         <h3>{activeInspectorScope.label}</h3>
         <dl>
@@ -13346,7 +13386,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const authorPrimaryTabLabel = (() => {
     switch (effectiveActiveCenterTabId) {
       case ACTION_LIST_TAB_ID:
-        return activeInspectorScope ? 'Context' : 'Insights'
+        return 'Context'
       case 'parameter-data':
         return 'Parameters'
       case 'imported-metadata':
@@ -13555,10 +13595,26 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
   }, [effectiveActiveCenterTabId, hasActiveHelpFocusTarget, helpCompanionVisible, helpFocusCue, workspaceTab])
 
+  useEffect(() => {
+    if (!authorOverview) return
+    setFocusedActionField(null)
+    setBodyTemplateToken(null)
+    setHelpFocusCue(null)
+  }, [authorOverview])
   const handleContextualHelpFieldFocus = useCallback((target: EventTarget | null) => {
     if (!(target instanceof Element) || target.closest('[aria-modal="true"]')) return
     const tagged = target.closest('[data-dsl-field], [data-parameter-field], [data-datasource-field]')
-    if (!tagged) return
+    if (!tagged) {
+      const insideEditorBody = target.closest('.author-main-action, .parameter-workspace-detail, .actions-content-grid .center-document')
+      const isInteractiveField = Boolean(target.closest('input, select, textarea, [contenteditable="true"]'))
+      if (insideEditorBody && isInteractiveField && !target.closest('#script-details-panel')) {
+        setFocusedActionField(null)
+        setBodyTemplateToken(null)
+        setFocusedDataField(null)
+        setHelpFocusCue(null)
+      }
+      return
+    }
     const notifyCue = (label: string) => {
       const displayLabel = formatHelpFocusCueLabel(label)
       if (workspaceTab === 'author' && !helpCompanionVisibleRef.current && displayLabel) {
@@ -13815,12 +13871,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         return { kind: 'companion-agent', title: 'Agent', railLabel: 'Agent' }
       }
       if (activeScriptJsonSidebarTab === 'auto-params') {
-        return { kind: 'auto-parameterization', title: selectedOutlineParameterExists && !parameterPaneShowAuto ? 'Parameter' : 'Parameters', railLabel: 'Parameters', wide: true }
+        return { kind: 'auto-parameterization', title: selectedOutlineParameterExists && !parameterPaneShowAuto ? 'Parameter' : 'Parameters', railLabel: 'Context', wide: true }
       }
       if (activeScriptJsonSidebarTab === 'details' && activeInspectorScope) {
         return { kind: 'inspector', title: 'Action context', railLabel: 'Context' }
       }
-      return { kind: 'signals', title: 'Insights', railLabel: 'Insights' }
+      return { kind: 'signals', title: 'Insights', railLabel: 'Context' }
     }
     if (effectiveActiveCenterTabId === 'runtime-settings') {
       return runtimeCompanion.activeTab === 'agent'
@@ -13843,7 +13899,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         if (activeInspectorScope) {
           return { kind: 'inspector', title: 'Action context', railLabel: 'Context' }
         }
-        return { kind: 'signals', title: 'Insights', railLabel: 'Insights' }
+        return { kind: 'signals', title: 'Insights', railLabel: 'Context' }
       case 'imported-metadata':
         return { kind: 'imported-metadata', title: 'Source Mapping', railLabel: 'Map' }
       case 'object-descriptors':
@@ -14377,7 +14433,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       <button className="btn btn-secondary" onClick={returnToSource}>{returnTarget.label}</button>
       {returnTarget.description && <span>{returnTarget.description}</span>}
     </div>}
-<div
+<SuppressWorkspaceFieldHelpContext.Provider value={true}><div
       className="script-editor"
       ref={editorElementRef}
       data-author-pane={narrowAuthorPane}
@@ -15130,6 +15186,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               setScript(prev => ({ ...prev, config: update(prev.config) }))
             }}
             promoteSessionOverridesBlockedReason={jsonDirty || jsonParseMessage ? 'Apply or reset your Source changes first, then promote the session overrides.' : undefined}
+            onSelectDebugHelpOption={setFocusedDebugOption}
             companionHelpContent={
               <LazyLoadBoundary title="Help companion could not be loaded.">
                 <Suspense fallback={<LoadingState what="contextual help" />}>
@@ -15172,6 +15229,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                               ? () => setSelectedSourceMapping(null)
                               : undefined
                       }
+                      focusedDebugOption={focusedDebugOption}
+                      onClearDebugOption={() => setFocusedDebugOption(null)}
                       onAskAgent={askDebugAgent}
                     />
                   )}
@@ -15853,14 +15912,72 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     )
                   }
                   if (effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID) {
+                    if (activeScriptJsonSidebarTab === 'help' || activeScriptJsonSidebarTab === 'agent') {
+                      return (
+                        <div
+                          id={`script-json-companion-panel-${activeScriptJsonSidebarTab}`}
+                          role="tabpanel"
+                          aria-labelledby={`script-json-companion-tab-${activeScriptJsonSidebarTab}`}
+                          className="author-companion-tabpanel"
+                        >
+                          {companionBody}
+                        </div>
+                      )
+                    }
                     return (
                       <div
-                        id={`script-json-companion-panel-${activeScriptJsonSidebarTab}`}
+                        id="script-json-companion-panel-context"
                         role="tabpanel"
-                        aria-labelledby={`script-json-companion-tab-${activeScriptJsonSidebarTab}`}
-                        className="author-companion-tabpanel"
+                        aria-labelledby="script-json-companion-tab-context"
+                        className="author-companion-tabpanel script-json-context-panel"
                       >
-                        {companionBody}
+                        <TabList className="script-json-context-subtabs ux-segmented-control" role="tablist" aria-label="Script JSON context views">
+                          <button
+                            id="script-json-companion-tab-insights"
+                            type="button"
+                            role="tab"
+                            aria-selected={activeScriptJsonSidebarTab === 'insights'}
+                            aria-controls={activeScriptJsonSidebarTab === 'insights' ? 'script-json-companion-panel-insights' : undefined}
+                            className={`script-json-sidebar-tab ux-segmented-item ${activeScriptJsonSidebarTab === 'insights' ? 'active' : ''}`}
+                            onClick={() => handleScriptJsonSidebarChange('insights')}
+                            tabIndex={activeScriptJsonSidebarTab === 'insights' ? 0 : -1}
+                          >
+                            Insights
+                          </button>
+                          <button
+                            id="script-json-companion-tab-auto-params"
+                            type="button"
+                            role="tab"
+                            aria-selected={activeScriptJsonSidebarTab === 'auto-params'}
+                            aria-controls={activeScriptJsonSidebarTab === 'auto-params' ? 'script-json-companion-panel-auto-params' : undefined}
+                            className={`script-json-sidebar-tab ux-segmented-item ${activeScriptJsonSidebarTab === 'auto-params' ? 'active' : ''}`}
+                            onClick={() => handleScriptJsonSidebarChange('auto-params')}
+                            tabIndex={activeScriptJsonSidebarTab === 'auto-params' ? 0 : -1}
+                          >
+                            Parameters
+                          </button>
+                          {hasScriptJsonDetailsTab && (
+                            <button
+                              id="script-json-companion-tab-details"
+                              type="button"
+                              role="tab"
+                              aria-selected={activeScriptJsonSidebarTab === 'details'}
+                              aria-controls={activeScriptJsonSidebarTab === 'details' ? 'script-json-companion-panel-details' : undefined}
+                              className={`script-json-sidebar-tab ux-segmented-item ${activeScriptJsonSidebarTab === 'details' ? 'active' : ''}`}
+                              onClick={() => handleScriptJsonSidebarChange('details')}
+                              tabIndex={activeScriptJsonSidebarTab === 'details' ? 0 : -1}
+                            >
+                              Details
+                            </button>
+                          )}
+                        </TabList>
+                        <div
+                          id={`script-json-companion-panel-${activeScriptJsonSidebarTab}`}
+                          role="tabpanel"
+                          aria-labelledby={`script-json-companion-tab-${activeScriptJsonSidebarTab}`}
+                        >
+                          {companionBody}
+                        </div>
                       </div>
                     )
                   }
@@ -16149,7 +16266,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             />
           )}
         </div>
-    </div>
+    </div></SuppressWorkspaceFieldHelpContext.Provider>
   </>)
 }
 

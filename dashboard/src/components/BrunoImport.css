@@ -243,6 +243,7 @@
 .bruno-sort-button {
   display: inline-flex;
   align-items: center;
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -251,6 +252,15 @@
   letter-spacing: inherit;
   text-transform: inherit;
   cursor: pointer;
+}
+.bruno-native-table button {
+  min-height: 24px;
+}
+.bruno-native-table select {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .bruno-sort-button:hover,
