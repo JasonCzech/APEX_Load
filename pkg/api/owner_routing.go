@@ -1119,11 +1119,19 @@ func isWebSocketUpgradeRequest(r *http.Request) bool {
 	return r != nil && strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket")
 }
 
+func effectiveLongPeerWindow() time.Duration {
+	window := forwardedPeerWriteMinWindow
+	if archiveWindow := configuredArchiveMaterializationTimeout() + 15*time.Second; archiveWindow > window {
+		window = archiveWindow
+	}
+	return window
+}
+
 func extendLongSyncWriteDeadline(w http.ResponseWriter, r *http.Request) {
 	if w == nil || r == nil {
 		return
 	}
-	writeDeadline := time.Now().Add(forwardedPeerWriteMinWindow)
+	writeDeadline := time.Now().Add(effectiveLongPeerWindow())
 	if callerDeadline, ok := r.Context().Deadline(); ok && callerDeadline.Before(writeDeadline) {
 		writeDeadline = callerDeadline
 	}
@@ -1164,20 +1172,42 @@ func isLongForwardedSyncRoute(path string) bool {
 		"/api/v1/scripts/import/salesforce",
 		"/api/v1/scripts/import/recorder/replay",
 		"/api/v1/scripts/import/enterprise-script-archive",
+		"/api/v1/scripts/import/enterprise-script-archive/save",
 		"/api/v1/scripts/import/enterprise-script-archive/validate",
+		"/api/v1/scripts/import/bruno/inspect",
+		"/api/v1/scripts/import/bruno/commit",
+		"/api/v1/scripts/import/jmeter",
+		"/api/v1/scripts/import/jmeter/validate",
+		"/api/v1/scripts/import/jmeter/save",
 		"/api/v1/scripts/{id}/diagnose-replay",
 		"/api/v1/scripts/browser-to-http/preview",
+		"/api/v1/tests/import",
 		"/api/v1/tests/{id}/start",
 		"/api/v1/ci/runs",
 		"/api/v1/execution-plans/{id}/runs",
+		"/api/v1/library/import",
+		"/api/v1/library/import/archive",
+		"/api/v1/library/remotes/{id}/pull",
+		"/api/v1/library/remotes/{id}/push",
+		"/api/v1/archives/retention/apply",
+		"/api/v1/integrations/github/sync-jobs",
+		"/api/v1/scripts/{id}/github/push",
+		"/api/v1/scripts/import/{id}/assets/upload",
 		"/api/v1/scripts/import/{id}/java-classpath/upload",
 		"/api/v1/scripts/import/{id}/java-compile":
 		return true
 	}
 	if routePathTemplateMatches("/api/v1/tests/{id}/start", path) ||
 		routePathTemplateMatches("/api/v1/execution-plans/{id}/runs", path) ||
+		routePathTemplateMatches("/api/v1/library/remotes/{id}/pull", path) ||
+		routePathTemplateMatches("/api/v1/library/remotes/{id}/push", path) ||
+		routePathTemplateMatches("/api/v1/scripts/{id}/github/push", path) ||
+		routePathTemplateMatches("/api/v1/scripts/import/{id}/assets/upload", path) ||
 		routePathTemplateMatches("/api/v1/scripts/import/{id}/java-classpath/upload", path) ||
 		routePathTemplateMatches("/api/v1/scripts/import/{id}/java-compile", path) {
+		return true
+	}
+	if strings.HasPrefix(path, "/api/v1/scripts/import/") {
 		return true
 	}
 	return strings.HasPrefix(path, "/api/v1/scripts/") && (strings.HasSuffix(path, "/replay") || strings.HasSuffix(path, "/diagnose-replay"))
@@ -1286,8 +1316,8 @@ func (s *Server) getPeerWSHTTPTransport() (*http.Transport, error) {
 func (s *Server) getPeerLongHTTPTransport() (*http.Transport, error) {
 	s.peerLongTransportOnce.Do(func() {
 		timeout := peerHeaderTimeoutFromEnv()
-		if forwardedPeerWriteMinWindow > timeout {
-			timeout = forwardedPeerWriteMinWindow
+		if window := effectiveLongPeerWindow(); window > timeout {
+			timeout = window
 		}
 		s.peerLongTransport, s.peerLongTransportErr = s.buildPeerHTTPTransport(timeout)
 	})
@@ -1964,6 +1994,14 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 		s.handleInternalDiscardImportDraftAttestation(w, r)
 	case "list-browser-recordings":
 		s.handleInternalListBrowserRecordings(w, r)
+	case "list-browser-storage-states":
+		s.handleInternalListBrowserStorageStates(w, r)
+	case "get-browser-storage-state":
+		s.handleInternalGetBrowserStorageState(w, r)
+	case "browser-recorder-install":
+		s.handleInternalBrowserRecorderInstall(w, r)
+	case "get-browser-recorder-install":
+		s.handleInternalGetBrowserRecorderInstall(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "unknown internal peer command")
 	}

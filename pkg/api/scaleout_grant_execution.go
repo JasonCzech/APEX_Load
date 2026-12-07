@@ -1340,12 +1340,26 @@ func (tr *TestRunner) startTestViaPrimaryPlacement(id string, opts StartTestOpti
 					excludedSlots = make(map[int]bool)
 				}
 				excludedSlots[0] = true
-				if retrySel, retryErr := tr.selectEligibleSlotExcludingForTest(ctx, resolvedID, opts, false, excludedSlots); retryErr == nil && retrySel.Candidate != nil {
+				retrySel, retryErr := tr.selectEligibleSlotExcludingForTestWithOptions(ctx, resolvedID, opts, false, excludedSlots, availErr != nil && !localPodBlocked)
+				if retryErr != nil {
+					return retryErr
+				}
+				if retrySel.Candidate != nil {
 					continue
 				}
 				if availErr != nil {
 					tr.setTestIntendedSlotBestEffort(ctx, resolvedID, 0, primaryTerm)
 					return availErr
+				}
+				if (selection.PinnedSlot == nil || *selection.PinnedSlot != 0) && tr.effectiveScaleOutMaxSlots() > 1 {
+					intended := retrySel.IntendedSlot
+					if intended < 1 {
+						intended = 1
+					}
+					if retrySel.AllCandidatesInBackoff {
+						tr.enqueuePendingPromotionRetryWithTerm(primaryTerm)
+					}
+					return tr.markTestWaitingForControllerCapacity(resolvedID, intended, expectedTerm)
 				}
 			}
 			return tr.startTestWithOptionsAndExpectedTermCore(resolvedID, opts, expectedTerm)
@@ -2804,25 +2818,48 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 				s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(row.testID, ciIdentity, primaryTerm)
 			} else if isQueuedScheduled {
 				if occStore, ok := s.runner.scenarioStore.(scenarioScheduleOccurrenceByTestStore); ok && occStore != nil {
-					occ, occErr := occStore.GetScenarioScheduleOccurrenceByTestID(row.testID)
-					if occErr == nil && occ != nil && occ.TestID == row.testID &&
-						strings.EqualFold(strings.TrimSpace(occ.Status), "queued") &&
-						strings.EqualFold(strings.TrimSpace(occ.ReasonCode), "start_retrying") {
-						s.runner.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(cur, primaryTerm)
-					} else {
-						var pendingErr error
-						if occErr == nil && occ != nil && occ.TestID == row.testID && strings.EqualFold(strings.TrimSpace(occ.Status), "materialized") {
+					reconcileVoidedQueuedScheduled := func() error {
+						if !s.runner.executionLeaseTermCurrent(primaryTerm) {
+							return errNotExecutionLeader
+						}
+						s.runner.refreshTestProjectionFromStore(row.testID)
+						occ, occErr := occStore.GetScenarioScheduleOccurrenceByTestID(row.testID)
+						if occErr != nil && !errors.Is(occErr, sql.ErrNoRows) {
+							return errors.Join(errStartAdmissionEvidenceStale, occErr)
+						}
+						s.runner.mu.RLock()
+						latestCur := s.runner.tests[row.testID]
+						s.runner.mu.RUnlock()
+						if latestCur == nil {
+							return nil
+						}
+						if occ != nil && occ.TestID == row.testID &&
+							strings.EqualFold(strings.TrimSpace(occ.Status), "queued") &&
+							strings.EqualFold(strings.TrimSpace(occ.ReasonCode), "start_retrying") {
+							s.runner.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(latestCur, primaryTerm)
+							return nil
+						}
+						if occ != nil && occ.TestID == row.testID && strings.EqualFold(strings.TrimSpace(occ.Status), "materialized") {
+							var pendingErr error
 							s.runner.mu.Lock()
 							latest := s.runner.tests[row.testID]
-							if latest == cur && strings.EqualFold(strings.TrimSpace(latest.Status), "QUEUED") {
+							if latest == latestCur && strings.EqualFold(strings.TrimSpace(latest.Status), "QUEUED") {
 								pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(latest, "re-queuing scheduled run after worker slot lease expiry", &primaryTerm)
 							}
 							s.runner.mu.Unlock()
+							if pendingErr != nil {
+								return pendingErr
+							}
 						}
-						s.runner.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(row.testID, nil, primaryTerm)
-						if pendingErr == nil {
-							s.runner.ReconcilePendingTests()
+						if recErr := s.runner.reconcileAsyncScheduledRemoteStartOutcomeErrWithTerm(row.testID, nil, primaryTerm); recErr != nil {
+							return recErr
 						}
+						s.runner.ReconcilePendingTests()
+						return nil
+					}
+					if recErr := reconcileVoidedQueuedScheduled(); recErr != nil &&
+						(!errors.Is(recErr, errNotExecutionLeader) || errors.Is(recErr, errStartAdmissionEvidenceStale)) {
+						s.runner.enqueueTermFencedRetry("voided-grant-scheduled:"+row.testID+":"+row.grantID, "reconcile voided scheduled grant", reconcileVoidedQueuedScheduled)
 					}
 				}
 			}

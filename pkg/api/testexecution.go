@@ -6696,7 +6696,26 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 					excludedSlots[0] = true
 				}
 				altSel, altErr := tr.selectEligibleSlotExcludingForTest(context.Background(), test.ID, fallbackOpts, false, excludedSlots)
-				if altErr != nil || altSel.Candidate == nil {
+				if altErr != nil {
+					dispatchErr = altErr
+					break
+				}
+				if altSel.Candidate == nil {
+					if slotZeroBlocked() && (altSel.PinnedSlot == nil || *altSel.PinnedSlot != 0) && tr.effectiveScaleOutMaxSlots() > 1 && (altSel.ControllerCapacityWait || altSel.AllCandidatesInBackoff) {
+						intended := altSel.IntendedSlot
+						if intended < 1 {
+							intended = 1
+						}
+						if markErr := tr.markTestWaitingForControllerCapacity(test.ID, intended, &leaseTerm); markErr != nil {
+							dispatchErr = markErr
+						} else {
+							transitionedPending = true
+							if altSel.AllCandidatesInBackoff {
+								tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+							}
+						}
+						break
+					}
 					dispatchErr = errNoUsableGenerator
 					break
 				}
@@ -7647,7 +7666,16 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						}
 						excludedSlots[0] = true
 						altSel, altErr = tr.selectEligibleSlotExcludingForTest(context.Background(), pendingID, StartTestOptions{}, true, excludedSlots)
-						if altErr == nil && altSel.Candidate != nil {
+						if altErr != nil {
+							if errors.Is(altErr, errSlotPlacementConflict) {
+								if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, altErr.Error(), leaseTerm); terminalErr != nil {
+									return terminalErr
+								}
+								continue
+							}
+							return altErr
+						}
+						if altSel.Candidate != nil {
 							goto retrySlotSelection
 						}
 					}
@@ -7658,18 +7686,23 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 						continue
 					}
-					reason := firstNonEmpty(strings.TrimSpace(localPodReason), "waiting for controller capacity")
+					reason := "waiting for controller capacity"
+					if trimmed := strings.TrimSpace(localPodReason); trimmed != "" {
+						reason = "waiting for controller capacity: " + trimmed
+					}
 					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, reason, leaseTerm); deferErr != nil {
 						return deferErr
 					}
-					if altErr == nil {
-						if altSel.ControllerCapacityWait {
-							tr.setTestIntendedSlotBestEffort(context.Background(), pendingID, altSel.IntendedSlot, leaseTerm)
-						}
-						if altSel.AllCandidatesInBackoff {
-							deferredRetryable = true
-							tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
-						}
+					intended := altSel.IntendedSlot
+					if (selection.PinnedSlot == nil || *selection.PinnedSlot != 0) && tr.effectiveScaleOutMaxSlots() > 1 && intended < 1 {
+						intended = 1
+					}
+					if altSel.ControllerCapacityWait || intended >= 1 {
+						tr.setTestIntendedSlotBestEffort(context.Background(), pendingID, intended, leaseTerm)
+					}
+					if altSel.AllCandidatesInBackoff {
+						deferredRetryable = true
+						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 					}
 					continue
 				}

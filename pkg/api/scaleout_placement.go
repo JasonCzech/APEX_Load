@@ -294,12 +294,14 @@ func (tr *TestRunner) selectEligibleSlotExcludingForTestWithOptions(ctx context.
 				}
 			}
 			if !hasBound {
-				if boundCands, _, boundErr := tr.boundSlotCandidateProvider(ctx, boundIdleSlot); boundErr == nil {
-					for _, cand := range boundCands {
-						if cand.Slot == boundIdleSlot {
-							candidates = append(candidates, cand)
-							break
-						}
+				boundCands, _, boundErr := tr.boundSlotCandidateProvider(ctx, boundIdleSlot)
+				if boundErr != nil {
+					return slotSelectionResult{}, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list bound slot %d placement candidates: %w", boundIdleSlot, boundErr))
+				}
+				for _, cand := range boundCands {
+					if cand.Slot == boundIdleSlot {
+						candidates = append(candidates, cand)
+						break
 					}
 				}
 			}

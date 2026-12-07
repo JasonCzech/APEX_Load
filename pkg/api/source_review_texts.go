@@ -232,30 +232,19 @@ func (s *Server) projectTextPath(kind, projectID, digest string) (string, error)
 	return filepath.Join(dir, kind, digest[:2], digest), nil
 }
 
-func (s *Server) storeProjectText(ctx context.Context, kind, projectID, digest, text string) error {
-	if !sourceReviewTextDigest.MatchString(digest) {
-		return fmt.Errorf("invalid source text digest")
-	}
+func (s *Server) projectTextMirrorPath(kind, projectID, digest string) (string, bool) {
 	backend := currentArchiveBackend()
-	if backend.Backend != archiveBackendFilesystem {
-		key, err := s.projectTextObjectKey(kind, projectID, digest)
-		if err != nil {
-			return err
-		}
-		bucket, err := backend.openBucket(ctx)
-		if err != nil {
-			return err
-		}
-		defer bucket.Close()
-		if exists, err := bucket.Exists(ctx, key); err == nil && exists {
-			return nil
-		}
-		return bucket.WriteAll(ctx, key, []byte(text), &blob.WriterOptions{ContentType: "text/plain; charset=utf-8"})
+	if backend.Backend != archiveBackendFilesystem || strings.TrimSpace(backend.LocalRoot) == "" {
+		return "", false
 	}
-	path, err := s.projectTextPath(kind, projectID, digest)
+	namespace, err := fileasset.ProjectAssetNamespace(projectID)
 	if err != nil {
-		return err
+		return "", false
 	}
+	return filepath.Join(backend.LocalRoot, "_import_source_texts", namespace, kind, digest[:2], digest), true
+}
+
+func writeSourceTextFileIfMissing(path, text string) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}
@@ -284,6 +273,41 @@ func (s *Server) storeProjectText(ctx context.Context, kind, projectID, digest, 
 	return nil
 }
 
+func (s *Server) storeProjectText(ctx context.Context, kind, projectID, digest, text string) error {
+	if !sourceReviewTextDigest.MatchString(digest) {
+		return fmt.Errorf("invalid source text digest")
+	}
+	backend := currentArchiveBackend()
+	if backend.Backend != archiveBackendFilesystem {
+		key, err := s.projectTextObjectKey(kind, projectID, digest)
+		if err != nil {
+			return err
+		}
+		bucket, err := backend.openBucket(ctx)
+		if err != nil {
+			return err
+		}
+		defer bucket.Close()
+		if exists, err := bucket.Exists(ctx, key); err == nil && exists {
+			return nil
+		}
+		return bucket.WriteAll(ctx, key, []byte(text), &blob.WriterOptions{ContentType: "text/plain; charset=utf-8"})
+	}
+	path, err := s.projectTextPath(kind, projectID, digest)
+	if err != nil {
+		return err
+	}
+	if err := writeSourceTextFileIfMissing(path, text); err != nil {
+		return err
+	}
+	if mirrorPath, ok := s.projectTextMirrorPath(kind, projectID, digest); ok {
+		if err := writeSourceTextFileIfMissing(mirrorPath, text); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // projectTextExists reports whether the project holds the text, without
 // reading it.
 func (s *Server) projectTextExists(ctx context.Context, kind, projectID, digest string) (bool, error) {
@@ -308,17 +332,30 @@ func (s *Server) projectTextExists(ctx context.Context, kind, projectID, digest 
 		return false, err
 	}
 	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+	if err == nil {
+		return info.Mode().IsRegular(), nil
 	}
-	return err == nil && info.Mode().IsRegular(), err
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	if mirrorPath, ok := s.projectTextMirrorPath(kind, projectID, digest); ok {
+		mirrorInfo, mirrorErr := os.Stat(mirrorPath)
+		if errors.Is(mirrorErr, fs.ErrNotExist) {
+			return false, nil
+		}
+		return mirrorErr == nil && mirrorInfo.Mode().IsRegular(), mirrorErr
+	}
+	return false, nil
 }
 
 func (s *Server) loadProjectText(ctx context.Context, kind, projectID, digest string) (string, error) {
 	if !sourceReviewTextDigest.MatchString(digest) {
 		return "", errSourceReviewTextNotFound
 	}
-	var data []byte
+	var (
+		data            []byte
+		loadedFromMirror bool
+	)
 	backend := currentArchiveBackend()
 	if backend.Backend != archiveBackendFilesystem {
 		key, err := s.projectTextObjectKey(kind, projectID, digest)
@@ -348,12 +385,18 @@ func (s *Server) loadProjectText(ctx context.Context, kind, projectID, digest st
 		if err != nil {
 			return "", err
 		}
-		file, err := os.Open(path)
-		if errors.Is(err, fs.ErrNotExist) {
+		file, openErr := os.Open(path)
+		if errors.Is(openErr, fs.ErrNotExist) {
+			if mirrorPath, ok := s.projectTextMirrorPath(kind, projectID, digest); ok {
+				file, openErr = os.Open(mirrorPath)
+				loadedFromMirror = openErr == nil
+			}
+		}
+		if errors.Is(openErr, fs.ErrNotExist) {
 			return "", errSourceReviewTextNotFound
 		}
-		if err != nil {
-			return "", err
+		if openErr != nil {
+			return "", openErr
 		}
 		defer file.Close()
 		if data, err = io.ReadAll(io.LimitReader(file, sourceview.MaxFullTextBytes+1)); err != nil {
@@ -366,6 +409,11 @@ func (s *Server) loadProjectText(ctx context.Context, kind, projectID, digest st
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != digest {
 		return "", fmt.Errorf("stored source text does not match its digest")
+	}
+	if loadedFromMirror {
+		if path, err := s.projectTextPath(kind, projectID, digest); err == nil {
+			_ = writeSourceTextFileIfMissing(path, string(data))
+		}
 	}
 	return string(data), nil
 }

@@ -781,7 +781,11 @@ func (tr *TestRunner) resumeParallelExecutionPlanRunsAwaitingGenerator(leaseTerm
 	runIDs := make(map[string]struct{})
 	tr.mu.RLock()
 	for _, test := range tr.tests {
-		if test == nil || test.Status != "QUEUED" || test.ExecutionPlan == nil {
+		if test == nil || test.ExecutionPlan == nil {
+			continue
+		}
+		status := strings.ToUpper(strings.TrimSpace(test.Status))
+		if status != "QUEUED" && status != "SHAKEOUT_REVIEW" && status != "FAILED" && status != "ABORTED" {
 			continue
 		}
 		if runID := strings.TrimSpace(test.ExecutionPlan.PlanRunID); runID != "" {
@@ -949,6 +953,13 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		case ran:
 			// It ran (started here or by hand): its outcome is its own.
 			clearWaiting(i, status)
+		case status == "SHAKEOUT_REVIEW":
+			msg := firstNonEmpty(detail, "script shakeout evidence failed; full load test has not started")
+			if waiting {
+				failEntry(i, msg)
+			} else {
+				neverRan = append(neverRan, neverRanEntry{index: i, detail: msg})
+			}
 		case waiting && isTerminalTestStatus(status):
 			// Aborted (or otherwise ended) while it waited, without running:
 			// only this entry fails.
@@ -1091,7 +1102,7 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		switch outcome.status {
 		case "PENDING":
 			hasPending = true
-		case "FAILED", "ABORTED":
+		case "FAILED", "ABORTED", "SHAKEOUT_REVIEW":
 			tr.mu.RLock()
 			current := tr.tests[outcome.testID]
 			detail := ""
@@ -1100,7 +1111,11 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			}
 			tr.mu.RUnlock()
 			reconciled.Entries[outcome.index].Status = "failed"
-			reconciled.Entries[outcome.index].Detail = firstNonEmpty(detail, "materialized test failed before execution admission")
+			fallback := "materialized test failed before execution admission"
+			if outcome.status == "SHAKEOUT_REVIEW" {
+				fallback = "script shakeout evidence failed; full load test has not started"
+			}
+			reconciled.Entries[outcome.index].Detail = firstNonEmpty(detail, fallback)
 			continue
 		}
 		if outcome.waiting {

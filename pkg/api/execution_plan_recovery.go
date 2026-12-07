@@ -144,6 +144,13 @@ func (tr *TestRunner) recoverSequentialExecutionPlanRunsWithTerm(leaseTerm execu
 			// returning. Other failures (notably leadership loss or failure-row
 			// persistence) must discard the provisional rehydration so the outer
 			// recovery retry can reconstruct and resume it again.
+			if errors.Is(err, errUnrecoverableSequentialPlanRun) {
+				tr.finishSequentialRecoveryAction(action.runID, action.leaseTerm)
+				if haltErr := tr.haltUnrecoverableSequentialExecutionPlanRun(run, err, leaseTerm); haltErr != nil {
+					recoveryErr = errors.Join(recoveryErr, haltErr)
+				}
+				continue
+			}
 			if !tr.sequentialRecoveryActionHasOwnedRetry(action) {
 				tr.discardRehydratedSequentialPlanRun(action.runID, action.leaseTerm)
 			} else {
@@ -976,6 +983,18 @@ func (e stagedTestCleanupFailedError) Unwrap() []error {
 	return []error{e.cause, e.cleanup}
 }
 
+func translateLegacyMissingOwnershipError(action sequentialPlanRecoveryAction, cleanupErr error) error {
+	if errors.Is(cleanupErr, errExecutionPlanTestOwnership) &&
+		strings.TrimSpace(action.snapshot.MaterializationKey) == "" &&
+		(action.test == nil || strings.TrimSpace(action.test.MaterializationKey) == "") {
+		return unrecoverableSequentialPlanRunError(
+			"execution-plan run %s entry %d test %s has no materialization ownership key: %v",
+			action.runID, action.idx, action.testID, cleanupErr,
+		)
+	}
+	return nil
+}
+
 func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanRecoveryAction) error {
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
@@ -1000,11 +1019,14 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 		stopDetail = state.stopDetail
 	}
 	tr.seqMu.Unlock()
-	if stopped && (action.test == nil || (action.start && testexec.IsStartableTestStatus(action.test.Status))) {
+	if stopped && (action.test == nil || ((action.start || (strings.EqualFold(strings.TrimSpace(action.test.Status), "SHAKEOUT_REVIEW") && action.test.StartedAt == nil)) && testexec.IsStartableTestStatus(action.test.Status))) {
 		// Stop plan was asked for before this entry's run started: it never
 		// starts, and the plan run ends.
 		if action.test != nil {
 			if cleanupErr := tr.abortExecutionPlanStagedTestWithTerm(action.test.ID, stopDetail, action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
+				if legacyErr := translateLegacyMissingOwnershipError(action, cleanupErr); legacyErr != nil {
+					return legacyErr
+				}
 				return cleanupErr
 			}
 		}
@@ -1047,6 +1069,9 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 		tr.seqMu.Unlock()
 		if validationErr := tr.validateExecutionPlanApprovalMaterialization(planID, action.runID, approval); validationErr != nil {
 			if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.test.ID, validationErr.Error(), action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
+				if legacyErr := translateLegacyMissingOwnershipError(action, cleanupErr); legacyErr != nil {
+					return legacyErr
+				}
 				return errors.Join(validationErr, cleanupErr)
 			}
 			return tr.failRecoveredSequentialEntry(action, "recovered test governance validation failed: "+validationErr.Error())
@@ -1059,6 +1084,9 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 				return err
 			}
 			if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.test.ID, err.Error(), action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
+				if legacyErr := translateLegacyMissingOwnershipError(action, cleanupErr); legacyErr != nil {
+					return legacyErr
+				}
 				return stagedTestCleanupFailedError{cause: err, cleanup: cleanupErr}
 			}
 			return tr.failRecoveredSequentialEntry(action, "recovered test could not be started: "+err.Error())
@@ -1086,6 +1114,9 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 			if !active {
 				causeMsg := "worker controller lost slot lease during " + strings.ToLower(strings.TrimSpace(action.test.Status))
 				if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.test.ID, causeMsg, action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
+					if legacyErr := translateLegacyMissingOwnershipError(action, cleanupErr); legacyErr != nil {
+						return legacyErr
+					}
 					return stagedTestCleanupFailedError{cause: errors.New(causeMsg), cleanup: cleanupErr}
 				}
 				return tr.failRecoveredSequentialEntry(action, "recovered test orphaned after worker controller lost slot lease")
@@ -1097,6 +1128,9 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 	case "SHAKEOUT_REVIEW":
 		detail := firstNonEmpty(strings.TrimSpace(action.test.Error), "script shakeout evidence failed; full load test has not started")
 		if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.test.ID, detail, action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
+			if legacyErr := translateLegacyMissingOwnershipError(action, cleanupErr); legacyErr != nil {
+				return legacyErr
+			}
 			return stagedTestCleanupFailedError{cause: errors.New(detail), cleanup: cleanupErr}
 		}
 		return tr.failRecoveredSequentialEntry(action, detail)
@@ -1193,6 +1227,9 @@ func (tr *TestRunner) dropSequentialPlanTestMappingWithTerm(runID, testID string
 
 func isExecutionPlanTestStartableAndUngranted(test *ManagedTest) bool {
 	if test == nil || !testexec.IsStartableTestStatus(test.Status) {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW") {
 		return false
 	}
 	ps := managedTestEffectivePlacementState(test)

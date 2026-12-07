@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -974,6 +976,10 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	}
 
 	origBytes, _ := json.Marshal(state)
+	pinnedSlots, highestPinnedSlot, pinErr := s.pinnedPendingWorkerSlots(maxSlots, state.ManualDrainSlots)
+	if pinErr != nil {
+		return state, pinErr
+	}
 	settings := s.runner.GetSystemSettings().ControllerScaling
 	if settings.PlacementThreshold <= 0 {
 		settings = defaultControllerScalingSettings()
@@ -988,6 +994,10 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		remainingDraining := make([]int, 0, len(state.DrainingSlots))
 		for _, slot := range state.DrainingSlots {
 			if slot < 1 {
+				continue
+			}
+			if slot < maxSlots && !slices.Contains(state.ManualDrainSlots, slot) && pinnedSlots[slot] {
+				remainingDraining = append(remainingDraining, slot)
 				continue
 			}
 			emptiness, checkErr := emptinessReader.CheckWorkerSlotEmptinessContext(ctx, slot)
@@ -1013,6 +1023,9 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 
 		for state.DesiredSlots > 1 {
 			topSlot := state.DesiredSlots - 1
+			if pinnedSlots[topSlot] && !slices.Contains(state.ManualDrainSlots, topSlot) {
+				break
+			}
 			if slices.Contains(state.DrainingSlots, topSlot) || !slices.Contains(state.RetiredSlots, topSlot) {
 				break
 			}
@@ -1110,34 +1123,36 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		s.scaleOutEmptyTicks = make(map[int]int)
 	}
 	targetInSlot := state.DesiredSlots - 1
-	if allOpenBelowScaleIn && targetInSlot >= 1 && !slices.Contains(state.ManualDrainSlots, targetInSlot) {
+	if allOpenBelowScaleIn && targetInSlot >= 1 && !slices.Contains(state.ManualDrainSlots, targetInSlot) && !pinnedSlots[targetInSlot] {
 		s.scaleOutEmptyTicks[targetInSlot]++
 	} else if targetInSlot >= 1 {
 		s.scaleOutEmptyTicks[targetInSlot] = 0
 	}
-	sustainedLowLoad := targetInSlot >= 1 && s.scaleOutEmptyTicks[targetInSlot] >= 2
+	sustainedLowLoad := targetInSlot >= 1 && !pinnedSlots[targetInSlot] && s.scaleOutEmptyTicks[targetInSlot] >= 2
 	s.scaleOutDemandMu.Unlock()
 
 	scaleOutCooldownElapsed := state.LastScaleOutAt == nil || now.Sub(*state.LastScaleOutAt) >= time.Duration(settings.ScaleOutCooldownSeconds)*time.Second
 	scaleInCooldownElapsed := (state.LastScaleInAt == nil || now.Sub(*state.LastScaleInAt) >= time.Duration(settings.ScaleInCooldownSeconds)*time.Second) &&
 		(state.LastScaleOutAt == nil || now.Sub(*state.LastScaleOutAt) >= time.Duration(settings.ScaleInCooldownSeconds)*time.Second)
 
-	pinnedTargetSlot := s.highestPinnedPendingWorkerSlot(maxSlots, state.ManualDrainSlots)
-	pinnedNeedsAutoCancel := false
-	pinnedNeedsNextSlot := false
-	if pinnedTargetSlot >= 1 && pinnedTargetSlot < maxSlots {
-		if slices.Contains(state.DrainingSlots, pinnedTargetSlot) && !slices.Contains(state.ManualDrainSlots, pinnedTargetSlot) {
-			pinnedNeedsAutoCancel = true
-		} else if pinnedTargetSlot >= state.DesiredSlots && !slices.Contains(state.ManualDrainSlots, pinnedTargetSlot) {
-			pinnedNeedsNextSlot = true
+	var pinnedRestoreSlots []int
+	for slot := range pinnedSlots {
+		if slot < 1 || slot >= maxSlots || slices.Contains(state.ManualDrainSlots, slot) {
+			continue
+		}
+		if slices.Contains(state.DrainingSlots, slot) || (slot < state.DesiredSlots && slices.Contains(state.RetiredSlots, slot)) {
+			pinnedRestoreSlots = append(pinnedRestoreSlots, slot)
 		}
 	}
+	sort.Ints(pinnedRestoreSlots)
+	pinnedNeedsNextSlot := highestPinnedSlot >= 1 && highestPinnedSlot < maxSlots && highestPinnedSlot >= state.DesiredSlots
 
 	demandNeedsScaleOut := sustainedHighLoad ||
 		((hasDueUnboundQueuedRun || recentPlacementDemand || recentSessionRefusal) && allOpenAbovePlacement)
 
-	// 2. Scale-out: cancel auto-drain first if active below maxSlots (or needed by pinned run),
-	// else increment desired_slots up to maxSlots.
+	// 2. Scale-out: restore any pinned draining or retired slots first, then
+	// cancel auto-drain if active below maxSlots, or increment desired_slots up
+	// to maxSlots (or highestPinnedSlot).
 	restorableDraining := false
 	for _, d := range state.DrainingSlots {
 		if d >= 1 && d < maxSlots && !slices.Contains(state.ManualDrainSlots, d) {
@@ -1154,16 +1169,19 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	}
 	canOpenNextSlot := nextOpenSlot >= 1
 	clearScaleOutDemandSignals := false
-	if (demandNeedsScaleOut && (restorableDraining || (canOpenNextSlot && scaleOutCooldownElapsed))) ||
-		(pinnedNeedsAutoCancel && restorableDraining) ||
-		(pinnedNeedsNextSlot && canOpenNextSlot && scaleOutCooldownElapsed) {
+	if len(pinnedRestoreSlots) > 0 {
 		clearScaleOutDemandSignals = true
-		if pinnedNeedsAutoCancel {
-			state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, pinnedTargetSlot)
-			state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, pinnedTargetSlot)
-			t := now.UTC()
-			state.LastScaleOutAt = &t
-		} else if demandNeedsScaleOut && restorableDraining {
+		for _, pinnedSlot := range pinnedRestoreSlots {
+			state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, pinnedSlot)
+			state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, pinnedSlot)
+		}
+		t := now.UTC()
+		state.LastScaleOutAt = &t
+	}
+	if (pinnedNeedsNextSlot && canOpenNextSlot && scaleOutCooldownElapsed) ||
+		(len(pinnedRestoreSlots) == 0 && demandNeedsScaleOut && (restorableDraining || (canOpenNextSlot && scaleOutCooldownElapsed))) {
+		clearScaleOutDemandSignals = true
+		if len(pinnedRestoreSlots) == 0 && !pinnedNeedsNextSlot && demandNeedsScaleOut && restorableDraining {
 			slices.Sort(state.DrainingSlots)
 			restored := -1
 			for i := len(state.DrainingSlots) - 1; i >= 0; i-- {
@@ -1198,7 +1216,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 				state.DrainingSlots = removeIntFromSlice(state.DrainingSlots, newSlot)
 				state.RetiredSlots = removeIntFromSlice(state.RetiredSlots, newSlot)
 				openedNonManual = true
-				if (!pinnedNeedsNextSlot && newSlot >= nextOpenSlot) || (pinnedNeedsNextSlot && newSlot >= pinnedTargetSlot) {
+				if (!pinnedNeedsNextSlot && newSlot >= nextOpenSlot) || (pinnedNeedsNextSlot && newSlot >= highestPinnedSlot) {
 					break
 				}
 			}
@@ -1217,7 +1235,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 				state.DrainingSlots = append(state.DrainingSlots, targetSlot)
 			}
 		}
-	} else if !demandNeedsScaleOut && sustainedLowLoad && scaleInCooldownElapsed && state.DesiredSlots > 1 && len(state.DrainingSlots) == 0 && state.RetiringInstanceID == "" && !slices.Contains(state.ManualDrainSlots, targetInSlot) {
+	} else if !demandNeedsScaleOut && sustainedLowLoad && scaleInCooldownElapsed && state.DesiredSlots > 1 && len(state.DrainingSlots) == 0 && state.RetiringInstanceID == "" && !slices.Contains(state.ManualDrainSlots, targetInSlot) && !pinnedSlots[targetInSlot] {
 		// 3b. Sustained low load across all open slots: enter DrainingSlots first
 		// so in-flight placements/grants observe drain before transitioning to RetiredSlots.
 		state.DrainingSlots = append(state.DrainingSlots, targetInSlot)
@@ -1463,8 +1481,13 @@ func removeIntFromSlice(values []int, target int) []int {
 }
 
 func (s *Server) highestPinnedPendingWorkerSlot(maxSlots int, manualDrain []int) int {
+	_, highest, _ := s.pinnedPendingWorkerSlots(maxSlots, manualDrain)
+	return highest
+}
+
+func (s *Server) pinnedPendingWorkerSlots(maxSlots int, manualDrain []int) (map[int]bool, int, error) {
 	if s == nil || s.runner == nil || maxSlots <= 1 {
-		return 0
+		return nil, 0, nil
 	}
 	s.runner.mu.RLock()
 	var ids []string
@@ -1488,19 +1511,31 @@ func (s *Server) highestPinnedPendingWorkerSlot(maxSlots int, manualDrain []int)
 	}
 	s.runner.mu.RUnlock()
 
+	pinnedSlots := make(map[int]bool)
 	highest := 0
 	for _, id := range ids {
 		slot := 0
-		if pinned, err := s.runner.resolveTestSlotConstraint(id); err == nil && pinned != nil {
+		pinned, err := s.runner.resolveTestSlotConstraint(id)
+		if err != nil {
+			if !errors.Is(err, errSlotPlacementConflict) {
+				return nil, 0, err
+			}
+			if hint := intended[id]; hint >= 1 {
+				slot = hint
+			}
+		} else if pinned != nil {
 			slot = *pinned
 		} else if hint := intended[id]; hint >= 1 {
 			slot = hint
 		}
-		if slot >= 1 && slot < maxSlots && !slices.Contains(manualDrain, slot) && slot > highest {
-			highest = slot
+		if slot >= 1 && slot < maxSlots && !slices.Contains(manualDrain, slot) {
+			pinnedSlots[slot] = true
+			if slot > highest {
+				highest = slot
+			}
 		}
 	}
-	return highest
+	return pinnedSlots, highest, nil
 }
 
 func (s *Server) hasDueUnboundQueuedRun(now time.Time) bool {

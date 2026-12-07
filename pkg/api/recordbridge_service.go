@@ -12,8 +12,13 @@ import (
 // and durable adapters. Managers and install state outlive this request view.
 func (s *Server) recordingHTTPService() *recordbridge.Service {
 	service := &recordbridge.Service{
-		Recording:                 s.browserRecording,
-		ListPeerBrowserRecordings: s.listPeerBrowserRecordings,
+		Recording:                       s.browserRecording,
+		ListPeerBrowserRecordings:       s.listPeerBrowserRecordings,
+		ReplicateBrowserStorageState:    s.replicateBrowserStorageState,
+		ListSharedBrowserStorageStates:  s.listSharedBrowserStorageStates,
+		MaterializeBrowserStorageState:  s.materializeBrowserStorageState,
+		StartPeerBrowserRecorderInstall: s.startPeerBrowserRecorderInstall,
+		AggregateBrowserRecorderInstall: s.aggregateBrowserRecorderInstall,
 		BrowserHARArtifactDir: func() string {
 			if s == nil || s.runner == nil {
 				return ""

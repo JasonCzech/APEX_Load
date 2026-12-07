@@ -12,16 +12,28 @@ import (
 	"github.com/jasonczech/apexload/pkg/recorder"
 )
 
+// BrowserStorageStateReplicatedEntry describes a saved Playwright login state
+// stored in shared archive storage or on a peer controller replica.
+type BrowserStorageStateReplicatedEntry struct {
+	FileName string    `json:"file_name"`
+	SavedAt  time.Time `json:"saved_at"`
+}
+
 // Service is a request-facing view of long-lived recording managers. Controller
 // adapters supply project, audit and response policies; the local bridge supplies
 // its paired-session policies. Constructing this view does not start goroutines.
 type Service struct {
-	RetainedReplay            RetainedReplayReader
-	Conversion                ConversionPorts
-	Library                   *MemoryScriptLibrary
-	Recording                 *BrowserRecordingManager
-	ListPeerBrowserRecordings func(ctx context.Context, projectID string) []*BrowserRecordingSession
-	BrowserHARArtifactDir     func() string
+	RetainedReplay                  RetainedReplayReader
+	Conversion                      ConversionPorts
+	Library                         *MemoryScriptLibrary
+	Recording                       *BrowserRecordingManager
+	ListPeerBrowserRecordings       func(ctx context.Context, projectID string) []*BrowserRecordingSession
+	BrowserHARArtifactDir           func() string
+	ReplicateBrowserStorageState    func(ctx context.Context, projectDir, stateFile string, raw []byte, savedAt time.Time) (bool, error)
+	ListSharedBrowserStorageStates  func(ctx context.Context, projectDir string, retention time.Duration) ([]BrowserStorageStateReplicatedEntry, error)
+	MaterializeBrowserStorageState  func(ctx context.Context, projectDir, stateFile, destPath string, retention time.Duration) error
+	StartPeerBrowserRecorderInstall func(ctx context.Context)
+	AggregateBrowserRecorderInstall func(ctx context.Context, local InstallSnapshot) InstallSnapshot
 	Replay                *BrowserReplayManager
 	Recorder              *recorder.Recorder
 	Install               *InstallState

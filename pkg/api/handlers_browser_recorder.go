@@ -1,16 +1,29 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/keywrap"
 	"github.com/jasonczech/apexload/pkg/recordbridge"
 	recbrowser "github.com/jasonczech/apexload/pkg/recorder/browser"
 	"github.com/jasonczech/apexload/pkg/storage"
+	"gocloud.dev/blob"
 )
 
 // browserRecordingAvailability reports whether this controller can launch a
@@ -372,4 +385,627 @@ var browserNavigationErrorCode = regexp.MustCompile(`net::(ERR_[A-Z_]+)`)
 // instead of a 500 carrying the browser engine's call log.
 func browserRecordingNavigationFailure(err error, startURL string) (string, bool) {
 	return recordbridge.BrowserRecordingNavigationFailure(err, startURL)
+}
+
+const (
+	browserStorageStateEnvelopeHeader = "APEXBSS1:"
+	maxBrowserStorageStateBytes       = 16 << 20
+)
+
+type sealedBrowserStorageStateEnvelope struct {
+	Nonce      string             `json:"nonce"`
+	Wrapped    keywrap.WrappedKey `json:"wrapped"`
+	Ciphertext string             `json:"ciphertext"`
+}
+
+func validBrowserStorageStateDirAndFile(projectDir, stateFile string) bool {
+	trimmedDir := strings.TrimSpace(projectDir)
+	trimmedFile := strings.TrimSpace(stateFile)
+	if trimmedDir == "" || safeImportAssetSegment(trimmedDir) != trimmedDir {
+		return false
+	}
+	return recordbridge.ValidBrowserStorageStateFileName(trimmedFile)
+}
+
+func (s *Server) browserStorageStateKeyWrapper() keywrap.KeyWrapper {
+	if s == nil {
+		return nil
+	}
+	if s.brunoArtifactWrapper != nil {
+		return s.brunoArtifactWrapper
+	}
+	if s.receiptCredentialKeyWrapper != nil {
+		return s.receiptCredentialKeyWrapper
+	}
+	return s.clusterSecretWrapper
+}
+
+func browserStorageStateAAD(projectDir, stateFile string) []byte {
+	return []byte("apexload/browser-storage-state/v1\x00" + projectDir + "\x00" + stateFile)
+}
+
+func (s *Server) sealBrowserStorageStatePayload(ctx context.Context, projectDir, stateFile string, raw []byte) ([]byte, error) {
+	if len(raw) == 0 || len(raw) > maxBrowserStorageStateBytes {
+		return nil, fmt.Errorf("browser storage state exceeds size bounds")
+	}
+	wrapper := s.browserStorageStateKeyWrapper()
+	if wrapper == nil {
+		return append([]byte(nil), raw...), nil
+	}
+	key := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, key); err != nil {
+		return nil, err
+	}
+	defer func() {
+		for i := range key {
+			key[i] = 0
+		}
+	}()
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return nil, err
+	}
+	aad := browserStorageStateAAD(projectDir, stateFile)
+	sealed := aead.Seal(nil, nonce, raw, aad)
+	wrapped, err := wrapper.WrapKey(ctx, key, aad)
+	if err != nil {
+		return nil, err
+	}
+	envBytes, err := json.Marshal(sealedBrowserStorageStateEnvelope{
+		Nonce:      base64.RawStdEncoding.EncodeToString(nonce),
+		Wrapped:    wrapped,
+		Ciphertext: base64.RawStdEncoding.EncodeToString(sealed),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(browserStorageStateEnvelopeHeader), envBytes...), nil
+}
+
+func (s *Server) openBrowserStorageStatePayload(ctx context.Context, projectDir, stateFile string, stored []byte) ([]byte, error) {
+	if len(stored) > maxBrowserStorageStateBytes+4096 {
+		return nil, fmt.Errorf("browser storage state payload exceeds bounds")
+	}
+	if !bytes.HasPrefix(stored, []byte(browserStorageStateEnvelopeHeader)) {
+		return stored, nil
+	}
+	wrapper := s.browserStorageStateKeyWrapper()
+	if wrapper == nil {
+		return nil, fmt.Errorf("browser storage state wrapping key is unavailable")
+	}
+	var env sealedBrowserStorageStateEnvelope
+	if err := json.Unmarshal(bytes.TrimPrefix(stored, []byte(browserStorageStateEnvelopeHeader)), &env); err != nil {
+		return nil, err
+	}
+	nonce, err := base64.RawStdEncoding.DecodeString(env.Nonce)
+	if err != nil {
+		return nil, err
+	}
+	ciphertext, err := base64.RawStdEncoding.DecodeString(env.Ciphertext)
+	if err != nil {
+		return nil, err
+	}
+	aad := browserStorageStateAAD(projectDir, stateFile)
+	key, err := wrapper.UnwrapKey(ctx, env.Wrapped, aad)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		for i := range key {
+			key[i] = 0
+		}
+	}()
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	if len(nonce) != aead.NonceSize() {
+		return nil, fmt.Errorf("invalid browser storage state nonce length")
+	}
+	return aead.Open(nil, nonce, ciphertext, aad)
+}
+
+func (s *Server) browserRecorderPeerSlots(ctx context.Context, includePrimary bool) []int {
+	if s == nil || !s.scaleOutEnabled || s.runner == nil {
+		return nil
+	}
+	ownSlot := s.runner.runnerExecutionSlot()
+	slots := make(map[int]struct{})
+	type instanceLister interface {
+		ListLiveControllerInstancesContext(ctx context.Context) ([]storage.ControllerInstanceRecord, error)
+	}
+	if lister, ok := s.store.(instanceLister); ok && lister != nil {
+		if instances, err := lister.ListLiveControllerInstancesContext(ctx); err == nil {
+			for _, inst := range instances {
+				if inst.ExecutionSlot == nil || *inst.ExecutionSlot == ownSlot {
+					continue
+				}
+				if *inst.ExecutionSlot == 0 && !includePrimary {
+					continue
+				}
+				if *inst.ExecutionSlot >= 0 {
+					slots[*inst.ExecutionSlot] = struct{}{}
+				}
+			}
+		}
+	}
+	minSlot := 1
+	if includePrimary {
+		minSlot = 0
+	}
+	maxSlots := s.effectiveMaxSlots()
+	for slot := minSlot; slot < maxSlots; slot++ {
+		if slot == ownSlot {
+			continue
+		}
+		if obs := s.observeExecutionLeaseForSlot(slot); obs != nil && obs.State == executionLeaseStateHeld && obs.Holder != "" && obs.Holder != s.controllerID {
+			slots[slot] = struct{}{}
+		}
+	}
+	ordered := make([]int, 0, len(slots))
+	for slot := range slots {
+		ordered = append(ordered, slot)
+	}
+	sort.Ints(ordered)
+	return ordered
+}
+
+func (s *Server) replicateBrowserStorageState(ctx context.Context, projectDir, stateFile string, raw []byte, savedAt time.Time) (bool, error) {
+	if s == nil || !validBrowserStorageStateDirAndFile(projectDir, stateFile) {
+		return false, fmt.Errorf("invalid browser storage state location")
+	}
+	backend := currentArchiveBackend()
+	if backend.Backend == archiveBackendFilesystem && strings.TrimSpace(backend.LocalRoot) == "" {
+		return false, nil
+	}
+	payload, err := s.sealBrowserStorageStatePayload(ctx, projectDir, stateFile, raw)
+	if err != nil {
+		return false, err
+	}
+	if backend.Backend != archiveBackendFilesystem {
+		opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		bucket, openErr := backend.openBucket(opCtx)
+		if openErr != nil {
+			return false, openErr
+		}
+		defer bucket.Close()
+		key := joinArchiveURI(backend.Prefix, "browser-storage-states", "v1", projectDir, stateFile)
+		if err := bucket.WriteAll(opCtx, key, payload, &blob.WriterOptions{ContentType: "application/octet-stream"}); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	mirrorPath := filepath.Join(backend.LocalRoot, "_browser_storage_states", projectDir, stateFile)
+	if err := writeAtomicFileBytes(mirrorPath, payload, 0o600); err != nil {
+		return false, err
+	}
+	if !savedAt.IsZero() {
+		_ = os.Chtimes(mirrorPath, savedAt, savedAt)
+	}
+	return true, nil
+}
+
+type internalListBrowserStorageStatesRequest struct {
+	ProjectDir string `json:"project_dir"`
+}
+
+type internalListBrowserStorageStatesResponse struct {
+	Entries []recordbridge.BrowserStorageStateReplicatedEntry `json:"entries"`
+}
+
+type internalGetBrowserStorageStateRequest struct {
+	ProjectDir string `json:"project_dir"`
+	StateFile  string `json:"state_file"`
+}
+
+type internalGetBrowserStorageStateResponse struct {
+	DataBase64 string    `json:"data_base64"`
+	SavedAt    time.Time `json:"saved_at"`
+}
+
+type internalBrowserRecorderInstallResponse struct {
+	Install   recordbridge.InstallSnapshot `json:"install"`
+	Available bool                         `json:"available"`
+}
+
+func (s *Server) handleInternalListBrowserStorageStates(w http.ResponseWriter, r *http.Request) {
+	var req internalListBrowserStorageStatesRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	projectDir := strings.TrimSpace(req.ProjectDir)
+	if projectDir == "" || safeImportAssetSegment(projectDir) != projectDir {
+		writeError(w, http.StatusBadRequest, "invalid project_dir")
+		return
+	}
+	probe, err := resolveConfinedExportPath(exportBaseDir(), filepath.Join(browserStorageStateDir, projectDir), "probe.json")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var out []recordbridge.BrowserStorageStateReplicatedEntry
+	dirEntries, readErr := os.ReadDir(filepath.Dir(probe))
+	if readErr == nil {
+		for _, de := range dirEntries {
+			if de.IsDir() || !recordbridge.ValidBrowserStorageStateFileName(de.Name()) {
+				continue
+			}
+			info, infoErr := de.Info()
+			if infoErr != nil {
+				continue
+			}
+			out = append(out, recordbridge.BrowserStorageStateReplicatedEntry{
+				FileName: de.Name(),
+				SavedAt:  info.ModTime().UTC(),
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, internalListBrowserStorageStatesResponse{Entries: out})
+}
+
+func (s *Server) handleInternalGetBrowserStorageState(w http.ResponseWriter, r *http.Request) {
+	var req internalGetBrowserStorageStateRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if !validBrowserStorageStateDirAndFile(req.ProjectDir, req.StateFile) {
+		writeError(w, http.StatusBadRequest, "invalid browser storage state reference")
+		return
+	}
+	resolved, err := resolveConfinedExportPath(exportBaseDir(), filepath.Join(browserStorageStateDir, req.ProjectDir), req.StateFile)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	info, statErr := os.Stat(resolved)
+	if statErr != nil {
+		writeError(w, http.StatusNotFound, "browser storage state not found")
+		return
+	}
+	raw, readErr := os.ReadFile(ioLimitFilePathReader(resolved))
+	if readErr != nil {
+		writeError(w, http.StatusNotFound, "browser storage state not found")
+		return
+	}
+	if int64(len(raw)) > maxBrowserStorageStateBytes {
+		writeError(w, http.StatusBadGateway, "browser storage state exceeds size bounds")
+		return
+	}
+	writeJSON(w, http.StatusOK, internalGetBrowserStorageStateResponse{
+		DataBase64: base64.StdEncoding.EncodeToString(raw),
+		SavedAt:    info.ModTime().UTC(),
+	})
+}
+
+func ioLimitFilePathReader(path string) string {
+	return path
+}
+
+func (s *Server) handleInternalBrowserRecorderInstall(w http.ResponseWriter, r *http.Request) {
+	availability := s.browserRecordingAvailability()
+	if !availability.Available {
+		switch availability.Code {
+		case browserRecordingUnavailableDisabled, browserRecordingUnavailableProductionDisabled:
+			writeError(w, http.StatusForbidden, availability.Reason)
+			return
+		}
+	}
+	if s.browserInstall == nil || s.browserInstall.InstallState == nil {
+		writeError(w, http.StatusServiceUnavailable, "browser install manager is unavailable")
+		return
+	}
+	snap := s.browserInstall.InstallState.Start(func() error { return recbrowser.EnsureBrowsers() })
+	writeJSON(w, http.StatusAccepted, internalBrowserRecorderInstallResponse{
+		Install:   snap,
+		Available: availability.Available,
+	})
+}
+
+func (s *Server) handleInternalGetBrowserRecorderInstall(w http.ResponseWriter, r *http.Request) {
+	if s.browserInstall == nil || s.browserInstall.InstallState == nil {
+		writeJSON(w, http.StatusOK, internalBrowserRecorderInstallResponse{
+			Install:   recordbridge.InstallSnapshot{Status: "idle"},
+			Available: false,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, internalBrowserRecorderInstallResponse{
+		Install:   s.browserInstall.InstallState.Snapshot(),
+		Available: s.browserRecordingAvailability().Available,
+	})
+}
+
+func (s *Server) listSharedBrowserStorageStates(ctx context.Context, projectDir string, retention time.Duration) ([]recordbridge.BrowserStorageStateReplicatedEntry, error) {
+	if s == nil || projectDir == "" || safeImportAssetSegment(projectDir) != projectDir {
+		return nil, nil
+	}
+	cutoff := time.Time{}
+	if retention > 0 {
+		cutoff = time.Now().Add(-retention)
+	}
+	byFile := make(map[string]time.Time)
+	recordEntry := func(fileName string, savedAt time.Time) {
+		if !recordbridge.ValidBrowserStorageStateFileName(fileName) {
+			return
+		}
+		ts := savedAt.UTC()
+		if !cutoff.IsZero() && !ts.IsZero() && ts.Before(cutoff) {
+			return
+		}
+		if existing, ok := byFile[fileName]; !ok || ts.After(existing) {
+			byFile[fileName] = ts
+		}
+	}
+	backend := currentArchiveBackend()
+	if backend.Backend != archiveBackendFilesystem {
+		opCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if bucket, openErr := backend.openBucket(opCtx); openErr == nil {
+			defer bucket.Close()
+			prefix := joinArchiveURI(backend.Prefix, "browser-storage-states", "v1", projectDir) + "/"
+			iter := bucket.List(&blob.ListOptions{Prefix: prefix})
+			for {
+				obj, iterErr := iter.Next(opCtx)
+				if iterErr != nil {
+					break
+				}
+				name := strings.TrimPrefix(obj.Key, prefix)
+				recordEntry(name, obj.ModTime)
+			}
+		}
+	} else if strings.TrimSpace(backend.LocalRoot) != "" {
+		mirrorDir := filepath.Join(backend.LocalRoot, "_browser_storage_states", projectDir)
+		if dirEntries, readErr := os.ReadDir(mirrorDir); readErr == nil {
+			for _, de := range dirEntries {
+				if de.IsDir() {
+					continue
+				}
+				if info, infoErr := de.Info(); infoErr == nil {
+					if !cutoff.IsZero() && !info.ModTime().UTC().IsZero() && info.ModTime().UTC().Before(cutoff) && recordbridge.ValidBrowserStorageStateFileName(de.Name()) {
+						_ = os.Remove(filepath.Join(mirrorDir, de.Name()))
+						continue
+					}
+					recordEntry(de.Name(), info.ModTime())
+				}
+			}
+		}
+	}
+	peerSlots := s.browserRecorderPeerSlots(ctx, true)
+	if len(peerSlots) > 0 && s.runner != nil {
+		caller := s.runner.peerCommandCaller
+		if caller == nil {
+			caller = s.postInternalPeerCommand
+		}
+		fanoutCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		now := time.Now()
+		perSlot := make([][]recordbridge.BrowserStorageStateReplicatedEntry, len(peerSlots))
+		var wg sync.WaitGroup
+		for i, slot := range peerSlots {
+			target, ok := s.resolveSlotOwner(fanoutCtx, slot, false)
+			if ok && !target.Local && !target.Unavailable && target.PeerAddr != "" && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, now) {
+				continue
+			}
+			wg.Add(1)
+			go func(idx, targetSlot int) {
+				defer wg.Done()
+				var resp internalListBrowserStorageStatesResponse
+				status, err := caller(fanoutCtx, targetSlot, "list-browser-storage-states", internalListBrowserStorageStatesRequest{ProjectDir: projectDir}, &resp, peerListBrowserRecordingsMaxRespBytes)
+				if err == nil && status == http.StatusOK {
+					perSlot[idx] = resp.Entries
+				}
+			}(i, slot)
+		}
+		wg.Wait()
+		for _, batch := range perSlot {
+			for _, entry := range batch {
+				recordEntry(entry.FileName, entry.SavedAt)
+			}
+		}
+	}
+	out := make([]recordbridge.BrowserStorageStateReplicatedEntry, 0, len(byFile))
+	for name, ts := range byFile {
+		out = append(out, recordbridge.BrowserStorageStateReplicatedEntry{FileName: name, SavedAt: ts})
+	}
+	return out, nil
+}
+
+func (s *Server) materializeBrowserStorageState(ctx context.Context, projectDir, stateFile, destPath string, retention time.Duration) error {
+	if s == nil || !validBrowserStorageStateDirAndFile(projectDir, stateFile) || strings.TrimSpace(destPath) == "" {
+		return fmt.Errorf("invalid browser storage state target")
+	}
+	cutoff := time.Time{}
+	if retention > 0 {
+		cutoff = time.Now().Add(-retention)
+	}
+	var (
+		raw     []byte
+		savedAt time.Time
+		found   bool
+	)
+	backend := currentArchiveBackend()
+	if backend.Backend != archiveBackendFilesystem {
+		opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if bucket, openErr := backend.openBucket(opCtx); openErr == nil {
+			defer bucket.Close()
+			key := joinArchiveURI(backend.Prefix, "browser-storage-states", "v1", projectDir, stateFile)
+			if attrs, attrErr := bucket.Attributes(opCtx, key); attrErr == nil {
+				savedAt = attrs.ModTime.UTC()
+			}
+			if data, readErr := bucket.ReadAll(opCtx, key); readErr == nil {
+				if plain, openPayloadErr := s.openBrowserStorageStatePayload(opCtx, projectDir, stateFile, data); openPayloadErr == nil {
+					raw = plain
+					found = true
+				}
+			}
+		}
+	} else if strings.TrimSpace(backend.LocalRoot) != "" {
+		mirrorPath := filepath.Join(backend.LocalRoot, "_browser_storage_states", projectDir, stateFile)
+		if info, statErr := os.Stat(mirrorPath); statErr == nil {
+			savedAt = info.ModTime().UTC()
+			if data, readErr := os.ReadFile(mirrorPath); readErr == nil {
+				if plain, openPayloadErr := s.openBrowserStorageStatePayload(ctx, projectDir, stateFile, data); openPayloadErr == nil {
+					raw = plain
+					found = true
+				}
+			}
+		}
+	}
+	if !found {
+		peerSlots := s.browserRecorderPeerSlots(ctx, true)
+		if len(peerSlots) > 0 && s.runner != nil {
+			caller := s.runner.peerCommandCaller
+			if caller == nil {
+				caller = s.postInternalPeerCommand
+			}
+			fanoutCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			now := time.Now()
+			for _, slot := range peerSlots {
+				target, ok := s.resolveSlotOwner(fanoutCtx, slot, false)
+				if ok && !target.Local && !target.Unavailable && target.PeerAddr != "" && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, now) {
+					continue
+				}
+				var resp internalGetBrowserStorageStateResponse
+				status, err := caller(fanoutCtx, slot, "get-browser-storage-state", internalGetBrowserStorageStateRequest{
+					ProjectDir: projectDir,
+					StateFile:  stateFile,
+				}, &resp, maxBrowserStorageStateBytes+4096)
+				if err != nil || status != http.StatusOK || strings.TrimSpace(resp.DataBase64) == "" {
+					continue
+				}
+				decoded, decErr := base64.StdEncoding.DecodeString(resp.DataBase64)
+				if decErr != nil {
+					continue
+				}
+				raw = decoded
+				savedAt = resp.SavedAt.UTC()
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		return os.ErrNotExist
+	}
+	if !cutoff.IsZero() && !savedAt.IsZero() && savedAt.Before(cutoff) {
+		return os.ErrNotExist
+	}
+	if err := writeAtomicFileBytes(destPath, raw, 0o600); err != nil {
+		return err
+	}
+	if !savedAt.IsZero() {
+		_ = os.Chtimes(destPath, savedAt, savedAt)
+	}
+	return nil
+}
+
+func (s *Server) startPeerBrowserRecorderInstall(ctx context.Context) {
+	peerSlots := s.browserRecorderPeerSlots(ctx, true)
+	if len(peerSlots) == 0 || s == nil || s.runner == nil {
+		return
+	}
+	caller := s.runner.peerCommandCaller
+	if caller == nil {
+		caller = s.postInternalPeerCommand
+	}
+	fanoutCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	now := time.Now()
+	var wg sync.WaitGroup
+	for _, slot := range peerSlots {
+		target, ok := s.resolveSlotOwner(fanoutCtx, slot, false)
+		if ok && !target.Local && !target.Unavailable && target.PeerAddr != "" && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, now) {
+			continue
+		}
+		wg.Add(1)
+		go func(targetSlot int) {
+			defer wg.Done()
+			var resp internalBrowserRecorderInstallResponse
+			_, _ = caller(fanoutCtx, targetSlot, "browser-recorder-install", struct{}{}, &resp, 64*1024)
+		}(slot)
+	}
+	wg.Wait()
+}
+
+func (s *Server) aggregateBrowserRecorderInstall(ctx context.Context, local recordbridge.InstallSnapshot) recordbridge.InstallSnapshot {
+	peerSlots := s.browserRecorderPeerSlots(ctx, true)
+	if len(peerSlots) == 0 || s == nil || s.runner == nil {
+		return local
+	}
+	caller := s.runner.peerCommandCaller
+	if caller == nil {
+		caller = s.postInternalPeerCommand
+	}
+	fanoutCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	now := time.Now()
+	perSlot := make([]*internalBrowserRecorderInstallResponse, len(peerSlots))
+	var wg sync.WaitGroup
+	for i, slot := range peerSlots {
+		target, ok := s.resolveSlotOwner(fanoutCtx, slot, false)
+		if ok && !target.Local && !target.Unavailable && target.PeerAddr != "" && s.isPeerMarkedUnreachable(target.ControllerID, target.PeerAddr, now) {
+			continue
+		}
+		wg.Add(1)
+		go func(idx, targetSlot int) {
+			defer wg.Done()
+			var resp internalBrowserRecorderInstallResponse
+			status, err := caller(fanoutCtx, targetSlot, "get-browser-recorder-install", struct{}{}, &resp, 64*1024)
+			if err == nil && status == http.StatusOK {
+				perSlot[idx] = &resp
+			}
+		}(i, slot)
+	}
+	wg.Wait()
+
+	hasInstalling := local.Status == "installing"
+	var firstFailure *recordbridge.InstallSnapshot
+	if local.Status == "failed" {
+		cp := local
+		firstFailure = &cp
+	}
+	hasIdleUnavailablePeer := local.Status == "idle" && !s.browserRecordingAvailability().Available
+	for _, peer := range perSlot {
+		if peer == nil {
+			continue
+		}
+		switch peer.Install.Status {
+		case "installing":
+			hasInstalling = true
+		case "failed":
+			if firstFailure == nil {
+				cp := peer.Install
+				firstFailure = &cp
+			}
+		case "idle":
+			if !peer.Available {
+				hasIdleUnavailablePeer = true
+			}
+		}
+	}
+	if hasInstalling {
+		return recordbridge.InstallSnapshot{Status: "installing"}
+	}
+	if firstFailure != nil {
+		return *firstFailure
+	}
+	if local.Status == "installed" && hasIdleUnavailablePeer {
+		return recordbridge.InstallSnapshot{Status: "idle"}
+	}
+	return local
 }

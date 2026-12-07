@@ -6843,7 +6843,249 @@ func TestPhase5Round17ReviewRegressions(t *testing.T) {
 	})
 
 	t.Run("resumeRecoveredSequentialPlanRun_handles_SHAKEOUT_REVIEW_without_stranding", func(t *testing.T) {
-		st, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r17-seq-shakeout.db"))
+		for _, policy := range []string{"halt", "skip"} {
+			t.Run(policy, func(t *testing.T) {
+				st, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r17-seq-shakeout-"+policy+".db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer st.Close()
+
+				now := time.Now().UTC().Truncate(time.Microsecond)
+				sc := &storage.Scenario{
+					ID: "sc-r17-seq-" + policy, ProjectID: storage.DefaultProjectID, Name: "R17 Seq Scenario",
+					Duration: "1m", CreatedAt: now, UpdatedAt: now,
+				}
+				if err := st.SaveScenario(sc, nil); err != nil {
+					t.Fatal(err)
+				}
+				entries := []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: sc.ID, FailurePolicy: policy}}
+				runEntries := []storage.ExecutionPlanRunEntry{{
+					Order: 1, ScenarioID: sc.ID, ScenarioName: sc.Name, RunName: "R17 Plan",
+					FailurePolicy: policy, Status: "running", TestID: "t-r17-seq-review-" + policy,
+					MaterializationKey: "mat-key-r17-shakeout-" + policy,
+				}}
+				plan := &storage.ExecutionPlan{
+					ID: "plan-r17-seq-" + policy, ProjectID: storage.DefaultProjectID, Name: "R17 Plan",
+					RunMode: "sequential", CreatedAt: now, UpdatedAt: now,
+					Entries: entries,
+				}
+				if err := st.SaveExecutionPlan(plan); err != nil {
+					t.Fatal(err)
+				}
+
+				ql := newExecutionLeadership(st, "ctrl-r17-seq-"+policy)
+				ql.tick()
+				defer ql.relinquish()
+				tr := NewTestRunner(10, NewHub(), st, WithExecutionLeadership(ql))
+				tr.scaleOutEnabled = true
+				tr.durableExecutionFence = true
+				tr.projectStore = st
+				tr.scenarioStore = st
+				tr.execPlanRunStore = st
+				tr.execPlanScheduleStore = st
+				term, err := tr.captureExecutionLeaseTerm()
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				testRec := &storage.TestRecord{
+					ID: runEntries[0].TestID, RefKey: "RUN-1701", ProjectID: storage.DefaultProjectID,
+					Name: "R17 Seq Shakeout Test", Status: "SHAKEOUT_REVIEW", Error: "shakeout threshold failed",
+					TotalVUsers: 2, Duration: 30, StartTime: now, Groups: []any{},
+					MaterializationKey: runEntries[0].MaterializationKey, PlacementState: "bound_idle",
+				}
+				if err := st.SaveTest(testRec); err != nil {
+					t.Fatal(err)
+				}
+				runRec := &storage.ExecutionPlanRun{
+					ID: "epr-r17-seq-" + policy, PlanID: plan.ID, ProjectID: storage.DefaultProjectID,
+					RunMode: "sequential", Status: "running", Revision: 1,
+					CreatedAt: now, UpdatedAt: now, Entries: runEntries,
+				}
+				if err := st.SaveExecutionPlanRun(runRec); err != nil {
+					t.Fatal(err)
+				}
+
+				managed := &ManagedTest{
+					ID: testRec.ID, RefKey: testRec.RefKey, ProjectID: storage.DefaultProjectID,
+					Name: testRec.Name, Status: "SHAKEOUT_REVIEW", Error: testRec.Error,
+					CreatedAt: now, Duration: 30 * time.Second, TotalVUsers: 2,
+					MaterializationKey: runEntries[0].MaterializationKey, placementState: "bound_idle",
+				}
+				if isExecutionPlanTestStartableAndUngranted(managed) {
+					t.Fatal("isExecutionPlanTestStartableAndUngranted(SHAKEOUT_REVIEW) = true, want false")
+				}
+				tr.mu.Lock()
+				tr.tests[managed.ID] = managed
+				tr.mu.Unlock()
+
+				if err := tr.recoverSequentialExecutionPlanRunsWithTerm(term); err != nil {
+					t.Fatalf("recoverSequentialExecutionPlanRunsWithTerm(%s): %v", policy, err)
+				}
+
+				gotTest, err := st.GetTest(managed.ID)
+				if err != nil || gotTest == nil {
+					t.Fatalf("GetTest: (%v, %v)", gotTest, err)
+				}
+				if gotTest.Status != "FAILED" {
+					t.Fatalf("test status = %q, want FAILED", gotTest.Status)
+				}
+				gotRun, err := st.GetExecutionPlanRun(runRec.ID)
+				if err != nil || gotRun == nil {
+					t.Fatalf("GetExecutionPlanRun: (%v, %v)", gotRun, err)
+				}
+				wantRunStatus := "halted"
+				if policy == "skip" {
+					wantRunStatus = "completed"
+				}
+				if gotRun.Status != wantRunStatus || len(gotRun.Entries) != 1 || gotRun.Entries[0].Status != "failed" {
+					t.Fatalf("execution plan run(%s) = (status=%q, entries=%+v), want %q with failed entry", policy, gotRun.Status, gotRun.Entries, wantRunStatus)
+				}
+			})
+		}
+	})
+}
+
+func TestPhase5Round18ReviewRegressions(t *testing.T) {
+	t.Run("isLongForwardedSyncRoute_covers_import_library_and_remote_routes", func(t *testing.T) {
+		for _, tc := range []struct {
+			path    string
+			pattern string
+		}{
+			{path: "/api/v1/tests/import", pattern: "POST /api/v1/tests/import"},
+			{path: "/api/v1/library/import", pattern: "POST /api/v1/library/import"},
+			{path: "/api/v1/library/import/archive", pattern: "POST /api/v1/library/import/archive"},
+			{path: "/api/v1/library/remotes/rem-1/pull", pattern: "POST /api/v1/library/remotes/{id}/pull"},
+			{path: "/api/v1/library/remotes/rem-1/push", pattern: "POST /api/v1/library/remotes/{id}/push"},
+			{path: "/api/v1/archives/retention/apply", pattern: "POST /api/v1/archives/retention/apply"},
+			{path: "/api/v1/integrations/github/sync-jobs", pattern: "POST /api/v1/integrations/github/sync-jobs"},
+			{path: "/api/v1/scripts/scr-1/github/push", pattern: "POST /api/v1/scripts/{id}/github/push"},
+			{path: "/api/v1/scripts/import/enterprise-script-archive/save", pattern: "POST /api/v1/scripts/import/enterprise-script-archive/save"},
+			{path: "/api/v1/scripts/import/bruno/inspect", pattern: "POST /api/v1/scripts/import/bruno/inspect"},
+			{path: "/api/v1/scripts/import/bruno/commit", pattern: "POST /api/v1/scripts/import/bruno/commit"},
+			{path: "/api/v1/scripts/import/jmeter", pattern: "POST /api/v1/scripts/import/jmeter"},
+			{path: "/api/v1/scripts/import/jmeter/validate", pattern: "POST /api/v1/scripts/import/jmeter/validate"},
+			{path: "/api/v1/scripts/import/jmeter/save", pattern: "POST /api/v1/scripts/import/jmeter/save"},
+			{path: "/api/v1/scripts/import/imp-1/assets/upload", pattern: "POST /api/v1/scripts/import/{id}/assets/upload"},
+		} {
+			if !isLongForwardedSyncRouteForMethod(http.MethodPost, tc.path) {
+				t.Fatalf("isLongForwardedSyncRouteForMethod(POST, %q) = false, want true", tc.path)
+			}
+			req := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			req.Pattern = tc.pattern
+			if !isLongSyncExecutionRequest(req) {
+				t.Fatalf("isLongSyncExecutionRequest(%q) = false, want true", tc.pattern)
+			}
+		}
+		if got := effectiveLongPeerWindow(); got < forwardedPeerWriteMinWindow {
+			t.Fatalf("effectiveLongPeerWindow() = %v, want >= %v", got, forwardedPeerWriteMinWindow)
+		}
+	})
+
+	t.Run("browserRecorder_cross_slot_storage_state_and_install_aggregation", func(t *testing.T) {
+		t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+		t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+		exportA := t.TempDir()
+		exportB := t.TempDir()
+		t.Setenv("APEXLOAD_EXPORT_DIR", exportA)
+
+		worker1 := NewServer(ServerConfig{HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
+		primary := NewServer(ServerConfig{HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
+
+		rawState := []byte(`{"cookies":[{"name":"sid","value":"secret-cookie"}],"origins":[]}`)
+		savedAt := time.Now().UTC().Truncate(time.Second)
+		if repOK, err := worker1.replicateBrowserStorageState(context.Background(), "unassigned", "login-sess-state.json", rawState, savedAt); err != nil || !repOK {
+			t.Fatalf("replicateBrowserStorageState: ok=%v err=%v", repOK, err)
+		}
+
+		// Primary pod has a completely isolated export dir (emptyDir).
+		t.Setenv("APEXLOAD_EXPORT_DIR", exportB)
+		listReq := httptest.NewRequest(http.MethodGet, "/api/v1/browser-recorder/storage-states?project_id="+storage.DefaultProjectID, nil)
+		listRec := httptest.NewRecorder()
+		primary.recordingHTTPService().HandleListBrowserRecordingStorageStates(listRec, listReq)
+		if listRec.Code != http.StatusOK {
+			t.Fatalf("list storage states = %d %s", listRec.Code, listRec.Body.String())
+		}
+		var listResp struct {
+			States []struct {
+				Path string `json:"path"`
+			} `json:"states"`
+			Count int `json:"count"`
+		}
+		if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil || listResp.Count != 1 || len(listResp.States) != 1 || listResp.States[0].Path != "unassigned/login-sess-state.json" {
+			t.Fatalf("unexpected listed storage states on primary emptyDir: err=%v resp=%s", err, listRec.Body.String())
+		}
+
+		destPath := filepath.Join(exportB, browserStorageStateDir, "unassigned", "login-sess-state.json")
+		svc := primary.recordingHTTPService()
+		if err := svc.MaterializeBrowserStorageState(context.Background(), "unassigned", "login-sess-state.json", destPath, time.Hour); err != nil {
+			t.Fatalf("MaterializeBrowserStorageState: %v", err)
+		}
+		gotBytes, err := os.ReadFile(destPath)
+		if err != nil || string(gotBytes) != string(rawState) {
+			t.Fatalf("materialized storage state = (%q, %v), want %q", gotBytes, err, rawState)
+		}
+
+		// Install aggregation: Primary installed + Worker installing -> installing.
+		st, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r18-install-agg.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		now := time.Now().UTC()
+		slot0 := 0
+		slot1 := 1
+		_, _ = st.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
+			ID: "ctrl-0", ProcessNonce: "n0", ExecutionSlot: &slot0, State: "accepting", UpdatedAt: now,
+		}, time.Minute)
+		_, _ = st.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
+			ID: "ctrl-1", ProcessNonce: "n1", ExecutionSlot: &slot1, State: "accepting", UpdatedAt: now,
+		}, time.Minute)
+		aggSrv := NewServer(ServerConfig{Store: st, HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
+		aggSrv.runner.peerCommandCaller = func(ctx context.Context, slot int, command string, reqBody any, respOut any, maxBytes int64) (int, error) {
+			if command == "get-browser-recorder-install" && slot == 1 {
+				out := respOut.(*internalBrowserRecorderInstallResponse)
+				out.Install.Status = "installing"
+				return http.StatusOK, nil
+			}
+			return http.StatusOK, nil
+		}
+		installedSnap := aggSrv.browserInstall.Snapshot()
+		installedSnap.Status = "installed"
+		localInstalled := aggSrv.aggregateBrowserRecorderInstall(context.Background(), installedSnap)
+		if localInstalled.Status != "installing" {
+			t.Fatalf("aggregateBrowserRecorderInstall = %+v, want installing", localInstalled)
+		}
+	})
+
+	t.Run("sourceReviewTexts_filesystem_mirror_survives_pod_failover", func(t *testing.T) {
+		t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+		t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+
+		nodeA := NewServer(ServerConfig{ImportAssetDir: t.TempDir()})
+		nodeB := NewServer(ServerConfig{ImportAssetDir: t.TempDir()})
+		_ = fileasset.RegisterProjectRoot(nodeA.importAssetDir)
+		_ = fileasset.RegisterProjectRoot(nodeB.importAssetDir)
+
+		content := "public class Action { public void run() {} }\n"
+		sum := sha256.Sum256([]byte(content))
+		digest := hex.EncodeToString(sum[:])
+		if err := nodeA.storeSourceReviewText(context.Background(), storage.DefaultProjectID, digest, content); err != nil {
+			t.Fatalf("storeSourceReviewText(nodeA): %v", err)
+		}
+		exists, err := nodeB.sourceReviewTextExists(context.Background(), storage.DefaultProjectID, digest)
+		if err != nil || !exists {
+			t.Fatalf("sourceReviewTextExists(nodeB) = (%v, %v), want (true, nil)", exists, err)
+		}
+		loaded, err := nodeB.loadSourceReviewText(context.Background(), storage.DefaultProjectID, digest)
+		if err != nil || loaded != content {
+			t.Fatalf("loadSourceReviewText(nodeB) = (%q, %v), want %q", loaded, err, content)
+		}
+	})
+
+	t.Run("parallel_shakeout_review_recovery_and_legacy_missing_key_quarantine", func(t *testing.T) {
+		st, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r18-plan-rec.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -6851,22 +7093,30 @@ func TestPhase5Round17ReviewRegressions(t *testing.T) {
 
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		sc := &storage.Scenario{
-			ID: "sc-r17-seq", ProjectID: storage.DefaultProjectID, Name: "R17 Seq Scenario",
+			ID: "sc-r18-rec", ProjectID: storage.DefaultProjectID, Name: "R18 Rec Scenario",
 			Duration: "1m", CreatedAt: now, UpdatedAt: now,
 		}
 		if err := st.SaveScenario(sc, nil); err != nil {
 			t.Fatal(err)
 		}
 		plan := &storage.ExecutionPlan{
-			ID: "plan-r17-seq", ProjectID: storage.DefaultProjectID, Name: "R17 Plan",
-			RunMode: "sequential", CreatedAt: now, UpdatedAt: now,
-			Entries: []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: sc.ID, FailurePolicy: "halt"}},
+			ID: "plan-r18-rec", ProjectID: storage.DefaultProjectID, Name: "R18 Plan",
+			RunMode: "parallel", CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: sc.ID}},
 		}
 		if err := st.SaveExecutionPlan(plan); err != nil {
 			t.Fatal(err)
 		}
+		seqPlan := &storage.ExecutionPlan{
+			ID: "plan-r18-seq-legacy", ProjectID: storage.DefaultProjectID, Name: "R18 Legacy Seq",
+			RunMode: "sequential", CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: sc.ID, FailurePolicy: "halt"}},
+		}
+		if err := st.SaveExecutionPlan(seqPlan); err != nil {
+			t.Fatal(err)
+		}
 
-		ql := newExecutionLeadership(st, "ctrl-r17-seq")
+		ql := newExecutionLeadership(st, "ctrl-r18-rec")
 		ql.tick()
 		defer ql.relinquish()
 		tr := NewTestRunner(10, NewHub(), st, WithExecutionLeadership(ql))
@@ -6881,84 +7131,258 @@ func TestPhase5Round17ReviewRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		matKey := "mat-key-r17-shakeout"
-		testRec := &storage.TestRecord{
-			ID: "t-r17-seq-review", RefKey: "RUN-1701", ProjectID: storage.DefaultProjectID,
-			Name: "R17 Seq Shakeout Test", Status: "SHAKEOUT_REVIEW", Error: "shakeout threshold failed",
+		// 1. Parallel deferred entry in SHAKEOUT_REVIEW -> failed entry + failed run.
+		parTest := &storage.TestRecord{
+			ID: "t-r18-par-review", RefKey: "RUN-1801", ProjectID: storage.DefaultProjectID,
+			Name: "R18 Par Review", Status: "SHAKEOUT_REVIEW", Error: "parallel shakeout failed",
 			TotalVUsers: 2, Duration: 30, StartTime: now, Groups: []any{},
-			MaterializationKey: matKey,
+			MaterializationKey: "mat-r18-par",
 		}
-		if err := st.SaveTest(testRec); err != nil {
+		if err := st.SaveTest(parTest); err != nil {
 			t.Fatal(err)
 		}
-		runRec := &storage.ExecutionPlanRun{
-			ID: "epr-r17-seq", PlanID: plan.ID, ProjectID: storage.DefaultProjectID,
-			RunMode: "sequential", Status: "running", Revision: 1,
+		parRun := &storage.ExecutionPlanRun{
+			ID: "epr-r18-par", PlanID: plan.ID, ProjectID: storage.DefaultProjectID,
+			RunMode: "parallel", Status: "completed", Revision: 1,
 			CreatedAt: now, UpdatedAt: now,
 			Entries: []storage.ExecutionPlanRunEntry{{
 				Order: 1, ScenarioID: sc.ID, ScenarioName: sc.Name, RunName: plan.Name,
-				FailurePolicy: "halt", Status: "running", TestID: testRec.ID, MaterializationKey: matKey,
+				Status: "created", Detail: executionPlanEntryAwaitingGenerator,
+				TestID: parTest.ID, MaterializationKey: "mat-r18-par",
 			}},
 		}
-		if err := st.SaveExecutionPlanRun(runRec); err != nil {
+		if err := st.SaveExecutionPlanRun(parRun); err != nil {
 			t.Fatal(err)
 		}
-
-		managed := &ManagedTest{
-			ID: testRec.ID, RefKey: testRec.RefKey, ProjectID: storage.DefaultProjectID,
-			Name: testRec.Name, Status: "SHAKEOUT_REVIEW", Error: testRec.Error,
+		tr.mu.Lock()
+		tr.tests[parTest.ID] = &ManagedTest{
+			ID: parTest.ID, RefKey: parTest.RefKey, ProjectID: storage.DefaultProjectID,
+			Name: parTest.Name, Status: "SHAKEOUT_REVIEW", Error: parTest.Error,
 			CreatedAt: now, Duration: 30 * time.Second, TotalVUsers: 2,
-			MaterializationKey: matKey,
+			MaterializationKey: "mat-r18-par",
+			ExecutionPlan:      &TestExecutionPlanLink{PlanID: plan.ID, PlanRunID: parRun.ID},
+		}
+		tr.mu.Unlock()
+		if err := tr.handoffParallelExecutionPlanTestsOnceWithTerm(parRun, term); err != nil {
+			t.Fatalf("handoffParallelExecutionPlanTestsOnceWithTerm(SHAKEOUT_REVIEW): %v", err)
+		}
+		gotPar, err := st.GetExecutionPlanRun(parRun.ID)
+		if err != nil || gotPar == nil || gotPar.Status != "failed" || len(gotPar.Entries) != 1 || gotPar.Entries[0].Status != "failed" {
+			t.Fatalf("parallel run after SHAKEOUT_REVIEW handoff = (%+v, %v), want failed/failed", gotPar, err)
+		}
+
+		// 2. Legacy sequential unkeyed SHAKEOUT_REVIEW quarantines to halted cleanly.
+		seqTest := &storage.TestRecord{
+			ID: "t-r18-seq-legacy", RefKey: "RUN-1802", ProjectID: storage.DefaultProjectID,
+			Name: "R18 Seq Legacy", Status: "SHAKEOUT_REVIEW", Error: "legacy shakeout failed",
+			TotalVUsers: 2, Duration: 30, StartTime: now, Groups: []any{},
+		}
+		if err := st.SaveTest(seqTest); err != nil {
+			t.Fatal(err)
+		}
+		seqRun := &storage.ExecutionPlanRun{
+			ID: "epr-r18-seq-legacy", PlanID: seqPlan.ID, ProjectID: storage.DefaultProjectID,
+			RunMode: "sequential", Status: "running", Revision: 1,
+			CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanRunEntry{{
+				Order: 1, ScenarioID: sc.ID, ScenarioName: sc.Name, RunName: seqPlan.Name,
+				FailurePolicy: "halt", Status: "running", TestID: seqTest.ID,
+			}},
+		}
+		if err := st.SaveExecutionPlanRun(seqRun); err != nil {
+			t.Fatal(err)
 		}
 		tr.mu.Lock()
-		tr.tests[managed.ID] = managed
+		tr.tests[seqTest.ID] = &ManagedTest{
+			ID: seqTest.ID, RefKey: seqTest.RefKey, ProjectID: storage.DefaultProjectID,
+			Name: seqTest.Name, Status: "SHAKEOUT_REVIEW", Error: seqTest.Error,
+			CreatedAt: now, Duration: 30 * time.Second, TotalVUsers: 2, placementState: "bound_idle",
+		}
 		tr.mu.Unlock()
-		tr.seqMu.Lock()
-		tr.seqPlanRuns[runRec.ID] = &seqPlanRunState{
-			runID:      runRec.ID,
-			planID:     plan.ID,
-			planName:   plan.Name,
-			projectID:  storage.DefaultProjectID,
-			status:     "running",
-			revision:   runRec.Revision,
-			cursor:     0,
-			entries:    plan.Entries,
-			statuses:   append([]storage.ExecutionPlanRunEntry(nil), runRec.Entries...),
-			createdAt:  now,
-			leaseTerm:  term,
-			rehydrated: true,
-			recovering: true,
+		if err := tr.recoverSequentialExecutionPlanRunsWithTerm(term); err != nil {
+			t.Fatalf("recoverSequentialExecutionPlanRunsWithTerm(legacy unkeyed): %v", err)
 		}
-		tr.seqPlanByTest[managed.ID] = runRec.ID
-		tr.seqMu.Unlock()
+		gotSeq, err := st.GetExecutionPlanRun(seqRun.ID)
+		if err != nil || gotSeq == nil || gotSeq.Status != "halted" {
+			t.Fatalf("legacy unkeyed sequential run = (%+v, %v), want halted", gotSeq, err)
+		}
+	})
 
-		action := sequentialPlanRecoveryAction{
-			runID:     runRec.ID,
-			idx:       0,
-			entry:     plan.Entries[0],
-			snapshot:  runRec.Entries[0],
-			testID:    managed.ID,
-			test:      managed,
-			leaseTerm: term,
+	t.Run("autoscaler_pinned_retired_slot_unretired_and_error_fail_closed", func(t *testing.T) {
+		baseStore := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r18-autoscaler.db"))
+		defer baseStore.Close()
+		st := &phase5Round5ScaleStateStore{wp32LaunchSlotStore: baseStore}
+		ql := newExecutionLeadership(st, "ctrl-r18-auto")
+		ql.tick()
+		defer ql.relinquish()
+		srv := NewServer(ServerConfig{
+			Store: st, HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 4, ScaleOutAutoscaling: true,
+		})
+		srv.leadership = ql
+		srv.runner.leadership = ql
+		term, err := srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err := tr.resumeRecoveredSequentialPlanRun(action); err != nil {
-			t.Fatalf("resumeRecoveredSequentialPlanRun(SHAKEOUT_REVIEW): %v", err)
+		now := time.Now().UTC()
+		if held, _, sErr := st.SaveControllerScaleStateIfPrimaryLeaseHeld(context.Background(), term.ownerID, term.generation, storage.ControllerScaleState{
+			DesiredSlots: 4, RetiredSlots: []int{2}, DrainingSlots: nil, UpdatedAt: now,
+		}); sErr != nil || !held {
+			t.Fatalf("SaveControllerScaleStateIfPrimaryLeaseHeld: held=%v err=%v", held, sErr)
+		}
+		for s := 0; s < 4; s++ {
+			slot := s
+			_, _ = st.UpsertControllerInstanceContext(context.Background(), storage.ControllerInstanceRecord{
+				ID: fmt.Sprintf("ctrl-%d", s), ProcessNonce: fmt.Sprintf("n-%d", s), ExecutionSlot: &slot,
+				State: "accepting", LoadScoreMilli: 0, UpdatedAt: now,
+			}, time.Minute)
+		}
+		srv.runner.mu.Lock()
+		srv.runner.tests["pending-slot2"] = &ManagedTest{
+			ID: "pending-slot2", Name: "Pinned Slot 2", Status: "PENDING",
+			intendedSlot: 2, placementState: "unbound", CreatedAt: now,
+		}
+		srv.runner.mu.Unlock()
+
+		updated, evalErr := srv.evaluateScaleOutOnce(context.Background(), now)
+		if evalErr != nil {
+			t.Fatalf("evaluateScaleOutOnce: %v", evalErr)
+		}
+		if slices.Contains(updated.RetiredSlots, 2) {
+			t.Fatalf("expected non-top pinned slot 2 removed from RetiredSlots, got %v", updated.RetiredSlots)
 		}
 
-		gotTest, err := st.GetTest(managed.ID)
-		if err != nil || gotTest == nil {
-			t.Fatalf("GetTest: (%v, %v)", gotTest, err)
+		// FleetStore error on pinned resolution must fail closed without retiring draining slot 2.
+		if held, _, sErr := st.SaveControllerScaleStateIfPrimaryLeaseHeld(context.Background(), term.ownerID, term.generation, storage.ControllerScaleState{
+			DesiredSlots: 3, DrainingSlots: []int{2}, UpdatedAt: now,
+		}); sErr != nil || !held {
+			t.Fatalf("SaveControllerScaleStateIfPrimaryLeaseHeld(2): held=%v err=%v", held, sErr)
 		}
-		if gotTest.Status != "FAILED" {
-			t.Fatalf("test status = %q, want FAILED", gotTest.Status)
+		srv.runner.mu.Lock()
+		srv.runner.tests["pending-slot2"].Assignment = &GeneratorAssignmentSettings{
+			Mode: generatorAssignmentModeSpecificHosts, SelectedTargets: []string{"10.99.0.10:9090"},
 		}
-		gotRun, err := st.GetExecutionPlanRun(runRec.ID)
-		if err != nil || gotRun == nil {
-			t.Fatalf("GetExecutionPlanRun: (%v, %v)", gotRun, err)
+		srv.runner.mu.Unlock()
+		srv.runner.fleetStore = &r17FailingFleetStore{SQLiteStore: baseStore.SQLiteStore, listPoolsErr: errors.New("fleet store down")}
+		_, err = srv.evaluateScaleOutOnce(context.Background(), now)
+		if !errors.Is(err, errStartAdmissionEvidenceStale) {
+			t.Fatalf("evaluateScaleOutOnce on fleetStore err = %v, want errStartAdmissionEvidenceStale", err)
 		}
-		if gotRun.Status != "halted" || len(gotRun.Entries) != 1 || gotRun.Entries[0].Status != "failed" {
-			t.Fatalf("execution plan run = (status=%q, entries=%+v), want halted with failed entry", gotRun.Status, gotRun.Entries)
+		afterErr, getErr := st.GetControllerScaleStateContext(context.Background())
+		if getErr != nil || !slices.Contains(afterErr.DrainingSlots, 2) || slices.Contains(afterErr.RetiredSlots, 2) {
+			t.Fatalf("expected draining slot 2 untouched after pinErr, got state=%+v err=%v", afterErr, getErr)
+		}
+	})
+
+	t.Run("boundSlotCandidateProvider_error_and_sweepExpiredPrimaryGrants_retry", func(t *testing.T) {
+		tr := NewTestRunner(10, NewHub(), nil)
+		tr.scaleOutEnabled = true
+		tr.scaleOutMaxSlots = 2
+		now := time.Now().UTC()
+		tr.mu.Lock()
+		tr.tests["t-bound-err"] = &ManagedTest{
+			ID: "t-bound-err", Name: "Bound Err", Status: "PENDING",
+			CreatedAt: now, executionSlot: 1, placementState: "bound_idle",
+		}
+		tr.mu.Unlock()
+		tr.slotCandidateProvider = func(context.Context) ([]slotPlacementCandidate, int, error) {
+			return []slotPlacementCandidate{{Slot: 0}}, 0, nil
+		}
+		tr.boundSlotCandidateProvider = func(context.Context, int) ([]slotPlacementCandidate, int, error) {
+			return nil, 0, errors.New("controller_instances unreachable")
+		}
+		_, selErr := tr.selectEligibleSlotForTest(context.Background(), "t-bound-err", StartTestOptions{}, false)
+		if !errors.Is(selErr, errStartAdmissionEvidenceStale) {
+			t.Fatalf("selectEligibleSlotForTest on boundSlotCandidateProvider error = %v, want errStartAdmissionEvidenceStale", selErr)
+		}
+
+		// sweepExpiredPrimaryGrants enqueues retry if GetScenarioScheduleOccurrenceByTestID fails transiently.
+		occFail := &r18VoidOccFailStore{
+			wp32LaunchSlotStore: newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r18-void-grant.db")),
+			failCallsRemaining:  1,
+		}
+		defer occFail.Close()
+		ql := newExecutionLeadership(occFail, "ctrl-r18-void")
+		ql.tick()
+		defer ql.relinquish()
+		srv := NewServer(ServerConfig{
+			Store: occFail, HAExecutionLeadership: true, ScaleOutEnabled: true, ScaleOutMaxSlots: 2,
+		})
+		srv.leadership = ql
+		srv.runner.leadership = ql
+		srv.runner.scenarioStore = occFail
+		srv.runner.mu.Lock()
+		srv.runner.maxTests = 1
+		srv.runner.settings.General.MaxConcurrentTests = 1
+		srv.runner.tests["busy-blocker"] = &ManagedTest{ID: "busy-blocker", Name: "Blocker", Status: "RUNNING", CreatedAt: now}
+		srv.runner.mu.Unlock()
+		sc := &storage.Scenario{ID: "sc-r18-void", ProjectID: storage.DefaultProjectID, Name: "R18 Void", Duration: "1m", CreatedAt: now, UpdatedAt: now}
+		_ = occFail.SaveScenario(sc, nil)
+		sched := &storage.ScenarioSchedule{ID: "sch-r18-void", ScenarioID: sc.ID, ProjectID: storage.DefaultProjectID, Name: "Sch", Enabled: true, CronExpr: "*/5 * * * *", Timezone: "UTC", CreatedAt: now, UpdatedAt: now}
+		_ = occFail.SaveScenarioSchedule(sched)
+		rec := &storage.TestRecord{
+			ID: "t-r18-void", RefKey: "RUN-1890", ProjectID: storage.DefaultProjectID, ScenarioID: sc.ID,
+			Name: "Void Scheduled", Status: "QUEUED", TotalVUsers: 2, Duration: 30, StartTime: now, Groups: []any{},
+		}
+		if err := occFail.SaveTest(rec); err != nil {
+			t.Fatalf("SaveTest: %v", err)
+		}
+		occFail.qmu.Lock()
+		occFail.placements["t-r18-void"] = wp32PlacementOverlay{
+			PlacementState: "granted", GrantID: "grant-r18", GrantSlot: 1, GrantOwnerID: "dead-w1", GrantGeneration: 1,
+		}
+		occFail.qmu.Unlock()
+		_ = occFail.SaveScenarioScheduleOccurrence(&storage.ScenarioScheduleOccurrence{
+			ID: "occ-r18-void", ScheduleID: sched.ID, ScenarioID: sc.ID, ProjectID: storage.DefaultProjectID,
+			PlannedAt: now.Add(-time.Minute), Status: "materialized", ReasonCode: "started", TestID: rec.ID,
+			CreatedAt: now, UpdatedAt: now,
+		})
+		srv.runner.mu.Lock()
+		srv.runner.tests[rec.ID] = &ManagedTest{
+			ID: rec.ID, RefKey: rec.RefKey, ProjectID: storage.DefaultProjectID, ScenarioID: sc.ID,
+			Name: rec.Name, Status: "QUEUED", CreatedAt: now, Duration: 30 * time.Second, TotalVUsers: 2,
+			placementState: "granted", grantID: "grant-r18", grantSlot: 1, grantOwnerID: "dead-w1", grantGeneration: 1,
+		}
+		srv.runner.mu.Unlock()
+
+		srv.sweepExpiredPrimaryGrants(context.Background())
+
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			got, _ := occFail.GetTest(rec.ID)
+			if got != nil && got.Status == "PENDING" {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		got, _ := occFail.GetTest(rec.ID)
+		if got == nil || got.Status != "PENDING" {
+			t.Fatalf("expected voided scheduled test transitioned to PENDING via retry, got %+v", got)
+		}
+		gotOcc, occGetErr := occFail.wp32LaunchSlotStore.GetScenarioScheduleOccurrenceByTestID(rec.ID)
+		if occGetErr != nil || gotOcc == nil || (gotOcc.Status != "materialized" && gotOcc.Status != "queued") {
+			t.Fatalf("unexpected scheduled occurrence after retry: (%+v, %v)", gotOcc, occGetErr)
 		}
 	})
 }
+
+type r18VoidOccFailStore struct {
+	*wp32LaunchSlotStore
+	mu                 sync.Mutex
+	failCallsRemaining int
+}
+
+func (s *r18VoidOccFailStore) GetScenarioScheduleOccurrenceByTestID(testID string) (*storage.ScenarioScheduleOccurrence, error) {
+	s.mu.Lock()
+	fail := s.failCallsRemaining > 0
+	if fail {
+		s.failCallsRemaining--
+	}
+	s.mu.Unlock()
+	if fail {
+		return nil, errors.New("transient occurrence lookup failure")
+	}
+	return s.wp32LaunchSlotStore.GetScenarioScheduleOccurrenceByTestID(testID)
+}
+
 

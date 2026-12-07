@@ -1,6 +1,7 @@
 package recordbridge
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,7 +54,21 @@ func browserStorageStateProjectDir(projectID string) string {
 	return dir
 }
 
+// ValidBrowserStorageStateFileName validates that name is a confined
+// saved Playwright login-state filename ending in -state.json.
+func ValidBrowserStorageStateFileName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || strings.ContainsAny(trimmed, "/\\") || trimmed == "." || trimmed == ".." || !strings.HasSuffix(trimmed, browserStorageStateFileSuffix) {
+		return false
+	}
+	return true
+}
+
 func confineStorageStatePath(raw, projectID string) (string, error) {
+	return (*Service)(nil).confineStorageStatePathContext(context.Background(), raw, projectID)
+}
+
+func (s *Service) confineStorageStatePathContext(ctx context.Context, raw, projectID string) (string, error) {
 	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
 	if cleaned == "" || strings.HasPrefix(cleaned, "/") || filepath.IsAbs(cleaned) {
 		return "", fmt.Errorf("storage_state_path is not allowed: absolute paths are not permitted")
@@ -76,6 +91,13 @@ func confineStorageStatePath(raw, projectID string) (string, error) {
 		return "", fmt.Errorf("storage_state_path is not allowed: %w", err)
 	}
 	if _, statErr := os.Stat(resolved); statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) && s != nil && s.MaterializeBrowserStorageState != nil && ValidBrowserStorageStateFileName(file) && dir == browserStorageStateProjectDir(projectID) {
+			if matErr := s.MaterializeBrowserStorageState(ctx, dir, file, resolved, s.retention()); matErr == nil {
+				if _, reStatErr := os.Stat(resolved); reStatErr == nil {
+					return resolved, nil
+				}
+			}
+		}
 		return "", fmt.Errorf("storage_state_path %q not found under the export directory", raw)
 	}
 	return resolved, nil
@@ -137,21 +159,45 @@ func (s *Service) HandleListBrowserRecordingStorageStates(w http.ResponseWriter,
 			recordings[sanitizeDownloadName(session.ID)] = session
 		}
 	}
+	byFile := make(map[string]time.Time)
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), browserStorageStateFileSuffix) {
+		if entry.IsDir() || !ValidBrowserStorageStateFileName(entry.Name()) {
 			continue
 		}
 		info, infoErr := entry.Info()
 		if infoErr != nil {
 			continue
 		}
-		stem := strings.TrimSuffix(entry.Name(), browserStorageStateFileSuffix)
-		state := browserStorageStateSummary{Path: projectDir + "/" + entry.Name(), Name: stem, SavedAt: info.ModTime().UTC()}
+		byFile[entry.Name()] = info.ModTime().UTC()
+	}
+	if s.ListSharedBrowserStorageStates != nil {
+		if sharedEntries, sharedErr := s.ListSharedBrowserStorageStates(r.Context(), projectDir, s.retention()); sharedErr == nil {
+			cutoff := time.Time{}
+			if s.retention() > 0 {
+				cutoff = now.Add(-s.retention())
+			}
+			for _, shared := range sharedEntries {
+				if !ValidBrowserStorageStateFileName(shared.FileName) {
+					continue
+				}
+				savedAt := shared.SavedAt.UTC()
+				if !cutoff.IsZero() && !savedAt.IsZero() && savedAt.Before(cutoff) {
+					continue
+				}
+				if existing, ok := byFile[shared.FileName]; !ok || savedAt.After(existing) {
+					byFile[shared.FileName] = savedAt
+				}
+			}
+		}
+	}
+	for fileName, savedAt := range byFile {
+		stem := strings.TrimSuffix(fileName, browserStorageStateFileSuffix)
+		state := browserStorageStateSummary{Path: projectDir + "/" + fileName, Name: stem, SavedAt: savedAt}
 		if name := browserStorageStateIDSuffix.ReplaceAllString(stem, ""); name != "" {
 			state.Name = name
 		}
 		if s.retention() > 0 {
-			expires := info.ModTime().Add(s.retention()).UTC()
+			expires := savedAt.Add(s.retention()).UTC()
 			state.ExpiresAt = &expires
 		}
 		for id, session := range recordings {
@@ -165,7 +211,12 @@ func (s *Service) HandleListBrowserRecordingStorageStates(w http.ResponseWriter,
 		}
 		states = append(states, state)
 	}
-	sort.SliceStable(states, func(i, j int) bool { return states[i].SavedAt.After(states[j].SavedAt) })
+	sort.SliceStable(states, func(i, j int) bool {
+		if !states[i].SavedAt.Equal(states[j].SavedAt) {
+			return states[i].SavedAt.After(states[j].SavedAt)
+		}
+		return states[i].Path < states[j].Path
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"states": states, "count": len(states)})
 }
 
@@ -289,7 +340,7 @@ func (s *Service) HandleStartBrowserRecording(w http.ResponseWriter, r *http.Req
 	// it to the export directory so a client cannot point it at arbitrary host
 	// files (path traversal / absolute paths).
 	if strings.TrimSpace(req.StorageStatePath) != "" {
-		confined, err := confineStorageStatePath(req.StorageStatePath, req.ProjectID)
+		confined, err := s.confineStorageStatePathContext(r.Context(), req.StorageStatePath, req.ProjectID)
 		if err != nil {
 			s.writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -758,15 +809,29 @@ func (s *Service) HandleExportBrowserRecordingStorageState(w http.ResponseWriter
 	// download below still receives the scrubbed state. For a download the copy
 	// is best effort (a failure still allows the download); persist_only fails
 	// unless it was kept.
-	pruneBrowserStorageStateExports(time.Now(), s.retention())
+	savedAt := time.Now().UTC()
+	pruneBrowserStorageStateExports(savedAt, s.retention())
 	persisted := false
 	if confined, err := resolveConfinedExportPath(exportBaseDir(), filepath.Dir(relativePath), filepath.Base(relativePath)); err == nil {
 		if mkErr := os.MkdirAll(filepath.Dir(confined), 0o755); mkErr == nil {
 			if writeErr := os.WriteFile(confined, artifact.StorageState, 0o600); writeErr == nil {
-				w.Header().Set("X-APEXLoad-StorageState-Path", relativePath)
+				_ = os.Chtimes(confined, savedAt, savedAt)
 				persisted = true
 			}
 		}
+	}
+	if s.ReplicateBrowserStorageState != nil {
+		if repOK, repErr := s.ReplicateBrowserStorageState(r.Context(), browserStorageStateProjectDir(info.ProjectID), stateFile, artifact.StorageState, savedAt); repErr != nil {
+			if persisted {
+				s.logServerError(w, http.StatusInternalServerError, repErr, "action", "replicate_browser_storage_state", "recording_id", info.ID)
+			}
+			persisted = false
+		} else if repOK {
+			persisted = true
+		}
+	}
+	if persisted {
+		w.Header().Set("X-APEXLoad-StorageState-Path", relativePath)
 	}
 	if persistOnly {
 		if !persisted {
@@ -797,12 +862,22 @@ func (s *Service) HandleBrowserRecorderInstall(w http.ResponseWriter, r *http.Re
 		}
 	}
 	state := s.Install.Start(func() error { return recbrowser.EnsureBrowsers() })
+	if s.StartPeerBrowserRecorderInstall != nil {
+		s.StartPeerBrowserRecorderInstall(r.Context())
+	}
+	if s.AggregateBrowserRecorderInstall != nil {
+		state = s.AggregateBrowserRecorderInstall(r.Context(), state)
+	}
 	s.audit(r, "browser_recording.install", "pending", "browser_recording", "", "", map[string]any{"status": state.Status})
 	writeJSON(w, http.StatusAccepted, map[string]any{"install": state})
 }
 
 func (s *Service) HandleGetBrowserRecorderInstall(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"install": s.Install.Snapshot()})
+	state := s.Install.Snapshot()
+	if s.AggregateBrowserRecorderInstall != nil {
+		state = s.AggregateBrowserRecorderInstall(r.Context(), state)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"install": state})
 }
 
 func (s *Service) HandleExportBrowserRecording(w http.ResponseWriter, r *http.Request) {
