@@ -32,13 +32,18 @@ type importAssetUploadResponse struct {
 }
 
 func resolveImportAssetDir(cfg ServerConfig) string {
-	if dir := strings.TrimSpace(cfg.ImportAssetDir); dir != "" {
-		return dir
+	dir := strings.TrimSpace(cfg.ImportAssetDir)
+	if dir == "" {
+		if appDir := strings.TrimSpace(cfg.DesktopAppDataPath); appDir != "" {
+			dir = filepath.Join(appDir, "import-assets")
+		} else {
+			dir = fileasset.DefaultImportAssetDir()
+		}
 	}
-	if dir := strings.TrimSpace(cfg.DesktopAppDataPath); dir != "" {
-		return filepath.Join(dir, "import-assets")
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
 	}
-	return fileasset.DefaultImportAssetDir()
+	return filepath.Clean(dir)
 }
 
 func (s *Server) handleUploadImportAsset(w http.ResponseWriter, r *http.Request) {
@@ -227,9 +232,13 @@ func (s *Server) resolveMissingImportAssetFile(rawPath string) (string, error) {
 		!isLowerHexLen(digest, 64) || prefix != digest[:2] || !isLowerHexLen(capHex, 64) {
 		return "", nil
 	}
-	localPath := filepath.Join(s.importAssetDir, "projects", namespace, importID, prefix, capHex, digest)
+	assetDir := strings.TrimSpace(s.importAssetDir)
+	if absDir, absErr := filepath.Abs(assetDir); absErr == nil {
+		assetDir = absDir
+	}
+	localPath := filepath.Join(assetDir, "projects", namespace, importID, prefix, capHex, digest)
 	if info, statErr := os.Stat(localPath); statErr == nil && info.Mode().IsRegular() {
-		_ = fileasset.RegisterProjectRoot(s.importAssetDir)
+		_ = fileasset.RegisterProjectRoot(assetDir)
 		return localPath, nil
 	}
 	backend := currentArchiveBackend()
@@ -265,7 +274,7 @@ func (s *Server) resolveMissingImportAssetFile(rawPath string) (string, error) {
 			}
 			provData = rawProv
 		}
-		if regErr := fileasset.RegisterProjectRoot(s.importAssetDir); regErr != nil {
+		if regErr := fileasset.RegisterProjectRoot(assetDir); regErr != nil {
 			return "", regErr
 		}
 		if _, err := materializeVerifiedFileAndSidecarFromReader(localPath, digest, fileasset.MaxJarBytes, br, javaCompileProvenanceSuffix, provData); err != nil {
@@ -319,7 +328,7 @@ func (s *Server) resolveMissingImportAssetFile(rawPath string) (string, error) {
 				provData = rawProv
 			}
 		}
-		if regErr := fileasset.RegisterProjectRoot(s.importAssetDir); regErr != nil {
+		if regErr := fileasset.RegisterProjectRoot(assetDir); regErr != nil {
 			_ = f.Close()
 			return "", regErr
 		}

@@ -6816,7 +6816,18 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 				var gateErr *ScriptShakeoutGateError
 				if !errors.As(dispatchErr, &gateErr) && !errors.Is(dispatchErr, errNotExecutionLeader) {
 					tr.mu.Lock()
-					_, _ = tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, time.Now().UTC(), "remote worker refused scheduled start: "+dispatchErr.Error(), "QUEUED", &leaseTerm)
+					expectedFailStatus := ""
+					if latest := tr.tests[test.ID]; latest != nil && latest == test {
+						switch strings.ToUpper(strings.TrimSpace(latest.Status)) {
+						case "QUEUED":
+							expectedFailStatus = "QUEUED"
+						case "PENDING":
+							expectedFailStatus = "PENDING"
+						}
+					}
+					if expectedFailStatus != "" {
+						_, _ = tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, time.Now().UTC(), "remote worker refused scheduled start: "+dispatchErr.Error(), expectedFailStatus, &leaseTerm)
+					}
 					tr.mu.Unlock()
 				}
 			}
@@ -8546,6 +8557,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			slog.Warn("pending test promotion could not persist initializing state", "test_id", pending.ID, "error", err)
 			return err
 		}
+		pendingStatus := pending.Status
 		if previousCancel != nil {
 			previousCancel()
 		}
@@ -8558,7 +8570,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			slog.Warn("pending test promotion could not refresh scenario occurrence cache", "test_id", pending.ID, "error", err)
 		}
 		tr.recordSystemTestAudit("test.pending.promote", "success", pending, map[string]any{
-			"status": pending.Status,
+			"status": pendingStatus,
 			"reason": "fair_share_capacity_available",
 		})
 		go tr.runTest(pending)
@@ -8667,11 +8679,17 @@ func (tr *TestRunner) recordSystemTestAudit(action string, status string, test *
 	if tr == nil || tr.scenarioStore == nil || test == nil {
 		return
 	}
+	tr.mu.RLock()
+	snapshot := cloneManagedTestFieldsLocked(test)
+	tr.mu.RUnlock()
+	if snapshot == nil {
+		return
+	}
 	if lifecycleActivityAction(action) == "start" {
-		tr.recordTestStartActivity(test, testCreationActor{})
+		tr.recordTestStartActivity(snapshot, testCreationActor{})
 	}
 	if normalized := lifecycleActivityAction(action); normalized != "" && normalized != "start" {
-		tr.recordBackgroundActivity(&storage.ObjectActivityEvent{ID: uuid.NewString(), Action: normalized, Status: status, ActorType: "system", ActorSubject: "test-runner", ActorDisplayName: "Test Runner", InitiatedBy: test.CreatedBySubject, ProjectID: test.ProjectID, ResourceType: "test", ResourceID: test.ID, ResourceName: test.Name, CreatedAt: time.Now().UTC()})
+		tr.recordBackgroundActivity(&storage.ObjectActivityEvent{ID: uuid.NewString(), Action: normalized, Status: status, ActorType: "system", ActorSubject: "test-runner", ActorDisplayName: "Test Runner", InitiatedBy: snapshot.CreatedBySubject, ProjectID: snapshot.ProjectID, ResourceType: "test", ResourceID: snapshot.ID, ResourceName: snapshot.Name, CreatedAt: time.Now().UTC()})
 	}
 	if err := tr.scenarioStore.SaveAuditEvent(&storage.AuditEvent{
 		ID:               uuid.New().String(),
@@ -8679,14 +8697,14 @@ func (tr *TestRunner) recordSystemTestAudit(action string, status string, test *
 		ActorType:        "system",
 		ActorSubject:     "test-runner",
 		ActorDisplayName: "Test Runner",
-		ProjectID:        normalizeProjectID(test.ProjectID),
+		ProjectID:        normalizeProjectID(snapshot.ProjectID),
 		ResourceType:     "test",
-		ResourceID:       test.ID,
+		ResourceID:       snapshot.ID,
 		Status:           status,
 		Details:          details,
 		CreatedAt:        time.Now().UTC(),
 	}); err != nil {
-		slog.Warn("failed to persist system test audit event", "test_id", test.ID, "action", action, "error", err)
+		slog.Warn("failed to persist system test audit event", "test_id", snapshot.ID, "action", action, "error", err)
 	}
 }
 
@@ -8750,18 +8768,42 @@ func (tr *TestRunner) nextPromotablePendingTestExcludingWithTimeslotsLocked(excl
 }
 
 func (tr *TestRunner) runScriptShakeoutReport(test *ManagedTest) (ScriptShakeoutReport, error) {
-	report := ScriptShakeoutReport{
-		Passed:    true,
-		StartedAt: time.Now().UTC(),
-		Results:   make([]ScriptShakeoutResult, 0, len(test.groupSpecs)),
-	}
+	startedAt := time.Now().UTC()
 	tr.mu.RLock()
 	operationCtx := test.executionCtx
+	testID := test.ID
+	testProjectID := test.ProjectID
+	groupSpecs := append([]engine.GroupConfig(nil), test.groupSpecs...)
+	resolvers := make([]engine.SecretResolver, len(groupSpecs))
+	for index, group := range groupSpecs {
+		projectID := ""
+		if group.Script != nil {
+			projectID = group.Script.ProjectID
+		}
+		if strings.TrimSpace(projectID) == "" {
+			projectID = testProjectID
+		}
+		resolver := tr.secretResolverForRunGroup(test, index, projectID)
+		if index < len(test.Groups) && len(test.Groups[index].runtimeSecretValues) > 0 {
+			copied := make(map[string]string, len(test.Groups[index].runtimeSecretValues))
+			for k, v := range test.Groups[index].runtimeSecretValues {
+				copied[k] = v
+			}
+			resolver = overlayRuntimeSecretResolver(copied, resolver)
+		}
+		resolvers[index] = resolver
+	}
 	tr.mu.RUnlock()
+
+	report := ScriptShakeoutReport{
+		Passed:    true,
+		StartedAt: startedAt,
+		Results:   make([]ScriptShakeoutResult, 0, len(groupSpecs)),
+	}
 	if operationCtx == nil {
 		operationCtx = context.Background()
 	}
-	for index, group := range test.groupSpecs {
+	for index, group := range groupSpecs {
 		if err := operationCtx.Err(); err != nil {
 			report.EndedAt = time.Now().UTC()
 			return report, err
@@ -8784,15 +8826,7 @@ func (tr *TestRunner) runScriptShakeoutReport(test *ManagedTest) (ScriptShakeout
 		shakeoutScript.Config.RunLogic.Iterations = 1
 
 		ctx, cancel := context.WithTimeout(operationCtx, 30*time.Second)
-		projectID := shakeoutScript.ProjectID
-		if strings.TrimSpace(projectID) == "" {
-			projectID = test.ProjectID
-		}
-		resolver := tr.secretResolverForRunGroup(test, index, projectID)
-		if index < len(test.Groups) {
-			resolver = overlayRuntimeSecretResolver(test.Groups[index].runtimeSecretValues, resolver)
-		}
-		warnings, err := engine.RunScriptShakeoutWithWarnings(ctx, group.Name, &shakeoutScript, test.ID, resolver)
+		warnings, err := engine.RunScriptShakeoutWithWarnings(ctx, group.Name, &shakeoutScript, testID, resolvers[index])
 		cancel()
 		result.Warnings = warnings
 		if operationErr := operationCtx.Err(); operationErr != nil {

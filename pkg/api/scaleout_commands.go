@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -65,8 +66,48 @@ type promotionWakeRequest struct {
 	GrantID       string `json:"grant_id,omitempty"`
 	ExecutionSlot int    `json:"execution_slot,omitempty"`
 	Reason        string `json:"reason,omitempty"`
+	WaitKind      string `json:"wait_kind,omitempty"`
 	TerminalError string `json:"terminal_error,omitempty"`
 	PendingReason string `json:"pending_reason,omitempty"`
+}
+
+func inferPostShakeoutWaitKind(req promotionWakeRequest) string {
+	switch strings.ToLower(strings.TrimSpace(req.WaitKind)) {
+	case "pod", "generator", "retry":
+		return strings.ToLower(strings.TrimSpace(req.WaitKind))
+	}
+	lower := strings.ToLower(strings.TrimSpace(req.PendingReason))
+	if strings.Contains(lower, "no usable generator") || strings.Contains(lower, "no reachable generator") || strings.Contains(lower, "no generator") {
+		return "generator"
+	}
+	return "pod"
+}
+
+func isStalePromotionWakeLocked(cur *ManagedTest, wakeGrantID string, wakeSlot int) bool {
+	if cur == nil {
+		return false
+	}
+	if wakeGrantID != "" {
+		if lastGrant := strings.TrimSpace(cur.lastGrantID); lastGrant != "" && lastGrant != wakeGrantID {
+			return true
+		}
+		if curGrant := strings.TrimSpace(cur.grantID); curGrant != "" && curGrant != wakeGrantID {
+			return true
+		}
+	}
+	if wakeSlot >= 1 {
+		switch managedTestEffectivePlacementState(cur) {
+		case "in_window":
+			if cur.executionSlot >= 1 && cur.executionSlot != wakeSlot {
+				return true
+			}
+		case "granted":
+			if cur.grantSlot >= 1 && cur.grantSlot != wakeSlot {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type stopTestPeerCommandRequest struct {
@@ -330,16 +371,19 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 	if wakeTestID != "" {
 		s.runner.refreshTestProjectionFromStore(wakeTestID)
 	}
-	allowPostShakeoutPending := wakeTestID == ""
-	if wakeTestID != "" && wakeReason == "post_shakeout_pending" {
+	allowPostShakeoutPending := wakeTestID == "" && strings.TrimSpace(req.TerminalError) == ""
+	if wakeTestID != "" && wakeReason == "post_shakeout_pending" && strings.TrimSpace(req.TerminalError) == "" {
 		s.runner.mu.RLock()
 		resolved := s.runner.resolveRefKeyLocked(wakeTestID)
 		if cur := s.runner.tests[resolved]; cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING") {
 			ps := managedTestEffectivePlacementState(cur)
-			staleGrant := wakeGrantID != "" && strings.TrimSpace(cur.lastGrantID) != "" && strings.TrimSpace(cur.lastGrantID) != wakeGrantID
-			allowPostShakeoutPending = !staleGrant && (ps == "" || ps == "unbound" || ps == "bound_idle")
+			allowPostShakeoutPending = !isStalePromotionWakeLocked(cur, wakeGrantID, req.ExecutionSlot) && (ps == "" || ps == "unbound" || ps == "bound_idle")
 		}
 		s.runner.mu.RUnlock()
+	}
+	postShakeoutWaitKind := ""
+	if wakeReason == "post_shakeout_pending" {
+		postShakeoutWaitKind = inferPostShakeoutWaitKind(req)
 	}
 	switch wakeReason {
 	case "worker_slot_admitted", "test_terminal":
@@ -353,7 +397,12 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 		}
 	case "post_shakeout_pending":
 		if allowPostShakeoutPending && req.ExecutionSlot > 0 {
-			s.runner.setSlotPodCapacityWaitBackoff(req.ExecutionSlot)
+			switch postShakeoutWaitKind {
+			case "generator":
+				s.runner.setSlotGeneratorWaitBackoff(req.ExecutionSlot)
+			case "pod":
+				s.runner.setSlotPodCapacityWaitBackoff(req.ExecutionSlot)
+			}
 		}
 	default:
 	}
@@ -361,7 +410,9 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 	s.wakeTestMirror()
 	if s.runner.isPrimaryExecutionLeader() {
 		s.launchBackground(func() {
+			var skippedStale atomic.Bool
 			processWake := func() error {
+				skippedStale.Store(false)
 				if wakeTestID == "" {
 					return nil
 				}
@@ -385,7 +436,7 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 				s.runner.mu.RLock()
 				resolvedWakeID := s.runner.resolveRefKeyLocked(wakeTestID)
 				if cur := s.runner.tests[resolvedWakeID]; cur != nil {
-					staleGrantWake = wakeGrantID != "" && strings.TrimSpace(cur.lastGrantID) != "" && strings.TrimSpace(cur.lastGrantID) != wakeGrantID
+					staleGrantWake = isStalePromotionWakeLocked(cur, wakeGrantID, req.ExecutionSlot)
 					isPendingStatus = strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING")
 					if isPendingStatus {
 						ps := managedTestEffectivePlacementState(cur)
@@ -398,6 +449,10 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 					}
 				}
 				s.runner.mu.RUnlock()
+				if staleGrantWake {
+					skippedStale.Store(true)
+					return nil
+				}
 				if termMsg := strings.TrimSpace(req.TerminalError); termMsg != "" {
 					switch {
 					case isPreGrantPending:
@@ -411,14 +466,21 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 						return s.runner.reconcileAsyncScheduledRemoteStartOutcomeErrWithTerm(wakeTestID, errors.New(termMsg), term)
 					}
 				}
-				if wakeReason == "post_shakeout_pending" && (!isPreGrantPending || staleGrantWake) {
+				if wakeReason == "post_shakeout_pending" && !isPreGrantPending {
 					return nil
 				}
 				if isPreGrantPending &&
 					wakeReason == "post_shakeout_pending" &&
-					strings.TrimSpace(req.PendingReason) != "" &&
-					req.ExecutionSlot >= 1 {
-					effectiveReason, intendedSlot := s.runner.workerPodDeferReasonAndIntendedSlot(resolvedWakeID, req.ExecutionSlot, req.PendingReason)
+					strings.TrimSpace(req.PendingReason) != "" {
+					effectiveReason := strings.TrimSpace(req.PendingReason)
+					intendedSlot := 0
+					hasIntended := false
+					if postShakeoutWaitKind == "pod" && req.ExecutionSlot >= 1 {
+						effectiveReason, intendedSlot = s.runner.workerPodDeferReasonAndIntendedSlot(resolvedWakeID, req.ExecutionSlot, req.PendingReason)
+						hasIntended = true
+					} else if !pendingPromotionReasonMustRemainVisible(effectiveReason) {
+						effectiveReason = "pending test promotion deferred: " + effectiveReason
+					}
 					var (
 						pendingErr     error
 						updatedPending bool
@@ -426,8 +488,7 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 					s.runner.mu.Lock()
 					if cur := s.runner.tests[resolvedWakeID]; cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING") {
 						ps := managedTestEffectivePlacementState(cur)
-						staleNow := wakeGrantID != "" && strings.TrimSpace(cur.lastGrantID) != "" && strings.TrimSpace(cur.lastGrantID) != wakeGrantID
-						if !staleNow && (ps == "" || ps == "unbound" || ps == "bound_idle") {
+						if !isStalePromotionWakeLocked(cur, wakeGrantID, req.ExecutionSlot) && (ps == "" || ps == "unbound" || ps == "bound_idle") {
 							updatedPending = true
 							pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(cur, effectiveReason, &term)
 						}
@@ -436,9 +497,12 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 					if pendingErr != nil {
 						return pendingErr
 					}
-					if updatedPending {
+					if updatedPending && hasIntended {
 						s.runner.setTestIntendedSlotBestEffort(context.Background(), resolvedWakeID, intendedSlot, term)
 					}
+				}
+				if isPreGrantPending && wakeReason == "post_shakeout_pending" && (postShakeoutWaitKind == "generator" || postShakeoutWaitKind == "retry") {
+					s.runner.enqueuePendingPromotionRetryWithTerm(term)
 				}
 				if ciIdentityOK {
 					s.runner.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(resolvedWakeID, ciIdentity, term)
@@ -450,7 +514,7 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 				(!errors.Is(wakeErr, errNotExecutionLeader) || errors.Is(wakeErr, errStartAdmissionEvidenceStale)) {
 				s.runner.enqueueTermFencedRetry("promotion-wake:"+wakeTestID+":"+wakeReason, "reconcile worker promotion wake", processWake)
 			}
-			if wakeReason != "post_shakeout_pending" {
+			if !skippedStale.Load() {
 				s.runner.ReconcilePendingTests()
 			}
 		})
@@ -546,9 +610,10 @@ func (s *Server) ensureManagedTestHydratedForCommand(idOrRef string) error {
 	s.runner.mu.RLock()
 	resolved := s.runner.resolveRefKeyLocked(id)
 	existing := s.runner.tests[resolved]
+	inWindowOnSlot := existing != nil && managedTestEffectivePlacementState(existing) == "in_window" && existing.executionSlot == s.runner.runnerExecutionSlot()
 	s.runner.mu.RUnlock()
 
-	if existing != nil && managedTestEffectivePlacementState(existing) == "in_window" && existing.executionSlot == s.runner.runnerExecutionSlot() {
+	if inWindowOnSlot {
 		return nil
 	}
 	record, err := s.store.GetTest(resolved)

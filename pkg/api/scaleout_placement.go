@@ -35,6 +35,7 @@ func (tr *TestRunner) setSlotBackoffWithKind(slot int, podCapacityOnly bool) {
 	if tr == nil || slot < 0 {
 		return
 	}
+	now := time.Now().UTC()
 	tr.slotPlacementMu.Lock()
 	if tr.generatorWaitBackoffUntil == nil {
 		tr.generatorWaitBackoffUntil = make(map[int]time.Time)
@@ -42,7 +43,10 @@ func (tr *TestRunner) setSlotBackoffWithKind(slot int, podCapacityOnly bool) {
 	if tr.generatorWaitBackoffCapacityOnly == nil {
 		tr.generatorWaitBackoffCapacityOnly = make(map[int]bool)
 	}
-	tr.generatorWaitBackoffUntil[slot] = time.Now().UTC().Add(generatorWaitBackoffDuration)
+	if prevUntil, hasPrev := tr.generatorWaitBackoffUntil[slot]; !hasPrev || !now.Before(prevUntil) {
+		delete(tr.generatorWaitBackoffCapacityOnly, slot)
+	}
+	tr.generatorWaitBackoffUntil[slot] = now.Add(generatorWaitBackoffDuration)
 	if !podCapacityOnly {
 		tr.generatorWaitBackoffCapacityOnly[slot] = false
 	} else if _, exists := tr.generatorWaitBackoffCapacityOnly[slot]; !exists {
@@ -102,6 +106,27 @@ func (tr *TestRunner) isSlotPodCapacityBackoff(slot int, now time.Time) bool {
 	return tr.generatorWaitBackoffCapacityOnly != nil && tr.generatorWaitBackoffCapacityOnly[slot]
 }
 
+func (tr *TestRunner) slotGeneratorBackoffKind(slot int, now time.Time) (active bool, podCapacityOnly bool) {
+	if tr == nil || slot < 1 {
+		return false, false
+	}
+	tr.slotPlacementMu.Lock()
+	defer tr.slotPlacementMu.Unlock()
+	if tr.generatorWaitBackoffUntil == nil {
+		return false, false
+	}
+	until, ok := tr.generatorWaitBackoffUntil[slot]
+	if !ok {
+		return false, false
+	}
+	if !now.Before(until) {
+		delete(tr.generatorWaitBackoffUntil, slot)
+		delete(tr.generatorWaitBackoffCapacityOnly, slot)
+		return false, false
+	}
+	return true, tr.generatorWaitBackoffCapacityOnly != nil && tr.generatorWaitBackoffCapacityOnly[slot]
+}
+
 func (tr *TestRunner) earliestSlotGeneratorWaitBackoffRemaining(now time.Time) (time.Duration, bool) {
 	if tr == nil {
 		return 0, false
@@ -116,6 +141,7 @@ func (tr *TestRunner) earliestSlotGeneratorWaitBackoffRemaining(now time.Time) (
 	for slot, until := range tr.generatorWaitBackoffUntil {
 		if !now.Before(until) {
 			delete(tr.generatorWaitBackoffUntil, slot)
+			delete(tr.generatorWaitBackoffCapacityOnly, slot)
 			continue
 		}
 		rem := until.Sub(now)
@@ -374,11 +400,13 @@ func (tr *TestRunner) selectEligibleSlotExcludingForTestWithOptions(ctx context.
 			continue
 		}
 		sawMatchingWithoutBackoff = true
-		if skipBackoffSlots && tr.isSlotInGeneratorWaitBackoff(c.Slot, now) {
-			if !tr.isSlotPodCapacityBackoff(c.Slot, now) {
-				sawGeneratorBackoff = true
+		if skipBackoffSlots {
+			if active, podCapOnly := tr.slotGeneratorBackoffKind(c.Slot, now); active {
+				if !podCapOnly {
+					sawGeneratorBackoff = true
+				}
+				continue
 			}
-			continue
 		}
 		chosen := c
 		return slotSelectionResult{

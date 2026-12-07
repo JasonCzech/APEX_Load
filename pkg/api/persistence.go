@@ -1600,6 +1600,9 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	current.grantOwnerID = stored.grantOwnerID
 	current.grantGeneration = stored.grantGeneration
 	current.grantID = stored.grantID
+	if strings.TrimSpace(stored.grantID) != "" {
+		current.lastGrantID = stored.grantID
+	}
 	current.reservedVUsers = stored.reservedVUsers
 	current.durableExecutionGeneration = stored.durableExecutionGeneration
 	current.initialArchiveProvenance = decodeStoredInitialProvenance(stored.initialArchiveProvenance)
@@ -1859,6 +1862,9 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 	managedTest.grantOwnerID = record.GrantOwnerID
 	managedTest.grantGeneration = record.GrantGeneration
 	managedTest.grantID = record.GrantID
+	if strings.TrimSpace(record.GrantID) != "" {
+		managedTest.lastGrantID = record.GrantID
+	}
 	managedTest.reservedVUsers = record.ReservedVUsers
 	managedTest.durableExecutionGeneration = record.ExecutionGeneration
 	managedTest.TelemetryAcceptancePolicyID = record.TelemetryAcceptancePolicyID

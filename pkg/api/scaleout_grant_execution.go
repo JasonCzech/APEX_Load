@@ -300,16 +300,7 @@ func (tr *TestRunner) notifyPrimaryPromotionWakeWithTerminalError(testID string,
 }
 
 func (tr *TestRunner) notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantID, reason, terminalError string) {
-	if tr == nil {
-		return
-	}
-	tr.sendPrimaryPromotionWakeRequest(promotionWakeRequest{
-		TestID:        testID,
-		GrantID:       strings.TrimSpace(grantID),
-		ExecutionSlot: tr.runnerExecutionSlot(),
-		Reason:        reason,
-		TerminalError: strings.TrimSpace(terminalError),
-	})
+	tr.notifyPrimaryPromotionWakeWithGrantDetails(testID, grantID, reason, "", "", terminalError)
 }
 
 func (tr *TestRunner) notifyPrimaryPromotionWakeWithPendingReason(testID, reason, pendingReason string) {
@@ -317,6 +308,10 @@ func (tr *TestRunner) notifyPrimaryPromotionWakeWithPendingReason(testID, reason
 }
 
 func (tr *TestRunner) notifyPrimaryPromotionWakeWithGrantPendingReason(testID, grantID, reason, pendingReason string) {
+	tr.notifyPrimaryPromotionWakeWithGrantDetails(testID, grantID, reason, "", pendingReason, "")
+}
+
+func (tr *TestRunner) notifyPrimaryPromotionWakeWithGrantDetails(testID, grantID, reason, waitKind, pendingReason, terminalError string) {
 	if tr == nil {
 		return
 	}
@@ -325,7 +320,9 @@ func (tr *TestRunner) notifyPrimaryPromotionWakeWithGrantPendingReason(testID, g
 		GrantID:       strings.TrimSpace(grantID),
 		ExecutionSlot: tr.runnerExecutionSlot(),
 		Reason:        reason,
+		WaitKind:      strings.TrimSpace(waitKind),
 		PendingReason: strings.TrimSpace(pendingReason),
+		TerminalError: strings.TrimSpace(terminalError),
 	})
 }
 
@@ -1479,7 +1476,7 @@ func (tr *TestRunner) workerPodDeferReasonAndIntendedSlot(testID string, grantSl
 	if tr.scaleOutDemandHook != nil {
 		tr.scaleOutDemandHook("test_placement")
 	}
-	if !strings.Contains(lowerTrimmed, "controller capacity") && !strings.Contains(lowerTrimmed, "peak pod capacity") {
+	if !strings.Contains(lowerTrimmed, "controller capacity") {
 		trimmed = "waiting for controller capacity: " + trimmed
 	}
 	return trimmed, intended
@@ -2137,7 +2134,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		tr.notifyPrimaryMirrorWake()
 		return resp
 	}
-	schedulePendingShakeoutOutcomeRetry := func(clearGrant bool, promoteOnSuccess bool, releaseSlot bool, terminalError string, pendingReason string) {
+	schedulePendingShakeoutOutcomeRetry := func(clearGrant bool, promoteOnSuccess bool, releaseSlot bool, waitKind string, terminalError string, pendingReason string) {
 		if s == nil {
 			return
 		}
@@ -2175,11 +2172,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 						tr.notifyFanoutStateChanged()
 					}
 					if promoteOnSuccess {
-						if strings.TrimSpace(pendingReason) != "" {
-							tr.notifyPrimaryPromotionWakeWithGrantPendingReason(testID, grantIDCopy, "post_shakeout_pending", pendingReason)
-						} else {
-							tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_pending", terminalError)
-						}
+						tr.notifyPrimaryPromotionWakeWithGrantDetails(testID, grantIDCopy, "post_shakeout_pending", waitKind, pendingReason, terminalError)
 					} else {
 						tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_outcome", terminalError)
 					}
@@ -2220,7 +2213,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				err := tr.markScriptShakeoutVerificationPendingWithExpectedTerm(
 					req.TestID, report, shakeoutInputFingerprint, verifyPassStatus, verifyPendingSince, verifyPendingReason, &workerTerm, fingerprintErr, false, releasePreExecSlot,
 				)
-				schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, "", "")
+				schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, "retry", "", verifyPendingReason)
 				resp.OutcomeStatus = verifyPassStatus
 				if latest, ok := tr.GetTest(req.TestID); ok {
 					resp.Test = maskManagedTest(latest)
@@ -2243,7 +2236,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 	if !report.Passed {
 		gateErr := tr.markScriptShakeoutReviewWithExpectedTerm(req.TestID, report, &workerTerm)
 		if gateErr != nil && durableBackgroundRetryable(gateErr) {
-			schedulePendingShakeoutOutcomeRetry(true, false, false, "", "")
+			schedulePendingShakeoutOutcomeRetry(true, false, false, "", "", "")
 		} else {
 			fanoutDirty := false
 			tr.mu.Lock()
@@ -2329,9 +2322,16 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			if fanoutDirty {
 				tr.notifyFanoutStateChanged()
 			}
+			waitKind := "retry"
+			if errors.Is(failureErr, errNoUsableGenerator) {
+				waitKind = "generator"
+			}
+			if terminalWakeErr != "" {
+				waitKind = ""
+			}
 			if req.AsyncDispatch {
 				if wasPending {
-					tr.notifyPrimaryPromotionWakeWithGrantTerminalError(req.TestID, req.GrantID, "post_shakeout_pending", terminalWakeErr)
+					tr.notifyPrimaryPromotionWakeWithGrantDetails(req.TestID, req.GrantID, "post_shakeout_pending", waitKind, pendingReason, terminalWakeErr)
 				} else {
 					tr.notifyPrimaryPromotionWakeWithGrantTerminalError(req.TestID, req.GrantID, "post_shakeout_outcome", terminalWakeErr)
 				}
@@ -2341,7 +2341,14 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				resp.Test = maskManagedTest(latest)
 			}
 		} else if durableBackgroundRetryable(outcomeErr) {
-			schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, terminalWakeErr, "")
+			waitKind := "retry"
+			if errors.Is(failureErr, errNoUsableGenerator) {
+				waitKind = "generator"
+			}
+			if terminalWakeErr != "" {
+				waitKind = ""
+			}
+			schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, waitKind, terminalWakeErr, pendingReason)
 		}
 		encodeStartErrorForGrantResponse(failureErr, &resp)
 	}
@@ -2427,7 +2434,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			}, &workerTerm)
 			if outcomeErr != nil {
 				if durableBackgroundRetryable(outcomeErr) {
-					schedulePendingShakeoutOutcomeRetry(true, true, releasePreExecSlot, "", podReason)
+					schedulePendingShakeoutOutcomeRetry(true, true, releasePreExecSlot, "pod", "", podReason)
 				}
 				encodeStartErrorForGrantResponse(outcomeErr, &resp)
 				return resp
@@ -2455,7 +2462,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				tr.notifyFanoutStateChanged()
 			}
 			if req.AsyncDispatch {
-				tr.notifyPrimaryPromotionWakeWithGrantPendingReason(req.TestID, req.GrantID, "post_shakeout_pending", podReason)
+				tr.notifyPrimaryPromotionWakeWithGrantDetails(req.TestID, req.GrantID, "post_shakeout_pending", "pod", podReason, "")
 			}
 			resp.OutcomeStatus = "PENDING"
 			if latest, ok := tr.GetTest(req.TestID); ok {

@@ -35,6 +35,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/convert/enterprisearchive"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/fileasset"
 	"github.com/jasonczech/apexload/pkg/keywrap"
 	recbrowser "github.com/jasonczech/apexload/pkg/recorder/browser"
@@ -9718,25 +9719,13 @@ func TestPhase5Round24ReviewRegressions(t *testing.T) {
 			t.Fatalf("expected PENDING+granted test to stay PENDING on TerminalError wake, got %q", grantedStatus)
 		}
 
-		// 3. Matching GrantID on isPreGrantPending post_shakeout_pending arms pod-capacity backoff ONLY (skips ReconcilePendingTests).
-		reconcileCandidateCalls.Store(0)
+		// 3. Matching GrantID on isPreGrantPending post_shakeout_pending arms pod-capacity backoff and reconciles without spinning.
 		nowPending := time.Now().UTC()
 		_ = store.SaveTest(&storage.TestRecord{
 			ID: "t-r24-pregrant-pod", RefKey: "RUN-2497", ProjectID: storage.DefaultProjectID,
 			Name: "R24 Pregrant Pod", Status: "PENDING", PendingSince: &nowPending,
 			TotalVUsers: 1, Duration: 60, StartTime: nowPending, Groups: []any{map[string]any{"name": "g1", "vusers": 1}},
 		})
-		canaryRec := &storage.TestRecord{
-			ID: "t-r24-queued-canary", RefKey: "RUN-2499", ProjectID: storage.DefaultProjectID,
-			Name: "R24 Queued Canary", Status: "PENDING", PendingSince: &nowPending,
-			TotalVUsers: 1, Duration: 60, StartTime: nowPending, Groups: []any{map[string]any{"name": "g1", "vusers": 1}},
-		}
-		_ = store.SaveTest(canaryRec)
-		tr.mu.Lock()
-		tr.tests[canaryRec.ID] = &ManagedTest{
-			ID: canaryRec.ID, ProjectID: storage.DefaultProjectID, Status: "PENDING", PendingSince: &nowPending, PendingReason: "queued",
-		}
-		tr.mu.Unlock()
 		podBody, _ := json.Marshal(promotionWakeRequest{
 			TestID:        "t-r24-pregrant-pod",
 			GrantID:       "g-pod-match",
@@ -9754,15 +9743,14 @@ func TestPhase5Round24ReviewRegressions(t *testing.T) {
 		if !tr.isSlotInGeneratorWaitBackoff(1, nowCheck) || !tr.isSlotPodCapacityBackoff(1, nowCheck) {
 			t.Fatal("expected matching post_shakeout_pending wake to record slot pod-capacity backoff")
 		}
-		// workerPodDeferReasonAndIntendedSlot inspects slotCandidateProvider once; skipping ReconcilePendingTests leaves total calls at 1 and canary untouched.
 		tr.mu.RLock()
-		canaryReason := tr.tests[canaryRec.ID].PendingReason
+		podWakeRetryActive := tr.pendingPromotionRetryActive
 		tr.mu.RUnlock()
-		if reconcileCandidateCalls.Load() != 1 || canaryReason != "queued" {
-			t.Fatalf("expected post_shakeout_pending wake to skip ReconcilePendingTests (slotCandidateProvider calls=%d want 1, canaryReason=%q)", reconcileCandidateCalls.Load(), canaryReason)
+		if podWakeRetryActive {
+			t.Fatal("expected post_shakeout_pending pod backoff wake not to arm pendingPromotionRetryActive when only pod-capacity backoff applies")
 		}
 		if demandHooks.Load() != 1 {
-			t.Fatalf("expected single test_placement demand hook from workerPodDeferReasonAndIntendedSlot, got %d", demandHooks.Load())
+			t.Fatalf("expected 1 test_placement demand hook from workerPodDeferReasonAndIntendedSlot, got %d", demandHooks.Load())
 		}
 
 		// 4. Matching GrantID with TerminalError on isPreGrantPending fails the test.
@@ -9914,6 +9902,532 @@ func TestPhase5Round24ReviewRegressions(t *testing.T) {
 		wg.Wait()
 	})
 }
+
+func TestPhase5Round25ReviewRegressions(t *testing.T) {
+	t.Run("relative_importAssetDir_normalizes_to_abs_and_passes_fileasset_confinement", func(t *testing.T) {
+		workParent := t.TempDir()
+		t.Chdir(workParent)
+		relImport := filepath.Join("rel-assets", "import-root")
+		resolvedDir := resolveImportAssetDir(ServerConfig{ImportAssetDir: relImport})
+		if !filepath.IsAbs(resolvedDir) {
+			t.Fatalf("resolveImportAssetDir(%q) = %q, want absolute path", relImport, resolvedDir)
+		}
+
+		archiveRoot := t.TempDir()
+		t.Setenv("APEXLOAD_ARCHIVE_DIR", archiveRoot)
+		if err := fileasset.RegisterProjectRoot(relImport); err != nil {
+			t.Fatal(err)
+		}
+		payload := []byte("relative-root-jar")
+		sum := sha256.Sum256(payload)
+		digest := hex.EncodeToString(sum[:])
+		ns := strings.Repeat("a", 64)
+		capHex := strings.Repeat("b", 64)
+		mirrorPath := filepath.Join(archiveRoot, "_import_assets", ns, "imp-r25", digest[:2], capHex, digest)
+		if err := os.MkdirAll(filepath.Dir(mirrorPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mirrorPath, payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// Even with relative Server.importAssetDir, resolveMissingImportAssetFile returns an abs path valid under fileasset.
+		srv := &Server{importAssetDir: relImport}
+		relCandidate := filepath.Join(relImport, "projects", ns, "imp-r25", digest[:2], capHex, digest)
+		matPath, matErr := srv.resolveMissingImportAssetFile(relCandidate)
+		if matErr != nil {
+			t.Fatalf("resolveMissingImportAssetFile(%q) err=%v", relCandidate, matErr)
+		}
+		if !filepath.IsAbs(matPath) {
+			t.Fatalf("expected resolveMissingImportAssetFile to return absolute path, got %q", matPath)
+		}
+		if _, valErr := fileasset.ValidatePath(matPath); valErr != nil {
+			t.Fatalf("fileasset.ValidatePath(%q) failed: %v", matPath, valErr)
+		}
+		rc, openErr := fileasset.OpenStorageRefLimited("file://"+matPath, fileasset.MaxJarBytes)
+		if openErr != nil {
+			t.Fatalf("fileasset.OpenStorageRefLimited failed: %v", openErr)
+		}
+		got, readErr := io.ReadAll(rc)
+		_ = rc.Close()
+		if readErr != nil || !bytes.Equal(got, payload) {
+			t.Fatalf("read materialized bytes = (%q, %v), want %q", got, readErr, payload)
+		}
+	})
+
+	t.Run("workerPodDeferReasonAndIntendedSlot_keeps_controller_capacity_prefix_on_unpinned_multislot", func(t *testing.T) {
+		st := newMultiSlotMemoryLeaseStore(t, "r25-defer-prefix.db")
+		t.Cleanup(func() { _ = st.Close() })
+		tr := NewTestRunner(2, NewHub(), st)
+		tr.scaleOutEnabled = true
+		tr.scaleOutMaxSlots = 3
+		tr.fleetStore = st
+		srv := &Server{store: st, runner: tr, hub: tr.hub, scaleOutEnabled: true}
+
+		tr.mu.Lock()
+		tr.tests["t-r25-unpinned-pod"] = &ManagedTest{
+			ID:        "t-r25-unpinned-pod",
+			ProjectID: storage.DefaultProjectID,
+			Status:    "PENDING",
+		}
+		tr.mu.Unlock()
+		reason, intended := tr.workerPodDeferReasonAndIntendedSlot("t-r25-unpinned-pod", 1, "waiting for peak pod capacity: peak memory tight")
+		if !strings.HasPrefix(reason, "waiting for controller capacity: waiting for peak pod capacity:") || intended < 1 {
+			t.Fatalf("unpinned multi-slot pod defer = (%q, %d), want waiting for controller capacity prefix", reason, intended)
+		}
+		tr.mu.Lock()
+		tr.tests["t-r25-unpinned-pod"].PendingReason = reason
+		tr.mu.Unlock()
+		if !srv.hasDueUnboundQueuedRun(time.Now().UTC()) {
+			t.Fatal("expected hasDueUnboundQueuedRun = true after worker pod deferral normalization")
+		}
+		if !srv.hasPendingControllerCapacityTest() {
+			t.Fatal("expected hasPendingControllerCapacityTest = true after worker pod deferral normalization")
+		}
+	})
+
+	t.Run("post_shakeout_pending_classifies_generator_retry_and_pod_wakes_and_promotes_idle_slot", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r25-wake-classes.db"))
+		l := newExecutionLeadership(store, "ctrl-r25-primary")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(2, NewHub(), store, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.scaleOutMaxSlots = 2
+		tr.projectStore = store
+		tr.scenarioStore = store
+		storePreflightScript(tr, "sc-r25-wake", storage.DefaultProjectID)
+		w2 := newSlotExecutionLeadership(store, "w2-owner", 2)
+		w2.tick()
+		defer w2.relinquish()
+		w2Owner, w2Gen := w2.executionLeaseTerm()
+
+		var includeSlot2 atomic.Bool
+		var dispatchedSlot2 atomic.Int32
+		tr.slotCandidateProvider = func(context.Context) ([]slotPlacementCandidate, int, error) {
+			cands := []slotPlacementCandidate{{Slot: 1, OwnerID: "w1", Generation: 1}}
+			if includeSlot2.Load() {
+				cands = append(cands, slotPlacementCandidate{Slot: 2, OwnerID: w2Owner, Generation: w2Gen})
+				return cands, 2, nil
+			}
+			return cands, 1, nil
+		}
+		tr.peerCommandCaller = func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error) {
+			if command == "execute-start-grant" && targetSlot == 2 && includeSlot2.Load() {
+				dispatchedSlot2.Add(1)
+				out := respOut.(*executeStartGrantResponse)
+				*out = executeStartGrantResponse{Accepted: true, CommittedInWindow: true}
+				return http.StatusOK, nil
+			}
+			if command == "execute-start-grant" {
+				return http.StatusServiceUnavailable, nil
+			}
+			return http.StatusNotFound, nil
+		}
+		srv := &Server{store: store, runner: tr, hub: tr.hub, scaleOutEnabled: true}
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Sub-case A: "generator" wait arms generator backoff (not pod-only), preserves PendingReason verbatim, and arms retry.
+		genTest, err := tr.CreateTest(CreateTestRequest{
+			Name: "R25 Gen Wait", ProjectID: storage.DefaultProjectID, ScriptID: "sc-r25-wake", VUsers: 1, Duration: "1m",
+		})
+		if err != nil {
+			t.Fatalf("CreateTest(gen): %v", err)
+		}
+		tr.mu.Lock()
+		if err := tr.markTestPendingLockedWithExpectedTerm(tr.tests[genTest.ID], "queued", &term); err != nil {
+			tr.mu.Unlock()
+			t.Fatal(err)
+		}
+		tr.tests[genTest.ID].lastGrantID = "g-r25-1"
+		tr.mu.Unlock()
+		genBody, _ := json.Marshal(promotionWakeRequest{
+			TestID: genTest.ID, GrantID: "g-r25-1", ExecutionSlot: 1,
+			Reason: "post_shakeout_pending", WaitKind: "generator", PendingReason: "no usable generator on slot 1",
+		})
+		genRec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(genRec, httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(genBody)))
+		srv.backgroundWG.Wait()
+		if genRec.Code != http.StatusOK {
+			t.Fatalf("generator wake status=%d body=%s", genRec.Code, genRec.Body.String())
+		}
+		active, podOnly := tr.slotGeneratorBackoffKind(1, time.Now().UTC())
+		if !active || podOnly {
+			t.Fatalf("generator wake backoff kind = (active=%v, podOnly=%v), want (true, false)", active, podOnly)
+		}
+		tr.mu.RLock()
+		genCur := tr.tests[genTest.ID]
+		genReason := ""
+		if genCur != nil {
+			genReason = genCur.PendingReason
+		}
+		genRetry := tr.pendingPromotionRetryActive
+		tr.mu.RUnlock()
+		if genCur == nil || !strings.Contains(genReason, "no usable generator on slot 1") || strings.Contains(strings.ToLower(genReason), "controller capacity") {
+			t.Fatalf("generator wait PendingReason = (%v, %q), want visible non-pod generator reason", genCur != nil, genReason)
+		}
+		if !genRetry {
+			t.Fatal("expected generator wait wake to arm pendingPromotionRetryActive")
+		}
+
+		// Clear retry/backoff for sub-case B: "retry" wait arms NO slot backoff, preserves PendingReason, and arms retry.
+		// Fail genTest out of pending so it doesn't interfere with sub-case B.
+		_ = tr.failPendingPromotionGateWithTerm(genTest.ID, "cleanup subcase A", term)
+		tr.clearSlotGeneratorWaitBackoff(-1)
+		tr.mu.Lock()
+		tr.pendingPromotionRetryActive = false
+		tr.mu.Unlock()
+		secTest, err := tr.CreateTest(CreateTestRequest{
+			Name: "R25 Secret Wait", ProjectID: storage.DefaultProjectID, ScriptID: "sc-r25-wake", VUsers: 1, Duration: "1m",
+		})
+		if err != nil {
+			t.Fatalf("CreateTest(sec): %v", err)
+		}
+		tr.mu.Lock()
+		if err := tr.markTestPendingLockedWithExpectedTerm(tr.tests[secTest.ID], "queued", &term); err != nil {
+			tr.mu.Unlock()
+			t.Fatal(err)
+		}
+		tr.tests[secTest.ID].lastGrantID = "g-r25-2"
+		tr.mu.Unlock()
+		retryBody, _ := json.Marshal(promotionWakeRequest{
+			TestID: secTest.ID, GrantID: "g-r25-2", ExecutionSlot: 1,
+			Reason: "post_shakeout_pending", WaitKind: "retry", PendingReason: "project secret unavailable; retry",
+		})
+		retryRec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(retryRec, httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(retryBody)))
+		srv.backgroundWG.Wait()
+		if tr.isSlotInGeneratorWaitBackoff(1, time.Now().UTC()) {
+			t.Fatal("expected retry wake not to arm slot backoff on slot 1")
+		}
+		tr.mu.RLock()
+		secCur := tr.tests[secTest.ID]
+		secReason := ""
+		if secCur != nil {
+			secReason = secCur.PendingReason
+		}
+		secRetry := tr.pendingPromotionRetryActive
+		tr.mu.RUnlock()
+		if secCur == nil || !strings.Contains(secReason, "project secret unavailable; retry") || strings.Contains(strings.ToLower(secReason), "controller capacity") {
+			t.Fatalf("retry wait PendingReason = (%v, %q), want visible non-pod retry reason", secCur != nil, secReason)
+		}
+		if !secRetry {
+			t.Fatal("expected non-backoff retry wake to arm pendingPromotionRetryActive")
+		}
+
+		// Sub-case C: "pod" wake with idle Slot 2 promotes onto Slot 2 immediately via ReconcilePendingTests.
+		_ = tr.failPendingPromotionGateWithTerm(secTest.ID, "cleanup subcase B", term)
+		tr.clearSlotGeneratorWaitBackoff(-1)
+		tr.mu.Lock()
+		tr.pendingPromotionRetryActive = false
+		tr.mu.Unlock()
+		includeSlot2.Store(true)
+
+		podTest, err := tr.CreateTest(CreateTestRequest{
+			Name: "R25 Pod Idle Slot2", ProjectID: storage.DefaultProjectID, ScriptID: "sc-r25-wake", VUsers: 1, Duration: "1m",
+		})
+		if err != nil {
+			t.Fatalf("CreateTest(pod): %v", err)
+		}
+		tr.mu.Lock()
+		if err := tr.markTestPendingLockedWithExpectedTerm(tr.tests[podTest.ID], "queued", &term); err != nil {
+			tr.mu.Unlock()
+			t.Fatal(err)
+		}
+		tr.tests[podTest.ID].lastGrantID = "g-r25-pod1"
+		tr.mu.Unlock()
+
+		podWakeBody, _ := json.Marshal(promotionWakeRequest{
+			TestID: podTest.ID, GrantID: "g-r25-pod1", ExecutionSlot: 1,
+			Reason: "post_shakeout_pending", WaitKind: "pod", PendingReason: "waiting for peak pod capacity: tight",
+		})
+		podWakeRec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(podWakeRec, httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(podWakeBody)))
+		srv.backgroundWG.Wait()
+		if dispatchedSlot2.Load() < 1 {
+			t.Fatalf("expected post_shakeout_pending pod wake to promote immediately onto idle slot 2, got dispatches=%d", dispatchedSlot2.Load())
+		}
+	})
+
+	t.Run("expired_generatorWaitBackoffCapacityOnly_does_not_poison_later_pod_backoff", func(t *testing.T) {
+		tr := NewTestRunner(2, NewHub(), nil)
+		tr.scaleOutEnabled = true
+		tr.scaleOutMaxSlots = 2
+		tr.slotCandidateProvider = func(context.Context) ([]slotPlacementCandidate, int, error) {
+			return []slotPlacementCandidate{{Slot: 1, OwnerID: "w1", Generation: 1}}, 1, nil
+		}
+
+		// Arm generator wait backoff, then expire it without explicit clear.
+		tr.setSlotGeneratorWaitBackoff(1)
+		tr.slotPlacementMu.Lock()
+		tr.generatorWaitBackoffUntil[1] = time.Now().UTC().Add(-time.Second)
+		tr.slotPlacementMu.Unlock()
+		if _, found := tr.earliestSlotGeneratorWaitBackoffRemaining(time.Now().UTC()); found {
+			t.Fatal("expected expired generator backoff remaining=false")
+		}
+
+		// Subsequent pod-capacity backoff must be classified as podCapacityOnly=true cleanly.
+		tr.setSlotPodCapacityWaitBackoff(1)
+		active, podOnly := tr.slotGeneratorBackoffKind(1, time.Now().UTC())
+		if !active || !podOnly {
+			t.Fatalf("expected (active=true, podOnly=true) after prior expired generator backoff, got (%v, %v)", active, podOnly)
+		}
+		tr.mu.Lock()
+		tr.tests["t-r25-exp-poison"] = &ManagedTest{ID: "t-r25-exp-poison", ProjectID: storage.DefaultProjectID, Status: "PENDING"}
+		tr.mu.Unlock()
+		sel, selErr := tr.selectEligibleSlotForTest(context.Background(), "t-r25-exp-poison", StartTestOptions{}, true)
+		if selErr != nil {
+			t.Fatal(selErr)
+		}
+		if !sel.AllCandidatesInBackoff || sel.AllCandidatesInGeneratorBackoff {
+			t.Fatalf("expected AllCandidatesInBackoff=true & AllCandidatesInGeneratorBackoff=false after expired gen backoff, got %+v", sel)
+		}
+	})
+
+	t.Run("stale_grant_or_slot_TerminalError_wake_ignored_for_active_CI_shakeout_on_slot2", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r25-stale-ci.db"))
+		l := newExecutionLeadership(store, "ctrl-r25-ci")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(2, NewHub(), store, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.projectStore = store
+		tr.scenarioStore = store
+		srv := &Server{store: store, runner: tr, hub: tr.hub, scaleOutEnabled: true}
+
+		meta, err := encodeCIRunMetadata(ciRunMetadata{
+			SchemaVersion:  ciRunSchemaVersion,
+			Source:         ciTestRunSource("r25-ci"),
+			ScriptIdentity: "script_id:r25-ci",
+			IdempotencySHA: sha256String("r25-ci-key"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		storePreflightScript(tr, "sc-r25-ci", storage.DefaultProjectID)
+		w2 := newSlotExecutionLeadership(store, "w2-ci", 2)
+		w2.tick()
+		defer w2.relinquish()
+		w2Runner := NewTestRunner(2, NewHub(), store, WithExecutionLeadership(w2))
+		w2Runner.scaleOutEnabled = true
+		w2Runner.durableExecutionFence = true
+		w2Owner, w2Gen := w2.executionLeaseTerm()
+		pTerm, pTermErr := tr.captureExecutionLeaseTerm()
+		if pTermErr != nil {
+			t.Fatal(pTermErr)
+		}
+		recCI := &storage.TestRecord{
+			ID: "t-r25-ci-slot2", RefKey: "RUN-2503", ProjectID: storage.DefaultProjectID, Name: "R25 CI Slot2",
+			Status: "QUEUED", PlacementState: "unbound", TotalVUsers: 1, Duration: 60, StartTime: now, MaterializationKey: meta,
+			Groups: []any{map[string]any{"name": "g1", "script_id": "sc-r25-ci", "vusers": 1}},
+		}
+		if err := store.SaveTest(recCI); err != nil {
+			t.Fatal(err)
+		}
+		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: recCI.ID, RefKey: recCI.RefKey, ProjectID: storage.DefaultProjectID, StartTime: now,
+			TargetSlot: 2, GrantOwnerID: w2Owner, GrantGeneration: w2Gen, GrantID: "grant-2", ReservedVUsers: 1, WindowStartAt: now,
+		}); gErr != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+		}
+		// Claim grant-2 into SHAKEOUT (in_window on slot 2) through the real worker persistence path.
+		workerTest := managedTestFromRecord(recCI)
+		workerTest.executionSlot = 2
+		workerTest.placementState = "in_window"
+		workerTest.executionFence = w2Owner
+		workerTest.executionGeneration = w2Gen
+		workerTest.passiveOperationToken = "tok-r25-ci"
+		workerTest.grantSlot = 0
+		workerTest.grantOwnerID = ""
+		workerTest.grantGeneration = 0
+		workerTest.grantID = ""
+		workerTest.Status = "SHAKEOUT"
+		workerTest.pendingGrantAcceptance = &storage.TestStartGrantAcceptance{
+			GrantID:            "grant-2",
+			ExpectedGeneration: pTerm.generation,
+		}
+		w2Runner.mu.Lock()
+		w2Runner.tests[recCI.ID] = workerTest
+		owned, persistErr := w2Runner.persistManagedTestStartOutsideLockLocked(workerTest, "SHAKEOUT")
+		w2Runner.mu.Unlock()
+		if persistErr != nil || !owned {
+			t.Fatalf("persistManagedTestStartOutsideLockLocked: owned=%v err=%v", owned, persistErr)
+		}
+		tr.mu.Lock()
+		tr.tests["t-r25-ci-slot2"] = &ManagedTest{
+			ID: "t-r25-ci-slot2", ProjectID: storage.DefaultProjectID, Status: "SHAKEOUT",
+			placementState: "in_window", executionSlot: 2, lastGrantID: "grant-2",
+			MaterializationKey: meta,
+		}
+		tr.mu.Unlock()
+
+		// Stale GrantID (grant-1) TerminalError must not fail active CI shakeout on slot 2 / grant-2.
+		staleBody, _ := json.Marshal(promotionWakeRequest{
+			TestID: "t-r25-ci-slot2", GrantID: "grant-1", ExecutionSlot: 1,
+			Reason: "post_shakeout_outcome", TerminalError: "stale slot 1 error",
+		})
+		rec := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(rec, httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(staleBody)))
+		srv.backgroundWG.Wait()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		tr.mu.RLock()
+		gotStatus := tr.tests["t-r25-ci-slot2"].Status
+		tr.mu.RUnlock()
+		if gotStatus != "SHAKEOUT" {
+			t.Fatalf("expected active Slot 2 CI SHAKEOUT untouched on stale grant-1 TerminalError, got %q", gotStatus)
+		}
+
+		// Even without GrantID, ExecutionSlot=1 mismatch vs active in_window executionSlot=2 must be ignored.
+		slotMismatchBody, _ := json.Marshal(promotionWakeRequest{
+			TestID: "t-r25-ci-slot2", ExecutionSlot: 1,
+			Reason: "post_shakeout_outcome", TerminalError: "stale slot 1 legacy error",
+		})
+		rec2 := httptest.NewRecorder()
+		srv.handleInternalPromotionWake(rec2, httptest.NewRequest(http.MethodPost, "/internal/scaleout/promotion-wake", bytes.NewReader(slotMismatchBody)))
+		srv.backgroundWG.Wait()
+		tr.mu.RLock()
+		gotStatus2 := tr.tests["t-r25-ci-slot2"].Status
+		tr.mu.RUnlock()
+		if gotStatus2 != "SHAKEOUT" {
+			t.Fatalf("expected active Slot 2 CI SHAKEOUT untouched on stale slot 1 TerminalError, got %q", gotStatus2)
+		}
+	})
+
+	t.Run("scheduled_run_non_retryable_fallback_failure_fails_PENDING_test_and_occurrence", func(t *testing.T) {
+		st := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r25-sched-pending-fail.db"))
+		l := newExecutionLeadership(st, "ctrl-r25-sched")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(2, NewHub(), st, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.projectStore = st
+		tr.scenarioStore = st
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		scen := &storage.Scenario{ID: "sc-r25-sched", ProjectID: storage.DefaultProjectID, Name: "R25 Sched", Duration: "1m", CreatedAt: now, UpdatedAt: now}
+		_ = st.SaveScenario(scen, nil)
+		sched := &storage.ScenarioSchedule{
+			ID: "sch-r25", ScenarioID: scen.ID, ProjectID: storage.DefaultProjectID, Name: "R25 Schedule",
+			Enabled: true, CronExpr: "* * * * *", Timezone: "UTC", NextRunAt: &now, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		}
+		_ = st.SaveScenarioSchedule(sched)
+		_ = st.SaveTest(&storage.TestRecord{
+			ID: "t-r25-sched", RefKey: "RUN-2504", ProjectID: storage.DefaultProjectID, Name: "R25 Sched Run",
+			ScenarioID: scen.ID, Status: "PENDING", PendingSince: &now, TotalVUsers: 1, Duration: 60, StartTime: now,
+			Groups: []any{map[string]any{"name": "g1", "vusers": 1}},
+		})
+		occ := &storage.ScenarioScheduleOccurrence{
+			ID: "occ-r25", ScheduleID: sched.ID, ScenarioID: scen.ID, ProjectID: storage.DefaultProjectID,
+			PlannedAt: now, MaterializedAt: &now, Status: "materialized", ReasonCode: "started", TestID: "t-r25-sched", Revision: 1, CreatedAt: now, UpdatedAt: now,
+		}
+		if _, err := st.SQLiteStore.CreateScenarioScheduleOccurrenceIfAbsent(occ); err != nil {
+			t.Fatal(err)
+		}
+		mt := &ManagedTest{
+			ID: "t-r25-sched", RefKey: "RUN-2504", ProjectID: storage.DefaultProjectID, ScenarioID: scen.ID,
+			Status: "PENDING", placementState: "unbound", TotalVUsers: 1,
+			Groups: []TestGroup{{Name: "g1", VUsers: 1}}, CreatedAt: now,
+		}
+		tr.mu.Lock()
+		tr.tests[mt.ID] = mt
+		tr.mu.Unlock()
+
+		fallbackErr := errors.New("fatal script compile error on fallback slot")
+		tr.mu.Lock()
+		failed, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(mt, time.Now().UTC(), "remote worker refused scheduled start: "+fallbackErr.Error(), "PENDING", &term)
+		tr.mu.Unlock()
+		if failErr != nil || !failed {
+			t.Fatalf("failScheduledTestBeforeLaunchIfStatusAndTermLocked(PENDING) = (%v, %v), want (true, nil)", failed, failErr)
+		}
+		tr.reconcileAsyncScheduledRemoteStartOutcomeErrWithTerm(mt.ID, fallbackErr, term)
+
+		gotOcc, err := st.GetScenarioScheduleOccurrence("occ-r25")
+		if err != nil || gotOcc == nil || gotOcc.Status != "failed" {
+			t.Fatalf("expected scheduled occurrence failed after PENDING fallback failure, got %+v err=%v", gotOcc, err)
+		}
+	})
+
+	t.Run("shakeout_report_audit_hydration_and_live_table_finalization_are_race_free", func(t *testing.T) {
+		st := newMultiSlotMemoryLeaseStore(t, "r25-race-all.db")
+		t.Cleanup(func() { _ = st.Close() })
+		l := newExecutionLeadership(st, "ctrl-r25-race")
+		l.tick()
+		defer l.relinquish()
+		tr := NewTestRunner(2, NewHub(), st, WithExecutionLeadership(l))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.projectStore = st
+		tr.scenarioStore = st
+		tr.auditStore = st
+		srv := &Server{store: st, runner: tr, hub: tr.hub, scaleOutEnabled: true}
+
+		now := time.Now().UTC()
+		mt := &ManagedTest{
+			ID: "t-r25-race", RefKey: "RUN-2505", ProjectID: storage.DefaultProjectID, Name: "R25 Race",
+			Status: "INITIALIZING", TotalVUsers: 1, CreatedBySubject: "user-1", CreatedAt: now,
+			Groups: []TestGroup{{Name: "g1", VUsers: 1, runtimeSecretValues: map[string]string{"tok": "sec"}}},
+			groupSpecs: []engine.GroupConfig{{
+				Name:   "g1",
+				VUsers: 1,
+				Script: &dsl.Script{ID: "s-r25", Name: "Race Script", ProjectID: storage.DefaultProjectID, Actions: []dsl.Action{{Name: "noop", Type: "think_time"}}},
+			}},
+		}
+		_ = st.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name, Status: mt.Status,
+			TotalVUsers: 1, Duration: 60, StartTime: now, Groups: []any{map[string]any{"name": "g1", "vusers": 1}},
+		})
+		tr.mu.Lock()
+		tr.tests[mt.ID] = mt
+		tr.mu.Unlock()
+
+		var wg sync.WaitGroup
+		wg.Add(4)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				_, _ = tr.runScriptShakeoutReport(mt)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				tr.recordSystemTestAudit("test.pending.promote", "success", mt, map[string]any{"i": i})
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				_ = srv.ensureManagedTestHydratedForCommand(mt.ID)
+				tr.finishLiveTables(mt, "FAILED")
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				tr.mu.Lock()
+				applyStoredManagedTestSnapshot(mt, &ManagedTest{
+					ID: mt.ID, ProjectID: storage.DefaultProjectID, Name: fmt.Sprintf("R25-%d", i),
+					Status: "INITIALIZING", placementState: "in_window", executionSlot: i % 2,
+				})
+				tr.mu.Unlock()
+			}
+		}()
+		wg.Wait()
+	})
+}
+
 
 
 
