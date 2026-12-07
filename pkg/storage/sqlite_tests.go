@@ -2018,72 +2018,76 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id string,
 	if slot == 0 {
 		if currentSlot >= 1 && currentPlacement == "in_window" {
 			if !isPreExecutionWorkerReclaimStatus(current) {
-				if current != status {
-					return TestStatusTransitionFenced, nil
+				if current == status {
+					return TestStatusTransitionUnchanged, nil
+				}
+				return TestStatusTransitionFenced, nil
+			}
+			if s.db.dialect == storeDialectPostgres {
+				_ = tx.Rollback()
+				pgTx, beginErr := s.db.Begin()
+				if beginErr != nil {
+					return "", beginErr
+				}
+				defer pgTx.Rollback()
+				activeTx = pgTx
+				if early, fenceErr := preparePostgresWorkerReclaimTransaction(activeTx, s.db.dialect, leaseName, leaseOwnerID, 0, false, id, status, currentSlot, currentGen); fenceErr != nil || early != "" {
+					return early, fenceErr
 				}
 			} else {
-				if s.db.dialect == storeDialectPostgres {
-					_ = tx.Rollback()
-					pgTx, beginErr := s.db.Begin()
-					if beginErr != nil {
-						return "", beginErr
-					}
-					defer pgTx.Rollback()
-					activeTx = pgTx
-					if early, fenceErr := preparePostgresWorkerReclaimTransaction(activeTx, s.db.dialect, leaseName, leaseOwnerID, 0, false, id, status, currentSlot, currentGen); fenceErr != nil || early != "" {
-						return early, fenceErr
-					}
-				} else {
-					live, leaseErr := isWorkerSlotLeaseLiveInTransaction(tx, s.db.dialect, currentSlot, currentGen)
-					if leaseErr != nil {
-						return "", leaseErr
-					}
-					if live {
-						return TestStatusTransitionFenced, nil
-					}
+				live, leaseErr := isWorkerSlotLeaseLiveInTransaction(tx, s.db.dialect, currentSlot, currentGen)
+				if leaseErr != nil {
+					return "", leaseErr
 				}
-				reclaimQuery := `UPDATE tests SET status = ?, end_time = ?, error = ?` + summarySet + placementSet + `
-					WHERE id = ? AND execution_slot = ? AND COALESCE(execution_generation, 0) = ? AND COALESCE(placement_state, 'unbound') = 'in_window' AND status IN ` + workerPreExecutionReclaimStatusIn
-				reclaimArgs := joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, currentSlot, currentGen})
-				reclaimRes, reclaimErr := activeTx.Exec(reclaimQuery, reclaimArgs...)
-				if reclaimErr != nil {
-					return "", reclaimErr
-				}
-				reclaimAffected, reclaimAffErr := reclaimRes.RowsAffected()
-				if reclaimAffErr != nil {
-					return "", reclaimAffErr
-				}
-				if reclaimAffected == 1 {
-					if strings.EqualFold(strings.TrimSpace(status), "FAILED") {
-						failedAt := time.Time{}
-						if endTime != nil {
-							failedAt = *endTime
-						}
-						if err := reconcileQueuedScenarioScheduleOccurrenceForTest(activeTx, id, scenarioScheduleOccurrenceFailed, failedAt, errStr, false); err != nil {
-							return "", fmt.Errorf("reconcile queued scenario occurrence at dead-worker reclaim failure: %w", err)
-						}
-					}
-					if err := recordUnconfirmedTerminalArchive(activeTx, id, status); err != nil {
-						return "", err
-					}
-					if err := finalizeTerminalPlacementAndQuotaTx(activeTx, id, status); err != nil {
-						return "", err
-					}
-					if err := activeTx.Commit(); err != nil {
-						return "", err
-					}
-					s.finishPersistedTestHistory(id, status)
-					return TestStatusTransitionUpdated, nil
-				}
-				if s.db.dialect == storeDialectPostgres {
-					if qErr := activeTx.QueryRow(`SELECT status FROM tests WHERE id = ?`, id).Scan(&current); qErr != nil {
-						if errors.Is(qErr, sql.ErrNoRows) {
-							return TestStatusTransitionMissing, nil
-						}
-						return "", qErr
-					}
+				if live {
+					return TestStatusTransitionFenced, nil
 				}
 			}
+			reclaimQuery := `UPDATE tests SET status = ?, end_time = ?, error = ?` + summarySet + placementSet + `
+				WHERE id = ? AND execution_slot = ? AND COALESCE(execution_generation, 0) = ? AND COALESCE(placement_state, 'unbound') = 'in_window' AND status IN ` + workerPreExecutionReclaimStatusIn
+			reclaimArgs := joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, currentSlot, currentGen})
+			reclaimRes, reclaimErr := activeTx.Exec(reclaimQuery, reclaimArgs...)
+			if reclaimErr != nil {
+				return "", reclaimErr
+			}
+			reclaimAffected, reclaimAffErr := reclaimRes.RowsAffected()
+			if reclaimAffErr != nil {
+				return "", reclaimAffErr
+			}
+			if reclaimAffected == 1 {
+				if strings.EqualFold(strings.TrimSpace(status), "FAILED") {
+					failedAt := time.Time{}
+					if endTime != nil {
+						failedAt = *endTime
+					}
+					if err := reconcileQueuedScenarioScheduleOccurrenceForTest(activeTx, id, scenarioScheduleOccurrenceFailed, failedAt, errStr, false); err != nil {
+						return "", fmt.Errorf("reconcile queued scenario occurrence at dead-worker reclaim failure: %w", err)
+					}
+				}
+				if err := recordUnconfirmedTerminalArchive(activeTx, id, status); err != nil {
+					return "", err
+				}
+				if err := finalizeTerminalPlacementAndQuotaTx(activeTx, id, status); err != nil {
+					return "", err
+				}
+				if err := activeTx.Commit(); err != nil {
+					return "", err
+				}
+				s.finishPersistedTestHistory(id, status)
+				return TestStatusTransitionUpdated, nil
+			}
+			if s.db.dialect == storeDialectPostgres {
+				if qErr := activeTx.QueryRow(`SELECT status FROM tests WHERE id = ?`, id).Scan(&current); qErr != nil {
+					if errors.Is(qErr, sql.ErrNoRows) {
+						return TestStatusTransitionMissing, nil
+					}
+					return "", qErr
+				}
+			}
+			if current == status {
+				return TestStatusTransitionUnchanged, nil
+			}
+			return TestStatusTransitionFenced, nil
 		} else if currentSlot != 0 && currentPlacement != "unbound" && currentPlacement != "bound_idle" && currentPlacement != "granted" {
 			return TestStatusTransitionFenced, nil
 		}

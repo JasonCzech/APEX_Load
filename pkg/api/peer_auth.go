@@ -221,7 +221,7 @@ func (s *Server) effectivePeerForwardedSignedHeaders() []string {
 	if s == nil || s.runner == nil {
 		return peerForwardedSignedHeaders
 	}
-	auth := s.authSettingsForRequest()
+	auth := s.authSettingsForPeerSigning()
 	seen := make(map[string]struct{}, len(peerForwardedSignedHeaders)+8)
 	for _, h := range peerForwardedSignedHeaders {
 		seen[textproto.CanonicalMIMEHeaderKey(h)] = struct{}{}
@@ -598,7 +598,17 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 	verified := ringErr == nil && verifyPeerSignatureWithRing(ring, keyID, canonical, sig)
 	if !verified {
 		if reloaded, ok := s.peerKeyRing.forceReload(); ok {
-			verified = verifyPeerSignatureWithRing(reloaded, keyID, canonical, sig)
+			ring = reloaded
+			verified = verifyPeerSignatureWithRing(ring, keyID, canonical, sig)
+		}
+	}
+	if !verified && !isCommand && s != nil && s.runner != nil {
+		s.runner.refreshSystemSettingsFromStore(true)
+		refreshedHeaders := s.effectivePeerForwardedSignedHeaders()
+		refreshedDigest := peerForwardedHeadersDigestForHeaders(r.Header, refreshedHeaders)
+		if refreshedDigest != headersDigest {
+			canonical = peerCanonicalMessage(r.Method, urlPathAndQuery(r.URL), peerRequestHost(r), hop, tsStr, keyID, sourceController, origRemoteAddr, origProto, nonce, bodySHA256, refreshedDigest)
+			verified = verifyPeerSignatureWithRing(ring, keyID, canonical, sig)
 		}
 	}
 	if !verified {

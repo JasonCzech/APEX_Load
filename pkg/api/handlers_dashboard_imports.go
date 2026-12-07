@@ -429,7 +429,7 @@ func (s *Server) handlePreviewGrafanaDashboardImport(w http.ResponseWriter, r *h
 	enabled, configured := ds.Available()
 	resp := ImportedDashboardGraphsResponse{Enabled: enabled, Configured: configured, DatasourceID: ds.ID(), GeneratedAt: time.Now().UTC(), Start: req.Start, End: req.End, StepSeconds: req.StepSeconds, Dashboards: []DashboardPanelsResult{}}
 	if enabled && configured {
-		panels := resolveDashboardPanels(r.Context(), ds, dashboardResolvePlan{dashboardID: session.ID, panels: result.Dashboard.Panels, resolution: grafana.QueryResolution{TestID: req.TestID, ProjectID: projectID, Bindings: bindings}, start: req.Start, end: req.End, stepSeconds: req.StepSeconds, perQueryTimeoutSeconds: graphDataSourceTimeoutSeconds(s.runner.GetSystemSettings())})
+		panels := resolveDashboardPanels(r.Context(), ds, dashboardResolvePlan{dashboardID: session.ID, panels: result.Dashboard.Panels, resolution: grafana.QueryResolution{TestID: req.TestID, ProjectID: projectID, Bindings: bindings}, start: req.Start, end: req.End, stepSeconds: req.StepSeconds, perQueryTimeoutSeconds: graphDataSourceTimeoutSeconds(s.runner.GetSystemSettingsDurable())})
 		resp.Dashboards = append(resp.Dashboards, DashboardPanelsResult{DashboardID: session.ID, DashboardTitle: result.Dashboard.SourceTitle, DatasourceID: ds.ID(), Panels: panels})
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -453,7 +453,7 @@ func (s *Server) handleGrafanaImportLabelValues(w http.ResponseWriter, r *http.R
 		return
 	}
 	projectID := normalizeProjectID(rawProjectID)
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	if !settings.Prometheus.AllowLabelValues {
 		writeError(w, http.StatusForbidden, "label_values resolution is disabled by system policy")
 		return
@@ -549,7 +549,7 @@ func (s *Server) handleImportGrafanaDashboardByUID(w http.ResponseWriter, r *htt
 		return
 	}
 	projectID := normalizeProjectID(rawProjectID)
-	settings := normalizeGrafanaSettings(s.runner.GetSystemSettings().Grafana)
+	settings := normalizeGrafanaSettings(s.runner.GetSystemSettingsDurable().Grafana)
 	enabled, configured := newGrafanaGraphDataSource(settings).Available()
 	if !enabled || !configured {
 		writeError(w, http.StatusServiceUnavailable, "Grafana connection is not configured")

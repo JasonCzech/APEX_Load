@@ -4,6 +4,7 @@
 package recordbridge
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -15,10 +16,11 @@ import (
 // adapters supply project, audit and response policies; the local bridge supplies
 // its paired-session policies. Constructing this view does not start goroutines.
 type Service struct {
-	RetainedReplay        RetainedReplayReader
-	Conversion            ConversionPorts
-	Library               *MemoryScriptLibrary
-	Recording             *BrowserRecordingManager
+	RetainedReplay            RetainedReplayReader
+	Conversion                ConversionPorts
+	Library                   *MemoryScriptLibrary
+	Recording                 *BrowserRecordingManager
+	ListPeerBrowserRecordings func(ctx context.Context, projectID string) []*BrowserRecordingSession
 	Replay                *BrowserReplayManager
 	Recorder              *recorder.Recorder
 	Install               *InstallState

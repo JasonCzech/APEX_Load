@@ -1024,7 +1024,7 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 		test, err := tr.materializeRecoveredSequentialTest(action)
 		if err != nil {
 			var cleanupFailed stagedTestCleanupFailedError
-			if errors.Is(err, errNotExecutionLeader) || errors.As(err, &cleanupFailed) {
+			if errors.Is(err, errNotExecutionLeader) || errors.Is(err, errStartAdmissionEvidenceStale) || errors.As(err, &cleanupFailed) {
 				return err
 			}
 			return tr.failRecoveredSequentialEntry(action, "recovered test could not be materialized: "+err.Error())

@@ -697,6 +697,9 @@ func (tr *TestRunner) rollbackRuntimeAdjustment(id string, duration time.Duratio
 		}
 	}
 	if releaseAdj.applied {
+		// Recompute rollback against live raiseSeq under lockTestScaleQuota so
+		// an intervening scale-up does not reject rollback release with conflict.
+		releaseAdj.raiseSeq = 0
 		if err := tr.releaseRuntimeQuotaAdjustmentWithRetry(releaseAdj, floor, quotaAdj.applied && windowExtended); err != nil {
 			compensationErr = errors.Join(compensationErr, fmt.Errorf("release runtime quota reservation: %w", err))
 		}

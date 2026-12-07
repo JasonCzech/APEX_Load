@@ -139,7 +139,7 @@ func (s *Server) projectSecretCapabilities(_ string) map[string]any {
 	boundValuesSupported := s != nil && supportsSecretBoundValues(s.projectSecretStore)
 	allowMigration := false
 	if s != nil && s.runner != nil {
-		allowMigration = s.runner.GetSystemSettings().ScriptImports.AllowSourceSecretMigration
+		allowMigration = s.runner.GetSystemSettingsDurable().ScriptImports.AllowSourceSecretMigration
 	}
 	return map[string]any{
 		"provider":                               provider,

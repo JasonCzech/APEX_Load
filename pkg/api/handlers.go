@@ -1720,6 +1720,7 @@ func (s *Server) storedImportDraftForValidation(r *http.Request, scoped *dsl.Scr
 	if id == "" || s.runner == nil {
 		return nil, false
 	}
+	s.runner.refreshScriptsForHARead(true)
 	stored, ok := s.runner.GetScript(id)
 	if !ok || stored == nil || stored.Script == nil || !isCredentialPreservingImport(stored.Script) ||
 		normalizeProjectID(stored.ProjectID) != normalizeProjectID(scoped.ProjectID) ||

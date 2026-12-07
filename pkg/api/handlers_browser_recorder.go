@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"regexp"
+	"sort"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/recordbridge"
 	recbrowser "github.com/jasonczech/apexload/pkg/recorder/browser"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 // browserRecordingAvailability reports whether this controller can launch a
@@ -122,6 +125,83 @@ func (s *Server) handleGetBrowserRecording(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) handleListBrowserRecordings(w http.ResponseWriter, r *http.Request) {
 	s.recordingHTTPService().HandleListBrowserRecordings(w, r)
+}
+
+const peerListBrowserRecordingsMaxRespBytes = 4 << 20
+
+type internalListBrowserRecordingsRequest struct {
+	ProjectID string `json:"project_id,omitempty"`
+}
+
+type internalListBrowserRecordingsResponse struct {
+	Sessions []*BrowserRecordingSession `json:"sessions"`
+}
+
+func (s *Server) handleInternalListBrowserRecordings(w http.ResponseWriter, r *http.Request) {
+	var req internalListBrowserRecordingsRequest
+	if !decodeOptionalJSONBody(w, r, &req) {
+		return
+	}
+	var sessions []*BrowserRecordingSession
+	if s != nil && s.browserRecording != nil {
+		sessions = s.browserRecording.List(req.ProjectID)
+	}
+	writeJSON(w, http.StatusOK, internalListBrowserRecordingsResponse{Sessions: sessions})
+}
+
+func (s *Server) listPeerBrowserRecordings(ctx context.Context, projectID string) []*BrowserRecordingSession {
+	if s == nil || !s.scaleOutEnabled || s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
+		return nil
+	}
+	ownSlot := s.runner.runnerExecutionSlot()
+	slots := make(map[int]struct{})
+	type instanceLister interface {
+		ListLiveControllerInstancesContext(ctx context.Context) ([]storage.ControllerInstanceRecord, error)
+	}
+	if lister, ok := s.store.(instanceLister); ok && lister != nil {
+		if instances, err := lister.ListLiveControllerInstancesContext(ctx); err == nil {
+			for _, inst := range instances {
+				if inst.ExecutionSlot != nil && *inst.ExecutionSlot >= 1 && *inst.ExecutionSlot != ownSlot {
+					slots[*inst.ExecutionSlot] = struct{}{}
+				}
+			}
+		}
+	}
+	maxSlots := s.effectiveMaxSlots()
+	for slot := 1; slot < maxSlots; slot++ {
+		if slot == ownSlot {
+			continue
+		}
+		if obs := s.observeExecutionLeaseForSlot(slot); obs != nil && obs.State == executionLeaseStateHeld && obs.Holder != "" && obs.Holder != s.controllerID {
+			slots[slot] = struct{}{}
+		}
+	}
+	if len(slots) == 0 {
+		return nil
+	}
+	orderedSlots := make([]int, 0, len(slots))
+	for slot := range slots {
+		orderedSlots = append(orderedSlots, slot)
+	}
+	sort.Ints(orderedSlots)
+
+	caller := s.runner.peerCommandCaller
+	if caller == nil {
+		caller = s.postInternalPeerCommand
+	}
+	reqBody := internalListBrowserRecordingsRequest{ProjectID: projectID}
+	var out []*BrowserRecordingSession
+	for _, slot := range orderedSlots {
+		peerCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		var resp internalListBrowserRecordingsResponse
+		status, err := caller(peerCtx, slot, "list-browser-recordings", reqBody, &resp, peerListBrowserRecordingsMaxRespBytes)
+		cancel()
+		if err != nil || status != http.StatusOK {
+			continue
+		}
+		out = append(out, resp.Sessions...)
+	}
+	return out
 }
 
 func (s *Server) handleDeleteBrowserRecording(w http.ResponseWriter, r *http.Request) {

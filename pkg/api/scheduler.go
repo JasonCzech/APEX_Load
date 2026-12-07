@@ -398,8 +398,11 @@ func (s *scenarioScheduler) RunDueSchedules() (runErr error) {
 			if existing == nil {
 				if handled, err := s.runner.applyMissedRunPolicyLocked(schedule, now, leaseTerm); err != nil {
 					scenarioSweep.err = errors.Join(scenarioSweep.err, err)
-					if errors.Is(err, errNotExecutionLeader) {
+					if errors.Is(err, errNotExecutionLeader) || errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
 						scheduleSweepExhausted = true
+						break
+					}
+					if errors.Is(err, errStartAdmissionEvidenceStale) {
 						break
 					}
 					schedule.LastError = err.Error()
@@ -420,8 +423,11 @@ func (s *scenarioScheduler) RunDueSchedules() (runErr error) {
 			test, err := s.runner.runScenarioScheduleLocked(schedule, now, leaseTerm)
 			if err != nil {
 				scenarioSweep.err = errors.Join(scenarioSweep.err, err)
-				if errors.Is(err, errNotExecutionLeader) {
+				if errors.Is(err, errNotExecutionLeader) || errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
 					scheduleSweepExhausted = true
+					break
+				}
+				if errors.Is(err, errStartAdmissionEvidenceStale) {
 					break
 				}
 				schedule.LastError = err.Error()
@@ -2082,6 +2088,9 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 			}
 			return nil, err
 		}
+		if errors.Is(err, errNotExecutionLeader) || errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) || errors.Is(err, errStartAdmissionEvidenceStale) {
+			return nil, err
+		}
 		occurrence.Status = "failed"
 		occurrence.ReasonCode = "schedule_persist_failed"
 		occurrence.ConflictSummary = err.Error()
@@ -2124,7 +2133,6 @@ func isDeterministicScheduleTestPersistError(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "belongs to ") ||
-		strings.Contains(msg, "changed while the run was being prepared") ||
 		strings.Contains(msg, "release is archived") ||
 		strings.Contains(msg, "must be approved") ||
 		strings.Contains(msg, "does not support")
@@ -2159,6 +2167,7 @@ func scenarioScheduleStartRetryableForSweep(test *ManagedTest, err error) bool {
 		return false
 	}
 	return errors.Is(err, errStartAdmissionEvidenceStale) ||
+		retryableStartSecretRequirement(err) ||
 		errors.Is(err, storage.ErrDeploymentLeaseActive) ||
 		errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline)
 }
@@ -2442,8 +2451,8 @@ func (tr *TestRunner) reconcileScenarioScheduleShakeoutReviewForIdentityWithTerm
 		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("persist scheduled shakeout-review correlation: %w", err))
 	}
 	if !changed {
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return errNotExecutionLeader
+		if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+			return termErr
 		}
 		current, loadErr := occurrenceStore.GetScenarioScheduleOccurrenceByTestID(testID)
 		if loadErr != nil {

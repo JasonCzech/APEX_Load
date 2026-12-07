@@ -1950,6 +1950,8 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 		s.handleInternalAttachImportDraftAttestation(w, r)
 	case "discard-import-draft-attestation":
 		s.handleInternalDiscardImportDraftAttestation(w, r)
+	case "list-browser-recordings":
+		s.handleInternalListBrowserRecordings(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "unknown internal peer command")
 	}

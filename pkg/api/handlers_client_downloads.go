@@ -31,7 +31,7 @@ const downloadChecksumFile = "SHA256SUMS.txt"
 // by the current admin settings. Used to gate the recording-agent and desktop
 // download/checksum endpoints.
 func (s *Server) clientDownloadsAvailable() bool {
-	return clientDownloadsEnabled(s.runner.GetSystemSettings().ClientDownloads)
+	return clientDownloadsEnabled(s.runner.GetSystemSettingsDurable().ClientDownloads)
 }
 
 // downloadPlatform resolves the target platform for a download from an explicit

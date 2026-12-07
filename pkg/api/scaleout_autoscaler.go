@@ -1229,7 +1229,10 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	if activeErr != nil {
 		return state, activeErr
 	}
-	if clearScaleOutDemandSignals {
+	clearScaleOutDemandNow := func() {
+		if !clearScaleOutDemandSignals {
+			return
+		}
 		s.scaleOutDemandMu.Lock()
 		s.scaleOutHighLoadTicks = 0
 		s.scaleOutPlacementDemand = time.Time{}
@@ -1341,6 +1344,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		if !held {
 			return s.refreshScaleOutStateCache(ctx)
 		}
+		clearScaleOutDemandNow()
 		s.setCachedScaleOutState(saved)
 		s.broadcastScaleStateToPeers(ctx, saved)
 		if s.hasDueUnboundQueuedRun(now) || s.hasPendingControllerCapacityTest() {
@@ -1350,6 +1354,7 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 		}
 		return saved, nil
 	}
+	clearScaleOutDemandNow()
 	s.setCachedScaleOutState(state)
 	if s.hasDueUnboundQueuedRun(now) || s.hasPendingControllerCapacityTest() {
 		s.launchBackground(func() {

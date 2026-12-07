@@ -163,6 +163,11 @@ func (s *Server) handleReleaseDeploymentLease(w http.ResponseWriter, r *http.Req
 		return
 	}
 	s.recordAuditEvent(r, "system.deployment_lease.release", "success", "deployment_lease", req.OwnerID, "", details)
+	if s.runner != nil {
+		s.launchBackground(func() {
+			s.runner.promotePendingTests()
+		})
+	}
 	writeJSON(w, http.StatusOK, deploymentLeaseResponse{Status: "released", Lease: lease})
 }
 

@@ -803,10 +803,7 @@ func optionalSecretNames(referenced, required []string) []string {
 
 func (tr *TestRunner) validateExpectedStartTerm(expectedTerm *executionLeaseTerm) error {
 	if expectedTerm != nil {
-		if !tr.executionLeaseTermCurrent(*expectedTerm) {
-			return errNotExecutionLeader
-		}
-		return nil
+		return tr.requireExecutionLeaseTermCurrent(*expectedTerm)
 	}
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
@@ -4509,7 +4506,9 @@ func (tr *TestRunner) runStageSchedule(ctx context.Context, testID string, group
 			if !tr.waitTestRunning(ctx, testID) {
 				return
 			}
+			unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 			ramp, err := tr.startVUserScaleRamp(ctx, testID, groupName, stage.TargetVUsers, duration)
+			unlockRuntimeAdj()
 			if err != nil {
 				slog.Warn("stage schedule scale failed", "test_id", testID, "group", groupName, "stage", index, "target_vusers", stage.TargetVUsers, "error", err)
 				return
@@ -4716,7 +4715,9 @@ func (tr *TestRunner) applyStageHoldTarget(ctx context.Context, testID string, g
 			return fmt.Errorf("group not found: %s", groupName)
 		}
 
+		unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 		err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, targetVUsers, true, stillOwner)
+		unlockRuntimeAdj()
 		if err == nil {
 			return nil
 		}
@@ -6891,7 +6892,9 @@ func applyGoalControllerUpdateWithScaler(tr *TestRunner, test *ManagedTest, live
 		if preferProvidedScaler && scaleVUsers != nil {
 			err = scaleVUsers(group.Name, target)
 		} else if managed {
+			unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(test.ID)
 			err = tr.scaleVUsersNow(test.ID, group.Name, target, false)
+			unlockRuntimeAdj()
 		} else if scaleVUsers != nil {
 			err = scaleVUsers(group.Name, target)
 		} else {
@@ -7694,6 +7697,13 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 						continue
 					}
+					if errors.Is(grantErr, errStoredTestMissing) || errors.Is(grantErr, errStoredTestTransitionFenced) {
+						continue
+					}
+					if errors.Is(grantErr, storage.ErrTestStartIdentityChanged) || errors.Is(grantErr, sql.ErrNoRows) {
+						_ = tr.refreshTestCapacityBindingFromStore(pendingID)
+						continue
+					}
 					if errors.Is(grantErr, errNotExecutionLeader) || errors.Is(grantErr, errStartAdmissionEvidenceStale) {
 						return grantErr
 					}
@@ -7795,6 +7805,10 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					return deferErr
 				}
 				deferredPending[pendingID] = struct{}{}
+				if errors.Is(verdictErr, storage.ErrDeploymentLeaseActive) {
+					deferredRetryable = true
+					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+				}
 				continue
 			}
 		}
@@ -7931,6 +7945,15 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					continue
 				}
 				tr.mu.Unlock()
+				if errors.Is(err, storage.ErrDeploymentLeaseActive) {
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, err.Error(), leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					deferredPending[pendingID] = struct{}{}
+					deferredRetryable = true
+					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+					continue
+				}
 				slog.Warn("pending test promotion could not persist shakeout", "test_id", pending.ID, "error", err)
 				return err
 			}
@@ -8238,6 +8261,15 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				continue
 			}
 			tr.mu.Unlock()
+			if errors.Is(err, storage.ErrDeploymentLeaseActive) {
+				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, err.Error(), leaseTerm); deferErr != nil {
+					return deferErr
+				}
+				deferredPending[pendingID] = struct{}{}
+				deferredRetryable = true
+				tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+				continue
+			}
 			if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, storage.ErrObjectArchived) {
 				// The project's policies or archived object refuse this run until they
 				// are fixed. Fail it visibly instead of leaving it at the head of the

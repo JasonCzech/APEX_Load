@@ -454,6 +454,12 @@ func TestPostgresPrimaryReclaimsDeadWorkerInWindowButFencesLiveWorker(t *testing
 	if err != nil || runningLeaseRes != TestStatusTransitionFenced {
 		t.Fatalf("Primary reclaim on RUNNING worker run (lease) = (%q, %v), want (%q, nil)", runningLeaseRes, err, TestStatusTransitionFenced)
 	}
+	runningUnchangedRes, err := store.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(
+		runningWorker.ID, "RUNNING", nil, "", "", primaryLeaseName, term0.OwnerID,
+	)
+	if err != nil || runningUnchangedRes != TestStatusTransitionUnchanged {
+		t.Fatalf("Primary idempotent RUNNING on worker run = (%q, %v), want (%q, nil)", runningUnchangedRes, err, TestStatusTransitionUnchanged)
+	}
 	emptiness, err := store.CheckWorkerSlotEmptinessContext(ctx, 1)
 	if err != nil {
 		t.Fatalf("CheckWorkerSlotEmptinessContext: %v", err)

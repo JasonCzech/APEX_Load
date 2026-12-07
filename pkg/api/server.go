@@ -1194,6 +1194,24 @@ func (s *Server) authSettingsForRequest() AuthSettings {
 	return current
 }
 
+// authSettingsForPeerSigning resolves authentication settings from the durable
+// store so forwarded-header HMAC canonicalization stays consistent across
+// replicas immediately after an admin updates custom auth.*_header names.
+func (s *Server) authSettingsForPeerSigning() AuthSettings {
+	if s == nil || s.runner == nil {
+		return normalizeAuthSettings(AuthSettings{})
+	}
+	current := s.authSettingsForRuntime(s.runner.GetSystemSettingsDurable().Auth)
+	if productionMode() && isAuthBypassMode(current.Mode) {
+		durable, _, err := resolveEntraAuthority(context.Background(), current, s.store)
+		if err != nil {
+			return normalizeAuthSettings(AuthSettings{Mode: authModeTrustedHeaders})
+		}
+		return durable
+	}
+	return current
+}
+
 // authSettingsForOrigin uses the same provider generation as request admission.
 // Ingress origin checks otherwise run before authentication can observe a cutover.
 func (s *Server) authSettingsForOrigin(ctx context.Context) AuthSettings {

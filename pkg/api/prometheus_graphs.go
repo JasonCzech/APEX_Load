@@ -139,7 +139,7 @@ type prometheusMatrixSeries struct {
 }
 
 func (s *Server) handlePrometheusGraphs(w http.ResponseWriter, r *http.Request) {
-	settings := normalizePrometheusSettings(s.runner.GetSystemSettings().Prometheus)
+	settings := normalizePrometheusSettings(s.runner.GetSystemSettingsDurable().Prometheus)
 	configured := strings.TrimSpace(settings.BaseURL) != ""
 	if !settings.Enabled || !configured {
 		writeJSON(w, http.StatusOK, PrometheusGraphsResponse{

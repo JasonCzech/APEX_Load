@@ -348,6 +348,32 @@ func (s *Service) HandleGetBrowserRecording(w http.ResponseWriter, r *http.Reque
 func (s *Service) HandleListBrowserRecordings(w http.ResponseWriter, r *http.Request) {
 	projectID := s.authorizedProject(r, strings.TrimSpace(r.URL.Query().Get("project_id")))
 	sessions := s.Recording.List(projectID)
+	if s.ListPeerBrowserRecordings != nil {
+		if peerSessions := s.ListPeerBrowserRecordings(r.Context(), projectID); len(peerSessions) > 0 {
+			seen := make(map[string]struct{}, len(sessions))
+			for _, sess := range sessions {
+				if sess != nil && sess.ID != "" {
+					seen[sess.ID] = struct{}{}
+				}
+			}
+			for _, sess := range peerSessions {
+				if sess == nil || sess.ID == "" {
+					continue
+				}
+				if projectID != "" && normalizeProjectID(sess.ProjectID) != normalizeProjectID(projectID) {
+					continue
+				}
+				if _, dup := seen[sess.ID]; dup {
+					continue
+				}
+				seen[sess.ID] = struct{}{}
+				sessions = append(sessions, sess)
+			}
+			sort.SliceStable(sessions, func(i, j int) bool {
+				return sessions[i].StartedAt.After(sessions[j].StartedAt)
+			})
+		}
+	}
 	for index := range sessions {
 		sessions[index] = s.sanitizeBrowserRecordingSessionIfNeeded(r, sessions[index])
 	}

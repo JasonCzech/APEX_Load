@@ -1165,16 +1165,15 @@ func (tr *TestRunner) createTestWithIDAndTermAttempt(req CreateTestRequest, broa
 		slog.Warn("runtime credential provisioning journal cleanup deferred", "test_id", test.ID, "error", err)
 		tr.scheduleRuntimeOverrideSecretAttempt(runtimeSecretAttempt.ID, runtimeSecretAttempt.LeaseExpiresAt)
 	}
-	// The atomic create has committed. A lease loss from this point forward must
-	// not hide the newly allocated identity from an ordinary caller: return the
-	// exact committed snapshot, but leave installation/reconciliation to the new
-	// leader so this stale replica cannot resurrect state deleted by its successor.
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	// The atomic create has committed. Only an ended lease term skips local
+	// cache installation so a transient lease-read failure while local leadership
+	// still holds cannot hide the committed test from sequential/parallel plans.
+	if tr.executionLeaseTermEnded(leaseTerm) {
 		return cloneManagedTestForReadLocked(test), nil
 	}
 
 	tr.mu.Lock()
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	if tr.executionLeaseTermEnded(leaseTerm) {
 		tr.mu.Unlock()
 		return cloneManagedTestForReadLocked(test), nil
 	}

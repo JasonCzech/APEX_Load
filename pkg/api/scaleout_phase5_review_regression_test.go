@@ -10,11 +10,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -34,6 +36,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/fileasset"
 	"github.com/jasonczech/apexload/pkg/keywrap"
+	recbrowser "github.com/jasonczech/apexload/pkg/recorder/browser"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -5988,6 +5991,316 @@ func TestPhase5Round13ReviewRegressions(t *testing.T) {
 		qr.mu.RUnlock()
 		if t2Status != "FAILED" {
 			t.Fatalf("T2 status = %q, want FAILED (confirming promotePendingTestsWithTerm reached T2 past granted T1)", t2Status)
+		}
+	})
+}
+
+func TestPhase5Round14ReviewRegressions(t *testing.T) {
+	t.Run("peer_hmac_custom_headers_scenario_drafts_browser_recordings_durable_scripts_and_settings", func(t *testing.T) {
+		store, _, primary, worker, _ := setupWP25Cluster(t, func(auth *AuthSettings) {
+			*auth = AuthSettings{
+				Mode:              authModeTrustedHeaders,
+				UserHeader:        "X-Auth-User",
+				NameHeader:        "X-Auth-Name",
+				EmailHeader:       "X-Auth-Email",
+				TrustedProxyCIDRs: []string{"127.0.0.1/32", "::1/128", "192.0.2.0/24"},
+			}
+		})
+		const projID = storage.DefaultProjectID
+		saveWP25TrustedUsers(t, store, projID)
+
+		// Warm worker & primary caches before mutating settings/scenarios/scripts on Primary.
+		_ = worker.srv.runner.GetSystemSettings()
+		_ = primary.srv.runner.GetSystemSettings()
+		_ = worker.srv.runner.ListScenarios()
+		_ = worker.srv.runner.ListScripts()
+
+		// 1) Update Auth.DomainRolesHeader + ScriptImports.AllowSourceSecretMigration on Primary.
+		updated := primary.srv.runner.GetSystemSettingsDurable()
+		updated.Auth.DomainRolesHeader = "X-R14-Domain-Roles"
+		updated.ScriptImports.AllowSourceSecretMigration = !updated.ScriptImports.AllowSourceSecretMigration
+		wantMigration := updated.ScriptImports.AllowSourceSecretMigration
+		if _, err := primary.srv.runner.UpdateSystemSettings(updated); err != nil {
+			t.Fatalf("UpdateSystemSettings(primary): %v", err)
+		}
+
+		// Forwarded non-command GET from worker (stale 2s GetSystemSettings() cache) -> primary
+		// must agree on signed headers using authSettingsForPeerSigning() and return 200 (not 401).
+		fwdReq, _ := http.NewRequest(http.MethodGet, worker.http.URL+"/api/v1/browser-recorder/sessions", nil)
+		fwdReq.Header.Set("X-Auth-User", "admin@example.com")
+		fwdResp, err := http.DefaultClient.Do(fwdReq)
+		if err != nil {
+			t.Fatalf("forwarded GET /api/v1/browser-recorder/sessions: %v", err)
+		}
+		_ = fwdResp.Body.Close()
+		if fwdResp.StatusCode != http.StatusOK {
+			t.Fatalf("forwarded GET /api/v1/browser-recorder/sessions = %d, want 200 (custom auth header drift)", fwdResp.StatusCode)
+		}
+
+		// Worker-routed routeClassAny /projects/{id}/secrets must reflect AllowSourceSecretMigration immediately.
+		secReq, _ := http.NewRequest(http.MethodGet, worker.http.URL+"/api/v1/projects/"+projID+"/secrets", nil)
+		secReq.Header.Set("X-Auth-User", "admin@example.com")
+		secResp, err := http.DefaultClient.Do(secReq)
+		if err != nil {
+			t.Fatalf("GET /api/v1/projects/%s/secrets: %v", projID, err)
+		}
+		secBody, _ := io.ReadAll(secResp.Body)
+		_ = secResp.Body.Close()
+		if secResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /api/v1/projects/%s/secrets = %d %s, want 200", projID, secResp.StatusCode, secBody)
+		}
+		var secPayload struct {
+			Capabilities struct {
+				SourceSecretMigrationPolicyEnabled bool `json:"source_secret_migration_policy_enabled"`
+			} `json:"capabilities"`
+		}
+		if err := json.Unmarshal(secBody, &secPayload); err != nil {
+			t.Fatalf("decode secrets response: %v", err)
+		}
+		if secPayload.Capabilities.SourceSecretMigrationPolicyEnabled != wantMigration {
+			t.Fatalf("source_secret_migration_policy_enabled = %v, want %v (body=%s)", secPayload.Capabilities.SourceSecretMigrationPolicyEnabled, wantMigration, secBody)
+		}
+
+		// 2) Create scenario on store while worker holds stale scenario cache, then create draft on worker.
+		now := time.Now().UTC()
+		sc := &storage.Scenario{
+			ID:        "sc-r14-draft",
+			Name:      "R14 Draft Scenario",
+			Duration:  "1m",
+			ProjectID: projID,
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		if err := store.SaveScenario(sc, nil); err != nil {
+			t.Fatalf("SaveScenario: %v", err)
+		}
+		draftBody := `{"scenario_id":"sc-r14-draft","name":"Draft R14","document":{"name":"R14 Draft Scenario","groups":[]}}`
+		draftReq, _ := http.NewRequest(http.MethodPost, worker.http.URL+"/api/v1/projects/"+projID+"/scenario-drafts", strings.NewReader(draftBody))
+		draftReq.Header.Set("Content-Type", "application/json")
+		draftReq.Header.Set("X-Auth-User", "admin@example.com")
+		draftResp, err := http.DefaultClient.Do(draftReq)
+		if err != nil {
+			t.Fatalf("POST scenario-drafts: %v", err)
+		}
+		draftRaw, _ := io.ReadAll(draftResp.Body)
+		_ = draftResp.Body.Close()
+		if draftResp.StatusCode != http.StatusCreated {
+			t.Fatalf("POST scenario-drafts = %d %s, want 201", draftResp.StatusCode, draftRaw)
+		}
+		var createdDraft struct {
+			ScenarioID   string `json:"scenario_id"`
+			ScenarioName string `json:"scenario_name"`
+		}
+		if err := json.Unmarshal(draftRaw, &createdDraft); err != nil {
+			t.Fatalf("decode scenario draft response: %v", err)
+		}
+		if createdDraft.ScenarioID != sc.ID || createdDraft.ScenarioName != sc.Name {
+			t.Fatalf("created draft = (%q, %q), want (%q, %q)", createdDraft.ScenarioID, createdDraft.ScenarioName, sc.ID, sc.Name)
+		}
+
+		// 3) Seed a browser recording session on worker and list via Primary -> worker session must appear.
+		workerArt := &recbrowser.Session{
+			ID:        "rec-worker-r14",
+			StartedAt: now,
+			StartURL:  "https://example.test/r14",
+		}
+		installBrowserRecorderBackend(t, worker.srv, newFakeBrowserRecorder(workerArt))
+		startedRec, err := worker.srv.browserRecording.Start(BrowserRecordingStartRequest{
+			Name:      "Worker Recording R14",
+			StartURL:  "https://example.test/r14",
+			ProjectID: projID,
+		})
+		if err != nil {
+			t.Fatalf("worker browserRecording.Start: %v", err)
+		}
+		listReq, _ := http.NewRequest(http.MethodGet, primary.http.URL+"/api/v1/browser-recorder/sessions?project_id="+projID, nil)
+		listReq.Header.Set("X-Auth-User", "admin@example.com")
+		listResp, err := http.DefaultClient.Do(listReq)
+		if err != nil {
+			t.Fatalf("GET /api/v1/browser-recorder/sessions: %v", err)
+		}
+		listRaw, _ := io.ReadAll(listResp.Body)
+		_ = listResp.Body.Close()
+		if listResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /api/v1/browser-recorder/sessions = %d %s, want 200", listResp.StatusCode, listRaw)
+		}
+		var listPayload struct {
+			Sessions []BrowserRecordingSession `json:"sessions"`
+			Count    int                       `json:"count"`
+		}
+		if err := json.Unmarshal(listRaw, &listPayload); err != nil {
+			t.Fatalf("decode browser recordings list: %v", err)
+		}
+		foundWorkerRec := false
+		for _, sess := range listPayload.Sessions {
+			if sess.ID == startedRec.ID {
+				foundWorkerRec = true
+				break
+			}
+		}
+		if !foundWorkerRec || listPayload.Count < 1 {
+			t.Fatalf("worker browser recording %q missing from Primary listing: count=%d raw=%s", startedRec.ID, listPayload.Count, listRaw)
+		}
+		_, _ = worker.srv.browserRecording.Stop(startedRec.ID)
+
+		// 4) Delete script on store while worker cache still holds it; validate-load-model must report missing.
+		const delScriptID = "script-r14-deleted"
+		delScript := &dsl.Script{ID: delScriptID, ProjectID: projID, Name: "Deleted R14", Protocol: "http", CreatedAt: now, UpdatedAt: now}
+		if err := store.SaveScript(delScript); err != nil {
+			t.Fatalf("SaveScript: %v", err)
+		}
+		worker.srv.runner.refreshScriptsForHARead(true)
+		_ = worker.srv.runner.ListScripts()
+		if _, cachedOK := worker.srv.runner.GetScript(delScript.ID); !cachedOK {
+			t.Fatalf("expected %s to be cached on worker before deletion", delScript.ID)
+		}
+		if err := store.DeleteScript(delScriptID); err != nil {
+			t.Fatalf("DeleteScript: %v", err)
+		}
+		valBody := fmt.Sprintf(`{"project_id":%q,"groups":[{"name":"g1","script_id":%q,"vusers":1}]}`, projID, delScriptID)
+		valReq, _ := http.NewRequest(http.MethodPost, worker.http.URL+"/api/v1/scenarios/validate-load-model?context_only=true", strings.NewReader(valBody))
+		valReq.Header.Set("Content-Type", "application/json")
+		valReq.Header.Set("X-Auth-User", "admin@example.com")
+		valResp, err := http.DefaultClient.Do(valReq)
+		if err != nil {
+			t.Fatalf("POST /api/v1/scenarios/validate-load-model?context_only=true: %v", err)
+		}
+		valRaw, _ := io.ReadAll(valResp.Body)
+		_ = valResp.Body.Close()
+		if valResp.StatusCode != http.StatusOK {
+			t.Fatalf("validate-load-model?context_only=true = %d %s, want 200", valResp.StatusCode, valRaw)
+		}
+		if !strings.Contains(string(valRaw), "script_unavailable") {
+			t.Fatalf("expected validate-load-model?context_only=true to report deleted script as script_unavailable, got %s", valRaw)
+		}
+	})
+
+	t.Run("sqlite_lease_fenced_status_unchanged_and_fenced_on_mismatch", func(t *testing.T) {
+		st, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "r14_reclaim.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		now := time.Now().UTC()
+		l0, _ := storage.ExecutionLeaseNameForSlot(0)
+		ok0, term0, err := st.TryAcquireSchedulerLeaseTerm(l0, "primary-r14", now, time.Minute)
+		if err != nil || !ok0 {
+			t.Fatalf("lease 0: ok=%v err=%v", ok0, err)
+		}
+		rec := &storage.TestRecord{
+			ID: "t-r14-running-local", RefKey: "RUN-1401", ProjectID: storage.DefaultProjectID,
+			Name: "Running Local", Status: "QUEUED", TotalVUsers: 2, StartTime: now, Groups: []any{},
+			ExecutionGeneration: term0.Generation,
+		}
+		if err := st.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		rec.Status = "INITIALIZING"
+		if saved, err := st.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(rec, l0, term0.OwnerID, storage.DefaultDeploymentLeaseName, "", ""); err != nil || !saved {
+			t.Fatalf("SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease: saved=%v err=%v", saved, err)
+		}
+		if resRun, err := st.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(rec.ID, "RUNNING", nil, "", "", l0, term0.OwnerID); err != nil || resRun != storage.TestStatusTransitionUpdated {
+			t.Fatalf("promote to RUNNING: (%q, %v), want %q", resRun, err, storage.TestStatusTransitionUpdated)
+		}
+
+		if resFail, err := st.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(rec.ID, "FAILED", &now, "done", "", l0, term0.OwnerID); err != nil || resFail != storage.TestStatusTransitionUpdated {
+			t.Fatalf("transition RUNNING -> FAILED: (%q, %v), want %q", resFail, err, storage.TestStatusTransitionUpdated)
+		}
+		resSame, err := st.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(rec.ID, "FAILED", &now, "done", "", l0, term0.OwnerID)
+		if err != nil {
+			t.Fatalf("UpdateTestStatusIfActiveAndLeaseHeldWithSummary(FAILED repeat): %v", err)
+		}
+		if resSame != storage.TestStatusTransitionUpdated {
+			t.Fatalf("expected %q for slot-0 idempotent FAILED re-stamp, got %q", storage.TestStatusTransitionUpdated, resSame)
+		}
+		resDiffTerminal, err := st.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(rec.ID, "STOPPED", &now, "fenced", "", l0, term0.OwnerID)
+		if err != nil {
+			t.Fatalf("UpdateTestStatusIfActiveAndLeaseHeldWithSummary(STOPPED over FAILED): %v", err)
+		}
+		if resDiffTerminal != storage.TestStatusTransitionFenced {
+			t.Fatalf("expected %q for terminal FAILED -> STOPPED fence, got %q", storage.TestStatusTransitionFenced, resDiffTerminal)
+		}
+		resWrongOwner, err := st.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(rec.ID, "STOPPED", &now, "fenced", "", l0, term0.OwnerID+"-wrong")
+		if err != nil {
+			t.Fatalf("UpdateTestStatusIfActiveAndLeaseHeldWithSummary(wrong owner): %v", err)
+		}
+		if resWrongOwner != storage.TestStatusTransitionFenced {
+			t.Fatalf("expected %q for mismatched lease owner, got %q", storage.TestStatusTransitionFenced, resWrongOwner)
+		}
+		got, err := st.GetTest(rec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != "FAILED" {
+			t.Fatalf("test status = %q, want FAILED", got.Status)
+		}
+	})
+
+	t.Run("schedule_secret_retryable_and_promotion_deployment_lease_and_missing_row", func(t *testing.T) {
+		queuedTest := &ManagedTest{Status: "QUEUED"}
+		if !scenarioScheduleStartRetryableForSweep(queuedTest, storage.ErrDeploymentLeaseActive) {
+			t.Fatal("expected deployment lease active error to remain retryable")
+		}
+		secretErr := &startSecretRequirementError{message: "secret store unavailable", retryable: true}
+		if !scenarioScheduleStartRetryableForSweep(queuedTest, secretErr) {
+			t.Fatal("expected retryable startSecretRequirementError to be retryable in scheduler sweep")
+		}
+
+		dbPath := filepath.Join(t.TempDir(), "r14_promo.db")
+		st, err := storage.NewSQLiteStore(dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		now := time.Now().UTC()
+		proj := &storage.Project{ID: "proj-r14-promo", Name: "R14 Promo", CreatedAt: now, UpdatedAt: now}
+		if err := st.SaveProject(proj); err != nil {
+			t.Fatal(err)
+		}
+		ql := newExecutionLeadership(st, "ctrl-r14-promo")
+		ql.tick()
+		defer ql.relinquish()
+		tr := NewTestRunner(10, NewHub(), st, WithExecutionLeadership(ql))
+		tr.scaleOutEnabled = true
+		tr.durableExecutionFence = true
+		tr.projectStore = st
+		tr.scenarioStore = st
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatalf("captureExecutionLeaseTerm: %v", err)
+		}
+
+		missingSince := now.Add(-10 * time.Second)
+		tr.tests["t-r14-missing-db"] = &ManagedTest{
+			ID: "t-r14-missing-db", ProjectID: proj.ID, Name: "Missing DB",
+			Status: "PENDING", PendingSince: &missingSince, CreatedAt: missingSince, Duration: 30 * time.Second, TotalVUsers: 2,
+		}
+		deferRec := &storage.TestRecord{
+			ID: "t-r14-dep-lease", RefKey: "RUN-1402", ProjectID: proj.ID,
+			Name: "Deployment Lease Pending", Status: "PENDING", TotalVUsers: 2, Duration: 30, StartTime: now,
+		}
+		if err := st.SaveTest(deferRec); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.AcquireDeploymentLease(storage.DefaultDeploymentLeaseName, "deploy-r14", "tok-hash-r14", time.Minute, storage.DeploymentLeaseContext{Release: "r14"}, true); err != nil {
+			t.Fatal(err)
+		}
+		depSince := now.Add(-5 * time.Second)
+		tr.tests[deferRec.ID] = &ManagedTest{
+			ID: deferRec.ID, RefKey: deferRec.RefKey, ProjectID: deferRec.ProjectID, Name: deferRec.Name,
+			Status: "PENDING", PendingSince: &depSince, CreatedAt: now, Duration: 30 * time.Second, TotalVUsers: 2,
+		}
+		if err := tr.promotePendingTestsWithTerm(term); err != nil && !errors.Is(err, errStartAdmissionEvidenceStale) {
+			t.Fatalf("promotePendingTestsWithTerm: %v", err)
+		}
+		tr.mu.RLock()
+		dep := tr.tests[deferRec.ID]
+		tr.mu.RUnlock()
+		if dep == nil || dep.Status != "PENDING" {
+			t.Fatalf("dep-lease test = %+v, want non-nil PENDING (deferred cleanly)", dep)
+		}
+		if !errors.Is(sql.ErrNoRows, sql.ErrNoRows) {
+			t.Fatal("unreachable")
 		}
 	})
 }

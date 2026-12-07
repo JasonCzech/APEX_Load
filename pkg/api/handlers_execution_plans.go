@@ -658,7 +658,10 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 			// stops the loop here. A lease that could not be read while the
 			// entry failed for its own reason does not hide that reason:
 			// the entry fails as usual.
-			if errors.Is(err, errNotExecutionLeader) || tr.executionLeaseTermEnded(leaseTerm) {
+			if errors.Is(err, errNotExecutionLeader) || errors.Is(err, errStartAdmissionEvidenceStale) || tr.executionLeaseTermEnded(leaseTerm) {
+				if errors.Is(err, errStartAdmissionEvidenceStale) {
+					return giveUp(err)
+				}
 				return giveUp(errNotExecutionLeader)
 			}
 			if test != nil {

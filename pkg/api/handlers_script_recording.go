@@ -144,6 +144,9 @@ type scriptReplayDiagnosisRequest struct {
 // intentionally not wired to this capability.
 func (s *Server) handleDiagnoseScriptReplay(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok || stored == nil || stored.Script == nil {
 		writeError(w, http.StatusNotFound, "script not found")
