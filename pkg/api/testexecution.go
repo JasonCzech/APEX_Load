@@ -8211,7 +8211,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				}
 				tr.mu.Unlock()
 				if errors.Is(err, storage.ErrDeploymentLeaseActive) {
-					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, err.Error(), leaseTerm); deferErr != nil {
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, formatPendingPromotionDeferralReason(err.Error()), leaseTerm); deferErr != nil {
 						return deferErr
 					}
 					deferredPending[pendingID] = struct{}{}

@@ -2951,6 +2951,12 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	failedSnapshot.QueuePosition = 0
 	failedSnapshot.Error = message
 	failedSnapshot.EndedAt = cloneTimePtr(&now)
+	failedSnapshot.placementState = "completed"
+	failedSnapshot.grantSlot = 0
+	failedSnapshot.grantOwnerID = ""
+	failedSnapshot.grantGeneration = 0
+	failedSnapshot.grantID = ""
+	failedSnapshot.reservedVUsers = 0
 	slotID := ""
 	if current.TimeslotID != nil {
 		slotID = strings.TrimSpace(*current.TimeslotID)
@@ -2996,17 +3002,31 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 		tr.enqueueScheduledTestFailureRetry(test, now, message)
 		return true, retryErr
 	}
+	prevOwnerSlot := managedTestEffectiveOwnerSlot(current)
 	current.Status = "FAILED"
 	current.PendingSince = nil
 	current.PendingReason = ""
 	current.QueuePosition = 0
 	current.Error = message
 	current.EndedAt = cloneTimePtr(&now)
+	current.placementState = "completed"
+	current.grantSlot = 0
+	current.grantOwnerID = ""
+	current.grantGeneration = 0
+	current.grantID = ""
+	current.reservedVUsers = 0
+	ownerSlotChanged := managedTestEffectiveOwnerSlot(current) != prevOwnerSlot
 	if current.cancel != nil {
 		current.cancel()
 	}
 	tr.broadcastEvent("test_failed", cloneManagedTestLifecycleEvent(current))
 	compactTerminalManagedTestLocked(current)
+	if ownerSlotChanged && tr.fanoutStateChanged != nil {
+		hook := tr.fanoutStateChanged
+		tr.mu.Unlock()
+		hook()
+		tr.mu.Lock()
+	}
 	return true, releaseErr
 }
 

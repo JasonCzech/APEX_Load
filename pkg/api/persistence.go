@@ -970,6 +970,7 @@ func (tr *TestRunner) applyRunChangesLocked(reader runChangeLogReader) (bool, er
 			return false, nil
 		}
 	}
+	readSeq := tr.grantStateSeq.Load()
 	records, err := reader.GetTestsByIDs(ids)
 	if err != nil {
 		return false, err
@@ -978,7 +979,14 @@ func (tr *TestRunner) applyRunChangesLocked(reader runChangeLogReader) (bool, er
 	// A run whose row is gone (a delete entry, or a row deleted after its
 	// upsert entry) goes through the vanished-run handling; the by-id read
 	// is the confirmation.
-	deferred, err := tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{limitDeletes: true, deleteCandidates: requested, missingConfirmed: true, readRefresh: true},
+	deferred, err := tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{
+		limitDeletes:        true,
+		deleteCandidates:    requested,
+		missingConfirmed:    true,
+		readRefresh:         true,
+		grantStateReadSeq:   readSeq,
+		hasGrantStateReadSeq: true,
+	},
 		leaderAtStart, tr.currentExecutionFenceToken())
 	if err != nil {
 		return false, err
@@ -1022,6 +1030,7 @@ func (tr *TestRunner) reloadStoredTestSnapshotWithScopeLocked(activeOnly bool, r
 		// whatever changed while this replica led: the next refresh reloads in full.
 		tr.runChangeSync = runChangeCursor{}
 	}
+	readSeq := tr.grantStateSeq.Load()
 	var records []*storage.TestRecord
 	var err error
 	if lister, ok := tr.testStore.(activeTestRecordLister); activeOnly && ok {
@@ -1040,7 +1049,13 @@ func (tr *TestRunner) reloadStoredTestSnapshotWithScopeLocked(activeOnly bool, r
 			return nil, err
 		}
 	}
-	return tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{limitDeletes: activeOnly, deleteCandidates: staleActive, readRefresh: readRefresh}, leaderAtStart, executionFenceAtStart)
+	return tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{
+		limitDeletes:        activeOnly,
+		deleteCandidates:    staleActive,
+		readRefresh:         readRefresh,
+		grantStateReadSeq:   readSeq,
+		hasGrantStateReadSeq: true,
+	}, leaderAtStart, executionFenceAtStart)
 }
 
 // storedTestApplyScope says which in-memory runs an applied snapshot may
@@ -1055,7 +1070,9 @@ type storedTestApplyScope struct {
 	missingConfirmed bool
 	// readRefresh updates foreign-slot/follower views while preserving the
 	// local leader's in-memory state for runs owned by its own execution slot.
-	readRefresh bool
+	readRefresh          bool
+	grantStateReadSeq    uint64
+	hasGrantStateReadSeq bool
 }
 
 // applyStoredTestRecordsLocked applies a durable snapshot of runs to the
@@ -1112,7 +1129,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			}
 			continue
 		}
-		decision := tr.storedTestReloadDecisionLocked(record, executionFenceAtStart)
+		decision := tr.storedTestReloadDecisionLockedWithScope(record, executionFenceAtStart, scope)
 		tr.mu.RUnlock()
 		liveLocally, pendingStopProof := decision.liveLocally, decision.pendingStopProof
 		passiveOperationInFlight, reuseReplicaState, retryHydration := decision.passiveOperationInFlight, decision.reuseReplicaState, decision.retryHydration
@@ -1167,7 +1184,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			continue
 		}
 		if currentOK && current != nil && (liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || current.passiveOperationToken != "" ||
-			runAdoptionPassInFlightLocked(current) || staleStoredTestRead(current, record)) {
+			runAdoptionPassInFlightLocked(current) || staleOrInFlightGrantRead(current, record, scope)) {
 			// A Phase A pass owns the object, or the row predates a newer term
 			// recorded on it: read it again later, never apply or replace now.
 			tr.mu.Unlock()
@@ -1350,6 +1367,10 @@ type storedTestReloadDecision struct {
 // storedTestReloadDecisionLocked decides how a reload treats record. The caller
 // holds tr.mu (read or write).
 func (tr *TestRunner) storedTestReloadDecisionLocked(record *storage.TestRecord, executionFence string) storedTestReloadDecision {
+	return tr.storedTestReloadDecisionLockedWithScope(record, executionFence, storedTestApplyScope{})
+}
+
+func (tr *TestRunner) storedTestReloadDecisionLockedWithScope(record *storage.TestRecord, executionFence string, scope storedTestApplyScope) storedTestReloadDecision {
 	existing, ok := tr.tests[record.ID]
 	liveLocally := ok && liveTestRuntimeForExecutionEpoch(existing, tr.durableExecutionFence, executionFence)
 	sameIdentity := ok && sameStoredTestIdentity(existing, record)
@@ -1359,7 +1380,7 @@ func (tr *TestRunner) storedTestReloadDecisionLocked(record *storage.TestRecord,
 	// on the object, are left alone like a passive operation's run: neither
 	// hydrated nor reconciled, and read again by a later refresh.
 	passiveOperationInFlight := (sameIdentity && existing.passiveOperationToken != "") ||
-		runAdoptionPassInFlightLocked(existing) || staleStoredTestRead(existing, record)
+		runAdoptionPassInFlightLocked(existing) || staleOrInFlightGrantRead(existing, record, scope)
 	priorEpochPassiveFence := sameIdentity && passiveExecutionFenceReleasable(existing) && existing.executionFence != "" && existing.executionFence != executionFence
 	lostTermFence := sameIdentity && lostTermExecutionFence(existing, executionFence)
 	foreignConfigChanged := sameIdentity && !tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record)) && !isTerminalTestStatus(record.Status) && foreignSlotCachedTestConfigStale(existing, record)
@@ -1465,6 +1486,40 @@ func sameStoredTestIdentity(test *ManagedTest, record *storage.TestRecord) bool 
 func staleStoredTestRead(test *ManagedTest, record *storage.TestRecord) bool {
 	return test != nil && record != nil && test.ID == record.ID &&
 		record.ExecutionGeneration < test.durableExecutionGeneration && sameStoredTestIncarnation(test, record)
+}
+
+func stalePreGrantStoredTestRead(current *ManagedTest, record *storage.TestRecord, readSeq uint64) bool {
+	if current == nil || record == nil {
+		return false
+	}
+	if !sameStoredTestIdentity(current, record) || isTerminalTestStatus(record.Status) {
+		return false
+	}
+	recPS := recordEffectivePlacementState(record)
+	recGrant := strings.TrimSpace(record.GrantID)
+	if recPS == "granted" && recGrant != "" && strings.TrimSpace(current.grantID) != recGrant && slices.Contains(current.grantHistory, recGrant) {
+		return true
+	}
+	if managedTestEffectivePlacementState(current) != "granted" || strings.TrimSpace(current.grantID) == "" {
+		return false
+	}
+	if (recPS == "" || recPS == "unbound" || recPS == "bound_idle") && recGrant == "" {
+		return readSeq < current.grantStateSeq
+	}
+	return false
+}
+
+func staleOrInFlightGrantRead(current *ManagedTest, record *storage.TestRecord, scope storedTestApplyScope) bool {
+	if staleStoredTestRead(current, record) {
+		return true
+	}
+	if !sameStoredTestIdentity(current, record) || isTerminalTestStatus(record.Status) {
+		return false
+	}
+	if current.inFlightGrantReservationVUsers > 0 {
+		return true
+	}
+	return scope.hasGrantStateReadSeq && stalePreGrantStoredTestRead(current, record, scope.grantStateReadSeq)
 }
 
 // sameStoredTestIncarnation is sameStoredTestIdentity without the execution
@@ -1672,6 +1727,9 @@ func preserveLastGrantIDLocked(next, prev *ManagedTest, record *storage.TestReco
 	}
 	next.grantHistory = append([]string(nil), history...)
 	next.lastGrantID = history[len(history)-1]
+	if prev.grantStateSeq > next.grantStateSeq {
+		next.grantStateSeq = prev.grantStateSeq
+	}
 	recordObservedGrantIDLocked(next, record.GrantID)
 }
 

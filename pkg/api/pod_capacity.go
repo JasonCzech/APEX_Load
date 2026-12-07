@@ -182,6 +182,10 @@ func (tr *TestRunner) requeueBeforePodWork(test *ManagedTest, reason string, gen
 		tr.mu.Unlock()
 		return fmt.Errorf("test changed before capacity queue transition")
 	}
+	priorGrantID := strings.TrimSpace(test.grantID)
+	if priorGrantID == "" {
+		priorGrantID = strings.TrimSpace(test.lastGrantID)
+	}
 	if test.cancel != nil {
 		test.cancel()
 		test.cancel = nil
@@ -195,9 +199,24 @@ func (tr *TestRunner) requeueBeforePodWork(test *ManagedTest, reason string, gen
 		test.priorPendingSince = nil
 	}
 	err := tr.markTestPendingLockedWithExpectedTerm(test, reason, &executionLeaseTerm{ownerID: owner, generation: generation})
+	if err == nil {
+		test.grantSlot = 0
+		test.grantOwnerID = ""
+		test.grantGeneration = 0
+		test.grantID = ""
+		test.reservedVUsers = 0
+		if test.durableExecutionGeneration > 0 || test.executionSlot >= 1 {
+			test.placementState = "bound_idle"
+		} else {
+			test.placementState = "unbound"
+		}
+	}
 	tr.mu.Unlock()
-	if err == nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
-		tr.notifyPrimaryPromotionWake(test.ID, "requeue_before_pod_work")
+	if err == nil {
+		tr.notifyFanoutStateChanged()
+		if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
+			tr.notifyPrimaryPromotionWakeWithGrantDetails(test.ID, priorGrantID, "post_shakeout_pending", "pod", reason, "")
+		}
 	}
 	return err
 }

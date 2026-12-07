@@ -610,12 +610,17 @@ func (s *Server) ensureManagedTestHydratedForCommand(idOrRef string) error {
 	s.runner.mu.RLock()
 	resolved := s.runner.resolveRefKeyLocked(id)
 	existing := s.runner.tests[resolved]
-	inWindowOnSlot := existing != nil && managedTestEffectivePlacementState(existing) == "in_window" && existing.executionSlot == s.runner.runnerExecutionSlot()
+	inWindowOnSlot := existing != nil &&
+		!strings.EqualFold(strings.TrimSpace(existing.Status), "PENDING") &&
+		!strings.EqualFold(strings.TrimSpace(existing.Status), "QUEUED") &&
+		managedTestEffectivePlacementState(existing) == "in_window" &&
+		existing.executionSlot == s.runner.runnerExecutionSlot()
 	s.runner.mu.RUnlock()
 
 	if inWindowOnSlot {
 		return nil
 	}
+	readSeq := s.runner.grantStateSeq.Load()
 	record, err := s.store.GetTest(resolved)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -630,7 +635,12 @@ func (s *Server) ensureManagedTestHydratedForCommand(idOrRef string) error {
 	defer s.runner.testReloadMu.Unlock()
 	_, err = s.runner.applyStoredTestRecordsLocked(
 		[]*storage.TestRecord{record},
-		storedTestApplyScope{limitDeletes: true, readRefresh: true},
+		storedTestApplyScope{
+			limitDeletes:        true,
+			readRefresh:         true,
+			grantStateReadSeq:   readSeq,
+			hasGrantStateReadSeq: true,
+		},
 		s.runner.holdsExecutionLeadership(),
 		s.runner.currentExecutionFenceToken(),
 	)

@@ -378,6 +378,7 @@ func (tr *TestRunner) refreshTestProjectionFromStore(id string) {
 	if tr == nil || tr.testStore == nil || strings.TrimSpace(id) == "" {
 		return
 	}
+	readSeq := tr.grantStateSeq.Load()
 	rec, err := tr.testStore.GetTest(id)
 	if err != nil || rec == nil {
 		return
@@ -386,7 +387,12 @@ func (tr *TestRunner) refreshTestProjectionFromStore(id string) {
 	defer tr.testReloadMu.Unlock()
 	_, _ = tr.applyStoredTestRecordsLocked(
 		[]*storage.TestRecord{rec},
-		storedTestApplyScope{limitDeletes: true, readRefresh: true},
+		storedTestApplyScope{
+			limitDeletes:        true,
+			readRefresh:         true,
+			grantStateReadSeq:   readSeq,
+			hasGrantStateReadSeq: true,
+		},
 		tr.holdsExecutionLeadership(),
 		tr.currentExecutionFenceToken(),
 	)
@@ -888,6 +894,7 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			cur.grantOwnerID = candidate.OwnerID
 			cur.grantGeneration = candidate.Generation
 			cur.grantID = grantID
+			cur.grantStateSeq = tr.grantStateSeq.Add(1)
 			recordObservedGrantIDLocked(cur, grantID)
 			cur.StartAuthorization = cloneQueuedStartAuthorization(grantAuth)
 			if startedSubj != "" {
@@ -1696,7 +1703,10 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		return resp
 	}
 	curPS := managedTestEffectivePlacementState(test)
-	if curPS == "in_window" && test.executionSlot == req.GrantSlot {
+	if curPS == "in_window" && test.executionSlot == req.GrantSlot &&
+		!strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
+		!strings.EqualFold(strings.TrimSpace(test.Status), "QUEUED") &&
+		(strings.TrimSpace(test.lastGrantID) == "" || strings.TrimSpace(test.lastGrantID) == req.GrantID) {
 		// Idempotent replay of an already-accepted grant on this worker slot.
 		curStatus := test.Status
 		tr.mu.RUnlock()
@@ -2287,7 +2297,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			case retryableStartSecretRequirement(failureErr):
 				pendingReason = pendingSecretRequirementsReasonPrefix + " " + failureErr.Error()
 			default:
-				pendingReason = failureErr.Error()
+				pendingReason = formatPendingPromotionDeferralReason(failureErr.Error())
 			}
 			if isTerminalPendingRemotePromotionError(failureErr) {
 				terminalWakeErr = failureErr.Error()
@@ -2994,7 +3004,7 @@ func (s *Server) sweepExpiredPrimaryGrants(ctx context.Context) {
 							s.runner.mu.Lock()
 							latest := s.runner.tests[row.testID]
 							if latest == latestCur && strings.EqualFold(strings.TrimSpace(latest.Status), "QUEUED") {
-								pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(latest, "re-queuing scheduled run after worker slot lease expiry", &primaryTerm)
+								pendingErr = s.runner.markTestPendingLockedWithExpectedTerm(latest, formatPendingPromotionDeferralReason("re-queuing scheduled run after worker slot lease expiry"), &primaryTerm)
 							}
 							s.runner.mu.Unlock()
 							if pendingErr != nil {

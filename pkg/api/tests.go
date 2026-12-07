@@ -298,6 +298,7 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	if tr.testStore == nil {
 		return nil, false
 	}
+	readSeq := tr.grantStateSeq.Load()
 	record, err := tr.testStore.GetTest(resolvedID)
 	if err != nil || record == nil {
 		return nil, false
@@ -306,10 +307,12 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 		tr.mu.Lock()
 		current := tr.tests[record.ID]
 		ownedSlot := tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record))
-		stale := (!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && (terminalOwnSlotMetadataStale(current, record) || ownSlotNonRunningPlacementStale(current, record)))
+		preGrantRead := current != nil && sameStoredTestIdentity(current, record) && !isTerminalTestStatus(record.Status) &&
+			(current.inFlightGrantReservationVUsers > 0 || stalePreGrantStoredTestRead(current, record, readSeq))
+		stale := !preGrantRead && ((!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && (terminalOwnSlotMetadataStale(current, record) || ownSlotNonRunningPlacementStale(current, record))))
 		if same := sameStoredTestIdentity(current, record); (same && !stale) || cachedRunOutranksStoredReadForSlot(current, record, ownedSlot) {
-			bindingChanged := same && applyStoredCapacityBindingLocked(current, record)
-			if same && !stringPtrEqual(current.FolderID, record.FolderID) {
+			bindingChanged := same && !preGrantRead && applyStoredCapacityBindingLocked(current, record)
+			if same && !preGrantRead && !stringPtrEqual(current.FolderID, record.FolderID) {
 				current.FolderID = cloneStringPtr(record.FolderID)
 			}
 			cloned := tr.cloneTestSnapshotLocked(current, includeHistory)
@@ -355,11 +358,13 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	ownerSlotChanged := false
 	ownedRecordSlot := tr.ownsExecutionSlot(record.ExecutionSlot)
 	ownedSlot := tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record))
-	stale := (!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && (terminalOwnSlotMetadataStale(current, record) || ownSlotNonRunningPlacementStale(current, record)))
+	preGrantRead := current != nil && sameStoredTestIdentity(current, record) && !isTerminalTestStatus(record.Status) &&
+		(current.inFlightGrantReservationVUsers > 0 || stalePreGrantStoredTestRead(current, record, readSeq))
+	stale := !preGrantRead && ((!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && (terminalOwnSlotMetadataStale(current, record) || ownSlotNonRunningPlacementStale(current, record))))
 	if same := sameStoredTestIdentity(current, record); (same && !stale) || cachedRunOutranksStoredReadForSlot(current, record, ownedSlot) {
 		canonical = current
-		bindingChanged = same && applyStoredCapacityBindingLocked(current, record)
-		if same && !stringPtrEqual(current.FolderID, record.FolderID) {
+		bindingChanged = same && !preGrantRead && applyStoredCapacityBindingLocked(current, record)
+		if same && !preGrantRead && !stringPtrEqual(current.FolderID, record.FolderID) {
 			current.FolderID = cloneStringPtr(record.FolderID)
 		}
 	} else if current == nil || (current.cancel == nil && current.executionCtx == nil && (!ownedRecordSlot || !runAdoptionPassInFlightLocked(current))) {

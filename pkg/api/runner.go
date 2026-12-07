@@ -223,6 +223,7 @@ type TestRunner struct {
 	metricSLALiveCache *metricSLALiveCache
 	// telemetrySegmentMu serializes telemetry policy changes (TEL-B).
 	telemetrySegmentMu sync.Mutex
+	grantStateSeq      atomic.Uint64
 	// Run drivers register under mu before dispatch and stay owned through terminal finalization.
 	executionWorkerMu      sync.Mutex
 	executionWorkers       int
@@ -861,6 +862,7 @@ type ManagedTest struct {
 	grantID                        string
 	lastGrantID                    string
 	grantHistory                   []string
+	grantStateSeq                  uint64
 	reservedVUsers                 int
 	inFlightGrantReservationVUsers int
 	pendingGrantAcceptance         *storage.TestStartGrantAcceptance
