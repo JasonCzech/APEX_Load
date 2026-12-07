@@ -19,6 +19,8 @@ import type { ManagementSource, Source } from './RunMonitorTimeline'
 import { request } from '../hooks/apiClient'
 import { useMonitoringCapabilitiesQuery } from './useMonitoringCapabilities'
 import type { MonitoringCollectorListResponse } from '../types'
+import { settingsHref } from './settingsNavigation'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 
 // The Prometheus source fields render only for a prometheus-query source, so
 // they load on use.
@@ -31,29 +33,88 @@ const emptySource = (): Source => ({ project_id: '', id: '', name: '', revision:
 const sourcePacks = ['linux-hosts', 'go-runtime', 'prometheus', 'ssh-linux', 'otel-metrics', 'jmx', 'jdbc', 'cloudwatch', 'azure-monitor', 'dynatrace', 'prometheus-query', 'elastic']
 const sourcesPath = (project: string) => `/projects/${encodeURIComponent(project)}/monitor-sources`
 
+function buildSourceDraftForPack(base: Source, nextPack: string, projectId?: string): Source {
+  const interval_seconds = nextPack === 'elastic'
+    ? 10
+    : nextPack === 'prometheus-query'
+      ? 30
+      : nextPack === 'dynatrace'
+        ? 60
+        : ['cloudwatch', 'azure-monitor'].includes(nextPack)
+          ? Math.max(60, base.interval_seconds)
+          : ['servicebus-runtime', 'solace-semp'].includes(nextPack)
+            ? Math.max(30, base.interval_seconds)
+            : nextPack === 'kafka-offsets'
+              ? Math.max(10, base.interval_seconds)
+              : base.interval_seconds
+  return {
+    ...base,
+    pack: nextPack,
+    destination: '',
+    credential_ref: '',
+    collector_public_key: '',
+    connection_id: undefined,
+    executor_mode: ['dynatrace', 'prometheus-query', 'elastic'].includes(nextPack) ? 'direct' : undefined,
+    appdynamics: undefined,
+    elastic: nextPack === 'elastic' && projectId ? emptyElasticSelection(projectId) : undefined,
+    dynatrace: nextPack === 'dynatrace' ? emptyDynatraceSelection() : undefined,
+    prometheus: nextPack === 'prometheus-query' ? emptyPrometheusSelection() : undefined,
+    management_scope: nextPack === 'solace-semp'
+      ? newSolaceScope()
+      : nextPack === 'servicebus-runtime'
+        ? newServiceBusScope()
+        : nextPack === 'kafka-offsets'
+          ? newKafkaScope()
+          : undefined,
+    management_identity: nextPack === 'solace-semp'
+      ? newSolaceIdentity()
+      : nextPack === 'servicebus-runtime'
+        ? newServiceBusIdentity()
+        : nextPack === 'kafka-offsets'
+          ? newKafkaIdentity()
+          : undefined,
+    interval_seconds,
+  }
+}
 
 export function RunMonitorSources({
   projectId,
   canManage = false,
   showEnableHint = false,
   currentHash,
+  requestedPack,
   onSummaryChange,
+  onPackBindingsChange,
 }: {
   projectId?: string
   canManage?: boolean
   /** Tell an administrator how the project gate is enabled. */
   showEnableHint?: boolean
   currentHash?: string
-  onSummaryChange?: (summary: { status: 'no-project' | 'checking' | 'disabled' | 'enabled' | 'error'; sourceCount: number; collectorCount: number; error?: string }) => void
+  requestedPack?: { pack: string; nonce: number } | null
+  onSummaryChange?: (summary: {
+    status: 'no-project' | 'checking' | 'disabled' | 'enabled' | 'error'
+    sourceCount: number
+    collectorCount: number
+    error?: string
+  }) => void
+  onPackBindingsChange?: (bindings: { configuredPacks: string[]; enabledMessagingPacks: string[] }) => void
 }) {
   const onSummaryChangeRef = useRef(onSummaryChange)
   onSummaryChangeRef.current = onSummaryChange
+  const onPackBindingsChangeRef = useRef(onPackBindingsChange)
+  onPackBindingsChangeRef.current = onPackBindingsChange
   const { capabilities, error: capabilitiesError, retry: retryCapabilities } = useMonitoringCapabilitiesQuery(projectId)
   const enabled = capabilities?.monitoring_enabled === true
   const kafkaManagementAvailable = capabilities?.messaging_management_enabled === true && capabilities.messaging_management_packs?.includes('kafka-offsets') === true
   const serviceBusManagementAvailable = serviceBusSourceAvailable(capabilities)
   const solaceManagementAvailable = solaceSourceAvailable(capabilities)
-  const availablePacks = [...sourcePacks, ...(kafkaManagementAvailable ? ['kafka-offsets'] : []), ...(serviceBusManagementAvailable ? ['servicebus-runtime'] : []), ...(solaceManagementAvailable ? ['solace-semp'] : [])]
+  const enabledMessagingPacks = [
+    ...(kafkaManagementAvailable ? ['kafka-offsets'] : []),
+    ...(serviceBusManagementAvailable ? ['servicebus-runtime'] : []),
+    ...(solaceManagementAvailable ? ['solace-semp'] : []),
+  ]
+  const availablePacks = [...sourcePacks, ...enabledMessagingPacks]
   const [sources, setSources] = useState<Source[]>([])
   const [collectors, setCollectors] = useState<MonitoringCollectorListResponse['collectors']>([])
   const [sourcesSettled, setSourcesSettled] = useState(false)
@@ -64,9 +125,19 @@ export function RunMonitorSources({
   const [refresh, setRefresh] = useState(0)
   const [sourceValidation, setSourceValidation] = useState('')
   const operation = useRef<AbortController | undefined>(undefined)
+  const nameInputRef = useRef<HTMLInputElement>(null)
+  const handledPackNonceRef = useRef<number | null>(null)
   useEffect(() => {
     operation.current?.abort(); setDraft(emptySource()); setCollectors([]); setSourcesSettled(false); setFetchError(''); setError(''); setBusy(false)
   }, [projectId])
+  useEffect(() => {
+    if (!requestedPack || requestedPack.nonce === handledPackNonceRef.current) return
+    if (!enabled || !projectId || !canManage) return
+    handledPackNonceRef.current = requestedPack.nonce
+    setDraft(buildSourceDraftForPack(emptySource(), requestedPack.pack, projectId))
+    setError('')
+    nameInputRef.current?.focus()
+  }, [canManage, enabled, projectId, requestedPack])
   useEffect(() => {
     const c = new AbortController(); setSources([])
     if (enabled && projectId) {
@@ -94,9 +165,21 @@ export function RunMonitorSources({
   const sourceError = capabilitiesError || fetchError
   const sourceCount = sources.length
   const collectorCount = collectors.length
+  const configuredPacksKey = sources.map(source => source.pack).sort().join('|')
+  const messagingPacksKey = enabledMessagingPacks.join('|')
   useEffect(() => {
-    onSummaryChangeRef.current?.({ status: sourceStatus, sourceCount, collectorCount, ...(sourceError ? { error: sourceError } : {}) })
+    onSummaryChangeRef.current?.({
+      status: sourceStatus,
+      sourceCount,
+      collectorCount,
+      ...(sourceError ? { error: sourceError } : {}),
+    })
   }, [collectorCount, sourceCount, sourceError, sourceStatus])
+  useEffect(() => {
+    const configuredPacks = configuredPacksKey ? Array.from(new Set(configuredPacksKey.split('|'))) : []
+    const enabledPacks = messagingPacksKey ? messagingPacksKey.split('|') : []
+    onPackBindingsChangeRef.current?.({ configuredPacks, enabledMessagingPacks: enabledPacks })
+  }, [configuredPacksKey, messagingPacksKey])
   if (projectId && capabilitiesError) {
     return (
       <div className="monitor-body">
@@ -105,7 +188,28 @@ export function RunMonitorSources({
       </div>
     )
   }
-  if (!enabled || !projectId) return <div className="monitor-body"><p className="monitor-hint">Run-bound monitoring is not enabled for this project.{showEnableHint && <> It is enabled per project in the controller configuration (<code>APEXLOAD_RUN_MONITOR_PROJECTS</code>).</>}</p></div>
+  if (!enabled || !projectId) {
+    return (
+      <div className="monitor-body">
+        <p className="monitor-hint">
+          Run-bound monitoring is not enabled for this project.
+          {showEnableHint && <> It is enabled per project in the controller configuration (<code>APEXLOAD_RUN_MONITOR_PROJECTS</code>).</>}
+        </p>
+        {projectId && (
+          <div className="monitor-inline-link-row">
+            {showEnableHint && (
+              <a className="related-link" href={settingsHref('platform', currentHash ?? '')}>
+                Controller settings
+              </a>
+            )}
+            <a className="related-link" href={preserveWorkspaceScopeHref('#/docs?guide=user-guide&article=monitoring-governance', currentHash ?? '')}>
+              Monitoring governance guide
+            </a>
+          </div>
+        )}
+      </div>
+    )
+  }
   const savedDraftSource = sources.find(source => source.id === draft.id && source.pack === draft.pack)
   const savedManagementSource = savedDraftSource ? managementSource(savedDraftSource) : undefined
   // Direct packs query their own connection; every other pack runs on a collector.
@@ -151,10 +255,10 @@ export function RunMonitorSources({
     )}
     {canManage && <fieldset disabled={busy}>
       <legend>{draft.id ? 'Edit source' : 'New source'}</legend>
-      <label>Name (required)<input value={draft.name} maxLength={256} required aria-required="true" onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
+      <label>Name (required)<input ref={nameInputRef} value={draft.name} maxLength={256} required aria-required="true" onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
       <label>Collector{needsCollector ? ' (required)' : ''}<select disabled={!needsCollector || collectors.length === 0} required={needsCollector} aria-required={needsCollector || undefined} value={draft.collector_id} onChange={e => setDraft({ ...draft, collector_id: e.target.value })}><option value="">{needsCollector && collectors.length === 0 ? 'No collector registered' : 'Select a collector'}</option>{collectors.map(c => <option key={c.id} value={c.id}>{c.name} · {c.health}</option>)}</select></label>
       {needsCollector && collectors.length === 0 && <p className="run-monitor-empty-collector" role="status">No collector is registered for this project, and this pack runs on one. <button type="button" className="btn btn-ghost btn-sm" onClick={showCollectors}>Go to Collectors</button></p>}
-      <label>Pack<select value={draft.pack} onChange={e => setDraft({ ...draft, pack: e.target.value, destination: '', credential_ref: '', collector_public_key: '', connection_id: undefined, executor_mode: ['dynatrace', 'prometheus-query', 'elastic'].includes(e.target.value) ? 'direct' : undefined, appdynamics: undefined, elastic: e.target.value === 'elastic' ? emptyElasticSelection(projectId) : undefined, dynatrace: e.target.value === 'dynatrace' ? emptyDynatraceSelection() : undefined, prometheus: e.target.value === 'prometheus-query' ? emptyPrometheusSelection() : undefined, management_scope: e.target.value === 'solace-semp' ? newSolaceScope() : e.target.value === 'servicebus-runtime' ? newServiceBusScope() : e.target.value === 'kafka-offsets' ? newKafkaScope() : undefined, management_identity: e.target.value === 'solace-semp' ? newSolaceIdentity() : e.target.value === 'servicebus-runtime' ? newServiceBusIdentity() : e.target.value === 'kafka-offsets' ? newKafkaIdentity() : undefined, interval_seconds: e.target.value === 'elastic' ? 10 : e.target.value === 'prometheus-query' ? 30 : ['dynatrace'].includes(e.target.value) ? 60 : ['cloudwatch', 'azure-monitor'].includes(e.target.value) ? Math.max(60, draft.interval_seconds) : ['servicebus-runtime', 'solace-semp'].includes(e.target.value) ? Math.max(30, draft.interval_seconds) : e.target.value === 'kafka-offsets' ? Math.max(10, draft.interval_seconds) : draft.interval_seconds })}>{!availablePacks.includes(draft.pack) && <option value={draft.pack} disabled>{draft.pack} (configured management pack)</option>}{availablePacks.map(p => <option key={p}>{p}</option>)}</select></label>
+      <label>Pack<select value={draft.pack} onChange={e => setDraft(current => buildSourceDraftForPack(current, e.target.value, projectId))}>{!availablePacks.includes(draft.pack) && <option value={draft.pack} disabled>{draft.pack} (configured management pack)</option>}{availablePacks.map(p => <option key={p}>{p}</option>)}</select></label>
       {!['linux-hosts', 'go-runtime', 'dynatrace', 'prometheus-query', 'elastic'].includes(draft.pack) && <label>Approved destination<input type={['kafka-offsets', 'servicebus-runtime', 'solace-semp'].includes(draft.pack) ? 'text' : 'url'} value={draft.destination ?? ''} onChange={e => setDraft({ ...draft, destination: e.target.value })} /></label>}
       <label>Dependency identity<input value={draft.service ?? ''} maxLength={128} onChange={e => setDraft({ ...draft, service: e.target.value })} /><small>Exact dependency label used to link collected evidence.</small></label>
       {['ssh-linux', 'jmx', 'jdbc'].includes(draft.pack) && <>

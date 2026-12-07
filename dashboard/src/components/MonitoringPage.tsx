@@ -3,6 +3,7 @@ import AnalysisWorkspace from './AnalysisWorkspace'
 import { ApiError, request } from '../hooks/apiClient'
 import { formatDateTime } from '../utils/dateTime'
 import { RunMonitorSources } from './RunMonitoring'
+import { buildAPMProfileRowModel, buildMonitorPackRowModel, type TelemetryCatalogAction } from './telemetryCatalogModel'
 import ThresholdIncidentPanel from './ThresholdIncidentPanel'
 import type { IncidentHealth } from './thresholdIncidentModel'
 import { readCalendarPreferences, saveCalendarPreferences, requestMonitoringTabFocus } from './monitoringWorkspaceModel'
@@ -85,11 +86,10 @@ const MONITOR_CATEGORY_SUBTITLES: Record<MonitorCategoryId, string> = {
   schedules: 'Scheduled run calendar, capacity reservations, and scheduler health',
 }
 
-function monitorPackStatusLabel(status: string): string {
-  if (status === 'supported') return 'Native support'
-  if (status === 'preview') return 'Preview'
-  if (status === 'integration_contract') return 'Integration contract'
-  return status || 'Unknown'
+function sameStringList(left?: readonly string[], right?: readonly string[]): boolean {
+  const a = left ?? []
+  const b = right ?? []
+  return a.length === b.length && a.every((item, index) => item === b[index])
 }
 
 function monitoringFallbackHash(locationHash: string, categoryId: MonitorCategoryId): string {
@@ -516,6 +516,22 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
   const highlightTimerRef = useRef<number | null>(null)
   const pendingJumpCardRef = useRef<{ cardId: string; categoryId: MonitorCategoryId } | null>(null)
   const [childSummaries, setChildSummaries] = useState<ChildPanelSummaries>({})
+  const [sourcePackBindings, setSourcePackBindings] = useState<{ configuredPacks: string[]; enabledMessagingPacks: string[] }>({
+    configuredPacks: [],
+    enabledMessagingPacks: [],
+  })
+  const [collectorAllowedPacks, setCollectorAllowedPacks] = useState<string[]>([])
+  const [requestedMonitorSourcePack, setRequestedMonitorSourcePack] = useState<{ pack: string; nonce: number } | null>(null)
+  const [requestedCollectorPack, setRequestedCollectorPack] = useState<{ pack: string; nonce: number } | null>(null)
+  const [monitorPackTierFilter, setMonitorPackTierFilter] = useState<'all' | 'supported' | 'integration_contract' | 'preview'>('all')
+  const launcherNonceRef = useRef(0)
+
+  useEffect(() => {
+    setRequestedMonitorSourcePack(null)
+    setRequestedCollectorPack(null)
+    setSourcePackBindings({ configuredPacks: [], enabledMessagingPacks: [] })
+    setCollectorAllowedPacks([])
+  }, [activeProjectId])
 
   useEffect(() => () => {
     if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current)
@@ -548,6 +564,102 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
     resolveMonitoringFieldFromEventTarget,
   )
 
+  const jumpToCardElement = useCallback((cardId: string) => {
+    const target = monitoringMainRef.current?.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`)
+    if (target) {
+      target.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+    }
+    setHighlightedCardId(cardId)
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedCardId(current => (current === cardId ? null : current))
+      highlightTimerRef.current = null
+    }, 1800)
+  }, [monitoringMainRef])
+
+  const selectCategory = useCallback((id: MonitorCategoryId, options?: { onProceed?: () => void; focusTab?: boolean }) => {
+    runGuarded(() => {
+      options?.onProceed?.()
+      if ((options?.focusTab ?? true) && onCategoryChange && id !== activeCategoryId) requestMonitoringTabFocus(id)
+      if (controlledCategoryId === undefined) {
+        setInternalCategoryId(id)
+      }
+      onCategoryChange?.(id)
+    })
+  }, [activeCategoryId, controlledCategoryId, onCategoryChange, runGuarded])
+
+  const launchMonitorSourcePack = useCallback((pack: string) => {
+    const nonce = ++launcherNonceRef.current
+    setRequestedMonitorSourcePack({ pack, nonce })
+    jumpToCardElement('run-monitor-sources')
+  }, [jumpToCardElement])
+
+  const launchCollectorRegistration = useCallback((pack: string) => {
+    const nonce = ++launcherNonceRef.current
+    setRequestedCollectorPack({ pack, nonce })
+    jumpToCardElement('collectors')
+  }, [jumpToCardElement])
+
+  const renderTelemetryCatalogAction = useCallback((action: TelemetryCatalogAction, keyPrefix: string) => {
+    if (action.kind === 'link') {
+      return (
+        <a key={`${keyPrefix}:${action.label}`} className="related-link" aria-label={action.ariaLabel} href={action.href}>
+          {action.label}
+        </a>
+      )
+    }
+    if (action.kind === 'launch-source') {
+      return (
+        <button
+          key={`${keyPrefix}:${action.label}`}
+          type="button"
+          className="btn btn-secondary btn-sm"
+          aria-label={action.ariaLabel}
+          onClick={() => launchMonitorSourcePack(action.pack)}
+        >
+          {action.label}
+        </button>
+      )
+    }
+    if (action.kind === 'register-collector') {
+      return (
+        <button
+          key={`${keyPrefix}:${action.label}`}
+          type="button"
+          className="btn btn-secondary btn-sm"
+          aria-label={action.ariaLabel}
+          onClick={() => launchCollectorRegistration(action.pack)}
+        >
+          {action.label}
+        </button>
+      )
+    }
+    if (action.kind === 'jump-card') {
+      return (
+        <button
+          key={`${keyPrefix}:${action.label}`}
+          type="button"
+          className="btn btn-secondary btn-sm"
+          aria-label={action.ariaLabel}
+          onClick={() => jumpToCardElement(action.cardId)}
+        >
+          {action.label}
+        </button>
+      )
+    }
+    return (
+      <button
+        key={`${keyPrefix}:${action.label}`}
+        type="button"
+        className="btn btn-secondary btn-sm"
+        aria-label={action.ariaLabel}
+        onClick={() => selectCategory(action.categoryId)}
+      >
+        {action.label}
+      </button>
+    )
+  }, [jumpToCardElement, launchCollectorRegistration, launchMonitorSourcePack, selectCategory])
+
   const handleRunMonitorSourcesSummary = useCallback((summary: NonNullable<ChildPanelSummaries['runMonitorSources']>) => {
     setChildSummaries(prev => (
       prev.runMonitorSources?.status === summary.status
@@ -556,6 +668,15 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
       && prev.runMonitorSources?.error === summary.error
         ? prev
         : { ...prev, runMonitorSources: summary }
+    ))
+  }, [])
+
+  const handleSourcePackBindingsChange = useCallback((bindings: { configuredPacks: string[]; enabledMessagingPacks: string[] }) => {
+    setSourcePackBindings(prev => (
+      sameStringList(prev.configuredPacks, bindings.configuredPacks)
+      && sameStringList(prev.enabledMessagingPacks, bindings.enabledMessagingPacks)
+        ? prev
+        : bindings
     ))
   }, [])
 
@@ -572,6 +693,10 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
         ? prev
         : { ...prev, collectors: summary }
     ))
+  }, [])
+
+  const handleCollectorAllowedPacksChange = useCallback((allowedPacks: string[]) => {
+    setCollectorAllowedPacks(prev => (sameStringList(prev, allowedPacks) ? prev : allowedPacks))
   }, [])
 
   const handleELKSummary = useCallback((summary: NonNullable<ChildPanelSummaries['elkConnections']>) => {
@@ -871,6 +996,31 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
   const monitorPackSupportedCount = monitorPacks?.packs.filter(pack => pack.status === 'supported').length ?? 0
   const monitorPackContractCount = monitorPacks?.packs.filter(pack => pack.status === 'integration_contract').length ?? 0
   const monitorPackPreviewCount = monitorPacks?.packs.filter(pack => pack.status === 'preview').length ?? 0
+  const activeMonitorPackTierFilter = monitorPackTierFilter === 'preview' && monitorPackPreviewCount === 0
+    ? 'all'
+    : monitorPackTierFilter
+  const telemetryCatalogContext = useMemo(() => ({
+    currentHash,
+    projectId: activeProject?.id,
+    canManageSystem,
+    canManageProjects,
+    runMonitorSourcesEnabled: childSummaries.runMonitorSources?.status === 'enabled',
+    configuredSourcePacks: sourcePackBindings.configuredPacks,
+    allowedCollectorPacks: collectorAllowedPacks,
+    enabledMessagingPacks: sourcePackBindings.enabledMessagingPacks,
+  }), [
+    activeProject?.id,
+    canManageProjects,
+    canManageSystem,
+    childSummaries.runMonitorSources?.status,
+    collectorAllowedPacks,
+    currentHash,
+    sourcePackBindings.configuredPacks,
+    sourcePackBindings.enabledMessagingPacks,
+  ])
+  const filteredMonitorPacks = useMemo(() => (
+    (monitorPacks?.packs ?? []).filter(pack => activeMonitorPackTierFilter === 'all' || pack.status === activeMonitorPackTierFilter)
+  ), [activeMonitorPackTierFilter, monitorPacks])
   const monitorPackHeaderSeverity: MonitorSeverity = 'unknown'
   const monitorPackHeaderLabel = !monitorPacks ? 'checking' : `${monitorPackSupportedCount}/${monitorPackCount} native`
   const componentBuildRows = useMemo(() => [
@@ -1359,7 +1509,18 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
           <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
         </svg>
       ),
-      content: <RunMonitorSources key={activeProjectId} projectId={activeProjectId} canManage={canManageProjects} showEnableHint={canManageSystem} currentHash={currentHash} onSummaryChange={handleRunMonitorSourcesSummary} />,
+      content: (
+        <RunMonitorSources
+          key={activeProjectId}
+          projectId={activeProjectId}
+          canManage={canManageProjects}
+          showEnableHint={canManageSystem}
+          currentHash={currentHash}
+          requestedPack={requestedMonitorSourcePack}
+          onSummaryChange={handleRunMonitorSourcesSummary}
+          onPackBindingsChange={handleSourcePackBindingsChange}
+        />
+      ),
     },
     // A line icon like the other Overview cards' (a dataset over a chart), not
     // a text abbreviation.
@@ -1609,29 +1770,79 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
             <p className="monitor-hint">Waiting for /api/v1/integrations/apm/profiles.</p>
           ) : (
             <>
-              <div className="monitor-row">
-                <span className="monitor-label">Correlation</span>
-                <span className="monitor-value">{apmProfiles.generic_correlation.propagation}</span>
-              </div>
-              <div className="monitor-row">
-                <span className="monitor-label">Fields</span>
-                <span className="monitor-value">{apmProfiles.generic_correlation.correlation_fields.slice(0, 4).join(', ')}</span>
+              <div className="telemetry-correlation-strip">
+                <span className="telemetry-correlation-item">
+                  <span className="monitor-label">Propagation</span>
+                  <span className="monitor-value">{apmProfiles.generic_correlation.propagation}</span>
+                </span>
+                <span className="telemetry-correlation-item">
+                  <span className="monitor-label">Correlation fields</span>
+                  <span className="telemetry-signal-chips">
+                    {apmProfiles.generic_correlation.correlation_fields.slice(0, 4).map(field => (
+                      <code key={field} className="telemetry-code-chip">{field}</code>
+                    ))}
+                  </span>
+                </span>
               </div>
               <div className="monitor-scroll-area" tabIndex={0} role="region" aria-label="Supported APM integration profiles">
-                <div className="monitor-warning-list">
-                  {apmProfiles.profiles.map(profile => (
-                    <details key={profile.id}>
-                      <summary>{profile.name}: {profile.status === 'available' || profile.status === 'supported' ? 'Supported; setup required' : profile.status}</summary>
-                      <ul>{profile.setup_actions?.map(action => <li key={action}>{action}</li>)}</ul>
-                    </details>
-                  ))}
-                </div>
+                <table className="telemetry-catalog-table">
+                  <caption className="sr-only">Supported APM integration profiles</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Profile</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Signals & requirements</th>
+                      <th scope="col">Configuration</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {apmProfiles.profiles.map(profile => {
+                      const row = buildAPMProfileRowModel(profile, telemetryCatalogContext)
+                      return (
+                        <tr key={row.id} data-profile-id={row.id}>
+                          <td data-label="Profile">
+                            <div className="telemetry-catalog-primary">
+                              <strong>{row.name}</strong>
+                              <span className="telemetry-catalog-subtitle">{row.subtitle}</span>
+                            </div>
+                          </td>
+                          <td data-label="Status">
+                            <span className={`telemetry-status-pill ${row.badge.tone}`}>
+                              {row.badge.label}
+                            </span>
+                          </td>
+                          <td data-label="Signals & requirements">
+                            {row.signals.length > 0 && (
+                              <div className="telemetry-signal-chips">
+                                {row.signals.map(signal => (
+                                  <span key={signal} className="telemetry-signal-chip">{signal}</span>
+                                ))}
+                              </div>
+                            )}
+                            <p className="telemetry-prereq-note">{row.requirementText}</p>
+                          </td>
+                          <td data-label="Configuration">
+                            <div className="telemetry-catalog-actions">
+                              {row.actions.map(action => renderTelemetryCatalogAction(action, `apm-${row.id}`))}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
               </div>
               <div className="telemetry-card-footer">
                 <p className="monitor-status-note">
                   Configuration status does not confirm delivery. Run a test, then find its test ID or trace ID in the destination to verify ingestion.
                 </p>
-                <a className="related-link" href={preserveWorkspaceScopeHref('#/docs?guide=admin-guide&article=telemetry', currentHash)}>
+                <a
+                  className="related-link"
+                  href={preserveWorkspaceScopeHref(
+                    canManageSystem ? '#/docs?guide=admin-guide&article=telemetry' : '#/docs?guide=user-guide&article=dynatrace',
+                    currentHash,
+                  )}
+                >
                   Telemetry setup guide
                 </a>
               </div>
@@ -1684,12 +1895,89 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
                   <span className="telemetry-summary-label">Total</span>
                 </div>
               </div>
+              <div className="telemetry-filter-bar" role="group" aria-label="Filter monitor packs by support tier">
+                {[
+                  { id: 'all' as const, label: `All (${monitorPackCount})` },
+                  { id: 'supported' as const, label: `Native (${monitorPackSupportedCount})` },
+                  { id: 'integration_contract' as const, label: `Contracts (${monitorPackContractCount})` },
+                  ...(monitorPackPreviewCount > 0
+                    ? [{ id: 'preview' as const, label: `Preview (${monitorPackPreviewCount})` }]
+                    : []),
+                ].map(filter => (
+                  <button
+                    key={filter.id}
+                    type="button"
+                    aria-pressed={activeMonitorPackTierFilter === filter.id}
+                    className={`telemetry-filter-pill${activeMonitorPackTierFilter === filter.id ? ' active' : ''}`}
+                    onClick={() => setMonitorPackTierFilter(filter.id)}
+                  >
+                    {filter.label}
+                  </button>
+                ))}
+              </div>
               <div className="monitor-scroll-area" tabIndex={0} role="region" aria-label="Infrastructure monitor packs">
-                <div className="monitor-warning-list">
-                  {monitorPacks.packs.map(pack => (
-                    <details key={pack.id}><summary>{pack.name}: {monitorPackStatusLabel(pack.status)}</summary><p>{pack.signals.join(', ')}</p><ul>{pack.setup_actions?.map(action => <li key={action}>{action}</li>)}</ul></details>
-                  ))}
-                </div>
+                {filteredMonitorPacks.length === 0 ? (
+                  <p className="monitor-hint">No monitor packs match the selected filter.</p>
+                ) : (
+                  <table className="telemetry-catalog-table">
+                    <caption className="sr-only">Infrastructure monitor packs</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Pack & source</th>
+                        <th scope="col">Support tier</th>
+                        <th scope="col">Signals & prerequisites</th>
+                        <th scope="col">Configuration</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredMonitorPacks.map(pack => {
+                        const row = buildMonitorPackRowModel(pack, telemetryCatalogContext)
+                        return (
+                          <tr key={row.id} data-pack-id={row.id}>
+                            <td data-label="Pack & source">
+                              <div className="telemetry-catalog-primary">
+                                <strong>{row.name}</strong>
+                                <span className="telemetry-catalog-subtitle">{row.subtitle}</span>
+                                {(row.activeSourceCount > 0 || row.allowedCollectorCount > 0) && (
+                                  <div className="telemetry-signal-chips">
+                                    {row.activeSourceCount > 0 && (
+                                      <span className="telemetry-binding-pill">
+                                        {row.activeSourceCount} source{row.activeSourceCount === 1 ? '' : 's'}
+                                      </span>
+                                    )}
+                                    {row.allowedCollectorCount > 0 && (
+                                      <span className="telemetry-binding-pill">Collector ready</span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                            <td data-label="Support tier">
+                              <span className={`telemetry-status-pill ${row.badge.tone}`}>
+                                {row.badge.label}
+                              </span>
+                            </td>
+                            <td data-label="Signals & prerequisites">
+                              {row.signals.length > 0 && (
+                                <div className="telemetry-signal-chips">
+                                  {row.signals.map(signal => (
+                                    <span key={signal} className="telemetry-signal-chip">{signal}</span>
+                                  ))}
+                                </div>
+                              )}
+                              <p className="telemetry-prereq-note">{row.prerequisiteText}</p>
+                            </td>
+                            <td data-label="Configuration">
+                              <div className="telemetry-catalog-actions">
+                                {row.actions.map(action => renderTelemetryCatalogAction(action, `pack-${row.id}`))}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                )}
               </div>
             </>
           )}
@@ -2046,7 +2334,16 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
           <circle cx="5" cy="19" r="1" />
         </svg>
       ),
-      content: <MonitoringCollectorsCard projectId={activeProject?.id} canManage={canManageSystem} onSummaryChange={handleCollectorsSummary} />,
+      content: (
+        <MonitoringCollectorsCard
+          projectId={activeProject?.id}
+          canManage={canManageSystem}
+          currentHash={currentHash}
+          requestedCreatePack={requestedCollectorPack}
+          onSummaryChange={handleCollectorsSummary}
+          onPackBindingsChange={handleCollectorAllowedPacksChange}
+        />
+      ),
     },
     {
       id: 'elk-connections',
@@ -2083,7 +2380,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
       content: <PrometheusConnectionsCard summaryOnly projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} currentHash={currentHash} onSummaryChange={handlePrometheusSummary} />,
     },
 
-  ], [capacitySummary, activeCategoryId, activeProjectId, activeProject?.id, activeServiceCount, activeServices.length, allConfiguredReadinessChecksPassing, apiHealthSeverity, apmHeaderLabel, apmHeaderSeverity, apmProfiles, backendServices, calendarAnchor, calendarEvents, calendarFilter, calendarHeaderLabel, calendarHeaderSeverity, calendarModel, calendarView, showQueuedRuns, canManageTests, canManageProjects, canManageSystem, canRestart, componentBuildRows, controlPlaneHeaderLabel, controlPlaneHeaderSeverity, controllerGeneratorInventoryLabel, currentHash, fleetAlertActionBusy, fleetAlertActionError, fleetAlertHeaderLabel, fleetAlertHeaderSeverity, fleetAlertList, fleetAlertsUnknown, fleetAlertFilter.query, fleetAlertFilter.severity, fleetAlertFilter.status, filteredFleetAlerts, visibleFleetAlerts, fleetConfiguration, fleetAuditEvents, fleetAuditHeaderLabel, fleetAuditHeaderSeverity, fleetCapacity, frontendServices, generatorActiveVUsers, generatorAvailableCapacity, generatorConnectedCount, generatorHeaderLabel, generatorHeaderSeverity, generatorIssueCount, generators.length, handleCollectorsSummary, handleDynatraceSummary, handleELKSummary, handlePrometheusSummary, handleRunMonitorSourcesSummary, handleTimeslotsSummary, hasAllRequiredInfrastructureChecks, health, inventory, monitorPackContractCount, monitorPackCount, monitorPackHeaderLabel, monitorPackHeaderSeverity, monitorPackPreviewCount, monitorPackSupportedCount, monitorPacks, onScheduleForDate, onSelectTest, openControllerRestart, openSelectedTest, provisioner, readinessBlockedCount, readinessDegradedCount, readinessDisplayedCheckCount, readinessFailureChecks, readinessFetchState, readinessReadyCount, readinessServicesHeaderLabel, readinessServicesHeaderSeverity, restartCapabilities?.supports.controller_workload, rightRailCollapsed, runCalendar, selectCalendarEvent, selectedCalendarEvent, serviceIssueCount, servicesHeaderLabel, servicesHeaderSeverity, shiftCalendar, systemReadiness, systemServices, telemetryDangerCount, telemetryHeaderLabel, telemetryHeaderSeverity, telemetryFocusEntry, telemetryFocusLabel, telemetryDiagnostics, telemetryWarningCount, thresholdAlertHeaderLabel, thresholdAlertHeaderSeverity, toggleFleetAlertAck, websocketLabel, websocketValueClass])
+  ], [capacitySummary, activeCategoryId, activeMonitorPackTierFilter, activeProjectId, activeProject?.id, activeServiceCount, activeServices.length, allConfiguredReadinessChecksPassing, apiHealthSeverity, apmHeaderLabel, apmHeaderSeverity, apmProfiles, backendServices, calendarAnchor, calendarEvents, calendarFilter, calendarHeaderLabel, calendarHeaderSeverity, calendarModel, calendarView, showQueuedRuns, canManageTests, canManageProjects, canManageSystem, canRestart, componentBuildRows, controlPlaneHeaderLabel, controlPlaneHeaderSeverity, controllerGeneratorInventoryLabel, currentHash, filteredMonitorPacks, fleetAlertActionBusy, fleetAlertActionError, fleetAlertHeaderLabel, fleetAlertHeaderSeverity, fleetAlertList, fleetAlertsUnknown, fleetAlertFilter.query, fleetAlertFilter.severity, fleetAlertFilter.status, filteredFleetAlerts, visibleFleetAlerts, fleetConfiguration, fleetAuditEvents, fleetAuditHeaderLabel, fleetAuditHeaderSeverity, fleetCapacity, frontendServices, generatorActiveVUsers, generatorAvailableCapacity, generatorConnectedCount, generatorHeaderLabel, generatorHeaderSeverity, generatorIssueCount, generators.length, handleCollectorAllowedPacksChange, handleCollectorsSummary, handleDynatraceSummary, handleELKSummary, handlePrometheusSummary, handleRunMonitorSourcesSummary, handleSourcePackBindingsChange, handleTimeslotsSummary, hasAllRequiredInfrastructureChecks, health, inventory, monitorPackContractCount, monitorPackCount, monitorPackHeaderLabel, monitorPackHeaderSeverity, monitorPackPreviewCount, monitorPackSupportedCount, monitorPacks, onScheduleForDate, onSelectTest, openControllerRestart, openSelectedTest, provisioner, readinessBlockedCount, readinessDegradedCount, readinessDisplayedCheckCount, readinessFailureChecks, readinessFetchState, readinessReadyCount, readinessServicesHeaderLabel, readinessServicesHeaderSeverity, renderTelemetryCatalogAction, requestedCollectorPack, requestedMonitorSourcePack, restartCapabilities?.supports.controller_workload, rightRailCollapsed, runCalendar, selectCalendarEvent, selectedCalendarEvent, serviceIssueCount, servicesHeaderLabel, servicesHeaderSeverity, shiftCalendar, systemReadiness, systemServices, telemetryCatalogContext, telemetryDangerCount, telemetryHeaderLabel, telemetryHeaderSeverity, telemetryFocusEntry, telemetryFocusLabel, telemetryDiagnostics, telemetryWarningCount, thresholdAlertHeaderLabel, thresholdAlertHeaderSeverity, toggleFleetAlertAck, websocketLabel, websocketValueClass])
 
   useEffect(() => {
     setCardOrder(prev => {
@@ -2109,17 +2406,6 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
   // Readiness leads; a gated-off analysis note trails the cards that have content.
   const cardRank = (card: MonitorCard) => card.id === 'production-readiness' ? -1 : card.id === 'parquet-analysis' && !nativeAnalysisAvailable ? 1 : 0
   const activeVisibleCards = orderedCards.filter(card => activeCategoryCardIds.has(card.id)).sort((a, b) => cardRank(a) - cardRank(b))
-
-  const selectCategory = useCallback((id: MonitorCategoryId, options?: { onProceed?: () => void; focusTab?: boolean }) => {
-    runGuarded(() => {
-      options?.onProceed?.()
-      if ((options?.focusTab ?? true) && onCategoryChange && id !== activeCategoryId) requestMonitoringTabFocus(id)
-      if (controlledCategoryId === undefined) {
-        setInternalCategoryId(id)
-      }
-      onCategoryChange?.(id)
-    })
-  }, [activeCategoryId, controlledCategoryId, onCategoryChange, runGuarded])
 
   const monitorCategoryControls = useMemo(() => (
     <TabList className="monitor-tab-row topbar-page-section-toggle" role="tablist" onKeyDown={handleTabKey} aria-label="Monitor categories">
@@ -2251,19 +2537,6 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
   }), [activeCategory.label, activeCategoryId, monitoringTopbarControls])
 
   useTopbarContribution(monitoringTopbarContribution)
-
-  const jumpToCardElement = useCallback((cardId: string) => {
-    const target = monitoringMainRef.current?.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`)
-    if (target) {
-      target.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
-    }
-    setHighlightedCardId(cardId)
-    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current)
-    highlightTimerRef.current = window.setTimeout(() => {
-      setHighlightedCardId(current => (current === cardId ? null : current))
-      highlightTimerRef.current = null
-    }, 1800)
-  }, [monitoringMainRef])
 
   useEffect(() => {
     setChildSummaries(prev => {
@@ -2491,6 +2764,8 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
                 card.id === 'threshold-alerts'
                 || (card.id === 'production-readiness' && activeCategoryId === 'alerts')
                 || card.id === 'run-monitor-sources'
+                || (card.id === 'telemetry-diagnostics' && activeCategoryId === 'telemetry')
+                || card.id === 'apm-integrations'
                 || card.id === 'monitor-packs'
                 || card.id === 'collectors'
                 || card.id === 'prometheus-test-connections'

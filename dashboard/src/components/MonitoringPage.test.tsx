@@ -1766,12 +1766,14 @@ describe('MonitoringPage', () => {
     expect(container.textContent).toContain('APM Profiles')
     expect(container.textContent).toContain('0 configured · 2 supported profiles')
     expect(container.querySelector('[data-card-id="apm-integrations"] .monitor-header-badge')?.classList.contains('danger')).toBe(false)
-    expect(container.textContent).toContain('OpenTelemetry: Supported; setup required')
-    expect(container.textContent).toContain('Dynatrace: Supported; setup required')
+    expect(container.querySelector('[data-profile-id="opentelemetry"] .telemetry-status-pill')?.textContent).toBe('Setup required')
+    expect(container.querySelector('[data-profile-id="dynatrace"] .telemetry-status-pill')?.textContent).toBe('Setup required')
     expect(container.textContent).toContain('Monitor Packs')
     expect(container.textContent).toContain('1/2 native')
-    expect(container.textContent).toContain('Kubernetes: Native support')
-    expect(container.textContent).toContain('JVM: Integration contract')
+    expect(container.querySelector('[data-pack-id="kubernetes"] .telemetry-status-pill')?.textContent).toBe('Native support')
+    expect(container.querySelector('[data-pack-id="jvm"] .telemetry-status-pill')?.textContent).toBe('Integration contract')
+    expect(container.querySelectorAll('[data-card-id="apm-integrations"] details')).toHaveLength(0)
+    expect(container.querySelectorAll('[data-card-id="monitor-packs"] details')).toHaveLength(0)
   })
 
   it('flags an enabled APM integration that is unavailable without flagging optional profiles', async () => {
@@ -1785,7 +1787,8 @@ describe('MonitoringPage', () => {
     const badge = container.querySelector('[data-card-id="apm-integrations"] .monitor-header-badge')
     expect(badge?.textContent).toBe('1 unavailable · 0 configured · 2 supported profiles')
     expect(badge?.classList.contains('danger')).toBe(true)
-    expect(container.textContent).toContain('Dynatrace: Supported; setup required')
+    expect(container.querySelector('[data-profile-id="opentelemetry"] .telemetry-status-pill')?.textContent).toBe('Unavailable')
+    expect(container.querySelector('[data-profile-id="dynatrace"] .telemetry-status-pill')?.textContent).toBe('Setup required')
   })
 
   it('renders JMS broker diagnostics with lag and throughput details', async () => {
@@ -2662,8 +2665,8 @@ describe('MonitoringPage', () => {
       el.querySelector('.telemetry-summary-value')?.textContent,
     ])
     expect(pairs).toEqual([['Native', '1'], ['Contracts', '1'], ['Preview', '1'], ['Total', '4']])
-    expect(packsCard?.textContent).toContain('AWS CloudWatch: Preview')
-    expect(packsCard?.textContent).toContain('Custom Beta: experimental_alpha')
+    expect(packsCard?.querySelector('[data-pack-id="cloudwatch"] .telemetry-status-pill')?.textContent).toBe('Preview')
+    expect(packsCard?.querySelector('[data-pack-id="custom-beta"] .telemetry-status-pill')?.textContent).toBe('experimental_alpha')
 
     await act(async () => root.unmount())
     root = createRoot(container)
@@ -3266,9 +3269,9 @@ describe('MonitoringPage', () => {
 
     await clickMonitorTab('Telemetry')
     await flushAsyncWork()
-    const apmSummary = container.querySelector<HTMLElement>('[data-card-id="apm-integrations"] details > summary')
+    const apmRegion = container.querySelector<HTMLElement>('[data-card-id="apm-integrations"] [role="region"][tabindex="0"]')
     await act(async () => {
-      apmSummary?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      apmRegion?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     })
     expect(container.querySelector('[data-testid="monitoring-card-help"]')?.textContent).toContain('APM Profiles')
 
@@ -3478,5 +3481,73 @@ describe('MonitoringPage', () => {
     const disclosure = alertsReadiness?.querySelector('details.monitor-healthy-services-disclosure')
     expect(disclosure).not.toBeNull()
     expect(disclosure?.querySelector('summary')?.textContent).toContain('Active service endpoints (3/3)')
+  })
+
+  it('renders zero accordions on Telemetry, filters Monitor Packs by tier, and wires pack actions into RunMonitorSources, Collector registration, and Fleet', async () => {
+    window.location.hash = '#/monitoring?category=telemetry&projectId=project-1'
+    vi.mocked(request).mockImplementation(async (path: string) => {
+      if (path.includes('analysis/capabilities')) return { enabled: false, native_parquet: false, monitoring_enabled: true }
+      if (path.includes('monitor-sources')) return [{ id: 's1', project_id: 'project-1', name: 'Linux metrics', revision: 1, collector_id: 'col-1', pack: 'linux-hosts', interval_seconds: 15, enabled: true }]
+      if (path.includes('/monitoring/collectors')) return { collectors: [{ id: 'col-1', name: 'Host collector', health: 'healthy', allowed_metric_packs: ['linux-hosts'] }], count: 1 }
+      if (path.includes('/monitoring/packs')) return apiMock.getInfrastructureMonitorPacks()
+      return { graphs: [], enabled: false, configured: false, incidents: [], limit: 50, offset: 0, global_policy_count: 0, last_evaluated_at: null, generated_at: new Date().toISOString(), active_count: 0, unacknowledged_count: 0, danger_count: 0 }
+    })
+    apiMock.getInfrastructureMonitorPacks.mockResolvedValue({
+      generated_at: '2026-05-18T12:00:00Z',
+      packs: [
+        { id: 'cloudwatch', name: 'AWS CloudWatch', status: 'preview', source: 'collector', resource_type: 'cloud', signals: ['approved one-minute metric summaries'], setup_actions: ['Configure cloud identity'] },
+        { id: 'kubernetes', name: 'Kubernetes', status: 'supported', source: 'inventory', resource_type: 'cluster', signals: ['pod saturation'], setup_actions: [] },
+        { id: 'jvm', name: 'JVM', status: 'integration_contract', source: 'external', resource_type: 'runtime', signals: ['gc pause'], setup_actions: ['Publish jvm.*'] },
+        { id: 'linux-hosts', name: 'Linux Hosts', status: 'supported', source: 'agent', resource_type: 'host', signals: ['cpu_process_pct'], setup_actions: [] },
+      ],
+    })
+
+    await act(async () => {
+      root.render(<MonitoringPage connectionState="connected" telemetryDiagnostics={[]} canManageSystem canManageProjects initialCategoryId="telemetry" />)
+    })
+    await flushAsyncWork()
+
+    // Zero <details> accordions anywhere on the Telemetry page or in Datasource evidence
+    expect(container.querySelectorAll('.monitoring-grid[data-active-category="telemetry"] details')).toHaveLength(0)
+    expect(container.querySelectorAll('[data-card-id="target-evidence"] details')).toHaveLength(0)
+
+    // Live binding indicators + humanized signals
+    const linuxRow = container.querySelector('[data-pack-id="linux-hosts"]')
+    expect(linuxRow?.textContent).toContain('1 source')
+    expect(linuxRow?.textContent).toContain('Collector ready')
+    expect(linuxRow?.textContent).toContain('Process CPU %')
+    expect(container.querySelector('[data-pack-id="cloudwatch"]')?.textContent).toContain('1-min cloud metric summaries')
+
+    // Tier filter pills narrow rows
+    const previewFilterBtn = container.querySelector<HTMLButtonElement>('[data-card-id="monitor-packs"] .telemetry-filter-pill:nth-of-type(4)')
+    expect(previewFilterBtn?.textContent).toBe('Preview (1)')
+    await act(async () => previewFilterBtn?.click())
+    expect(container.querySelectorAll('[data-card-id="monitor-packs"] tbody tr')).toHaveLength(1)
+    expect(container.querySelector('[data-pack-id="cloudwatch"]')).not.toBeNull()
+
+    // Pre-selects pack in RunMonitorSources and highlights card
+    const addCloudWatchSource = container.querySelector<HTMLButtonElement>('button[aria-label="Add monitor source for AWS CloudWatch"]')
+    await act(async () => addCloudWatchSource?.click())
+    expect(container.querySelector('[data-card-id="run-monitor-sources"]')?.classList.contains('monitor-card-highlighted')).toBe(true)
+    const runSourceSelect = container.querySelectorAll<HTMLSelectElement>('[data-card-id="run-monitor-sources"] select')[1]
+    expect(runSourceSelect?.value).toBe('cloudwatch')
+
+    // Pre-checks pack in Register Monitoring Collector dialog and highlights collectors card
+    const registerCollectorBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Register Collector for AWS CloudWatch"]')
+    await act(async () => registerCollectorBtn?.click())
+    await flushAsyncWork()
+    expect(container.querySelector('[data-card-id="collectors"]')?.classList.contains('monitor-card-highlighted')).toBe(true)
+    const registerDialog = document.querySelector<HTMLElement>('[role="dialog"][aria-labelledby="collector-create-dialog-title"]')
+    expect(registerDialog).not.toBeNull()
+    expect(registerDialog?.querySelectorAll('details')).toHaveLength(0)
+    expect(registerDialog?.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="AWS CloudWatch"]')?.checked).toBe(true)
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+
+    // Reset filter and test Kubernetes -> Open Fleet
+    const allFilterBtn = container.querySelector<HTMLButtonElement>('[data-card-id="monitor-packs"] .telemetry-filter-pill:first-of-type')
+    await act(async () => allFilterBtn?.click())
+    const openFleetBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open Fleet for Kubernetes"]')
+    await act(async () => openFleetBtn?.click())
+    expect(container.querySelector('.monitoring-grid')?.getAttribute('data-active-category')).toBe('fleet')
   })
 })

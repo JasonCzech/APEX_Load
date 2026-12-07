@@ -272,7 +272,7 @@ export const MONITORING_CARD_HELP: Record<string, MonitoringCardHelp> = {
     scope: 'Active project',
     summary: 'Registers, rotates credentials for, and inspects heartbeat freshness of external apexload-collector-agent instances.',
     whatItMonitors: 'Collector agent liveness, allowed metric packs, last heartbeat timestamp, and submitted metric snapshots.',
-    operationalNote: 'Registration and token rotation issue a one-time bearer token; copy it before closing the token modal.',
+    operationalNote: 'Registration and token rotation issue a one-time bearer token; copy it before closing the token modal. On the monitored host, configure apexload-collector-agent with APEXLOAD_CONTROLLER_URL, APEXLOAD_COLLECTOR_ID, APEXLOAD_COLLECTOR_TOKEN, and APEXLOAD_COLLECTOR_PACKS (15s default heartbeat).',
     relatedSettings: [{ id: 'platform', label: 'Controller settings' }],
   },
   'elk-connections': {
