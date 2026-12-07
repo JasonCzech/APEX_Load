@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { useSystemApi } from '../hooks/api/useSystemApi'
 import type { InfrastructureMonitorPack } from '../types'
+import { formatTelemetrySignalLabel } from './telemetryCatalogModel'
 import './MonitoringWorkspace.css'
 
 export default function MetricPackPicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
@@ -25,8 +26,11 @@ export default function MetricPackPicker({ value, onChange }: { value: string; o
     {loading && <p role="status">Loading metric packs…</p>}
     {error && <p role="alert">{error} <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAttempt(n => n + 1)}>Retry pack catalog</button></p>}
     {packs.map((pack, index) => <label key={pack.id} className="monitor-pack-option"><input type="checkbox" aria-label={pack.name} aria-describedby={`${id}-${index}`} checked={selected.includes(pack.id)} onChange={event => onChange((event.target.checked ? [...selected, pack.id] : selected.filter(item => item !== pack.id)).join(', '))} />
-      <span><strong>{pack.name}</strong><small id={`${id}-${index}`}>{pack.status === 'supported' ? 'Native support' : pack.status === 'preview' ? 'Preview' : pack.status === 'integration_contract' ? 'Integration contract' : pack.status || 'Unknown'} — {pack.signals.join(', ')}</small></span>
+      <span><strong>{pack.name}</strong><small id={`${id}-${index}`}>{pack.status === 'supported' ? 'Native support' : pack.status === 'preview' ? 'Preview' : pack.status === 'integration_contract' ? 'Integration contract' : pack.status || 'Unknown'} — {pack.signals.map(formatTelemetrySignalLabel).join(', ')}</small></span>
     </label>)}
-    <details><summary>Custom or existing pack identifiers</summary><label>All allowed pack identifiers<input value={value} onChange={event => onChange(event.target.value)} placeholder="linux-hosts" /></label><p>This edits the complete allow-list, including selected packs above. Custom identifiers do not install an integration.</p></details>
+    <div className="monitor-pack-custom-field">
+      <label>All allowed pack identifiers<input value={value} onChange={event => onChange(event.target.value)} placeholder="linux-hosts" /></label>
+      <p className="monitor-hint">Edits the complete allow-list, including selected packs above. Custom identifiers do not install an integration.</p>
+    </div>
   </fieldset>
 }

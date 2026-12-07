@@ -315,6 +315,10 @@ body .related-links {
 }
 
 body .related-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  min-height: 24px;
   color: var(--accent-text);
   font-size: var(--font-size-base, 13px);
   font-weight: 700;
@@ -327,7 +331,13 @@ body .related-link:hover {
 }
 
 body .related-link::after {
-  content: ' \2192' / '';
+  content: '\2192' / '';
+  flex: none;
+}
+
+body .related-link.related-link-external::after {
+  content: '\2197' / '';
+  flex: none;
 }
 
 /* Help & documentation uses the same section list beside its reading pane. */
