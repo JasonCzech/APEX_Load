@@ -386,6 +386,10 @@ func (s *Server) handleDiscoverCorrelationRulesetFromScript(w http.ResponseWrite
 		return
 	}
 	stored, ok := service.GetScript(scriptID)
+	if (!ok || stored == nil) && s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+		stored, ok = service.GetScript(scriptID)
+	}
 	if !ok || stored == nil {
 		writeError(w, http.StatusNotFound, "script not found")
 		return

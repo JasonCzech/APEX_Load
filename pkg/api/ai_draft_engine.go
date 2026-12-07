@@ -29,6 +29,10 @@ func (s *Server) buildAIDraftScript(req AIDraftRequest, provider string, project
 			return nil, "", nil, fmt.Errorf("existing_script_id is required for existing_script source")
 		}
 		stored, ok := s.runner.GetScript(strings.TrimSpace(req.ExistingScriptID))
+		if (!ok || stored == nil || stored.Script == nil) && s.runner != nil {
+			s.runner.refreshScriptsForHARead(true)
+			stored, ok = s.runner.GetScript(strings.TrimSpace(req.ExistingScriptID))
+		}
 		if !ok || stored == nil || stored.Script == nil {
 			return nil, "", nil, fmt.Errorf("existing script not found")
 		}

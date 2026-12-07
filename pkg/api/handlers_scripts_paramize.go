@@ -26,6 +26,9 @@ type scriptParameterizeSuggestResponse struct {
 // accepts a raw script plus the selected suggestions.
 func (s *Server) handleSuggestScriptParameterization(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")

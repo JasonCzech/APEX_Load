@@ -5509,3 +5509,174 @@ func TestPhase5Round11ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+type r12FailingScenarioStore struct {
+	*wp32LaunchSlotStore
+	err error
+}
+
+func (s *r12FailingScenarioStore) GetScenario(id string) (*storage.Scenario, []storage.ScenarioScript, error) {
+	return nil, nil, s.err
+}
+
+func TestPhase5Round12ReviewRegressions(t *testing.T) {
+	t.Run("Domain 1 High 1/High 2/Med 5: library mutations, object-repo from-script, project/settings updates route to Primary", func(t *testing.T) {
+		moved := []string{
+			"POST /api/v1/library/import",
+			"POST /api/v1/library/import/archive",
+			"POST /api/v1/library/remotes/{id}/pull",
+			"POST /api/v1/library/remotes/{id}/push",
+			"POST /api/v1/object-repositories/from-script",
+			"PUT /api/v1/projects/{id}",
+			"PUT /api/v1/system/settings",
+		}
+		for _, key := range moved {
+			spec, ok := routeClassificationTable[key]
+			if !ok || spec.Class != routeClassPrimary {
+				t.Fatalf("route %q spec = (%#v, %v), want routeClassPrimary", key, spec, ok)
+			}
+			if routeClassificationAnySet[key] {
+				t.Fatalf("route %q must not remain in routeClassificationAnySet", key)
+			}
+		}
+	})
+
+	t.Run("Domain 1 Med 3: librarySourceInstanceID uses shared cluster ID and libraryLink refreshes shared settings", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r12-d1-liblink.db"))
+		s1 := NewServer(ServerConfig{Store: store, ScaleOutEnabled: true})
+		s1.controllerID = "pod-1"
+		s2 := NewServer(ServerConfig{Store: store, ScaleOutEnabled: true})
+		s2.controllerID = "pod-2"
+		id1 := s1.librarySourceInstanceID()
+		id2 := s2.librarySourceInstanceID()
+		if id1 == "" || id1 != id2 {
+			t.Fatalf("cluster source instance IDs differ: pod1=%q pod2=%q", id1, id2)
+		}
+		if err := s1.rememberLibraryLink("rem-1", storage.DefaultProjectID, "script", id1, "src-1", "loc-1", "rem-item-1", "h1", "rh1"); err != nil {
+			t.Fatalf("rememberLibraryLink: %v", err)
+		}
+		got := s2.libraryLink("rem-1", storage.DefaultProjectID, "script", id2, "src-1")
+		if got == nil || got.LocalItemID != "loc-1" || got.RemoteItemID != "rem-item-1" {
+			t.Fatalf("replica 2 libraryLink = %#v, want persisted link", got)
+		}
+	})
+
+	t.Run("Domain 2 High 2 & High 3: dead-worker CI SHAKEOUT uses durableExecutionGeneration and terminalizes when worker lease is lost", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r12-d2-ci.db"))
+		l := newExecutionLeadership(store, "p0")
+		l.tick()
+		defer l.relinquish()
+		runner := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(l))
+		runner.scaleOutEnabled = true
+		runner.durableExecutionFence = true
+		term, err := runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		matKey, err := encodeCIRunMetadata(ciRunMetadata{SchemaVersion: 1, Source: ciRunSource{Provider: "github"}, PolicyRevision: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := &storage.TestRecord{
+			ID:        "t-r12-ci-shakeout",
+			RefKey:    "RUN-1201",
+			ProjectID: storage.DefaultProjectID,
+			Status:    "SHAKEOUT",
+			Duration:  30,
+			StartTime: now,
+		}
+		if err := store.SQLiteStore.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		testObj := &ManagedTest{
+			ID:                       rec.ID,
+			RefKey:                   rec.RefKey,
+			ProjectID:                rec.ProjectID,
+			Status:                   "SHAKEOUT",
+			MaterializationKey:       matKey,
+			CreatedAt:                now,
+			executionSlot:            1,
+			durableExecutionGeneration: 7,
+			placementState:           "in_window",
+			executionFence:           "worker-slot-1-dead",
+			executionGeneration:      0, // Simulate Primary's process-local generation == 0
+		}
+		runner.tests[rec.ID] = testObj
+		if gotGen := effectiveRemoteWorkerExecutionGeneration(testObj); gotGen != 7 {
+			t.Fatalf("effectiveRemoteWorkerExecutionGeneration = %d, want 7", gotGen)
+		}
+		identity, ok := queuedStartRecoveryIdentityForTest(testObj)
+		if !ok {
+			t.Fatal("expected recovery identity for CI SHAKEOUT test")
+		}
+		if err := runner.recoverQueuedCIRunForIdentityWithTerm(rec.ID, identity, term); err != nil {
+			t.Fatalf("recoverQueuedCIRunForIdentityWithTerm: %v", err)
+		}
+		runner.mu.RLock()
+		gotStatus := runner.tests[rec.ID].Status
+		runner.mu.RUnlock()
+		if gotStatus != "FAILED" {
+			t.Fatalf("dead-worker CI SHAKEOUT status = %q, want FAILED", gotStatus)
+		}
+	})
+
+	t.Run("Domain 2 High 4: ambiguous reserve clears quotaKnownUpdatedAt so subsequent shrinks are not wedged", func(t *testing.T) {
+		wRunner := &TestRunner{
+			scaleOutEnabled: true,
+			quotaRaiseSeq:   map[string]uint64{"t-q-amb": 1},
+			quotaKnownUpdatedAtUnixNano: map[string]int64{
+				"t-q-amb": 123456789,
+			},
+			peerCommandCaller: func(context.Context, int, string, any, any, int64) (int, error) {
+				return http.StatusServiceUnavailable, errors.New("timeout")
+			},
+		}
+		l := newSlotExecutionLeadership(newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r12-d2-q.db")), "w1", 1)
+		l.tick()
+		defer l.relinquish()
+		wRunner.leadership = l
+		_, _ = wRunner.reserveRuntimeQuotaOffLock(context.Background(), "t-q-amb", 10, nil, 25, nil)
+		if got := wRunner.quotaKnownUpdatedAtFor("t-q-amb"); got != 0 {
+			t.Fatalf("quotaKnownUpdatedAtFor after ambiguous error = %d, want 0", got)
+		}
+	})
+
+	t.Run("Domain 3 High 1 & High 3: archive and placement pool errors wrap errStartAdmissionEvidenceStale / errSlotPlacementConflict", func(t *testing.T) {
+		base := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r12-d3-wrap.db"))
+		runner := NewTestRunner(1, NewHub(), base)
+		runner.scenarioStore = &r12FailingScenarioStore{wp32LaunchSlotStore: base, err: errors.New("db hiccup")}
+		archErr := runner.checkArchivedExecution("sc-1", nil)
+		if !errors.Is(archErr, errStartAdmissionEvidenceStale) {
+			t.Fatalf("checkArchivedExecution transient error = %v, want errStartAdmissionEvidenceStale", archErr)
+		}
+		runner.tests["t-missing-pool"] = &ManagedTest{
+			ID:         "t-missing-pool",
+			ProjectID:  storage.DefaultProjectID,
+			Assignment: &GeneratorAssignmentSettings{PoolID: "missing-pool-r12"},
+		}
+		_, poolErr := runner.resolveTestSlotConstraint("t-missing-pool")
+		if !errors.Is(poolErr, errSlotPlacementConflict) {
+			t.Fatalf("resolveTestSlotConstraint missing pool = %v, want errSlotPlacementConflict", poolErr)
+		}
+	})
+
+	t.Run("Domain 3 Medium 5: handleUpdateFleetPool cross-slot rebind still rejects disabled execution target", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r12-d3-fleet.db"))
+		et := &storage.ExecutionTarget{
+			ID: "et-disabled-r12", Name: "Disabled Target", Kind: storage.ExecutionTargetStatic,
+			Status: "disabled", ExecutionSlot: 0, ConnectivityMode: storage.ConnectivityDirect,
+			Static: &storage.StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9090"}},
+		}
+		if err := store.CreateExecutionTarget(et); err != nil {
+			t.Fatal(err)
+		}
+		srv := NewServer(ServerConfig{Store: store, ScaleOutEnabled: true, ScaleOutMaxSlots: 2})
+		status, err := srv.validatePoolExecutionTargetWithOptions(&storage.FleetPool{
+			ID: "pool-rebind-r12", ExecutionSlot: 1, ExecutionTargetID: et.ID,
+		}, true)
+		if err == nil || status != http.StatusConflict {
+			t.Fatalf("validatePoolExecutionTargetWithOptions(allowSlotMismatch=true) on disabled target = (%d, %v), want 409 conflict", status, err)
+		}
+	})
+}

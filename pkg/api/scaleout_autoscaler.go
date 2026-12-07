@@ -664,8 +664,11 @@ func (s *Server) currentControllerScaleStateView(ctx context.Context, live []sto
 	} else if effectiveState.DesiredSlots < 1 {
 		effectiveState.DesiredSlots = 1
 	}
-	activeSlots, _ := s.activeWorkerSlotsContext(ctx)
+	activeSlots, activeErr := s.activeWorkerSlotsContext(ctx)
 	desiredReplicas := computeRequiredControllerReplicasWithActiveSlots(effectiveState, s.effectiveStandbys(), live, activeSlots)
+	if activeErr != nil {
+		desiredReplicas = max(desiredReplicas, len(live))
+	}
 	if state.HeldDesiredReplicas > desiredReplicas {
 		desiredReplicas = state.HeldDesiredReplicas
 	}
@@ -1226,14 +1229,15 @@ func (s *Server) evaluateScaleOutOnce(ctx context.Context, now time.Time) (stora
 	}
 
 	activeSlots, activeErr := s.activeWorkerSlotsContext(ctx)
-	if activeErr == nil {
-		for slot := range activeSlots {
-			if slot >= state.DesiredSlots &&
-				!slices.Contains(state.DrainingSlots, slot) &&
-				!slices.Contains(state.ManualDrainSlots, slot) &&
-				!slices.Contains(state.RetiredSlots, slot) {
-				state.DrainingSlots = append(state.DrainingSlots, slot)
-			}
+	if activeErr != nil {
+		return state, activeErr
+	}
+	for slot := range activeSlots {
+		if slot >= state.DesiredSlots &&
+			!slices.Contains(state.DrainingSlots, slot) &&
+			!slices.Contains(state.ManualDrainSlots, slot) &&
+			!slices.Contains(state.RetiredSlots, slot) {
+			state.DrainingSlots = append(state.DrainingSlots, slot)
 		}
 	}
 	// 4. Standby pod retirement and Q2 readiness release gate.

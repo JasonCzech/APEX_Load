@@ -202,12 +202,38 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 	}
 	unlockScaleQuota := s.runner.lockTestScaleQuota(req.TestID)
 	defer unlockScaleQuota()
-	if curSeq := s.runner.primaryQuotaRaiseSeqFor(req.TestID); curSeq > 0 && req.RaiseSeq < curSeq {
-		writeJSON(w, http.StatusOK, runQuotaResponse{
+	var (
+		conflictExisting   *storage.TestQuotaReservation
+		priorReserved      = -1
+		held               bool
+		res                *storage.TestQuotaReservation
+	)
+	if reader, okR := s.store.(interface {
+		GetTestQuotaReservation(ctx context.Context, testID string) (*storage.TestQuotaReservation, error)
+	}); okR && reader != nil {
+		if existing, getErr := reader.GetTestQuotaReservation(r.Context(), req.TestID); getErr == nil && existing != nil {
+			conflictExisting = existing
+			priorReserved = existing.ReservedVUsers
+		}
+	}
+	curSeq := s.runner.primaryQuotaRaiseSeqFor(req.TestID)
+	conflictResp := func(msg string) runQuotaResponse {
+		resp := runQuotaResponse{
 			Accepted:     false,
 			ErrorCode:    "reservation_conflict",
-			ErrorMessage: "stale quota release superseded by newer quota reservation",
-		})
+			ErrorMessage: msg,
+		}
+		if conflictExisting != nil {
+			resp.ReservedVUsers = conflictExisting.ReservedVUsers
+			resp.WindowEndAt = cloneTimePtr(conflictExisting.WindowEndAt)
+			if !conflictExisting.UpdatedAt.IsZero() {
+				resp.UpdatedAtUnixNano = conflictExisting.UpdatedAt.UTC().UnixNano()
+			}
+		}
+		return resp
+	}
+	if curSeq > 0 && req.RaiseSeq < curSeq {
+		writeJSON(w, http.StatusOK, conflictResp("stale quota release superseded by newer quota reservation"))
 		return
 	}
 	if _, ok := s.store.(workerFencedQuotaReleasePersistence); !ok {
@@ -219,25 +245,10 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 		writeNotExecutionLeader(w, "", termErr)
 		return
 	}
-	var (
-		held          bool
-		res           *storage.TestQuotaReservation
-		priorReserved = -1
-	)
-	if reader, okR := s.store.(interface {
-		GetTestQuotaReservation(ctx context.Context, testID string) (*storage.TestQuotaReservation, error)
-	}); okR && reader != nil {
-		if existing, getErr := reader.GetTestQuotaReservation(r.Context(), req.TestID); getErr == nil && existing != nil {
-			priorReserved = existing.ReservedVUsers
-			if req.KnownUpdatedAtUnixNano > 0 && !existing.UpdatedAt.IsZero() && existing.UpdatedAt.UTC().UnixNano() > req.KnownUpdatedAtUnixNano {
-				writeJSON(w, http.StatusOK, runQuotaResponse{
-					Accepted:     false,
-					ErrorCode:    "reservation_conflict",
-					ErrorMessage: "stale quota release superseded by newer durable quota reservation update",
-				})
-				return
-			}
-		}
+	if curSeq == 0 && req.KnownUpdatedAtUnixNano > 0 && conflictExisting != nil &&
+		!conflictExisting.UpdatedAt.IsZero() && conflictExisting.UpdatedAt.UTC().UnixNano() > req.KnownUpdatedAtUnixNano {
+		writeJSON(w, http.StatusOK, conflictResp("stale quota release superseded by newer durable quota reservation update"))
+		return
 	}
 	err := s.runner.trackDurableWrite(func() error {
 		if req.WorkerSlot < 1 {
@@ -866,6 +877,15 @@ func (tr *TestRunner) quotaKnownUpdatedAtFor(testID string) int64 {
 	return recorded
 }
 
+func (tr *TestRunner) clearQuotaKnownUpdatedAt(testID string) {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return
+	}
+	tr.terminalRetryMu.Lock()
+	delete(tr.quotaKnownUpdatedAtUnixNano, testID)
+	tr.terminalRetryMu.Unlock()
+}
+
 func (tr *TestRunner) nextQuotaRaiseSeqPreview(testID string) uint64 {
 	if tr == nil || strings.TrimSpace(testID) == "" {
 		return 0
@@ -940,6 +960,7 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 			// timing out; advance RaiseSeq so concurrent/pending shrinks cannot send
 			// a stale pre-raise sequence number.
 			tr.bumpQuotaRaiseSeqAndClearPendingReleases(testID)
+			tr.clearQuotaKnownUpdatedAt(testID)
 			cause := err
 			if cause == nil {
 				cause = fmt.Errorf("primary controller returned HTTP %d", status)
@@ -1017,6 +1038,7 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 		if res != nil {
 			// Supersede queued background shrink retries only once the raise/extend commits.
 			tr.bumpQuotaRaiseSeqAndClearPendingReleases(testID)
+			tr.clearQuotaKnownUpdatedAt(testID)
 			adj.applied = true
 			tr.mu.Lock()
 			if cur := tr.tests[testID]; cur != nil {
@@ -1072,10 +1094,16 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 			KnownUpdatedAtUnixNano: knownUpdatedAt,
 		}, &resp, internalCommandMaxBodyBytes)
 		if err != nil {
+			tr.clearQuotaKnownUpdatedAt(adj.testID)
 			slog.Warn("release-run-quota RPC to primary failed", "test_id", adj.testID, "floor_vusers", floorVUsers, "error", err)
 			return err
 		}
 		if status != http.StatusOK || !resp.Accepted {
+			if resp.UpdatedAtUnixNano > 0 {
+				tr.recordQuotaKnownUpdatedAt(adj.testID, resp.UpdatedAtUnixNano)
+			} else {
+				tr.clearQuotaKnownUpdatedAt(adj.testID)
+			}
 			msg := firstNonEmpty(resp.ErrorMessage, fmt.Sprintf("primary release-run-quota returned HTTP %d", status))
 			slog.Warn("release-run-quota rejected by primary", "test_id", adj.testID, "floor_vusers", floorVUsers, "status", status, "error", msg)
 			if resp.ErrorCode == "reservation_conflict" {

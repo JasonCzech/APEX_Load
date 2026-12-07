@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -220,15 +221,10 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 	}
 	scenario, ok := s.runner.GetScenario(r.PathValue("id"))
 	if !ok {
-		// A copy this replica holds that another controller has since saved
-		// fails read revalidation; refresh once rather than report it
-		// missing. Unknown ids never trigger a refresh.
-		if cached, known := s.runner.getScenarioForMutation(r.PathValue("id")); known && cached != nil {
-			s.runner.refreshScenariosAfterDurableMismatch()
-			if refreshed, found := s.runner.GetScenario(cached.ID); found && normalizeProjectID(refreshed.ProjectID) == normalizeProjectID(cached.ProjectID) {
-				scenario, ok = refreshed, true
-			}
-		}
+		// Force an authoritative refresh before reporting 404 in case another
+		// controller created or updated this scenario within the 250ms HA window.
+		s.runner.refreshScenariosForHARead(true)
+		scenario, ok = s.runner.GetScenario(r.PathValue("id"))
 	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "scenario not found")
@@ -247,6 +243,12 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 				if refreshed, found := s.runner.GetScenario(scenario.ID); found && normalizeProjectID(refreshed.ProjectID) == normalizeProjectID(scenario.ProjectID) {
 					scenario = refreshed
 				}
+			}
+		} else if errors.Is(readErr, sql.ErrNoRows) || errors.Is(readErr, storage.ErrScenarioAuthoringNotFound) {
+			s.runner.refreshScenariosAfterDurableMismatch()
+			if _, still := s.runner.GetScenario(scenario.ID); !still {
+				writeError(w, http.StatusNotFound, "scenario not found")
+				return
 			}
 		}
 	}

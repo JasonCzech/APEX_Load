@@ -2421,9 +2421,10 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	tr.settingsAuthRefreshAt = time.Now()
 	tr.setNotificationSettings(normalized.Notifications)
 	tr.settingsRefreshMu.Unlock()
-	if currentFallback.CapacityPlanning.PodReservationsEnabled && !normalized.CapacityPlanning.PodReservationsEnabled {
-		// Disabling reservations invalidates queued recovery-spare admission.
-		// Wake the leader even if no capacity completion would otherwise retry it.
+	if (currentFallback.CapacityPlanning.PodReservationsEnabled && !normalized.CapacityPlanning.PodReservationsEnabled) ||
+		normalized.General.MaxConcurrentTests > currentFallback.General.MaxConcurrentTests {
+		// Disabling reservations or raising global concurrency lets queued runs
+		// proceed without waiting for another test completion.
 		go tr.promotePendingTests()
 	}
 

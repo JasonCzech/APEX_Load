@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
@@ -422,12 +423,16 @@ func (tr *TestRunner) resolveTestSlotConstraint(id string) (*int, error) {
 	if poolID != "" && tr.fleetStore != nil {
 		pool, err := tr.fleetStore.GetFleetPool(poolID)
 		if err != nil {
-			return nil, fmt.Errorf("load fleet pool %q for slot constraint: %w", poolID, err)
-		}
-		if pool != nil {
-			if err := pinTo(pool.ExecutionSlot, fmt.Sprintf("fleet pool %q is bound to slot %d", poolID, pool.ExecutionSlot)); err != nil {
-				return nil, err
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, fmt.Errorf("%w: load fleet pool %q for slot constraint: %w", errSlotPlacementConflict, poolID, err)
 			}
+			return nil, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load fleet pool %q for slot constraint: %w", poolID, err))
+		}
+		if pool == nil {
+			return nil, fmt.Errorf("%w: load fleet pool %q for slot constraint: pool not found", errSlotPlacementConflict, poolID)
+		}
+		if err := pinTo(pool.ExecutionSlot, fmt.Sprintf("fleet pool %q is bound to slot %d", poolID, pool.ExecutionSlot)); err != nil {
+			return nil, err
 		}
 	}
 	if poolID == "" && len(scenarioTargets) > 0 {

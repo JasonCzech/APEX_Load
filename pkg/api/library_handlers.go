@@ -29,6 +29,10 @@ func (s *Server) handleLibraryCapabilities(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleLibraryCatalog(w http.ResponseWriter, r *http.Request) {
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+		s.runner.refreshScenariosForHARead(true)
+	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
 	kind := normalizeLibraryKind(r.URL.Query().Get("kind"))
 	if kind == "" && strings.TrimSpace(r.URL.Query().Get("kind")) != "" {
@@ -76,6 +80,10 @@ func parseLibraryCatalogPage(w http.ResponseWriter, r *http.Request) (limit int,
 }
 
 func (s *Server) handleLibraryExport(w http.ResponseWriter, r *http.Request) {
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+		s.runner.refreshScenariosForHARead(true)
+	}
 	var req LibraryTransferRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
@@ -898,6 +906,10 @@ func requireServiceAccountLibraryBundleScopesContext(ctx context.Context, bundle
 }
 
 func (s *Server) handleLibraryRemoteDiff(w http.ResponseWriter, r *http.Request) {
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+		s.runner.refreshScenariosForHARead(true)
+	}
 	var req LibraryTransferRequest
 	if !decodeJSONBody(w, r, &req) {
 		return

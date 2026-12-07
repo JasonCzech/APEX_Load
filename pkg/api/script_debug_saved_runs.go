@@ -1398,6 +1398,10 @@ func (s *Server) handleSaveScriptDebugSession(w http.ResponseWriter, r *http.Req
 	}
 
 	stored, storedFound := s.runner.GetScript(snap.Session.ScriptID)
+	if (!storedFound || stored == nil || stored.Script == nil) && s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+		stored, storedFound = s.runner.GetScript(snap.Session.ScriptID)
+	}
 	if !storedFound || stored == nil || stored.Script == nil {
 		writeError(w, http.StatusConflict, "save the script to keep runs; export is available")
 		return

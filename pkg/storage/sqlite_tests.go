@@ -1594,7 +1594,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(i
 // sees Updated (PostgreSQL re-checks the predicate on the row the first
 // committed), and a call that read the row before the other's commit cannot
 // mistake it for its own transition.
-func updateMaterializationTestStatus(tx *storeTx, id, materializationKey, status string, endTime *time.Time, errStr, summary string, expectedSlot *int) (TestStatusTransitionResult, error) {
+func updateMaterializationTestStatus(tx *storeTx, id, materializationKey, status string, endTime *time.Time, errStr, summary string, expectedSlot *int, expectedGen ...int64) (TestStatusTransitionResult, error) {
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	placementSet := terminalPlacementStatusAssignment(status)
 	update := `UPDATE tests SET status = ?, end_time = ?, error = ?` + summarySet + placementSet + `
@@ -1608,6 +1608,10 @@ func updateMaterializationTestStatus(tx *storeTx, id, materializationKey, status
 			slotPredicate = ` AND execution_slot = ? AND COALESCE(placement_state, 'unbound') = 'in_window'`
 			slotArgs = []any{*expectedSlot}
 		}
+	}
+	if len(expectedGen) > 0 {
+		slotPredicate += ` AND COALESCE(execution_generation, 0) = ?`
+		slotArgs = append(slotArgs, expectedGen[0])
 	}
 	result, err := tx.Exec(update+slotPredicate+` AND status IN `+activeRunStatusIn,
 		joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey}, slotArgs, activeRunStatusArgs)...)
@@ -1703,7 +1707,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 			if live {
 				return TestStatusTransitionFenced, nil
 			}
-			reclaimRes, reclaimErr := updateMaterializationTestStatus(tx, id, materializationKey, status, endTime, errStr, summary, &currentSlot)
+			reclaimRes, reclaimErr := updateMaterializationTestStatus(tx, id, materializationKey, status, endTime, errStr, summary, &currentSlot, currentGen)
 			if reclaimErr != nil {
 				return "", reclaimErr
 			}
@@ -1741,21 +1745,19 @@ func isWorkerSlotLeaseLiveInTransaction(tx *storeTx, dialect storeDialect, worke
 		return false, nil
 	}
 	if dialect == storeDialectPostgres {
+		// Unlocked read avoids inverting PostgreSQL lock rank (Rank 2/5 -> Rank 1)
+		// against worker-slot transactions (Rank 1 -> Rank 2); worker lease
+		// generations are strictly monotonic and the caller's reclaim UPDATE pins
+		// COALESCE(execution_generation, 0) = currentGen.
 		var (
 			ownerID    string
 			generation int64
-			expiresAt  time.Time
-			dbNow      time.Time
+			unexpired  bool
 		)
-		const pgQuery = `WITH locked AS MATERIALIZED (
-			SELECT owner_id, generation, expires_at
-			FROM scheduler_leases
-			WHERE name = ?
-			FOR SHARE
-		)
-		SELECT owner_id, generation, expires_at, clock_timestamp()
-		FROM locked`
-		err := tx.QueryRow(pgQuery, leaseName).Scan(&ownerID, &generation, &expiresAt, &dbNow)
+		err := tx.QueryRow(
+			`SELECT COALESCE(owner_id, ''), COALESCE(generation, 0), expires_at > clock_timestamp() FROM scheduler_leases WHERE name = ?`,
+			leaseName,
+		).Scan(&ownerID, &generation, &unexpired)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -1765,7 +1767,7 @@ func isWorkerSlotLeaseLiveInTransaction(tx *storeTx, dialect storeDialect, worke
 			}
 			return false, err
 		}
-		return strings.TrimSpace(ownerID) != "" && generation > 0 && expiresAt.After(dbNow.UTC()) && (expectedGen <= 0 || generation == expectedGen), nil
+		return strings.TrimSpace(ownerID) != "" && generation > 0 && unexpired && (expectedGen <= 0 || generation == expectedGen), nil
 	}
 	var (
 		ownerID    string

@@ -71,8 +71,11 @@ func (tr *TestRunner) recoverSequentialExecutionPlanRunsWithTerm(leaseTerm execu
 	if tr == nil || tr.execPlanRunStore == nil || tr.runnerExecutionSlot() != 0 {
 		return nil
 	}
-	if !tr.holdsExecutionLeadership() || !tr.executionLeaseTermCurrent(leaseTerm) {
+	if !tr.holdsExecutionLeadership() {
 		return errNotExecutionLeader
+	}
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return err
 	}
 	tr.dropEndedTermSequentialPlanRuns(leaseTerm)
 	runs, err := tr.runningSequentialExecutionPlanRuns()
@@ -971,8 +974,11 @@ func (e stagedTestCleanupFailedError) Unwrap() []error {
 }
 
 func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanRecoveryAction) error {
-	if !tr.isExecutionLeader() || !tr.executionLeaseTermCurrent(action.leaseTerm) {
+	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
+	}
+	if err := tr.requireExecutionLeaseTermCurrent(action.leaseTerm); err != nil {
+		return err
 	}
 	if action.launch {
 		if err := tr.launchNextPlanEntryWithTerm(action.runID, action.leaseTerm); err != nil {
@@ -1070,7 +1076,7 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 		return tr.failRecoveredSequentialEntry(action, "recovered test stayed QUEUED without active placement")
 	case "SHAKEOUT", "INITIALIZING":
 		if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && action.test.executionSlot >= 1 && managedTestEffectivePlacementState(action.test) == "in_window" {
-			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), action.test.executionSlot, action.test.executionGeneration)
+			active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), action.test.executionSlot, effectiveRemoteWorkerExecutionGeneration(action.test))
 			if leaseErr != nil {
 				return errors.Join(errStartAdmissionEvidenceStale, leaseErr)
 			}

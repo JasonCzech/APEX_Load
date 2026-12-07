@@ -141,7 +141,7 @@ func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity 
 	shakeoutReview := strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW")
 	shakeoutReviewSummary := strings.TrimSpace(test.Error)
 	execSlot := test.executionSlot
-	execGen := test.executionGeneration
+	execGen := effectiveRemoteWorkerExecutionGeneration(test)
 	remoteShakeout := tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 	tr.mu.RUnlock()
 	if err != nil {
@@ -159,7 +159,7 @@ func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity 
 		shakeoutReview = strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW")
 		shakeoutReviewSummary = strings.TrimSpace(test.Error)
 		execSlot = test.executionSlot
-		execGen = test.executionGeneration
+		execGen = effectiveRemoteWorkerExecutionGeneration(test)
 		remoteShakeout = tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 		tr.mu.RUnlock()
 		if remoteShakeout && !hasPendingShakeoutOutcome {
@@ -168,7 +168,20 @@ func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity 
 				tr.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id, identity, term)
 				return errStartAdmissionEvidenceStale
 			}
-			return tr.failCIRunBeforeExecutionForIdentityWithTerm(id, "controller recovered a queued CI script shakeout orphaned after worker controller lost slot lease", true, &term, &identity)
+			failErr := tr.failCIRunBeforeExecutionForIdentityWithTerm(id, "controller recovered a queued CI script shakeout orphaned after worker controller lost slot lease", true, &term, &identity)
+			if failErr != nil {
+				return failErr
+			}
+			tr.refreshTestProjectionFromStore(id)
+			tr.mu.RLock()
+			cur := tr.tests[id]
+			stillNonTerminal := cur != nil && identity.matches(cur) && !isTerminalTestStatus(cur.Status)
+			tr.mu.RUnlock()
+			if stillNonTerminal {
+				tr.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id, identity, term)
+				return errStartAdmissionEvidenceStale
+			}
+			return nil
 		}
 	}
 	if shakeoutReview {
@@ -525,7 +538,7 @@ func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity 
 	hasPendingShakeoutOutcome := test.pendingScriptShakeoutOutcome != nil
 	shakeoutReviewSummary := test.Error
 	execSlot := test.executionSlot
-	execGen := test.executionGeneration
+	execGen := effectiveRemoteWorkerExecutionGeneration(test)
 	remoteShakeout := tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 	tr.mu.RUnlock()
 	if ciMetadataErr == nil {
@@ -543,7 +556,7 @@ func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity 
 		hasPendingShakeoutOutcome = test.pendingScriptShakeoutOutcome != nil
 		shakeoutReviewSummary = test.Error
 		execSlot = test.executionSlot
-		execGen = test.executionGeneration
+		execGen = effectiveRemoteWorkerExecutionGeneration(test)
 		remoteShakeout = tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 		tr.mu.RUnlock()
 		if remoteShakeout && !hasPendingShakeoutOutcome {
@@ -794,6 +807,8 @@ func ciRunAwaitingExecution(test *ManagedTest) bool {
 	switch strings.ToUpper(strings.TrimSpace(test.Status)) {
 	case "QUEUED", "SCHEDULED", "PENDING", "RESERVED", "SHAKEOUT_REVIEW":
 		return true
+	case "SHAKEOUT":
+		return remoteWorkerInWindowShakeout(test)
 	default:
 		return false
 	}

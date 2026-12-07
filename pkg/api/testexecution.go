@@ -978,7 +978,8 @@ func (tr *TestRunner) claimPassiveExecutionFenceLocked(test *ManagedTest, expect
 	if tr == nil || test == nil {
 		return false, nil
 	}
-	if test.passiveOperationToken != "" || (tr.durableExecutionFence && test.executionFence != "") {
+	reclaimingWorker := tr.canPrimaryReclaimOrphanedWorkerPreExecutionLocked(test)
+	if test.passiveOperationToken != "" || (tr.durableExecutionFence && test.executionFence != "" && !reclaimingWorker) {
 		return false, errStartAdmissionEvidenceStale
 	}
 	test.passiveOperationToken = uuid.NewString()
@@ -1177,8 +1178,14 @@ func (tr *TestRunner) scriptShakeoutExecutableFingerprint(id string) (scriptShak
 	tr.mu.RUnlock()
 	if applicationID != "" && tr.applicationStore != nil {
 		application, err := tr.applicationStore.GetApplication(applicationID)
-		if err != nil || application == nil || normalizeProjectID(application.ProjectID) != projectID {
-			return scriptShakeoutInputFingerprint{}, fmt.Errorf("selected application is unavailable for script shakeout")
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return scriptShakeoutInputFingerprint{}, fmt.Errorf("%w: selected application is unavailable for script shakeout", errRunPolicyConfiguration)
+			}
+			return scriptShakeoutInputFingerprint{}, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load selected application for script shakeout: %w", err))
+		}
+		if application == nil || normalizeProjectID(application.ProjectID) != projectID {
+			return scriptShakeoutInputFingerprint{}, fmt.Errorf("%w: selected application is unavailable for script shakeout", errRunPolicyConfiguration)
 		}
 	}
 
@@ -6694,7 +6701,9 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 				if latest == test && strings.EqualFold(strings.TrimSpace(latest.Status), "QUEUED") {
 					ps := managedTestEffectivePlacementState(latest)
 					if ps == "unbound" || ps == "bound_idle" {
-						_ = tr.markTestPendingLockedWithExpectedTerm(latest, dispatchErr.Error(), &leaseTerm)
+						if pErr := tr.markTestPendingLockedWithExpectedTerm(latest, dispatchErr.Error(), &leaseTerm); pErr == nil {
+							transitionedPending = true
+						}
 					}
 				}
 				tr.mu.Unlock()
@@ -6707,8 +6716,10 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 				}
 			}
 		}
-		_ = transitionedPending
 		tr.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(test.ID, dispatchErr, leaseTerm)
+		if transitionedPending {
+			tr.ReconcilePendingTests()
+		}
 		return
 	}
 	startable := current == test && test.executionGeneration == leaseTerm.generation &&
@@ -7644,6 +7655,12 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						deferredPending[pendingID] = struct{}{}
 						continue
 					}
+					if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, storage.ErrObjectArchived) {
+						if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+err.Error(), leaseTerm); terminalErr != nil {
+							return terminalErr
+						}
+						continue
+					}
 					return err
 				}
 				sourceScheduleID, sourceScheduleErr := tr.scenarioScheduleIDForTest(pendingID)
@@ -7666,6 +7683,16 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 						if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion gate failed: "+grantErr.Error(), leaseTerm); terminalErr != nil {
 							return terminalErr
 						}
+						continue
+					}
+					if retryableStartSecretRequirement(grantErr) {
+						message := pendingSecretRequirementsReasonPrefix + " " + grantErr.Error()
+						if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
+							return deferErr
+						}
+						deferredPending[pendingID] = struct{}{}
+						deferredRetryable = true
+						tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
 						continue
 					}
 					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, grantErr.Error(), leaseTerm); deferErr != nil {
@@ -7767,9 +7794,18 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				deferredPending[pendingID] = struct{}{}
 				continue
 			}
+			if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, storage.ErrObjectArchived) {
+				if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+err.Error(), leaseTerm); terminalErr != nil {
+					return terminalErr
+				}
+				continue
+			}
 			return err
 		}
 		if err := tr.refreshTestCapacityBindingFromStore(pendingID); err != nil {
+			if errors.Is(err, errStoredTestMissing) || errors.Is(err, errStoredTestTransitionFenced) {
+				continue
+			}
 			return err
 		}
 		shakeoutInputFingerprint := scriptShakeoutInputFingerprint{}

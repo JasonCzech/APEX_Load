@@ -370,16 +370,39 @@ func hashCanonical(value any) string {
 	return fmt.Sprintf("sha256:%x", sum[:])
 }
 
+func (s *Server) librarySourceInstanceID() string {
+	if s == nil {
+		return ""
+	}
+	if !s.scaleOutEnabled || s.store == nil {
+		return s.controllerID
+	}
+	const settingKey = "library.source_instance_id"
+	if raw, err := s.store.GetSetting(settingKey); err == nil && strings.TrimSpace(raw) != "" {
+		return strings.TrimSpace(raw)
+	}
+	const scaleOutDefault = "apexload-scaleout"
+	_ = s.store.SaveSetting(settingKey, scaleOutDefault)
+	return scaleOutDefault
+}
+
 func (s *Server) libraryLink(remoteID string, projectID string, kind string, sourceInstanceID string, sourceItemID string) *librarySyncLink {
 	if remoteID == "" {
 		remoteID = "direct"
 	}
+	s.loadLibraryLinksState()
 	s.libraryMu.Lock()
 	defer s.libraryMu.Unlock()
 	link := s.libraryLinks[libraryLinkKey(remoteID, projectID, kind, sourceInstanceID, sourceItemID)]
 	if link == nil && strings.TrimSpace(projectID) != "" {
 		// Links written before project-aware synchronization are still readable.
 		link = s.libraryLinks[libraryLinkKey(remoteID, "", kind, sourceInstanceID, sourceItemID)]
+	}
+	if link == nil && s.scaleOutEnabled && sourceInstanceID == s.librarySourceInstanceID() && s.controllerID != "" && s.controllerID != sourceInstanceID {
+		link = s.libraryLinks[libraryLinkKey(remoteID, projectID, kind, s.controllerID, sourceItemID)]
+		if link == nil && strings.TrimSpace(projectID) != "" {
+			link = s.libraryLinks[libraryLinkKey(remoteID, "", kind, s.controllerID, sourceItemID)]
+		}
 	}
 	if link == nil {
 		return nil
@@ -563,7 +586,7 @@ func (s *Server) rememberRemoteImportLinks(remoteID string, bundle *LibraryBundl
 			continue
 		}
 		localHash, _ := s.localLibraryItemHash(item.Kind, localID)
-		if err := s.rememberLibraryLink(remoteID, bundle.Source.ProjectID, item.Kind, s.controllerID, localID, localID, item.LocalItemID, localHash, item.ContentHash); err != nil {
+		if err := s.rememberLibraryLink(remoteID, bundle.Source.ProjectID, item.Kind, s.librarySourceInstanceID(), localID, localID, item.LocalItemID, localHash, item.ContentHash); err != nil {
 			slog.Warn("failed to persist remote import link", "remote_id", remoteID, "error", err)
 		}
 	}

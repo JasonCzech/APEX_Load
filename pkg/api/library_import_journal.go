@@ -305,6 +305,7 @@ func (s *Server) exactLibraryLink(remoteID, projectID, kind, sourceInstanceID, s
 	if strings.TrimSpace(remoteID) == "" {
 		remoteID = "direct"
 	}
+	s.loadLibraryLinksState()
 	key := libraryLinkKey(remoteID, projectID, kind, sourceInstanceID, sourceItemID)
 	s.libraryMu.Lock()
 	defer s.libraryMu.Unlock()

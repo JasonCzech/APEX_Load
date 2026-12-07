@@ -28,7 +28,13 @@ func (tr *TestRunner) loadCapacityTimeslotEvidence(timeslotID string) (*storage.
 		return nil, fmt.Errorf("capacity timeslots are not available")
 	}
 	reservation, err := tr.reservationStore.GetCapacityReservation(timeslotID)
-	if err != nil || reservation == nil {
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("timeslot %s not found", timeslotID)
+		}
+		return nil, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load capacity timeslot %s: %w", timeslotID, err))
+	}
+	if reservation == nil {
 		return nil, fmt.Errorf("timeslot %s not found", timeslotID)
 	}
 	return reservation, nil

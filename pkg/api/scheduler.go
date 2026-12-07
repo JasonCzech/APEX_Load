@@ -1836,6 +1836,9 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 		return nil, tr.skipArchivedScheduleOccurrenceLocked(schedule, occurrence, now, leaseTerm)
 	}
 	if err != nil {
+		if errors.Is(err, errNotExecutionLeader) || errors.Is(err, errStartAdmissionEvidenceStale) || durableBackgroundRetryable(err) {
+			return nil, err
+		}
 		occurrence.Status = "failed"
 		occurrence.ReasonCode = "create_failed"
 		if errors.Is(err, errAnalysisPolicySelectionUnavailable) {
@@ -1936,7 +1939,13 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 			}
 			return nil, tr.advanceArchivedScheduleOccurrenceLocked(schedule, occurrence, now, leaseTerm)
 		}
-		if scenarioScheduleStartRetryableAfterOneShot(test, err) {
+		if errors.Is(err, errNotExecutionLeader) {
+			if releaseStartLifecycle != nil {
+				releaseStartLifecycle()
+			}
+			return nil, err
+		}
+		if scenarioScheduleStartRetryableForSweep(test, err) {
 			markScenarioScheduleOccurrenceStartRetrying(occurrence, test, err)
 			occurrence.UpdatedAt = now
 			deferredStartRecovery = true
@@ -1956,7 +1965,7 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 			if releaseStartLifecycle != nil {
 				releaseStartLifecycle()
 			}
-			if failErr := tr.failScheduledTestBeforeLaunchLocked(test, now, "prepare scheduled test: "+err.Error()); failErr != nil {
+			if _, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, now, "prepare scheduled test: "+err.Error(), "", &leaseTerm); failErr != nil {
 				return nil, errors.Join(err, failErr)
 			}
 			return nil, err
@@ -2069,6 +2078,23 @@ func scenarioScheduleStartRetryableAfterOneShot(test *ManagedTest, err error) bo
 	}
 	return strings.EqualFold(strings.TrimSpace(test.Status), "QUEUED") && test.ScriptShakeout &&
 		test.StartAuthorization != nil && scriptShakeoutPassAllows(test.StartAuthorization.ScriptShakeoutPass)
+}
+
+func scenarioScheduleStartRetryableForSweep(test *ManagedTest, err error) bool {
+	if scenarioScheduleStartRetryableAfterOneShot(test, err) {
+		return true
+	}
+	if test == nil {
+		return false
+	}
+	status := strings.ToUpper(strings.TrimSpace(test.Status))
+	if status != "QUEUED" && !(status == "SHAKEOUT" && test.pendingScriptShakeoutOutcome != nil) {
+		return false
+	}
+	return errors.Is(err, errStartAdmissionEvidenceStale) ||
+		retryableStartSecretRequirement(err) ||
+		durableBackgroundRetryable(err) ||
+		errors.Is(err, storage.ErrDeploymentLeaseActive)
 }
 
 func markScenarioScheduleOccurrenceStartRetrying(occurrence *storage.ScenarioScheduleOccurrence, test *ManagedTest, err error) {
@@ -2950,7 +2976,11 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 				}
 				status = "queued"
 			case "INITIALIZING":
-				if tr.isRecoveredRemoteWorkerRunAliveLocked(recovered) {
+				alive, aliveErr := tr.recoveredRemoteWorkerRunAliveLocked(recovered)
+				if aliveErr != nil {
+					return true, nil, nil, aliveErr
+				}
+				if alive {
 					break
 				}
 				cause := fmt.Errorf("correlated scheduled test %s was left initializing after occurrence materialization", recovered.ID)
@@ -3001,7 +3031,11 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 				}, leaseTerm)
 				releaseRecoveredLifecycle = releaseLifecycle
 				if err != nil {
-					if scenarioScheduleStartRetryableAfterOneShot(recovered, err) {
+					if errors.Is(err, errNotExecutionLeader) {
+						releaseRecoveredStartLifecycle()
+						return true, nil, nil, err
+					}
+					if scenarioScheduleStartRetryableForSweep(recovered, err) {
 						markScenarioScheduleOccurrenceStartRetrying(existing, recovered, err)
 						existing.UpdatedAt = now
 						if saveErr := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm); saveErr != nil {
@@ -3019,7 +3053,7 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 						existing.UpdatedAt = now
 						saveErr := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm)
 						releaseRecoveredStartLifecycle()
-						failErr := tr.failScheduledTestBeforeLaunchLocked(recovered, now, "resume correlated scheduled test: "+err.Error())
+						_, failErr := tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(recovered, now, "resume correlated scheduled test: "+err.Error(), "", &leaseTerm)
 						return true, nil, nil, errors.Join(fmt.Errorf("resume correlated scheduled test %s: %w", recovered.ID, err), saveErr, failErr)
 					}
 				}
@@ -3034,7 +3068,11 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 				}
 			}
 		} else if recovered.Status == "SHAKEOUT" {
-			if !tr.isRecoveredRemoteWorkerRunAliveLocked(recovered) {
+			alive, aliveErr := tr.recoveredRemoteWorkerRunAliveLocked(recovered)
+			if aliveErr != nil {
+				return true, nil, nil, aliveErr
+			}
+			if !alive {
 				if recovered.pendingScriptShakeoutOutcome == nil {
 					cause := fmt.Errorf("correlated scheduled test %s lost process-private shakeout outcome before recovery", recovered.ID)
 					return true, nil, nil, tr.failRecoveredScenarioSchedulePreparationLocked(schedule, existing, recovered, now, "recovery_shakeout_evidence_lost", cause.Error(), cause, leaseTerm)
@@ -3057,7 +3095,11 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 			}
 			status = "queued"
 		} else if recovered.Status == "INITIALIZING" {
-			if !tr.isRecoveredRemoteWorkerRunAliveLocked(recovered) {
+			alive, aliveErr := tr.recoveredRemoteWorkerRunAliveLocked(recovered)
+			if aliveErr != nil {
+				return true, nil, nil, aliveErr
+			}
+			if !alive {
 				// There is no safe commit point from which an INITIALIZING test can be
 				// resumed: after restart its execution context is gone, while in this
 				// process it may be the residue of a failed occurrence/schedule write.
@@ -3350,8 +3392,19 @@ func scenarioScheduleOccurrenceProjectionUnchanged(schedule *storage.ScenarioSch
 // independently retryable by a later sweep, so a partial failure converges on
 // the same terminal state without ever returning the test for launch.
 func (tr *TestRunner) failRecoveredScenarioSchedulePreparationLocked(schedule *storage.ScenarioSchedule, occurrence *storage.ScenarioScheduleOccurrence, test *ManagedTest, now time.Time, reasonCode, message string, cause error, leaseTerm executionLeaseTerm) error {
+	var testErr error
+	if test != nil && !isTerminalTestStatus(test.Status) {
+		var failed bool
+		failed, testErr = tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, now, message, "", &leaseTerm)
+		if testErr != nil {
+			return errors.Join(cause, testErr)
+		}
+		if !failed {
+			return errors.Join(errStartAdmissionEvidenceStale, cause)
+		}
+	}
 	if occurrence == nil {
-		return errors.Join(cause, tr.failScheduledTestBeforeLaunchLocked(test, now, message))
+		return errors.Join(cause, testErr)
 	}
 	occurrence.Status = "failed"
 	occurrence.ReasonCode = reasonCode
@@ -3367,8 +3420,7 @@ func (tr *TestRunner) failRecoveredScenarioSchedulePreparationLocked(schedule *s
 		schedule.UpdatedAt = now
 		scheduleErr = tr.saveScenarioScheduleForSweepLocked(schedule, leaseTerm)
 	}
-	testErr := tr.failScheduledTestBeforeLaunchLocked(test, now, message)
-	return errors.Join(cause, occurrenceErr, scheduleErr, testErr)
+	return errors.Join(cause, occurrenceErr, scheduleErr)
 }
 
 // blockScheduleOccurrenceLocked records a "blocked" occurrence for schedule at
@@ -3809,6 +3861,9 @@ type ScenarioSchedulePreview struct {
 // date-range pause exactly as the scheduler will at runtime — the preview cannot
 // drift from real behavior.
 func (tr *TestRunner) PreviewScenarioScheduleRuns(scenarioID string, req CreateScenarioScheduleRequest, count int) (*ScenarioSchedulePreview, error) {
+	if _, ok := tr.GetScenario(scenarioID); !ok {
+		tr.refreshScenariosForHARead(true)
+	}
 	if _, ok := tr.GetScenario(scenarioID); !ok {
 		return nil, fmt.Errorf("scenario not found: %s", scenarioID)
 	}
@@ -4555,18 +4610,18 @@ func (tr *TestRunner) launchStartWindowErrorForScheduleSweepLocked(test *Managed
 }
 
 func (tr *TestRunner) launchStartWindowErrorForScheduleSweepLockedWithTerm(test *ManagedTest, start time.Time, excludeTestID, excludeScheduleID string, leaseTerm executionLeaseTerm) error {
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return err
 	}
 	snapshot, revision := tr.schedulerSnapshotLocked()
 	testSnapshot := cloneManagedTestForReadLocked(test)
 	tr.mu.Unlock()
 	err := snapshot.launchStartWindowErrorForSweepLocked(testSnapshot, start, excludeTestID, excludeScheduleID)
 	tr.mu.Lock()
-	if err == nil && !tr.executionLeaseTermCurrent(leaseTerm) {
-		return errNotExecutionLeader
+	if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+		return termErr
 	}
-	if err == nil && tr.contentRevision != revision {
+	if tr.contentRevision != revision {
 		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("controller content changed while scheduled launch window was being evaluated; retry next sweep"))
 	}
 	return err
@@ -4592,24 +4647,28 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLocked(id string, opts Sta
 	return prepared, err
 }
 
-func (tr *TestRunner) isRecoveredRemoteWorkerRunAliveLocked(recovered *ManagedTest) bool {
+func (tr *TestRunner) recoveredRemoteWorkerRunAliveLocked(recovered *ManagedTest) (bool, error) {
 	if tr == nil || !tr.scaleOutEnabled || recovered == nil || recovered.executionSlot < 1 || recovered.executionSlot == tr.runnerExecutionSlot() {
-		return false
+		return false, nil
 	}
 	if managedTestEffectivePlacementState(recovered) != "in_window" {
-		return false
+		return false, nil
 	}
 	slot := recovered.executionSlot
+	gen := effectiveRemoteWorkerExecutionGeneration(recovered)
 	recoveredID := recovered.ID
 	tr.mu.Unlock()
-	alive := tr.isRemoteWorkerInWindowLeaseActive(context.Background(), slot)
+	alive, err := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), slot, gen)
 	tr.mu.Lock()
-	return alive && tr.tests[recoveredID] == recovered
+	if err != nil {
+		return false, errors.Join(errStartAdmissionEvidenceStale, err)
+	}
+	return alive && tr.tests[recoveredID] == recovered, nil
 }
 
 func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, opts StartTestOptions, leaseTerm executionLeaseTerm) (*ManagedTest, func(), error) {
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return nil, nil, errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return nil, nil, err
 	}
 	candidate := tr.tests[id]
 	if candidate == nil {
@@ -4781,10 +4840,16 @@ func (tr *TestRunner) scenarioScheduleConflictSummaryForSweepLocked(schedule *st
 		tr.mu.Unlock()
 		release, err := store.GetRelease(releaseID)
 		tr.mu.Lock()
-		if !tr.executionLeaseTermCurrent(leaseTerm) {
-			return "", errNotExecutionLeader
+		if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+			return "", err
 		}
-		if err != nil || release == nil {
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				findings = append(findings, fmt.Sprintf("Release conflict: release %s could not be resolved.", releaseID))
+			} else {
+				return "", errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load release %s for schedule conflict check: %w", releaseID, err))
+			}
+		} else if release == nil {
 			findings = append(findings, fmt.Sprintf("Release conflict: release %s could not be resolved.", releaseID))
 		} else if release.ArchivedAt != nil {
 			findings = append(findings, fmt.Sprintf("Release conflict: release %s is archived.", firstNonEmpty(release.Name, release.ID)))

@@ -2820,8 +2820,25 @@ func (tr *TestRunner) durableExecutionLeaseStillHeld(leaseName, expectedOwnerID 
 	if expectedOwnerID == "" || leaseName == "" {
 		return false
 	}
+	type schedulerLeaseStateReader interface {
+		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)
+	}
 	type schedulerLeaseReader interface {
 		GetSchedulerLease(name string) (*storage.SchedulerLease, error)
+	}
+	if stateReader, ok := tr.leadership.store.(schedulerLeaseStateReader); tr.leadership != nil && ok && stateReader != nil {
+		state, found, err := stateReader.SchedulerLeaseStateContext(context.Background(), leaseName)
+		if err != nil || !found {
+			return false
+		}
+		return strings.TrimSpace(state.OwnerID) == expectedOwnerID && !state.Expired
+	}
+	if stateReader, ok := tr.testStore.(schedulerLeaseStateReader); ok && stateReader != nil {
+		state, found, err := stateReader.SchedulerLeaseStateContext(context.Background(), leaseName)
+		if err != nil || !found {
+			return false
+		}
+		return strings.TrimSpace(state.OwnerID) == expectedOwnerID && !state.Expired
 	}
 	var reader schedulerLeaseReader
 	if tr.leadership != nil {
@@ -2838,6 +2855,30 @@ func (tr *TestRunner) durableExecutionLeaseStillHeld(leaseName, expectedOwnerID 
 		return false
 	}
 	return strings.TrimSpace(lease.OwnerID) == expectedOwnerID && lease.ExpiresAt.After(time.Now().UTC())
+}
+
+func effectiveRemoteWorkerExecutionGeneration(test *ManagedTest) uint64 {
+	if test == nil {
+		return 0
+	}
+	if test.durableExecutionGeneration > 0 {
+		return test.durableExecutionGeneration
+	}
+	return test.executionGeneration
+}
+
+func (tr *TestRunner) canPrimaryReclaimOrphanedWorkerPreExecutionLocked(test *ManagedTest) bool {
+	if tr == nil || !tr.scaleOutEnabled || tr.runnerExecutionSlot() != 0 || test == nil {
+		return false
+	}
+	if test.executionSlot < 1 || managedTestEffectivePlacementState(test) != "in_window" {
+		return false
+	}
+	if test.StartedAt != nil || test.cancel != nil || test.executionCtx != nil {
+		return false
+	}
+	status := strings.ToUpper(strings.TrimSpace(test.Status))
+	return status == "SHAKEOUT" || status == "INITIALIZING"
 }
 
 func effectiveOwnerSlotForPlacement(placementState, status string, executionSlot int) int {
@@ -3112,8 +3153,11 @@ func (tr *TestRunner) claimTestExecutionFence(test *ManagedTest) error {
 // term happens to be current after a same-process leadership reacquisition.
 // Callers that use this for a start transition must hold tr.mu.
 func (tr *TestRunner) claimTestExecutionFenceWithTerm(test *ManagedTest, term executionLeaseTerm) error {
-	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
-		return err
+	reclaimingWorker := tr.canPrimaryReclaimOrphanedWorkerPreExecutionLocked(test)
+	if !reclaimingWorker {
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			return err
+		}
 	}
 	if tr == nil || test == nil || !tr.durableExecutionFence {
 		return nil
@@ -3121,7 +3165,7 @@ func (tr *TestRunner) claimTestExecutionFenceWithTerm(test *ManagedTest, term ex
 	if !tr.executionLeaseTermLocallyCurrent(term) {
 		return errNotExecutionLeader
 	}
-	if test.executionFence != "" && test.executionFence != term.ownerID {
+	if test.executionFence != "" && test.executionFence != term.ownerID && !reclaimingWorker {
 		return errNotExecutionLeader
 	}
 	test.executionFence = term.ownerID

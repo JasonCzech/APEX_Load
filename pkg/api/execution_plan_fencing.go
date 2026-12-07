@@ -425,8 +425,8 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 	if testID == "" {
 		return nil
 	}
-	if !tr.executionLeaseTermCurrent(term) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	expectedKey := ""
 	if len(expectedMaterializationKeys) > 0 {
@@ -558,8 +558,8 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 			if isTerminalTestStatus(current.Status) {
 				return nil
 			}
-			if !tr.executionLeaseTermCurrent(term) {
-				return errNotExecutionLeader
+			if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+				return err
 			}
 			return fmt.Errorf("%w: test %s has a newer state", errStoredTestTransitionFenced, testID)
 		}
@@ -579,8 +579,8 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 			owed = executionPlanStagedRunAbortedEvent(durable, abortOrigin)
 		}
 	}
-	if !tr.executionLeaseTermCurrent(term) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	tr.mu.Lock()
 	slotID := ""

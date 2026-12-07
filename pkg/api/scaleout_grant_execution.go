@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -810,6 +811,20 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 				return nil, nil, nil
 			}
 			tr.clearInFlightGrantReservationVUsers(id)
+			if errors.Is(grantErr, storage.ErrTestGrantConflict) {
+				msg := grantErr.Error()
+				switch {
+				case strings.Contains(msg, "is pinned to slot"):
+					return nil, nil, fmt.Errorf("%w: %w", errSlotPlacementConflict, grantErr)
+				case strings.Contains(msg, "incarnation start_time changed"), strings.Contains(msg, "ref_key mismatch"):
+					return nil, nil, fmt.Errorf("%w: %w", storage.ErrTestStartIdentityChanged, grantErr)
+				default:
+					return nil, nil, errors.Join(errStartAdmissionEvidenceStale, grantErr)
+				}
+			}
+			if !errors.Is(grantErr, sql.ErrNoRows) {
+				return nil, nil, errors.Join(errStartAdmissionEvidenceStale, grantErr)
+			}
 			return nil, nil, grantErr
 		}
 		if !held {
