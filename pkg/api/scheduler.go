@@ -3014,16 +3014,21 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	current.QueuePosition = 0
 	current.Error = message
 	current.EndedAt = cloneTimePtr(&now)
-	ownerSlotChanged := applyTerminalPlacementCleanupFromStatusLocked(current, prevStatus, openInitialArchiveWindow)
+	ownerSlotChanged := tr.applyTerminalPlacementCleanupWithSeqFromStatusLocked(current, prevStatus, openInitialArchiveWindow)
 	if current.cancel != nil {
 		current.cancel()
 	}
 	tr.broadcastEvent("test_failed", cloneManagedTestLifecycleEvent(current))
 	compactTerminalManagedTestLocked(current)
-	if ownerSlotChanged && tr.fanoutStateChanged != nil {
+	if (ownerSlotChanged && tr.fanoutStateChanged != nil) || openInitialArchiveWindow {
 		hook := tr.fanoutStateChanged
 		tr.mu.Unlock()
-		hook()
+		if ownerSlotChanged && hook != nil {
+			hook()
+		}
+		if openInitialArchiveWindow {
+			tr.closeTerminalArchivePlacementWindowIfResolved(testID)
+		}
 		tr.mu.Lock()
 	}
 	return true, releaseErr

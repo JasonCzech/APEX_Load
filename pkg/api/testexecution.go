@@ -975,9 +975,7 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 		}
 	}
 	tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
-	if test.durableExecutionGeneration > 0 || managedTestEffectivePlacementState(test) == "unbound" {
-		test.grantStateSeq = tr.grantStateSeq.Add(1)
-	}
+	test.grantStateSeq = tr.grantStateSeq.Add(1)
 	tr.broadcastEvent("test_pending", cloneManagedTestLifecycleEvent(test))
 	return nil
 }
@@ -2670,6 +2668,9 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 			}
 		}
 		tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, executionFence, executionGeneration)
+		if !shakeoutOutcomePersistRetryable(persistErr) {
+			return persistErr
+		}
 		return errors.Join(errStartAdmissionEvidenceStale, persistErr)
 	}
 
@@ -2686,6 +2687,9 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 			test.executionGeneration = 0
 		}
 		tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, executionFence, executionGeneration)
+		if !shakeoutOutcomePersistRetryable(persistErr) {
+			return fmt.Errorf("persist completed script shakeout outcome: %w", persistErr)
+		}
 		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("persist completed script shakeout outcome: %w", persistErr))
 	}
 
@@ -3252,7 +3256,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			test.Error = "test cancelled before start"
 		}
 		wasInitializing := strings.EqualFold(strings.TrimSpace(status), "INITIALIZING")
-		ownerSlotChanged := applyTerminalPlacementCleanupFromStatusLocked(test, status, wasInitializing)
+		ownerSlotChanged := tr.applyTerminalPlacementCleanupWithSeqFromStatusLocked(test, status, wasInitializing)
 		if err := tr.saveManagedTestRecord(test); err != nil {
 			test.Status = status
 			test.PendingSince = previousPendingSince
@@ -7307,7 +7311,7 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 	test.EndedAt = &now
 	test.cancel = nil
 	test.executionCtx = nil
-	applyTerminalPlacementCleanupFromStatusLocked(test, "INITIALIZING", true)
+	tr.applyTerminalPlacementCleanupWithSeqFromStatusLocked(test, "INITIALIZING", true)
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	compactTerminalManagedTestLocked(test)
 	tr.mu.Unlock()
@@ -7390,15 +7394,21 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 			// process-local claim before reload convergence; the row identity is still
 			// protected by tr.mu and the caller's exact ManagedTest pointer check above.
 			releasePassiveOperationTokenLocked(test)
+			releasePassiveExecutionFenceLocked(test)
 			tr.mu.Unlock()
 			return nil
 		}
-		releasePassiveOperationTokenLocked(test)
-		releasePassiveExecutionFenceLocked(test)
+		shouldRetry := durableBackgroundRetryable(err)
+		if !shouldRetry {
+			releasePassiveOperationTokenLocked(test)
+			releasePassiveExecutionFenceLocked(test)
+		}
 		tr.mu.Unlock()
 		retryErr := fmt.Errorf("persist terminal test state: %w", err)
 		slog.Error("failed to persist terminal test state; terminal side effects deferred", "test_id", test.ID, "status", finalStatus, "error", retryErr)
-		tr.enqueueTestCompletionRetry(test, finalStatus, endTime, finalError, archiveRecord)
+		if shouldRetry {
+			tr.enqueueTestCompletionRetryWithPendingPromotion(test, finalStatus, endTime, finalError, archiveRecord, promotePending)
+		}
 		return retryErr
 	}
 	tr.cancelAllVUserScaleRampsLocked(test)
@@ -7411,7 +7421,7 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	test.EndedAt = &endTime
 	test.cancel = nil
 	test.executionCtx = nil
-	ownerSlotChanged := applyTerminalPlacementCleanupFromStatusLocked(test, prevStatus, keepWindowForArchive)
+	ownerSlotChanged := tr.applyTerminalPlacementCleanupWithSeqFromStatusLocked(test, prevStatus, keepWindowForArchive)
 	releasePassiveOperationTokenLocked(test)
 	clearDistributedRunSecretSnapshotsLocked(test)
 	// A local run's archive is published before the run is terminal in

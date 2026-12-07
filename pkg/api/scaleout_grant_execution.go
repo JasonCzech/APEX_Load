@@ -1711,7 +1711,10 @@ func (s *Server) resolveWorkerPostCommitOwnershipLossGrantResponse(
 			identityMatch := (expectedProjectID == "" || normalizeProjectID(rec.ProjectID) == expectedProjectID) &&
 				(expectedStartTime.IsZero() || rec.StartTime.UTC().Truncate(time.Microsecond).Equal(expectedStartTime)) &&
 				incarnationMatch
-			if identityMatch && recordEffectivePlacementState(rec) == "in_window" &&
+			recPS := recordEffectivePlacementState(rec)
+			inWindowOrCompletedDirect := recPS == "in_window" ||
+				(requirePostShakeout && req.GrantSlot > 0 && req.GrantGeneration > 0 && isTerminalTestStatus(rec.Status) && recPS == "completed")
+			if identityMatch && inWindowOrCompletedDirect &&
 				(req.GrantSlot == 0 || rec.ExecutionSlot == req.GrantSlot) &&
 				(req.GrantGeneration == 0 || rec.ExecutionGeneration >= req.GrantGeneration) {
 				matchingInWindow = rec
@@ -1736,6 +1739,51 @@ func (s *Server) resolveWorkerPostCommitOwnershipLossGrantResponse(
 		resp.ErrorCode != "start_admission_temporarily_unavailable" &&
 		resp.ErrorCode != "execution_term_ended"
 	return resp
+}
+
+func (tr *TestRunner) clearNonRunningShakeoutGrantStateLocked(cur *ManagedTest, grantID string, releaseSlot bool) bool {
+	if tr == nil || cur == nil ||
+		cur.cancel != nil || cur.executionCtx != nil ||
+		strings.TrimSpace(cur.inFlightGrantToken) != "" ||
+		(strings.TrimSpace(cur.grantID) != "" && strings.TrimSpace(cur.grantID) != strings.TrimSpace(grantID)) {
+		return false
+	}
+	curStatus := strings.ToUpper(strings.TrimSpace(cur.Status))
+	curPS := managedTestEffectivePlacementState(cur)
+	if (curStatus != "PENDING" && curStatus != "QUEUED" && curStatus != "SHAKEOUT_REVIEW") || curPS == "in_window" {
+		return false
+	}
+	prevOwner := managedTestEffectiveOwnerSlot(cur)
+	if releaseSlot {
+		cur.executionSlot = 0
+		cur.durableExecutionGeneration = 0
+		cur.intendedSlot = 0
+		cur.placementState = "unbound"
+	} else if cur.durableExecutionGeneration > 0 || cur.executionSlot >= 1 {
+		cur.placementState = "bound_idle"
+	} else {
+		cur.placementState = "unbound"
+	}
+	cur.grantSlot = 0
+	cur.grantOwnerID = ""
+	cur.grantGeneration = 0
+	cur.grantID = ""
+	cur.reservedVUsers = 0
+	cur.grantStateSeq = tr.grantStateSeq.Add(1)
+	return managedTestEffectiveOwnerSlot(cur) != prevOwner
+}
+
+func (tr *TestRunner) clearNonRunningShakeoutOutcomeOnError(testID string) {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return
+	}
+	tr.mu.Lock()
+	if cur := tr.tests[testID]; cur != nil && cur.passiveOperationToken == "" && cur.cancel == nil && cur.executionCtx == nil {
+		cur.pendingScriptShakeoutOutcome = nil
+		releasePassiveExecutionFenceLocked(cur)
+	}
+	tr.mu.Unlock()
+	tr.refreshTestProjectionFromStore(testID)
 }
 
 func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGrantRequest) executeStartGrantResponse {
@@ -2285,33 +2333,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 					fanoutDirty := false
 					if clearGrant {
 						tr.mu.Lock()
-						if cur := tr.tests[testID]; cur != nil &&
-							cur.cancel == nil && cur.executionCtx == nil &&
-							strings.TrimSpace(cur.inFlightGrantToken) == "" &&
-							(strings.TrimSpace(cur.grantID) == "" || strings.TrimSpace(cur.grantID) == strings.TrimSpace(grantIDCopy)) {
-							curStatus := strings.ToUpper(strings.TrimSpace(cur.Status))
-							curPS := managedTestEffectivePlacementState(cur)
-							if (curStatus == "PENDING" || curStatus == "QUEUED" || curStatus == "SHAKEOUT_REVIEW") && curPS != "in_window" {
-								prevOwner := managedTestEffectiveOwnerSlot(cur)
-								if retryErr == nil && releaseSlot {
-									cur.executionSlot = 0
-									cur.durableExecutionGeneration = 0
-									cur.intendedSlot = 0
-									cur.placementState = "unbound"
-								} else if cur.durableExecutionGeneration > 0 || cur.executionSlot >= 1 {
-									cur.placementState = "bound_idle"
-								} else {
-									cur.placementState = "unbound"
-								}
-								cur.grantSlot = 0
-								cur.grantOwnerID = ""
-								cur.grantGeneration = 0
-								cur.grantID = ""
-								cur.reservedVUsers = 0
-								cur.grantStateSeq = tr.grantStateSeq.Add(1)
-								fanoutDirty = managedTestEffectiveOwnerSlot(cur) != prevOwner
-							}
-						}
+						fanoutDirty = tr.clearNonRunningShakeoutGrantStateLocked(tr.tests[testID], grantIDCopy, retryErr == nil && releaseSlot)
 						tr.mu.Unlock()
 					}
 					if fanoutDirty {
@@ -2324,14 +2346,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 					}
 					return
 				}
-				if errors.Is(retryErr, errNotExecutionLeader) || errors.Is(retryErr, errStoredTestTransitionFenced) || errors.Is(retryErr, errStoredTestMissing) || errors.Is(retryErr, storage.ErrTestStartIdentityChanged) || strings.Contains(retryErr.Error(), "no longer applies") || !durableBackgroundRetryable(retryErr) {
-					tr.mu.Lock()
-					if cur := tr.tests[testID]; cur != nil && cur.passiveOperationToken == "" && cur.cancel == nil && cur.executionCtx == nil {
-						cur.pendingScriptShakeoutOutcome = nil
-						releasePassiveExecutionFenceLocked(cur)
-					}
-					tr.mu.Unlock()
-					tr.refreshTestProjectionFromStore(testID)
+				if !shakeoutOutcomePersistRetryable(retryErr) {
+					tr.clearNonRunningShakeoutOutcomeOnError(testID)
 					if errors.Is(retryErr, errStoredTestTransitionFenced) && tr.testStore != nil {
 						tr.mu.RLock()
 						stillShakeout := tr.tests[testID] != nil && strings.EqualFold(strings.TrimSpace(tr.tests[testID].Status), "SHAKEOUT") && tr.tests[testID].durableExecutionGeneration > 0
@@ -2401,10 +2417,18 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				err := tr.markScriptShakeoutVerificationPendingWithExpectedTerm(
 					req.TestID, report, shakeoutInputFingerprint, verifyPassStatus, verifyPendingSince, verifyPendingReason, &workerTerm, fingerprintErr, false, releasePreExecSlot,
 				)
-				schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, "retry", "", verifyPendingReason)
-				resp.OutcomeStatus = verifyPassStatus
+				if shakeoutOutcomePersistRetryable(err) {
+					schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, "retry", "", verifyPendingReason)
+					resp.OutcomeStatus = "SHAKEOUT"
+				} else {
+					tr.clearNonRunningShakeoutOutcomeOnError(req.TestID)
+					resp.OutcomeStatus = verifyPassStatus
+				}
 				if latest, ok := tr.GetTest(req.TestID); ok {
 					resp.Test = maskManagedTest(latest)
+					if !shakeoutOutcomePersistRetryable(err) {
+						resp.OutcomeStatus = latest.Status
+					}
 				}
 				encodeStartErrorForGrantResponse(err, &resp)
 				return resp
@@ -2425,30 +2449,12 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		gateErr := tr.markScriptShakeoutReviewWithExpectedTerm(req.TestID, report, &workerTerm)
 		var gateFailedErr *ScriptShakeoutGateError
 		outcomePersisted := errors.As(gateErr, &gateFailedErr)
-		if !outcomePersisted && gateErr != nil && durableBackgroundRetryable(gateErr) &&
-			!errors.Is(gateErr, errStoredTestTransitionFenced) &&
-			!errors.Is(gateErr, errStoredTestMissing) &&
-			!errors.Is(gateErr, storage.ErrTestStartIdentityChanged) {
+		if !outcomePersisted && gateErr != nil && shakeoutOutcomePersistRetryable(gateErr) {
 			schedulePendingShakeoutOutcomeRetry(true, false, false, "", "", "")
 			resp.OutcomeStatus = "SHAKEOUT"
 		} else if outcomePersisted {
-			fanoutDirty := false
 			tr.mu.Lock()
-			if cur := tr.tests[req.TestID]; cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "SHAKEOUT_REVIEW") {
-				prevOwner := managedTestEffectiveOwnerSlot(cur)
-				if cur.durableExecutionGeneration > 0 || cur.executionSlot >= 1 {
-					cur.placementState = "bound_idle"
-				} else {
-					cur.placementState = "unbound"
-				}
-				cur.grantSlot = 0
-				cur.grantOwnerID = ""
-				cur.grantGeneration = 0
-				cur.grantID = ""
-				cur.reservedVUsers = 0
-				cur.grantStateSeq = tr.grantStateSeq.Add(1)
-				fanoutDirty = managedTestEffectiveOwnerSlot(cur) != prevOwner
-			}
+			fanoutDirty := tr.clearNonRunningShakeoutGrantStateLocked(tr.tests[req.TestID], req.GrantID, false)
 			tr.mu.Unlock()
 			if fanoutDirty {
 				tr.notifyFanoutStateChanged()
@@ -2456,7 +2462,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			tr.notifyPrimaryPromotionWake(req.TestID, "post_shakeout_outcome")
 			resp.OutcomeStatus = "SHAKEOUT_REVIEW"
 		} else {
-			tr.refreshTestProjectionFromStore(req.TestID)
+			tr.clearNonRunningShakeoutOutcomeOnError(req.TestID)
 		}
 		if latest, ok := tr.GetTest(req.TestID); ok {
 			resp.Test = maskManagedTest(latest)
@@ -2505,24 +2511,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			ReleaseSlotPlacement:  releasePreExecSlot,
 		}, &workerTerm)
 		if outcomeErr == nil {
-			fanoutDirty := false
 			tr.mu.Lock()
-			if cur := tr.tests[req.TestID]; cur != nil {
-				if releasePreExecSlot {
-					cur.executionSlot = 0
-					cur.durableExecutionGeneration = 0
-					cur.intendedSlot = 0
-					cur.placementState = "unbound"
-				} else {
-					cur.placementState = "bound_idle"
-				}
-				cur.grantSlot = 0
-				cur.grantOwnerID = ""
-				cur.grantGeneration = 0
-				cur.grantID = ""
-				cur.reservedVUsers = 0
-				fanoutDirty = true
-			}
+			fanoutDirty := tr.clearNonRunningShakeoutGrantStateLocked(tr.tests[req.TestID], req.GrantID, releasePreExecSlot)
 			tr.mu.Unlock()
 			if fanoutDirty {
 				tr.notifyFanoutStateChanged()
@@ -2545,7 +2535,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			if latest, ok := tr.GetTest(req.TestID); ok {
 				resp.Test = maskManagedTest(latest)
 			}
-		} else if durableBackgroundRetryable(outcomeErr) {
+			encodeStartErrorForGrantResponse(failureErr, &resp)
+		} else if shakeoutOutcomePersistRetryable(outcomeErr) {
 			waitKind := "retry"
 			if errors.Is(failureErr, errNoUsableGenerator) {
 				waitKind = "generator"
@@ -2554,8 +2545,20 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				waitKind = ""
 			}
 			schedulePendingShakeoutOutcomeRetry(true, wasPending, releasePreExecSlot, waitKind, terminalWakeErr, pendingReason)
+			resp.OutcomeStatus = "SHAKEOUT"
+			encodeStartErrorForGrantResponse(failureErr, &resp)
+		} else {
+			tr.clearNonRunningShakeoutOutcomeOnError(req.TestID)
+			if latest, ok := tr.GetTest(req.TestID); ok {
+				resp.Test = maskManagedTest(latest)
+				resp.OutcomeStatus = latest.Status
+			}
+			if errors.Is(outcomeErr, errNotExecutionLeader) && !errors.Is(failureErr, errNotExecutionLeader) {
+				encodeStartErrorForGrantResponse(outcomeErr, &resp)
+			} else {
+				encodeStartErrorForGrantResponse(failureErr, &resp)
+			}
 		}
-		encodeStartErrorForGrantResponse(failureErr, &resp)
 	}
 
 	// Re-check Phase-2 worker gates and atomically commit InlineShakeoutLaunch -> INITIALIZING.
@@ -2638,30 +2641,21 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				ReleaseSlotPlacement:  releasePreExecSlot,
 			}, &workerTerm)
 			if outcomeErr != nil {
-				if durableBackgroundRetryable(outcomeErr) {
+				if shakeoutOutcomePersistRetryable(outcomeErr) {
 					schedulePendingShakeoutOutcomeRetry(true, true, releasePreExecSlot, "pod", "", podReason)
+					resp.OutcomeStatus = "SHAKEOUT"
+				} else {
+					tr.clearNonRunningShakeoutOutcomeOnError(req.TestID)
+					if latest, ok := tr.GetTest(req.TestID); ok {
+						resp.Test = maskManagedTest(latest)
+						resp.OutcomeStatus = latest.Status
+					}
 				}
 				encodeStartErrorForGrantResponse(outcomeErr, &resp)
 				return resp
 			}
-			fanoutDirty := false
 			tr.mu.Lock()
-			if cur := tr.tests[req.TestID]; cur != nil {
-				if releasePreExecSlot {
-					cur.executionSlot = 0
-					cur.durableExecutionGeneration = 0
-					cur.intendedSlot = 0
-					cur.placementState = "unbound"
-				} else {
-					cur.placementState = "bound_idle"
-				}
-				cur.grantSlot = 0
-				cur.grantOwnerID = ""
-				cur.grantGeneration = 0
-				cur.grantID = ""
-				cur.reservedVUsers = 0
-				fanoutDirty = true
-			}
+			fanoutDirty := tr.clearNonRunningShakeoutGrantStateLocked(tr.tests[req.TestID], req.GrantID, releasePreExecSlot)
 			tr.mu.Unlock()
 			if fanoutDirty {
 				tr.notifyFanoutStateChanged()

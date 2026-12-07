@@ -32,7 +32,22 @@ func (tr *TestRunner) enqueueTermFencedRetry(testID, transition string, operatio
 }
 
 func (tr *TestRunner) enqueueTerminalRetryForTerms(testID, transition string, operation func() error, leaseTerms []executionLeaseTerm) {
-	if tr == nil || testID == "" || operation == nil || !tr.executionSlotRetryAllowed(leaseTerms...) || !tr.beginTerminalRetry(testID) {
+	tr.enqueueTerminalRetryForTermsWithOnStop(testID, transition, operation, leaseTerms, nil)
+}
+
+func (tr *TestRunner) enqueueTerminalRetryForTermsWithOnStop(
+	testID, transition string,
+	operation func() error,
+	leaseTerms []executionLeaseTerm,
+	onAbortedRetry func(),
+) {
+	if tr == nil || testID == "" || operation == nil || !tr.executionSlotRetryAllowed(leaseTerms...) {
+		if onAbortedRetry != nil {
+			onAbortedRetry()
+		}
+		return
+	}
+	if !tr.beginTerminalRetry(testID) {
 		return
 	}
 	go func() {
@@ -40,6 +55,9 @@ func (tr *TestRunner) enqueueTerminalRetryForTerms(testID, transition string, op
 		delay := executionPlanRetryInitialDelay
 		for tr.executionSlotRetryAllowed(leaseTerms...) {
 			if !tr.waitExecutionSlotRetry(delay, leaseTerms...) {
+				if onAbortedRetry != nil {
+					onAbortedRetry()
+				}
 				return
 			}
 			if err := operation(); err == nil {
@@ -47,12 +65,34 @@ func (tr *TestRunner) enqueueTerminalRetryForTerms(testID, transition string, op
 			} else {
 				slog.Warn("terminal transition retry failed", "test_id", testID, "transition", transition, "error", err)
 				if !durableBackgroundRetryable(err) {
+					if onAbortedRetry != nil {
+						onAbortedRetry()
+					}
 					return
 				}
 			}
 			delay = min(delay*2, executionPlanRetryMaxDelay)
 		}
+		if onAbortedRetry != nil {
+			onAbortedRetry()
+		}
 	}()
+}
+
+func shakeoutOutcomePersistRetryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errNotExecutionLeader) ||
+		errors.Is(err, errStoredTestTransitionFenced) ||
+		errors.Is(err, errStoredTestMissing) ||
+		errors.Is(err, storage.ErrTestStartIdentityChanged) {
+		return false
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "no longer applies") {
+		return false
+	}
+	return durableBackgroundRetryable(err)
 }
 
 func durableBackgroundRetryable(err error) bool {
@@ -92,12 +132,27 @@ func (tr *TestRunner) endTerminalRetry(testID string) {
 }
 
 func (tr *TestRunner) enqueueTestCompletionRetry(test *ManagedTest, finalStatus string, endTime time.Time, finalError string, archiveRecord *storage.RunArchiveRecord) {
+	tr.enqueueTestCompletionRetryWithPendingPromotion(test, finalStatus, endTime, finalError, archiveRecord, true)
+}
+
+func (tr *TestRunner) enqueueTestCompletionRetryWithPendingPromotion(test *ManagedTest, finalStatus string, endTime time.Time, finalError string, archiveRecord *storage.RunArchiveRecord, promotePending bool) {
 	if test == nil {
 		return
 	}
-	tr.enqueueTerminalRetry(test.ID, finalStatus, func() error {
-		return tr.completeTestRun(test, finalStatus, endTime, finalError, archiveRecord)
-	})
+	cleanup := func() {
+		if tr == nil {
+			return
+		}
+		tr.mu.Lock()
+		if cur := tr.tests[test.ID]; cur == test && !isTerminalTestStatus(cur.Status) {
+			releasePassiveOperationTokenLocked(cur)
+			releasePassiveExecutionFenceLocked(cur)
+		}
+		tr.mu.Unlock()
+	}
+	tr.enqueueTerminalRetryForTermsWithOnStop(test.ID, finalStatus, func() error {
+		return tr.completeTestRunWithPendingPromotion(test, finalStatus, endTime, finalError, archiveRecord, promotePending)
+	}, nil, cleanup)
 }
 
 func (tr *TestRunner) enqueueRunArchiveRecordRetry(test *ManagedTest, archiveRecord *storage.RunArchiveRecord) {

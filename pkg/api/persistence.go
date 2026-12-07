@@ -1267,7 +1267,11 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 				tr.removeRefKeyLocked(oldRefKey)
 			}
 			tr.observeAndIndexRefKeyLocked(current.RefKey, current.ID)
+			inPlaceTerminalInWindow := isTerminalTestStatus(current.Status) && managedTestEffectivePlacementState(current) == "in_window"
 			tr.mu.Unlock()
+			if inPlaceTerminalInWindow {
+				tr.closeTerminalArchivePlacementWindowIfResolved(record.ID)
+			}
 			continue
 		}
 		prevOwnerSlot := -1
@@ -1302,7 +1306,11 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		if managedTestEffectiveOwnerSlot(managedTest) != prevOwnerSlot {
 			ownerSlotChanged = true
 		}
+		insertedTerminalInWindow := isTerminalTestStatus(managedTest.Status) && managedTestEffectivePlacementState(managedTest) == "in_window"
 		tr.mu.Unlock()
+		if insertedTerminalInWindow {
+			tr.closeTerminalArchivePlacementWindowIfResolved(record.ID)
+		}
 	}
 	tr.mu.RLock()
 	deleteCandidates := make(map[string]*ManagedTest)
@@ -1524,10 +1532,16 @@ func (tr *TestRunner) bumpGrantStateSeqIfGenerationTrackedLocked(
 	prevPS string,
 	prevGrantID string,
 ) {
-	if tr == nil || test == nil || isTerminalTestStatus(test.Status) {
+	if tr == nil || test == nil {
 		return
 	}
 	effPS := managedTestEffectivePlacementState(test)
+	if isTerminalTestStatus(test.Status) {
+		if effPS == "completed" && (prevPS == "in_window" || test.grantStateSeq == 0) {
+			test.grantStateSeq = tr.grantStateSeq.Add(1)
+		}
+		return
+	}
 	grantID := strings.TrimSpace(test.grantID)
 	prevTracked := prevDurGen > 0 || prevPS == "granted" || strings.TrimSpace(prevGrantID) != ""
 	nowTracked := test.durableExecutionGeneration > 0 || effPS == "granted" || grantID != ""
@@ -1552,6 +1566,11 @@ func staleStoredTestReadWithReadSeq(test *ManagedTest, record *storage.TestRecor
 		return true
 	}
 	if isTerminalTestStatus(test.Status) {
+		if hasReadSeq && readSeq < test.grantStateSeq &&
+			managedTestEffectivePlacementState(test) == "completed" &&
+			recordEffectivePlacementState(record) == "in_window" {
+			return true
+		}
 		return false
 	}
 	liveLocal := test.cancel != nil || test.executionCtx != nil || test.passiveOperationToken != "" || strings.TrimSpace(test.inFlightGrantToken) != ""
@@ -1583,7 +1602,8 @@ func staleStoredTestReadWithReadSeq(test *ManagedTest, record *storage.TestRecor
 					return true
 				}
 				if strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
-					strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") && curPS == recPS {
+					(strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") || strings.EqualFold(strings.TrimSpace(record.Status), "SHAKEOUT_REVIEW")) &&
+					curPS == recPS {
 					return true
 				}
 			}
@@ -1594,9 +1614,15 @@ func staleStoredTestReadWithReadSeq(test *ManagedTest, record *storage.TestRecor
 				return true
 			}
 			if strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
-				strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") {
+				(strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") || strings.EqualFold(strings.TrimSpace(record.Status), "SHAKEOUT_REVIEW")) {
 				return true
 			}
+		}
+		if curPS == "bound_idle" && test.durableExecutionGeneration == 0 &&
+			strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
+			(strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") || strings.EqualFold(strings.TrimSpace(record.Status), "SHAKEOUT_REVIEW")) &&
+			recPS == curPS && record.ExecutionSlot == test.executionSlot {
+			return true
 		}
 	}
 	if record.ExecutionGeneration >= test.durableExecutionGeneration {
@@ -1683,6 +1709,14 @@ func applyTerminalPlacementCleanupFromStatusLocked(test *ManagedTest, prevStatus
 	return managedTestEffectiveOwnerSlot(test) != prevOwnerSlot
 }
 
+func (tr *TestRunner) applyTerminalPlacementCleanupWithSeqFromStatusLocked(test *ManagedTest, prevStatus string, keepInWindow bool) bool {
+	ownerSlotChanged := applyTerminalPlacementCleanupFromStatusLocked(test, prevStatus, keepInWindow)
+	if tr != nil && test != nil && !keepInWindow && managedTestEffectivePlacementState(test) == "completed" {
+		test.grantStateSeq = tr.grantStateSeq.Add(1)
+	}
+	return ownerSlotChanged
+}
+
 func (tr *TestRunner) hasOpenInitialArchiveWindow(testID string) bool {
 	if tr == nil || strings.TrimSpace(testID) == "" {
 		return false
@@ -1712,7 +1746,7 @@ func (tr *TestRunner) closeTerminalArchivePlacementWindowIfResolved(testID strin
 	ownerSlotChanged := false
 	tr.mu.Lock()
 	if cur := tr.tests[testID]; cur != nil && isTerminalTestStatus(cur.Status) {
-		ownerSlotChanged = applyTerminalPlacementCleanupLocked(cur, false)
+		ownerSlotChanged = tr.applyTerminalPlacementCleanupWithSeqFromStatusLocked(cur, cur.Status, false)
 	}
 	tr.mu.Unlock()
 	if ownerSlotChanged {
@@ -2083,7 +2117,7 @@ func (tr *TestRunner) reconcileStoredActiveTestFrom(test *ManagedTest, prefetch 
 	test.QueuePosition = 0
 	test.EndedAt = &now
 	keepWindow := !strings.EqualFold(strings.TrimSpace(previousStatus), "SHAKEOUT") && tr.hasOpenInitialArchiveWindow(test.ID)
-	applyTerminalPlacementCleanupFromStatusLocked(test, previousStatus, keepWindow)
+	tr.applyTerminalPlacementCleanupWithSeqFromStatusLocked(test, previousStatus, keepWindow)
 	if test.Error == "" {
 		if previousStatus == "SHAKEOUT" {
 			test.Error = "controller execution ownership was interrupted after script shakeout began; its outcome is ambiguous, so external shakeout actions were not replayed"
