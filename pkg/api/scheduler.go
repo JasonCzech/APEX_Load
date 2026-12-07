@@ -2505,13 +2505,12 @@ func (tr *TestRunner) reconcileAsyncScheduledRemoteStartOutcomeWithTerm(testID s
 			claimErr     error
 		)
 		if curStatus == "FAILED" || curStatus == "ABORTED" {
-			// Terminal pre-launch rows (e.g. just failed by failScheduledTestBeforeLaunch)
-			// retain their lease fence token; only block if another operation holds a
-			// passive operation token, or if a non-current term owns the fence.
-			if cur.passiveOperationToken != "" {
-				claimErr = errStartAdmissionEvidenceStale
-			} else if tr.durableExecutionFence && cur.executionFence != "" &&
-				(cur.executionFence != leaseTerm.ownerID || cur.executionGeneration != leaseTerm.generation) {
+			// Terminal pre-launch idle rows (cur.StartedAt == nil) may carry an
+			// ended term's executionFence after same-process term rotation; only
+			// block if another passive operation holds passiveOperationToken, or
+			// if an active handle still runs on the object, or if this term
+			// itself is no longer current.
+			if cur.passiveOperationToken != "" || cur.executionCtx != nil || cur.cancel != nil {
 				claimErr = errStartAdmissionEvidenceStale
 			} else if !tr.executionLeaseTermLocallyCurrent(leaseTerm) {
 				claimErr = errNotExecutionLeader
@@ -4527,7 +4526,7 @@ func (tr *TestRunner) launchStartWindowErrorForScheduleSweepLockedWithTerm(test 
 	snapshot, revision := tr.schedulerSnapshotLocked()
 	testSnapshot := cloneManagedTestForReadLocked(test)
 	tr.mu.Unlock()
-	err := snapshot.launchStartWindowErrorLocked(testSnapshot, start, excludeTestID, excludeScheduleID)
+	err := snapshot.launchStartWindowErrorForSweepLocked(testSnapshot, start, excludeTestID, excludeScheduleID)
 	tr.mu.Lock()
 	if err == nil && !tr.executionLeaseTermCurrent(leaseTerm) {
 		return errNotExecutionLeader

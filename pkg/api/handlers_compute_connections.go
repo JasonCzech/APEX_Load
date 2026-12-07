@@ -598,6 +598,7 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	oldSlot := target.ExecutionSlot
+	oldMode := target.ConnectivityMode
 	var req ExecutionTargetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid execution target payload")
@@ -680,7 +681,8 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	}
 	if oldSlot != target.ExecutionSlot {
 		s.dropTargetsFromOldSlotAfterRebind(r.Context(), "", oldSlot, target.ID, target.ExecutionSlot)
-	} else if target.ConnectivityMode == storage.ConnectivityReverse && !executionTargetIsEnabled(target) {
+	} else if (oldMode == storage.ConnectivityReverse && target.ConnectivityMode != storage.ConnectivityReverse) ||
+		(target.ConnectivityMode == storage.ConnectivityReverse && !executionTargetIsEnabled(target)) {
 		s.dropPoolTargetsOnSlot(r.Context(), target.ExecutionSlot, dropPoolTargetsRequest{ExecutionTargetID: target.ID}, target.ID, false)
 	}
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
@@ -698,6 +700,7 @@ func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	id := r.PathValue("id")
+	oldTarget, _ := store.GetExecutionTarget(id)
 	var (
 		deleted bool
 		err     error
@@ -743,6 +746,9 @@ func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Requ
 		}
 		writeError(w, http.StatusConflict, "execution target is still referenced by active capacity or domain policy")
 		return
+	}
+	if oldTarget != nil && (oldTarget.ConnectivityMode == storage.ConnectivityReverse || oldTarget.ExecutionSlot >= 1) {
+		s.dropPoolTargetsOnSlot(r.Context(), oldTarget.ExecutionSlot, dropPoolTargetsRequest{ExecutionTargetID: id}, id, false)
 	}
 	if err := s.bindAndValidateSlotGeneratorTargets(0); err != nil {
 		slog.Warn("failed to rebind slot 0 generator targets after execution target deletion", "target_id", id, "error", err)

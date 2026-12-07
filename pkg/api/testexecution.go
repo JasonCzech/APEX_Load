@@ -1652,7 +1652,7 @@ func (tr *TestRunner) evaluateStartGatesLockedWithEvidence(id string, test *Mana
 	// cannot both claim the same advertised JVM process slots. Re-run this at
 	// StartTest because generator occupancy may have changed since preflight.
 	if !opts.SkipLaunchWindowPreflight {
-		if err := tr.launchStartWindowErrorWithEvidenceLocked(test, now, id, "", evidence.launchWindow); err != nil {
+		if err := tr.launchStartWindowErrorWithEvidenceLocked(test, now, id, opts.excludeScheduleID, evidence.launchWindow); err != nil {
 			return false, err
 		}
 	}
@@ -6591,10 +6591,15 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 			dispatchErr         error
 			transitionedPending bool
 		)
+		sourceScheduleID := strings.TrimSpace(pendingGrant.ExcludeScheduleID)
+		if sourceScheduleID == "" {
+			sourceScheduleID, _ = tr.scenarioScheduleIDForTest(test.ID)
+		}
 		fallbackOpts := StartTestOptions{
 			SkipLaunchWindowPreflight:   pendingGrant.SkipLaunchWindowPreflight,
 			OverrideCapacityShortfall:   pendingGrant.OverrideCapacityShortfall,
 			OverrideScriptShakeoutError: pendingGrant.OverrideScriptShakeoutError,
+			excludeScheduleID:           sourceScheduleID,
 			actor:                       pendingGrant.Actor,
 		}
 		for {
@@ -6658,7 +6663,6 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 					}
 				}
 				tr.mu.Unlock()
-				tr.ReconcilePendingTests()
 			} else {
 				var gateErr *ScriptShakeoutGateError
 				if !errors.As(dispatchErr, &gateErr) && !errors.Is(dispatchErr, errNotExecutionLeader) {

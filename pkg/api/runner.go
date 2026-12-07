@@ -312,7 +312,7 @@ type TestRunner struct {
 	grantFirstSeenAt          map[string]time.Time
 	wokenGrantIDs             map[string]struct{}
 	refusedWorkerGrants       map[string]executeStartGrantResponse
-	inFlightGrants             map[string]struct{}
+	inFlightGrants             map[string]int
 	slotCandidateProvider      func(ctx context.Context) ([]slotPlacementCandidate, int, error)
 	boundSlotCandidateProvider func(ctx context.Context, boundSlot int) ([]slotPlacementCandidate, int, error)
 	scaleOutDemandHook         func(reason string)

@@ -1854,8 +1854,12 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 		writePeerAuthFailure(w)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, internalCommandMaxBodyBytes)
 	command := strings.TrimSpace(r.PathValue("command"))
+	maxBody := int64(internalCommandMaxBodyBytes)
+	if command == "attach-import-draft-attestation" {
+		maxBody = 16 << 20
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	switch command {
 	case "ping":
 		hasSlot := !s.haExecution || s.leadership == nil || s.leadership.IsLeader()
@@ -1909,6 +1913,10 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 		s.handleInternalReportScaleOutDemand(w, r)
 	case "sync-scale-state":
 		s.handleInternalSyncScaleState(w, r)
+	case "attach-import-draft-attestation":
+		s.handleInternalAttachImportDraftAttestation(w, r)
+	case "discard-import-draft-attestation":
+		s.handleInternalDiscardImportDraftAttestation(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "unknown internal peer command")
 	}

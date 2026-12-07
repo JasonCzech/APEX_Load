@@ -305,8 +305,94 @@ func (s *Server) attachImportDraftAttestationCarrying(
 			return expiresAt, projection, nil
 		}
 	}
+	if s.scaleOutEnabled && s.runner != nil && s.runner.runnerExecutionSlot() != 0 {
+		ctx := context.Background()
+		if r != nil && r.Context() != nil {
+			ctx = r.Context()
+		}
+		var resp attachImportDraftAttestationResponse
+		status, peerErr := s.postInternalPeerCommand(ctx, 0, "attach-import-draft-attestation", attachImportDraftAttestationRequest{
+			Record: record,
+		}, &resp, internalCommandMaxBodyBytes)
+		if peerErr != nil {
+			return time.Time{}, nil, errors.Join(errPrimaryControllerUnavailable, peerErr)
+		}
+		if status >= http.StatusBadRequest || strings.TrimSpace(resp.Token) == "" {
+			msg := strings.TrimSpace(resp.Error)
+			if msg == "" {
+				msg = "primary controller rejected import draft attestation"
+			}
+			return time.Time{}, nil, markProtectedImportStoreUnavailable(errors.New(msg))
+		}
+		ensureScriptImportPreserved(script, record.Profile)[importDraftAttestationMetadataKey] = resp.Token
+		return resp.ExpiresAt, projection, nil
+	}
 	expiresAt, err := s.memoryImportDraftOwner().AttachPrepared(script, record)
 	return expiresAt, projection, err
+}
+
+type attachImportDraftAttestationRequest struct {
+	Record *importreview.DraftAttestation `json:"record"`
+}
+
+type attachImportDraftAttestationResponse struct {
+	Token     string    `json:"token,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	Error     string    `json:"error,omitempty"`
+}
+
+type discardImportDraftAttestationRequest struct {
+	Token string `json:"token"`
+}
+
+func (s *Server) handleInternalAttachImportDraftAttestation(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	var req attachImportDraftAttestationRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if req.Record == nil || req.Record.Script == nil || strings.TrimSpace(req.Record.Profile) == "" {
+		writeError(w, http.StatusBadRequest, "valid draft attestation record is required")
+		return
+	}
+	expiresAt, err := s.memoryImportDraftOwner().AttachPrepared(&dsl.Script{}, req.Record)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, attachImportDraftAttestationResponse{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, attachImportDraftAttestationResponse{
+		Token:     req.Record.Token,
+		ExpiresAt: expiresAt,
+	})
+}
+
+func (s *Server) handleInternalDiscardImportDraftAttestation(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	var req discardImportDraftAttestationRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	token := strings.TrimSpace(req.Token)
+	if token != "" {
+		if s.scaleOutEnabled && s.runner != nil && s.runner.runnerExecutionSlot() != 0 {
+		ctx := context.Background()
+		if r != nil && r.Context() != nil {
+			ctx = r.Context()
+		}
+		_, _ = s.postInternalPeerCommand(ctx, 0, "discard-import-draft-attestation", discardImportDraftAttestationRequest{
+			Token: token,
+		}, nil, internalCommandMaxBodyBytes)
+		return
+	}
+	s.memoryImportDraftOwner().Discard(token)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // claimImportDraftMutation authenticates an exact credential-bearing import
@@ -712,6 +798,16 @@ func (s *Server) discardImportDraftAttestation(r *http.Request, script *dsl.Scri
 			ProjectID: importDraftProjectIDForRequest(r, script),
 			Actor:     actor,
 		})
+		return
+	}
+	if s.scaleOutEnabled && s.runner != nil && s.runner.runnerExecutionSlot() != 0 {
+		ctx := context.Background()
+		if r != nil && r.Context() != nil {
+			ctx = r.Context()
+		}
+		_, _ = s.postInternalPeerCommand(ctx, 0, "discard-import-draft-attestation", discardImportDraftAttestationRequest{
+			Token: token,
+		}, nil, internalCommandMaxBodyBytes)
 		return
 	}
 	s.memoryImportDraftOwner().Discard(token)

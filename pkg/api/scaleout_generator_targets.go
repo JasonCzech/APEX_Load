@@ -706,6 +706,9 @@ func (s *Server) executionTargetStillOwnedBySlot(targetID string, slot int) bool
 	if strings.EqualFold(strings.TrimSpace(et.Status), "disabled") {
 		return false
 	}
+	if et.ConnectivityMode != storage.ConnectivityReverse {
+		return false
+	}
 	return et.ExecutionSlot == slot
 }
 

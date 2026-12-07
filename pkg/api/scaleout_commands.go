@@ -29,11 +29,12 @@ type reserveRunQuotaRequest struct {
 }
 
 type runQuotaResponse struct {
-	Accepted       bool       `json:"accepted"`
-	ErrorCode      string     `json:"error_code,omitempty"`
-	ErrorMessage   string     `json:"error_message,omitempty"`
-	ReservedVUsers int        `json:"reserved_vusers,omitempty"`
-	WindowEndAt    *time.Time `json:"window_end_at,omitempty"`
+	Accepted           bool       `json:"accepted"`
+	ReservationMissing bool       `json:"reservation_missing,omitempty"`
+	ErrorCode          string     `json:"error_code,omitempty"`
+	ErrorMessage       string     `json:"error_message,omitempty"`
+	ReservedVUsers     int        `json:"reserved_vusers,omitempty"`
+	WindowEndAt        *time.Time `json:"window_end_at,omitempty"`
 }
 
 type releaseRunQuotaRequest struct {
@@ -230,7 +231,7 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 	})
 	if err != nil {
 		if errors.Is(err, storage.ErrTestQuotaReservationNotFound) {
-			writeJSON(w, http.StatusOK, runQuotaResponse{Accepted: true})
+			writeJSON(w, http.StatusOK, runQuotaResponse{Accepted: true, ReservationMissing: true})
 			return
 		}
 		if errors.Is(err, storage.ErrTestQuotaReservationConflict) {
@@ -748,9 +749,6 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 	if !needsRaise && !needsWindowExtend {
 		return adj, nil
 	}
-	// Supersede any queued background quota-release retries for this test so
-	// an older same-generation shrink retry cannot clamp down a newer raise.
-	tr.bumpQuotaRaiseSeqAndClearPendingReleases(testID)
 	if tr.runnerExecutionSlot() >= 1 && tr.scaleOutEnabled {
 		adj.workerSlot = tr.runnerExecutionSlot()
 		if tr.leadership != nil {
@@ -784,6 +782,8 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 		if !resp.Accepted {
 			return adj, fmt.Errorf("VUser scale admission blocked: %s", firstNonEmpty(resp.ErrorMessage, "project quota limit reached"))
 		}
+		// Supersede queued background shrink retries only once the raise/extend commits.
+		tr.bumpQuotaRaiseSeqAndClearPendingReleases(testID)
 		adj.applied = true
 		adj.usedPrimaryRPC = true
 		tr.mu.Lock()
@@ -832,6 +832,8 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 		}
 		adj.executionGeneration = term.generation
 		if res != nil {
+			// Supersede queued background shrink retries only once the raise/extend commits.
+			tr.bumpQuotaRaiseSeqAndClearPendingReleases(testID)
 			adj.applied = true
 			tr.mu.Lock()
 			if cur := tr.tests[testID]; cur != nil {
@@ -892,14 +894,16 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 			}
 			return fmt.Errorf("%s", msg)
 		}
-		tr.mu.Lock()
-		if cur := tr.tests[adj.testID]; cur != nil {
-			cur.reservedVUsers = resp.ReservedVUsers
-			if updateWindowEnd {
-				cur.CapacityWindowEndAt = cloneTimePtr(resp.WindowEndAt)
+		if !resp.ReservationMissing {
+			tr.mu.Lock()
+			if cur := tr.tests[adj.testID]; cur != nil {
+				cur.reservedVUsers = resp.ReservedVUsers
+				if updateWindowEnd {
+					cur.CapacityWindowEndAt = cloneTimePtr(resp.WindowEndAt)
+				}
 			}
+			tr.mu.Unlock()
 		}
-		tr.mu.Unlock()
 		return nil
 	}
 	if tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence {

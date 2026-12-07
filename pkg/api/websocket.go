@@ -744,6 +744,10 @@ func (h *Hub) serveScopedWSWithOptions(w http.ResponseWriter, r *http.Request, t
 			return
 		}
 	case <-h.done:
+		authCancel()
+		client.releaseSlot()
+		_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, "server shutting down"), time.Now().Add(time.Second))
+		_ = conn.Close()
 		return
 	}
 

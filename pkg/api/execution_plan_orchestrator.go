@@ -1566,7 +1566,9 @@ func (tr *TestRunner) advanceExecutionPlanForTestWithTerm(test *ManagedTest, ter
 		return nil
 	}
 	if err := tr.launchNextPlanEntry(runID); err != nil {
-		tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(runID, leaseTerm)
+		if !isExecutionPlanRecoveryHandoff(err) {
+			tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(runID, leaseTerm)
+		}
 		return err
 	}
 	return nil
@@ -1651,6 +1653,11 @@ func (tr *TestRunner) enqueueExecutionPlanRunAdvanceRetry(runID string) {
 	tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(runID, leaseTerm)
 }
 
+func isExecutionPlanRecoveryHandoff(err error) bool {
+	var handoffErr errExecutionPlanRunRecoveryHandoff
+	return errors.As(err, &handoffErr)
+}
+
 func (tr *TestRunner) enqueueExecutionPlanRunAdvanceRetryWithTerm(runID string, leaseTerm executionLeaseTerm) {
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		return
@@ -1669,6 +1676,9 @@ func (tr *TestRunner) enqueueExecutionPlanRunAdvanceRetryWithTerm(runID string, 
 			if err := tr.launchNextPlanEntryWithTerm(runID, leaseTerm); err == nil {
 				return
 			} else {
+				if isExecutionPlanRecoveryHandoff(err) {
+					return
+				}
 				slog.Warn("execution-plan run advancement retry failed", "run_id", runID, "error", err)
 				if !durableBackgroundRetryable(err) {
 					return

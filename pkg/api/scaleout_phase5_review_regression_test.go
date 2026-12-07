@@ -4528,3 +4528,460 @@ func TestPhase5Round8ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestPhase5Round9ReviewRegressions(t *testing.T) {
+	t.Run("Domain 1 High 1: script mutation routes require primary ownership", func(t *testing.T) {
+		cases := []struct {
+			method string
+			path   string
+		}{
+			{http.MethodPatch, "/api/v1/scripts/{id}/move"},
+			{http.MethodPost, "/api/v1/scripts/{id}/archive"},
+			{http.MethodPost, "/api/v1/scripts/{id}/export"},
+			{http.MethodPost, "/api/v1/scripts/{id}/github/push"},
+			{http.MethodPost, "/api/v1/scripts/{id}/restore"},
+			{http.MethodPost, "/api/v1/scripts/{id}/validate"},
+		}
+		for _, tc := range cases {
+			spec, ok := classifyRoute(tc.method, tc.path)
+			if !ok {
+				t.Fatalf("expected route %s %s to be classified", tc.method, tc.path)
+			}
+			if spec.Class != routeClassPrimary {
+				t.Fatalf("route %s %s class = %v, want routeClassPrimary", tc.method, tc.path, spec.Class)
+			}
+		}
+	})
+
+	t.Run("Domain 1 Medium 1: serveScopedWSWithOptions releases slot and closes on shutdown before registration ack", func(t *testing.T) {
+		hub := NewHub()
+		hub.clientSlots = make(chan struct{}, 1)
+
+		registeredSeen := make(chan struct{})
+		go func() {
+			<-hub.register
+			close(registeredSeen)
+		}()
+
+		servedDone := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer close(servedDone)
+			hub.serveScopedWSWithOptions(w, r, "t-ws", "", storage.DefaultProjectID, "", false, nil, nil, nil, func() bool { return true })
+		}))
+		defer srv.Close()
+
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+		conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			t.Fatalf("websocket dial: %v", err)
+		}
+		defer conn.Close()
+
+		select {
+		case <-registeredSeen:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for hub.register")
+		}
+		if len(hub.clientSlots) != 1 {
+			t.Fatalf("expected clientSlots=1 before shutdown, got %d", len(hub.clientSlots))
+		}
+
+		hub.Stop()
+		select {
+		case <-servedDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("serveScopedWSWithOptions did not exit promptly on hub shutdown")
+		}
+		if len(hub.clientSlots) != 0 {
+			t.Fatalf("expected clientSlots=0 after shutdown release, got %d", len(hub.clientSlots))
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, _, err := conn.ReadMessage(); err == nil {
+			t.Fatal("expected websocket read to fail with close after hub shutdown")
+		}
+	})
+
+	t.Run("Domain 2 High 3 & Low 1: plan recovery handoff and cleanup error classification", func(t *testing.T) {
+		baseHandoff := errExecutionPlanRunRecoveryHandoff{err: errors.New("busy")}
+		if !isExecutionPlanRecoveryHandoff(baseHandoff) {
+			t.Fatal("expected isExecutionPlanRecoveryHandoff(baseHandoff) = true")
+		}
+		if !isExecutionPlanRecoveryHandoff(fmt.Errorf("wrapped: %w", baseHandoff)) {
+			t.Fatal("expected isExecutionPlanRecoveryHandoff(wrapped) = true")
+		}
+		if isExecutionPlanRecoveryHandoff(errors.New("other error")) {
+			t.Fatal("expected isExecutionPlanRecoveryHandoff(other) = false")
+		}
+
+		cleanupErr := stagedTestCleanupFailedError{cause: errors.New("materialize"), cleanup: errNotExecutionLeader}
+		if !errors.Is(cleanupErr, errNotExecutionLeader) {
+			t.Fatalf("expected errors.Is(cleanupErr, errNotExecutionLeader) = true, got %v", cleanupErr)
+		}
+	})
+
+	t.Run("Domain 2 High 4: release-run-quota ReservationMissing preserves runner state", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r9-d2-quota-missing.db")
+		leadership := newSlotExecutionLeadership(store, "p0", 0)
+		leadership.tick()
+		defer leadership.relinquish()
+		w1 := newSlotExecutionLeadership(store, "w1", 1)
+		w1.tick()
+		defer w1.relinquish()
+		_, wGen := w1.executionLeaseTerm()
+
+		runner := NewTestRunner(1, NewHub(), store)
+		runner.scaleOutEnabled = true
+		runner.durableExecutionFence = true
+		runner.leadership = leadership
+		prevWindowEnd := time.Now().UTC().Add(10 * time.Minute).Truncate(time.Second)
+		runner.tests["t-missing-res"] = &ManagedTest{
+			ID:                  "t-missing-res",
+			ProjectID:           storage.DefaultProjectID,
+			Status:              "RUNNING",
+			reservedVUsers:      25,
+			CapacityWindowEndAt: &prevWindowEnd,
+		}
+		srv := &Server{store: store, runner: runner, hub: runner.hub, scaleOutEnabled: true, leadership: leadership}
+
+		body, _ := json.Marshal(releaseRunQuotaRequest{
+			TestID:               "t-missing-res",
+			TargetReservedVUsers: 0,
+			FloorVUsers:          0,
+			UpdateWindowEnd:      true,
+			WorkerSlot:           1,
+			ExecutionGeneration:  wGen,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/internal/v1/commands/release-run-quota", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		srv.handleInternalReleaseRunQuota(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+		var resp runQuotaResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if !resp.Accepted || !resp.ReservationMissing {
+			t.Fatalf("unexpected response: %+v", resp)
+		}
+		runner.mu.RLock()
+		mt := runner.tests["t-missing-res"]
+		gotReserved := mt.reservedVUsers
+		gotEnd := mt.CapacityWindowEndAt
+		runner.mu.RUnlock()
+		if gotReserved != 25 || gotEnd == nil || !gotEnd.Equal(prevWindowEnd) {
+			t.Fatalf("runner test state modified on ReservationMissing: reserved=%d end=%v, want 25 / %v", gotReserved, gotEnd, prevWindowEnd)
+		}
+	})
+
+	t.Run("Domain 2 Medium 3: overlapping trackInFlightGrantStart refcounts safely", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r9-d2-grant-refcount.db")
+		leadership := newSlotExecutionLeadership(store, "w1", 1)
+		leadership.tick()
+		defer leadership.relinquish()
+		runner := NewTestRunner(1, NewHub(), store)
+		runner.leadership = leadership
+		srv := &Server{store: store, scaleOutEnabled: true, leadership: leadership, runner: runner}
+
+		rel1 := runner.trackInFlightGrantStart("t-overlap")
+		rel2 := runner.trackInFlightGrantStart("t-overlap")
+		if runner.inFlightGrants["t-overlap"] != 2 {
+			t.Fatalf("inFlightGrants[t-overlap] = %d, want 2", runner.inFlightGrants["t-overlap"])
+		}
+		rel1()
+		rel1() // duplicate call must be idempotent
+		if runner.inFlightGrants["t-overlap"] != 1 || !srv.hasLocalActiveSlotWork(1) {
+			t.Fatalf("after one release: count=%d active=%v, want 1 / true", runner.inFlightGrants["t-overlap"], srv.hasLocalActiveSlotWork(1))
+		}
+		rel2()
+		if _, exists := runner.inFlightGrants["t-overlap"]; exists || srv.hasLocalActiveSlotWork(1) {
+			t.Fatalf("after final release: exists=%v active=%v, want false / false", exists, srv.hasLocalActiveSlotWork(1))
+		}
+	})
+
+	t.Run("Domain 3 High 1: issueGrantForRemoteSlot queues quota-blocked run before launch-window rejection", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r9-d3-quota-first.db"))
+		leadership := newExecutionLeadership(store, "p0")
+		leadership.tick()
+		defer leadership.relinquish()
+		w1 := newSlotExecutionLeadership(store, "w1", 1)
+		w1.tick()
+		defer w1.relinquish()
+		wOwner, wGen := w1.executionLeaseTerm()
+
+		runner := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(leadership))
+		runner.scaleOutEnabled = true
+		runner.durableExecutionFence = true
+		runner.projectStore = store
+		term, err := runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		proj, projErr := store.GetProject(storage.DefaultProjectID)
+		if projErr != nil || proj == nil {
+			proj = &storage.Project{ID: storage.DefaultProjectID, Name: "Default"}
+		}
+		proj.Settings.MaxVUsers = 10
+		if err := store.SaveProject(proj); err != nil {
+			t.Fatal(err)
+		}
+
+		now := time.Now().UTC()
+		// Existing running test consumes all project quota (10/10), while a future scheduled test
+		// also saturates now+30s (triggering a launch-window conflict unless quotaBlocked queues first).
+		runningRec := &storage.TestRecord{
+			ID:          "t-running-cap",
+			ProjectID:   storage.DefaultProjectID,
+			Status:      "RUNNING",
+			TotalVUsers: 10,
+			Duration:    600,
+			StartTime:   now.Add(-time.Minute),
+		}
+		if err := store.SQLiteStore.SaveTest(runningRec); err != nil {
+			t.Fatal(err)
+		}
+		runner.tests[runningRec.ID] = &ManagedTest{
+			ID:          runningRec.ID,
+			ProjectID:   storage.DefaultProjectID,
+			Status:      "RUNNING",
+			TotalVUsers: 10,
+			Duration:    600 * time.Second,
+			CreatedAt:   runningRec.StartTime,
+		}
+		futureStart := now.Add(30 * time.Second)
+		runner.tests["t-future-sched"] = &ManagedTest{
+			ID:               "t-future-sched",
+			ProjectID:        storage.DefaultProjectID,
+			Status:           "SCHEDULED",
+			TotalVUsers:      10,
+			Duration:         60 * time.Second,
+			ScheduledStartAt: &futureStart,
+			CreatedAt:        now,
+		}
+
+		candidateRec := &storage.TestRecord{
+			ID:          "t-queued-over-quota",
+			RefKey:      "RUN-901",
+			ProjectID:   storage.DefaultProjectID,
+			Status:      "QUEUED",
+			TotalVUsers: 5,
+			Duration:    60,
+			StartTime:   now,
+		}
+		if err := store.SQLiteStore.SaveTest(candidateRec); err != nil {
+			t.Fatal(err)
+		}
+		runner.tests[candidateRec.ID] = &ManagedTest{
+			ID:          candidateRec.ID,
+			RefKey:      candidateRec.RefKey,
+			ProjectID:   storage.DefaultProjectID,
+			Status:      "QUEUED",
+			TotalVUsers: 5,
+			Duration:    60 * time.Second,
+			CreatedAt:   now,
+		}
+
+		grantReq, _, grantErr := runner.issueGrantForRemoteSlot(
+			context.Background(),
+			candidateRec.ID,
+			slotPlacementCandidate{Slot: 1, OwnerID: wOwner, Generation: wGen},
+			StartTestOptions{SkipLaunchWindowPreflight: false},
+			term,
+		)
+		if grantErr != nil || grantReq != nil {
+			t.Fatalf("issueGrantForRemoteSlot = (req=%v, err=%v), want (nil, nil) queued to PENDING", grantReq, grantErr)
+		}
+		runner.mu.RLock()
+		gotStatus := runner.tests[candidateRec.ID].Status
+		runner.mu.RUnlock()
+		if gotStatus != "PENDING" {
+			t.Fatalf("test status = %q, want PENDING", gotStatus)
+		}
+	})
+
+	t.Run("Domain 3 High 2: void-refused-grant preserves retryable PENDING and fails terminal PENDING", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r9-d3-void-pending.db"))
+		leadership := newExecutionLeadership(store, "p0")
+		leadership.tick()
+		defer leadership.relinquish()
+		w1 := newSlotExecutionLeadership(store, "w1", 1)
+		w1.tick()
+		defer w1.relinquish()
+		wOwner, wGen := w1.executionLeaseTerm()
+
+		runner := NewTestRunner(1, NewHub(), store, WithExecutionLeadership(leadership))
+		runner.scaleOutEnabled = true
+		runner.durableExecutionFence = true
+		runner.settings.General.MaxConcurrentTests = 1
+		runner.tests["running-gate"] = &ManagedTest{
+			ID:        "running-gate",
+			ProjectID: storage.DefaultProjectID,
+			Status:    "RUNNING",
+			CreatedAt: time.Now().UTC(),
+		}
+		term, err := runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := &Server{store: store, runner: runner, hub: runner.hub, scaleOutEnabled: true, leadership: leadership}
+
+		now := time.Now().UTC()
+		seedPending := func(id, refKey, grantID string) {
+			rec := &storage.TestRecord{
+				ID:           id,
+				RefKey:       refKey,
+				ProjectID:    storage.DefaultProjectID,
+				Status:       "PENDING",
+				PendingSince: &now,
+				StartTime:    now,
+			}
+			if err := store.SQLiteStore.SaveTest(rec); err != nil {
+				t.Fatal(err)
+			}
+			held, _, err := store.IssueTestStartGrantIfLeaseHeld(context.Background(), term.ownerID, term.generation, storage.TestStartGrantInput{
+				TestID:          id,
+				RefKey:          refKey,
+				ProjectID:       storage.DefaultProjectID,
+				StartTime:       now,
+				TargetSlot:      1,
+				GrantOwnerID:    wOwner,
+				GrantGeneration: wGen,
+				GrantID:         grantID,
+				ReservedVUsers:  1,
+				WindowStartAt:   now,
+			})
+			if err != nil || !held {
+				t.Fatalf("IssueTestStartGrantIfLeaseHeld(%s): held=%v err=%v", id, held, err)
+			}
+			runner.tests[id] = &ManagedTest{
+				ID:              id,
+				RefKey:          refKey,
+				ProjectID:       storage.DefaultProjectID,
+				Status:          "PENDING",
+				PendingSince:    &now,
+				PendingReason:   "promoting pending test",
+				placementState:  "granted",
+				grantSlot:       1,
+				grantOwnerID:    wOwner,
+				grantGeneration: wGen,
+				grantID:         grantID,
+				CreatedAt:       now,
+			}
+		}
+
+		seedPending("p-retryable", "RUN-902", "g-retryable")
+		bodyRetry, _ := json.Marshal(voidRefusedGrantRequest{
+			TestID:          "p-retryable",
+			GrantID:         "g-retryable",
+			GrantSlot:       1,
+			GrantOwnerID:    wOwner,
+			GrantGeneration: wGen,
+			Response: executeStartGrantResponse{
+				RefusedPreWindow: true,
+				ErrorCode:        "no_usable_generator",
+				ErrorMessage:     "no usable generator available on slot 1",
+			},
+		})
+		recRetry := httptest.NewRecorder()
+		srv.handleInternalVoidRefusedGrant(recRetry, httptest.NewRequest(http.MethodPost, "/internal/v1/commands/void-refused-grant", bytes.NewReader(bodyRetry)))
+		if recRetry.Code != http.StatusOK {
+			t.Fatalf("retryable status = %d (%s)", recRetry.Code, recRetry.Body.String())
+		}
+		runner.mu.RLock()
+		retryStatus := runner.tests["p-retryable"].Status
+		runner.mu.RUnlock()
+		if retryStatus != "PENDING" {
+			t.Fatalf("p-retryable status = %q, want PENDING", retryStatus)
+		}
+
+		seedPending("p-terminal", "RUN-903", "g-terminal")
+		bodyTerm, _ := json.Marshal(voidRefusedGrantRequest{
+			TestID:          "p-terminal",
+			GrantID:         "g-terminal",
+			GrantSlot:       1,
+			GrantOwnerID:    wOwner,
+			GrantGeneration: wGen,
+			Response: executeStartGrantResponse{
+				RefusedPreWindow: true,
+				ErrorCode:        "launch_window_conflict",
+				ErrorMessage:     "launch window expired before execution",
+			},
+		})
+		recTerm := httptest.NewRecorder()
+		srv.handleInternalVoidRefusedGrant(recTerm, httptest.NewRequest(http.MethodPost, "/internal/v1/commands/void-refused-grant", bytes.NewReader(bodyTerm)))
+		if recTerm.Code != http.StatusOK {
+			t.Fatalf("terminal status = %d (%s)", recTerm.Code, recTerm.Body.String())
+		}
+		runner.mu.RLock()
+		termStatus := runner.tests["p-terminal"].Status
+		runner.mu.RUnlock()
+		if termStatus != "FAILED" {
+			t.Fatalf("p-terminal status = %q, want FAILED", termStatus)
+		}
+	})
+
+	t.Run("Domain 3 Medium 2: sweep suppresses only excluded schedule while direct targets fail reverse-ownership check", func(t *testing.T) {
+		store := newMultiSlotMemoryLeaseStore(t, "r9-d3-sweep-target.db")
+		now := time.Now().UTC()
+		runner := NewTestRunner(1, NewHub(), store)
+		runner.tests["running-1"] = &ManagedTest{
+			ID:          "running-1",
+			Name:        "Running",
+			ProjectID:   storage.DefaultProjectID,
+			Status:      "RUNNING",
+			TotalVUsers: 50,
+			Duration:    300,
+			CreatedAt:   now.Add(-10 * time.Second),
+		}
+		proposed := &ManagedTest{
+			ID:          "sched-test",
+			Name:        "Scheduled",
+			ProjectID:   storage.DefaultProjectID,
+			Status:      "QUEUED",
+			TotalVUsers: 50,
+			Duration:    120,
+			CreatedAt:   now,
+		}
+		window := LaunchWindow{StartAt: now, EndAt: now.Add(2 * time.Minute)}
+		evidence := launchWindowEvidence{
+			window: window,
+			projectQuota: projectQuotaEvidence{
+				projectID:       storage.DefaultProjectID,
+				storeConfigured: true,
+				projectResolved: true,
+				loaded:          true,
+				quota:           projectQuotaSnapshot{maxVUsers: 60},
+			},
+		}
+
+		runner.mu.RLock()
+		suppressed := runner.launchWindowConflictsWithEvidenceOptionsLocked(proposed, window, now, "", "sched-keep", evidence, true)
+		sweepConflicts := runner.launchWindowConflictsWithEvidenceOptionsLocked(proposed, window, now, "", "sched-keep", evidence, false)
+		runner.mu.RUnlock()
+		if len(suppressed) != 0 {
+			t.Fatalf("expected immediate baseline conflict suppression on direct launch, got %+v", suppressed)
+		}
+		if len(sweepConflicts) == 0 {
+			t.Fatal("expected sweep (suppressImmediateBaseline=false) to retain immediate baseline overlap conflict even with excludeScheduleID set")
+		}
+
+		if err := store.CreateExecutionTarget(&storage.ExecutionTarget{
+			ID:               "et-direct-1",
+			Name:             "direct-target",
+			Kind:             storage.ExecutionTargetStatic,
+			ConnectivityMode: storage.ConnectivityDirect,
+			StandingOwner:    storage.CapacityOwnerExternal,
+			BurstOwner:       storage.CapacityOwnerDisabled,
+			ArchiveMode:      storage.ArchiveModeControllerPull,
+			Status:           "active",
+			ExecutionSlot:    0,
+			Static:           &storage.StaticExecutionTargetSpec{Targets: []string{"10.20.0.99:9090"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		srv := &Server{store: store}
+		if srv.executionTargetStillOwnedBySlot("et-direct-1", 0) {
+			t.Fatal("expected ConnectivityDirect execution target not to count as reverse-owned by slot 0")
+		}
+	})
+}

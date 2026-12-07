@@ -956,13 +956,28 @@ func (tr *TestRunner) recoveredSequentialEntries(run *storage.ExecutionPlanRun, 
 	return entries, firstNonEmpty(planName, run.PlanID)
 }
 
+type stagedTestCleanupFailedError struct {
+	cause   error
+	cleanup error
+}
+
+func (e stagedTestCleanupFailedError) Error() string {
+	return errors.Join(e.cause, e.cleanup).Error()
+}
+
+func (e stagedTestCleanupFailedError) Unwrap() []error {
+	return []error{e.cause, e.cleanup}
+}
+
 func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanRecoveryAction) error {
 	if !tr.isExecutionLeader() || !tr.executionLeaseTermCurrent(action.leaseTerm) {
 		return errNotExecutionLeader
 	}
 	if action.launch {
 		if err := tr.launchNextPlanEntryWithTerm(action.runID, action.leaseTerm); err != nil {
-			tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(action.runID, action.leaseTerm)
+			if !isExecutionPlanRecoveryHandoff(err) {
+				tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(action.runID, action.leaseTerm)
+			}
 			return err
 		}
 		return nil
@@ -980,9 +995,6 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 		// starts, and the plan run ends.
 		if action.test != nil {
 			if cleanupErr := tr.abortExecutionPlanStagedTestWithTerm(action.test.ID, stopDetail, action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
-				if !errors.Is(cleanupErr, errNotExecutionLeader) {
-					tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(action.runID, action.leaseTerm)
-				}
 				return cleanupErr
 			}
 		}
@@ -991,7 +1003,9 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 			return err
 		}
 		if err := tr.launchNextPlanEntryWithTerm(action.runID, action.leaseTerm); err != nil {
-			tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(action.runID, action.leaseTerm)
+			if !isExecutionPlanRecoveryHandoff(err) {
+				tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(action.runID, action.leaseTerm)
+			}
 			return err
 		}
 		return nil
@@ -999,7 +1013,8 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 	if action.test == nil {
 		test, err := tr.materializeRecoveredSequentialTest(action)
 		if err != nil {
-			if errors.Is(err, errNotExecutionLeader) {
+			var cleanupFailed stagedTestCleanupFailedError
+			if errors.Is(err, errNotExecutionLeader) || errors.As(err, &cleanupFailed) {
 				return err
 			}
 			return tr.failRecoveredSequentialEntry(action, "recovered test could not be materialized: "+err.Error())
@@ -1021,9 +1036,10 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 		planID, approval := state.planID, state.approval
 		tr.seqMu.Unlock()
 		if validationErr := tr.validateExecutionPlanApprovalMaterialization(planID, action.runID, approval); validationErr != nil {
-			cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.test.ID, validationErr.Error(), action.leaseTerm, action.snapshot.MaterializationKey)
-			recoveryErr := tr.failRecoveredSequentialEntry(action, "recovered test governance validation failed: "+validationErr.Error())
-			return errors.Join(cleanupErr, recoveryErr)
+			if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(action.test.ID, validationErr.Error(), action.leaseTerm, action.snapshot.MaterializationKey); cleanupErr != nil {
+				return errors.Join(validationErr, cleanupErr)
+			}
+			return tr.failRecoveredSequentialEntry(action, "recovered test governance validation failed: "+validationErr.Error())
 		}
 		if err := tr.startExecutionPlanTestWithTerm(action.test.ID, action.leaseTerm); err != nil {
 			if errors.Is(err, errNotExecutionLeader) || executionPlanStartDeferred(err) {
@@ -1093,8 +1109,10 @@ func (tr *TestRunner) materializeRecoveredSequentialTest(action sequentialPlanRe
 		return nil, errExecutionPlanTestOwnership
 	}
 	if err := tr.validateExecutionPlanApprovalMaterialization(planID, action.runID, approval); err != nil {
-		cleanupErr := tr.failExecutionPlanStagedTestWithTerm(test.ID, err.Error(), action.leaseTerm, snapshot.MaterializationKey)
-		return nil, errors.Join(err, cleanupErr)
+		if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(test.ID, err.Error(), action.leaseTerm, snapshot.MaterializationKey); cleanupErr != nil {
+			return nil, stagedTestCleanupFailedError{cause: err, cleanup: cleanupErr}
+		}
+		return nil, err
 	}
 	tr.broadcastEvent("test_created", cloneManagedTestLifecycleEvent(test))
 	if snapshot.AttribSubject != "" {
@@ -1114,7 +1132,9 @@ func (tr *TestRunner) failRecoveredSequentialEntry(action sequentialPlanRecovery
 		return nil
 	}
 	if err := tr.launchNextPlanEntryWithTerm(action.runID, action.leaseTerm); err != nil {
-		tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(action.runID, action.leaseTerm)
+		if !isExecutionPlanRecoveryHandoff(err) {
+			tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(action.runID, action.leaseTerm)
+		}
 		return err
 	}
 	return nil
