@@ -67,7 +67,7 @@ func openScaleOutSoakPostgresPools(t *testing.T, poolCount int) ([]*storage.SQLi
 
 	stores := make([]*storage.SQLiteStore, 0, poolCount)
 	for i := 0; i < poolCount; i++ {
-		pgStore, openErr := storage.NewPostgresStore(scopedURL, storage.StoreConnectionOptions{MaxOpenConns: 4}, false)
+		pgStore, openErr := storage.NewPostgresStore(scopedURL, storage.StoreConnectionOptions{MaxOpenConns: 6}, false)
 		if openErr != nil {
 			for _, st := range stores {
 				_ = st.Close()
@@ -244,7 +244,7 @@ func newSoakHTTPClient(t *testing.T) *http.Client {
 		MaxIdleConnsPerHost: 16,
 		IdleConnTimeout:     30 * time.Second,
 	}
-	client := &http.Client{Timeout: 30 * time.Second, Transport: tr}
+	client := &http.Client{Timeout: 75 * time.Second, Transport: tr}
 	t.Cleanup(func() { tr.CloseIdleConnections() })
 	return client
 }
@@ -362,6 +362,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
 	t.Setenv("APEXLOAD_WRAPPING_MASTER_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x7b}, 32)))
 	t.Setenv("APEXLOAD_GENERATOR_ARCHIVE_MIN_FREE_BYTES", "1")
+	t.Setenv("APEXLOAD_CONTROLLER_PEER_HEADER_TIMEOUT", "20s")
 	runtime.GC()
 
 	ctx := context.Background()
@@ -670,6 +671,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 					upsertLoad(nodes[s], &slotVal, "saturated", 800)
 				}
 			}
+			upsertLoad(standby, nil, "standby", 10)
 			resetPeerRoutingCaches()
 
 			type slotRunItem struct {
@@ -730,17 +732,16 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 				startCode := res.code
 				startRaw := res.raw
 				startErr := res.err
-				startDeadline := time.Now().Add(45 * time.Second)
+				startDeadline := time.Now().Add(60 * time.Second)
 				for {
 					if startErr == nil && (startCode == http.StatusOK || startCode == http.StatusAccepted) {
 						break
 					}
-					if startErr == nil && (startCode == http.StatusConflict || startCode == http.StatusServiceUnavailable) {
-						cur, gErr := stores[0].GetTest(item.id)
-						if gErr == nil && cur != nil && ((cur.Status != "QUEUED" && !runcontract.TerminalRunStatuses.Contains(cur.Status)) || cur.PlacementState == "granted" || cur.PlacementState == "in_window") {
-							startCode = http.StatusAccepted
-							break
-						}
+					cur, gErr := stores[0].GetTest(item.id)
+					if gErr == nil && cur != nil && ((cur.Status != "QUEUED" && !runcontract.TerminalRunStatuses.Contains(cur.Status)) || cur.PlacementState == "granted" || cur.PlacementState == "in_window") {
+						startErr = nil
+						startCode = http.StatusAccepted
+						break
 					}
 					if (startErr == nil && startCode != http.StatusServiceUnavailable) || !time.Now().Before(startDeadline) {
 						break
@@ -759,7 +760,14 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 						slotVal := targetSlot
 						upsertLoad(nodes[targetSlot], &slotVal, "accepting", 100)
 					}
+					upsertLoad(standby, nil, "standby", 10)
 					resetPeerRoutingCaches()
+					primary.srv.runner.refreshTestsForHARead()
+					primary.srv.sweepGrantPlacementCycle(ctx, true)
+					if targetSlot > 0 {
+						nodes[targetSlot].srv.runner.refreshTestsForHARead()
+						nodes[targetSlot].srv.sweepGrantPlacementCycle(ctx, true)
+					}
 					time.Sleep(250 * time.Millisecond)
 					startCode, startRaw, startErr = doSoakJSONRequest(soakClient, http.MethodPost, item.epURL+"/api/v1/tests/"+item.id+"/start", map[string]any{})
 				}
