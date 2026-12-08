@@ -208,12 +208,16 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     // The commentary last sent: a save the server kept while refusing only
     // the verdict holds it.
     let sent = valueRef.current
+    // Whether the save sent was the assessment alone: its failure is told as
+    // the assessment's, not the commentary's.
+    let verdictOnly = false
     const run = (async () => {
       try {
         // Only the assessment changed: it is saved alone. The commentary is
         // not resent, so the save cannot conflict with its revision, store
         // generated text or wait on the run's archive.
         if (onlyVerdictEdited(valueRef.current, loaded, savedSnapshotRef.current)) {
+          verdictOnly = true
           sent = valueRef.current
           const verdict = await api.saveTestReportVerdict(testId, requestProfile, {
             verdict_override: sent.verdict_override,
@@ -289,7 +293,7 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
           setConflict(true)
           setError(`The commentary was changed elsewhere since it was loaded (${getErrorMessage(reason, 'conflict').replace(/\.$/, '')}). Reload it to see the latest; your edits here are replaced.`)
         } else {
-          setError(`The commentary was not saved: ${getErrorMessage(reason, 'Save failed').replace(/\.$/, '')}.`)
+          setError(`${verdictOnly ? 'The analyst assessment' : 'The commentary'} was not saved: ${getErrorMessage(reason, 'Save failed').replace(/\.$/, '')}.`)
         }
         return false
       } finally {

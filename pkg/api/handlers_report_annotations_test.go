@@ -3,16 +3,16 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -774,36 +774,99 @@ func TestHAArchiveLookupFailureIsRetryable(t *testing.T) {
 	}
 }
 
-func TestTransientArchiveErrorClassification(t *testing.T) {
-	transient := []error{
-		context.DeadlineExceeded,
-		context.Canceled,
-		fmt.Errorf("wait to materialize archive %q: %w", "run", context.DeadlineExceeded),
-		fmt.Errorf("admit archive %q reader: %w", "run", context.Canceled),
-		markRunArchiveLookupTransient(errors.New("database is locked")),
-		&net.OpError{Op: "dial", Err: errors.New("connection refused")},
+// scanFailingArchiveStore returns a run archive row that does not decode.
+type scanFailingArchiveStore struct{ archivePersistence }
+
+func (scanFailingArchiveStore) GetRunArchive(string) (*storage.RunArchiveRecord, error) {
+	return nil, errors.New(`sql: Scan error on column index 9, name "transaction_count": converting driver.Value type string ("x") to a int64: invalid syntax`)
+}
+
+// missingTestStore has no row for any test.
+type missingTestStore struct{ testPersistence }
+
+func (missingTestStore) GetTest(string) (*storage.TestRecord, error) {
+	return nil, fmt.Errorf("get test: %w", sql.ErrNoRows)
+}
+
+// busyTestStore fails every test read, as a busy database does.
+type busyTestStore struct{ testPersistence }
+
+func (busyTestStore) GetTest(string) (*storage.TestRecord, error) {
+	return nil, errors.New("database is locked (5) (SQLITE_BUSY)")
+}
+
+// In HA, an archive row that does not decode, or a test row that is gone, is
+// a run with no archive to serve, never retried: only a driver, connection
+// or busy failure is.
+func TestHAArchiveLookupUnreadableRowsAreNoArchive(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	server.runner.leadership = &executionLeadership{now: time.Now}
+	if server.runner.testStore == nil {
+		t.Fatal("test server has no test store")
 	}
-	for _, err := range transient {
-		if !isTransientArchiveError(err) {
-			t.Errorf("%v: want transient", err)
-		}
+	archives, tests := server.runner.archiveStore, server.runner.testStore
+	lookup := func() (*storage.RunArchiveRecord, bool, error) {
+		server.archiveReadCaches().forgetRunArchiveCache("narrative-run")
+		return server.runner.LookupRunArchiveContext(context.Background(), "narrative-run")
 	}
-	permanent := []error{
-		nil,
-		os.ErrNotExist,
-		fmt.Errorf("open manifest: %w", os.ErrNotExist),
-		fmt.Errorf("load manifest: %w", &os.PathError{Op: "open", Path: "manifest.json", Err: syscall.ENOENT}),
-		errors.New("archive backend is missing or unsupported"),
-		errors.New("archive materialization bound 10 exceeds active reader budget 5"),
-		fmt.Errorf("decode report evidence: %w", errors.New("unexpected EOF")),
+	if record, ok, err := lookup(); !ok || err != nil || record == nil {
+		t.Fatalf("HA lookup = %v %v %v, want the archive", record, ok, err)
 	}
-	for _, err := range permanent {
-		if isTransientArchiveError(err) {
-			t.Errorf("%v: want permanent", err)
-		}
-		if transientArchiveErrorOrNil(err) != nil {
-			t.Errorf("%v: permanent error not reported as no archive", err)
-		}
+
+	server.runner.archiveStore = scanFailingArchiveStore{archives}
+	if record, ok, err := lookup(); ok || err != nil || record != nil {
+		t.Fatalf("lookup of an undecodable archive row = %v %v %v, want no archive", record, ok, err)
+	}
+	server.runner.archiveStore = archives
+
+	server.runner.testStore = missingTestStore{tests}
+	if record, ok, err := lookup(); ok || err != nil || record != nil {
+		t.Fatalf("lookup with no test row = %v %v %v, want no archive", record, ok, err)
+	}
+
+	server.runner.testStore = busyTestStore{tests}
+	if _, ok, err := lookup(); ok || !isTransientArchiveError(err) {
+		t.Fatalf("lookup with a busy test store = %v %v, want a transient error", ok, err)
+	}
+	server.runner.testStore = tests
+}
+
+// A local I/O failure while the archive is read (here the manifest cannot be
+// opened) is not a missing archive: a save that resends the generated text
+// the page received is refused with a retryable 503, nothing is stored, and
+// once the archive reads again the same save goes through.
+func TestArchiveIOFailureRefusesResentGeneratedText(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("file permissions do not deny this user a read")
+	}
+	server, _ := narrativeRouteServer(t)
+	_, shown, _ := getNarrative(t, server, "profile=engineer")
+	server.runner.mu.Lock()
+	record := server.runner.archives["narrative-run"]
+	server.runner.mu.Unlock()
+	if err := os.Chmod(record.ManifestPath, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(record.ManifestPath, 0o644) })
+	server.archiveReadCaches().reports.deleteTest("narrative-run")
+
+	sent := resendWithVerdict(shown, "", "")
+	sent.SectionComments = map[string]string{"overview": "Hand-written overview.", "performance": shown.SectionComments["performance"]}
+	resp := putReportAnnotations(t, server, "narrative-run", "engineer", sent)
+	if resp.Code != http.StatusServiceUnavailable || reportAnnotationsErrorBody(t, resp)["code"] != reportArchiveUnavailableCode || resp.Header().Get("Retry-After") == "" {
+		t.Fatalf("PUT while the archive cannot be read = %d %s, want 503", resp.Code, resp.Body.String())
+	}
+	if stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer"); err != nil || stored != nil {
+		t.Fatalf("refused save stored commentary %+v %v", stored, err)
+	}
+
+	if err := os.Chmod(record.ManifestPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saveNarrative(t, server, "engineer", sent)
+	stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer")
+	if err != nil || stored == nil || stored.ExecutiveNarrative != "" || stored.Title != "" || stored.SectionComments["overview"] != "Hand-written overview." {
+		t.Fatalf("retried save stored %+v %v, want the generated text left out", stored, err)
 	}
 }
 

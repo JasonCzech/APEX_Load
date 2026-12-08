@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ReportAnnotations, ReportFinding } from '../../types'
+import { ZERO_VERDICT_REVISION } from '../runReport/verdictRevision'
 import { appendReportFinding, REPORT_ARCHIVE_UNAVAILABLE_MESSAGE } from './rcaActions'
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
@@ -48,5 +49,24 @@ describe('appendReportFinding', () => {
     const saved = await appendReportFinding('run-1', 'engineer', finding)
     expect(saved.findings).toEqual([finding])
     expect(mocks.request).toHaveBeenCalledTimes(3)
+  })
+
+  it('expects the zero verdict revision when none was read, so a first sign-off saved meanwhile is not reverted', async () => {
+    const verdictConflict = Object.assign(new Error('the analyst verdict changed'), { status: 409, code: 'verdict_conflict' })
+    const signedOff = annotations([])
+    signedOff.annotations = { ...signedOff.annotations, verdict_override: 'Pass', verdict_explanation: 'signed off', verdict_updated_at: '2026-10-09T12:00:30Z' }
+    mocks.request
+      .mockResolvedValueOnce(annotations([]))
+      .mockRejectedValueOnce(verdictConflict)
+      .mockResolvedValueOnce(signedOff)
+      .mockResolvedValueOnce(annotations([finding], '2026-10-09T12:01:00Z'))
+    await appendReportFinding('run-1', 'engineer', finding)
+    const first = JSON.parse(mocks.request.mock.calls[1][1].body)
+    expect(first.verdict_override).toBe('')
+    expect(first.expected_verdict_updated_at).toBe(ZERO_VERDICT_REVISION)
+    const retried = JSON.parse(mocks.request.mock.calls[3][1].body)
+    expect(retried.verdict_override).toBe('Pass')
+    expect(retried.verdict_explanation).toBe('signed off')
+    expect(retried.expected_verdict_updated_at).toBe('2026-10-09T12:00:30Z')
   })
 })

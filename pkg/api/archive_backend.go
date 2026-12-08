@@ -939,7 +939,7 @@ func acquireArchiveMaterialized(ctx context.Context, record *storage.RunArchiveR
 		return noOpArchiveMaterializationLease(), nil
 	}
 	if recordedBackend == "" {
-		return nil, fmt.Errorf("archive backend is missing or unsupported")
+		return nil, runArchiveUnreadableErrorf("archive backend is missing or unsupported")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -947,7 +947,8 @@ func acquireArchiveMaterialized(ctx context.Context, record *storage.RunArchiveR
 
 	backend, err := archiveMaterializationRuntime(currentArchiveBackend(), record)
 	if err != nil {
-		return nil, err
+		// The record's own backend, URI and source identity decide it.
+		return nil, markRunArchiveUnreadable(err)
 	}
 	backend, err = archiveReaderRuntime(backend)
 	if err != nil {
@@ -1240,7 +1241,7 @@ func openArchiveDirectoryNoSymlink(path string) (*os.Root, error) {
 		return nil, err
 	}
 	if infoBefore.Mode()&os.ModeSymlink != 0 || !infoBefore.IsDir() {
-		return nil, fmt.Errorf("archive root is not a non-symlink directory: %q", path)
+		return nil, runArchiveUnreadableErrorf("archive root is not a non-symlink directory: %q", path)
 	}
 	root, err := os.OpenRoot(path)
 	if err != nil {
@@ -1324,14 +1325,14 @@ func inspectArchiveRelativeParents(root *os.Root, normalizedName string, create 
 	current := ""
 	for _, component := range strings.Split(parent, string(filepath.Separator)) {
 		if component == "" || component == "." || component == ".." {
-			return fmt.Errorf("archive artifact parent %q is not safe", parent)
+			return runArchiveUnreadableErrorf("archive artifact parent %q is not safe", parent)
 		}
 		current = filepath.Join(current, component)
 		info, err := root.Lstat(current)
 		switch {
 		case err == nil:
 			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-				return fmt.Errorf("archive artifact parent %q is not a regular directory", current)
+				return runArchiveUnreadableErrorf("archive artifact parent %q is not a regular directory", current)
 			}
 		case os.IsNotExist(err) && create:
 			if mkdirErr := root.Mkdir(current, perm); mkdirErr != nil && !os.IsExist(mkdirErr) {
@@ -1342,7 +1343,7 @@ func inspectArchiveRelativeParents(root *os.Root, normalizedName string, create 
 				return err
 			}
 			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-				return fmt.Errorf("archive artifact parent %q is not a regular directory", current)
+				return runArchiveUnreadableErrorf("archive artifact parent %q is not a regular directory", current)
 			}
 		default:
 			return err
@@ -1360,7 +1361,7 @@ func inspectArchiveArtifactTarget(root *os.Root, normalizedName string, allowMis
 		return nil, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("archive artifact %q is not a regular file", normalizedName)
+		return nil, runArchiveUnreadableErrorf("archive artifact %q is not a regular file", normalizedName)
 	}
 	return info, nil
 }
@@ -1616,11 +1617,11 @@ func loadRunArchiveManifestFromRecord(record *storage.RunArchiveRecord) (*RunArc
 	}
 	relative, err := filepath.Rel(record.ArchivePath, record.ManifestPath)
 	if err != nil {
-		return nil, err
+		return nil, markRunArchiveUnreadable(err)
 	}
 	name, err := normalizeArchiveArtifactName(filepath.ToSlash(relative))
 	if err != nil || name != runArchiveManifestFileName {
-		return nil, fmt.Errorf("archive manifest path is not the run manifest")
+		return nil, runArchiveUnreadableErrorf("archive manifest path is not the run manifest")
 	}
 	file, info, err := openArchiveArtifactForRead(record.ArchivePath, name)
 	if err != nil {
@@ -1628,21 +1629,21 @@ func loadRunArchiveManifestFromRecord(record *storage.RunArchiveRecord) (*RunArc
 	}
 	defer file.Close()
 	if info.Size() > maxArchiveManifestDownloadBytes {
-		return nil, fmt.Errorf("archive manifest exceeds %d bytes", maxArchiveManifestDownloadBytes)
+		return nil, runArchiveUnreadableErrorf("archive manifest exceeds %d bytes", maxArchiveManifestDownloadBytes)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxArchiveManifestDownloadBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > maxArchiveManifestDownloadBytes {
-		return nil, fmt.Errorf("archive manifest exceeds %d bytes", maxArchiveManifestDownloadBytes)
+		return nil, runArchiveUnreadableErrorf("archive manifest exceeds %d bytes", maxArchiveManifestDownloadBytes)
 	}
 	if expected := strings.TrimSpace(record.ManifestSHA256); expected != "" && !strings.EqualFold(sha256BytesHex(data), expected) {
-		return nil, fmt.Errorf("archive manifest SHA-256 does not match persisted metadata")
+		return nil, runArchiveUnreadableErrorf("archive manifest SHA-256 does not match persisted metadata")
 	}
 	var manifest RunArchiveManifest
 	if err := json.Unmarshal(data, &manifest); err != nil {
-		return nil, err
+		return nil, markRunArchiveUnreadable(err)
 	}
 	return &manifest, nil
 }
@@ -1653,7 +1654,7 @@ func openArchiveArtifactForReadAt(root *os.Root, name string) (*os.File, os.File
 	}
 	normalized, err := normalizeArchiveArtifactName(name)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, markRunArchiveUnreadable(err)
 	}
 	if err := inspectArchiveRelativeParents(root, normalized, false, 0); err != nil {
 		return nil, nil, err
@@ -1718,7 +1719,7 @@ func materializeArchiveFromBucketWithLimit(ctx context.Context, bucket *blob.Buc
 		return fmt.Errorf("archive record is required")
 	}
 	if err := validateArchiveRunID(record.TestID); err != nil {
-		return err
+		return markRunArchiveUnreadable(err)
 	}
 	canonicalRoot, err := resolveArchiveDirectoryRoot(backend.LocalRoot, true)
 	if err != nil {
@@ -1746,7 +1747,7 @@ func materializeArchiveFromBucketWithLimit(ctx context.Context, bucket *blob.Buc
 		return fmt.Errorf("download archive manifest: %w", err)
 	}
 	if expected := strings.TrimSpace(record.ManifestSHA256); expected != "" && !strings.EqualFold(sha256BytesHex(manifestData), expected) {
-		return fmt.Errorf("downloaded archive manifest SHA-256 does not match persisted metadata")
+		return runArchiveUnreadableErrorf("downloaded archive manifest SHA-256 does not match persisted metadata")
 	}
 	manifest, artifacts, err := decodeMaterializationManifest(record, manifestData)
 	if err != nil {
@@ -1754,7 +1755,7 @@ func materializeArchiveFromBucketWithLimit(ctx context.Context, bucket *blob.Buc
 	}
 	totalBytes := int64(len(manifestData))
 	if totalBytes > maxBytes {
-		return fmt.Errorf("archive manifest exceeds materialization byte limit %d", maxBytes)
+		return runArchiveUnreadableErrorf("archive manifest exceeds materialization byte limit %d", maxBytes)
 	}
 	for _, artifact := range artifacts {
 		if artifact == runArchiveManifestFileName {
@@ -1827,7 +1828,7 @@ func readArchiveObjectLimited(ctx context.Context, bucket *blob.Bucket, key stri
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("archive manifest exceeds %d bytes", limit)
+		return nil, runArchiveUnreadableErrorf("archive manifest exceeds %d bytes", limit)
 	}
 	return data, nil
 }
@@ -1835,13 +1836,13 @@ func readArchiveObjectLimited(ctx context.Context, bucket *blob.Bucket, key stri
 func decodeMaterializationManifest(record *storage.RunArchiveRecord, data []byte) (*RunArchiveManifest, []string, error) {
 	var manifest RunArchiveManifest
 	if err := json.Unmarshal(data, &manifest); err != nil {
-		return nil, nil, fmt.Errorf("decode archive manifest: %w", err)
+		return nil, nil, runArchiveUnreadableErrorf("decode archive manifest: %w", err)
 	}
 	if err := validateRunArchiveManifestArtifacts(&manifest); err != nil {
-		return nil, nil, err
+		return nil, nil, markRunArchiveUnreadable(err)
 	}
 	if strings.TrimSpace(manifest.TestID) == "" || manifest.TestID != record.TestID {
-		return nil, nil, fmt.Errorf("archive manifest test id %q does not match record %q", manifest.TestID, record.TestID)
+		return nil, nil, runArchiveUnreadableErrorf("archive manifest test id %q does not match record %q", manifest.TestID, record.TestID)
 	}
 	names, err := materializationArtifactNames(&manifest)
 	if err != nil {
@@ -1853,20 +1854,20 @@ func decodeMaterializationManifest(record *storage.RunArchiveRecord, data []byte
 func materializationArtifactNames(manifest *RunArchiveManifest) ([]string, error) {
 	named, err := archiveManifestArtifactNames(manifest)
 	if err != nil {
-		return nil, err
+		return nil, markRunArchiveUnreadable(err)
 	}
 	for _, descriptor := range manifest.Artifacts {
 		if descriptor.SizeBytes < 0 {
-			return nil, fmt.Errorf("archive artifact %q has a negative size", descriptor.Name)
+			return nil, runArchiveUnreadableErrorf("archive artifact %q has a negative size", descriptor.Name)
 		}
 		name, err := requiredArchiveArtifactName("artifacts.name", descriptor.Name)
 		if err != nil {
-			return nil, err
+			return nil, markRunArchiveUnreadable(err)
 		}
 		named[name] = struct{}{}
 	}
 	if len(named) > maxArchiveMaterializedArtifacts {
-		return nil, fmt.Errorf("archive manifest declares %d artifacts, limit is %d", len(named), maxArchiveMaterializedArtifacts)
+		return nil, runArchiveUnreadableErrorf("archive manifest declares %d artifacts, limit is %d", len(named), maxArchiveMaterializedArtifacts)
 	}
 	artifacts := make([]string, 0, len(named))
 	for name := range named {
@@ -1911,7 +1912,7 @@ func validateMaterializedArchiveWithManifestContext(ctx context.Context, record 
 		return err
 	}
 	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
-		return fmt.Errorf("archive root is not a regular directory")
+		return runArchiveUnreadableErrorf("archive root is not a regular directory")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -1922,7 +1923,7 @@ func validateMaterializedArchiveWithManifestContext(ctx context.Context, record 
 			return err
 		}
 		if !strings.EqualFold(actual, expected) {
-			return fmt.Errorf("archive manifest SHA-256 does not match persisted metadata")
+			return runArchiveUnreadableErrorf("archive manifest SHA-256 does not match persisted metadata")
 		}
 	}
 	names, err := materializationArtifactNames(manifest)
@@ -1933,10 +1934,10 @@ func validateMaterializedArchiveWithManifestContext(ctx context.Context, record 
 	for _, descriptor := range manifest.Artifacts {
 		name, err := requiredArchiveArtifactName("artifacts.name", descriptor.Name)
 		if err != nil {
-			return err
+			return markRunArchiveUnreadable(err)
 		}
 		if _, duplicate := descriptors[name]; duplicate {
-			return fmt.Errorf("archive manifest contains duplicate artifact %q", name)
+			return runArchiveUnreadableErrorf("archive manifest contains duplicate artifact %q", name)
 		}
 		descriptor.Name = name
 		descriptors[name] = descriptor
@@ -1957,7 +1958,7 @@ func validateMaterializedArchiveWithManifestContext(ctx context.Context, record 
 			return fmt.Errorf("archive artifact %s is missing: %w", name, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return fmt.Errorf("archive artifact %s is not a regular file", name)
+			return runArchiveUnreadableErrorf("archive artifact %s is not a regular file", name)
 		}
 		descriptor, described := descriptors[name]
 		if !described {
@@ -1965,7 +1966,7 @@ func validateMaterializedArchiveWithManifestContext(ctx context.Context, record 
 		}
 		if descriptor.SizeBytes > 0 || strings.TrimSpace(descriptor.SHA256) != "" {
 			if info.Size() != descriptor.SizeBytes {
-				return fmt.Errorf("archive artifact %s size %d does not match expected %d", name, info.Size(), descriptor.SizeBytes)
+				return runArchiveUnreadableErrorf("archive artifact %s size %d does not match expected %d", name, info.Size(), descriptor.SizeBytes)
 			}
 		}
 		if expected := strings.TrimSpace(descriptor.SHA256); expected != "" {
@@ -1974,7 +1975,7 @@ func validateMaterializedArchiveWithManifestContext(ctx context.Context, record 
 				return err
 			}
 			if !strings.EqualFold(actual, expected) {
-				return fmt.Errorf("archive artifact %s SHA-256 does not match manifest", name)
+				return runArchiveUnreadableErrorf("archive artifact %s SHA-256 does not match manifest", name)
 			}
 		}
 	}
@@ -2072,7 +2073,7 @@ func atomicReplaceArchiveDirectory(tempRoot, finalRoot string) error {
 
 func downloadArchiveObjectToFile(ctx context.Context, bucket *blob.Bucket, key string, localRoot string, name string, limit int64) (int64, error) {
 	if limit < 0 {
-		return 0, fmt.Errorf("archive materialization byte limit exceeded")
+		return 0, runArchiveUnreadableErrorf("archive materialization byte limit exceeded")
 	}
 	reader, err := bucket.NewReader(ctx, key, nil)
 	if err != nil {
@@ -2090,7 +2091,7 @@ func downloadArchiveObjectToFile(ctx context.Context, bucket *blob.Bucket, key s
 	}
 	if written > limit {
 		_ = file.Close()
-		return written, fmt.Errorf("archive materialization exceeds configured byte limit")
+		return written, runArchiveUnreadableErrorf("archive materialization exceeds configured byte limit")
 	}
 	if err := file.Sync(); err != nil {
 		_ = file.Close()

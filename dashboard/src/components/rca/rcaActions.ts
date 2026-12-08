@@ -1,6 +1,7 @@
 import { request } from '../../hooks/apiClient'
 import type { ReportAnnotations, ReportAnnotationsInput, ReportAnnotationsResponse, ReportFinding } from '../../types'
 import type { RcaAssessment, RcaHypothesis } from '../../types/rca'
+import { expectedVerdictRevision } from '../runReport/verdictRevision'
 import { formatRcaEffect, formatRcaTime, rcaHypothesisAnomalies, rcaSeriesLabel, rcaSignatureLabel } from './rcaModel'
 
 // The relation words of a hypothesis chain, as the panel prints them.
@@ -52,6 +53,9 @@ export const REPORT_ARCHIVE_UNAVAILABLE_MESSAGE = 'The finding was not added: th
 // refused (the verdict changed meanwhile) is not added twice.
 // population is the page's metric population, so the narrative read (and
 // resent) is the one the page shows, with the population it was written for.
+// The verdict is resent as read (a combined save that omits it clears it)
+// with the revision it was read at, the zero revision when there was none, so
+// a verdict saved since conflicts and is read again instead of reverted.
 export async function appendReportFinding(testId: string, lens: string, finding: ReportFinding, population?: string): Promise<ReportAnnotations> {
   const path = `/tests/${encodeURIComponent(testId)}/report/annotations?profile=${encodeURIComponent(lens)}${population ? `&population=${encodeURIComponent(population)}` : ''}`
   let latest = (await request<ReportAnnotationsResponse>(path)).annotations
@@ -65,7 +69,7 @@ export async function appendReportFinding(testId: string, lens: string, finding:
       section_comments: latest.section_comments || {},
       verdict_override: latest.verdict_override || '',
       verdict_explanation: latest.verdict_explanation || '',
-      expected_verdict_updated_at: latest.verdict_updated_at,
+      expected_verdict_updated_at: expectedVerdictRevision(latest.verdict_updated_at),
       findings: [...(latest.findings || []), finding],
       narrative_population: latest.narrative_population,
     }

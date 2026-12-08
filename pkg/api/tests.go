@@ -1657,9 +1657,11 @@ func (tr *TestRunner) GetRunArchiveContext(ctx context.Context, id string) (*sto
 // LookupRunArchiveContext is GetRunArchiveContext that also tells a lookup
 // that failed from a run without a readable archive. A nil error with no
 // record is an absent archive, or one that cannot be served (its record or
-// manifest is missing, corrupt or bound to another run). A non-nil error is a
-// failure that may pass when retried: a store read, or a wait or timeout while
-// the archive is materialized or its manifest read (isTransientArchiveError).
+// test row is missing or does not decode, or its manifest is missing, corrupt
+// or bound to another run). A non-nil error is a failure that may pass when
+// retried: a store read the driver, connection or a busy database failed
+// (storedRecordUnreadable), or any archive read failure not known to be
+// permanent (isTransientArchiveError).
 func (tr *TestRunner) LookupRunArchiveContext(ctx context.Context, id string) (*storage.RunArchiveRecord, bool, error) {
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
@@ -1673,10 +1675,11 @@ func (tr *TestRunner) LookupRunArchiveContext(ctx context.Context, id string) (*
 		return cloned, true, nil
 	}
 	record, ok, err := tr.loadRunArchiveFromStore(id)
-	if err != nil {
+	if err != nil && !storedRecordUnreadable(err) {
 		return nil, false, markRunArchiveLookupTransient(fmt.Errorf("read run archive record: %w", err))
 	}
-	if !ok {
+	if err != nil || !ok {
+		// No record, or a row that does not decode: no archive to serve.
 		tr.mu.Lock()
 		delete(tr.archives, id)
 		if test, exists := tr.tests[id]; exists {
@@ -1699,9 +1702,11 @@ func (tr *TestRunner) LookupRunArchiveContext(ctx context.Context, id string) (*
 		durable, loadErr := tr.testStore.GetTest(id)
 		if loadErr != nil || durable == nil {
 			tr.forgetCachedRunArchive(id)
-			if loadErr != nil {
+			if loadErr != nil && !storedRecordUnreadable(loadErr) {
 				return nil, false, markRunArchiveLookupTransient(fmt.Errorf("read archived test record: %w", loadErr))
 			}
+			// The test row is gone or does not decode: nothing binds the
+			// archive to this run.
 			return nil, false, nil
 		}
 		durableArchiveTest = durable
@@ -1794,10 +1799,10 @@ func runArchiveRecordAvailableContext(ctx context.Context, record *storage.RunAr
 // not load.
 func runArchiveRecordAvailability(ctx context.Context, record *storage.RunArchiveRecord) error {
 	if record == nil {
-		return errors.New("run archive record is required")
+		return runArchiveUnreadableErrorf("run archive record is required")
 	}
 	if archiveRecordBackend(record) == archiveBackendFilesystem && strings.TrimSpace(record.ManifestPath) == "" {
-		return errors.New("run archive record has no manifest path")
+		return runArchiveUnreadableErrorf("run archive record has no manifest path")
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {

@@ -457,6 +457,25 @@ describe('useReportCommentary', () => {
       expect(state.error).toContain('analyst assessment was changed elsewhere')
       expect(state.value.verdict_override).toBe('Fail')
     })
+
+    it('says the assessment, not the commentary, was not saved when the save fails', async () => {
+      await render('executive')
+      await act(async () => state.update({ verdict_override: 'Fail' }))
+      api.saveTestReportVerdict.mockRejectedValueOnce(new ApiError('sign-off requires the release approver role.', 403, { error: 'sign-off requires the release approver role.' }))
+      let result!: Promise<boolean>
+      await act(async () => { result = state.save() })
+      await tick()
+      await expect(result).resolves.toBe(false)
+      expect(state.error).toBe('The analyst assessment was not saved: sign-off requires the release approver role.')
+      expect(state.conflict).toBe(false)
+      expect(state.value.verdict_override).toBe('Fail')
+
+      // A commentary save that fails still says the commentary.
+      await act(async () => state.update({ title: 'Executive edits' }))
+      api.saveTestReportAnnotations.mockRejectedValueOnce(new ApiError('server unavailable', 500, { error: 'server unavailable' }))
+      await act(async () => { await state.save() })
+      expect(state.error).toBe('The commentary was not saved: server unavailable.')
+    })
   })
 
   it('reloads only after a save in flight lands, so the reload shows the revision that save wrote', async () => {

@@ -731,7 +731,7 @@ func forEachArchiveRecordContext[T any](ctx context.Context, record *storage.Run
 		}
 		var item T
 		if err := json.Unmarshal(scanner.Bytes(), &item); err != nil {
-			return err
+			return markRunArchiveUnreadable(err)
 		}
 		sanitizeArchiveDecodedRecordAt(&item, ordinal)
 		ordinal++
@@ -1017,7 +1017,7 @@ func readAllArchiveRecordsContext[T any](ctx context.Context, record *storage.Ru
 		}
 		var item T
 		if err := json.Unmarshal(scanner.Bytes(), &item); err != nil {
-			return nil, err
+			return nil, markRunArchiveUnreadable(err)
 		}
 		sanitizeArchiveDecodedRecord(&item)
 		items = append(items, item)
