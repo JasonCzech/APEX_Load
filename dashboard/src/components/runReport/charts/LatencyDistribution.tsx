@@ -137,8 +137,15 @@ export default function LatencyDistribution({ testId, population, name, names, g
   const chosen = mode ?? localChosen
   const setChosen = (next: View) => {
     if (!mode) setLocalChosen(next)
-    onModeChange?.(next)
+    else onModeChange?.(next)
   }
+  // The card's own choice is reported as it stands, on mount too, so a page
+  // adding the card to a report never holds a choice from an earlier mount.
+  const onModeChangeRef = useRef(onModeChange)
+  onModeChangeRef.current = onModeChange
+  useEffect(() => {
+    if (!mode) onModeChangeRef.current?.(localChosen)
+  }, [localChosen, mode, testId])
   const [asTable, setAsTable] = useState(false)
   const [showCumulative, setShowCumulative] = useState(true)
   const [hoveredBin, setHoveredBin] = useState<{ key: string; bin: number } | null>(null)

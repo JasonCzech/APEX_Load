@@ -1,4 +1,5 @@
 import { INSIGHT_RULE_LABELS, type FindingSeverity } from '../findingsModel'
+import { reportScope, scopeLead } from './filterScope'
 import { finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
 import type { BlockContext, BlockSnapshot, ReportBlock } from './types'
 
@@ -22,8 +23,11 @@ export async function snapshotFindings(ctx: BlockContext): Promise<Omit<BlockSna
   const notEvaluatedNote = notEvaluated.length
     ? `${notEvaluated.length === 1 ? '1 check was not evaluated' : `${notEvaluated.length.toLocaleString('en-US')} checks were not evaluated`}: ${notEvaluated.map(rule => `${INSIGHT_RULE_LABELS[rule.id] ?? rule.id}: ${rule.reason}`).join('; ')}.`
     : ''
+  // Ranked from the page's filtered report.
+  const filtered = reportScope(ctx)
+  const lead = scopeLead(filtered.parts)
   if (findings.length === 0) {
-    return finishSnapshot({ scope: 'Whole run · no findings', notes: ['No findings', notEvaluatedNote] })
+    return finishSnapshot({ scope: `${lead} · no findings`, notes: [...filtered.notes, 'No findings', notEvaluatedNote] })
   }
   const { table, truncated } = snapshotTable(COLUMNS, findings.map((finding, index) => [
     (index + 1).toLocaleString('en-US'),
@@ -33,14 +37,14 @@ export async function snapshotFindings(ctx: BlockContext): Promise<Omit<BlockSna
   ]), { caption: 'Findings, ranked' })
   const count = (severity: FindingSeverity) => findings.filter(finding => (finding.severity ?? 'major') === severity).length
   return finishSnapshot({
-    scope: `Whole run · ${findings.length.toLocaleString('en-US')} finding${findings.length === 1 ? '' : 's'}, ranked`,
+    scope: `${lead} · ${findings.length.toLocaleString('en-US')} finding${findings.length === 1 ? '' : 's'}, ranked`,
     facts: [
       snapshotFact('Major', count('major').toLocaleString('en-US'), count('major') ? 'bad' : 'neutral'),
       snapshotFact('Minor', count('minor').toLocaleString('en-US'), count('minor') ? 'warn' : 'neutral'),
       snapshotFact('Info', count('info').toLocaleString('en-US'), 'neutral'),
     ],
     tables: [table],
-    notes: [...(truncated ? [truncationNote(findings.length - truncated, truncated)] : []), notEvaluatedNote],
+    notes: [...filtered.notes, ...(truncated ? [truncationNote(findings.length - truncated, truncated)] : []), notEvaluatedNote],
   })
 }
 

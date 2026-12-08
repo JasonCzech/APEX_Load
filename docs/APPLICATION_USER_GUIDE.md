@@ -1850,7 +1850,7 @@ A run report gives you:
   the worst value observed, its limit, how many series breached, and where it came
   from (**System default**, **Overridden in this scenario**, **Scenario** or
   **Provider-pinned**). A row opens to its series. The same rows are in the HTML, PDF,
-  Word and CSV exports, the [report builder](REPORT_BUILDER_GUIDE.md) and the baseline comparison.
+  Word, PowerPoint and CSV exports, the [report builder](REPORT_BUILDER_GUIDE.md) and the baseline comparison.
 - **Load comparison** — compare this run against one or more other runs across TPS, ART, percentiles, errors, or **SLA misses (%)** (whole-run or filtered to a single transaction) to see what
   changed.
 - **Release trend** — how this run's key transactions compare across releases of the

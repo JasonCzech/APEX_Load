@@ -2,6 +2,7 @@ import { ITERATION_REASON_LABELS, iterationIdentityLabel, iterationIdentityNoun,
 import { reportTime } from '../metricVocabulary'
 import { formatAnatomyMs, formatCount } from '../timeAnatomyModel'
 import { DRILLDOWN_ROW_CAP, finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
+import { unfilteredNote } from './filterScope'
 import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFact } from './types'
 
 /**
@@ -35,6 +36,8 @@ export async function snapshotIterationReplay(ctx: BlockContext): Promise<Omit<B
   }
   if ((index.partial_iterations ?? 0) > 0) facts.push(snapshotFact('Cut short (left out of span)', formatCount(index.partial_iterations)))
   const notes = ['One VUser iteration rebuilt from the archived rows. Think time and pacing between transactions are not recorded, so they show as gaps.']
+  const unfiltered = unfilteredNote(ctx, 'the iteration index')
+  if (unfiltered) notes.unshift(unfiltered)
   if ((index.partial_iterations ?? 0) > 0 && span) notes.push(`The span is of ${formatCount(span.samples)} whole iterations; ${formatCount(index.partial_iterations)} cut short by the test's stop or split are left out.`)
   if ((index.late_rows ?? 0) > 0) notes.push(`${formatCount(index.late_rows)} ${index.late_rows === 1 ? 'row was' : 'rows were'} archived after ${index.late_rows === 1 ? 'its' : 'their'} VUser had moved two or more iterations on: the spans here leave ${index.late_rows === 1 ? 'it' : 'them'} out.`)
   if (index.reasons?.includes('identity_evicted')) notes.push('Some long-idle VUsers were dropped from the index to bound memory; an iteration of theirs may be split in two.')

@@ -286,9 +286,9 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 	}
 	switch {
 	case len(spec.Series) == 2:
-		chartFillRect(img, right-232, 30, right-218, 36, chartTeal)
+		chartFillRect(img, right-232, 30, right-218, 36, reportChartPaint(spec.Series[0].Color))
 		chartText(img, regular, right-209, 40, chartMuted, spec.Series[0].Label, false)
-		chartFillRect(img, right-103, 30, right-89, 36, chartAmber)
+		chartFillRect(img, right-103, 30, right-89, 36, reportChartPaint(spec.Series[1].Color))
 		chartText(img, regular, right-80, 40, chartMuted, spec.Series[1].Label, false)
 	case len(spec.Series) > 2:
 		// More series (the network phases): one legend row, right-aligned,

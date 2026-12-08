@@ -1,7 +1,9 @@
 import type { ArchiveLatencyDistribution, ArchiveLatencyDistributionQuery } from '../../../types/latencyDistribution'
+import { resolveTransactionSlaTooltipSummary } from '../../testExecutionChartModel'
 import type { LatencyDistributionView } from '../charts/LatencyDistribution'
 import { coverageText, heatmapColumns, LATENCY_MARKED_PERCENTILES, latencyViews, percentileAt } from '../charts/latencyDistributionModel'
 import { formatElapsed, formatMetric } from '../metricVocabulary'
+import { groupsFor, listNames, vusersPhrase, windowLead } from './filterScope'
 import { captureStageFigures, finishSnapshot, snapshotFact, snapshotTable, truncationNote, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
 import { throwIfAborted } from './stageWait'
 import type { BlockContext, BlockSnapshot, ReportBlock, ReportBlockView, SnapshotTable } from './types'
@@ -10,26 +12,34 @@ import { pickWindowView, resolveWindow, windowFromDefinition, windowToDefinition
 /**
  * The latency distribution block (card.latency_distribution). Its view is
  * the card's chosen `mode` (histogram, percentile curve or over time), the
- * page's zoom `window`, and the one transaction the timeline is scoped to
- * (`transactions`; the transaction population only, as on the page).
+ * page's zoom `window`, and the items selected in the Filters rail
+ * (`transactions`: one names the card's item, more merge them, as the page
+ * asks for them). The VUsers range and the selection's groups are the page's
+ * (ctx.filters), as the page hands them to the card.
  */
 export interface LatencyDistributionBlockView extends WindowView {
   mode?: LatencyDistributionView
-  /** The one transaction (the page's distributionTransaction). */
-  tx?: string
+  /** The Filters rail's selected items (the page's `tx`); none is every item. */
+  tx?: string[]
 }
 
 const MODES: readonly LatencyDistributionView[] = ['histogram', 'curve', 'heatmap']
 const TITLE = 'Latency distribution'
 const ms = (value: number | undefined) => formatMetric('p95', value)
 
+/** Names as a list: an array, or the one name an older view held as a string. */
+function nameList(raw: unknown): string[] {
+  const list = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw : []
+  return [...new Set(list.filter((name): name is string => typeof name === 'string' && name !== ''))]
+}
+
 export function pickLatencyDistributionView(raw: object | undefined): LatencyDistributionBlockView {
   const source = (raw ?? {}) as Record<string, unknown>
   const view: LatencyDistributionBlockView = pickWindowView(raw)
   if (MODES.includes(source.mode as LatencyDistributionView)) view.mode = source.mode as LatencyDistributionView
-  // As the page: the distribution follows the timeline's scope only when it names exactly one transaction.
-  const tx = Array.isArray(source.tx) ? [...new Set(source.tx.filter((name): name is string => typeof name === 'string' && name !== ''))] : []
-  if (tx.length === 1) view.tx = tx[0]
+  // As the page: one selected item names the card's item; more merge them.
+  const tx = nameList(source.tx)
+  if (tx.length) view.tx = tx
   return view
 }
 
@@ -38,43 +48,63 @@ export function latencyDistributionViewToDefinition(view: LatencyDistributionBlo
   if (view.mode) out.mode = view.mode
   const window = windowToDefinition(view, ctx?.history, ctx?.startedAt)
   if (window) out.window = window
-  if (view.tx) out.transactions = [view.tx]
+  if (view.tx?.length) out.transactions = [...view.tx]
   return Object.keys(out).length ? out : undefined
 }
 
 export function latencyDistributionViewFromDefinition(view: ReportBlockView | undefined): LatencyDistributionBlockView {
   const out: LatencyDistributionBlockView = windowFromDefinition(view)
   if (MODES.includes(view?.mode as LatencyDistributionView)) out.mode = view!.mode as LatencyDistributionView
-  const tx = (view?.transactions ?? []).filter(name => typeof name === 'string' && name !== '')
-  if (tx.length === 1) out.tx = tx[0]
+  const tx = nameList(view?.transactions)
+  if (tx.length) out.tx = tx
   return out
 }
 
 export interface LatencyDistributionScope {
   population: string
   name?: string
+  names?: readonly string[]
   from?: string
   to?: string
-  /** "Latency distribution for: Checkout". */
+  vusersMin?: number
+  vusersMax?: number
+  vuserGroups?: readonly string[]
+  /** The P95 limit the card marks: the one item's own SLA, else the run's goal. */
+  slaMs?: number
+  /** "Latency distribution for: Checkout · VUsers 10–50", as the card's caption. */
   subject: string
   windowLabel: string
   notes: string[]
 }
 
-/** The scope the card is drawn for: the page's population, transaction and window (eventWindow: ms from the run start as RFC 3339). */
+/**
+ * The scope the card is drawn for, as the page hands it over: the page's
+ * population, the selected items (one by name, more merged), the window
+ * (eventWindow: ms from the run start as RFC 3339), and the Filters rail's
+ * VUsers range and groups.
+ */
 export function latencyDistributionScope(ctx: BlockContext, view: LatencyDistributionBlockView): LatencyDistributionScope {
   const window = resolveWindow(view, ctx.history, ctx.startedAt)
   const notes = [...window.notes]
-  const scopeApplies = ctx.population === 'transaction'
-  const name = scopeApplies ? view.tx : undefined
-  if (view.tx && !scopeApplies) notes.push('The timeline\'s transaction scope applies to transactions only; the distribution covers every row of this population.')
+  const tx = view.tx ?? []
   const iso = (offset: number | undefined) => window.origin !== undefined && offset !== undefined ? new Date(window.origin + offset).toISOString() : undefined
+  const filters = ctx.filters
+  const groups = groupsFor(filters, tx)
+  const all = ctx.population === 'action' ? 'All requests' : 'All transactions'
+  const item = tx.length === 1 ? (filters?.displayName(tx[0]) || tx[0]) : tx.length > 1 ? `${tx.length.toLocaleString('en-US')} selected items` : all
+  const vusers = vusersPhrase(filters?.vusersMin, filters?.vusersMax)
+  const itemSla = tx.length === 1 ? resolveTransactionSlaTooltipSummary(tx[0], ctx.slaPoliciesByGroup, ctx.slaResults)?.thresholdMs : undefined
   return {
     population: ctx.distributionPopulation ?? ctx.population,
-    name,
+    name: tx.length === 1 ? tx[0] : undefined,
+    names: tx.length > 1 ? tx : undefined,
     from: iso(window.from),
     to: iso(window.to),
-    subject: `Latency distribution for: ${name ?? (ctx.population === 'action' ? 'All requests' : 'All transactions')}`,
+    vusersMin: filters?.vusersMin,
+    vusersMax: filters?.vusersMax,
+    vuserGroups: groups.length ? groups : undefined,
+    slaMs: itemSla ?? ctx.goalConfig?.p95_latency_ms,
+    subject: `Latency distribution for: ${item}${vusers ? ` · ${vusers}` : ''}${tx.length > 1 ? ` (${listNames(tx, filters)})` : ''}`,
     windowLabel: window.label,
     notes,
   }
@@ -82,7 +112,16 @@ export function latencyDistributionScope(ctx: BlockContext, view: LatencyDistrib
 
 /** The card's query for a scope (LatencyDistribution's). */
 export function latencyDistributionQuery(scope: LatencyDistributionScope): ArchiveLatencyDistributionQuery {
-  return { population: scope.population === 'unknown' ? undefined : scope.population, name: scope.name || undefined, from: scope.from || undefined, to: scope.to || undefined }
+  return {
+    population: scope.population === 'unknown' ? undefined : scope.population,
+    name: scope.names?.length ? undefined : scope.name || undefined,
+    names: scope.names?.length ? scope.names : undefined,
+    from: scope.from || undefined,
+    to: scope.to || undefined,
+    vusers_min: scope.vusersMin,
+    vusers_max: scope.vusersMax,
+    vuser_group: scope.vuserGroups?.length ? scope.vuserGroups : undefined,
+  }
 }
 
 /** The card's table for a view, in its labels. */
@@ -108,7 +147,8 @@ export async function snapshotLatencyDistribution(ctx: BlockContext, view: Laten
   if (!fetch) throw new Error('The latency distribution needs the page\'s API.')
   const scope = latencyDistributionScope(ctx, view)
   const notes = [...scope.notes]
-  const baseScope = `${scope.subject} · ${scope.windowLabel}`
+  const narrowed = Boolean(scope.name || scope.names || scope.vusersMin !== undefined || scope.vusersMax !== undefined)
+  const baseScope = [scope.subject, windowLead(scope.windowLabel, narrowed)].filter(Boolean).join(' · ')
   let data: ArchiveLatencyDistribution
   try {
     data = await fetch(ctx.testId, latencyDistributionQuery(scope), { signal: options.signal })
@@ -126,7 +166,7 @@ export async function snapshotLatencyDistribution(ctx: BlockContext, view: Laten
   const drawn: LatencyDistributionView = views.includes(chosen) ? chosen : views[0]
   if (drawn !== chosen) notes.push(`This scope has no ${chosen === 'heatmap' ? 'over-time view' : chosen === 'curve' ? 'percentile curve' : 'histogram'}; the ${drawn === 'curve' ? 'percentile curve' : drawn === 'heatmap' ? 'over-time view' : 'histogram'} is shown, as on the page.`)
 
-  const slaMs = ctx.goalConfig?.p95_latency_ms
+  const slaMs = scope.slaMs
   const hasLimit = typeof slaMs === 'number' && slaMs > 0
   const curve = (data.percentile_curve ?? []).filter(point => Number.isFinite(point.ms) && point.ms >= 0)
   const marks = LATENCY_MARKED_PERCENTILES.flatMap(p => { const value = percentileAt(curve, p); return value === undefined ? [] : [{ p, value }] })

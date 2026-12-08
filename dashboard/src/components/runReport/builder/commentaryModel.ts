@@ -41,6 +41,8 @@ export const VERDICT_OPTIONS: ReadonlyArray<{ value: string; label: string }> = 
 const SECTION_COMMENTARY: Readonly<Record<string, readonly CommentaryField[]>> = {
   executive_overview: ['narrative', 'comment:decision', 'comment:business_impact'],
   technical_overview: ['narrative', 'comment:overview'],
+  // The verdict section carries the analyst assessment only when the report
+  // has no Sign-off section (AnalystAssessmentInVerdict, report_run_verdict.go).
   verdict: ['verdict'],
   signoff: ['verdict'],
   sla_rollup: ['comment:sla'],
@@ -133,10 +135,13 @@ export function placeCommentary(blocks: readonly DraftBlock[], profile: DraftBas
   const known = new Set(all)
   const placed = new Set<CommentaryField>()
   const byBlock = new Map<string, CommentaryField[]>()
-  for (const block of blocks) {
-    if (block.hidden) continue
+  const shown = blocks.filter(block => !block.hidden)
+  // A report with a Sign-off section prints the assessment there, not in the verdict.
+  const hasSignoff = shown.some(block => blockServerSections(block.block, profile).includes('signoff'))
+  for (const block of shown) {
     const fields: CommentaryField[] = []
     for (const section of blockServerSections(block.block, profile)) {
+      if (section === 'verdict' && hasSignoff) continue
       for (const field of SECTION_COMMENTARY[section] ?? []) {
         const expanded: CommentaryField[] = field === 'comment:*' ? sections.map(item => `comment:${item.id}` as const) : [field]
         for (const candidate of expanded) {

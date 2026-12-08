@@ -312,3 +312,21 @@
     border-bottom: 1px solid var(--border);
   }
 }
+
+.rb-commentary-audience {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.rb-commentary-other {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.rb-commentary-other p {
+  margin: 0;
+}

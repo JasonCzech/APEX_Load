@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -306,6 +307,17 @@ func TestReportAutoOutputRendersServerOnlyInUTC(t *testing.T) {
 	if !bytes.Contains(html, []byte("Errors seen")) || !bytes.Contains(html, []byte("Watch the 503s.")) || !bytes.Contains(html, []byte("UTC")) {
 		t.Fatalf("html report lacks the template's blocks or UTC")
 	}
+	// The HTML file (and so the Confluence page) reads the archived series
+	// for its series sections, as the GET report route does.
+	series := def
+	series.Blocks = append(append([]ReportBlockRef(nil), def.Blocks...), ReportBlockRef{ID: "b4", Block: "section." + reportSectionPhasesTimeline}, ReportBlockRef{ID: "b5", Block: "section." + reportSectionLatencyDistribution})
+	seriesHTML, err := server.renderReportDefinitionServerOnly(context.Background(), "native", series, "html")
+	if err != nil {
+		t.Fatalf("html with series sections: %v", err)
+	}
+	if bytes.Contains(seriesHTML, []byte("which this export did not read")) {
+		t.Fatal("the run-end HTML report did not read the archived series")
+	}
 	pdf, err := server.renderReportDefinitionServerOnly(context.Background(), "native", def, "pdf")
 	if err != nil || !bytes.HasPrefix(pdf, []byte("%PDF")) {
 		t.Fatalf("pdf: %v", err)
@@ -427,7 +439,297 @@ func TestConfluenceTemplatePageBody(t *testing.T) {
 	if fixed := confluencePageBody(report, ""); !strings.Contains(fixed, "<h2>Summary</h2>") {
 		t.Fatalf("fixed page changed: %s", fixed)
 	}
-	if title := confluenceTemplatePageTitle(report, "run-1", "Weekly"); title != "Checkout — Weekly — APEX Load run run-1" {
+	if title := confluenceTemplatePageTitle(report, "run-1", "Weekly", "0f8e2c1a-1111-2222-3333-444455556666"); title != "Checkout — Weekly [0f8e2c1a] — APEX Load run run-1" {
 		t.Fatalf("title = %q", title)
+	}
+	// Two templates whose names share their first 60 characters get
+	// different, stable titles.
+	long := strings.Repeat("Quarterly release readiness review ", 3)
+	first := confluenceTemplatePageTitle(report, "run-1", long+"A", "aaaaaaaa-0000")
+	second := confluenceTemplatePageTitle(report, "run-1", long+"B", "bbbbbbbb-0000")
+	if first == second || first != confluenceTemplatePageTitle(report, "run-1", long+"A", "aaaaaaaa-0000") {
+		t.Fatalf("titles collide or drift: %q / %q", first, second)
+	}
+}
+
+// TestConfluenceTemplatePageTablesAndNavigation: a table caption becomes a
+// bold paragraph before its table (storage XHTML has no caption), cells keep
+// a valid colspan/rowspan and nothing else, and the report's in-page
+// navigation links are left out.
+func TestConfluenceTemplatePageTablesAndNavigation(t *testing.T) {
+	rendered := []byte(`<html><body><a class="skip-link" href="#main">Skip to report</a>
+<table><caption>Run <em>summary</em></caption><tr><th colspan="2" class="x">Both</th><td rowspan="3">Tall</td><td colspan="1">One</td><td colspan="9999">Huge</td><td colspan="2&quot; onclick=&quot;x">Bad</td></tr></table>
+<a class="back-link" href="#contents">Back to contents</a><p>after</p></body></html>`)
+	body, err := confluenceStorageFromReportHTML(rendered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<p><strong>Run summary</strong></p><table>`, `<th colspan="2">Both</th>`, `<td rowspan="3">Tall</td>`, `<td>One</td>`, `<td>Huge</td>`, `<td>Bad</td>`, `<p>after</p>`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("converted body lacks %q: %s", want, body)
+		}
+	}
+	for _, bad := range []string{"<caption", "Back to contents", "Skip to report", "class=", "onclick", "9999"} {
+		if strings.Contains(body, bad) {
+			t.Fatalf("converted body keeps %q: %s", bad, body)
+		}
+	}
+	if strings.Index(body, "Run summary") > strings.Index(body, "<table>") {
+		t.Fatalf("caption is not before its table: %s", body)
+	}
+}
+
+// TestReportAutoOutputFilesHaveTheirOwnAllowance (review H1): the run-end
+// files of a run are not charged to the 64 MiB adjunct allowance the notes,
+// test manifest and archive manifest share; two 40 MiB files store together
+// and the adjunct allowance is untouched. A file over the per-file cap, or a
+// new file past the per-run file cap, is left out with its reason while the
+// others are stored.
+func TestReportAutoOutputFilesHaveTheirOwnAllowance(t *testing.T) {
+	root := t.TempDir()
+	budget, err := newArchiveAdjunctBudget(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer budget.close()
+	before := budget.remaining
+	tr := &TestRunner{}
+	id := "00000000-0000-0000-0000-000000000001"
+	staged := func(format string, size int) stagedReportAutoOutput {
+		return stagedReportAutoOutput{
+			output: RunArchiveReportAutoOutput{Name: reportAutoOutputArtifactName(id, format), DefinitionID: id, Format: format},
+			data:   bytes.Repeat([]byte(format[:1]), size),
+			result: &stagedReportAutoOutputResult{},
+		}
+	}
+	files := []stagedReportAutoOutput{staged("pdf", 40<<20), staged("pptx", 40<<20), staged("docx", reportAutoOutputMaxBytes+1)}
+	tr.stageReportAutoOutputs("run-1", files)
+	defer tr.clearStagedReportAutoOutputs("run-1")
+	manifest := &RunArchiveManifest{TestID: "run-1"}
+	if err := tr.writeStagedReportAutoOutputs("run-1", root, manifest, budget); err != nil {
+		t.Fatalf("two 40 MiB run-end files did not store together: %v", err)
+	}
+	if len(manifest.ReportAutoOutputs) != 2 {
+		t.Fatalf("declared = %+v", manifest.ReportAutoOutputs)
+	}
+	if files[0].result.get() != nil || files[1].result.get() != nil {
+		t.Fatalf("stored files carry errors: %v / %v", files[0].result.get(), files[1].result.get())
+	}
+	if err := files[2].result.get(); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Fatalf("oversized file result = %v", err)
+	}
+	if budget.remaining != before || budget.failure() != nil {
+		t.Fatalf("the adjunct allowance was charged: %d of %d left, failure %v", budget.remaining, before, budget.failure())
+	}
+	if err := writeArchiveArtifactDurableWithBudget(root, runArchiveManifestFileName, []byte("{}"), 0o644, budget); err != nil {
+		t.Fatalf("the manifest no longer fits after the reports: %v", err)
+	}
+
+	// The per-run file cap: a run already keeping the most files takes no
+	// new one, but replaces one it keeps.
+	full := &RunArchiveManifest{TestID: "run-2"}
+	for i := 0; i < reportAutoOutputMaxFilesPerRun; i++ {
+		full.ReportAutoOutputs = append(full.ReportAutoOutputs, RunArchiveReportAutoOutput{Name: fmt.Sprintf("report-%08d-0000-0000-0000-000000000000.html", i), Format: "html"})
+	}
+	extra := staged("html", 16)
+	replacement := stagedReportAutoOutput{output: RunArchiveReportAutoOutput{Name: full.ReportAutoOutputs[0].Name, Format: "html"}, data: []byte("new"), result: &stagedReportAutoOutputResult{}}
+	tr.stageReportAutoOutputs("run-2", []stagedReportAutoOutput{extra, replacement})
+	defer tr.clearStagedReportAutoOutputs("run-2")
+	if err := tr.writeStagedReportAutoOutputs("run-2", root, full, budget); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(extra.result.get(), errReportAutoOutputRunFileLimit) || replacement.result.get() != nil || len(full.ReportAutoOutputs) != reportAutoOutputMaxFilesPerRun {
+		t.Fatalf("cap: extra %v, replacement %v, files %d", extra.result.get(), replacement.result.get(), len(full.ReportAutoOutputs))
+	}
+}
+
+// TestReportAutoOutputLargeFilesPublish (review H1, end to end): two 40 MiB
+// reports of one run are both published (in separate archive versions, so
+// no more than one batch is held in memory) and both rows complete.
+func TestReportAutoOutputLargeFilesPublish(t *testing.T) {
+	h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"html", "pdf"}})
+	renderReportAutoOutput = func(_ context.Context, _ *Server, _ string, _ ReportDefinition, format string) ([]byte, error) {
+		return bytes.Repeat([]byte(format[:1]), 40<<20), nil
+	}
+	if err := h.server.retryReportAutoOutputs(context.Background()); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	rows := h.rows(t)
+	for _, format := range []string{"html", "pdf"} {
+		if row := rows[format]; row.Status != storage.ReportAutoOutputComplete || row.Attempts != 1 {
+			t.Fatalf("%s row = %+v", format, row)
+		}
+	}
+	if published := h.server.publishedReportAutoOutputs(context.Background(), h.test.ID); len(published) != 2 {
+		t.Fatalf("published = %v", published)
+	}
+}
+
+// TestReportAutoOutputConfluenceNeedsAutoPublish (review M2): a template's
+// page publishes only to connections set to publish automatically; with
+// none the row is abandoned with the reason and nothing is rendered.
+func TestReportAutoOutputConfluenceNeedsAutoPublish(t *testing.T) {
+	h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Confluence: true})
+	if err := h.store.CreateConfluenceConnection(&storage.ConfluenceConnection{
+		ID: "wiki-manual", ProjectID: storage.DefaultProjectID, Name: "Manual only", Enabled: true,
+		SiteURL: "https://example.atlassian.net", Email: "bot@example.com", SpaceID: "1", ParentPageID: "2", TokenSecretName: "wiki-token",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.server.retryReportAutoOutputs(context.Background()); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	row := h.rows(t)[storage.ReportAutoOutputFormatConfluence]
+	if row.Status != storage.ReportAutoOutputAbandoned || row.Error != reportAutoConfluenceNoDestination || h.renderCalls("html") != 0 {
+		t.Fatalf("row = %+v, html renders %d", row, h.renderCalls("html"))
+	}
+	if links := joinReportAutoOutputLinks([]string{strings.Repeat("a", reportAutoOutputMaxLinkBytes-10), "https://wiki/page-two"}); links != strings.Repeat("a", reportAutoOutputMaxLinkBytes-10) {
+		t.Fatalf("links were cut inside a URL: %d bytes", len(links))
+	}
+}
+
+// TestReportAutoOutputAfterArchiveRemoved (review L5): once retention removed
+// the run's archive (the run kept), queued rows are abandoned with the
+// reason instead of failing three times, and complete rows lose their
+// download link.
+func TestReportAutoOutputAfterArchiveRemoved(t *testing.T) {
+	h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"html", "pdf"}})
+	claim, claimed, err := h.store.ClaimReportAutoOutput(h.test.ID, h.templateID, "html", 0)
+	if err != nil || !claimed {
+		t.Fatalf("claim: %v %v", claimed, err)
+	}
+	if err := h.store.FinishReportAutoOutput(h.test.ID, h.templateID, "html", claim.Attempts, storage.ReportAutoOutputComplete, reportAutoOutputArtifactName(h.templateID, "html"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.DeleteRunArchive(h.test.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.server.retryReportAutoOutputs(context.Background()); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	rows := h.rows(t)
+	if rows["pdf"].Status != storage.ReportAutoOutputAbandoned || !strings.Contains(rows["pdf"].Error, "archive was removed") || h.renderCalls("pdf") != 0 {
+		t.Fatalf("pdf row = %+v", rows["pdf"])
+	}
+	reply := timeslotRequest(t, h.server, http.MethodGet, "/api/v1/tests/"+h.test.ID+"/report/auto-outputs", nil)
+	var listed ReportAutoOutputsResponse
+	if err := json.Unmarshal(reply.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	for _, output := range listed.Outputs {
+		if output.DownloadURL != "" {
+			t.Fatalf("a removed archive's file is still linked: %+v", output)
+		}
+	}
+}
+
+// TestReportAutoOutputStopsWhenLeadershipLost (review L3): a controller that
+// is no longer the execution leader claims nothing more.
+func TestReportAutoOutputStopsWhenLeadershipLost(t *testing.T) {
+	h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"html", "pdf"}})
+	renderReportAutoOutput = func(_ context.Context, s *Server, _ string, _ ReportDefinition, format string) ([]byte, error) {
+		h.mu.Lock()
+		h.calls[format]++
+		h.mu.Unlock()
+		// Leadership moves away during the first render.
+		s.runner.leadership = newExecutionLeadership(h.store, "follower")
+		return []byte("<html><body>" + format + "</body></html>"), nil
+	}
+	_ = h.server.retryReportAutoOutputs(context.Background())
+	if calls := h.renderCalls("html") + h.renderCalls("pdf"); calls != 1 {
+		t.Fatalf("renders after leadership was lost = %d, want 1", calls)
+	}
+	rows := h.rows(t)
+	queued := 0
+	for _, row := range rows {
+		if row.Status == storage.ReportAutoOutputGenerating {
+			t.Fatalf("a claimed row was left generating: %+v", row)
+		}
+		if row.Status == storage.ReportAutoOutputQueued {
+			queued++
+		}
+	}
+	if queued != 1 {
+		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+// TestReportTemplateUpdateKeepsAuto (review M1, L6): an update that leaves
+// auto out keeps the stored run-end outputs; an explicit null or {} clears
+// them; values stored before the formats were narrowed are normalized on
+// update but still refused when new.
+func TestReportTemplateUpdateKeepsAuto(t *testing.T) {
+	server, store := baselineTestServer(t)
+	def := sampleReportTemplate("Auto kept")
+	def.Auto = &ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"pdf"}, Confluence: true}
+	created := timeslotRequest(t, server, http.MethodPost, reportTemplatesRoute, def)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", created.Code, created.Body.String())
+	}
+	template := decodeReportTemplate(t, created)
+	id := template.Definition.ID
+	edit := template.Definition
+	edit.Auto = nil
+	edit.Name = "Auto kept, renamed"
+	reply := timeslotRequest(t, server, http.MethodPut, templateRoute(id, ""), ReportTemplateUpdateRequest{Definition: edit, ExpectedRevision: 1})
+	if reply.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", reply.Code, reply.Body.String())
+	}
+	if got := decodeReportTemplate(t, reply).Definition.Auto; got == nil || !got.OnRunEnd || !got.Confluence || len(got.Formats) != 1 {
+		t.Fatalf("an update without auto changed it: %+v", got)
+	}
+	// An explicit null clears it.
+	raw, _ := json.Marshal(edit)
+	var withNull map[string]any
+	_ = json.Unmarshal(raw, &withNull)
+	withNull["auto"] = nil
+	reply = timeslotRequest(t, server, http.MethodPut, templateRoute(id, ""), map[string]any{"definition": withNull, "expected_revision": 2})
+	if reply.Code != http.StatusOK || decodeReportTemplate(t, reply).Definition.Auto != nil {
+		t.Fatalf("null auto: %d %s", reply.Code, reply.Body.String())
+	}
+	// {} clears it too.
+	withNull["auto"] = map[string]any{}
+	reply = timeslotRequest(t, server, http.MethodPut, templateRoute(id, ""), map[string]any{"definition": withNull, "expected_revision": 3})
+	if reply.Code != http.StatusOK || decodeReportTemplate(t, reply).Definition.Auto != nil {
+		t.Fatalf("empty auto: %d %s", reply.Code, reply.Body.String())
+	}
+	// A template stored with csv (and one stored with nothing to generate)
+	// still saves: csv is dropped, and an on_run_end left with nothing is
+	// turned off. A new csv is still refused.
+	row, err := store.GetReportDefinition(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored map[string]any
+	_ = json.Unmarshal([]byte(row.DefinitionJSON), &stored)
+	stored["auto"] = map[string]any{"on_run_end": true, "formats": []string{"csv", "html"}, "confluence": false}
+	legacy, _ := json.Marshal(stored)
+	row.DefinitionJSON = string(legacy)
+	if ok, err := store.UpdateReportDefinitionIfRevision(&row, 4); err != nil || !ok {
+		t.Fatalf("seed legacy: %v %v", ok, err)
+	}
+	reply = timeslotRequest(t, server, http.MethodPut, templateRoute(id, ""), ReportTemplateUpdateRequest{Definition: edit, ExpectedRevision: 5})
+	if reply.Code != http.StatusOK {
+		t.Fatalf("legacy csv update: %d %s", reply.Code, reply.Body.String())
+	}
+	if got := decodeReportTemplate(t, reply).Definition.Auto; got == nil || !got.OnRunEnd || len(got.Formats) != 1 || got.Formats[0] != "html" {
+		t.Fatalf("legacy csv normalized to %+v", got)
+	}
+	stored["auto"] = map[string]any{"on_run_end": true, "formats": []string{"csv"}}
+	legacy, _ = json.Marshal(stored)
+	row.DefinitionJSON = string(legacy)
+	if ok, err := store.UpdateReportDefinitionIfRevision(&row, 6); err != nil || !ok {
+		t.Fatalf("seed legacy: %v %v", ok, err)
+	}
+	reply = timeslotRequest(t, server, http.MethodPut, templateRoute(id, ""), ReportTemplateUpdateRequest{Definition: edit, ExpectedRevision: 7})
+	if reply.Code != http.StatusOK {
+		t.Fatalf("legacy empty update: %d %s", reply.Code, reply.Body.String())
+	}
+	if got := decodeReportTemplate(t, reply).Definition.Auto; got != nil {
+		t.Fatalf("legacy auto with nothing to generate normalized to %+v", got)
+	}
+	edit.Auto = &ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"csv"}}
+	if reply := timeslotRequest(t, server, http.MethodPut, templateRoute(id, ""), ReportTemplateUpdateRequest{Definition: edit, ExpectedRevision: 8}); reply.Code != http.StatusBadRequest {
+		t.Fatalf("new csv: %d %s", reply.Code, reply.Body.String())
 	}
 }

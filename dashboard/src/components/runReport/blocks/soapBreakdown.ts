@@ -1,6 +1,7 @@
 import type { RunArchiveActionStats, RunArchiveReport } from '../../../types'
 import { formatFixed, formatPercentValue } from '../../../utils/numberFormat'
 import { MISSING_VALUE } from '../reportPresentation'
+import { reportScope, scopeLead } from './filterScope'
 import { DRILLDOWN_ROW_CAP, finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
 import type { BlockContext, BlockSnapshot, ReportBlock } from './types'
 
@@ -55,7 +56,9 @@ export function soapBreakdownAvailable(ctx: Pick<BlockContext, 'report'>): boole
 
 export async function snapshotSoapBreakdown(ctx: BlockContext): Promise<Omit<BlockSnapshot, 'ref'>> {
   const { codes, categories, trend, operations } = parts(ctx.report)
-  const notes: string[] = []
+  // The SOAP evidence is the slice's; the selected items do not narrow it.
+  const filtered = reportScope(ctx, { slice: true })
+  const notes: string[] = [...filtered.notes]
   const totalFaults = codes.reduce((sum, [, count]) => sum + count, 0)
   const facts = [
     snapshotFact('SOAP faults', totalFaults.toLocaleString(), totalFaults > 0 ? 'bad' : 'good'),
@@ -79,7 +82,7 @@ export async function snapshotSoapBreakdown(ctx: BlockContext): Promise<Omit<Blo
   if (trendTable.truncated) notes.push(`SOAP fault trend: ${truncationNote(trendTable.table?.rows.length ?? 0, trendTable.truncated)}`)
   if (operationTable.truncated) notes.push(`SOAP operations: ${truncationNote(operationTable.table?.rows.length ?? 0, operationTable.truncated)}`)
   return finishSnapshot({
-    scope: `SOAP · whole run${trendTable.truncated ? ` · first ${DRILLDOWN_ROW_CAP} of ${trend.length.toLocaleString('en-US')} fault-trend buckets` : ''}`,
+    scope: `SOAP · ${scopeLead(filtered.parts, 'whole run')}${trendTable.truncated ? ` · first ${DRILLDOWN_ROW_CAP} of ${trend.length.toLocaleString('en-US')} fault-trend buckets` : ''}`,
     facts,
     tables: [codeTable.table, categoryTable.table, trendTable.table, operationTable.table],
     notes,

@@ -5,6 +5,7 @@ import { groupBreakdown, groupBreakdownLabel, type GroupBreakdownItem, type Grou
 import { formatMetric, metricLabel, slaRowStatusKind } from '../metricVocabulary'
 import { formatMsValue, formatNumber, type ReportKpiID } from '../runReportModel'
 import { otherRequestsLabel, otherRequestsOpenByDefault, shortAutomaticName } from '../transactionCollapseModel'
+import { reportScope, scopeLead } from './filterScope'
 import { finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
 import type { BlockContext, BlockSnapshot, ReportBlock, ReportBlockView, SnapshotColumn, SnapshotFact } from './types'
 
@@ -51,6 +52,8 @@ function itemNoun(ctx: BlockContext): string {
 
 function groupsSnapshot(ctx: BlockContext, notes: string[]): Omit<BlockSnapshot, 'ref'> {
   const report = ctx.report!
+  const filtered = reportScope(ctx)
+  const groupScope = { lead: scopeLead(filtered.parts, 'whole captured run'), notes: filtered.notes }
   const collapse = ctx.scoreboard.collapse
   const breakdown = groupBreakdown(report, ctx.population, collapse)
   const noun = itemNoun(ctx).toLowerCase()
@@ -98,10 +101,10 @@ function groupsSnapshot(ctx: BlockContext, notes: string[]): Omit<BlockSnapshot,
   if (breakdown.truncated) notes.push('This run recorded more group and name pairs than the report keeps; some rows are missing. Group totals and the whole-run row cover every record.')
   if (rows.length === 1 && breakdown.groups.length === 0) notes.push(`No ${ctx.populationLabel.toLowerCase()} were recorded.`)
   return finishSnapshot({
-    scope: `${ctx.populationLabel} · whole captured run · by group and ${noun}`,
+    scope: `${ctx.populationLabel} · ${groupScope.lead} · by group and ${noun}`,
     facts: runFacts(ctx),
     tables: [table],
-    notes,
+    notes: [...groupScope.notes, ...notes],
   })
 }
 
@@ -145,11 +148,14 @@ function stagesSnapshot(ctx: BlockContext, stages: readonly RunArchiveLoadLevelS
   ]
   const { table, truncated } = snapshotTable(columns, rows, { caption: 'Performance by load stage' })
   if (truncated) notes.push(truncationNote(rows.length - truncated, truncated))
+  // The stages are the slice's (the window, VUsers range and groups); the selected items do not split them.
+  const sliced = reportScope(ctx, { slice: true })
+  const stageScope = { lead: sliced.parts.join(' · '), notes: sliced.notes }
   return finishSnapshot({
-    scope: `Performance by load stage · ${stages.length.toLocaleString('en-US')} stage${stages.length === 1 ? '' : 's'} · retained interval metrics for each stepped concurrency stage and aggregate load level`,
+    scope: `Performance by load stage · ${stageScope.lead ? `${stageScope.lead} · ` : ''}${stages.length.toLocaleString('en-US')} stage${stages.length === 1 ? '' : 's'} · retained interval metrics for each stepped concurrency stage and aggregate load level`,
     facts: runFacts(ctx),
     tables: [table],
-    notes,
+    notes: [...stageScope.notes, ...notes],
   })
 }
 

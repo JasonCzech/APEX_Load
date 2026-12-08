@@ -112,6 +112,11 @@ describe('chunkNameForModule', () => {
     ['importLogicalPath.ts', 'script-authoring'],
     ['components/ux/InfoPopover.tsx', 'info-popover'],
     ['components/ux/BadgeIcon.tsx', 'info-popover'],
+    ['components/runReport/timelineSampling.ts', 'run-report-chart-models'],
+    ['components/runReport/browserInteractionsModel.ts', 'run-report-chart-models'],
+    ['components/runReport/charts/latencyDistributionModel.ts', 'run-report-chart-models'],
+    ['components/runReport/charts/exemplarScatterModel.ts', 'run-report-chart-models'],
+    ['components/runReport/charts/scalabilityCurveModel.ts', 'run-report-chart-models'],
   ])('keeps the route-shared module %s out of the shell entry', (suffix, chunk) => {
     expect(chunkNameForModule(`/repo/dashboard/src/${suffix}`)).toBe(chunk)
   })

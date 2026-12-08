@@ -12,7 +12,8 @@ import (
 // The rule is the dashboard's (timelineView.ts): "steady" is the longest
 // stretch of the run held at its peak VUsers; an absolute window is clamped
 // to what the run recorded, and one that misses it altogether is the whole
-// run. Elapsed time is measured from the first recorded interval.
+// run. Elapsed time is measured from the run start (the manifest's
+// started_at, the page's zero), else from the first recorded interval.
 
 // reportResolvedWindow is a block's window resolved against one run.
 type reportResolvedWindow struct {
@@ -89,8 +90,9 @@ func resolveReportWindow(report *RunArchiveReport, window *ReportViewWindow) rep
 			return resolved
 		}
 		first, last := reportTimelineRange(points)
-		from := first.Add(time.Duration(window.FromMs) * time.Millisecond)
-		to := first.Add(time.Duration(window.ToMs) * time.Millisecond)
+		origin := reportWindowOrigin(report, first)
+		from := origin.Add(reportWindowOffset(window.FromMs))
+		to := origin.Add(reportWindowOffset(window.ToMs))
 		if from.After(last) || to.Before(first) {
 			resolved.Note = "The saved window is outside what this run recorded; the whole run is shown."
 			return resolved
@@ -112,6 +114,29 @@ func resolveReportWindow(report *RunArchiveReport, window *ReportViewWindow) rep
 		resolved.From, resolved.To = clampedFrom, clampedTo
 	}
 	return resolved
+}
+
+// reportWindowOrigin is the zero an absolute window's from_ms and to_ms
+// count from: the run start, as the page measures it (timelineOrigin uses
+// the test's started_at), else the first recorded interval.
+func reportWindowOrigin(report *RunArchiveReport, first time.Time) time.Time {
+	if report != nil && report.Manifest != nil {
+		if started := report.Manifest.Provenance.StartedAt; started != nil && !started.IsZero() {
+			return *started
+		}
+	}
+	return first
+}
+
+// reportViewWindowMaxMs bounds an absolute window's offsets (366 days):
+// far longer than any run, and far inside time.Duration's range.
+const reportViewWindowMaxMs int64 = 366 * 24 * 60 * 60 * 1000
+
+// reportWindowOffset is an offset in ms as a duration, clamped to
+// [0, reportViewWindowMaxMs] so a stored template that predates the
+// definition check cannot overflow.
+func reportWindowOffset(ms int64) time.Duration {
+	return time.Duration(min(max(ms, 0), reportViewWindowMaxMs)) * time.Millisecond
 }
 
 // reportTimelineRange is the first and last recorded interval.

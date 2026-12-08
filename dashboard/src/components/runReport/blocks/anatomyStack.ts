@@ -7,6 +7,7 @@ import {
   type AnatomyStackBar,
 } from '../charts/anatomyStackModel'
 import { formatAnatomyMs } from '../timeAnatomyModel'
+import { reportScope, scopeLead } from './filterScope'
 import { finishSnapshot, snapshotTable, truncationNote } from './stageCapture'
 import { pickSelectedTransactionView, selectedTransactionFromDefinition, selectedTransactionToDefinition, type SelectedTransactionView } from './timeErrorsView'
 import { REPORT_LIMITS, type BlockContext, type BlockSnapshot, type ReportBlock, type SnapshotColumn } from './types'
@@ -54,13 +55,15 @@ export async function snapshotAnatomyStack(ctx: BlockContext, view: AnatomyStack
   const rows = anatomyStackRows(ctx.report?.time_anatomy, ctx.chartCollapse)
   const fallback = rows.length ? null : networkPhasesFallbackBar(ctx.report?.network_phases?.overall)
   if (!rows.length && !fallback) throw new Error('the run recorded no time anatomy or network phases')
-  const notes: string[] = []
+  // The time anatomy is the slice's and holds only the selected items; the network phases only the slice's.
+  const filtered = reportScope(ctx, { slice: true, items: !fallback })
+  const notes: string[] = [...filtered.notes]
   const caption = anatomyTruncationCaption(ctx.report?.time_anatomy)
   if (caption) notes.push(caption)
   if (fallback) {
     notes.push('No per-transaction anatomy was recorded: one bar of every request\'s average time to the first byte, split into DNS, connect, TLS and server.')
     const { table } = tableFor([{ name: FALLBACK_NAME, ...fallback }], false, TITLE)
-    return finishSnapshot({ scope: 'Whole run · every request', tables: [table], notes })
+    return finishSnapshot({ scope: `${scopeLead(filtered.parts)} · every request`, tables: [table], notes })
   }
   // The page's selection, marked as the card marks its pressed row; the SLA mark as the card prints it.
   const label = (name: string, sla?: 'pass' | 'fail') => `${name}${sla === 'fail' ? ' · SLA failed' : ''}${name === view.selected ? ' (selected)' : ''}`
@@ -74,7 +77,7 @@ export async function snapshotAnatomyStack(ctx: BlockContext, view: AnatomyStack
   if (view.selected && !rows.some(row => row.name === view.selected)) notes.push(`${view.selected} has no bar: the anatomy did not split it.`)
   const count = `${rows.length.toLocaleString('en-US')} transaction${rows.length === 1 ? '' : 's'}`
   return finishSnapshot({
-    scope: `Whole run · ${count}${view.selected ? ` · selected: ${view.selected}` : ''}`,
+    scope: `${scopeLead(filtered.parts)} · ${count}${view.selected ? ` · selected: ${view.selected}` : ''}`,
     tables: [average.table, tail.table],
     notes,
   })

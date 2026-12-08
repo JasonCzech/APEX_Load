@@ -136,6 +136,32 @@ export const REPORT_LIMITS = Object.freeze({
 })
 
 /**
+ * The page's Filters rail, as the cards it scopes read it: the items selected
+ * (the view state's `tx`; empty is every item), the VUsers range and the
+ * scenario groups running the selection. `ctx.report` and `ctx.history` are
+ * already narrowed by them; a card that fetches its own data (the latency
+ * distribution, the samples, the events) sends them with its request.
+ */
+export interface BlockFilters {
+  /** The rail's selected items; empty is every item. */
+  selected: readonly string[]
+  /** Every item the rail lists for this population (the timeline's lines with nothing selected). */
+  all: readonly string[]
+  /** The scenario groups running the selection (the page's selectionGroups.groups); empty is every group. */
+  groups: readonly string[]
+  /** The groups the timeline splits by with nothing selected. */
+  allGroups: readonly string[]
+  /** The scenario groups running these items (resolveSelectionGroups), for a selection other than the rail's. */
+  groupsOf: (names: readonly string[]) => readonly string[]
+  /** The rail's name for an item. */
+  displayName: (name: string) => string
+  vusersMin?: number
+  vusersMax?: number
+  /** The zoom window as the page hands its event cards (RFC 3339; either may be open). */
+  eventWindow?: { from?: string; to?: string }
+}
+
+/**
  * Everything the page has already worked out that a block's snapshot reads:
  * the same report, history, KPIs and scoreboard inputs the cards draw, so a
  * captured block says what the page says.
@@ -174,6 +200,13 @@ export interface BlockContext extends VerdictPerformanceBlockContext, TimeErrors
   baselineId?: string
   slaPoliciesByGroup?: TransactionSlaPolicyMap
   slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>
+  /** The Filters rail (see BlockFilters); undefined outside the page (no filter applies). */
+  filters?: BlockFilters
+  /**
+   * The server slice the page asked for (window, VUsers range, groups).
+   * Whether `report` is that slice is the report's own `interval_scope`: until
+   * the slice loads (or when it fails) the page shows the whole run.
+   */
   intervalScope?: {
     from?: string
     to?: string

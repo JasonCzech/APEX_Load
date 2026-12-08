@@ -52,8 +52,8 @@ describe('report builder model', () => {
     expect(definition.blocks[0]).toEqual({ id: 'b1', block: 'section.verdict' })
     expect(new TextEncoder().encode(definition.blocks[1].title).byteLength).toBeLessThanOrEqual(REPORT_LIMITS.titleBytes)
     expect(definition.blocks[1].note).toBe('Line one\nLine two')
-    // Only txOnly scopes the timeline: the selection alone is not part of its view.
-    expect(definition.blocks[1].view).toEqual({ graphs: ['p95'], window: { mode: 'absolute', from_ms: 0, to_ms: 5000 } })
+    // The Filters rail's selection (tx, no txOnly) is part of the timeline's view.
+    expect(definition.blocks[1].view).toEqual({ graphs: ['p95'], transactions: ['A'], window: { mode: 'absolute', from_ms: 0, to_ms: 5000 } })
     // An unregistered card carries no view.
     expect(definition.blocks[2]).toEqual({ id: 'b3', block: 'card.root_cause' })
   })

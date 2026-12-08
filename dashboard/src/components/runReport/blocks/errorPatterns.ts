@@ -2,6 +2,7 @@ import type { RunArchiveErrorPattern } from '../../../types'
 import { formatDateTime } from '../../../utils/dateTime'
 import { rcaPatternHypotheses, rcaSignatureLabel } from '../../rca/rcaModel'
 import { MISSING_VALUE } from '../reportPresentation'
+import { reportScope, scopeLead } from './filterScope'
 import { finishSnapshot, snapshotTable, truncationNote } from './stageCapture'
 import { presentedAssessment } from './rootCause'
 import { REPORT_LIMITS, type BlockContext, type BlockSnapshot, type ReportBlock } from './types'
@@ -47,9 +48,11 @@ export async function snapshotErrorPatterns(ctx: BlockContext): Promise<Omit<Blo
     [{ label: 'Pattern' }, { label: 'Occurrences', numeric: true }, { label: 'First seen' }, { label: 'Latest seen' }, { label: 'Actions' }, { label: 'Snapshot' }],
     rows,
   )
-  const notes = ['Whole-run failures across all populations, independent of the selected metric population. The first retained snapshot is preserved for each cluster.']
+  // The slice's patterns, and only those touching a selected item (or naming none).
+  const filtered = reportScope(ctx)
+  const notes = [...filtered.notes, `${filtered.parts.length ? 'Failures' : 'Whole-run failures'} across all populations, independent of the selected metric population. The first retained snapshot is preserved for each cluster.`]
   if (truncated > 0) notes.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
-  return finishSnapshot({ scope: `Whole run · ${rows.length.toLocaleString('en-US')} pattern${rows.length === 1 ? '' : 's'} · every population`, tables: [table], notes })
+  return finishSnapshot({ scope: `${scopeLead(filtered.parts)} · ${rows.length.toLocaleString('en-US')} pattern${rows.length === 1 ? '' : 's'} · every population`, tables: [table], notes })
 }
 
 export const errorPatternsBlock: ReportBlock<ErrorPatternsBlockView> = {

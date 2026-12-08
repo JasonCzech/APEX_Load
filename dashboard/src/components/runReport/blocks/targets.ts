@@ -1,6 +1,7 @@
 import { OTHER_TARGETS, reportTargets, targetLabel } from '../reportTargetsModel'
 import { formatNumber, formatPct } from '../runReportModel'
 import { finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
+import { targetsReportAvailable } from './availability'
 import type { BlockContext, BlockSnapshot, ReportBlock } from './types'
 
 /**
@@ -40,6 +41,6 @@ export const targetsBlock: ReportBlock<TargetsBlockView> = {
   toDefinitionView: () => undefined,
   fromDefinitionView: () => ({}),
   // The card is omitted for an archive without targets (before PT2.16).
-  available: ctx => reportTargets(ctx.report).length > 0,
+  available: ctx => targetsReportAvailable(ctx.report),
   snapshot: ctx => snapshotTargets(ctx),
 }

@@ -13,8 +13,9 @@ import (
 // (definition= on the GET report routes, and the compose route), the blocks
 // the document lists as not captured, so the CLI can warn without parsing
 // the document (EX6.5). The value is a comma-separated list of labels, each
-// percent-encoded (url.QueryEscape), at most reportNotCapturedHeaderMaxBytes
-// long; a cut list ends with an encoded "+N more". An empty value means
+// percent-encoded as a URI component (url.PathEscape; decodeURIComponent
+// reads it), at most reportNotCapturedHeaderMaxBytes long; a cut list ends
+// with the encoded marker "+N more" (+N%20more). An empty value means
 // every block was rendered. A render without a definition sends no header.
 const (
 	reportNotCapturedHeader         = "X-Report-Not-Captured"
@@ -45,20 +46,41 @@ func reportNotCapturedLabels(report *RunArchiveReport, profile RunArchiveReportP
 	return notCaptured
 }
 
-// encodeReportNotCaptured is the header value for the labels.
+// encodeReportNotCaptured is the header value for the labels: each label
+// percent-encoded as a URI component (url.PathEscape: a space is %20, a
+// comma %2C; decodeURIComponent and url.PathUnescape both read it), joined
+// by commas, at most reportNotCapturedHeaderMaxBytes long. A cut list ends
+// with the encoded marker "+N more" (+3%20more); room for it is kept only
+// while labels remain after the one being written.
 func encodeReportNotCaptured(labels []string) string {
-	var out strings.Builder
+	encodedAll := make([]string, len(labels))
 	for index, label := range labels {
-		encoded := url.QueryEscape(label)
-		more := url.QueryEscape("+" + strconv.Itoa(len(labels)-index) + " more")
-		if out.Len()+len(encoded)+1+len(more)+1 > reportNotCapturedHeaderMaxBytes && index < len(labels) {
-			if out.Len() > 0 {
+		encodedAll[index] = url.PathEscape(label)
+	}
+	// A list that fits whole is written whole: no room is kept for a
+	// marker it does not need.
+	if whole := strings.Join(encodedAll, ","); len(whole) <= reportNotCapturedHeaderMaxBytes {
+		return whole
+	}
+	var out strings.Builder
+	more := func(count int) string { return url.PathEscape("+" + strconv.Itoa(count) + " more") }
+	for index, encoded := range encodedAll {
+		separator := 0
+		if out.Len() > 0 {
+			separator = 1
+		}
+		need := out.Len() + separator + len(encoded)
+		if remaining := len(labels) - index - 1; remaining > 0 {
+			need += 1 + len(more(remaining))
+		}
+		if need > reportNotCapturedHeaderMaxBytes {
+			if separator == 1 {
 				out.WriteByte(',')
 			}
-			out.WriteString(more)
+			out.WriteString(more(len(labels) - index))
 			break
 		}
-		if out.Len() > 0 {
+		if separator == 1 {
 			out.WriteByte(',')
 		}
 		out.WriteString(encoded)
@@ -71,31 +93,43 @@ func setReportNotCaptured(w http.ResponseWriter, labels []string) {
 	w.Header().Set(reportNotCapturedHeader, encodeReportNotCaptured(labels))
 }
 
-// writeReportDeckResponse renders the deck for the GET report route. It
-// takes a compose slot (one per actor, reportComposeMaxInFlight per
-// controller), as the compose route does, since a deck rasterizes charts.
-func (s *Server) writeReportDeckResponse(w http.ResponseWriter, r *http.Request, report *RunArchiveReport, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest, filename string, notCaptured []string, hasDefinition bool) {
+// acquireReportDeckSlots takes a compose slot for a deck on the GET report
+// route (one per actor, reportComposeMaxInFlight per controller), as the
+// compose route does, since a deck rasterizes charts. It is taken before
+// the report is read, scoped or given its series, so a refused request does
+// none of that work. ok false means a 429 was written.
+func (s *Server) acquireReportDeckSlots(w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
 	_, actorSubject, _ := s.resolveAuditActor(r)
 	releaseActor, ok := acquireComposeActor(actorSubject)
 	if !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(reportComposeRetryAfterSeconds))
 		writeError(w, http.StatusTooManyRequests, "you already have a report being composed; retry when it finishes")
-		return
+		return nil, false
 	}
-	defer releaseActor()
 	select {
 	case reportComposeSlots <- struct{}{}:
-		defer func() { <-reportComposeSlots }()
 	default:
+		releaseActor()
 		w.Header().Set("Retry-After", strconv.Itoa(reportComposeRetryAfterSeconds))
 		writeError(w, http.StatusTooManyRequests, "the controller is composing other reports; retry shortly")
-		return
+		return nil, false
 	}
+	return func() {
+		<-reportComposeSlots
+		releaseActor()
+	}, true
+}
+
+// writeReportDeckResponse renders the deck for the GET report route; the
+// caller holds the compose slots (acquireReportDeckSlots). The "Not
+// captured" header is the list the deck itself states, from the one render.
+func (s *Server) writeReportDeckResponse(w http.ResponseWriter, r *http.Request, report *RunArchiveReport, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest, filename string, hasDefinition bool) {
 	if r.Context().Err() != nil {
 		return
 	}
 	document := &composeLimitWriter{limit: int(maxArchiveReportBatchBytes)}
-	if err := writeReportPPTX(report, document, profile, annotations, manifest); err != nil {
+	notCaptured, err := writeReportPPTXNotCaptured(report, document, profile, annotations, manifest)
+	if err != nil {
 		if errors.Is(err, errComposeOutputTooLarge) {
 			writeError(w, http.StatusRequestEntityTooLarge, "archive report pptx exceeds the 64 MiB response limit")
 			return

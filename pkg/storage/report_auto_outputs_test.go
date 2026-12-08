@@ -163,7 +163,7 @@ func exerciseReportAutoOutputRetriesAreBounded(t *testing.T, s *SQLiteStore) {
 		if _, again, err := s.ClaimReportAutoOutput("retry-run", "t-on", "pdf", 0); err != nil || again {
 			t.Fatalf("attempt %d: a held claim was claimed again (%v, %v)", attempt, again, err)
 		}
-		if err := s.FinishReportAutoOutput("retry-run", "t-on", "pdf", ReportAutoOutputFailed, "", "render failed"); err != nil {
+		if err := s.FinishReportAutoOutput("retry-run", "t-on", "pdf", attempt, ReportAutoOutputFailed, "", "render failed"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -187,7 +187,7 @@ func exerciseReportAutoOutputRetriesAreBounded(t *testing.T, s *SQLiteStore) {
 	if _, claimed, err := s.ClaimReportAutoOutput("retry-run", "t-on", "html", time.Hour); err != nil || !claimed {
 		t.Fatalf("claim html = %v, %v", claimed, err)
 	}
-	if err := s.FinishReportAutoOutput("retry-run", "t-on", "html", ReportAutoOutputFailed, "", "transient"); err != nil {
+	if err := s.FinishReportAutoOutput("retry-run", "t-on", "html", 1, ReportAutoOutputFailed, "", "transient"); err != nil {
 		t.Fatal(err)
 	}
 	if _, claimed, err := s.ClaimReportAutoOutput("retry-run", "t-on", "html", time.Hour); err != nil || claimed {
@@ -197,7 +197,7 @@ func exerciseReportAutoOutputRetriesAreBounded(t *testing.T, s *SQLiteStore) {
 	if _, claimed, err := s.ClaimReportAutoOutput("retry-run", "t-on", "confluence", 0); err != nil || !claimed {
 		t.Fatal(err)
 	}
-	if err := s.FinishReportAutoOutput("retry-run", "t-on", "confluence", ReportAutoOutputComplete, "https://wiki/page", "ignored"); err != nil {
+	if err := s.FinishReportAutoOutput("retry-run", "t-on", "confluence", 1, ReportAutoOutputComplete, "https://wiki/page", "ignored"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.GiveUpReportAutoOutput("retry-run", "t-on", "confluence", ReportAutoOutputAbandoned, "gone"); err != nil {
@@ -220,8 +220,38 @@ func exerciseReportAutoOutputRetriesAreBounded(t *testing.T, s *SQLiteStore) {
 	if stale := reportAutoOutputKeys(t, s, "retry-run")["t-on/html"]; stale.Status != ReportAutoOutputFailed || stale.Error == "" {
 		t.Fatalf("stale last claim = %+v", stale)
 	}
-	if err := s.FinishReportAutoOutput("retry-run", "missing", "pdf", ReportAutoOutputFailed, "", "x"); !errors.Is(err, sql.ErrNoRows) {
+	if err := s.FinishReportAutoOutput("retry-run", "missing", "pdf", 1, ReportAutoOutputFailed, "", "x"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("finish of an unknown row = %v", err)
+	}
+	// The claim fence: a finish whose claim was taken over (a later attempt
+	// holds the row), or whose row is no longer generating, is refused and
+	// changes nothing.
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET status = 'queued', attempts = 0, error = '' WHERE test_id = ? AND format = 'html'`, "retry-run"); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed, err := s.ClaimReportAutoOutput("retry-run", "t-on", "html", 0); err != nil || !claimed {
+		t.Fatalf("claim html = %v, %v", claimed, err)
+	}
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET updated_at = ? WHERE test_id = ? AND format = 'html'`, time.Now().UTC().Add(-time.Hour), "retry-run"); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed, err := s.ClaimReportAutoOutput("retry-run", "t-on", "html", 0); err != nil || !claimed {
+		t.Fatalf("take over a stale claim = %v, %v", claimed, err)
+	}
+	if err := s.FinishReportAutoOutput("retry-run", "t-on", "html", 1, ReportAutoOutputComplete, "stale", ""); !errors.Is(err, ErrReportAutoOutputClaimLost) {
+		t.Fatalf("finish under a lost claim = %v", err)
+	}
+	if row := reportAutoOutputKeys(t, s, "retry-run")["t-on/html"]; row.Status != ReportAutoOutputGenerating || row.Attempts != 2 || row.Artifact != "" {
+		t.Fatalf("a lost claim changed the row: %+v", row)
+	}
+	if err := s.FinishReportAutoOutput("retry-run", "t-on", "html", 2, ReportAutoOutputComplete, "current", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishReportAutoOutput("retry-run", "t-on", "html", 2, ReportAutoOutputFailed, "", "late"); !errors.Is(err, ErrReportAutoOutputClaimLost) {
+		t.Fatalf("a second finish of one claim = %v", err)
+	}
+	if row := reportAutoOutputKeys(t, s, "retry-run")["t-on/html"]; row.Status != ReportAutoOutputComplete || row.Artifact != "current" {
+		t.Fatalf("row after the fenced finishes = %+v", row)
 	}
 }
 

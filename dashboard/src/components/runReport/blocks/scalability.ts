@@ -1,5 +1,6 @@
 import { formatMetric, metricLabel } from '../metricVocabulary'
 import { reportScalability, scalabilityMarks, scalabilityNote, scalabilityPoints } from '../charts/scalabilityCurveModel'
+import { reportScope } from './filterScope'
 import { captureStageFigures, finishSnapshot, snapshotFact, snapshotTable, truncationNote, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
 import type { BlockContext, BlockSnapshot, ReportBlock, ReportBlockView } from './types'
 
@@ -38,7 +39,9 @@ export async function snapshotScalability(ctx: BlockContext, view: ScalabilityBl
     ]),
     { caption: SCALABILITY_TITLE },
   )
-  const notes: string[] = []
+  // The load stages are the slice's; the selected items do not narrow them.
+  const filtered = reportScope(ctx, { slice: true })
+  const notes: string[] = [...filtered.notes]
   const note = scalabilityNote(points, scalability.throughput_basis)
   if (note) notes.push(note)
   if (truncated) notes.push(truncationNote(points.length - truncated, truncated))
@@ -48,7 +51,7 @@ export async function snapshotScalability(ctx: BlockContext, view: ScalabilityBl
     snapshotFact('P95 limit', limit !== undefined ? formatMetric('p95', limit) : 'None'),
   ]
   const description = `${SCALABILITY_TITLE}, ${points.length.toLocaleString('en-US')} load stage${points.length === 1 ? '' : 's'}${marks.length ? `. ${marks.map(mark => [mark.label, mark.detail].filter(Boolean).join(': ')).join('. ')}` : ''}.`
-  const scope = `${points.length.toLocaleString('en-US')} load stage${points.length === 1 ? '' : 's'}${limit !== undefined ? ` · P95 limit ${formatMetric('p95', limit)}` : ''}`
+  const scope = `${filtered.parts.length ? `${filtered.parts.join(' · ')} · ` : ''}${points.length.toLocaleString('en-US')} load stage${points.length === 1 ? '' : 's'}${limit !== undefined ? ` · P95 limit ${formatMetric('p95', limit)}` : ''}`
   if (view.mode === 'table') return finishSnapshot({ scope: `${scope} · table`, facts, tables: [table], notes })
   if (!host) throw new Error('The scalability curve is captured from its stage.')
   const [svg] = await waitForStageCharts(host, 'svg.rr-chart-svg', options)

@@ -1,7 +1,9 @@
 import { anatomyPhaseAverage } from '../charts/phaseAveragesModel'
 import { versionMixView, versionPhaseRows } from '../httpVersionMixModel'
 import { formatMs, formatNumber, formatPct } from '../runReportModel'
+import { reportScope, scopeLead } from './filterScope'
 import { finishSnapshot, snapshotFact, snapshotTable } from './stageCapture'
+import { networkPhasesReportAvailable } from './availability'
 import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFact } from './types'
 
 /**
@@ -15,7 +17,7 @@ import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFact } from './t
 export type NetworkPhasesBlockView = Record<string, never>
 
 export function networkPhasesAvailable(ctx: Pick<BlockContext, 'report'>): boolean {
-  return Boolean(ctx.report?.network_phases?.overall) || versionMixView(ctx.report?.network_phases ?? undefined) !== null
+  return networkPhasesReportAvailable(ctx.report)
 }
 
 export async function snapshotNetworkPhases(ctx: BlockContext): Promise<Omit<BlockSnapshot, 'ref'>> {
@@ -25,6 +27,8 @@ export async function snapshotNetworkPhases(ctx: BlockContext): Promise<Omit<Blo
   if (!overall && !versions) throw new Error('no network phase evidence was archived')
   const facts: SnapshotFact[] = []
   const notes: string[] = []
+  // The network summary is the slice's; the selected items do not narrow it.
+  const filtered = reportScope(ctx, { slice: true })
   if (overall) {
     facts.push(snapshotFact('DNS', formatMs(overall.avg_dns_ms)), snapshotFact('Connect', formatMs(overall.avg_connect_ms)), snapshotFact('TLS', formatMs(overall.avg_tls_ms)), snapshotFact('TTFB', formatMs(overall.avg_ttfb_ms)))
     // Not in the network summary: the time anatomy's request-weighted averages, as the page's run-averages line adds them.
@@ -55,7 +59,7 @@ export async function snapshotNetworkPhases(ctx: BlockContext): Promise<Omit<Blo
     if (versions.mix.finding) notes.push(`Protocol mix: ${versions.mix.finding.summary}`)
     if (phaseRows.some(row => row.key === '3')) notes.push('HTTP/3 connect time includes the QUIC handshake, which carries TLS, so HTTP/3 has no separate TLS time.')
   }
-  return finishSnapshot({ scope: 'Whole run · average per request', facts, tables: [mix, byVersion], notes })
+  return finishSnapshot({ scope: `${scopeLead(filtered.parts)} · average per request`, facts, tables: [mix, byVersion], notes: [...filtered.notes, ...notes] })
 }
 
 export const networkPhasesBlock: ReportBlock<NetworkPhasesBlockView> = {

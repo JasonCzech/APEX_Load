@@ -1,4 +1,5 @@
 import { errorsState, noErrorsSentence } from '../errorsModel'
+import { reportScope, scopeLead } from './filterScope'
 import { finishSnapshot, snapshotFact } from './stageCapture'
 import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFact } from './types'
 
@@ -39,11 +40,14 @@ export function errorFacts(report: NonNullable<BlockContext['report']>): Snapsho
 export async function snapshotErrorsState(ctx: BlockContext): Promise<Omit<BlockSnapshot, 'ref'>> {
   const report = ctx.report
   if (!report) throw new Error('the run report has not loaded')
+  // The page's filtered report, as the card reads it.
+  const filtered = reportScope(ctx)
+  const scope = `${scopeLead(filtered.parts)} · every population`
   if (errorsState(report) === 'none') {
-    return finishSnapshot({ scope: 'Whole run · every population', facts: [snapshotFact('Errors', noErrorsSentence(report), 'good')] })
+    return finishSnapshot({ scope, notes: filtered.notes, facts: [snapshotFact('Errors', noErrorsSentence(report), 'good')] })
   }
   const facts = errorFacts(report)
-  return finishSnapshot({ scope: 'Whole run · every population', facts: facts.length ? facts : [snapshotFact('Errors', 'Errors were recorded.', 'bad')] })
+  return finishSnapshot({ scope, notes: filtered.notes, facts: facts.length ? facts : [snapshotFact('Errors', 'Errors were recorded.', 'bad')] })
 }
 
 export const errorsStateBlock: ReportBlock<ErrorsStateBlockView> = {

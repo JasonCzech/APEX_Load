@@ -4,32 +4,55 @@ import (
 	"bytes"
 	"fmt"
 	"html"
+	"strconv"
 	"strings"
 
 	xhtml "golang.org/x/net/html"
 )
 
 // confluenceTemplatePageTitle is the title of a template's run-end page
-// (EX6.4): the run, the template and the run id, so it never collides with
-// the run's fixed automatic page.
-func confluenceTemplatePageTitle(report *RunArchiveReport, testID, templateName string) string {
+// (EX6.4): the run, the template, a short stable id of the template and the
+// run id. The id keeps two templates whose names share their first 60
+// characters (or are equal) on separate pages, and the run id keeps the page
+// apart from the run's fixed automatic page. The page is found again by this
+// title on a retry, so it must not change between attempts.
+func confluenceTemplatePageTitle(report *RunArchiveReport, testID, templateName, templateID string) string {
 	name := strings.TrimSpace(templateName)
 	if runes := []rune(name); len(runes) > 60 {
 		name = string(runes[:60])
 	}
-	base := confluencePageTitle(report, testID)
 	if name == "" {
-		return base
+		name = "Report"
 	}
+	if short := confluenceTemplateShortID(templateID); short != "" {
+		name += " [" + short + "]"
+	}
+	base := confluencePageTitle(report, testID)
 	run := strings.TrimSuffix(base, " — APEX Load run "+testID)
 	return fmt.Sprintf("%s — %s — APEX Load run %s", run, name, testID)
+}
+
+// confluenceTemplateShortID is the first 8 characters of a template id
+// (server-assigned UUIDs), letters and digits only.
+func confluenceTemplateShortID(id string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(id) {
+		if b.Len() == 8 {
+			break
+		}
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // confluenceStorageMaxBytes bounds a template page body.
 const confluenceStorageMaxBytes = 2 << 20
 
 // confluenceStorageElements are the elements a converted report keeps, each
-// without attributes; any other element is unwrapped to its content.
+// without attributes (table cells keep colspan and rowspan); any other
+// element is unwrapped to its content.
 var confluenceStorageElements = map[string]bool{
 	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
 	"p": true, "br": true, "hr": true, "strong": true, "b": true, "em": true, "i": true, "code": true, "pre": true, "blockquote": true,
@@ -37,17 +60,25 @@ var confluenceStorageElements = map[string]bool{
 }
 
 // confluenceStorageDropped are the subtrees a converted report leaves out:
-// document head, scripts, styles, figures and controls.
+// document head, scripts, styles, figures and controls. Table captions are
+// written before their table instead (Confluence storage has no caption).
 var confluenceStorageDropped = map[string]bool{
 	"head": true, "script": true, "style": true, "svg": true, "noscript": true, "template": true, "nav": true, "button": true,
 	"form": true, "input": true, "select": true, "textarea": true, "iframe": true, "object": true, "embed": true, "img": true, "canvas": true,
+	"caption": true,
 }
+
+// confluenceStorageMaxSpan bounds a kept colspan or rowspan.
+const confluenceStorageMaxSpan = 1000
 
 // confluenceStorageFromReportHTML converts a rendered report into the
 // Confluence storage format: the body's headings, paragraphs, lists and
-// tables, in document order, without attributes, scripts, styles or figures
-// (the page links to the full report). Text is escaped as it is written, so
-// nothing from the report reaches the page as markup.
+// tables, in document order, without attributes, scripts, styles, figures or
+// the report's in-page navigation (skip and "back to contents" links); the
+// page links to the full report. A table caption becomes a bold paragraph
+// before its table; table cells keep their colspan and rowspan. Text is
+// escaped as it is written, so nothing from the report reaches the page as
+// markup.
 func confluenceStorageFromReportHTML(document []byte) (string, error) {
 	root, err := xhtml.Parse(bytes.NewReader(document))
 	if err != nil {
@@ -64,15 +95,24 @@ func confluenceStorageFromReportHTML(document []byte) (string, error) {
 			return
 		case xhtml.ElementNode:
 			tag := strings.ToLower(n.Data)
-			if confluenceStorageDropped[tag] {
+			if confluenceStorageDropped[tag] || hasClass(n, "back-link") || hasClass(n, "skip-link") {
 				return
+			}
+			if tag == "table" {
+				for child := n.FirstChild; child != nil; child = child.NextSibling {
+					if child.Type == xhtml.ElementNode && strings.EqualFold(child.Data, "caption") {
+						if text := nodeText(child); text != "" {
+							b.WriteString("<p><strong>" + html.EscapeString(text) + "</strong></p>")
+						}
+					}
+				}
 			}
 			if confluenceStorageElements[tag] {
 				if tag == "br" || tag == "hr" {
 					b.WriteString("<" + tag + "/>")
 					return
 				}
-				b.WriteString("<" + tag + ">")
+				b.WriteString("<" + tag + confluenceStorageCellSpans(n, tag) + ">")
 				for child := n.FirstChild; child != nil; child = child.NextSibling {
 					walk(child)
 				}
@@ -90,4 +130,21 @@ func confluenceStorageFromReportHTML(document []byte) (string, error) {
 		return "", fmt.Errorf("the report is %d bytes as a Confluence page; the limit is %d", len(out), confluenceStorageMaxBytes)
 	}
 	return out, nil
+}
+
+// confluenceStorageCellSpans is a table cell's colspan and rowspan, each a
+// whole number from 2 to confluenceStorageMaxSpan, rewritten from the parsed
+// value; anything else is left out.
+func confluenceStorageCellSpans(n *xhtml.Node, tag string) string {
+	if tag != "th" && tag != "td" {
+		return ""
+	}
+	out := ""
+	for _, name := range []string{"colspan", "rowspan"} {
+		value, err := strconv.Atoi(strings.TrimSpace(attr(n, name)))
+		if err == nil && value > 1 && value <= confluenceStorageMaxSpan {
+			out += " " + name + `="` + strconv.Itoa(value) + `"`
+		}
+	}
+	return out
 }

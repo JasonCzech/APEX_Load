@@ -2,7 +2,7 @@
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest'
 
 import type { MetricsHistoryPoint, RunArchiveAnalysisResponse, RunArchiveReport, TestSummary } from '../types'
 import { transactionChartSeriesKey } from './transactionChartSeries'
@@ -2293,6 +2293,13 @@ describe('RunReportPage', () => {
     it('keeps form controls off the Summary; Review & sign-off opens for editors only and asks before dropping unsaved edits', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport()
+      // The commentary editor follows the run's own project access (manage_tests there).
+      const { request } = await import('../hooks/apiClient')
+      const baseRequest = (request as Mock).getMockImplementation()!
+      ;(request as Mock).mockImplementation(async (path: string, ...rest: unknown[]) => path.includes('/auth/effective-access')
+        ? { resources: [{ operations: [{ id: 'manage_tests', allowed: true }] }] }
+        : baseRequest(path, ...rest))
+      onTestFinished(() => { (request as Mock).mockImplementation(baseRequest) })
       await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       const summary = () => container.querySelector<HTMLElement>('[role="tabpanel"]')!
@@ -2312,7 +2319,8 @@ describe('RunReportPage', () => {
       expect(drawer.textContent).toContain('Review & sign-off')
       expect(drawer.querySelector('[data-testid="verdict"]')).not.toBeNull()
       expect(drawer.textContent).toContain('Run timeline annotations')
-      expect(buttonByText(drawer, 'Edit commentary & findings')).toBeTruthy()
+      // It names the audience whose commentary it opens: the page's.
+      expect(buttonByText(drawer, 'Edit Executive commentary & findings')).toBeTruthy()
 
       await changeTextarea(drawer.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Unsaved rationale')
       // The suite's confirmation answers through window.confirm: keep editing first, then discard.

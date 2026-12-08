@@ -1,6 +1,7 @@
 import type { RunArchiveReport } from '../../../types'
 import { monitorEvidenceCount, observingEvidenceTiers, systemUnderTestState, type SystemUnderTestState } from '../infrastructureModel'
 import { finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
+import { unfilteredNote } from './filterScope'
 import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFact } from './types'
 
 /**
@@ -58,6 +59,8 @@ export async function snapshotSystemUnderTest(ctx: BlockContext): Promise<Omit<B
   ]
   if (dashboardsPresent !== null && dashboardsPresent !== undefined) facts.push(snapshotFact('Imported dashboards', dashboardsPresent ? 'Present for this run' : 'None for this run'))
   const notes: string[] = []
+  const unfiltered = unfilteredNote(ctx, 'the server-side monitoring evidence')
+  if (unfiltered) notes.push(unfiltered)
   if (observed) notes.push('Server-side monitoring captured over the run window.')
   else {
     notes.push(systemUnderTestCaveat(state as Exclude<SystemUnderTestState, 'observed'>))

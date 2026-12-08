@@ -36,6 +36,22 @@ describe('commentaryModel', () => {
     expect(unplaced).toEqual(['verdict', 'comment:sla', 'comment:recommendations'])
   })
 
+  it('edits the analyst assessment beside Sign-off when the report has one, as the server prints it', () => {
+    const verdictFirst = placeCommentary([
+      { id: 'v', block: 'section.verdict' },
+      { id: 's', block: 'section.signoff' },
+    ], 'executive', executiveSections)
+    expect(verdictFirst.byBlock.has('v')).toBe(false)
+    expect(verdictFirst.byBlock.get('s')).toEqual(['verdict'])
+    // A hidden Sign-off prints nothing: the verdict section carries the assessment.
+    const hiddenSignoff = placeCommentary([
+      { id: 'v', block: 'section.verdict' },
+      { id: 's', block: 'section.signoff', hidden: true },
+    ], 'executive', executiveSections)
+    expect(hiddenSignoff.byBlock.get('v')).toEqual(['verdict'])
+    expect(hiddenSignoff.byBlock.has('s')).toBe(false)
+  })
+
   it('reads an Audit card from its server sections, and the authorship section takes every comment', () => {
     expect(blockServerSections('card.kpi_scorecard', 'audit')).toEqual(['technical_overview'])
     expect(blockServerSections('card.kpi_scorecard', 'engineer')).toEqual([])

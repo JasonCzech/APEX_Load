@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MetricsHistoryPoint } from '../../../types'
+import { transactionChartSeriesKey } from '../../transactionChartSeries'
 import { FigureCaptureError, figureFrameLayout, type CapturedFigure, type FigureMeta } from './captureFigure'
 import { laneHeading, snapshotTimeline } from './timeline'
 import TimelineStage from './TimelineStage'
@@ -99,6 +100,42 @@ describe('timeline block', () => {
     await act(async () => root.render(<TimelineStage ctx={ctx} view={view} />))
   }
 
+  it('draws a line per item in the Filters rail, as the page does, and states the VUsers range and the selection', async () => {
+    const keyA = transactionChartSeriesKey('Checkout', 'p95')
+    const keyB = transactionChartSeriesKey('Login', 'p95')
+    const data = history.map((item, index) => ({ ...item, [keyA]: 200 + index, [keyB]: 50 }) as MetricsHistoryPoint)
+    const filters: BlockContext['filters'] = {
+      selected: ['Checkout', 'Login'],
+      all: ['Checkout', 'Login', 'Search'],
+      groups: [],
+      allGroups: [],
+      groupsOf: () => [],
+      displayName: name => name === 'Checkout' ? 'Checkout page' : name,
+      vusersMin: 5,
+      vusersMax: 10,
+    }
+    const ctx = context({ history: data, filters })
+    // The rail's selection: tx without txOnly.
+    const view: TimelineBlockView = { graphs: ['p95'], tx: ['Checkout', 'Login'] }
+    await stage(ctx, view)
+    const drawn = [...container.querySelectorAll('[data-lane="p95"] path[data-key]')].map(path => path.getAttribute('data-key'))
+    expect(drawn).toEqual([keyA, keyB])
+    const snapshot = await snapshotTimeline(ctx, view, container, { capture: fakeCapture })
+    // The table reads the lines drawn: one per selected item, no whole-run line.
+    const [table] = snapshot.tables ?? []
+    expect(table.rows.map(row => row[1])).toEqual([expect.stringMatching(/^Checkout · /), expect.stringMatching(/^Login · /)])
+    expect(table.rows[0].slice(2, 5)).toEqual(['200', '203', '206'])
+    expect(snapshot.scope).toBe('VUsers 5–10 · Selected transactions: Checkout page, Login')
+    expect(timelineViewToDefinition(view)).toEqual({ graphs: ['p95'], transactions: ['Checkout', 'Login'] })
+
+    // Nothing selected: a line per item in the population, and the scope names no selection.
+    const all = context({ history: data, filters: { ...filters, selected: [] } })
+    await stage(all, { graphs: ['p95'] })
+    const whole = await snapshotTimeline(all, { graphs: ['p95'] }, container, { capture: fakeCapture })
+    expect(whole.tables?.[0].rows.map(row => row[1])).toEqual([expect.stringMatching(/^Checkout · /), expect.stringMatching(/^Login · /)])
+    expect(whole.scope).toBe('VUsers 5–10')
+  })
+
   it('captures one figure per visible lane and names the window in its scope', async () => {
     const ctx = context()
     const view: TimelineBlockView = { graphs: ['vusers', 'p95'], from: 2000, to: 5000 }
@@ -181,11 +218,12 @@ describe('timeline view mapping', () => {
     expect(view).toEqual({ graphs: ['vusers', 'p95'], tx: ['Checkout'], txOnly: true, from: 2000, to: 5000 })
     const definition = timelineViewToDefinition(view, history, '2026-05-12T20:00:00Z')
     expect(definition).toEqual({ graphs: ['vusers', 'p95'], transactions: ['Checkout'], window: { mode: 'absolute', from_ms: 2000, to_ms: 5000 } })
-    expect(timelineViewFromDefinition(definition)).toEqual(view)
+    // The selection reads back as the Filters rail holds it: tx alone.
+    expect(timelineViewFromDefinition(definition)).toEqual({ graphs: ['vusers', 'p95'], tx: ['Checkout'], from: 2000, to: 5000 })
   })
 
-  it('leaves out a selection the timeline does not scope to, and the default view altogether', () => {
-    expect(timelineViewToDefinition({ tx: ['Checkout'] })).toBeUndefined()
+  it('holds the Filters rail\'s selection without txOnly, and leaves out the default view', () => {
+    expect(timelineViewToDefinition({ tx: ['Checkout', 'Login'] })).toEqual({ transactions: ['Checkout', 'Login'] })
     expect(timelineViewToDefinition({})).toBeUndefined()
     expect(timelineViewToDefinition({ steady: true })).toEqual({ window: { mode: 'steady' } })
     // A one-sided window ends at the recorded end.

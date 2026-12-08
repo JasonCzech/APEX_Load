@@ -15,6 +15,8 @@ import { BROWSER_COMPARISON_METRICS, BROWSER_METRIC_LABELS, buildBrowserComparis
 import { MISSING_VALUE } from '../reportPresentation'
 import { resolveStageColor } from './browserBlockData'
 import { captureStageFigures, finishSnapshot, snapshotFact, snapshotTable, truncationNote, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
+import { unfilteredNote } from './filterScope'
+import { browserMetricsAvailable } from './availability'
 import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFact, SnapshotTable } from './types'
 
 // Browser metrics (card.browser): the Browser area's device, engine and group
@@ -28,9 +30,7 @@ export type BrowserBlockView = Record<string, never>
 export const BROWSER_BLOCK_BREAKDOWN: BrowserBreakdown = 'device'
 
 /** Whether the run kept a browser summary or document evidence. */
-export function browserMetricsAvailable(report: RunArchiveReport | null | undefined): boolean {
-  return Boolean(report && (report.overview?.browser || report.browser_documents != null))
-}
+export { browserMetricsAvailable }
 
 // The legacy summary's formatting (TestExecutionArchive's formatBrowserMetric / formatBrowserScore).
 function legacyMetric(value: number | undefined, suffix = '', digits = 1): string {
@@ -170,6 +170,8 @@ export async function snapshotBrowser(ctx: BlockContext, host: HTMLElement | nul
       out.notes.push(...captured.notes)
     }
   }
+  const unfiltered = unfilteredNote(ctx, 'the browser metrics')
+  if (unfiltered) out.notes.unshift(unfiltered)
   return finishSnapshot({
     scope: `Browser metrics · whole run${summary ? ` · ${formatBrowserSampleCount(summary.samples)}` : ''}`,
     facts,

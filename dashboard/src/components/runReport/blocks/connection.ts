@@ -1,5 +1,6 @@
 import { connectionSummary } from '../charts/connectionPayloadModel'
 import { formatAnatomyMs } from '../timeAnatomyModel'
+import { reportScope, scopeLead } from './filterScope'
 import { finishSnapshot, snapshotFact, snapshotTable } from './stageCapture'
 import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFact } from './types'
 
@@ -28,7 +29,9 @@ export async function snapshotConnection(ctx: BlockContext): Promise<Omit<BlockS
   const total = newCount + reusedCount + unknownCount
   if (total === 0 && versions.length === 0) throw new Error('the run recorded no connections or HTTP versions')
   const facts: SnapshotFact[] = []
-  const notes: string[] = []
+  // The time anatomy is the slice's and holds only the selected items; the HTTP versions only the slice's.
+  const filtered = reportScope(ctx)
+  const notes: string[] = [...filtered.notes]
   const parts = [
     { label: 'New', count: newCount },
     { label: 'Reused', count: reusedCount },
@@ -52,7 +55,7 @@ export async function snapshotConnection(ctx: BlockContext): Promise<Omit<BlockS
   }
   if (versions.length) facts.push(snapshotFact('HTTP versions', versions.map(row => `${row.short} ${pct(row.sharePct)}`).join(' · ')))
   if (summary.truncated && total > 0) notes.push('Counts cover the transactions the time anatomy kept; it left some out.')
-  return finishSnapshot({ scope: 'Whole run · every request the time anatomy matched', facts, tables: [table], notes })
+  return finishSnapshot({ scope: `${scopeLead(filtered.parts)} · every request the time anatomy matched`, facts, tables: [table], notes })
 }
 
 export const connectionBlock: ReportBlock<ConnectionBlockView> = {

@@ -1,6 +1,8 @@
 import { preflightResultText, preflightSource, udpDropTotal } from '../generatorDiagnosticsModel'
 import { formatNumber, formatPct } from '../runReportModel'
+import { reportScope } from './filterScope'
 import { finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
+import { resourcePeaksReportAvailable } from './availability'
 import type { BlockContext, BlockSnapshot, ReportBlock } from './types'
 
 /**
@@ -24,8 +26,7 @@ function parts(ctx: Pick<BlockContext, 'report'>) {
 }
 
 export function resourcePeaksAvailable(ctx: Pick<BlockContext, 'report'>): boolean {
-  const { peaks, hostNetwork, preflightResults, preflightUnchecked } = parts(ctx)
-  return Boolean(peaks) || hostNetwork.length > 0 || preflightResults.length > 0 || preflightUnchecked.length > 0
+  return resourcePeaksReportAvailable(ctx.report)
 }
 
 export async function snapshotResourcePeaks(ctx: BlockContext): Promise<Omit<BlockSnapshot, 'ref'>> {
@@ -71,8 +72,12 @@ export async function snapshotResourcePeaks(ctx: BlockContext): Promise<Omit<Blo
   if (preflightTable.truncated) notes.push(truncationNote(preflightTable.table?.rows.length ?? 0, preflightTable.truncated))
   if ((preflight?.omitted ?? 0) > 0) notes.push(`${formatNumber(preflight?.omitted)} more checks are not listed; failures are listed first.`)
 
+  // The peaks are the slice's; the UDP and HTTP/3 preflight facts are the run's.
+  const filtered = reportScope(ctx, { slice: true })
+  notes.unshift(...filtered.notes)
+  if (filtered.parts.length && (hostNetwork.length || preflight)) notes.push('The UDP and HTTP/3 preflight facts cover the whole run; the Filters rail narrows only the resource peaks.')
   return finishSnapshot({
-    scope: 'Load generators · whole run',
+    scope: filtered.parts.length ? `Load generators · resource peaks: ${filtered.parts.join(' · ')}` : 'Load generators · whole run',
     facts,
     tables: [udp.table, preflightTable.table],
     notes,

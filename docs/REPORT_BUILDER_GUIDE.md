@@ -127,12 +127,17 @@ definitions are read-only.
 
 ### Commentary
 
-The commentary of the draft's audience (title, prepared by, executive
-narrative, per-section comments, the analyst assessment with its explanation,
-and the curated findings) is edited in the builder, beside the block that
-prints it: the narrative beside the executive or technical overview, the
-assessment beside the verdict and sign-off, findings beside the risk summary or
-root cause, and each section comment beside the section that holds it.
+The commentary of an audience (title, prepared by, executive narrative,
+per-section comments, the analyst assessment with its explanation, and the
+curated findings) is edited in the builder. **Commentary for** chooses the
+audience; it starts at the report's base. The report title and prepared by are
+report-level fields at the top of the commentary. The rest is edited beside the
+block that prints it: the narrative beside the executive or technical overview,
+the assessment beside the verdict and sign-off, findings beside the risk
+summary or root cause, and each section comment beside the section that holds
+it. When **Commentary for** names another audience than the report's base, its
+fields are listed together, since this report does not print them; **Build this
+report for** that audience switches the base and keeps the blocks.
 Commentary that no block in the outline prints is listed under **Commentary no
 shown block prints**; it is still saved with the audience's commentary and
 printed by the standard export of that audience. Commentary is saved through
@@ -156,15 +161,18 @@ the captures to `POST /api/v1/tests/{id}/report/compose?format=html|pdf|docx|ppt
   captured figures as images and says so on its first page.
 - **Word** is converted from the same HTML.
 - **PowerPoint** is a title slide (run, verdict, prepared by, generation time
-  with its zone), then each block in order, then a closing slide naming the
-  blocks not captured for the run. A block gets one slide per figure, then its
-  tables at 12 rows a slide (at most 8 table slides a block; the rest are in the
-  CSV export, as the last slide says), otherwise its facts as a tile grid. A
+  with its zone), then each block in order, then, when some blocks were not
+  captured, slides naming them (14 a slide). A block gets one slide per figure,
+  then its tables at 12 rows a slide, otherwise its facts as a tile grid. A
+  table shows at most 8 slides of rows and its first 12 columns; its last slide
+  says how many rows or columns are not shown, and for a server section that
+  the rest are in the CSV export (a captured table's rest is in no export). A
   server section is laid out from its CSV rows and its server charts. The
   block's note becomes the speaker notes of its first slide.
 
-A block that has no server rendering and was not captured is named in the
-document's **Not captured for this run** line.
+A block that has no server rendering and was not captured, or whose section
+has nothing for this run, is named in the document's **Not captured for this
+run** line.
 
 ### Time zones
 
@@ -183,7 +191,9 @@ Without a browser there are no captures. A report rendered from a definition by
 - every server section in the definition;
 - every card that has a server fallback, rendered from that fallback (two cards
   mapping to the same section render it once);
-- a **Not captured for this run** line naming the cards with no server rendering.
+- a **Not captured for this run** line naming the cards with no server rendering
+  and the blocks whose section has nothing for this run (for example SOAP
+  breakdown on a run with no SOAP traffic).
 
 | Card | Server rendering without a capture |
 | --- | --- |
@@ -217,9 +227,11 @@ run's archived series and honour the block's time window and, where the card
 keeps them, its transactions.
 
 Responses rendered from a definition carry an `X-Report-Not-Captured` header:
-the not-captured block names, comma-separated and each percent-encoded, cut at
-4 KiB with a final "+N more". An empty value means every block rendered; a
-request without a definition sends no header.
+the not-captured block names, comma-separated, each percent-encoded as a URL
+path segment (a space is `%20`, a comma `%2C`; `decodeURIComponent` reads each
+name). The value is at most 4 KiB; a cut list ends with `+N%20more`. An empty
+value means every block rendered; a request without a definition sends no
+header.
 
 ### apexctl report
 
@@ -233,15 +245,19 @@ apexctl report export <run> --definition "Weekly capacity" --format pptx
 apexctl report export <run> --profile audit --format docx
 ```
 
-`export` renders on the controller (no browser). `--definition` takes a
-built-in id, a template id, or a template name matched within the run's project
-ignoring case, which must name exactly one definition; `--profile` takes
+`definitions` lists the built-ins and the project's templates, each marked
+`built-in` or `template`. `export` renders on the controller (no browser).
+`--definition` takes a built-in id (checked against the listed built-ins), a
+template id, or a template name matched within the run's project ignoring case,
+which must name exactly one definition; `--profile` takes
 `executive`, `engineer` (the default) or `audit` and cannot be combined with
 `--definition`. `--format` is required: `html`, `pdf`, `docx`, `pptx` or `csv`.
 Without `-o` the file takes the controller's file name; `-o -` writes to
 standard output. Each not-captured block is printed to standard error as a
-warning and the export still succeeds. Exit codes: 0 written, 2 usage
-(including an unknown or ambiguous definition), 3 controller or transport error.
+warning and the export still succeeds. Exit codes: 0 written; 2 usage
+(including an unknown built-in and an unknown or ambiguous template name);
+3 controller or transport error (including a template id the controller
+refuses) or a report that could not be written locally.
 The controller address and credentials come from `--api`, `--api-key` and
 `--bearer-token`, or `APEXLOAD_API`, `APEXLOAD_API_KEY` and
 `APEXLOAD_BEARER_TOKEN`.
@@ -258,11 +274,16 @@ is committed. The template definition's `auto` object sets it:
 - `formats` is any of `html`, `pdf`, `docx` and `pptx`; `on_run_end` needs at
   least one format or `confluence`.
 - `confluence` publishes a page whose body follows the template's blocks to
-  every enabled Confluence connection of the run's project.
+  every Confluence connection of the run's project that is enabled and set to
+  auto-publish. The page title carries the first 8 characters of the template
+  id, so each template keeps its own page. With no such connection the row is
+  abandoned with the reason.
 
 The builder does not edit `auto` yet: set it in the template body sent to
 `POST /api/v1/reports/definitions` or `PUT /api/v1/reports/definitions/{id}`.
-Only project templates generate; built-ins never do.
+An update that leaves `auto` out keeps the stored setting (so saving from the
+builder keeps it); `"auto": null` or `{}` clears it. Only project templates
+generate; built-ins never do.
 
 When the run's archive is first committed, the same transaction queues one row
 per generating template and format in `report_auto_outputs` (schema migration
@@ -272,13 +293,17 @@ auto-publish. Each row gets three attempts, at least a minute apart and at most
 five minutes each; the last error is recorded on the row. A row is abandoned,
 with the reason recorded, when its template was deleted or belongs to another
 project, can no longer be read, or no longer generates that format (or
-Confluence) at run end. Generation never changes the run's recorded outcome.
+Confluence) at run end, or when retention has removed the run's archive.
+Generation never changes the run's recorded outcome.
 
 The reports are rendered server-only, in UTC, as `apexctl report export` would
 render them. Each file becomes a declared artifact of the run's archive, named
 `report-<definition id>.<format>`, published as a new archive version, kept and
 removed with the archive by retention, and downloadable from
-`GET /api/v1/tests/{id}/archive/files/{name}`. Their state (queued, generating,
+`GET /api/v1/tests/{id}/archive/files/{name}`. Each file may be up to 64 MiB
+and a run keeps at most 32 report files; a file over either limit, or refused
+for disk space, fails on its own row and the others are still published. Their
+state (queued, generating,
 complete, failed or abandoned), attempts, last error and download link are
 listed by `GET /api/v1/tests/{id}/report/auto-outputs`.
 

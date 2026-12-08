@@ -1,7 +1,7 @@
 import type { MetricsHistoryPoint } from '../../../types'
 import { errorsState } from '../errorsModel'
 import { TIMELINE_GRAPHS, timelineGraphsDefaultIn } from '../timelineGraphModel'
-import { snapshotTimeline, type TimelineSnapshotOptions } from './timeline'
+import { snapshotTimeline, type TimelineFilterSource, type TimelineSnapshotOptions } from './timeline'
 import { pickTimelineView, timelineViewFromDefinition, timelineViewToDefinition, type TimelineBlockView } from './timelineView'
 import type { BlockContext, BlockSnapshot, CardBlockId, ReportBlock, ReportBlockView } from './types'
 
@@ -44,9 +44,10 @@ function restrict(view: TimelineBlockView, keys: SectionSpec['keys']): TimelineB
     const known = view.graphs.filter(id => TIMELINE_GRAPHS.some(graph => graph.id === id))
     out.graphs = known
   }
-  if (keys.transactions && view.txOnly && view.tx?.length) {
+  // The Filters rail's selection is `tx` alone; an older view's txOnly is kept as it was.
+  if (keys.transactions && view.tx?.length) {
     out.tx = [...view.tx]
-    out.txOnly = true
+    if (view.txOnly) out.txOnly = true
   }
   if (view.steady) out.steady = true
   else {
@@ -64,14 +65,23 @@ function sectionTimelineBlock(spec: SectionSpec): ReportBlock<TimelineBlockView>
     toDefinitionView: (view, ctx): ReportBlockView | undefined => timelineViewToDefinition(restrict(view, spec.keys), ctx?.history, ctx?.startedAt),
     fromDefinitionView: view => restrict(timelineViewFromDefinition(view), spec.keys),
     available: spec.available,
-    snapshot: (ctx, view, host, options) => snapshotSectionTimeline(ctx, restrict(view, spec.keys), host, options),
+    snapshot: (ctx, view, host, options) => snapshotSectionTimeline(ctx, restrict(view, spec.keys), host, options, spec.section),
     loadStage: spec.loadStage,
   }
 }
 
+/**
+ * Whose selection a section timeline's lines follow, as the page draws it:
+ * the Errors timeline a line per item in the Filters rail (its view holds no
+ * transactions); the phases and generator timelines no per-item lines.
+ */
+export function sectionTimelineFilterSource(section: SectionTimelineSection): TimelineFilterSource {
+  return section === 'errors' ? 'page' : 'none'
+}
+
 /** The section timeline's snapshot: one figure per drawn lane and the window's summary table, as card.timeline. */
-export function snapshotSectionTimeline(ctx: BlockContext, view: TimelineBlockView, host: HTMLElement | null, options?: TimelineSnapshotOptions): Promise<Omit<BlockSnapshot, 'ref'>> {
-  return snapshotTimeline(ctx, view, host, options)
+export function snapshotSectionTimeline(ctx: BlockContext, view: TimelineBlockView, host: HTMLElement | null, options?: TimelineSnapshotOptions, section: SectionTimelineSection = 'time'): Promise<Omit<BlockSnapshot, 'ref'>> {
+  return snapshotTimeline(ctx, view, host, { filterFrom: sectionTimelineFilterSource(section), ...options })
 }
 
 export const phasesTimelineBlock = sectionTimelineBlock({

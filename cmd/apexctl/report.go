@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const reportUsage = `apexctl report - export a finished run's report from the controller
@@ -28,7 +32,9 @@ audit). A name is matched within the run's project, ignoring case, and must
 name exactly one definition. Dashboard cards with no server rendering are
 listed on standard error as not captured; the export still succeeds.
 
-definitions lists the definitions a project can export with.
+definitions lists the definitions a project can export with: the built-ins
+and the project's templates (id, name, kind built-in or template, base
+profile, visible blocks).
 
 Flags:
   --api URL            Controller URL (or APEXLOAD_API) [default: http://127.0.0.1:8080]
@@ -40,8 +46,9 @@ Flags:
   -o, --out PATH       Write the report here (- for standard output) [default: the controller's file name]
   --project ID         Project whose definitions to list (definitions)
 
-Exit codes: 0 written, 2 usage (including an unknown or ambiguous definition),
-3 controller or transport error.`
+Exit codes: 0 written, 2 usage (including an unknown built-in, or an unknown
+or ambiguous definition name), 3 controller or transport error (including
+the controller refusing a template id) or the report could not be written.`
 
 // reportExportTimeout bounds one export: a PDF or deck of a large run can
 // take a while to render.
@@ -149,18 +156,23 @@ type reportDefinitionResolutionError struct{ message string }
 
 func (e *reportDefinitionResolutionError) Error() string { return e.message }
 
-// resolveReportDefinition turns --definition into an id. A built-in id
-// passes as is; anything else is matched in the run's project, first as an
-// id, then as a name ignoring case, which must name exactly one definition.
+// resolveReportDefinition turns --definition into an id, from the run's
+// project's definitions (the built-ins and the project's templates): first
+// as an id, then as a name ignoring case, which must name exactly one
+// definition. A built-in id (builtin:…) must be one the controller lists.
+// A template id (a UUID) the list does not hold is passed to the
+// controller, whose answer is the verdict. When the controller does not
+// say which project the run belongs to, a built-in or UUID passes as is.
 func resolveReportDefinition(ctx context.Context, client *ApiClient, run, definition string) (string, error) {
-	if strings.HasPrefix(strings.ToLower(definition), "builtin:") {
-		return definition, nil
-	}
+	builtin := strings.HasPrefix(strings.ToLower(definition), "builtin:")
 	test, err := client.GetTestStatusContext(ctx, run)
 	if err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(test.ProjectID) == "" {
+		if builtin || isReportTemplateID(definition) {
+			return definition, nil
+		}
 		return "", errors.New("the controller did not say which project the run belongs to, so a definition name cannot be resolved; pass its id")
 	}
 	list, err := client.ListReportDefinitions(ctx, test.ProjectID)
@@ -170,12 +182,32 @@ func resolveReportDefinition(ctx context.Context, client *ApiClient, run, defini
 	return matchReportDefinition(list.Definitions, definition, test.ProjectID)
 }
 
+// isReportTemplateID says the value has a template id's shape (a UUID).
+func isReportTemplateID(value string) bool {
+	_, err := uuid.Parse(strings.TrimSpace(value))
+	return err == nil && len(strings.TrimSpace(value)) == 36
+}
+
 // matchReportDefinition finds the definition an id or name names.
 func matchReportDefinition(definitions []ReportDefinitionSummary, wanted, projectID string) (string, error) {
 	for _, definition := range definitions {
 		if definition.ID == wanted {
 			return definition.ID, nil
 		}
+	}
+	if strings.HasPrefix(strings.ToLower(wanted), "builtin:") {
+		for _, definition := range definitions {
+			if definition.Kind == reportDefinitionKindBuiltin && strings.EqualFold(definition.ID, wanted) {
+				return definition.ID, nil
+			}
+		}
+		var builtins []string
+		for _, definition := range definitions {
+			if definition.Kind == reportDefinitionKindBuiltin {
+				builtins = append(builtins, definition.ID)
+			}
+		}
+		return "", &reportDefinitionResolutionError{fmt.Sprintf("%q is not a built-in report definition (built-ins: %s)", wanted, strings.Join(builtins, ", "))}
 	}
 	var matches []ReportDefinitionSummary
 	for _, definition := range definitions {
@@ -187,6 +219,11 @@ func matchReportDefinition(definitions []ReportDefinitionSummary, wanted, projec
 	case 1:
 		return matches[0].ID, nil
 	case 0:
+		if isReportTemplateID(wanted) {
+			// An id the list does not hold (another project's, or one
+			// just deleted): the controller's 404 or 400 is the answer.
+			return strings.TrimSpace(wanted), nil
+		}
 		return "", &reportDefinitionResolutionError{fmt.Sprintf("no report definition in project %s has the id or name %q (see apexctl report definitions --project %s)", projectID, wanted, projectID)}
 	default:
 		ids := make([]string, 0, len(matches))
@@ -236,16 +273,19 @@ func executeReportExport(ctx context.Context, args []string, out, errOut io.Writ
 	if destination == "" {
 		destination = firstNonEmptyCLI(result.Filename, "apexload-report-"+sanitizeDatasetCLIFileSegment(request.run)+"."+request.format)
 	}
+	// A report that was rendered but could not be written locally is an
+	// output failure, not a usage error: exit 3, as other failures after
+	// the request was made.
 	if destination == "-" {
 		if _, err := out.Write(result.Body); err != nil {
 			fmt.Fprintln(errOut, err)
-			return exitCodeUsageOrConfiguration
+			return exitCodeControllerOrTransport
 		}
 		return exitCodeSuccess
 	}
 	if err := writeReportFile(destination, result.Body); err != nil {
 		fmt.Fprintln(errOut, err)
-		return exitCodeUsageOrConfiguration
+		return exitCodeControllerOrTransport
 	}
 	fmt.Fprintf(out, "Wrote %s (%d bytes)\n", destination, len(result.Body))
 	return exitCodeSuccess
@@ -258,7 +298,7 @@ func writeReportFile(path string, body []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create output directory: %w", err)
 	}
-	tmp, err := os.CreateTemp(dir, ".apexload-report-*.tmp")
+	tmp, err := createReportTempFile(dir)
 	if err != nil {
 		return fmt.Errorf("create output file: %w", err)
 	}
@@ -276,6 +316,28 @@ func writeReportFile(path string, body []byte) error {
 		return fmt.Errorf("write %s: %w", path, writeErr)
 	}
 	return nil
+}
+
+// createReportTempFile creates a new temporary file in dir with mode 0644
+// less the process umask, as os.WriteFile would make the report (os.CreateTemp
+// makes 0600, which other readers of a shared output directory cannot open).
+func createReportTempFile(dir string) (*os.File, error) {
+	var lastErr error
+	for attempt := 0; attempt < 16; attempt++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return nil, err
+		}
+		file, err := os.OpenFile(filepath.Join(dir, ".apexload-report-"+hex.EncodeToString(suffix[:])+".tmp"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+		if err == nil {
+			return file, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
 
 func executeReportDefinitions(ctx context.Context, args []string, out, errOut io.Writer) int {
@@ -319,7 +381,7 @@ func executeReportDefinitions(ctx context.Context, args []string, out, errOut io
 				visible++
 			}
 		}
-		fmt.Fprintf(out, "%s\t%s\t%s\t%d blocks\n", definition.ID, definition.Name, definition.BaseProfile, visible)
+		fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%d blocks\n", definition.ID, definition.Name, definition.Kind, definition.BaseProfile, visible)
 	}
 	return exitCodeSuccess
 }

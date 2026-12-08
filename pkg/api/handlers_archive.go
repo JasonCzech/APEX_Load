@@ -531,6 +531,15 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, scopeErr)
 		return
 	}
+	// A deck takes its compose slots before any expensive work (reading,
+	// scoping, series, enrichment), so a refused request does none of it.
+	if queryFormat(r) == "pptx" {
+		releaseDeck, ok := s.acquireReportDeckSlots(w, r)
+		if !ok {
+			return
+		}
+		defer releaseDeck()
+	}
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
 		return
@@ -593,11 +602,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		manifest := s.reportTestManifest(testID)
-		var notCaptured []string
-		if hasDefinition {
-			notCaptured = reportNotCapturedLabels(report, profile, annotations, manifest, true)
-		}
-		s.writeReportDeckResponse(w, r, report, profile, annotations, manifest, "apexload-archive-report-"+sanitizeFilename(testID)+"-"+profile.ID, notCaptured, hasDefinition)
+		s.writeReportDeckResponse(w, r, report, profile, annotations, manifest, "apexload-archive-report-"+sanitizeFilename(testID)+"-"+profile.ID, hasDefinition)
 		return
 	case "analysis_zip":
 		profile, ok := resolveProfile(r.URL.Query().Get("profile"))

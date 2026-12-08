@@ -1,5 +1,5 @@
 import { captureFigure, FigureCaptureError, figureFrameLayout, type CaptureFigureOptions, type FigureLegendItem } from './captureFigure'
-import { clipNote, clipText } from './snapshotText'
+import { clipNote, clipText, orderNotes } from './snapshotText'
 import { throwIfAborted, waitForStableStage } from './stageWait'
 import { REPORT_LIMITS, type BlockSnapshot, type SnapshotColumn, type SnapshotFact, type SnapshotFigure, type SnapshotOptions, type SnapshotTable } from './types'
 
@@ -121,7 +121,8 @@ export function finishSnapshot(parts: { scope: string; facts?: readonly Snapshot
     facts: (parts.facts ?? []).slice(0, REPORT_LIMITS.factsPerBlock),
     tables: (parts.tables ?? []).filter((table): table is SnapshotTable => Boolean(table)).slice(0, REPORT_LIMITS.tablesPerBlock),
     figures: (parts.figures ?? []).slice(0, REPORT_LIMITS.figuresPerBlock),
-    notes: (parts.notes ?? []).filter(Boolean).slice(0, REPORT_LIMITS.notesPerBlock).map(note => clipNote(note, REPORT_LIMITS.noteBytes)),
+    // What was left out, and a scope that differs from the page, first: only the first few notes are kept.
+    notes: orderNotes((parts.notes ?? []).filter(Boolean)).slice(0, REPORT_LIMITS.notesPerBlock).map(note => clipNote(note, REPORT_LIMITS.noteBytes)),
   }
 }
 

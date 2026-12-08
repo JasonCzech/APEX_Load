@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import ExportableChart from '../../ExportableChart'
 import type { ChartExportColumn } from '../../exportableChartUtils'
@@ -46,8 +46,14 @@ export default function ScalabilityCurve({ scalability, onViewTable, mode, onMod
   const toggleTable = () => {
     const next = !asTable
     if (!mode) setLocalAsTable(next)
-    onModeChange?.(next ? 'table' : 'chart')
+    else onModeChange?.(next ? 'table' : 'chart')
   }
+  // The card's own choice is reported as it stands, on mount too (see LatencyDistribution).
+  const onModeChangeRef = useRef(onModeChange)
+  onModeChangeRef.current = onModeChange
+  useEffect(() => {
+    if (!mode) onModeChangeRef.current?.(localAsTable ? 'table' : 'chart')
+  }, [localAsTable, mode, scalability])
   const points = scalabilityPoints(scalability)
   if (!scalability || points.length === 0) return null
 

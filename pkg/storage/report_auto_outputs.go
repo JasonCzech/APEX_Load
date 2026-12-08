@@ -35,6 +35,10 @@ const (
 	reportAutoOutputMaxArtifactBytes = 4 << 10
 )
 
+// ErrReportAutoOutputClaimLost is a finish whose claim no longer holds the
+// row: a stale claim another sweep took over, or a row given up meanwhile.
+var ErrReportAutoOutputClaimLost = errors.New("report auto-output claim was lost")
+
 // ReportAutoOutput is one queued run-end report.
 type ReportAutoOutput struct {
 	TestID       string    `json:"test_id"`
@@ -61,9 +65,12 @@ type ReportAutoOutputStore interface {
 	// attempt; false (no error) is a row another sweep holds, one that is
 	// finished, or one with no attempt left.
 	ClaimReportAutoOutput(testID, definitionID, format string, retryAfter time.Duration) (*ReportAutoOutput, bool, error)
-	// FinishReportAutoOutput records an attempt's end: complete with its
-	// artifact, or failed with the error.
-	FinishReportAutoOutput(testID, definitionID, format, status, artifact, message string) error
+	// FinishReportAutoOutput records the end of the attempt claimed as
+	// attempt (the claimed row's Attempts): complete with its artifact, or
+	// failed with the error. A row that claim no longer holds is left as it
+	// is and ErrReportAutoOutputClaimLost returned; sql.ErrNoRows is a row
+	// that does not exist.
+	FinishReportAutoOutput(testID, definitionID, format string, attempt int, status, artifact, message string) error
 	// GiveUpReportAutoOutput ends a row that will never succeed: abandoned
 	// (its template is gone) or failed with no attempt left. A complete row
 	// is kept.
@@ -132,24 +139,32 @@ func (s *SQLiteStore) ClaimReportAutoOutput(testID, definitionID, format string,
 	return &item, claimed, nil
 }
 
-func (s *SQLiteStore) FinishReportAutoOutput(testID, definitionID, format, status, artifact, message string) error {
+func (s *SQLiteStore) FinishReportAutoOutput(testID, definitionID, format string, attempt int, status, artifact, message string) error {
 	if status != ReportAutoOutputComplete && status != ReportAutoOutputFailed {
 		return errors.New("invalid report auto-output status")
 	}
 	if status == ReportAutoOutputComplete {
 		message = ""
 	}
-	r, err := s.db.Exec(`UPDATE report_auto_outputs SET status = ?, artifact = ?, error = ?, updated_at = ? WHERE test_id = ? AND definition_id = ? AND format = ?`,
-		status, truncateReportAutoOutputText(artifact, reportAutoOutputMaxArtifactBytes), truncateReportAutoOutputText(message, reportAutoOutputMaxErrorBytes), time.Now().UTC(), testID, definitionID, format)
+	// The claim fence: only the generating row of this attempt is finished.
+	r, err := s.db.Exec(`UPDATE report_auto_outputs SET status = ?, artifact = ?, error = ?, updated_at = ? WHERE test_id = ? AND definition_id = ? AND format = ? AND status = 'generating' AND attempts = ?`,
+		status, truncateReportAutoOutputText(artifact, reportAutoOutputMaxArtifactBytes), truncateReportAutoOutputText(message, reportAutoOutputMaxErrorBytes), time.Now().UTC(), testID, definitionID, format, attempt)
 	if err != nil {
 		return err
 	}
 	if n, err := r.RowsAffected(); err != nil {
 		return err
-	} else if n == 0 {
+	} else if n > 0 {
+		return nil
+	}
+	var rows int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM report_auto_outputs WHERE test_id = ? AND definition_id = ? AND format = ?`, testID, definitionID, format).Scan(&rows); err != nil {
+		return err
+	}
+	if rows == 0 {
 		return sql.ErrNoRows
 	}
-	return nil
+	return ErrReportAutoOutputClaimLost
 }
 
 func (s *SQLiteStore) GiveUpReportAutoOutput(testID, definitionID, format, status, message string) error {

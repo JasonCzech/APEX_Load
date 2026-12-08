@@ -1,6 +1,8 @@
 import type { MetricsHistoryPoint } from '../../../types'
 import { buildLoadImpactModel, formatLoadImpactValue, type LoadImpactModel } from '../../loadImpactModel'
 import { captureStageFigures, finishSnapshot, snapshotFact, snapshotTable, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
+import { historyScope, windowLead } from './filterScope'
+import { loadImpactHistoryAvailable } from './availability'
 import type { BlockContext, BlockSnapshot, ReportBlock, ReportBlockView, SnapshotFact, SnapshotTable } from './types'
 import { pickWindowView, resolveWindow, windowFromDefinition, windowHistory, windowToDefinition, type ResolvedWindow, type WindowView } from './verdictPerformanceWindow'
 
@@ -63,7 +65,8 @@ export async function snapshotLoadImpact(ctx: BlockContext, view: LoadImpactBloc
     ? await captureStageFigures([{ svg, id: 'load-impact', title: LOAD_IMPACT_TITLE, alt }], options)
     : { figures: [], notes: [] }
   return finishSnapshot({
-    scope: `${window.label} · ${intervals(model.pointCount)} · every recorded row`,
+    // The recorded history: every row, narrowed by the VUsers range and the selection's groups.
+    scope: [windowLead(window.label, historyScope(ctx, { items: false, groups: true }).length > 0), ...historyScope(ctx, { items: false, groups: true }), intervals(model.pointCount), 'every recorded row'].filter(Boolean).join(' · '),
     facts,
     figures: captured.figures,
     tables: [table],
@@ -80,7 +83,7 @@ export const loadImpactBlock: ReportBlock<LoadImpactBlockView> = {
     return window ? { window } : undefined
   },
   fromDefinitionView: (view: ReportBlockView | undefined) => windowFromDefinition(view),
-  available: ctx => buildLoadImpactModel(ctx.recordedHistory ?? []).rows.length > 0,
+  available: ctx => loadImpactHistoryAvailable(ctx.recordedHistory),
   snapshot: (ctx, view, host, options) => snapshotLoadImpact(ctx, view, host, options),
   loadStage: () => import('./LoadImpactStage'),
 }

@@ -46,7 +46,9 @@ describe('journey risk block', () => {
     const snapshot = await snapshotJourneyRisk(context(get))
     expect(snapshot.tables?.[1].rows).toHaveLength(50)
     expect(snapshot.scope).toBe('Journey risk · 1 journey · first 50 of 64 example attempts')
-    expect(snapshot.notes?.[0]).toBe('The counts are incomplete (iterations larger than the accounting buffers), so the indexes are withheld.')
+    // What was left out comes first: a block keeps only its first few notes.
+    expect(snapshot.notes?.[0]).toBe('Example attempts: the first 50 of 64 are shown; the rest are on the page.')
+    expect(snapshot.notes?.[1]).toBe('The counts are incomplete (iterations larger than the accounting buffers), so the indexes are withheld.')
   })
 
   it('says why journeys are not accounted, and fails plainly when the archive is missing', async () => {

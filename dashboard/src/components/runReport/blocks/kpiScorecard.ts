@@ -1,6 +1,7 @@
 import { percentileQualityDescription } from '../../../utils/percentileQuality'
 import type { ReportKpi } from '../runReportModel'
-import { clipText } from './snapshotText'
+import { reportScope, scopeLead } from './filterScope'
+import { clipText, orderNotes } from './snapshotText'
 import { REPORT_LIMITS, type BlockContext, type BlockSnapshot, type ReportBlock, type SnapshotFact } from './types'
 
 /** A KPI tile's tone as a snapshot fact's. */
@@ -23,15 +24,17 @@ export function kpiFacts(kpis: readonly ReportKpi[]): SnapshotFact[] {
 
 export async function snapshotKpiScorecard(ctx: BlockContext): Promise<Omit<BlockSnapshot, 'ref'>> {
   const approximate = ctx.kpis.some(kpi => percentileQualityDescription(kpi.percentileQuality) !== undefined)
+  // The tiles read the page's filtered report: its slice and the selected items.
+  const filtered = reportScope(ctx)
   return {
-    scope: clipText(`${ctx.populationLabel} · whole run`, REPORT_LIMITS.scopeBytes),
+    scope: clipText(`${ctx.populationLabel} · ${scopeLead(filtered.parts, 'whole run')}`, REPORT_LIMITS.scopeBytes),
     captured_at: new Date().toISOString(),
     facts: kpiFacts(ctx.kpis),
-    notes: approximate ? ['≈ marks an approximate percentile: from a duration sketch or merged digests rather than every observation.'] : [],
+    notes: orderNotes([...filtered.notes, ...(approximate ? ['≈ marks an approximate percentile: from a duration sketch or merged digests rather than every observation.'] : [])]),
   }
 }
 
-/** The KPI scorecard (card.kpi_scorecard) has no view: it always shows the whole run. */
+/** The KPI scorecard (card.kpi_scorecard) has no view: it shows the page's filtered report, as the tiles do. */
 export const kpiScorecardBlock: ReportBlock<Record<string, never>> = {
   id: 'card.kpi_scorecard',
   defaultView: {},

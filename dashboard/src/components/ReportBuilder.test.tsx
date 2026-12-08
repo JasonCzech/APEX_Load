@@ -543,10 +543,10 @@ describe('ReportBuilder commentary', () => {
 
   const onSaved = vi.fn()
   const onClose = vi.fn()
-  const open = async (options: { canSave?: boolean } = {}) => {
+  const open = async (options: { canSave?: boolean; commentaryLens?: 'executive' | 'engineer' | 'audit' } = {}) => {
     await act(async () => root.render(
       <NavigationGuardProvider>
-        <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" sectionLabel="Performance" liveBlocks={liveBlocks} getContext={context} canSave={options.canSave ?? true} onAnnotationsSaved={onSaved} onClose={onClose} />
+        <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" commentaryLens={options.commentaryLens} sectionLabel="Performance" liveBlocks={liveBlocks} getContext={context} canSave={options.canSave ?? true} onAnnotationsSaved={onSaved} onClose={onClose} />
       </NavigationGuardProvider>,
     ))
     await tick()
@@ -697,15 +697,114 @@ describe('ReportBuilder commentary', () => {
     expect(annotationsApi.saveTestReportAnnotations).not.toHaveBeenCalled()
   })
 
-  it('saves this audience\'s commentary before switching to another audience', async () => {
+  const audienceSelect = () => field<HTMLSelectElement>(header(), 'Commentary for')
+
+  it('keeps the commentary\'s audience when the report starts from another base, and builds on it without losing blocks', async () => {
     server.templates = [savedTemplate({ schema_version: 1, id: 'tmpl-eng', name: 'Engineering', base_profile: 'engineer', population: '', blocks: [{ id: 'b1', block: 'section.technical_overview' }] })]
     await open()
     await act(async () => setValue(field(header(), 'Prepared by'), 'Jordan'))
     await act(async () => setValue(dialog().querySelector<HTMLSelectElement>('select')!, 'tmpl-eng'))
     await tick()
+    expect(readReportDraft('run-1')?.base_profile).toBe('engineer')
+    // The commentary is not the draft's: it stays on its audience, unsaved edits and all.
+    expect(annotationsApi.saveTestReportAnnotations).not.toHaveBeenCalled()
+    expect(annotationsApi.getTestReportAnnotations).toHaveBeenCalledTimes(1)
+    expect(header().querySelector('h3')?.textContent).toBe('Executive commentary')
+    expect(field<HTMLInputElement>(header(), 'Prepared by').value).toBe('Jordan')
+    // This report prints the Engineer commentary: the Executive one is edited whole in the header.
+    expect(header().textContent).toContain('This report is built on the Engineer base and prints the Engineer commentary.')
+    expect(block('b1').querySelector('[data-testid="report-block-commentary"]')).toBeNull()
+    expect(field<HTMLTextAreaElement>(header(), 'Executive summary').value).toBe('Generated summary')
+
+    await click('Build this report for Executive')
+    expect(readReportDraft('run-1')).toMatchObject({ base_profile: 'executive', blocks: [{ id: 'b1', block: 'section.technical_overview' }] })
+    expect(header().textContent).not.toContain('This report is built on')
+    expect(field<HTMLTextAreaElement>(block('b1'), 'Executive summary').value).toBe('Generated summary')
+  })
+
+  it('switches the commentary\'s audience after saving edits to this one, without touching the draft', async () => {
+    await open()
+    expect(audienceSelect().value).toBe('executive')
+    await act(async () => setValue(field(header(), 'Prepared by'), 'Jordan'))
+    await act(async () => setValue(audienceSelect(), 'engineer'))
+    await tick()
+    expect(annotationsApi.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
     expect(annotationsApi.saveTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({ prepared_by: 'Jordan' }))
     expect(annotationsApi.getTestReportAnnotations).toHaveBeenLastCalledWith('run-1', 'engineer', { population: 'transaction' })
     expect(header().querySelector('h3')?.textContent).toBe('Engineer commentary')
-    expect(field(block('b1'), 'Technical Overview')).toBeTruthy()
+    expect(readReportDraft('run-1')).toMatchObject({ base_profile: 'executive', blocks: [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }, { id: 'b4' }] })
+
+    // A failed save keeps the audience and its edits.
+    annotationsApi.saveTestReportAnnotations.mockRejectedValueOnce(new ApiError('report commentary is too large', 413))
+    await act(async () => setValue(field(header(), 'Prepared by'), 'Sam'))
+    await act(async () => setValue(audienceSelect(), 'audit'))
+    await tick()
+    expect(header().querySelector('h3')?.textContent).toBe('Engineer commentary')
+    expect(audienceSelect().value).toBe('engineer')
+    expect(field<HTMLInputElement>(header(), 'Prepared by').value).toBe('Sam')
+    expect(annotationsApi.getTestReportAnnotations).not.toHaveBeenCalledWith('run-1', 'audit', expect.anything())
+  })
+
+  it('opens on the commentary audience it is given, whatever the draft\'s base', async () => {
+    await open({ commentaryLens: 'engineer' })
+    expect(annotationsApi.getTestReportAnnotations).toHaveBeenCalledTimes(1)
+    expect(annotationsApi.getTestReportAnnotations).toHaveBeenCalledWith('run-1', 'engineer', { population: 'transaction' })
+    expect(header().querySelector('h3')?.textContent).toBe('Engineer commentary')
+    expect(readReportDraft('run-1')?.base_profile).toBe('executive')
+    expect(header().textContent).toContain('This report is built on the Executive base')
+  })
+
+  it('never sends a second save beside one in flight: compose waits for it, and Preview is off meanwhile', async () => {
+    let finish: () => void = () => undefined
+    const respond = annotationsApi.saveTestReportAnnotations.getMockImplementation()!
+    annotationsApi.saveTestReportAnnotations.mockImplementationOnce((...args: Parameters<typeof respond>) => new Promise(resolve => { finish = () => resolve(respond(...args)) }))
+    await open()
+    await act(async () => setValue(field(header(), 'Report title'), 'Release review'))
+    await click('Save commentary')
+    expect(buttonNamed('Saving…')).toBeTruthy()
+    expect((buttonNamed('Preview') as HTMLButtonElement).disabled).toBe(true)
+    expect((buttonNamed('Download PDF') as HTMLButtonElement).disabled).toBe(true)
+    // Closing meanwhile and choosing to save joins the save in flight.
+    onClose.mockClear()
+    await click('Close')
+    await click('Save changes')
+    expect(annotationsApi.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    await act(async () => finish())
+    await tick()
+    expect(annotationsApi.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(header().querySelector('[role="alert"]')).toBeNull()
+    expect((buttonNamed('Preview') as HTMLButtonElement).disabled).toBe(false)
+    await act(async () => buttonNamed('Preview')!.click())
+    await tick()
+    // Nothing unsaved is left: the compose goes out without another save.
+    expect(annotationsApi.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+    expect(composeCalls()).toHaveLength(1)
+  })
+
+  it('names why a viewer cannot edit each block\'s commentary, and why Save is off', async () => {
+    await open({ canSave: false })
+    const reason = [...header().querySelectorAll<HTMLElement>('[role="note"]')].find(node => node.textContent?.startsWith('Only editors'))!
+    expect(reason.id).toBeTruthy()
+    for (const fieldset of dialog().querySelectorAll<HTMLFieldSetElement>('fieldset.rb-commentary')) {
+      expect(fieldset.getAttribute('aria-describedby')).toBe(reason.id)
+    }
+  })
+
+  it('describes the disabled Save, and keeps focus on a finding when one is removed', async () => {
+    await open()
+    const save = buttonNamed('Save commentary') as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    expect(document.getElementById(save.getAttribute('aria-describedby')!)?.textContent).toBe('Nothing to save: the commentary is as saved.')
+    await click('Add finding')
+    await click('Add finding')
+    await act(async () => setValue(field(block('b3'), 'Finding 2 title'), 'Second'))
+    await click('Remove finding 1')
+    // The finding now in its place takes focus.
+    expect(document.activeElement).toBe(field(block('b3'), 'Finding 1 title'))
+    expect((document.activeElement as HTMLInputElement).value).toBe('Second')
+    await click('Remove finding 1')
+    expect(document.activeElement).toBe(buttonNamed('Add finding'))
   })
 })

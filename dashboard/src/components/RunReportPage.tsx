@@ -22,13 +22,14 @@ import TestExecutionArchive from './TestExecutionArchive'
 import LiveTablesPanel from './LiveTablesPanel'
 import RunOutcomeSummary, { RunMetricPopulations } from './RunOutcomeSummary'
 import { defaultReportPopulation, reportPopulationActions, reportPopulationOverview, populationLabels, type MetricPopulation } from './runReport/reportPresentation'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import ReportBlockFrame from './runReport/blocks/ReportBlockFrame'
 import { useReportDraftPersistence } from './runReport/blocks/draftStore'
 import { useRunProjectCanManageTests } from './runReport/useRunProjectAccess'
 import type { BlockContext, CardBlockId } from './runReport/blocks/types'
 import type { CardFrame } from './runReport/blocks/cardFrame'
 import { CARD_LABELS } from './runReport/blocks/cardLabels'
+import { browserMetricsAvailable, llmReportAvailable, loadImpactHistoryAvailable, networkPhasesReportAvailable, resourcePeaksReportAvailable, runShapeHistoryAvailable, targetsReportAvailable } from './runReport/blocks/availability'
 import LoadingState from './ux/LoadingState'
 import LazyLoadBoundary from './LazyLoadBoundary'
 
@@ -273,6 +274,8 @@ export default function RunReportPage({
   const [showNotes, setShowNotes] = useState(false)
   const [showBuilder, setShowBuilder] = useState(false)
   const [builderLiveBlocks, setBuilderLiveBlocks] = useState<Array<{ block: string; view?: object }>>([])
+  // The audience whose commentary the builder opens on ("Edit commentary" opens the page's).
+  const [builderCommentaryLens, setBuilderCommentaryLens] = useState<ReportLens | undefined>(undefined)
   // The Review & sign-off drawer: the assessment form, commentary and timeline
   // annotations, off the reading surface. Not part of the address.
   const [showReview, setShowReview] = useState(false)
@@ -304,6 +307,15 @@ export default function RunReportPage({
   const scalabilityModeRef = useRef<string | undefined>(undefined)
   const exemplarsViewRef = useRef<object | undefined>(undefined)
   const infrastructureGraphsRef = useRef<string[] | undefined>(undefined)
+  // Another run starts with none of them: the cards report their view again
+  // (on mount, and on a new run) in their own effects, which run after this
+  // layout effect, so nothing from the last run is read for this one.
+  useLayoutEffect(() => {
+    latencyModeRef.current = undefined
+    scalabilityModeRef.current = undefined
+    exemplarsViewRef.current = undefined
+    infrastructureGraphsRef.current = undefined
+  }, [testId])
   const syncedViewKey = useRef(routeViewKey)
   const viewWrite = useRef<{ timer?: number }>({})
   const onViewQueryChangeRef = useRef(onViewQueryChange)
@@ -805,16 +817,15 @@ export default function RunReportPage({
   )
 
   const timelineFilterIsSubset = selectedItems.length > 0
-  const timelineFilterTransactions = useMemo(
-    () => (selectedItems.length > 0 ? selectedItems : catalogItems.map(item => item.name)),
-    [catalogItems, selectedItems],
-  )
-  const timelineFilterGroups = useMemo(() => {
-    if (selectedItems.length > 0) return selectionGroups.groups
+  const catalogItemNames = useMemo(() => catalogItems.map(item => item.name), [catalogItems])
+  const timelineFilterTransactions = selectedItems.length > 0 ? selectedItems : catalogItemNames
+  // The groups the timeline splits by with nothing selected.
+  const timelineAllGroups = useMemo(() => {
     if (selectionGroups.allKnownGroups.length > 0) return selectionGroups.allKnownGroups
     const configured = test?.groups?.map(group => group.name).filter(Boolean) ?? []
     return configured.length > 0 ? Array.from(new Set(configured)) : EMPTY_STRING_LIST
-  }, [selectedItems.length, selectionGroups.allKnownGroups, selectionGroups.groups, test?.groups])
+  }, [selectionGroups.allKnownGroups, test?.groups])
+  const timelineFilterGroups = selectedItems.length > 0 ? selectionGroups.groups : timelineAllGroups
 
   // The history as recorded (every transaction row, no lost-interval markers)
   // for the cards that read it on their own terms and do not follow the
@@ -1366,6 +1377,13 @@ export default function RunReportPage({
   useReportLensExpansion(areaPanel, lensCardState(activeLens, area), `${testId}:${activeLens}:${area}:${setupSubView}`)
   useEffect(() => { if (area === 'Comparison' || showCompareSettings) setComparisonMounted(true) }, [area, showCompareSettings])
 
+  // The cards' report rules (EX6.1) that walk rows or history, once per input
+  // rather than every render; the rest of cardUnavailable reads fields.
+  const pageChartCollapse = canCollapseTransactions && !allRecordedRows ? scopedTransactionCollapse : undefined
+  const slaMarginEmpty = useMemo(() => slaMarginRows(scopedReport, pageChartCollapse).length === 0, [pageChartCollapse, scopedReport])
+  const runShapeEmpty = useMemo(() => !runShapeHistoryAvailable(timelineHistory), [timelineHistory])
+  const loadImpactEmpty = useMemo(() => !loadImpactHistoryAvailable(recordedTimelineHistory), [recordedTimelineHistory])
+
   if (testError) {
     return <div className="page run-report-page"><p className="run-report-error" role="alert">{testError}</p></div>
   }
@@ -1617,7 +1635,7 @@ export default function RunReportPage({
   const scalability = reportScalability(report)
   // The SLA margin and the anatomy stack read one row per script transaction
   // unless the reader asked for the rows as recorded.
-  const chartCollapse = canCollapseTransactions && !allRecordedRows ? scopedTransactionCollapse : undefined
+  const chartCollapse = pageChartCollapse
   const runStartMs = Number.isFinite(startedAtMs) ? startedAtMs : undefined
   const environment = headerEnvironment(report)
   // Decided only once the report is in; until then the band says nothing.
@@ -1660,6 +1678,17 @@ export default function RunReportPage({
     baselineId: primaryCompareId || undefined,
     slaPoliciesByGroup,
     slaResults: report?.transaction_response_time_sla_results,
+    filters: {
+      selected: selectedItems,
+      all: catalogItemNames,
+      groups: selectionGroups.groups,
+      allGroups: timelineAllGroups,
+      groupsOf: names => resolveSelectionGroups(catalogItems, names).groups,
+      displayName: name => catalogItems.find(item => item.name === name)?.displayName || name,
+      vusersMin: viewState.vusersMin,
+      vusersMax: viewState.vusersMax,
+      eventWindow: eventWindow ? { from: eventWindow.from, to: eventWindow.to } : undefined,
+    },
     intervalScope: hasServerWindowScope
       ? {
           from: scopeFromIso,
@@ -1701,14 +1730,15 @@ export default function RunReportPage({
   const cardUnavailable: Partial<Record<CardBlockId, boolean>> = {
     'card.kpi_scorecard': kpis.length === 0,
     'card.timeline': timelineHistory.length === 0,
-    'card.sla_margin': slaMarginRows(report, chartCollapse).length === 0,
-    'card.run_shape': timelineHistory.length === 0,
+    'card.sla_margin': slaMarginEmpty,
+    'card.run_shape': runShapeEmpty,
     'card.findings': !findings,
     'card.scalability': !scalability?.points?.length,
-    'card.load_impact': recordedTimelineHistory.length === 0,
+    'card.load_impact': loadImpactEmpty,
     'card.connection': !report?.time_anatomy && !report?.network_phases,
+    'card.time_anatomy': !report?.time_anatomy,
     'card.payload': !report?.soap_payload_timeline?.length,
-    'card.network_phases': !report?.network_phases,
+    'card.network_phases': !networkPhasesReportAvailable(report),
     'card.phases_timeline': !hasPhaseHistory,
     'card.root_cause': !rootCause.response?.presented,
     'card.iteration_replay': !report?.iterations?.iterations_total,
@@ -1716,13 +1746,18 @@ export default function RunReportPage({
     'card.errors_timeline': timelineHistory.length === 0,
     'card.soap_breakdown': !soapRecorded,
     'card.infrastructure_timeline': timelineHistory.length === 0,
-    'card.llm': !(report?.llm ?? report?.llm_inference),
+    'card.llm': !llmReportAvailable(report),
+    // Hidden on the page without them (RunExecutionDetails, BrowserIntelligenceView); the generators' card needs a fact to report.
+    'card.targets': !targetsReportAvailable(report),
+    'card.browser': !browserMetricsAvailable(report),
+    'card.resource_peaks': !resourcePeaksReportAvailable(report),
     'card.imported_dashboards': importedDashboardsPresent !== true,
   }
   const cardView: Partial<Record<CardBlockId, () => object | undefined>> = {
     'card.timeline': () => viewStateRef.current,
     'card.sla_scoreboard': () => viewStateRef.current,
     'card.group_breakdown': () => viewStateRef.current,
+    // The Filters rail's selection: the card names one item, or merges more.
     'card.latency_distribution': () => ({ from: viewStateRef.current.from, to: viewStateRef.current.to, tx: viewStateRef.current.tx, mode: latencyModeRef.current }),
     'card.scalability': () => ({ mode: scalabilityModeRef.current }),
     'card.anatomy_stack': () => ({ selected: archiveModel.selectedArchiveAction || undefined }),
@@ -1730,7 +1765,8 @@ export default function RunReportPage({
     'card.phases_timeline': () => viewStateRef.current,
     'card.errors_timeline': () => viewStateRef.current,
     'card.infrastructure_timeline': () => ({ ...viewStateRef.current, graphs: infrastructureGraphsRef.current }),
-    'card.exemplar_scatter': () => ({ from: viewStateRef.current.from, to: viewStateRef.current.to, name: exemplarFilterName || archiveModel.selectedArchiveAction || undefined }),
+    // As the card is handed them: the Events filter's one name, else the rail's selection.
+    'card.exemplar_scatter': () => ({ from: viewStateRef.current.from, to: viewStateRef.current.to, name: exemplarFilterName || undefined, names: !exemplarFilterName && viewStateRef.current.tx?.length ? viewStateRef.current.tx : undefined }),
     'card.exemplars': () => exemplarsViewRef.current,
   }
   /** A card in its "Add to report" frame (EX3.5, EX6.1); `unavailable` adds to the card's own rule. */
@@ -2978,8 +3014,8 @@ export default function RunReportPage({
               ) : (
                 <p className="run-report-muted">No commentary yet.</p>
               )}
-              {canPublishConfluence && <div className="run-report-commentary-actions">
-                {/* The builder opens over the page with the commentary beside its blocks; an unsaved assessment stays in this drawer's draft. */}
+              {canSaveReport && <div className="run-report-commentary-actions">
+                {/* The builder opens over the page on this audience's commentary; an unsaved assessment stays in this drawer's draft. */}
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -2988,10 +3024,11 @@ export default function RunReportPage({
                     setAnnotationDraftDirty(false)
                     setAnnotationsBusy(false)
                     setShowReview(false)
+                    setBuilderCommentaryLens(activeLens)
                     openReportBuilder()
                   }}
                 >
-                  Edit commentary &amp; findings
+                  Edit {REPORT_LENS_LABELS[activeLens]} commentary &amp; findings
                 </button>
               </div>}
             </section>
@@ -3011,13 +3048,14 @@ export default function RunReportPage({
       )}
 
       {showBuilder && hasArchive && (
-        <LazyLoadBoundary dialog title="The report builder could not be loaded." onDismiss={() => setShowBuilder(false)}>
+        <LazyLoadBoundary dialog title="The report builder could not be loaded." onDismiss={() => { setShowBuilder(false); setBuilderCommentaryLens(undefined) }}>
         <Suspense fallback={<LoadingState what="report builder" />}>
           <ReportBuilder
             testId={testId}
             testName={test.name}
             projectId={test.project_id || 'default'}
             lens={activeLens}
+            commentaryLens={builderCommentaryLens}
             sectionLabel={AREA_LABELS[area] ?? area}
             liveBlocks={builderLiveBlocks}
             getContext={blockContext}
@@ -3026,7 +3064,7 @@ export default function RunReportPage({
               // The page shows its own audience's commentary.
               if (profile === activeLens && activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved)
             }}
-            onClose={() => setShowBuilder(false)}
+            onClose={() => { setShowBuilder(false); setBuilderCommentaryLens(undefined) }}
           />
         </Suspense>
         </LazyLoadBoundary>

@@ -1392,12 +1392,35 @@ type ReportDefinitionSummary struct {
 		Block  string `json:"block"`
 		Hidden bool   `json:"hidden,omitempty"`
 	} `json:"blocks"`
+	// Kind is set by the CLI: built-in, or template for a project's saved
+	// template (with its Revision).
+	Kind     string `json:"kind"`
+	Revision int64  `json:"revision,omitempty"`
 }
 
-// reportDefinitionList is the definitions route's response.
+// Report definition kinds.
+const (
+	reportDefinitionKindBuiltin  = "built-in"
+	reportDefinitionKindTemplate = "template"
+)
+
+// reportDefinitionList is the definitions a project can export with: the
+// built-ins, then the project's templates, merged into one list.
 type reportDefinitionList struct {
 	Definitions    []ReportDefinitionSummary `json:"definitions"`
 	CatalogVersion string                    `json:"catalog_version"`
+}
+
+// reportDefinitionsResponse is the definitions route's response: the
+// built-ins under definitions, each project template under templates
+// wrapping its definition.
+type reportDefinitionsResponse struct {
+	Definitions []ReportDefinitionSummary `json:"definitions"`
+	Templates   []struct {
+		Definition ReportDefinitionSummary `json:"definition"`
+		Revision   int64                   `json:"revision"`
+	} `json:"templates"`
+	CatalogVersion string `json:"catalog_version"`
 }
 
 // ListReportDefinitions lists a project's report definitions: the built-ins
@@ -1413,9 +1436,19 @@ func (c *ApiClient) ListReportDefinitions(ctx context.Context, projectID string)
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return nil, &controllerHTTPStatusError{operation: "list report definitions", status: resp.Status, statusCode: resp.StatusCode, detail: string(detail)}
 	}
-	var list reportDefinitionList
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&list); err != nil {
+	var response reportDefinitionsResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&response); err != nil {
 		return nil, fmt.Errorf("controller returned unreadable report definitions: %w", err)
+	}
+	list := reportDefinitionList{CatalogVersion: response.CatalogVersion, Definitions: make([]ReportDefinitionSummary, 0, len(response.Definitions)+len(response.Templates))}
+	for _, definition := range response.Definitions {
+		definition.Kind, definition.Revision = reportDefinitionKindBuiltin, 0
+		list.Definitions = append(list.Definitions, definition)
+	}
+	for _, template := range response.Templates {
+		definition := template.Definition
+		definition.Kind, definition.Revision = reportDefinitionKindTemplate, template.Revision
+		list.Definitions = append(list.Definitions, definition)
 	}
 	return &list, nil
 }
@@ -1473,7 +1506,9 @@ func decodeReportNotCaptured(value string) []string {
 		if part == "" {
 			continue
 		}
-		label, err := url.QueryUnescape(part)
+		// Each label is percent-encoded as a URI component (a space is
+		// %20, a literal "+" stays "+"), so it is path-unescaped.
+		label, err := url.PathUnescape(part)
 		if err != nil {
 			label = part
 		}

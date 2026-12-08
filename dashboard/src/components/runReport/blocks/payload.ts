@@ -1,5 +1,6 @@
 import { constantPayloadSentence, formatKb, payloadSummary, type PayloadPoint } from '../charts/connectionPayloadModel'
 import type { FigureLegendItem } from './captureFigure'
+import { reportScope, scopeLead } from './filterScope'
 import { captureStageFigures, finishSnapshot, snapshotFact, snapshotTable, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
 import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFigure } from './types'
 
@@ -43,15 +44,17 @@ export function payloadAvailable(ctx: Pick<BlockContext, 'report'>): boolean {
 export async function snapshotPayload(ctx: BlockContext, host: HTMLElement | null, options: StageSnapshotOptions = {}): Promise<Omit<BlockSnapshot, 'ref'>> {
   const summary = payloadSummary(ctx.report?.soap_payload_timeline)
   if (!summary.points.length) throw new Error('the run recorded no SOAP payload sizes')
-  const scope = 'Whole run · SOAP messages'
-  if (summary.constant) return finishSnapshot({ scope, facts: [snapshotFact(TITLE, constantPayloadSentence(summary))] })
+  // The payload trend is the slice's; the selected items do not narrow it.
+  const filtered = reportScope(ctx, { slice: true })
+  const scope = `${scopeLead(filtered.parts)} · SOAP messages`
+  if (summary.constant) return finishSnapshot({ scope, notes: filtered.notes, facts: [snapshotFact(TITLE, constantPayloadSentence(summary))] })
   const table = snapshotTable(
     [{ label: 'Series' }, { label: 'Average', numeric: true }, { label: 'Least', numeric: true }, { label: 'Most', numeric: true }, { label: 'Intervals', numeric: true }],
     summaryRows(summary.points, { request: summary.requestKb, response: summary.responseKb, overhead: summary.overheadKb }),
     { caption: `${TITLE} over the run` },
   ).table
   let figures: SnapshotFigure[] = []
-  const notes: string[] = []
+  const notes: string[] = [...filtered.notes]
   if (host) {
     const [svg] = await waitForStageCharts(host, 'svg.rr-chart-svg', { ...options, empty: '.rr-payload-constant' })
     if (svg) {

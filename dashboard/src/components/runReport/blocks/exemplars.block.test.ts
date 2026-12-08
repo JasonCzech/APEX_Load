@@ -44,6 +44,41 @@ describe('trace exemplars block', () => {
     expect(none.facts?.[0].value).toBe('Trace exemplars were not captured for this run.')
   })
 
+  it('narrows the list as the Events card does: the rail\'s selection, VUsers range, groups and window, and says when the card showed archived events', async () => {
+    const { get, api: services } = api([item(0)])
+    const filters = {
+      selected: ['Checkout', 'Login'],
+      all: ['Checkout', 'Login'],
+      groups: ['Buyers'],
+      allGroups: ['Buyers'],
+      groupsOf: () => [],
+      displayName: (name: string) => name,
+      vusersMin: 5,
+      eventWindow: { from: '2026-05-12T20:01:00.000Z', to: '2026-05-12T20:02:00.000Z' },
+    }
+    // An Events filter name outside the rail's selection is dropped, as the card drops it.
+    const view = exemplarsBlock.pickView({ name: 'Search', reason: '', sort: 'time', source: 'archived' })
+    const snapshot = await snapshotExemplars(context({}, { api: services, filters }), view)
+    expect(get).toHaveBeenCalledWith('run-1', {
+      name: undefined,
+      names: ['Checkout', 'Login'],
+      population: 'transaction',
+      reason: undefined,
+      sort: 'time',
+      from: '2026-05-12T20:01:00.000Z',
+      to: '2026-05-12T20:02:00.000Z',
+      vusers_min: 5,
+      vusers_max: undefined,
+      vuser_group: ['Buyers'],
+      limit: DRILLDOWN_ROW_CAP,
+      offset: 0,
+    }, expect.anything())
+    expect(snapshot.scope).toBe('Window 0:01:00–0:02:00 from run start · Selected transactions: Checkout, Login · VUsers ≥ 5 · VUser groups: Buyers · 1 exemplar')
+    expect(snapshot.notes?.[0]).toMatch(/^The Events card was showing all archived events/)
+    expect(snapshot.notes?.[1]).toMatch(/^The Events filter named Search/)
+    expect(snapshot.tables?.[0].caption).toBe('Trace exemplars, in time order')
+  })
+
   it('holds the name as transactions and the reason as filter', () => {
     const view = exemplarsBlock.pickView({ name: 'Checkout', reason: 'error', sort: 'duration_desc' })
     expect(exemplarsBlock.toDefinitionView(view)).toEqual({ filter: 'error', transactions: ['Checkout'] })

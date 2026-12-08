@@ -11,6 +11,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -203,8 +204,39 @@ func TestPPTXSplitsLongTables(t *testing.T) {
 	// A very long table stops at the slide cap and says where the rest is.
 	block.Tables[0].Rows = rows(200)
 	slides = pptxSlidesForBlock(block)
-	if len(slides) != pptxMaxTableSlidesPerBlock || !strings.Contains(slides[len(slides)-1].Scope, "104 more rows are in the CSV export.") {
+	if len(slides) != pptxMaxTableSlidesPerTable || !strings.Contains(slides[len(slides)-1].Scope, "104 more rows are in the CSV export.") {
 		t.Fatalf("capped: %d slides, last scope %q", len(slides), slides[len(slides)-1].Scope)
+	}
+	// The cap is per table: a second table still gets its slides, and a
+	// captured table's rest is in no export, so it is only said to be cut.
+	// An empty table says nothing about more rows.
+	captured := pptxTable{Caption: "Errors", Columns: []string{"Name", "Count"}, Rows: rows(97), Captured: true}
+	empty := pptxTable{Columns: []string{"Name", "Count"}}
+	two := pptxBlock{Title: "Two", Tables: []pptxTable{{Columns: []string{"Name", "Count"}, Rows: rows(200)}, captured, empty}}
+	slides = pptxSlidesForBlock(two)
+	if len(slides) != 2*pptxMaxTableSlidesPerTable+1 {
+		t.Fatalf("two capped tables and an empty one: %d slides", len(slides))
+	}
+	if scope := slides[pptxMaxTableSlidesPerTable-1].Scope; !strings.Contains(scope, "104 more rows are in the CSV export.") || strings.Contains(scope, "captured") {
+		t.Fatalf("first table's last slide %q", scope)
+	}
+	if scope := slides[2*pptxMaxTableSlidesPerTable-1].Scope; !strings.Contains(scope, `1 more row of the captured table "Errors" is not shown in the deck.`) || strings.Contains(scope, "CSV") {
+		t.Fatalf("captured table's last slide %q", scope)
+	}
+	for _, slide := range slides {
+		if strings.Contains(slide.Scope, "0 more") {
+			t.Fatalf("a slide says %q", slide.Scope)
+		}
+	}
+	// Columns past the cap are dropped and said to be.
+	wide := pptxTable{Rows: [][]string{{"a"}}}
+	for index := range pptxMaxTableColumns + 2 {
+		wide.Columns = append(wide.Columns, "c"+strconv.Itoa(index))
+		wide.Numeric = append(wide.Numeric, false)
+	}
+	slides = pptxSlidesForBlock(pptxBlock{Title: "Wide", Tables: []pptxTable{wide}})
+	if len(slides[0].Table.Columns) != pptxMaxTableColumns || !strings.Contains(slides[0].Scope, "2 columns beyond the first 12 are not shown.") {
+		t.Fatalf("wide: %d columns, scope %q", len(slides[0].Table.Columns), slides[0].Scope)
 	}
 	// Figures come first, one slide each, then the table.
 	block.Tables[0].Rows = rows(3)
@@ -292,7 +324,7 @@ func TestPPTXRoutes(t *testing.T) {
 	if composed.Code != http.StatusOK || composed.Header().Get("Content-Type") != pptxContentType {
 		t.Fatalf("compose pptx: %d %s", composed.Code, composed.Body.String())
 	}
-	if got := composed.Header().Get(reportNotCapturedHeader); got != url.QueryEscape("Trace exemplars") {
+	if got := composed.Header().Get(reportNotCapturedHeader); got != "Trace%20exemplars" {
 		t.Fatalf("compose not captured = %q", got)
 	}
 	parts := pptxParts(t, composed.Body.Bytes())
@@ -322,8 +354,25 @@ func TestPPTXRoutes(t *testing.T) {
 	}
 }
 
+// TestPPTXNotCapturedSlidesSplit: a long "Not captured" list continues on
+// as many slides as it needs, pptxMaxLines a slide.
+func TestPPTXNotCapturedSlidesSplit(t *testing.T) {
+	labels := make([]string, 2*pptxMaxLines+3)
+	for index := range labels {
+		labels[index] = "Block " + strconv.Itoa(index)
+	}
+	slides := pptxNotCapturedSlides(labels)
+	if len(slides) != 3 || len(slides[0].Lines) != pptxMaxLines || len(slides[2].Lines) != 3 || slides[1].Title != "Not captured for this run (continued)" || slides[2].Lines[2] != labels[len(labels)-1] {
+		t.Fatalf("split = %+v", slides)
+	}
+	if pptxNotCapturedSlides(nil) != nil {
+		t.Fatal("an empty list made a slide")
+	}
+}
+
 func TestReportNotCapturedHeaderEncoding(t *testing.T) {
-	if got := encodeReportNotCaptured([]string{"Trace exemplars", "A, b"}); got != "Trace+exemplars,A%2C+b" {
+	// URI-component encoding: a space is %20, a comma %2C, "+" stays.
+	if got := encodeReportNotCaptured([]string{"Trace exemplars", "A, b", "C++"}); got != "Trace%20exemplars,A%2C%20b,C++" {
 		t.Fatalf("encoded %q", got)
 	}
 	long := make([]string, 400)
@@ -331,7 +380,22 @@ func TestReportNotCapturedHeaderEncoding(t *testing.T) {
 		long[index] = strings.Repeat("x", 30)
 	}
 	got := encodeReportNotCaptured(long)
-	if len(got) > reportNotCapturedHeaderMaxBytes || !strings.HasSuffix(got, url.QueryEscape("more")) {
+	if len(got) > reportNotCapturedHeaderMaxBytes || !strings.HasSuffix(got, "%20more") {
 		t.Fatalf("cut header: %d bytes, ends %q", len(got), got[len(got)-20:])
+	}
+	parts := strings.Split(got, ",")
+	if kept, marker := len(parts)-1, parts[len(parts)-1]; marker != "+"+strconv.Itoa(len(long)-kept)+"%20more" {
+		t.Fatalf("marker %q after %d labels", marker, kept)
+	}
+	// The last label needs no room for a marker: a list that fits exactly
+	// is written whole.
+	exact := []string{strings.Repeat("y", reportNotCapturedHeaderMaxBytes-2), "z"}
+	if got := encodeReportNotCaptured(exact); got != exact[0]+",z" {
+		t.Fatalf("exact fit cut: %d bytes, ends %q", len(got), got[len(got)-12:])
+	}
+	// One label too many is cut, with the marker in budget.
+	over := []string{strings.Repeat("y", reportNotCapturedHeaderMaxBytes-1), "z"}
+	if got := encodeReportNotCaptured(over); len(got) > reportNotCapturedHeaderMaxBytes || !strings.HasSuffix(got, "%20more") {
+		t.Fatalf("over: %d bytes, ends %q", len(got), got[max(0, len(got)-12):])
 	}
 }

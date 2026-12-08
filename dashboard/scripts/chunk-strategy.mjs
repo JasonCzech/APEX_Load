@@ -90,6 +90,16 @@ const sharedRouteModuleChunks = new Map([
   // entry inside the shell preload table.
   ['/src/components/ux/InfoPopover.tsx', 'info-popover'],
   ['/src/components/ux/BadgeIcon.tsx', 'info-popover'],
+  // The run report page, the lazy report builder and the builder's lazy block
+  // stages share these small leaf chart models. Left automatic, each becomes
+  // its own chunk and its own entry in the shell's lazy-import preload table.
+  // Only add leaves (no imports outside higher-priority groups): a captured
+  // module's dependencies join this chunk too.
+  ['/src/components/runReport/timelineSampling.ts', 'run-report-chart-models'],
+  ['/src/components/runReport/browserInteractionsModel.ts', 'run-report-chart-models'],
+  ['/src/components/runReport/charts/latencyDistributionModel.ts', 'run-report-chart-models'],
+  ['/src/components/runReport/charts/exemplarScatterModel.ts', 'run-report-chart-models'],
+  ['/src/components/runReport/charts/scalabilityCurveModel.ts', 'run-report-chart-models'],
 ])
 
 export function chunkNameForModule(id) {

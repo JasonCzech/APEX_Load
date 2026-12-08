@@ -1,6 +1,9 @@
 package api
 
 import (
+	"context"
+	"math"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -211,6 +214,165 @@ func TestLatencyDistributionSection(t *testing.T) {
 	report.ServerSeries.LatencyNote = "Latency distributions were not captured for this run."
 	if html, _, _ = renderComputedSection(t, report, reportSectionLatencyDistribution); !strings.Contains(html, "were not captured for this run") {
 		t.Fatalf("absent: %s", html)
+	}
+}
+
+// TestReportAbsoluteWindowCountsFromRunStart: an absolute window's from_ms
+// and to_ms count from the run start (the page's zero), not the first
+// interval; without a start they count from the first interval. Offsets
+// past the cap are clamped, not overflowed, and the definition refuses them.
+func TestReportAbsoluteWindowCountsFromRunStart(t *testing.T) {
+	report := seriesSectionsReport()
+	started := seriesTestStart.Add(-time.Minute)
+	report.Manifest.Provenance.StartedAt = &started
+	window := resolveReportWindow(report, &ReportViewWindow{Mode: reportViewWindowAbsolute, FromMs: 180_000, ToMs: 300_000})
+	if !window.From.Equal(seriesTestStart.Add(2*time.Minute)) || !window.To.Equal(seriesTestStart.Add(4*time.Minute)) || window.Note != "" {
+		t.Fatalf("from run start = %+v", window)
+	}
+	report.Manifest.Provenance.StartedAt = nil
+	window = resolveReportWindow(report, &ReportViewWindow{Mode: reportViewWindowAbsolute, FromMs: 180_000, ToMs: 300_000})
+	if !window.From.Equal(seriesTestStart.Add(3*time.Minute)) || !window.To.Equal(seriesTestStart.Add(5*time.Minute)) {
+		t.Fatalf("from first interval = %+v", window)
+	}
+	huge := resolveReportWindow(report, &ReportViewWindow{Mode: reportViewWindowAbsolute, FromMs: 60_000, ToMs: math.MaxInt64})
+	if !huge.From.Equal(seriesTestStart.Add(time.Minute)) || !huge.To.Equal(seriesTestStart.Add(5*time.Minute)) || !strings.Contains(huge.Note, "clamped") {
+		t.Fatalf("huge to_ms = %+v", huge)
+	}
+	_, err := normalizeReportDefinitionShape(ReportDefinition{Name: "W", BaseProfile: "engineer", Blocks: []ReportBlockRef{{ID: "b1", Block: "card.timeline", View: &ReportBlockView{Window: &ReportViewWindow{Mode: reportViewWindowAbsolute, FromMs: 0, ToMs: reportViewWindowMaxMs + 1}}}}})
+	if err == nil || !strings.Contains(err.Error(), "to_ms must be at most") {
+		t.Fatalf("over-cap to_ms: %v", err)
+	}
+}
+
+// TestReportResourceMergerAveragesAcrossGenerators: two generators reading
+// differently do not zigzag: each second is their average, and a long run
+// widens the bucket instead of growing without bound.
+func TestReportResourceMergerAveragesAcrossGenerators(t *testing.T) {
+	merger := newReportResourceMerger(reportSeriesMaxResourceBuckets)
+	for second := range 10 {
+		at := seriesTestStart.Add(time.Duration(second) * time.Second)
+		merger.add(&ResourceSample{Timestamp: at.Add(100 * time.Millisecond), Generator: "gen-a", CPUProcessPct: 20, ActiveVUsers: 8})
+		merger.add(&ResourceSample{Timestamp: at.Add(600 * time.Millisecond), Generator: "gen-b", CPUProcessPct: 80, ActiveVUsers: 8})
+	}
+	merged, total, generators, width := merger.result()
+	if len(merged) != 10 || total != 20 || generators != 2 || width != time.Second {
+		t.Fatalf("merged %d, total %d, generators %d, width %v", len(merged), total, generators, width)
+	}
+	for _, sample := range merged {
+		if sample.CPUProcessPct != 50 || sample.ActiveVUsers != 8 {
+			t.Fatalf("bucket %+v", sample)
+		}
+	}
+	report := seriesSectionsReport()
+	report.ServerSeries.Resources, report.ServerSeries.ResourcesTotal, report.ServerSeries.ResourceGenerators, report.ServerSeries.ResourceBucket = merged, total, generators, width
+	html, _, rows := renderComputedSection(t, report, reportSectionInfrastructure)
+	if !csvHasRow(rows, reportSectionInfrastructure, "cpu_process_pct", "peak", "50") || !strings.Contains(html, "Each point averages the samples of the 2 load generators taken in the same second.") {
+		t.Fatalf("infrastructure: %s %v", html, rows)
+	}
+	// A bound of 4 buckets doubles the width until 10 seconds fit.
+	small := newReportResourceMerger(4)
+	for second := range 10 {
+		small.add(&ResourceSample{Timestamp: seriesTestStart.Add(time.Duration(second) * time.Second), Generator: "gen-a", CPUProcessPct: float64(second)})
+	}
+	merged, _, _, width = small.result()
+	if len(merged) > 4 || width < 4*time.Second {
+		t.Fatalf("coarsened to %d buckets of %v", len(merged), width)
+	}
+	sum := 0.0
+	for _, sample := range merged {
+		sum += sample.CPUProcessPct
+	}
+	if sum <= 0 {
+		t.Fatalf("coarsened buckets lost their values: %+v", merged)
+	}
+}
+
+// TestReportSeriesAveragesUseTheFullSeries: averages are computed over every
+// interval, not over the chart's peak-keeping downsample; the chart is cut
+// to reportSeriesMaxPoints and says so.
+func TestReportSeriesAveragesUseTheFullSeries(t *testing.T) {
+	report := seriesSectionsReport()
+	count := 3 * reportSeriesMaxPoints
+	report.ServerSeries.Intervals = nil
+	for index := range count {
+		dns := 1.0
+		if index%10 == 0 {
+			dns = 91 // one spike in ten: average 10, peak 91
+		}
+		report.ServerSeries.Intervals = append(report.ServerSeries.Intervals, reportIntervalPoint{At: seriesTestStart.Add(time.Duration(index) * time.Second), VUsers: 8, Phases: &reportPhaseValues{DNS: dns}})
+	}
+	report.ServerSeries.IntervalsTotal = count
+	html, _, rows := renderComputedSection(t, report, reportSectionPhasesTimeline)
+	if !csvHasRow(rows, reportSectionPhasesTimeline, "dns", "avg_ms", "10") || !csvHasRow(rows, reportSectionPhasesTimeline, "dns", "peak_ms", "91") || !strings.Contains(html, "The charts draw 720 points") {
+		t.Fatalf("phases: %s %v", html, rows)
+	}
+	specs := reportSeriesSectionChartSpecs(reportSectionPhasesTimeline, report, nil)
+	if len(specs) != 1 || len(specs[0].Series[0].Values) != reportSeriesMaxPoints {
+		t.Fatalf("chart = %+v", specs)
+	}
+	// The collector keeps an even sample past its limit, never peaks only.
+	collector := reportIntervalCollector{limit: 4}
+	for index := range 10 {
+		collector.add(IntervalSummaryRecord{Timestamp: seriesTestStart.Add(time.Duration(index) * time.Second), ActiveVUsers: int64(index)})
+	}
+	if collector.total != 10 || collector.stride != 4 || len(collector.points) != 3 || collector.points[1].VUsers != 4 || collector.points[2].VUsers != 8 {
+		t.Fatalf("collector = %+v", collector)
+	}
+}
+
+// TestReportServerSeriesFollowTheIntervalScope: a scoped report's server
+// sections read only the scope's intervals and resource samples, and say
+// which scope they show instead of "the whole run".
+func TestReportServerSeriesFollowTheIntervalScope(t *testing.T) {
+	server, store := baselineTestServer(t)
+	comparisonArchiveFixture(t, server, store, "native", 100, 100)
+	record := server.runner.archives["native"]
+	base, err := server.archiveReadCaches().cachedRunArchiveReport(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
+	from, to := start.Add(60*time.Second), start.Add(90*time.Second)
+	scope, message := parseArchiveIntervalScopeQuery(url.Values{"from": {from.Format(time.RFC3339)}, "to": {to.Format(time.RFC3339)}})
+	if message != "" {
+		t.Fatal(message)
+	}
+	report, err := buildScopedRunArchiveReport(context.Background(), record, base, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, err := normalizeReportDefinitionShape(ReportDefinition{Name: "Scoped", BaseProfile: "engineer", Blocks: []ReportBlockRef{{ID: "b1", Block: "card.infrastructure_timeline"}, {ID: "b2", Block: "card.load_impact"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := reportProfileForDefinition(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.attachReportServerSeries(context.Background(), record, report, profile)
+	series := report.ServerSeries
+	if series == nil || len(series.Intervals) == 0 || len(series.Resources) == 0 {
+		t.Fatalf("series = %+v", series)
+	}
+	for _, point := range series.Intervals {
+		if point.At.Before(from) || point.At.After(to) {
+			t.Fatalf("interval %v is outside the scope", point.At)
+		}
+	}
+	for _, sample := range series.Resources {
+		if sample.Timestamp.Before(from) || sample.Timestamp.After(to) {
+			t.Fatalf("resource sample %v is outside the scope", sample.Timestamp)
+		}
+	}
+	if series.IntervalsTotal >= int(record.IntervalSummaryCount) || series.ResourcesTotal >= int(record.ResourceSampleCount) {
+		t.Fatalf("scope read %d intervals and %d samples of %d and %d", series.IntervalsTotal, series.ResourcesTotal, record.IntervalSummaryCount, record.ResourceSampleCount)
+	}
+	html, _, _ := renderSeriesBlock(t, report, "card.infrastructure_timeline", reportSectionInfrastructure, nil)
+	if strings.Contains(html, "Window: the whole run.") || !strings.Contains(html, "Window: the report&#39;s interval scope, 12:01:00–12:01:30 UTC.") {
+		t.Fatalf("scope not stated: %s", html)
+	}
+	if !strings.Contains(html, "Resource samples are whole load generators") {
+		t.Fatalf("resource dimension note missing: %s", html)
 	}
 }
 

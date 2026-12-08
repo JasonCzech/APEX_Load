@@ -347,6 +347,9 @@ func normalizeReportBlockView(view ReportBlockView, spec reportBlockSpec) (*Repo
 			if window.FromMs < 0 || window.FromMs >= window.ToMs {
 				return nil, fmt.Errorf("view.window absolute needs 0 <= from_ms < to_ms")
 			}
+			if window.ToMs > reportViewWindowMaxMs {
+				return nil, fmt.Errorf("view.window to_ms must be at most %d (366 days)", reportViewWindowMaxMs)
+			}
 		default:
 			return nil, fmt.Errorf("view.window mode %q is not full, steady or absolute", view.Window.Mode)
 		}

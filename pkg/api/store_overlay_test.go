@@ -3388,13 +3388,13 @@ func (o *sqliteStoreOverlay) FinishReplayArtifactCleanup(a0 context.Context, a1 
 	return o.base().FinishReplayArtifactCleanup(a0, a1, a2, a3)
 }
 
-func (o *sqliteStoreOverlay) FinishReportAutoOutput(a0 string, a1 string, a2 string, a3 string, a4 string, a5 string) error {
+func (o *sqliteStoreOverlay) FinishReportAutoOutput(a0 string, a1 string, a2 string, a3 int, a4 string, a5 string, a6 string) error {
 	if fake, ok := o.fake.(interface {
-		FinishReportAutoOutput(string, string, string, string, string, string) error
+		FinishReportAutoOutput(string, string, string, int, string, string, string) error
 	}); ok {
-		return fake.FinishReportAutoOutput(a0, a1, a2, a3, a4, a5)
+		return fake.FinishReportAutoOutput(a0, a1, a2, a3, a4, a5, a6)
 	}
-	return o.base().FinishReportAutoOutput(a0, a1, a2, a3, a4, a5)
+	return o.base().FinishReportAutoOutput(a0, a1, a2, a3, a4, a5, a6)
 }
 
 func (o *sqliteStoreOverlay) FinishTelemetryNotificationDelivery(a0 context.Context, a1 storage.TelemetryNotificationDelivery, a2 string, a3 time.Time) (bool, error) {

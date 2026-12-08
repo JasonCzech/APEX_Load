@@ -16,6 +16,7 @@ import {
 } from '../../rca/rcaModel'
 import { formatNumber } from '../runReportModel'
 import { finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
+import { unfilteredNote } from './filterScope'
 import { REPORT_LIMITS, type BlockContext, type BlockSnapshot, type ReportBlock, type SnapshotFact } from './types'
 
 /**
@@ -90,6 +91,8 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     snapshotFact('Anomalies', formatNumber(assessment.anomalies.length, 0)),
   ]
   const notes = [explanation(assessment), ...assessment.validity.reasons]
+  const unfiltered = unfilteredNote(ctx, 'the root-cause analysis')
+  if (unfiltered) notes.unshift(unfiltered)
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
   const hypotheses = snapshotTable(
     [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }],

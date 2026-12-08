@@ -3,6 +3,8 @@ import { runShapeHistory, runShapePoints, runShapeStagesFromHistory, sustainedBr
 import { formatElapsed, formatMetric, metricLabel } from '../metricVocabulary'
 import type { TimelineBreachWindow } from '../runReportModel'
 import { captureStageFigures, finishSnapshot, snapshotFact, snapshotTable, truncationNote, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
+import { historyScope, windowLead } from './filterScope'
+import { runShapeHistoryAvailable } from './availability'
 import type { BlockContext, BlockSnapshot, ReportBlock, ReportBlockView } from './types'
 import { pickWindowView, resolveWindow, windowFromDefinition, windowHistory, windowToDefinition, type ResolvedWindow, type WindowView } from './verdictPerformanceWindow'
 
@@ -100,7 +102,8 @@ export async function snapshotRunShape(ctx: BlockContext, view: RunShapeBlockVie
     ? await captureStageFigures([{ svg, id: 'run-shape', title, alt: `${description} ${window.label}.`, legend }], options)
     : { figures: [], notes: [] }
   return finishSnapshot({
-    scope: `${window.label} · ${limitText}`,
+    // The page's history: the VUsers range and the selected items narrow it.
+    scope: [windowLead(window.label, historyScope(ctx).length > 0), ...historyScope(ctx), limitText].filter(Boolean).join(' · '),
     facts: [
       snapshotFact('Limit', limit !== undefined ? `${metricLabel(metricId, 'tile')} ${formatMetric(metricId, limit)}` : 'None'),
       ...(limit !== undefined ? [snapshotFact('Sustained breaches', bands.length.toLocaleString('en-US'), bands.length ? 'bad' : 'good')] : []),
@@ -121,7 +124,7 @@ export const runShapeBlock: ReportBlock<RunShapeBlockView> = {
     return window ? { window } : undefined
   },
   fromDefinitionView: (view: ReportBlockView | undefined) => windowFromDefinition(view),
-  available: ctx => runShapePoints(ctx.history, 'p95').length > 0,
+  available: ctx => runShapeHistoryAvailable(ctx.history),
   snapshot: (ctx, view, host, options) => snapshotRunShape(ctx, view, host, options),
   loadStage: () => import('./RunShapeStage'),
 }

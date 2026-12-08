@@ -8,9 +8,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+// reportTestUnknownTemplateID is a template id the project does not list;
+// the fake controller answers 404 for it.
+const reportTestUnknownTemplateID = "6f1c2f3e-9a4b-4c1d-8e2f-0a1b2c3d4e5f"
 
 // reportTestServer serves a run in project p1, the definitions list and the
 // report routes, recording every request.
@@ -27,13 +32,20 @@ func reportTestServer(t *testing.T, notCaptured string, requests *[]*http.Reques
 				http.Error(w, `{"error":"project_id is required"}`, http.StatusBadRequest)
 				return
 			}
+			// The shape of pkg/api ReportDefinitionsResponse: built-ins under
+			// definitions, each template under templates wrapping its
+			// definition.
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"catalog_version":"abc","definitions":[` +
-				`{"id":"builtin:engineer","name":"Engineer","base_profile":"engineer","blocks":[{"block":"section.verdict"}]},` +
-				`{"id":"t-1","name":"Weekly Review","base_profile":"executive","blocks":[{"block":"card.timeline"},{"block":"card.exemplars","hidden":true}]},` +
-				`{"id":"t-2","name":"Duplicate","base_profile":"engineer","blocks":[]},` +
-				`{"id":"t-3","name":"duplicate","base_profile":"engineer","blocks":[]}]}`))
+			_, _ = w.Write([]byte(`{"catalog_version":"abc","template_limit":50,"definitions":[` +
+				`{"id":"builtin:engineer","name":"Engineer","base_profile":"engineer","blocks":[{"block":"section.verdict"}]}],"templates":[` +
+				`{"project_id":"p1","revision":3,"definition":{"id":"t-1","name":"Weekly Review","base_profile":"executive","blocks":[{"block":"card.timeline"},{"block":"card.exemplars","hidden":true}]}},` +
+				`{"project_id":"p1","revision":1,"definition":{"id":"t-2","name":"Duplicate","base_profile":"engineer","blocks":[]}},` +
+				`{"project_id":"p1","revision":1,"definition":{"id":"t-3","name":"duplicate","base_profile":"engineer","blocks":[]}}]}`))
 		case strings.HasSuffix(r.URL.Path, "/report") || strings.HasSuffix(r.URL.Path, "/archive/report"):
+			if r.URL.Query().Get("definition") == reportTestUnknownTemplateID {
+				http.Error(w, `{"error":"report definition not found"}`, http.StatusNotFound)
+				return
+			}
 			if r.URL.Query().Get("definition") != "" {
 				w.Header().Set("X-Report-Not-Captured", notCaptured)
 			}
@@ -102,7 +114,7 @@ func TestReportExportCommandBuildsRequest(t *testing.T) {
 
 func TestReportExportWarnsOnNotCapturedBlocks(t *testing.T) {
 	var requests []*http.Request
-	header := url.QueryEscape("Trace exemplars") + "," + url.QueryEscape("Iteration replay, step 2")
+	header := url.PathEscape("Trace exemplars") + "," + url.PathEscape("Iteration replay, step 2")
 	server := reportTestServer(t, header, &requests)
 	var out, errOut bytes.Buffer
 	args := []string{"export", "run-1", "--api", server.URL, "--definition", "builtin:engineer", "--format", "pdf", "-o", filepath.Join(t.TempDir(), "r.pdf")}
@@ -124,6 +136,10 @@ func TestReportExportWarnsOnNotCapturedBlocks(t *testing.T) {
 	if got := decodeReportNotCaptured(" , a%2Cb ,%E2%80%94,"); len(got) != 2 || got[0] != "a,b" || got[1] != "—" {
 		t.Fatalf("decode = %q", got)
 	}
+	// URI-component encoding: %20 is a space and a literal "+" stays.
+	if got := decodeReportNotCaptured("Trace%20exemplars,C%2B%2B%20view,+3%20more"); len(got) != 3 || got[0] != "Trace exemplars" || got[1] != "C++ view" || got[2] != "+3 more" {
+		t.Fatalf("decode = %q", got)
+	}
 }
 
 func TestReportExportRejectsDefinitionAndProfileTogether(t *testing.T) {
@@ -140,6 +156,7 @@ func TestReportExportRejectsDefinitionAndProfileTogether(t *testing.T) {
 		{[]string{"export", "--format", "pdf"}, "usage:", exitCodeUsageOrConfiguration},
 		{[]string{"export", "run-1", "--definition", "DUPLICATE", "--format", "pdf"}, `matches 2 report definitions (t-2, t-3)`, exitCodeUsageOrConfiguration},
 		{[]string{"export", "run-1", "--definition", "missing", "--format", "pdf"}, `no report definition in project p1`, exitCodeUsageOrConfiguration},
+		{[]string{"export", "run-1", "--definition", "builtin:nope", "--format", "pdf"}, `"builtin:nope" is not a built-in report definition (built-ins: builtin:engineer)`, exitCodeUsageOrConfiguration},
 		{[]string{"export", "unknown-run", "--definition", "weekly review", "--format", "pdf"}, "404", exitCodeControllerOrTransport},
 		{[]string{"frobnicate"}, "unknown report command", exitCodeUsageOrConfiguration},
 	}
@@ -169,13 +186,92 @@ func TestReportDefinitionsCommandListsProject(t *testing.T) {
 	if code := executeReportCommand(context.Background(), []string{"definitions", "--project", "p1", "--api", server.URL}, &out, &errOut); code != exitCodeSuccess {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), "t-1\tWeekly Review\texecutive\t1 blocks\n") {
-		t.Fatalf("stdout %q", out.String())
+	// Built-ins and the project's templates, each marked.
+	for _, want := range []string{"builtin:engineer\tEngineer\tbuilt-in\tengineer\t1 blocks\n", "t-1\tWeekly Review\ttemplate\texecutive\t1 blocks\n", "t-3\tduplicate\ttemplate\tengineer\t0 blocks\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("stdout %q lacks %q", out.String(), want)
+		}
+	}
+	out.Reset()
+	if code := executeReportCommand(context.Background(), []string{"definitions", "--project", "p1", "--format", "json", "--api", server.URL}, &out, &errOut); code != exitCodeSuccess || !strings.Contains(out.String(), `"kind": "template"`) || !strings.Contains(out.String(), `"revision": 3`) {
+		t.Fatalf("json: exit %d %s", code, out.String())
 	}
 	if code := executeReportCommand(context.Background(), []string{"definitions", "--api", server.URL}, &out, &errOut); code != exitCodeUsageOrConfiguration {
 		t.Fatalf("missing --project: exit %d", code)
 	}
 	if handler, ok := apexctlCommandHandlers["report"]; !ok || handler == nil {
 		t.Fatal("apexctl report is not wired into apexctlCommandHandlers")
+	}
+}
+
+// TestReportExportResolvesRealTemplateShape: a project template, listed
+// under templates (wrapping its definition), resolves by name and by id;
+// a built-in id is matched ignoring case.
+func TestReportExportResolvesRealTemplateShape(t *testing.T) {
+	cases := map[string]string{"Weekly Review": "t-1", "t-1": "t-1", "BUILTIN:Engineer": "builtin:engineer"}
+	for wanted, wantID := range cases {
+		var requests []*http.Request
+		server := reportTestServer(t, "", &requests)
+		var out, errOut bytes.Buffer
+		args := []string{"export", "run-1", "--api", server.URL, "--definition", wanted, "--format", "pdf", "-o", filepath.Join(t.TempDir(), "r.pdf")}
+		if code := executeReportCommand(context.Background(), args, &out, &errOut); code != exitCodeSuccess {
+			t.Errorf("--definition %q: exit %d: %s", wanted, code, errOut.String())
+			continue
+		}
+		if got := requests[len(requests)-1].URL.Query().Get("definition"); got != wantID {
+			t.Errorf("--definition %q sent %q, want %q", wanted, got, wantID)
+		}
+	}
+}
+
+// TestReportExportPassesUnlistedTemplateIDToController: a template id the
+// project does not list goes to the controller, whose 404 is the answer
+// (exit 3).
+func TestReportExportPassesUnlistedTemplateIDToController(t *testing.T) {
+	var requests []*http.Request
+	server := reportTestServer(t, "", &requests)
+	var out, errOut bytes.Buffer
+	args := []string{"export", "run-1", "--api", server.URL, "--definition", reportTestUnknownTemplateID, "--format", "pdf", "-o", filepath.Join(t.TempDir(), "r.pdf")}
+	if code := executeReportCommand(context.Background(), args, &out, &errOut); code != exitCodeControllerOrTransport || !strings.Contains(errOut.String(), "404") {
+		t.Fatalf("exit %d, stderr %q", code, errOut.String())
+	}
+	if got := requests[len(requests)-1].URL.Query().Get("definition"); got != reportTestUnknownTemplateID {
+		t.Fatalf("last request %s", requests[len(requests)-1].URL)
+	}
+}
+
+// TestReportExportWriteFailureAndFileMode: a report that cannot be written
+// locally exits 3 (not usage), and a written report is readable by others
+// as the umask allows (0644 under the usual 022), not 0600.
+func TestReportExportWriteFailureAndFileMode(t *testing.T) {
+	var requests []*http.Request
+	server := reportTestServer(t, "", &requests)
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "file")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	args := []string{"export", "run-1", "--api", server.URL, "--definition", "builtin:engineer", "--format", "pdf", "-o", filepath.Join(blocker, "r.pdf")}
+	if code := executeReportCommand(context.Background(), args, &out, &errOut); code != exitCodeControllerOrTransport {
+		t.Fatalf("write failure: exit %d, stderr %q", code, errOut.String())
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	output := filepath.Join(dir, "r.pdf")
+	args[len(args)-1] = output
+	if code := executeReportCommand(context.Background(), args, &out, &errOut); code != exitCodeSuccess {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	info, err := os.Stat(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode&0o044 == 0 || mode&0o022 != 0 {
+		t.Fatalf("mode %v, want 0644 less the umask", mode)
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join(dir, ".apexload-report-*.tmp")); len(leftovers) != 0 {
+		t.Fatalf("temporary files left: %v", leftovers)
 	}
 }

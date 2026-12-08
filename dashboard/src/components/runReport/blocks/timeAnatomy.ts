@@ -29,6 +29,7 @@ import {
   type AggregateStatistic,
   type AnatomyPhaseKey,
 } from '../timeAnatomyModel'
+import { reportScope, scopeLead } from './filterScope'
 import { DRILLDOWN_ROW_CAP, finishSnapshot, snapshotFact, snapshotTable } from './stageCapture'
 import { pickSelectedTransactionView, selectedTransactionFromDefinition, selectedTransactionToDefinition, type SelectedTransactionView } from './timeErrorsView'
 import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFact, SnapshotTable } from './types'
@@ -130,17 +131,20 @@ export async function snapshotTimeAnatomy(ctx: BlockContext, view: TimeAnatomyBl
   if (!anatomy) throw new Error('the run recorded no time anatomy')
   const wanted = view.selected ?? ctx.selectedTransaction ?? undefined
   const { entry, matchedSelection } = pickAnatomyTransaction(anatomy, wanted)
-  if (!entry) return finishSnapshot({ scope: 'Whole run', facts: [snapshotFact('Where the time goes', EMPTY_TRANSACTIONS_COPY)] })
+  // One transaction's anatomy: the slice narrows it; the selected items only choose which.
+  const filtered = reportScope(ctx, { slice: true })
+  const lead = scopeLead(filtered.parts)
+  if (!entry) return finishSnapshot({ scope: lead, notes: filtered.notes, facts: [snapshotFact('Where the time goes', EMPTY_TRANSACTIONS_COPY)] })
 
   const lens = ctx.reportLens
   const statistic = anatomyStatistic(ctx)
-  const notes: string[] = []
+  const notes: string[] = [...filtered.notes]
   if (wanted && !matchedSelection) notes.push(selectionNote(entry.name))
   notes.push(...truncationNotices(anatomy, entry))
   const joined = entry.joined_instances > 0
   const facts = durationFacts(entry)
   const tables: Array<SnapshotTable | undefined> = []
-  let scope = `Whole run · ${entry.name}`
+  let scope = `${lead} · ${entry.name}`
   if (!joined) notes.push(notJoinedCopy(entry))
   else {
     if (entry.tail) {

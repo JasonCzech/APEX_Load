@@ -5,6 +5,7 @@ import { executionFacts, executionLoadPlan, executionLoadPoints, executionObserv
 import { formatElapsed } from '../metricVocabulary'
 import type { FigureLegendItem } from './captureFigure'
 import { captureStageFigures, DRILLDOWN_ROW_CAP, finishSnapshot, snapshotFact, snapshotTable, truncationNote, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
+import { historyScope, scopeLead } from './filterScope'
 import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFact, SnapshotFigure } from './types'
 
 /**
@@ -175,7 +176,7 @@ export async function snapshotPlannedObservedLoad(ctx: BlockContext, host: HTMLE
   if (truncated) notes.push(truncationNote(table?.rows.length ?? 0, truncated, 'in the chart'))
 
   return finishSnapshot({
-    scope: `Whole run · elapsed time from the run start${truncated ? ` · first ${DRILLDOWN_ROW_CAP} of ${rows.length.toLocaleString('en-US')} phases` : ''}`,
+    scope: `${scopeLead(historyScope(ctx, { items: !ctx.recordedHistory, groups: true }))} · elapsed time from the run start${truncated ? ` · first ${DRILLDOWN_ROW_CAP} of ${rows.length.toLocaleString('en-US')} phases` : ''}`,
     facts,
     tables: [table],
     figures,

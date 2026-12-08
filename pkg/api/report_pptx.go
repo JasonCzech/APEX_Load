@@ -27,9 +27,9 @@ const pptxContentType = "application/vnd.openxmlformats-officedocument.presentat
 const (
 	// pptxTableRowsPerSlide is where a long table continues on a new slide.
 	pptxTableRowsPerSlide = 12
-	// pptxMaxTableSlidesPerBlock bounds one block's table slides; the rest
-	// of its rows are in the CSV export, as the last slide says.
-	pptxMaxTableSlidesPerBlock = 8
+	// pptxMaxTableSlidesPerTable bounds one table's slides; the last
+	// slide says where the rest of its rows are (pptxTableRestSentence).
+	pptxMaxTableSlidesPerTable = 8
 	// pptxMaxTableColumns and pptxMaxCellRunes keep a table on its slide.
 	pptxMaxTableColumns = 12
 	pptxMaxCellRunes    = 200
@@ -61,6 +61,23 @@ type pptxTable struct {
 	Columns []string
 	Numeric []bool
 	Rows    [][]string
+	// Captured marks a captured snapshot's table, whose rows are in no
+	// export; a server section's table rows are its CSV rows.
+	Captured bool
+}
+
+func pptxCount(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
+}
+
+func pptxIsAre(n int) string {
+	if n == 1 {
+		return "is"
+	}
+	return "are"
 }
 
 // pptxBlock is one block of the document before it is cut into slides.
@@ -89,18 +106,33 @@ type pptxSlide struct {
 
 // writeReportPPTX renders the profile's document as a PowerPoint deck.
 func writeReportPPTX(report *RunArchiveReport, writer io.Writer, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) error {
+	_, err := writeReportPPTXNotCaptured(report, writer, profile, annotations, manifest)
+	return err
+}
+
+// writeReportPPTXNotCaptured renders the deck and returns its "Not
+// captured" list, so a caller setting the header does not build the
+// render data a second time.
+func writeReportPPTXNotCaptured(report *RunArchiveReport, writer io.Writer, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) ([]string, error) {
 	if report == nil || report.Manifest == nil {
-		return fmt.Errorf("archive report is incomplete")
+		return nil, fmt.Errorf("archive report is incomplete")
 	}
-	slides, err := buildPPTXSlides(report, profile, annotations, manifest)
+	slides, notCaptured, err := buildPPTXSlidesNotCaptured(report, profile, annotations, manifest)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return writePPTXPackage(writer, profile.Label+" report: "+reportRunName(report), slides)
+	return notCaptured, writePPTXPackage(writer, profile.Label+" report: "+reportRunName(report), slides)
 }
 
 // buildPPTXSlides lays the document out as slides.
 func buildPPTXSlides(report *RunArchiveReport, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) ([]pptxSlide, error) {
+	slides, _, err := buildPPTXSlidesNotCaptured(report, profile, annotations, manifest)
+	return slides, err
+}
+
+// buildPPTXSlidesNotCaptured lays the document out as slides and returns
+// the blocks it lists as not captured.
+func buildPPTXSlidesNotCaptured(report *RunArchiveReport, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) ([]pptxSlide, []string, error) {
 	data := buildRunArchiveReportRenderData(report, profile, annotations, manifest)
 	location := reportTimeLocation(report)
 	lead := []string{
@@ -124,14 +156,26 @@ func buildPPTXSlides(report *RunArchiveReport, profile RunArchiveReportProfile, 
 	for _, section := range sections {
 		block, err := pptxBlockForSection(section, report, profile, &data)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		slides = append(slides, pptxSlidesForBlock(block)...)
 	}
-	if len(notCaptured) > 0 {
-		slides = append(slides, pptxSlide{Title: "Not captured for this run", Scope: "These blocks have no rendering for this run, or the run produced nothing for them.", Lines: notCaptured})
+	slides = append(slides, pptxNotCapturedSlides(notCaptured)...)
+	return slides, notCaptured, nil
+}
+
+// pptxNotCapturedSlides lists the blocks not captured, pptxMaxLines a
+// slide, continuing on as many slides as the list needs.
+func pptxNotCapturedSlides(labels []string) []pptxSlide {
+	var slides []pptxSlide
+	for start := 0; start < len(labels); start += pptxMaxLines {
+		slide := pptxSlide{Title: "Not captured for this run", Scope: "These blocks have no rendering for this run, or the run produced nothing for them.", Lines: labels[start:min(start+pptxMaxLines, len(labels))]}
+		if start > 0 {
+			slide.Title += " (continued)"
+		}
+		slides = append(slides, slide)
 	}
-	return slides, nil
+	return slides
 }
 
 // pptxBlockForSection is one rendered section as a block: a captured
@@ -194,7 +238,7 @@ func pptxCapturedBlock(content pptxCapturedContent) pptxBlock {
 		block.Figures = append(block.Figures, figure.Document)
 	}
 	for _, table := range snap.Tables {
-		converted := pptxTable{Caption: table.Caption}
+		converted := pptxTable{Caption: table.Caption, Captured: true}
 		for _, column := range table.Columns {
 			converted.Columns = append(converted.Columns, column.Label)
 			converted.Numeric = append(converted.Numeric, column.Numeric)
@@ -212,6 +256,21 @@ func pptxCapturedBlock(content pptxCapturedContent) pptxBlock {
 		block.Facts = nil
 	}
 	return block
+}
+
+// pptxTableRestSentence says where a cut table's remaining rows are: a
+// server section's rows are its CSV rows; a captured snapshot's are in no
+// export, so the sentence only says they are not shown.
+func pptxTableRestSentence(table pptxTable, rest int) string {
+	what := pptxCount(rest, "more row", "more rows")
+	if table.Captured {
+		label := "this captured table"
+		if caption := strings.TrimSpace(table.Caption); caption != "" {
+			label = "the captured table " + strconv.Quote(caption)
+		}
+		return fmt.Sprintf("%s of %s %s not shown in the deck.", what, label, pptxIsAre(rest))
+	}
+	return fmt.Sprintf("%s %s in the CSV export.", what, pptxIsAre(rest))
 }
 
 // pptxSlidesForBlock cuts a block into slides: one per figure, then its
@@ -233,16 +292,20 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 		slide.Figure = &block.Figures[index]
 		slides = append(slides, slide)
 	}
-	tableSlides := 0
 	for _, table := range block.Tables {
-		if len(table.Columns) > pptxMaxTableColumns {
+		var dropped string
+		if extra := len(table.Columns) - pptxMaxTableColumns; extra > 0 {
 			table.Columns, table.Numeric = table.Columns[:pptxMaxTableColumns], table.Numeric[:min(len(table.Numeric), pptxMaxTableColumns)]
+			dropped = fmt.Sprintf(" %s beyond the first %d %s not shown.", pptxCount(extra, "column", "columns"), pptxMaxTableColumns, pptxIsAre(extra))
 		}
 		rows := table.Rows
+		tableSlides := 0
 		for start := 0; start < len(rows) || start == 0; start += pptxTableRowsPerSlide {
-			if tableSlides == pptxMaxTableSlidesPerBlock {
+			if tableSlides == pptxMaxTableSlidesPerTable {
+				// start > 0 here: the cap is per table, so a table that is
+				// cut always has rows left.
 				last := &slides[len(slides)-1]
-				last.Scope = strings.TrimSpace(last.Scope + fmt.Sprintf(" %d more rows are in the CSV export.", len(rows)-start))
+				last.Scope = strings.TrimSpace(last.Scope + " " + pptxTableRestSentence(table, len(rows)-start))
 				break
 			}
 			end := min(start+pptxTableRowsPerSlide, len(rows))
@@ -250,6 +313,9 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 			part.Rows = rows[start:end]
 			slide := next()
 			slide.Table = &part
+			if dropped != "" && tableSlides == 0 {
+				slide.Scope = strings.TrimSpace(slide.Scope + dropped)
+			}
 			slides = append(slides, slide)
 			tableSlides++
 			if len(rows) == 0 {

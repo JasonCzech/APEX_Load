@@ -1,6 +1,7 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import type { ReportFinding } from '../../../types'
+import type { DraftBaseProfile } from '../blocks/draftStore'
 import { BASE_PROFILE_LABELS } from './builderModel'
 import { firstNoteLine, summaryLabel, VERDICT_OPTIONS, type CommentaryField } from './commentaryModel'
 import type { ReportCommentaryState } from './useReportCommentary'
@@ -20,11 +21,30 @@ const FINDING_TEXT: ReadonlyArray<{ key: 'observed' | 'evidence' | 'root_cause' 
 
 const VIEWER_COMMENTARY_REASON = 'Only editors of this project change the commentary. It prints as saved.'
 
+const AUDIENCES: readonly DraftBaseProfile[] = ['executive', 'engineer', 'audit']
+
 /** The curated findings (F-0n): empty keeps the findings derived from the run. */
 function FindingsEditor({ commentary }: { commentary: ReportCommentaryState }) {
   const { findings } = commentary.value
+  const rootRef = useRef<HTMLDivElement>(null)
+  const addRef = useRef<HTMLButtonElement>(null)
+  // A removed finding's focus moves to the finding now in its place, the one
+  // before it, or "Add finding" when none is left.
+  const focusAfterRemove = useRef<number | null>(null)
+  useEffect(() => {
+    const index = focusAfterRemove.current
+    if (index === null) return
+    focusAfterRemove.current = null
+    const titles = rootRef.current?.querySelectorAll<HTMLInputElement>('input[data-finding-title]') ?? []
+    const target = titles.length ? titles[Math.min(index, titles.length - 1)] : addRef.current
+    target?.focus()
+  }, [findings.length])
+  const remove = (index: number) => {
+    focusAfterRemove.current = index
+    commentary.removeFinding(index)
+  }
   return (
-    <div className="rb-findings">
+    <div ref={rootRef} className="rb-findings">
       <span className="rb-commentary-label">Findings</span>
       <p className="rb-muted">Leave empty to use the findings derived from the run. Entries you add replace that list; ids are filled in when saved.</p>
       {findings.map((finding, index) => {
@@ -33,11 +53,11 @@ function FindingsEditor({ commentary }: { commentary: ReportCommentaryState }) {
           <div key={index} className="rb-finding" data-testid="report-commentary-finding">
             <div className="rb-finding-head">
               <span className="rb-finding-id">{finding.id || `F-${String(number).padStart(2, '0')}`}</span>
-              <input type="text" aria-label={`Finding ${number} title`} placeholder="Finding title" value={finding.title} onChange={event => commentary.updateFinding(index, { title: event.currentTarget.value })} />
+              <input type="text" data-finding-title aria-label={`Finding ${number} title`} placeholder="Finding title" value={finding.title} onChange={event => commentary.updateFinding(index, { title: event.currentTarget.value })} />
               <select aria-label={`Finding ${number} severity`} value={finding.severity} onChange={event => commentary.updateFinding(index, { severity: event.currentTarget.value as ReportFinding['severity'] })}>
                 {SEVERITIES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
-              <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove finding ${number}`} onClick={() => commentary.removeFinding(index)}>Remove</button>
+              <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove finding ${number}`} onClick={() => remove(index)}>Remove</button>
             </div>
             {FINDING_TEXT.map(field => (
               <label key={field.key}>
@@ -48,7 +68,7 @@ function FindingsEditor({ commentary }: { commentary: ReportCommentaryState }) {
           </div>
         )
       })}
-      <button type="button" className="btn btn-secondary btn-sm" onClick={() => commentary.addFinding()}>Add finding</button>
+      <button ref={addRef} type="button" className="btn btn-secondary btn-sm" onClick={() => commentary.addFinding()}>Add finding</button>
     </div>
   )
 }
@@ -60,7 +80,7 @@ function FieldEditor({ field, commentary }: { field: CommentaryField; commentary
   if (field === 'narrative') {
     return (
       <label>
-        {summaryLabel(commentary.profile)}
+        {summaryLabel(commentary.profile ?? 'executive')}
         <textarea rows={4} value={value.executive_narrative} placeholder="Summarize the outcome of this run for the readers of this report." onChange={event => commentary.update({ executive_narrative: event.currentTarget.value })} />
       </label>
     )
@@ -92,11 +112,14 @@ function FieldEditor({ field, commentary }: { field: CommentaryField; commentary
   )
 }
 
-/** The commentary a block's server section prints, edited beside the block in the tray. */
-export function BlockCommentary({ fields, commentary, canSave }: { fields: readonly CommentaryField[]; commentary: ReportCommentaryState; canSave: boolean }) {
+/**
+ * The commentary a block's server section prints, edited beside the block in
+ * the tray. `reasonId` names the text saying why a viewer cannot edit it.
+ */
+export function BlockCommentary({ fields, commentary, canSave, reasonId }: { fields: readonly CommentaryField[]; commentary: ReportCommentaryState; canSave: boolean; reasonId?: string }) {
   if (!fields.length || !commentary.loaded) return null
   return (
-    <fieldset className="rb-commentary" disabled={!canSave || commentary.saving} data-testid="report-block-commentary">
+    <fieldset className="rb-commentary" disabled={!canSave || commentary.saving} aria-describedby={canSave ? undefined : reasonId} data-testid="report-block-commentary">
       <legend>Commentary printed in this block</legend>
       {fields.map(field => <FieldEditor key={field} field={field} commentary={commentary} />)}
     </fieldset>
@@ -121,7 +144,7 @@ function NotesSource({ commentary }: { commentary: ReportCommentaryState }) {
       </label>
       {note && <p className="rb-note-preview">{note.body}</p>}
       <span className="rb-template-actions">
-        <button type="button" className="btn btn-secondary btn-sm" disabled={!note} onClick={() => note && commentary.appendNote(note, 'narrative')}>Append to {summaryLabel(commentary.profile)}</button>
+        <button type="button" className="btn btn-secondary btn-sm" disabled={!note} onClick={() => note && commentary.appendNote(note, 'narrative')}>Append to {summaryLabel(commentary.profile ?? 'executive')}</button>
         <button type="button" className="btn btn-secondary btn-sm" disabled={!note} onClick={() => note && commentary.noteToFinding(note)}>Convert to info finding</button>
       </span>
       {commentary.sections.length > 0 && (
@@ -137,16 +160,49 @@ function NotesSource({ commentary }: { commentary: ReportCommentaryState }) {
 }
 
 /**
- * The report's own commentary (EX6.2): its title and author, the save state,
- * and any commentary no block shown in this report prints.
+ * The report's own commentary (EX6.2): the audience it belongs to (chosen
+ * apart from the report's base), its title and author, the save state, and
+ * any commentary no block shown in this report prints. Commentary of another
+ * audience than the report's base is edited here whole: this report does not
+ * print it.
  */
-export function CommentaryHeader({ commentary, unplaced, canSave }: { commentary: ReportCommentaryState; unplaced: readonly CommentaryField[]; canSave: boolean }) {
-  const reasonId = useId()
-  const audience = BASE_PROFILE_LABELS[commentary.profile]
+export function CommentaryHeader({ commentary, unplaced, canSave, reportBase, reasonId, audienceDisabled, onAudienceChange, onUseAsBase }: {
+  commentary: ReportCommentaryState
+  unplaced: readonly CommentaryField[]
+  canSave: boolean
+  /** The draft's base profile: the audience whose commentary the report prints. */
+  reportBase: DraftBaseProfile
+  /** The id of the viewer reason, shared with the blocks' commentary. */
+  reasonId: string
+  /** The audience cannot change now (a compose in flight). */
+  audienceDisabled?: boolean
+  onAudienceChange: (profile: DraftBaseProfile) => void
+  /** Builds the report on the commentary's audience, keeping its blocks. */
+  onUseAsBase: () => void
+}) {
+  const saveHintId = useId()
+  const profile = commentary.profile
+  const audience = profile ? BASE_PROFILE_LABELS[profile] : ''
+  const baseLabel = BASE_PROFILE_LABELS[reportBase]
+  const otherAudience = profile !== null && profile !== reportBase
   const disabled = !canSave || commentary.saving || !commentary.loaded
+  const saveHint = commentary.saving || commentary.dirty ? '' : 'Nothing to save: the commentary is as saved.'
   return (
     <section className="rb-commentary-header" aria-label="Report commentary" data-testid="report-commentary">
-      <h3>{audience} commentary</h3>
+      <h3>{audience ? `${audience} commentary` : 'Commentary'}</h3>
+      <label className="rb-commentary-audience">
+        Commentary for
+        <select value={profile ?? ''} disabled={!profile || commentary.saving || audienceDisabled} onChange={event => onAudienceChange(event.currentTarget.value as DraftBaseProfile)}>
+          {!profile && <option value="">Choosing…</option>}
+          {AUDIENCES.map(item => <option key={item} value={item}>{BASE_PROFILE_LABELS[item]}{item === reportBase ? ' (this report)' : ''}</option>)}
+        </select>
+      </label>
+      {otherAudience && (
+        <div className="rb-commentary-other" role="note">
+          <p className="rb-muted">This report is built on the {baseLabel} base and prints the {baseLabel} commentary. The {audience} commentary is saved here and printed by the standard {audience} export.</p>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={audienceDisabled} onClick={onUseAsBase}>Build this report for {audience}</button>
+        </div>
+      )}
       {commentary.loadError && (
         <p className="rb-error" role="alert">
           {commentary.loadError}{' '}
@@ -165,13 +221,15 @@ export function CommentaryHeader({ commentary, unplaced, canSave }: { commentary
             Prepared by
             <input type="text" value={commentary.value.prepared_by} placeholder="Analyst name" onChange={event => commentary.update({ prepared_by: event.currentTarget.value })} />
           </label>
-          {unplaced.length > 0 && (
-            <details className="rb-commentary-unplaced">
-              <summary>Commentary no shown block prints ({unplaced.length})</summary>
-              <p className="rb-muted">Saved with the {audience} commentary and printed by the standard {audience} export; this report prints it only if you add the block that holds it.</p>
-              {unplaced.map(field => <FieldEditor key={field} field={field} commentary={commentary} />)}
-            </details>
-          )}
+          {otherAudience
+            ? unplaced.map(field => <FieldEditor key={field} field={field} commentary={commentary} />)
+            : unplaced.length > 0 && (
+              <details className="rb-commentary-unplaced">
+                <summary>Commentary no shown block prints ({unplaced.length})</summary>
+                <p className="rb-muted">Saved with the {audience} commentary and printed by the standard {audience} export; this report prints it only if you add the block that holds it.</p>
+                {unplaced.map(field => <FieldEditor key={field} field={field} commentary={commentary} />)}
+              </details>
+            )}
           {canSave && (
             <details className="rb-commentary-notes">
               <summary>Insert from test notes</summary>
@@ -183,9 +241,10 @@ export function CommentaryHeader({ commentary, unplaced, canSave }: { commentary
       {!canSave && <p id={reasonId} className="rb-muted" role="note">{VIEWER_COMMENTARY_REASON}</p>}
       {canSave && commentary.loaded && (
         <div className="rb-commentary-actions">
-          <button type="button" className="btn btn-primary btn-sm" disabled={!commentary.dirty || commentary.saving} onClick={() => void commentary.save()}>
+          <button type="button" className="btn btn-primary btn-sm" disabled={!commentary.dirty || commentary.saving} aria-describedby={saveHint ? saveHintId : undefined} onClick={() => void commentary.save()}>
             {commentary.saving ? 'Saving…' : 'Save commentary'}
           </button>
+          {saveHint && <span id={saveHintId} className="sr-only">{saveHint}</span>}
           {commentary.conflict && <button type="button" className="btn btn-secondary btn-sm" onClick={() => void commentary.reload()}>Reload commentary</button>}
           <span className="rb-muted" role="status">
             {commentary.dirty ? 'Unsaved commentary. Preview and downloads save it first.' : commentary.status || (commentary.updatedBy ? `Last edited by ${commentary.updatedBy}.` : '')}

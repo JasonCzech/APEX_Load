@@ -60,6 +60,33 @@ describe('exemplar scatter block', () => {
     expect(snapshot.scope).toBe('Window 0:00:05–0:02:00 from run start · Transaction: Checkout · first 50 of 60 samples, slowest first')
   })
 
+  it('asks for the Filters rail\'s selection, VUsers range and groups, as the page hands them to the card', async () => {
+    mocks.get.mockResolvedValue(page([exemplar(1), exemplar(2, { name: 'Login' })]))
+    const filters = {
+      selected: ['Checkout', 'Login'],
+      all: ['Checkout', 'Login', 'Search'],
+      groups: ['Buyers'],
+      allGroups: ['Buyers', 'Browsers'],
+      groupsOf: () => ['Other'],
+      displayName: (name: string) => name,
+      vusersMin: 10,
+      vusersMax: 40,
+    }
+    const ctx = context({}, { api: { getTestArchiveExemplars: mocks.get }, filters })
+    // The page: no Events filter name, so the card gets the rail's selection.
+    const view = exemplarScatterBlock.pickView({ tx: ['Checkout', 'Login'], names: ['Checkout', 'Login'] })
+    expect(view).toEqual({ names: ['Checkout', 'Login'] })
+    const host = await mount(<ExemplarScatterStage ctx={ctx} view={view} />)
+    await settle()
+    const snapshot = await snapshotExemplarScatter(ctx, view, host, { capture: fakeCapture })
+    const query = { population: 'transaction', names: ['Checkout', 'Login'], vusers_min: 10, vusers_max: 40, vuser_group: ['Buyers'], sort: 'duration_desc', limit: 1000, offset: 0 }
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+    for (const call of mocks.get.mock.calls) expect(call.slice(0, 2)).toEqual(['run-1', query])
+    expect(snapshot.scope).toBe('Selected transactions: Checkout, Login · VUsers 10–40 · VUser groups: Buyers · 2 samples, slowest first')
+    expect(exemplarScatterBlock.toDefinitionView(view)).toEqual({ transactions: ['Checkout', 'Login'] })
+    expect(exemplarScatterBlock.fromDefinitionView({ transactions: ['Checkout', 'Login'] })).toEqual(view)
+  })
+
   it('says when the run kept no exemplars, without failing the block', async () => {
     mocks.get.mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }))
     const ctx = context({}, { api: { getTestArchiveExemplars: mocks.get } })

@@ -94,7 +94,7 @@ describe('Latency distribution block', () => {
   it('asks for the page\'s scope and window, and captures the histogram with its bins and the coverage line in the scope', async () => {
     mocks.get.mockResolvedValue(distribution())
     const ctx = context()
-    const view = { tx: 'CSI_Inquiry', from: 60_000, to: 120_000 }
+    const view = { tx: ['CSI_Inquiry'], from: 60_000, to: 120_000 }
     await stage(ctx, view)
     const snapshot = await snapshotLatencyDistribution(ctx, view, container, { capture: fakeCapture })
     // The snapshot and the stage's card ask the same question.
@@ -129,14 +129,53 @@ describe('Latency distribution block', () => {
     expect(snapshot.figures).toEqual([])
   })
 
-  it('maps its mode, window and one transaction, and is unavailable without a report', () => {
-    const page = { graphs: ['vusers'], tx: ['Checkout'], txOnly: true, from: 1000, to: 5000, mode: 'curve', stage: true }
+  it('maps its mode, window and the Filters rail\'s selection, and is unavailable without a report', () => {
+    // The Filters rail sets tx without txOnly: the selection is held all the same.
+    const page = { graphs: ['vusers'], tx: ['Checkout'], from: 1000, to: 5000, mode: 'curve', stage: true }
     const view = latencyDistributionBlock.pickView(page)
-    expect(view).toEqual({ from: 1000, to: 5000, tx: 'Checkout', mode: 'curve' })
+    expect(view).toEqual({ from: 1000, to: 5000, tx: ['Checkout'], mode: 'curve' })
     expect(latencyDistributionBlock.toDefinitionView(view)).toEqual({ mode: 'curve', window: { mode: 'absolute', from_ms: 1000, to_ms: 5000 }, transactions: ['Checkout'] })
-    // Several transactions on the timeline: the distribution is of all of them.
-    expect(latencyDistributionBlock.pickView({ tx: ['A', 'B'] })).toEqual({})
+    // Several selected items: the card merges them, and the definition keeps the list.
+    expect(latencyDistributionBlock.pickView({ tx: ['A', 'B'] })).toEqual({ tx: ['A', 'B'] })
+    expect(latencyDistributionBlock.toDefinitionView({ tx: ['A', 'B'] })).toEqual({ transactions: ['A', 'B'] })
+    expect(latencyDistributionBlock.fromDefinitionView({ transactions: ['A', 'B'] })).toEqual({ tx: ['A', 'B'] })
+    // An older draft held the one name as a string.
+    expect(latencyDistributionBlock.pickView({ tx: 'Checkout' })).toEqual({ tx: ['Checkout'] })
     expect(latencyDistributionBlock.available(context({ report: null }))).toBe(false)
     expect(latencyDistributionBlock.available(context())).toBe(true)
+  })
+
+  it('asks for the selected items, VUsers range and groups the page sends, and states them in the scope', async () => {
+    mocks.get.mockResolvedValue(distribution({ name: undefined }))
+    const filters: BlockContext['filters'] = {
+      selected: ['tx_a', 'tx_b'],
+      all: ['tx_a', 'tx_b', 'tx_c'],
+      groups: ['Browse'],
+      allGroups: ['Browse', 'Buy'],
+      groupsOf: () => ['Other'],
+      displayName: name => name === 'tx_a' ? 'Login' : name === 'tx_b' ? 'Search' : name,
+      vusersMin: 10,
+      vusersMax: 50,
+    }
+    // Any population: the page sends the selection whatever it is.
+    const ctx = context({ filters, population: 'action', distributionPopulation: 'action' })
+    const view = latencyDistributionBlock.pickView({ tx: ['tx_a', 'tx_b'] })
+    await stage(ctx, view)
+    const snapshot = await snapshotLatencyDistribution(ctx, view, container, { capture: fakeCapture })
+    const query = { population: 'action', names: ['tx_a', 'tx_b'], vusers_min: 10, vusers_max: 50, vuser_group: ['Browse'] }
+    expect(mocks.get).toHaveBeenCalledWith('run-1', query, expect.anything())
+    // The stage's card asks the same question (its query lists the same keys, undefined ones included).
+    for (const call of mocks.get.mock.calls) expect(JSON.parse(JSON.stringify(call[1]))).toEqual(query)
+    expect(snapshot.scope).toMatch(/^Latency distribution for: 2 selected items · VUsers 10–50 \(Login, Search\) · 1,000 samples/)
+  })
+
+  it('names one selected item by the rail\'s display name, in any population', async () => {
+    mocks.get.mockResolvedValue(distribution())
+    const filters: BlockContext['filters'] = { selected: ['tx_a'], all: ['tx_a'], groups: [], allGroups: [], groupsOf: () => [], displayName: () => 'Login' }
+    const ctx = context({ filters, population: 'action' })
+    await stage(ctx, { tx: ['tx_a'] })
+    const snapshot = await snapshotLatencyDistribution(ctx, { tx: ['tx_a'] }, container, { capture: fakeCapture })
+    expect(mocks.get).toHaveBeenCalledWith('run-1', { population: 'script', name: 'tx_a' }, expect.anything())
+    expect(snapshot.scope).toMatch(/^Latency distribution for: Login · 1,000 samples/)
   })
 })

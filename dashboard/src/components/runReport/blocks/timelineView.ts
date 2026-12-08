@@ -15,8 +15,8 @@ import type { ReportBlockView } from './types'
  * | Page view                  | Definition view                                   |
  * |----------------------------|---------------------------------------------------|
  * | graphs                     | graphs (omitted: the default graphs)              |
- * | txOnly + tx                | transactions (the selection only counts when the  |
- * |                            | timeline shows selected transactions only)        |
+ * | tx                         | transactions (the Filters rail's selection; the   |
+ * |                            | older txOnly picker is read but not needed)       |
  * | from, to (ms from start)   | window { mode: absolute, from_ms, to_ms }         |
  * | steady                     | window { mode: steady }                           |
  * | none of the window keys    | window omitted (the whole run)                    |
@@ -129,7 +129,7 @@ export function resolveTimelineView(view: TimelineBlockView, history: readonly M
 export function timelineViewToDefinition(view: TimelineBlockView, history: readonly MetricsHistoryPoint[] = [], startedAt?: string): ReportBlockView | undefined {
   const out: ReportBlockView = {}
   if (view.graphs) out.graphs = [...view.graphs]
-  if (view.txOnly && view.tx?.length) out.transactions = [...view.tx]
+  if (view.tx?.length) out.transactions = [...view.tx]
   if (view.steady) out.window = { mode: 'steady' }
   else if (view.from !== undefined || view.to !== undefined) {
     const range = timelineRecordedRange(history, startedAt)
@@ -146,10 +146,9 @@ export function timelineViewFromDefinition(view: ReportBlockView | undefined): T
   if (!view) return out
   if (Array.isArray(view.graphs)) out.graphs = view.graphs.filter(id => typeof id === 'string' && id !== '')
   const tx = (view.transactions ?? []).filter(name => typeof name === 'string' && name !== '')
-  if (tx.length) {
-    out.tx = tx
-    out.txOnly = true
-  }
+  // The selection is `tx` alone, as the Filters rail holds it (an older
+  // definition's transactions read the same way).
+  if (tx.length) out.tx = tx
   if (view.window?.mode === 'steady') out.steady = true
   else if (view.window?.mode === 'absolute' && finite(view.window.from_ms) && finite(view.window.to_ms) && view.window.from_ms < view.window.to_ms) {
     out.from = view.window.from_ms

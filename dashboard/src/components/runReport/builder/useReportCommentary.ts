@@ -8,8 +8,8 @@ import type { DraftBaseProfile } from '../blocks/draftStore'
 import { appendText, commentaryFromAnnotations, commentaryInput, commentarySnapshot, firstNoteLine, type ReportCommentary } from './commentaryModel'
 
 export interface ReportCommentaryState {
-  /** The audience whose commentary is held: the draft's base profile. */
-  profile: DraftBaseProfile
+  /** The audience whose commentary is held, chosen apart from the draft's base; null until it is decided. */
+  profile: DraftBaseProfile | null
   value: ReportCommentary
   sections: ReportCommentarySection[]
   loaded: boolean
@@ -31,7 +31,13 @@ export interface ReportCommentaryState {
   removeFinding: (index: number) => void
   appendNote: (note: TestNote, target: 'narrative' | `comment:${string}`) => void
   noteToFinding: (note: TestNote) => void
+  /** Saves the commentary; a save already in flight is joined, never sent twice. */
   save: () => Promise<boolean>
+  /**
+   * Waits for a save in flight, then saves edits still unsaved: true when
+   * nothing unsaved is left (or the user cannot save), false when a save failed.
+   */
+  settle: () => Promise<boolean>
   reload: () => Promise<void>
 }
 
@@ -41,13 +47,13 @@ function isConflict(error: unknown): boolean {
 }
 
 /**
- * The analyst commentary of the draft's audience, loaded from and saved
- * through the annotations routes the composer used (EX6.2). A viewer reads
- * it; only an editor of the run's project saves it.
+ * The analyst commentary of one audience, loaded from and saved through the
+ * annotations routes the composer used (EX6.2). A viewer reads it; only an
+ * editor of the run's project saves it. Nothing loads while `profile` is null.
  */
 export function useReportCommentary({ testId, profile, population, canSave, onSaved }: {
   testId: string
-  profile: DraftBaseProfile
+  profile: DraftBaseProfile | null
   /** The population the page shows: a generated narrative states it, and an edited one was written for it. */
   population?: string
   canSave: boolean
@@ -70,16 +76,33 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
   const onSavedRef = useRef(onSaved)
   onSavedRef.current = onSaved
   const generation = useRef(0)
+  // The latest commentary, kept current outside renders: a caller awaiting a
+  // save reads whether edits are left before the next render.
+  const valueRef = useRef(value)
+  const loadedRef = useRef<ReportAnnotations | null>(null)
+  const savedSnapshotRef = useRef<string | null>(null)
+  const inflight = useRef<Promise<boolean> | null>(null)
 
   const apply = useCallback((annotations: ReportAnnotations) => {
     const next = commentaryFromAnnotations(annotations)
+    const snapshot = commentarySnapshot(next)
+    valueRef.current = next
+    loadedRef.current = annotations
+    savedSnapshotRef.current = snapshot
     setLoadedAnnotations(annotations)
     setValue(next)
-    setSavedSnapshot(commentarySnapshot(next))
+    setSavedSnapshot(snapshot)
+  }, [])
+  const forget = useCallback(() => {
+    loadedRef.current = null
+    savedSnapshotRef.current = null
+    setLoadedAnnotations(null)
+    setSavedSnapshot(null)
   }, [])
 
   const load = useCallback(async () => {
     const request = ++generation.current
+    if (!profile) return
     setLoadError('')
     setConflict(false)
     setError('')
@@ -90,19 +113,17 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
       apply(response.annotations)
     } catch (reason) {
       if (request !== generation.current) return
-      setLoadedAnnotations(null)
-      setSavedSnapshot(null)
+      forget()
       setLoadError(getErrorMessage(reason, 'The report commentary could not be loaded.'))
     }
-  }, [api, apply, profile, testId])
+  }, [api, apply, forget, profile, testId])
 
   useEffect(() => {
-    setLoadedAnnotations(null)
-    setSavedSnapshot(null)
+    forget()
     setStatus('')
     void load()
     return () => { generation.current += 1 }
-  }, [load])
+  }, [forget, load])
 
   // Test notes can be inserted into the commentary by those who save it.
   useEffect(() => {
@@ -116,34 +137,54 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
 
   const dirty = savedSnapshot !== null && commentarySnapshot(value) !== savedSnapshot
 
-  const valueRef = useRef(value)
   valueRef.current = value
-  const save = useCallback(async (): Promise<boolean> => {
-    if (!canSave || !loadedAnnotations) return false
+  const save = useCallback((): Promise<boolean> => {
+    // A second save sent while one is in flight would carry the same
+    // expected revision and be refused as a conflict: it joins the first.
+    if (inflight.current) return inflight.current
+    const loaded = loadedRef.current
+    if (!canSave || !loaded || !profile) return Promise.resolve(false)
     const requestProfile = profile
+    const request = generation.current
     setSaving(true)
     setStatus('')
     setError('')
-    try {
-      const response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(valueRef.current, loadedAnnotations, populationRef.current))
-      setSections(response.sections || sections)
-      apply(response.annotations)
-      setConflict(false)
-      setStatus('Commentary saved.')
-      onSavedRef.current?.(response.annotations, requestProfile)
-      return true
-    } catch (reason) {
-      if (isConflict(reason)) {
-        setConflict(true)
-        setError(`The commentary was changed elsewhere since it was loaded (${getErrorMessage(reason, 'conflict').replace(/\.$/, '')}). Reload it to see the latest; your edits here are replaced.`)
-      } else {
-        setError(`The commentary was not saved: ${getErrorMessage(reason, 'Save failed').replace(/\.$/, '')}.`)
+    const run = (async () => {
+      try {
+        const response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(valueRef.current, loaded, populationRef.current))
+        onSavedRef.current?.(response.annotations, requestProfile)
+        // Another audience loaded meanwhile: the saved one is not shown.
+        if (request !== generation.current) return true
+        if (response.sections) setSections(response.sections)
+        apply(response.annotations)
+        setConflict(false)
+        setStatus('Commentary saved.')
+        return true
+      } catch (reason) {
+        if (request !== generation.current) return false
+        if (isConflict(reason)) {
+          setConflict(true)
+          setError(`The commentary was changed elsewhere since it was loaded (${getErrorMessage(reason, 'conflict').replace(/\.$/, '')}). Reload it to see the latest; your edits here are replaced.`)
+        } else {
+          setError(`The commentary was not saved: ${getErrorMessage(reason, 'Save failed').replace(/\.$/, '')}.`)
+        }
+        return false
+      } finally {
+        inflight.current = null
+        setSaving(false)
       }
-      return false
-    } finally {
-      setSaving(false)
-    }
-  }, [api, apply, canSave, loadedAnnotations, profile, sections, testId])
+    })()
+    inflight.current = run
+    return run
+  }, [api, apply, canSave, profile, testId])
+
+  const settle = useCallback(async (): Promise<boolean> => {
+    if (!canSave) return true
+    if (inflight.current && !(await inflight.current)) return false
+    const snapshot = savedSnapshotRef.current
+    if (snapshot === null || commentarySnapshot(valueRef.current) === snapshot) return true
+    return save()
+  }, [canSave, save])
 
   const update = useCallback((patch: Partial<ReportCommentary>) => setValue(current => ({ ...current, ...patch })), [])
   const setComment = useCallback((sectionId: string, text: string) => setValue(current => ({ ...current, section_comments: { ...current.section_comments, [sectionId]: text } })), [])
@@ -183,6 +224,7 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     appendNote,
     noteToFinding,
     save,
+    settle,
     reload: load,
-  }), [addFinding, appendNote, conflict, dirty, error, load, loadError, loadedAnnotations, noteToFinding, notes, notesError, profile, removeFinding, save, saving, sections, setComment, status, update, updateFinding, value])
+  }), [addFinding, appendNote, conflict, dirty, error, load, loadError, loadedAnnotations, noteToFinding, notes, notesError, profile, removeFinding, save, saving, sections, setComment, settle, status, update, updateFinding, value])
 }

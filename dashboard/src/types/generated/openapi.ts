@@ -111506,11 +111506,6 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
-      "429": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
       "500": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];

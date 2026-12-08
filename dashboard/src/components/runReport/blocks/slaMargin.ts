@@ -1,4 +1,5 @@
 import { slaMarginRows, slaMarginText, transactionsWithoutSla } from '../charts/slaMarginModel'
+import { reportScope, scopeLead } from './filterScope'
 import { finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
 import type { BlockContext, BlockSnapshot, ReportBlock } from './types'
 
@@ -23,16 +24,18 @@ export async function snapshotSlaMargin(ctx: BlockContext): Promise<Omit<BlockSn
   const rows = slaMarginRows(ctx.report, ctx.chartCollapse)
   const noSla = transactionsWithoutSla(ctx.report, ctx.chartCollapse, rows)
   const scopeWords = ctx.chartCollapse && ctx.chartCollapse.basis !== 'none' ? 'One row per script transaction' : 'Every recorded transaction row'
+  const filtered = reportScope(ctx)
+  const lead = scopeLead(filtered.parts, 'whole run')
   if (rows.length === 0) {
     return finishSnapshot({
-      scope: `${scopeWords} · whole run`,
-      notes: ['No acceptance criteria were configured.', ...(noSla.length ? [`No SLA: ${noSla.join(', ')}`] : [])],
+      scope: `${scopeWords} · ${lead}`,
+      notes: [...filtered.notes, 'No acceptance criteria were configured.', ...(noSla.length ? [`No SLA: ${noSla.join(', ')}`] : [])],
     })
   }
   const { table, truncated } = snapshotTable(COLUMNS, rows.map(row => [row.name, row.criterionLabel, row.measuredText, row.limitText, slaMarginText(row), row.statusLabel]), { caption: 'SLA margin, worst first' })
   const count = (kind: string) => rows.filter(row => row.kind === kind).length
   return finishSnapshot({
-    scope: `${scopeWords} · whole run · ${rows.length.toLocaleString('en-US')} criteria, worst first`,
+    scope: `${scopeWords} · ${lead} · ${rows.length.toLocaleString('en-US')} criteria, worst first`,
     facts: [
       snapshotFact('Failed', count('fail').toLocaleString('en-US'), count('fail') ? 'bad' : 'good'),
       snapshotFact('Near limit', count('warn').toLocaleString('en-US'), count('warn') ? 'warn' : 'neutral'),
@@ -41,6 +44,7 @@ export async function snapshotSlaMargin(ctx: BlockContext): Promise<Omit<BlockSn
     ],
     tables: [table],
     notes: [
+      ...filtered.notes,
       ...(truncated ? [truncationNote(rows.length - truncated, truncated)] : []),
       ...(noSla.length ? [`No SLA: ${noSla.join(', ')}`] : []),
     ],

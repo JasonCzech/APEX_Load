@@ -3,6 +3,8 @@ import { METRIC_LABELS } from '../../../metricLabels'
 import { formatFixed } from '../../../utils/numberFormat'
 import { formatPercentiles, normalizeBands, resolveReportSummary } from '../../runReportLLMModel'
 import { captureStageFigures, finishSnapshot, snapshotFact, snapshotTable, truncationNote, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
+import { unfilteredNote } from './filterScope'
+import { llmReportAvailable } from './availability'
 import { REPORT_LIMITS, type BlockContext, type BlockSnapshot, type ReportBlock, type SnapshotFigure, type SnapshotTable } from './types'
 
 /**
@@ -22,9 +24,7 @@ export function llmReport(report: RunArchiveReport | null | undefined): RunArchi
 }
 
 export function llmAvailable(ctx: Pick<BlockContext, 'report'>): boolean {
-  const report = llmReport(ctx.report)
-  const summary = report ? resolveReportSummary(report) : undefined
-  return Boolean(summary && summary.requests > 0)
+  return llmReportAvailable(ctx.report)
 }
 
 function hasSweep(report: RunArchiveLLMReport | undefined): boolean {
@@ -36,6 +36,8 @@ export async function snapshotLlm(ctx: BlockContext, host: HTMLElement | null, o
   const summary = report ? resolveReportSummary(report) : undefined
   if (!report || !summary || summary.requests <= 0) throw new Error('the run has no LLM inference requests')
   const notes: string[] = []
+  const unfiltered = unfilteredNote(ctx, 'the LLM inference results')
+  if (unfiltered) notes.push(unfiltered)
   if (summary.tokens_estimated) notes.push('Token counts include client-side ~4-byte estimates where server usage was omitted.')
 
   // The summary row, one fact per column.
