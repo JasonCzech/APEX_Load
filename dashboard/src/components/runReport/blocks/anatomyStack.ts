@@ -7,6 +7,7 @@ import {
   type AnatomyStackBar,
 } from '../charts/anatomyStackModel'
 import { formatAnatomyMs } from '../timeAnatomyModel'
+import { anatomyStackReportAvailable } from './availability'
 import { reportScope, scopeLead } from './filterScope'
 import { finishSnapshot, snapshotTable, truncationNote } from './stageCapture'
 import { pickSelectedTransactionView, selectedTransactionFromDefinition, selectedTransactionToDefinition, type SelectedTransactionView } from './timeErrorsView'
@@ -48,7 +49,7 @@ function tableFor(rows: readonly Row[], banded: boolean, caption: string) {
 }
 
 export function anatomyStackAvailable(ctx: Pick<BlockContext, 'report' | 'chartCollapse'>): boolean {
-  return anatomyStackRows(ctx.report?.time_anatomy, ctx.chartCollapse).length > 0 || networkPhasesFallbackBar(ctx.report?.network_phases?.overall) !== null
+  return anatomyStackReportAvailable(ctx.report, ctx.chartCollapse)
 }
 
 export async function snapshotAnatomyStack(ctx: BlockContext, view: AnatomyStackBlockView): Promise<Omit<BlockSnapshot, 'ref'>> {

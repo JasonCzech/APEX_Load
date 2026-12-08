@@ -2,6 +2,7 @@ import { OTHER_TARGETS, reportTargets, targetLabel } from '../reportTargetsModel
 import { formatNumber, formatPct } from '../runReportModel'
 import { finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
 import { targetsReportAvailable } from './availability'
+import { unfilteredNote } from './filterScope'
 import type { BlockContext, BlockSnapshot, ReportBlock } from './types'
 
 /**
@@ -28,6 +29,7 @@ export async function snapshotTargets(ctx: BlockContext): Promise<Omit<BlockSnap
     facts: [snapshotFact('Targets', `${named.toLocaleString('en-US')}${targets.some(target => target.host === OTHER_TARGETS) ? ' and others' : ''}`)],
     tables: [table],
     notes: [
+      unfilteredNote(ctx, 'the recorded request targets') ?? '',
       'The hosts and ports this run sent requests to, busiest first, from the recorded request targets.',
       truncated ? truncationNote(table?.rows.length ?? 0, truncated) : '',
     ],

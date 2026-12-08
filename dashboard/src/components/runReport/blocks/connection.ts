@@ -1,5 +1,6 @@
 import { connectionSummary } from '../charts/connectionPayloadModel'
 import { formatAnatomyMs } from '../timeAnatomyModel'
+import { connectionReportAvailable } from './availability'
 import { reportScope, scopeLead } from './filterScope'
 import { finishSnapshot, snapshotFact, snapshotTable } from './stageCapture'
 import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFact } from './types'
@@ -19,8 +20,7 @@ function pct(value: number): string {
 }
 
 export function connectionAvailable(ctx: Pick<BlockContext, 'report'>): boolean {
-  const summary = connectionSummary(ctx.report?.time_anatomy, ctx.report?.network_phases)
-  return summary.newCount + summary.reusedCount + summary.unknownCount > 0 || summary.versions.length > 0
+  return connectionReportAvailable(ctx.report)
 }
 
 export async function snapshotConnection(ctx: BlockContext): Promise<Omit<BlockSnapshot, 'ref'>> {
@@ -54,6 +54,7 @@ export async function snapshotConnection(ctx: BlockContext): Promise<Omit<BlockS
     if (setupSharePct !== undefined) facts.push(snapshotFact('Share of all request time', pct(setupSharePct)))
   }
   if (versions.length) facts.push(snapshotFact('HTTP versions', versions.map(row => `${row.short} ${pct(row.sharePct)}`).join(' · ')))
+  if (versions.length && ctx.filters?.selected.length) notes.push('The HTTP versions count every request: the Filters rail\'s selection does not narrow them.')
   if (summary.truncated && total > 0) notes.push('Counts cover the transactions the time anatomy kept; it left some out.')
   return finishSnapshot({ scope: `${scopeLead(filtered.parts)} · every request the time anatomy matched`, facts, tables: [table], notes })
 }

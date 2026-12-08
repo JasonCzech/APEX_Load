@@ -210,15 +210,31 @@ func exerciseReportAutoOutputRetriesAreBounded(t *testing.T, s *SQLiteStore) {
 	if _, claimed, err := s.ClaimReportAutoOutput("retry-run", "t-on", "confluence", 0); err != nil || claimed {
 		t.Fatalf("a complete row was claimed (%v, %v)", claimed, err)
 	}
-	// A stale claim on the last attempt ends failed.
+	// A stale claim on the last attempt is listed (the sweep checks whether
+	// its file reached the archive before it fails it) but never claimed; its
+	// claim can still be finished, complete, by its attempt.
 	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET status = 'generating', attempts = ?, updated_at = ? WHERE test_id = ? AND format = 'html'`, ReportAutoOutputMaxAttempts, time.Now().UTC().Add(-time.Hour), "retry-run"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ListPendingReportAutoOutputs(100, 0); err != nil {
+	pending, err = s.ListPendingReportAutoOutputs(100, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if stale := reportAutoOutputKeys(t, s, "retry-run")["t-on/html"]; stale.Status != ReportAutoOutputFailed || stale.Error == "" {
-		t.Fatalf("stale last claim = %+v", stale)
+	listedStale := false
+	for _, row := range pending {
+		listedStale = listedStale || (row.Format == "html" && row.Status == ReportAutoOutputGenerating && row.Attempts == ReportAutoOutputMaxAttempts)
+	}
+	if !listedStale {
+		t.Fatalf("a stale last claim was not listed: %+v", pending)
+	}
+	if _, claimed, err := s.ClaimReportAutoOutput("retry-run", "t-on", "html", 0); err != nil || claimed {
+		t.Fatalf("a stale last claim was claimed again (%v, %v)", claimed, err)
+	}
+	if err := s.FinishReportAutoOutput("retry-run", "t-on", "html", ReportAutoOutputMaxAttempts, ReportAutoOutputComplete, "report-t-on.html", ""); err != nil {
+		t.Fatalf("complete a stale last claim: %v", err)
+	}
+	if done := reportAutoOutputKeys(t, s, "retry-run")["t-on/html"]; done.Status != ReportAutoOutputComplete || done.Artifact != "report-t-on.html" {
+		t.Fatalf("stale last claim = %+v", done)
 	}
 	if err := s.FinishReportAutoOutput("retry-run", "missing", "pdf", 1, ReportAutoOutputFailed, "", "x"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("finish of an unknown row = %v", err)
@@ -226,7 +242,7 @@ func exerciseReportAutoOutputRetriesAreBounded(t *testing.T, s *SQLiteStore) {
 	// The claim fence: a finish whose claim was taken over (a later attempt
 	// holds the row), or whose row is no longer generating, is refused and
 	// changes nothing.
-	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET status = 'queued', attempts = 0, error = '' WHERE test_id = ? AND format = 'html'`, "retry-run"); err != nil {
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET status = 'queued', attempts = 0, error = '', artifact = '' WHERE test_id = ? AND format = 'html'`, "retry-run"); err != nil {
 		t.Fatal(err)
 	}
 	if _, claimed, err := s.ClaimReportAutoOutput("retry-run", "t-on", "html", 0); err != nil || !claimed {
@@ -252,6 +268,89 @@ func exerciseReportAutoOutputRetriesAreBounded(t *testing.T, s *SQLiteStore) {
 	}
 	if row := reportAutoOutputKeys(t, s, "retry-run")["t-on/html"]; row.Status != ReportAutoOutputComplete || row.Artifact != "current" {
 		t.Fatalf("row after the fenced finishes = %+v", row)
+	}
+}
+
+// exerciseReportAutoOutputDeferAndRefresh: deferring a run moves its listed
+// rows behind another run's without counting an attempt, and leaves a held
+// claim alone; refreshing a claim keeps it from going stale, records an
+// artifact that later attempts keep, and is refused once the claim is lost.
+func exerciseReportAutoOutputDeferAndRefresh(t *testing.T, s *SQLiteStore) {
+	t.Helper()
+	seedReportAutoOutputRun(t, s, "auto-defer", "defer-a", map[string]string{"t-doc": reportAutoTemplateDocOnly})
+	now := time.Now().UTC()
+	if err := s.SaveTest(&TestRecord{ID: "defer-b", Name: "defer-b", Status: "COMPLETE", ProjectID: "auto-defer", StartTime: now, EndTime: &now}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"defer-a", "defer-b"} {
+		if err := s.SaveRunArchive(sampleReportAutoOutputArchive(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// defer-a's row is the older one.
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET updated_at = ? WHERE test_id = ?`, now.Add(-time.Hour), "defer-a"); err != nil {
+		t.Fatal(err)
+	}
+	first := func() string {
+		t.Helper()
+		pending, err := s.ListPendingReportAutoOutputs(1, 0)
+		if err != nil || len(pending) != 1 {
+			t.Fatalf("pending = %+v, %v", pending, err)
+		}
+		return pending[0].TestID
+	}
+	if got := first(); got != "defer-a" {
+		t.Fatalf("head of the queue = %s, want defer-a", got)
+	}
+	if err := s.DeferReportAutoOutputs("defer-a", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := first(); got != "defer-b" {
+		t.Fatalf("head of the queue after deferring defer-a = %s, want defer-b", got)
+	}
+	if row := reportAutoOutputKeys(t, s, "defer-a")["t-doc/docx"]; row.Status != ReportAutoOutputQueued || row.Attempts != 0 {
+		t.Fatalf("deferring changed the row: %+v", row)
+	}
+	claim, claimed, err := s.ClaimReportAutoOutput("defer-b", "t-doc", "docx", 0)
+	if err != nil || !claimed {
+		t.Fatalf("claim = %v, %v", claimed, err)
+	}
+	// A held (not stale) claim is not touched by a deferral.
+	heldAt := now.Add(-10 * time.Minute)
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET updated_at = ? WHERE test_id = ?`, heldAt, "defer-b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeferReportAutoOutputs("defer-b", 0); err != nil {
+		t.Fatal(err)
+	}
+	if row := reportAutoOutputKeys(t, s, "defer-b")["t-doc/docx"]; row.UpdatedAt.After(heldAt.Add(time.Second)) {
+		t.Fatalf("deferring touched a held claim: %+v", row)
+	}
+	// A claim about to go stale is refreshed and records the artifact.
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET updated_at = ? WHERE test_id = ?`, now.Add(-time.Hour), "defer-b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshReportAutoOutputClaim("defer-b", "t-doc", "docx", claim.Attempts, "Page title"); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if _, again, err := s.ClaimReportAutoOutput("defer-b", "t-doc", "docx", 0); err != nil || again {
+		t.Fatalf("a refreshed claim was taken over (%v, %v)", again, err)
+	}
+	if err := s.RefreshReportAutoOutputClaim("defer-b", "t-doc", "docx", claim.Attempts, ""); err != nil {
+		t.Fatal(err)
+	}
+	if row := reportAutoOutputKeys(t, s, "defer-b")["t-doc/docx"]; row.Artifact != "Page title" {
+		t.Fatalf("an empty refresh cleared the artifact: %+v", row)
+	}
+	if err := s.FinishReportAutoOutput("defer-b", "t-doc", "docx", claim.Attempts, ReportAutoOutputFailed, "Page title", "transient"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshReportAutoOutputClaim("defer-b", "t-doc", "docx", claim.Attempts, ""); !errors.Is(err, ErrReportAutoOutputClaimLost) {
+		t.Fatalf("refresh of a finished claim = %v", err)
+	}
+	next, claimed, err := s.ClaimReportAutoOutput("defer-b", "t-doc", "docx", 0)
+	if err != nil || !claimed || next.Artifact != "Page title" {
+		t.Fatalf("the next attempt lost the recorded artifact: %+v, %v, %v", next, claimed, err)
 	}
 }
 
@@ -281,6 +380,10 @@ func TestReportAutoOutputReEnqueueIsIdempotent(t *testing.T) {
 
 func TestReportAutoOutputRetriesAreBounded(t *testing.T) {
 	exerciseReportAutoOutputRetriesAreBounded(t, openReportDefinitionStore(t))
+}
+
+func TestReportAutoOutputDeferAndRefresh(t *testing.T) {
+	exerciseReportAutoOutputDeferAndRefresh(t, openReportDefinitionStore(t))
 }
 
 func TestReportAutoOutputsDeletedWithRun(t *testing.T) {

@@ -16,6 +16,7 @@ export default function LatencyDistributionStage({ ctx, view }: { ctx: BlockCont
     <LatencyDistribution
       testId={ctx.testId}
       population={scope.population}
+      itemsMeta={scope.itemsMeta}
       name={scope.name}
       names={scope.names}
       from={scope.from}

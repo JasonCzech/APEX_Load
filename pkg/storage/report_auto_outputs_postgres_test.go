@@ -22,6 +22,11 @@ func TestPostgresReportAutoOutputRetriesAreBounded(t *testing.T) {
 	exerciseReportAutoOutputRetriesAreBounded(t, store.SQLiteStore)
 }
 
+func TestPostgresReportAutoOutputDeferAndRefresh(t *testing.T) {
+	store, _ := newPostgresTestStore(t, "report_auto_outputs_defer")
+	exerciseReportAutoOutputDeferAndRefresh(t, store.SQLiteStore)
+}
+
 func TestPostgresReportAutoOutputsDeletedWithRun(t *testing.T) {
 	store, _ := newPostgresTestStore(t, "report_auto_outputs_run_delete")
 	exerciseReportAutoOutputsDeletedWithRun(t, store.SQLiteStore)

@@ -157,6 +157,21 @@ describe('timeline block', () => {
     expect(fakeCapture).toHaveBeenCalledTimes(2)
   })
 
+  it('draws the page\'s clock axis and says so in its scope and alt text', async () => {
+    const ctx = context({ timeAxis: 'clock', runStartMs: Date.parse('2026-05-12T20:00:00Z') })
+    const view: TimelineBlockView = { graphs: ['p95'] }
+    await stage(ctx, view)
+    // The stage's axis control is the page's choice, not the timeline's own elapsed default.
+    const pressed = [...container.querySelectorAll('[aria-pressed="true"]')].map(button => button.textContent)
+    expect(pressed.some(text => text?.startsWith('Clock time'))).toBe(true)
+    const snapshot = await snapshotTimeline(ctx, view, container, { capture: fakeCapture, pageTimeAxis: true })
+    expect(snapshot.scope).toMatch(/Clock time \(UTC\)$/)
+    expect(snapshot.figures?.[0].alt).toContain('on clock time (UTC)')
+    // The section timelines keep their own elapsed axis.
+    const section = await snapshotTimeline(ctx, view, container, { capture: fakeCapture })
+    expect(section.scope).not.toContain('Clock time')
+  })
+
   it('drops a lane this version does not have, with a note', async () => {
     const ctx = context()
     const view: TimelineBlockView = { graphs: ['vusers', 'retired-lane'] }

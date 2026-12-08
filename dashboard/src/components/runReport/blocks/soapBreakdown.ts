@@ -1,5 +1,6 @@
 import type { RunArchiveActionStats, RunArchiveReport } from '../../../types'
 import { formatFixed, formatPercentValue } from '../../../utils/numberFormat'
+import { reportTime, reportTimeZone } from '../metricVocabulary'
 import { MISSING_VALUE } from '../reportPresentation'
 import { reportScope, scopeLead } from './filterScope'
 import { DRILLDOWN_ROW_CAP, finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
@@ -32,12 +33,9 @@ function countSummary(counts?: Record<string, number>): string {
   return entries.length ? entries.map(([name, count]) => `${name} (${count})`).join(', ') : MISSING_VALUE
 }
 
-/** A minute bucket as the trend table prints it, in the viewer's zone. */
+/** A minute bucket as the trend table prints it, in the viewer's zone (the report's cell form). */
 function bucketTime(value: string | undefined, timeZone: string | undefined): string {
-  if (!value) return MISSING_VALUE
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) return MISSING_VALUE
-  return parsed.toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone })
+  return reportTime(value, 'cell', { timeZone, fallback: MISSING_VALUE })
 }
 
 function parts(report: RunArchiveReport | null | undefined) {
@@ -77,6 +75,8 @@ export async function snapshotSoapBreakdown(ctx: BlockContext): Promise<Omit<Blo
     operations.map(([name, stats]) => [name, archiveCount(stats.transactions), archiveCount(stats.errors), archivePercent(stats.error_pct), archiveNumber(stats.avg_response_ms), archiveNumber(stats.max_response_ms)]),
     { caption: 'SOAP operation summary' },
   )
+  const firstBucket = trend.find(bucket => bucket.timestamp)?.timestamp
+  if (firstBucket) notes.push(`Fault-trend times in ${reportTimeZone(firstBucket, ctx.timeZone)}.`)
   if (codeTable.truncated) notes.push(`Fault codes: ${truncationNote(codeTable.table?.rows.length ?? 0, codeTable.truncated)}`)
   if (categoryTable.truncated) notes.push(`Fault categories: ${truncationNote(categoryTable.table?.rows.length ?? 0, categoryTable.truncated)}`)
   if (trendTable.truncated) notes.push(`SOAP fault trend: ${truncationNote(trendTable.table?.rows.length ?? 0, trendTable.truncated)}`)

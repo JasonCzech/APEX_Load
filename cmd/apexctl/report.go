@@ -46,9 +46,13 @@ Flags:
   -o, --out PATH       Write the report here (- for standard output) [default: the controller's file name]
   --project ID         Project whose definitions to list (definitions)
 
-Exit codes: 0 written, 2 usage (including an unknown built-in, or an unknown
-or ambiguous definition name), 3 controller or transport error (including
-the controller refusing a template id) or the report could not be written.`
+-o - refuses a pdf, docx or pptx report when standard output is a terminal.
+
+Exit codes: 0 written, 2 usage (including an unknown built-in or profile, an
+unknown or ambiguous definition name, a name the CLI cannot resolve because
+the controller does not say which project the run belongs to, and a binary
+report to a terminal), 3 controller or transport error (including the
+controller refusing a template id) or the report could not be written.`
 
 // reportExportTimeout bounds one export: a PDF or deck of a large run can
 // take a while to render.
@@ -123,8 +127,52 @@ func parseReportExportArgs(args []string) (reportExportRequest, *flag.FlagSet, [
 		return request, nil, [3]*string{}, errors.New("--format is required: html, pdf, docx, pptx or csv")
 	case !reportExportFormats[request.format]:
 		return request, nil, [3]*string{}, fmt.Errorf("--format must be html, pdf, docx, pptx or csv, not %q", request.format)
+	case request.profile != "" && !reportBuiltinProfileKnown(request.profile):
+		return request, nil, [3]*string{}, fmt.Errorf("--profile must be %s, not %q", strings.Join(reportBuiltinProfiles, ", "), request.profile)
+	}
+	// A built-in is checked here, before any controller lookup, so an
+	// unknown one is a usage error whether or not the controller says which
+	// project the run belongs to.
+	if lower := strings.ToLower(request.definition); strings.HasPrefix(lower, "builtin:") && !reportBuiltinProfileKnown(strings.TrimPrefix(lower, "builtin:")) {
+		return request, nil, [3]*string{}, fmt.Errorf("%q is not a built-in report definition (built-ins: builtin:%s)", request.definition, strings.Join(reportBuiltinProfiles, ", builtin:"))
 	}
 	return request, flags, [3]*string{endpoint, apiKey, bearer}, nil
+}
+
+// reportBuiltinProfiles are the controller's built-in report profiles, and
+// so its built-in definitions (builtin:<profile>). pkg/api's
+// TestApexctlReportBuiltinProfilesMatchTheController pins this list to
+// buildRunArchiveReportProfiles.
+var reportBuiltinProfiles = []string{"executive", "engineer", "audit"}
+
+func reportBuiltinProfileKnown(id string) bool {
+	for _, profile := range reportBuiltinProfiles {
+		if profile == id {
+			return true
+		}
+	}
+	return false
+}
+
+// reportBinaryFormats are the export formats that are not text.
+var reportBinaryFormats = map[string]bool{"pdf": true, "docx": true, "pptx": true}
+
+// reportOutputIsTerminal says the writer is an interactive terminal (a
+// character device other than the null device). A variable so tests can
+// stand in for a terminal.
+var reportOutputIsTerminal = func(out io.Writer) bool {
+	file, ok := out.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := file.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(info, null) {
+		return false
+	}
+	return true
 }
 
 // reportExportPath is the GET report route for the request, with the
@@ -173,7 +221,7 @@ func resolveReportDefinition(ctx context.Context, client *ApiClient, run, defini
 		if builtin || isReportTemplateID(definition) {
 			return definition, nil
 		}
-		return "", errors.New("the controller did not say which project the run belongs to, so a definition name cannot be resolved; pass its id")
+		return "", &reportDefinitionResolutionError{"the controller did not say which project the run belongs to, so a definition name cannot be resolved; pass its id"}
 	}
 	list, err := client.ListReportDefinitions(ctx, test.ProjectID)
 	if err != nil {
@@ -239,6 +287,10 @@ func executeReportExport(ctx context.Context, args []string, out, errOut io.Writ
 	request, _, clientFlags, err := parseReportExportArgs(args)
 	if err != nil {
 		fmt.Fprintln(errOut, err)
+		return exitCodeUsageOrConfiguration
+	}
+	if request.output == "-" && reportBinaryFormats[request.format] && reportOutputIsTerminal(out) {
+		fmt.Fprintf(errOut, "refusing to write a %s report to a terminal; redirect standard output or pass -o <file>\n", request.format)
 		return exitCodeUsageOrConfiguration
 	}
 	address := strings.TrimRight(strings.TrimSpace(*clientFlags[0]), "/")

@@ -284,26 +284,42 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 			chartLine(img, x1, y1, x2, y2, paint)
 		}
 	}
-	switch {
-	case len(spec.Series) == 2:
-		chartFillRect(img, right-232, 30, right-218, 36, reportChartPaint(spec.Series[0].Color))
-		chartText(img, regular, right-209, 40, chartMuted, spec.Series[0].Label, false)
-		chartFillRect(img, right-103, 30, right-89, 36, reportChartPaint(spec.Series[1].Color))
-		chartText(img, regular, right-80, 40, chartMuted, spec.Series[1].Label, false)
-	case len(spec.Series) > 2:
-		// More series (the network phases): one legend row, right-aligned,
-		// in each series' own colour.
-		drawer := font.Drawer{Face: regular}
-		x := right
-		for index := len(spec.Series) - 1; index >= 0; index-- {
-			label := spec.Series[index].Label
-			x -= drawer.MeasureString(label).Ceil()
-			chartText(img, regular, x, 40, chartMuted, label, false)
-			x -= 23
-			chartFillRect(img, x, 30, x+14, 36, reportChartPaint(spec.Series[index].Color))
-			x -= 18
-		}
+	if len(spec.Series) >= 2 {
+		drawReportChartLegend(img, spec.Series, right, regular)
 	}
+}
+
+// drawReportChartLegend draws one legend row ending at right, laid out by
+// each label's measured width (a swatch, a gap, the label, a gap before the
+// next), so labels never overlap whatever their length.
+func drawReportChartLegend(img *image.RGBA, series []reportChartSeries, right int, regular font.Face) {
+	for index, entry := range reportChartLegendLayout(series, right, regular) {
+		chartFillRect(img, entry.SwatchX, 30, entry.SwatchX+14, 36, reportChartPaint(series[index].Color))
+		chartText(img, regular, entry.LabelX, 40, chartMuted, series[index].Label, false)
+	}
+}
+
+// reportChartLegendEntry is one legend entry's place: its swatch's left
+// edge and its label's left and right edges.
+type reportChartLegendEntry struct {
+	SwatchX, LabelX, LabelEnd int
+}
+
+// reportChartLegendLayout places the legend entries, in series order, right
+// to left from right.
+func reportChartLegendLayout(series []reportChartSeries, right int, regular font.Face) []reportChartLegendEntry {
+	drawer := font.Drawer{Face: regular}
+	entries := make([]reportChartLegendEntry, len(series))
+	x := right
+	for index := len(series) - 1; index >= 0; index-- {
+		end := x
+		x -= drawer.MeasureString(strings.TrimSpace(series[index].Label)).Ceil()
+		label := x
+		x -= 23
+		entries[index] = reportChartLegendEntry{SwatchX: x, LabelX: label, LabelEnd: end}
+		x -= 18
+	}
+	return entries
 }
 
 // reportChartPaint is a series colour for the raster: the two report accents

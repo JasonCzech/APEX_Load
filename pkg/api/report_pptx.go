@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -16,10 +17,12 @@ import (
 // lays out the same document the other formats render: a title slide (run,
 // verdict, prepared by, generated time with its zone named), then each block
 // in definition order — a captured block from its validated snapshot (facts,
-// tables, re-encoded PNG figures), a server block from its section's CSV
-// rows and its server charts (rasterizeReportCharts) — and a closing slide
-// that names the blocks not captured for the run. A block's note is its
-// first slide's speaker notes.
+// tables, re-encoded PNG figures), a server block from its server charts
+// (rasterizeReportCharts) and its table (a timeline, load-impact or latency
+// section's own table; any other section's CSV rows, labelled and
+// formatted), with the section's notes on a slide after them — and a
+// closing slide that names the blocks not captured for the run. A block's
+// note is its first slide's speaker notes.
 
 const pptxContentType = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
@@ -179,7 +182,7 @@ func pptxNotCapturedSlides(labels []string) []pptxSlide {
 }
 
 // pptxBlockForSection is one rendered section as a block: a captured
-// snapshot as captured, a server section from its CSV rows and charts.
+// snapshot as captured, a server section from its charts and its table.
 func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport, profile RunArchiveReportProfile, data *runArchiveHTMLReportData) (pptxBlock, error) {
 	plan := profile.definition
 	if plan != nil {
@@ -196,10 +199,33 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 		return pptxBlock{}, err
 	}
 	block.Figures = charts
-	table := pptxTable{Columns: []string{"Item", "Measure", "Value"}, Numeric: []bool{false, false, true}}
+	// A timeline, load-impact or latency section lays out the table its
+	// other formats print (labelled, pivoted, formatted), with its caveats.
+	if section.Applies != nil {
+		if view, ok := reportSeriesSectionViewFor(section.ID, data, plan); ok {
+			block.Scope += " " + view.Window
+			block.Lines = append(block.Lines, view.Notes...)
+			if view.Absent != "" {
+				block.Lines = append(block.Lines, view.Absent)
+				block.Figures = nil
+				return block, nil
+			}
+			if len(view.Rows) > 0 {
+				table := pptxTable{Columns: view.Columns, Numeric: make([]bool, len(view.Columns))}
+				for index := 1; index < len(table.Numeric); index++ {
+					table.Numeric[index] = true
+				}
+				table.Rows = view.Rows
+				block.Tables = []pptxTable{table}
+			}
+			return block, nil
+		}
+	}
 	var window string
+	var rows [][3]string
+	keyed := false
 	if section.CSV != nil {
-		err := section.CSV(data, func(sectionName, key, metric, value string) error {
+		err := section.CSV(data, func(_, key, metric, value string) error {
 			switch metric {
 			case "analyst_note":
 				return nil
@@ -210,7 +236,8 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 				block.Lines = append(block.Lines, value)
 				return nil
 			}
-			table.Rows = append(table.Rows, []string{firstNonEmptyReportText(key, sectionName), metric, value})
+			keyed = keyed || strings.TrimSpace(key) != ""
+			rows = append(rows, [3]string{key, pptxMeasureLabel(metric), pptxValueText(value)})
 			return nil
 		})
 		if err != nil {
@@ -220,14 +247,74 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 	if window != "" {
 		block.Scope += " " + window
 	}
-	if len(table.Rows) > 0 {
+	if len(rows) > 0 {
+		// The CSV's long rows, labelled and formatted: the item column only
+		// when some row names an item.
+		table := pptxTable{Columns: []string{"Measure", "Value"}, Numeric: []bool{false, true}}
+		if keyed {
+			table = pptxTable{Columns: []string{"Item", "Measure", "Value"}, Numeric: []bool{false, false, true}}
+		}
+		for _, row := range rows {
+			if keyed {
+				table.Rows = append(table.Rows, []string{row[0], row[1], row[2]})
+			} else {
+				table.Rows = append(table.Rows, []string{row[1], row[2]})
+			}
+		}
 		block.Tables = []pptxTable{table}
 	}
-	if len(block.Figures) > 0 && len(block.Tables) > 0 {
-		// A chart's own section notes are its caveats; its rows stay.
-		block.Lines = nil
-	}
 	return block, nil
+}
+
+// pptxMeasureUnits are the unit suffixes of the CSV's measure keys.
+var pptxMeasureUnits = map[string]string{"ms": "ms", "pct": "%", "kbps": "KB/s", "mb": "MB", "bytes": "bytes", "seconds": "s", "s": "s"}
+
+// pptxMeasureWords are measure-key words read differently in a label.
+var pptxMeasureWords = map[string]string{"avg": "average", "tps": "TPS", "vusers": "VUsers", "id": "ID", "url": "URL", "sla": "SLA", "http": "HTTP", "p95": "P95", "p50": "P50", "p90": "P90", "p99": "P99", "rps": "RPS", "cpu": "CPU", "gc": "GC", "io": "I/O", "dns": "DNS", "tls": "TLS", "ttfb": "TTFB"}
+
+// pptxMeasureLabel is a CSV measure key as a label: "avg_ms" reads
+// "Average (ms)", "error_pct" "Error (%)", "expected_count" "Expected count".
+func pptxMeasureLabel(metric string) string {
+	words := strings.FieldsFunc(strings.TrimSpace(metric), func(r rune) bool { return r == '_' || r == '-' })
+	if len(words) == 0 {
+		return metric
+	}
+	unit := ""
+	if len(words) > 1 {
+		if suffix, ok := pptxMeasureUnits[strings.ToLower(words[len(words)-1])]; ok {
+			unit, words = suffix, words[:len(words)-1]
+		}
+	}
+	for index, word := range words {
+		lower := strings.ToLower(word)
+		if replacement, ok := pptxMeasureWords[lower]; ok {
+			words[index] = replacement
+		}
+	}
+	label := strings.Join(words, " ")
+	label = strings.ToUpper(label[:1]) + label[1:]
+	if unit != "" {
+		label += " (" + unit + ")"
+	}
+	return label
+}
+
+// pptxValueText is a CSV value for a slide: a fractional number with at
+// most a decimal or two (the dashboard's rate rule) and a long whole number
+// grouped; any other value as written.
+func pptxValueText(value string) string {
+	trimmed := strings.TrimSpace(value)
+	parsed, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
+		return value
+	}
+	if strings.ContainsAny(trimmed, ".eE") {
+		return formatReportThroughput(parsed)
+	}
+	if digits := strings.TrimPrefix(trimmed, "-"); len(digits) >= 5 {
+		return strings.TrimSuffix(trimmed, digits) + groupThousands(digits)
+	}
+	return value
 }
 
 // pptxCapturedBlock is a captured snapshot as a block.
@@ -324,6 +411,14 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 		}
 	}
 	if len(slides) > 0 {
+		// A section's notes are its caveats (selection not applied, a
+		// sample read, a read failure): they follow its figures and tables
+		// on a slide of their own rather than being dropped.
+		if len(block.Lines) > 0 && len(block.Facts) == 0 {
+			slide := next()
+			slide.Lines = block.Lines[:min(len(block.Lines), pptxMaxLines)]
+			slides = append(slides, slide)
+		}
 		return slides
 	}
 	slide := next()

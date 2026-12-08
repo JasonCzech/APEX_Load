@@ -13,6 +13,7 @@ import type { TimeErrorsBlockContext } from './contextTimeErrors'
 import type { VerdictPerformanceBlockContext } from './contextVerdictPerformance'
 import type { TransactionCollapse } from '../transactionCollapseModel'
 import type { ScoreboardGroup } from '../charts/scoreboardGroupsModel'
+import type { TimelineAnnotation } from '../SynchronizedTimeline'
 
 // Report definitions and compose requests, as the controller decodes them
 // (pkg/api/report_definition.go, pkg/api/report_compose_snapshot.go). The
@@ -175,6 +176,16 @@ export interface BlockContext extends VerdictPerformanceBlockContext, TimeErrors
   api?: Partial<ApiServices>
   /** The run start, epoch ms (the page's runStartMs); undefined when not recorded. */
   runStartMs?: number
+  /**
+   * The zero of elapsed time the page's windows count from (its scopeOriginMs:
+   * the run start, else the first sample of the unfiltered archive history).
+   * Blocks fall back to runStartMs, then the first sample of `history`.
+   */
+  scopeOriginMs?: number
+  /** The page's Run Results timeline axis (the Elapsed / Clock time control). */
+  timeAxis?: 'elapsed' | 'clock'
+  /** The marks the page's timelines draw (findings, events). */
+  timelineAnnotations?: TimelineAnnotation[]
   /** The collapse the page's charts apply (one row per script transaction), unless the reader asked for every recorded row. */
   chartCollapse?: TransactionCollapse
   /** The report's sustained breach periods, epoch ms (the run-shape strip's bands). */

@@ -10,7 +10,8 @@ import type { BlockContext } from './types'
  * The synchronized timeline as a report block draws it: the page's own
  * component, controlled by the block's view (PT1.13's view state), so the
  * lanes, transaction scope and zoom window are the ones the reader chose,
- * with a line per item or group in the Filters rail as the page draws them.
+ * with a line per item or group in the Filters rail as the page draws them,
+ * on the page's time axis (elapsed or clock) and with the page's marks.
  */
 export default function TimelineStage({ ctx, view }: { ctx: BlockContext; view: TimelineBlockView }) {
   const resolved = useMemo(() => resolveTimelineView(view, ctx.history, ctx.startedAt).view, [ctx.history, ctx.startedAt, view])
@@ -18,6 +19,7 @@ export default function TimelineStage({ ctx, view }: { ctx: BlockContext; view: 
   return (
     <SynchronizedTimeline
       data={ctx.history}
+      annotations={ctx.timelineAnnotations}
       runId={ctx.testId}
       startedAt={ctx.startedAt}
       goalConfig={ctx.goalConfig}
@@ -31,6 +33,7 @@ export default function TimelineStage({ ctx, view }: { ctx: BlockContext; view: 
       filterTransactions={filter?.filterTransactions}
       filterGroups={filter?.filterGroups}
       filterIsSubset={filter?.filterIsSubset}
+      timeAxis={ctx.timeAxis}
       syncId="report-block-stage"
     />
   )

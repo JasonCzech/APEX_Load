@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { REPORT_LIMITS, type BlockSnapshot } from '../blocks/types'
 import { cleanSnapshotText } from '../blocks/snapshotText'
-import { blocksWithoutData, definitionProblem, draftToDefinition, fitSnapshotsToRequest, liveDraft, pngPixels, relativeWindowsOnly, withoutEmptyViewEntries } from './builderModel'
+import { blocksWithoutData, definitionProblem, draftToDefinition, fitSnapshotsToRequest, liveDraft, pngPixels, relativeWindowsOnly, snapshotCacheKey, withoutEmptyViewEntries } from './builderModel'
 import type { BlockContext } from '../blocks/types'
 
 /** A base64 PNG header claiming width x height. */
@@ -96,5 +96,21 @@ describe('report builder model', () => {
   it('finds the cards a run has no data for', () => {
     const ctx = { history: [], kpis: [], scoreboard: { rows: [] } } as unknown as BlockContext
     expect([...blocksWithoutData([{ id: 'b1', block: 'card.timeline' }, { id: 'b2', block: 'section.errors' }, { id: 'b3', block: 'card.kpi_scorecard' }], ctx)]).toEqual(['b1', 'b3'])
+  })
+
+  it('captures a block again once late data arrives: the manifest, the findings, the root cause, the time axis', () => {
+    const block = { id: 'b1', block: 'card.setup' }
+    const base = { testId: 'run-1', population: 'transaction', history: [], kpis: [] } as unknown as BlockContext
+    const key = snapshotCacheKey(block, base)
+    // The same inputs reuse the capture.
+    expect(snapshotCacheKey(block, { ...base })).toBe(key)
+    const manifest = {} as BlockContext['manifest']
+    const withManifest = snapshotCacheKey(block, { ...base, manifest })
+    expect(withManifest).not.toBe(key)
+    expect(snapshotCacheKey(block, { ...base, manifest })).toBe(withManifest)
+    expect(snapshotCacheKey(block, { ...base, findings: [] })).not.toBe(key)
+    const rootCause = (revision: number) => ({ loading: false, error: '', response: { state: 'completed', revision, presented: true } }) as unknown as BlockContext['rootCause']
+    expect(snapshotCacheKey(block, { ...base, rootCause: rootCause(1) })).not.toBe(snapshotCacheKey(block, { ...base, rootCause: rootCause(2) }))
+    expect(snapshotCacheKey(block, { ...base, timeAxis: 'clock' })).not.toBe(key)
   })
 })

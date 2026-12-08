@@ -531,14 +531,16 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, scopeErr)
 		return
 	}
-	// A deck takes its compose slots before any expensive work (reading,
-	// scoping, series, enrichment), so a refused request does none of it.
-	if queryFormat(r) == "pptx" {
-		releaseDeck, ok := s.acquireReportDeckSlots(w, r)
+	// A deck, and any document rendered from a definition (which reads the
+	// archive series and draws charts), takes its compose slots before any
+	// expensive work (reading, scoping, series, enrichment), so a refused
+	// request does none of it.
+	if reportRenderNeedsComposeSlots(queryFormat(r), hasDefinition) {
+		releaseSlots, ok := s.acquireReportRenderSlots(w, r)
 		if !ok {
 			return
 		}
-		defer releaseDeck()
+		defer releaseSlots()
 	}
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
@@ -650,9 +652,9 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		}
 		manifest := s.reportTestManifest(testID)
 		if hasDefinition {
-			// The CSV keeps every section, so it names only the blocks with
-			// no server rendering.
-			setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest, false))
+			// The CSV still writes every section's rows; the header names
+			// the same blocks as the other formats.
+			setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest))
 		}
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", "attachment; filename=\"apexload-archive-report-"+sanitizeFilename(testID)+"-"+profileID+".csv\"")
@@ -696,7 +698,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		if hasDefinition {
-			setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest, true))
+			setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest))
 		}
 		w.Header().Set("Content-Type", "application/pdf")
 		w.Header().Set("Content-Disposition", "attachment; filename=\"apexload-archive-report-"+testID+"-"+profile.ID+".pdf\"")
@@ -732,7 +734,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if hasDefinition {
-			setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest, true))
+			setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest))
 		}
 		w.Header().Set("Content-Type", docxContentType)
 		w.Header().Set("Content-Disposition", "attachment; filename=\"apexload-archive-report-"+testID+"-"+profile.ID+".docx\"")
@@ -1195,6 +1197,15 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, scopeErr)
 		return
 	}
+	// A definition render reads the archive series: it takes the compose
+	// slots before any of that work, as the archive report route does.
+	if reportRenderNeedsComposeSlots("html", hasDefinition) {
+		releaseSlots, ok := s.acquireReportRenderSlots(w, r)
+		if !ok {
+			return
+		}
+		defer releaseSlots()
+	}
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
 		return
@@ -1262,7 +1273,7 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if hasDefinition {
-		setReportNotCaptured(w, reportNotCapturedLabels(report, resolved, annotations, manifest, true))
+		setReportNotCaptured(w, reportNotCapturedLabels(report, resolved, annotations, manifest))
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

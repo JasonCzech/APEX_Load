@@ -2,7 +2,7 @@ import type { ExemplarPage, LinkedExemplar } from '../../../types/rca'
 import { EXEMPLAR_PAGE_LIMIT, EXEMPLAR_SCATTER_CAP, reasonLabel, scatterPoints } from '../charts/exemplarScatterModel'
 import { formatElapsed, formatMetric } from '../metricVocabulary'
 import type { FigureLegendItem } from './captureFigure'
-import { groupsFor, groupsPhrase, selectionPhrase, vusersPhrase, windowLead } from './filterScope'
+import { groupsFor, groupsPhrase, scopeOrigin, selectionPhrase, vusersPhrase, windowLead } from './filterScope'
 import { captureStageFigures, DRILLDOWN_ROW_CAP, finishSnapshot, snapshotFact, snapshotTable, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
 import { resolveTimelineView, timelineOrigin, timelineRecordedRange, timelineViewFromDefinition, timelineViewToDefinition, timelineWindowLabel } from './timelineView'
 import type { BlockContext, BlockSnapshot, ReportBlock, ReportBlockView, SnapshotFigure } from './types'
@@ -77,12 +77,13 @@ export interface ExemplarScatterQuery {
 }
 
 /** The card's inputs for this view: the window resolved against the run (clamped, or its steady state), the items and the rail's VUsers range and groups. */
-export function exemplarScatterQuery(ctx: Pick<BlockContext, 'history' | 'startedAt' | 'population' | 'filters'>, view: ExemplarScatterBlockView): ExemplarScatterQuery {
+export function exemplarScatterQuery(ctx: Pick<BlockContext, 'history' | 'startedAt' | 'runStartMs' | 'scopeOriginMs' | 'population' | 'filters'>, view: ExemplarScatterBlockView): ExemplarScatterQuery {
   const resolution = resolveTimelineView({ from: view.from, to: view.to, steady: view.steady }, ctx.history, ctx.startedAt)
   const { notes } = resolution
   // Without recorded history there is nothing to clamp to: the window is taken as given, as the page hands it over.
   const resolved = !view.steady && !timelineRecordedRange(ctx.history, ctx.startedAt) ? { from: view.from, to: view.to } : resolution.view
-  const origin = timelineOrigin(ctx.history, ctx.startedAt)
+  // As the page's eventWindow: from its scope origin, not the first sample of the filtered history.
+  const origin = scopeOrigin(ctx) ?? timelineOrigin(ctx.history, ctx.startedAt)
   const iso = (offset: number | undefined) => origin !== undefined && offset !== undefined ? new Date(origin + offset).toISOString() : undefined
   const filters = ctx.filters
   // The page sends the rail's groups whichever item the Events filter names.

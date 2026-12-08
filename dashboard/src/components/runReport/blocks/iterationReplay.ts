@@ -1,5 +1,5 @@
 import { ITERATION_REASON_LABELS, iterationIdentityLabel, iterationIdentityNoun, iterationRefQualifier } from '../iterationReplayModel'
-import { reportTime } from '../metricVocabulary'
+import { reportTime, reportTimeZone } from '../metricVocabulary'
 import { formatAnatomyMs, formatCount } from '../timeAnatomyModel'
 import { DRILLDOWN_ROW_CAP, finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
 import { unfilteredNote } from './filterScope'
@@ -60,6 +60,9 @@ export async function snapshotIterationReplay(ctx: BlockContext): Promise<Omit<B
     { caption: 'Iterations to replay', maxRows: DRILLDOWN_ROW_CAP },
   )
   if (truncated) notes.push(truncationNote(table?.rows.length ?? 0, truncated))
+  // The start times are the viewer's clock: the note names the zone.
+  const firstStart = representatives.find(ref => ref.started_at)?.started_at
+  if (firstStart) notes.push(`Times in ${reportTimeZone(firstStart, ctx.timeZone)}.`)
   return finishSnapshot({
     scope: `Iteration index · whole run${truncated ? ` · first ${DRILLDOWN_ROW_CAP} of ${representatives.length.toLocaleString('en-US')} iterations` : ''}`,
     facts,

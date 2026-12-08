@@ -20,6 +20,7 @@ export default function SectionTimelineStageBody({ ctx, view, section }: { ctx: 
     <div className="run-report-section-timeline" data-timeline={section}>
       <SynchronizedTimeline
         data={ctx.history}
+        annotations={ctx.timelineAnnotations}
         runId={ctx.testId}
         startedAt={ctx.startedAt}
         defaultGraphs={SECTION_TIMELINE_LANES[section]}

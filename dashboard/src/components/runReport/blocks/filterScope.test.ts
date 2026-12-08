@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import type { RunArchiveReport } from '../../../types'
 import { snapshotGroupBreakdown } from './groupBreakdown'
-import { historyScope, reportScope, timelineFilterProps, unfilteredNote } from './filterScope'
+import { historyScope, isoWindowPhrase, reportScope, scopeOrigin, timelineFilterProps, unfilteredNote } from './filterScope'
 import { snapshotIterationReplay } from './iterationReplay'
 import { snapshotKpiScorecard } from './kpiScorecard'
 import { finishSnapshot } from './stageCapture'
 import { context, RUN_START } from './timeErrorsTestFixtures'
-import type { BlockFilters } from './types'
+import type { BlockContext, BlockFilters } from './types'
 
 const filters = (overrides: Partial<BlockFilters> = {}): BlockFilters => ({
   selected: ['tx_a', 'tx_b'],
@@ -82,5 +82,15 @@ describe('filter scope', () => {
     const snapshot = finishSnapshot({ scope: 'x', notes: [...notes, 'The first 50 rows are shown; 10 more are on the page.'] })
     expect(snapshot.notes?.[0]).toBe('The first 50 rows are shown; 10 more are on the page.')
     expect(snapshot.notes).toHaveLength(8)
+  })
+
+  it('counts windows from the page\'s scope origin when the run start is unknown, not the filtered history\'s first sample', () => {
+    // A legacy run: no start; the filtered history begins 30 s after the unfiltered archive's first sample.
+    const history = [{ time: '', timestampMs: RUN_START + 30_000 }] as BlockContext['history']
+    const ctx = context(null, { startedAt: undefined, runStartMs: undefined, scopeOriginMs: RUN_START, history })
+    expect(scopeOrigin(ctx)).toBe(RUN_START)
+    expect(isoWindowPhrase(ctx, new Date(RUN_START + 60_000).toISOString(), new Date(RUN_START + 120_000).toISOString())).toBe('Window 0:01:00–0:02:00 from run start')
+    // Without the page's origin, the first sample is all there is.
+    expect(scopeOrigin({ ...ctx, scopeOriginMs: undefined })).toBe(RUN_START + 30_000)
   })
 })

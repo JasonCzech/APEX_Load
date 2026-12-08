@@ -75,7 +75,7 @@ export function clipNote(text: string, maxBytes: number): string {
  * page (a truncated table, a figure the report had no room for, a filter not
  * applied): a block keeps only its first few notes, so these go first.
  */
-const PRIORITY_NOTE = /^The first [\d,]+ rows are shown|left out\.$|at most \d|draws the first|Filters rail|first [\d,]+ of [\d,]+/
+const PRIORITY_NOTE = /The first [\d,]+ rows are shown|cannot be saved|left out\.$|at most \d|draws the first|Filters rail|first [\d,]+ of [\d,]+/
 
 /** Notes with the priority ones (PRIORITY_NOTE) first, each group in its own order. */
 export function orderNotes(notes: readonly string[]): string[] {

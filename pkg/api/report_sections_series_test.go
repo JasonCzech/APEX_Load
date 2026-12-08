@@ -266,7 +266,7 @@ func TestReportResourceMergerAveragesAcrossGenerators(t *testing.T) {
 	report := seriesSectionsReport()
 	report.ServerSeries.Resources, report.ServerSeries.ResourcesTotal, report.ServerSeries.ResourceGenerators, report.ServerSeries.ResourceBucket = merged, total, generators, width
 	html, _, rows := renderComputedSection(t, report, reportSectionInfrastructure)
-	if !csvHasRow(rows, reportSectionInfrastructure, "cpu_process_pct", "peak", "50") || !strings.Contains(html, "Each point averages the samples of the 2 load generators taken in the same second.") {
+	if !csvHasRow(rows, reportSectionInfrastructure, "cpu_process_pct", "peak", "50") || !strings.Contains(html, "Each point averages the 2 load generators over the same second") {
 		t.Fatalf("infrastructure: %s %v", html, rows)
 	}
 	// A bound of 4 buckets doubles the width until 10 seconds fit.

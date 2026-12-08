@@ -882,6 +882,11 @@ type RunArchiveReport struct {
 	// distribution), attached only for an export that places one of them
 	// ((*Server).attachReportServerSeries). Not part of the JSON contract.
 	ServerSeries *reportServerSeries `json:"-"`
+	// unscopedTimelineStart is, on a report cut to an interval scope, the
+	// run's first recorded interval before the cut: the zero an absolute
+	// view window counts from when the run has no started_at
+	// (reportWindowOrigin). Not part of the JSON contract.
+	unscopedTimelineStart time.Time
 }
 
 // RunArchiveTarget is one host and port the run's requests called, taken

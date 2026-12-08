@@ -156,7 +156,7 @@ func TestReportExportRejectsDefinitionAndProfileTogether(t *testing.T) {
 		{[]string{"export", "--format", "pdf"}, "usage:", exitCodeUsageOrConfiguration},
 		{[]string{"export", "run-1", "--definition", "DUPLICATE", "--format", "pdf"}, `matches 2 report definitions (t-2, t-3)`, exitCodeUsageOrConfiguration},
 		{[]string{"export", "run-1", "--definition", "missing", "--format", "pdf"}, `no report definition in project p1`, exitCodeUsageOrConfiguration},
-		{[]string{"export", "run-1", "--definition", "builtin:nope", "--format", "pdf"}, `"builtin:nope" is not a built-in report definition (built-ins: builtin:engineer)`, exitCodeUsageOrConfiguration},
+		{[]string{"export", "run-1", "--definition", "builtin:nope", "--format", "pdf"}, `"builtin:nope" is not a built-in report definition (built-ins: builtin:executive, builtin:engineer, builtin:audit)`, exitCodeUsageOrConfiguration},
 		{[]string{"export", "unknown-run", "--definition", "weekly review", "--format", "pdf"}, "404", exitCodeControllerOrTransport},
 		{[]string{"frobnicate"}, "unknown report command", exitCodeUsageOrConfiguration},
 	}

@@ -56,11 +56,23 @@ type ReportAutoOutput struct {
 type ReportAutoOutputStore interface {
 	// ListReportAutoOutputs lists a run's rows by template and format.
 	ListReportAutoOutputs(testID string) ([]ReportAutoOutput, error)
-	// ListPendingReportAutoOutputs lists rows a sweep may claim: queued, a
-	// failed row last tried at least retryAfter ago, or a generating row
-	// whose claim went stale, each with attempts left. A stale claim with no
-	// attempt left is marked failed first.
+	// ListPendingReportAutoOutputs lists rows a sweep must look at, oldest
+	// update first: those it may claim (queued, a failed row last tried at
+	// least retryAfter ago, or a generating row whose claim went stale, each
+	// with attempts left) and a stale claim with no attempt left, which the
+	// sweep ends (complete when its file reached the archive, else failed).
 	ListPendingReportAutoOutputs(limit int, retryAfter time.Duration) ([]ReportAutoOutput, error)
+	// DeferReportAutoOutputs moves a run's listed rows to the back of the
+	// queue (their update time becomes now) without counting an attempt, so
+	// a run whose processing keeps failing does not hold the head of the
+	// queue.
+	DeferReportAutoOutputs(testID string, retryAfter time.Duration) error
+	// RefreshReportAutoOutputClaim keeps the claim attempt holds on a row
+	// from going stale and, when artifact is not empty, records it on the
+	// row (a Confluence row's page title, kept across attempts). A row that
+	// claim no longer holds is left as it is and ErrReportAutoOutputClaimLost
+	// returned.
+	RefreshReportAutoOutputClaim(testID, definitionID, format string, attempt int, artifact string) error
 	// ClaimReportAutoOutput marks a pending row generating and counts the
 	// attempt; false (no error) is a row another sweep holds, one that is
 	// finished, or one with no attempt left.
@@ -109,20 +121,49 @@ func (s *SQLiteStore) ListReportAutoOutputs(testID string) ([]ReportAutoOutput, 
 // queued, a failed row past its retry delay, or a stale generating claim.
 const reportAutoOutputPendingCondition = `attempts < ? AND (status = 'queued' OR (status = 'failed' AND updated_at <= ?) OR (status = 'generating' AND updated_at < ?))`
 
+// reportAutoOutputListedCondition is the rows a sweep looks at: the
+// claimable rows and a stale claim with no attempt left (which the sweep
+// ends, after checking whether its file reached the archive).
+const reportAutoOutputListedCondition = `((` + reportAutoOutputPendingCondition + `) OR (status = 'generating' AND updated_at < ?))`
+
 func (s *SQLiteStore) ListPendingReportAutoOutputs(limit int, retryAfter time.Duration) ([]ReportAutoOutput, error) {
 	if limit < 1 || limit > 100 {
 		limit = 100
 	}
 	now := time.Now().UTC()
 	stale := now.Add(-reportAutoOutputStaleClaim)
-	// A claim that went stale on its last attempt can never be retried: it
-	// failed, and says so.
-	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET status = 'failed', error = ?, updated_at = ? WHERE status = 'generating' AND attempts >= ? AND updated_at < ?`,
-		"the report was not finished: the controller generating it stopped", now, ReportAutoOutputMaxAttempts, stale); err != nil {
-		return nil, err
+	return collectReportAutoOutputs(s.db.Query(`SELECT `+reportAutoOutputColumns+` FROM report_auto_outputs WHERE `+reportAutoOutputListedCondition+` ORDER BY updated_at, test_id, definition_id, format LIMIT ?`,
+		ReportAutoOutputMaxAttempts, now.Add(-retryAfter), stale, stale, limit))
+}
+
+func (s *SQLiteStore) DeferReportAutoOutputs(testID string, retryAfter time.Duration) error {
+	now := time.Now().UTC()
+	stale := now.Add(-reportAutoOutputStaleClaim)
+	_, err := s.db.Exec(`UPDATE report_auto_outputs SET updated_at = ? WHERE test_id = ? AND `+reportAutoOutputListedCondition,
+		now, strings.TrimSpace(testID), ReportAutoOutputMaxAttempts, now.Add(-retryAfter), stale, stale)
+	return err
+}
+
+func (s *SQLiteStore) RefreshReportAutoOutputClaim(testID, definitionID, format string, attempt int, artifact string) error {
+	now := time.Now().UTC()
+	var r sql.Result
+	var err error
+	if artifact = truncateReportAutoOutputText(artifact, reportAutoOutputMaxArtifactBytes); artifact != "" {
+		r, err = s.db.Exec(`UPDATE report_auto_outputs SET updated_at = ?, artifact = ? WHERE test_id = ? AND definition_id = ? AND format = ? AND status = 'generating' AND attempts = ?`,
+			now, artifact, testID, definitionID, format, attempt)
+	} else {
+		r, err = s.db.Exec(`UPDATE report_auto_outputs SET updated_at = ? WHERE test_id = ? AND definition_id = ? AND format = ? AND status = 'generating' AND attempts = ?`,
+			now, testID, definitionID, format, attempt)
 	}
-	return collectReportAutoOutputs(s.db.Query(`SELECT `+reportAutoOutputColumns+` FROM report_auto_outputs WHERE `+reportAutoOutputPendingCondition+` ORDER BY updated_at, test_id, definition_id, format LIMIT ?`,
-		ReportAutoOutputMaxAttempts, now.Add(-retryAfter), stale, limit))
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrReportAutoOutputClaimLost
+	}
+	return nil
 }
 
 func (s *SQLiteStore) ClaimReportAutoOutput(testID, definitionID, format string, retryAfter time.Duration) (*ReportAutoOutput, bool, error) {

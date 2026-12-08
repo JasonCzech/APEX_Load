@@ -2,7 +2,6 @@ import type { RcaAssessment, RcaHypothesis } from '../../../types/rca'
 import {
   formatRcaDuration,
   formatRcaEffect,
-  formatRcaTime,
   rcaCollapseLabels,
   rcaConfidenceLabel,
   rcaOriginLabel,
@@ -14,6 +13,7 @@ import {
   rcaValidityLabel,
   type RcaTone,
 } from '../../rca/rcaModel'
+import { reportTime, reportTimeZone } from '../metricVocabulary'
 import { formatNumber } from '../runReportModel'
 import { finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
 import { unfilteredNote } from './filterScope'
@@ -71,10 +71,16 @@ export function rootCauseAvailable(ctx: Pick<BlockContext, 'rootCause'>): boolea
   return Boolean(presentedAssessment(ctx))
 }
 
+/** A moment as the report's tables print it, in the viewer's zone. */
+function rcaTimeIn(timeZone: string | undefined) {
+  return (value: string | number) => reportTime(value, 'cell', { timeZone, fallback: 'Not recorded' })
+}
+
 export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSnapshot, 'ref'>> {
   const assessment = presentedAssessment(ctx)
   if (!assessment) throw new Error('no root-cause analysis is presented for this run')
   const response = ctx.rootCause?.response
+  const rcaTime = rcaTimeIn(ctx.timeZone)
   const leading = assessment.hypotheses[0]
   const outcome = assessment.outcome === 'supported' && leading
     ? assessment.hypotheses.length === 1
@@ -107,18 +113,21 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     assessment.anomalies.map(a => [
       rcaSeriesLabel(a.series),
       formatRcaEffect(a),
-      `${formatRcaTime(a.onset)}${a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}`,
+      `${rcaTime(a.onset)}${a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}`,
       a.scope === 'load' ? `Against baseline${a.level ? ` (${a.level})` : ''}` : 'Over time',
       a.recovered ? 'Yes' : 'No',
     ]),
     { caption: 'Anomalies' },
   )
+  // Onsets and the completion time are the viewer's clock: the note names the zone.
+  const firstTime = assessment.anomalies.find(a => Number.isFinite(Date.parse(a.onset)))?.onset ?? response?.completed_at
+  if (firstTime) notes.push(`Times in ${reportTimeZone(firstTime, ctx.timeZone)}.`)
   const truncated = hypotheses.truncated + anomalies.truncated
   if (truncated > 0) notes.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
   const gaps = assessment.coverage.filter(item => item.status !== 'complete')
   if (gaps.length) notes.push(`Evidence coverage gaps: ${gaps.map(item => `${rcaStatusLabel(item.evidence)} (${rcaStatusLabel(item.status)})`).join(', ')}.`)
   return finishSnapshot({
-    scope: `Whole run · ${rcaOriginLabel(response?.origin).toLowerCase()} analysis, revision ${response?.revision ?? assessment.revision}${response?.completed_at ? ` · ${formatRcaTime(response.completed_at)}` : ''}`,
+    scope: `Whole run · ${rcaOriginLabel(response?.origin).toLowerCase()} analysis, revision ${response?.revision ?? assessment.revision}${response?.completed_at ? ` · ${rcaTime(response.completed_at)}` : ''}`,
     facts,
     tables: [hypotheses.table, anomalies.table],
     notes,

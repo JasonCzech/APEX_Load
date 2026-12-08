@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { RunArchiveReport } from '../../../types'
 import { errorsStateBlock, snapshotErrorsState } from './errorsState'
 import { context } from './timeErrorsTestFixtures'
+import type { BlockContext } from './types'
 
 const populations = (requestErrors: number, transactionErrors: number) => ({
   action: { transactions: 31972, errors: requestErrors },
@@ -30,6 +31,15 @@ describe('errors state block', () => {
       { label: 'Error patterns', value: '1', tone: 'bad' },
       { label: 'SOAP faults', value: '3', tone: 'bad' },
     ])
+  })
+
+  it('says that a selection narrows only the current population\'s counts', async () => {
+    const filters: BlockContext['filters'] = { selected: ['Login'], all: ['Login', 'Search'], groups: [], allGroups: [], groupsOf: () => [], displayName: name => name }
+    const snapshot = await snapshotErrorsState(context({ metric_populations: populations(12, 3) }, { filters }))
+    expect(snapshot.scope).toBe('Selected transactions: Login · every population')
+    expect(snapshot.notes).toEqual(['The selection narrows only the Transactions population\'s counts and the error patterns; the other populations\' counts and the SOAP faults cover every item.'])
+    // Without a selection there is nothing to qualify.
+    expect((await snapshotErrorsState(context({ metric_populations: populations(12, 3) }))).notes).toEqual([])
   })
 
   it('is available once the report is in, and has no view', () => {

@@ -29,7 +29,7 @@ import { useRunProjectCanManageTests } from './runReport/useRunProjectAccess'
 import type { BlockContext, CardBlockId } from './runReport/blocks/types'
 import type { CardFrame } from './runReport/blocks/cardFrame'
 import { CARD_LABELS } from './runReport/blocks/cardLabels'
-import { browserMetricsAvailable, llmReportAvailable, loadImpactHistoryAvailable, networkPhasesReportAvailable, resourcePeaksReportAvailable, runShapeHistoryAvailable, targetsReportAvailable } from './runReport/blocks/availability'
+import { anatomyStackReportAvailable, browserMetricsAvailable, connectionReportAvailable, llmReportAvailable, loadImpactHistoryAvailable, networkPhasesReportAvailable, resourcePeaksReportAvailable, runShapeHistoryAvailable, targetsReportAvailable } from './runReport/blocks/availability'
 import LoadingState from './ux/LoadingState'
 import LazyLoadBoundary from './LazyLoadBoundary'
 
@@ -223,6 +223,25 @@ function narrativePopulationText(annotations: Pick<ReportAnnotations, 'narrative
 function verdictDraftFrom(report: RunArchiveReport | null, annotations: ReportAnnotations | null): VerdictDraft {
   void report
   return { status: annotations?.verdict_override || '', explanation: annotations?.verdict_explanation || '' }
+}
+
+/**
+ * The page's annotations with the shared verdict fields of annotations saved
+ * under another audience: the same object when they did not change.
+ */
+function sharedVerdictFrom(current: ReportAnnotations, saved: ReportAnnotations): ReportAnnotations {
+  const same = (current.verdict_override ?? '') === (saved.verdict_override ?? '')
+    && (current.verdict_explanation ?? '') === (saved.verdict_explanation ?? '')
+    && (current.verdict_updated_at ?? '') === (saved.verdict_updated_at ?? '')
+  if (same) return current
+  return {
+    ...current,
+    verdict_override: saved.verdict_override,
+    verdict_explanation: saved.verdict_explanation,
+    verdict_profile: saved.verdict_profile,
+    verdict_updated_at: saved.verdict_updated_at,
+    verdict_updated_by: saved.verdict_updated_by,
+  }
 }
 
 function reviewDrawerLabel(canEdit: boolean): string {
@@ -518,6 +537,7 @@ export default function RunReportPage({
     setShowCompareSettings(false)
     setComparisonMounted(false)
     setShowBuilder(false)
+    setBuilderCommentaryLens(undefined)
     setShowExport(false)
     setShowReview(false)
     setAnnotationDraftDirty(false)
@@ -1723,6 +1743,9 @@ export default function RunReportPage({
     },
     api,
     runStartMs,
+    scopeOriginMs,
+    timeAxis: timeFormat,
+    timelineAnnotations,
     chartCollapse,
     sustainedBreachWindows: sustainedBreachBands,
     recordedHistory: recordedTimelineHistory,
@@ -1751,7 +1774,9 @@ export default function RunReportPage({
     'card.findings': !findings,
     'card.scalability': !scalability?.points?.length,
     'card.load_impact': loadImpactEmpty,
-    'card.connection': !report?.time_anatomy && !report?.network_phases,
+    // The block's own rules: connection counts or HTTP versions; anatomy rows under the charts' collapse (or the phases fallback).
+    'card.connection': !connectionReportAvailable(report),
+    'card.anatomy_stack': !anatomyStackReportAvailable(report, chartCollapse),
     'card.time_anatomy': !report?.time_anatomy,
     'card.payload': !report?.soap_payload_timeline?.length,
     'card.network_phases': !networkPhasesReportAvailable(report),
@@ -2988,7 +3013,10 @@ export default function RunReportPage({
           title={reviewLabel}
           subtitle={canPublishConfluence
             ? 'The analyst assessment, commentary and timeline annotations. The Verdict section shows the saved assessment beside the computed verdict.'
-            : 'The analyst assessment, commentary and timeline annotations, to read.'}
+            : canSaveReport
+              // May edit the commentary (in the builder) but not the assessment or the annotations.
+              ? 'The analyst assessment and timeline annotations, to read. The commentary is edited in the report builder.'
+              : 'The analyst assessment, commentary and timeline annotations, to read.'}
           busy={savingAnnotations || annotationsBusy}
           hasUnsavedChanges={verdictDirty || annotationDraftDirty}
           discardMessage="Discard the unsaved assessment or annotation and close?"
@@ -3078,8 +3106,16 @@ export default function RunReportPage({
             getContext={blockContext}
             canSave={canSaveReport}
             onAnnotationsSaved={(saved, profile) => {
+              if (activeLensRef.current !== activeLens || testIDRef.current !== testId) return
               // The page shows its own audience's commentary.
-              if (profile === activeLens && activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved)
+              if (profile === activeLens) {
+                setAnnotations(saved)
+                return
+              }
+              // The analyst assessment is shared by every audience: one saved
+              // under another audience is the page's too, and a later save
+              // from the drawer must expect its new revision.
+              setAnnotations(current => current ? sharedVerdictFrom(current, saved) : current)
             }}
             onClose={() => { setShowBuilder(false); setBuilderCommentaryLens(undefined) }}
           />

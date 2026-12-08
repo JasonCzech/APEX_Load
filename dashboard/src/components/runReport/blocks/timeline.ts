@@ -1,7 +1,7 @@
 import type { MetricsHistoryPoint } from '../../../types'
 import { isTransactionChartSeriesKey, transactionChartSeriesNames } from '../../transactionChartSeries'
 import type { ReportViewState } from '../reportViewState'
-import type { TimelineCountBasis } from '../metricVocabulary'
+import { reportTimeZone, type TimelineCountBasis } from '../metricVocabulary'
 import { graphSupportsTransactions, MAX_TIMELINE_TRANSACTIONS, TIMELINE_GRAPHS, timelineLaneCounts, timelineMetricKeys, type TimelineGraph } from '../timelineGraphModel'
 import { resolveLaneSeries, type ResolvedLaneSeries } from '../timelineLaneSeries'
 import { historyHasUnsplitIntervals, scopedTransactionValue, UNSPLIT_INTERVALS_NOTE } from '../timelinePopulationModel'
@@ -150,6 +150,11 @@ export function timelineBlockFilter(ctx: Pick<BlockContext, 'filters'>, view: Re
 export interface TimelineSnapshotOptions extends SnapshotOptions {
   /** Whose selection the lines follow (timelineBlockFilter); default 'view'. */
   filterFrom?: TimelineFilterSource
+  /**
+   * The stage draws the page's time axis (the Run Results timeline's Elapsed /
+   * Clock time control); the section timelines keep their own elapsed axis.
+   */
+  pageTimeAxis?: boolean
   /** Test seam: how figures are captured. */
   capture?: typeof captureFigure
   rasterize?: CaptureFigureOptions['rasterize']
@@ -178,6 +183,8 @@ export async function snapshotTimeline(ctx: BlockContext, view: TimelineBlockVie
   }
   // The VUsers range always narrows the page's history.
   const filterParts = historyScope(ctx, { items: false })
+  // A clock axis is the viewer's zone: the scope says which.
+  const axis = options.pageTimeAxis && ctx.timeAxis === 'clock' ? `Clock time (${reportTimeZone(ctx.runStartMs ?? Date.now(), ctx.timeZone)})` : ''
   const lanes = [...host.querySelectorAll<HTMLElement>('[data-lane]')]
   const capture = options.capture ?? captureFigure
   const figures: SnapshotFigure[] = []
@@ -209,7 +216,7 @@ export async function snapshotTimeline(ctx: BlockContext, view: TimelineBlockVie
       continue
     }
     const scopeText = [windowLead(windowLabel, Boolean(filterParts.length || selection)), ...filterParts, selection].filter(Boolean).join(', ').toLowerCase()
-    const alt = clipText(`${heading}, ${scopeText}${legend.length ? `. Series: ${legend.map(item => item.label).join(', ')}` : ''}.`, 1000)
+    const alt = clipText(`${heading}, ${scopeText}${axis ? `, on ${axis.replace(/^Clock/, 'clock')}` : ''}${legend.length ? `. Series: ${legend.map(item => item.label).join(', ')}` : ''}.`, 1000)
     try {
       const figure = await capture(svg, { title: lane.title, alt, heading, legend }, { scale, rasterize: options.rasterize })
       budget -= figure.pngWidth * figure.pngHeight
@@ -236,7 +243,7 @@ export async function snapshotTimeline(ctx: BlockContext, view: TimelineBlockVie
   }
   return {
     // The window, then the VUsers range and the selection the lines follow.
-    scope: clipText([windowLead(windowLabel, Boolean(filterParts.length || selection)), ...filterParts, selection].filter(Boolean).join(' · '), REPORT_LIMITS.scopeBytes),
+    scope: clipText([windowLead(windowLabel, Boolean(filterParts.length || selection)), ...filterParts, selection, axis].filter(Boolean).join(' · '), REPORT_LIMITS.scopeBytes),
     captured_at: new Date().toISOString(),
     figures,
     tables: table ? [table] : [],
@@ -251,6 +258,6 @@ export const timelineBlock: ReportBlock<TimelineBlockView> = {
   toDefinitionView: (view, ctx) => timelineViewToDefinition(view, ctx?.history, ctx?.startedAt),
   fromDefinitionView: timelineViewFromDefinition,
   available: ctx => ctx.history.length > 0,
-  snapshot: (ctx, view, host, options) => snapshotTimeline(ctx, view, host, options),
+  snapshot: (ctx, view, host, options) => snapshotTimeline(ctx, view, host, { ...options, pageTimeAxis: true }),
   loadStage: () => import('./TimelineStage'),
 }

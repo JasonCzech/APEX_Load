@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { cleanSnapshotText, clipNote, clipText } from './snapshotText'
+import { cleanSnapshotText, clipNote, clipText, orderNotes } from './snapshotText'
 
 const char = (code: number) => String.fromCharCode(code)
 const BOM = char(0xfeff)
@@ -43,5 +43,14 @@ describe('snapshot text', () => {
     const cut = clipText('ééééé', 7)
     expect(new TextEncoder().encode(cut).byteLength).toBeLessThanOrEqual(7)
     expect(cut.endsWith('…')).toBe(true)
+  })
+
+  it('puts what a block left out first, whatever its prefix', () => {
+    const notes = [
+      'Covers the run.',
+      'Journeys: The first 200 rows are shown; 12 more are on the page.',
+      'This window cannot be saved with the report definition; a later render of it shows the whole run.',
+    ]
+    expect(orderNotes(notes)).toEqual([notes[1], notes[2], notes[0]])
   })
 })

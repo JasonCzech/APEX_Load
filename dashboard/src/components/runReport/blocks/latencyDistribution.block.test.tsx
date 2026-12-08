@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../../types'
 import type { ArchiveLatencyDistribution } from '../../../types/latencyDistribution'
 import type { CapturedFigure, FigureMeta } from './captureFigure'
-import { latencyDistributionBlock, snapshotLatencyDistribution, type LatencyDistributionBlockView } from './latencyDistribution'
+import { latencyDistributionBlock, latencyItemsMeta, snapshotLatencyDistribution, type LatencyDistributionBlockView } from './latencyDistribution'
 import LatencyDistributionStage from './LatencyDistributionStage'
 import type { BlockContext } from './types'
 
@@ -177,5 +177,50 @@ describe('Latency distribution block', () => {
     const snapshot = await snapshotLatencyDistribution(ctx, { tx: ['tx_a'] }, container, { capture: fakeCapture })
     expect(mocks.get).toHaveBeenCalledWith('run-1', { population: 'script', name: 'tx_a', sla_ms: 800 }, expect.anything())
     expect(snapshot.scope).toMatch(/^Latency distribution for: Login · 1,000 samples/)
+  })
+
+  it('draws the card\'s multi-series histogram: the rail\'s names and colour order, the legend in the figure, and the exact count over the limit', async () => {
+    // The server lists the series in its own order (tx_b first); the page colours them by the rail's order.
+    const histogram = {
+      edges_ms: EDGES,
+      counts: [20, 180, 560, 200, 40],
+      series: [
+        { name: 'tx_b', count: 400, counts: [10, 90, 200, 80, 20], over_sla_count: 100 },
+        { name: 'tx_a', count: 600, counts: [10, 90, 360, 120, 20], over_sla_count: 140 },
+      ],
+    }
+    mocks.get.mockResolvedValue(distribution({ name: undefined, histogram, over_sla_count: 240 }))
+    const filters: BlockContext['filters'] = {
+      selected: [],
+      all: ['tx_a', 'tx_b'],
+      groups: [],
+      allGroups: ['Browse'],
+      groupsOf: () => ['Browse'],
+      displayName: name => name === 'tx_a' ? 'Login' : name === 'tx_b' ? 'Search' : name,
+    }
+    const ctx = context({ filters })
+    await stage(ctx, {})
+    const buttons = [...container.querySelectorAll<HTMLElement>('button[data-hist-series]')]
+    // The stage's card is handed the page's item meta: display names and the rail's colour slots, not raw names in server order.
+    expect(buttons.map(button => [button.dataset.histSeries, button.textContent])).toEqual([['tx_b', 'Search · Browse'], ['tx_a', 'Login · Browse']])
+    const swatch = (key: string) => container.querySelector<HTMLElement>(`button[data-hist-series="${key}"] .rr-chart-swatch`)?.style.background
+    expect(swatch('tx_a')).toBe('var(--chart-1)')
+    expect(swatch('tx_b')).toBe('var(--chart-2)')
+    const snapshot = await snapshotLatencyDistribution(ctx, {}, container, { capture: fakeCapture })
+    // The figure carries the card's HTML legend, and its alt text names the series.
+    const meta = fakeCapture.mock.calls[0][1]
+    expect(meta?.legend?.map(item => item.label)).toEqual(['Search · Browse', 'Login · Browse'])
+    expect(meta?.legend?.every(item => item.color !== '')).toBe(true)
+    expect(meta?.alt).toMatch(/Series: Search · Browse, Login · Browse\.$/)
+    expect(snapshot.facts?.find(fact => fact.label === 'Over SLA')).toEqual({ label: 'Over SLA', value: '240 (24.0%)', tone: 'bad' })
+  })
+
+  it('hands the card each item\'s own SLA, as the page\'s item meta does', () => {
+    const filters: BlockContext['filters'] = { selected: ['tx_a'], all: ['tx_a', 'tx_b'], groups: [], allGroups: [], groupsOf: () => [], displayName: name => name.toUpperCase() }
+    const slaResults = [{ group: 'g', transaction: 'tx_a', threshold_ms: 650 }] as unknown as BlockContext['slaResults']
+    const ctx = context({ filters, slaResults })
+    expect(latencyItemsMeta(ctx, ['tx_a'])).toEqual([{ name: 'tx_a', displayName: 'TX_A', color: 'var(--chart-1)', slaMs: 650 }])
+    expect(latencyItemsMeta(ctx, [])?.map(item => [item.name, item.color])).toEqual([['tx_a', 'var(--chart-1)'], ['tx_b', 'var(--chart-2)']])
+    expect(latencyItemsMeta(context(), [])).toBeUndefined()
   })
 })

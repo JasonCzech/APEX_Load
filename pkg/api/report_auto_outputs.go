@@ -457,7 +457,10 @@ func (s *Server) retryReportAutoOutputs(ctx context.Context) error {
 
 // retryReportAutoOutputsOnce runs the pending rows of the first run that can
 // make progress (claims or ends a row); a run that is waiting (its archive
-// not yet committed) is passed over.
+// not yet committed) is passed over. A run whose processing fails without
+// progress is recorded, moved to the back of the queue
+// (DeferReportAutoOutputs, no attempt counted) and passed over, so it never
+// holds up the other runs.
 func (s *Server) retryReportAutoOutputsOnce(ctx context.Context, store storage.ReportAutoOutputStore) (bool, error) {
 	items, err := store.ListPendingReportAutoOutputs(reportAutoOutputSweepLimit, reportAutoOutputRetryDelay)
 	if err != nil {
@@ -471,19 +474,29 @@ func (s *Server) retryReportAutoOutputsOnce(ctx context.Context, store storage.R
 		}
 		byRun[item.TestID] = append(byRun[item.TestID], item)
 	}
+	failures := []error{}
 	for _, testID := range order {
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return false, errors.Join(append(failures, err)...)
 		}
 		progressed, err := s.processReportAutoOutputsForRun(ctx, store, testID, byRun[testID])
 		if err != nil {
-			return progressed, fmt.Errorf("%s: %w", testID, err)
+			failures = append(failures, fmt.Errorf("%s: %w", testID, err))
+			if !progressed && ctx.Err() == nil && !errors.Is(err, errNotExecutionLeader) {
+				slog.Warn("run-end report: run passed over after an error", "test_id", testID, "error", err)
+				if deferErr := store.DeferReportAutoOutputs(testID, reportAutoOutputRetryDelay); deferErr != nil {
+					failures = append(failures, fmt.Errorf("%s: defer: %w", testID, deferErr))
+				}
+			}
 		}
 		if progressed {
-			return true, nil
+			return true, errors.Join(failures...)
+		}
+		if ctx.Err() != nil || !s.isExecutionLeader() {
+			break
 		}
 	}
-	return false, nil
+	return false, errors.Join(failures...)
 }
 
 // reportAutoOutputArchiveState says whether the run has a catalogued archive
@@ -554,21 +567,31 @@ func (s *Server) processReportAutoOutputsForRun(ctx context.Context, store stora
 		}
 		return progressed, nil
 	}
-	published := s.publishedReportAutoOutputs(ctx, testID)
+	published, err := s.publishedReportAutoOutputs(ctx, testID)
+	if err != nil {
+		// Without the manifest a published file would render (and fail) again.
+		return false, err
+	}
 	var batch []reportAutoOutputRendered
 	batchBytes := 0
 	failures := []error{}
+	// Every claim this run holds is refreshed until its attempt ends, so a
+	// long batch (renders, then the archive refresh) never looks stale.
+	claims := newReportAutoOutputClaimKeeper(store)
+	defer claims.stop()
+	go claims.keep(ctx)
 	// Whatever rendered is published (or, failing that, its rows fail with
 	// the reason) even when the loop stops early, so no claimed row is left
 	// generating until its claim goes stale.
 	defer func() {
 		if len(batch) > 0 {
-			if flushErr := s.flushReportAutoOutputs(ctx, store, testID, batch, published); flushErr != nil {
+			if flushErr := s.flushReportAutoOutputs(ctx, store, claims, testID, batch, published); flushErr != nil {
 				err = errors.Join(err, flushErr)
 			}
 		}
 	}()
 	finish := func(item storage.ReportAutoOutput, attempt int, status, artifact, message string) {
+		claims.release(item)
 		if err := store.FinishReportAutoOutput(item.TestID, item.DefinitionID, item.Format, attempt, status, artifact, message); errors.Is(err, storage.ErrReportAutoOutputClaimLost) {
 			slog.Warn("run-end report: claim lost before the attempt ended", "test_id", item.TestID, "definition_id", item.DefinitionID, "format", item.Format, "attempt", attempt)
 		} else if err != nil {
@@ -582,13 +605,24 @@ func (s *Server) processReportAutoOutputsForRun(ctx context.Context, store stora
 		if !s.isExecutionLeader() {
 			return progressed, errors.Join(append(failures, errNotExecutionLeader)...)
 		}
+		isFile := item.Format != storage.ReportAutoOutputFormatConfluence
+		name := reportAutoOutputArtifactName(item.DefinitionID, item.Format)
+		_, alreadyPublished := published[name]
+		if item.Status == storage.ReportAutoOutputGenerating && item.Attempts >= storage.ReportAutoOutputMaxAttempts {
+			// A claim that went stale on its last attempt: the controller
+			// stopped, perhaps after its file reached the archive.
+			if isFile && alreadyPublished {
+				finish(item, item.Attempts, storage.ReportAutoOutputComplete, name, "")
+			} else if err := store.GiveUpReportAutoOutput(item.TestID, item.DefinitionID, item.Format, storage.ReportAutoOutputFailed, "the report was not finished: the controller generating it stopped"); err != nil {
+				return progressed, errors.Join(append(failures, err)...)
+			}
+			progressed = true
+			continue
+		}
 		def, reason, err := s.reportAutoOutputTemplate(item, test.ProjectID)
 		if err != nil {
 			return progressed, errors.Join(append(failures, err)...)
 		}
-		isFile := item.Format != storage.ReportAutoOutputFormatConfluence
-		name := reportAutoOutputArtifactName(item.DefinitionID, item.Format)
-		_, alreadyPublished := published[name]
 		giveUp := ""
 		giveUpStatus := storage.ReportAutoOutputFailed
 		switch {
@@ -623,6 +657,7 @@ func (s *Server) processReportAutoOutputsForRun(ctx context.Context, store stora
 		}
 		progressed = true
 		attempt := claim.Attempts
+		claims.hold(item, attempt)
 		if isFile && alreadyPublished {
 			// A commit that landed before its row was marked (a crash) is
 			// already published.
@@ -631,11 +666,20 @@ func (s *Server) processReportAutoOutputsForRun(ctx context.Context, store stora
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, reportAutoOutputAttemptTimeout)
 		if !isFile {
-			links, publishErr := s.publishReportAutoConfluence(attemptCtx, testID, test.ProjectID, def)
+			// The page is found again by its title: the first attempt's title
+			// (kept on the row) is reused, so a template renamed between
+			// attempts does not publish a second page.
+			title := claim.Artifact
+			keepTitle := func(title string) {
+				if err := store.RefreshReportAutoOutputClaim(item.TestID, item.DefinitionID, item.Format, attempt, title); err != nil {
+					slog.Warn("run-end report: could not keep the Confluence page title", "test_id", testID, "definition_id", item.DefinitionID, "attempt", attempt, "error", err)
+				}
+			}
+			links, title, publishErr := s.publishReportAutoConfluence(attemptCtx, testID, test.ProjectID, def, title, keepTitle)
 			cancel()
 			if publishErr != nil {
 				slog.Warn("run-end report: Confluence publish failed", "test_id", testID, "definition_id", item.DefinitionID, "attempt", attempt, "error", publishErr)
-				finish(item, attempt, storage.ReportAutoOutputFailed, "", publishErr.Error())
+				finish(item, attempt, storage.ReportAutoOutputFailed, title, publishErr.Error())
 				continue
 			}
 			finish(item, attempt, storage.ReportAutoOutputComplete, joinReportAutoOutputLinks(links), "")
@@ -654,7 +698,7 @@ func (s *Server) processReportAutoOutputsForRun(ctx context.Context, store stora
 		if len(batch) > 0 && batchBytes+len(data) > reportAutoOutputMaxBytes {
 			flushing := batch
 			batch, batchBytes = nil, 0
-			if err := s.flushReportAutoOutputs(ctx, store, testID, flushing, published); err != nil {
+			if err := s.flushReportAutoOutputs(ctx, store, claims, testID, flushing, published); err != nil {
 				failures = append(failures, err)
 			}
 		}
@@ -671,8 +715,11 @@ func (s *Server) processReportAutoOutputsForRun(ctx context.Context, store stora
 // flushReportAutoOutputs publishes a batch of rendered files as one new
 // archive version, then completes each row whose file the catalogued archive
 // now declares with its bytes, and fails the rest with their reason.
-// published is updated with what the archive declares afterwards.
-func (s *Server) flushReportAutoOutputs(ctx context.Context, store storage.ReportAutoOutputStore, testID string, batch []reportAutoOutputRendered, published map[string]string) error {
+// published is updated with what the archive declares afterwards. When the
+// archive cannot be read back, a row whose file the refresh did not refuse
+// is left generating: its claim goes stale and a later sweep completes it
+// from the archive manifest instead of failing a file that may be stored.
+func (s *Server) flushReportAutoOutputs(ctx context.Context, store storage.ReportAutoOutputStore, claims *reportAutoOutputClaimKeeper, testID string, batch []reportAutoOutputRendered, published map[string]string) error {
 	staged := make([]stagedReportAutoOutput, 0, len(batch))
 	for _, file := range batch {
 		staged = append(staged, file.file)
@@ -680,14 +727,22 @@ func (s *Server) flushReportAutoOutputs(ctx context.Context, store storage.Repor
 	publishErr := s.publishStagedReportAutoOutputs(ctx, testID, staged)
 	// A fresh bound: the refresh may have used up the drain's deadline.
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-	now := s.publishedReportAutoOutputs(readCtx, testID)
+	now, readErr := s.publishedReportAutoOutputs(readCtx, testID)
 	cancel()
 	for name, sum := range now {
 		published[name] = sum
 	}
 	failures := []error{}
+	if readErr != nil {
+		failures = append(failures, fmt.Errorf("read the run archive after publishing run-end reports: %w", readErr))
+	}
 	for _, file := range batch {
 		item := file.item
+		claims.release(item)
+		if readErr != nil && file.file.result.get() == nil {
+			slog.Warn("run-end report: left for the stale-claim sweep, the archive could not be read back", "test_id", item.TestID, "definition_id", item.DefinitionID, "format", item.Format, "attempt", file.attempt, "error", readErr)
+			continue
+		}
 		status, artifact, message := storage.ReportAutoOutputComplete, file.file.output.Name, ""
 		if sum, ok := now[file.file.output.Name]; !ok || sum != sha256BytesHex(file.file.data) {
 			status, artifact = storage.ReportAutoOutputFailed, ""
@@ -732,26 +787,110 @@ func (s *Server) publishStagedReportAutoOutputs(ctx context.Context, testID stri
 }
 
 // publishedReportAutoOutputs maps the run-end reports the catalogued archive
-// declares to their SHA-256.
-func (s *Server) publishedReportAutoOutputs(ctx context.Context, testID string) map[string]string {
-	out := map[string]string{}
+// declares to their SHA-256. An archive that cannot be read is an error, not
+// an empty map: a caller must not take a stored file for a missing one.
+func (s *Server) publishedReportAutoOutputs(ctx context.Context, testID string) (map[string]string, error) {
 	record, ok := s.archiveDomainService().GetRunArchiveContext(ctx, testID)
 	if !ok || record == nil {
-		return out
+		return nil, errors.New("the run archive is unavailable")
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {
-		return out
+		return nil, fmt.Errorf("materialize run archive: %w", err)
 	}
 	defer lease.Release()
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
-		return out
+		return nil, fmt.Errorf("read the run archive manifest: %w", err)
 	}
+	out := map[string]string{}
 	for _, output := range manifest.ReportAutoOutputs {
 		out[output.Name] = output.SHA256
 	}
-	return out
+	return out, nil
+}
+
+// reportAutoOutputClaimRefreshInterval is how often the claims a run holds
+// are refreshed, well inside the storage stale-claim window (15 minutes); a
+// variable so tests can refresh at once.
+var reportAutoOutputClaimRefreshInterval = 3 * time.Minute
+
+// reportAutoOutputClaimKeeper refreshes the claims one run's processing
+// holds (rendered rows waiting in a batch, the row being rendered, the
+// archive refresh that publishes them) until each attempt ends, so another
+// controller never takes over a claim that is still being worked.
+type reportAutoOutputClaimKeeper struct {
+	store storage.ReportAutoOutputStore
+	mu    sync.Mutex
+	held  map[[3]string]int
+	done  chan struct{}
+	exit  chan struct{}
+	once  sync.Once
+}
+
+func newReportAutoOutputClaimKeeper(store storage.ReportAutoOutputStore) *reportAutoOutputClaimKeeper {
+	return &reportAutoOutputClaimKeeper{store: store, held: map[[3]string]int{}, done: make(chan struct{}), exit: make(chan struct{})}
+}
+
+func reportAutoOutputClaimKey(item storage.ReportAutoOutput) [3]string {
+	return [3]string{item.TestID, item.DefinitionID, item.Format}
+}
+
+func (k *reportAutoOutputClaimKeeper) hold(item storage.ReportAutoOutput, attempt int) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.held[reportAutoOutputClaimKey(item)] = attempt
+}
+
+func (k *reportAutoOutputClaimKeeper) release(item storage.ReportAutoOutput) {
+	if k == nil {
+		return
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.held, reportAutoOutputClaimKey(item))
+}
+
+// keep refreshes the held claims every interval until stop or ctx ends; a
+// claim found lost is dropped.
+func (k *reportAutoOutputClaimKeeper) keep(ctx context.Context) {
+	defer close(k.exit)
+	ticker := time.NewTicker(reportAutoOutputClaimRefreshInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-k.done:
+			return
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		k.mu.Lock()
+		held := make(map[[3]string]int, len(k.held))
+		for key, attempt := range k.held {
+			held[key] = attempt
+		}
+		k.mu.Unlock()
+		for key, attempt := range held {
+			err := k.store.RefreshReportAutoOutputClaim(key[0], key[1], key[2], attempt, "")
+			switch {
+			case errors.Is(err, storage.ErrReportAutoOutputClaimLost):
+				k.mu.Lock()
+				if k.held[key] == attempt {
+					delete(k.held, key)
+				}
+				k.mu.Unlock()
+			case err != nil:
+				slog.Warn("run-end report: claim refresh failed", "test_id", key[0], "definition_id", key[1], "format", key[2], "attempt", attempt, "error", err)
+			}
+		}
+	}
+}
+
+// stop ends keep and waits for it to return.
+func (k *reportAutoOutputClaimKeeper) stop() {
+	k.once.Do(func() { close(k.done) })
+	<-k.exit
 }
 
 // joinReportAutoOutputLinks joins the published page links with spaces, as
@@ -805,42 +944,56 @@ func (s *Server) reportAutoConfluenceDestinations(projectID string) ([]*storage.
 
 // publishReportAutoConfluence publishes the template's report to every
 // enabled, auto-publishing Confluence connection of the run's project, under
-// a title naming the template (confluenceTemplatePageTitle, found again by
-// that title on a retry), with a body built from the template's rendered
-// blocks.
-func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projectID string, def ReportDefinition) ([]string, error) {
+// a title naming the template (confluenceTemplatePageTitle), with a body
+// built from the template's rendered blocks. The page is found again by its
+// title on a retry: title is the title an earlier attempt kept (empty on the
+// first), and a new title is handed to keepTitle before anything publishes.
+// The title used is returned with the page links.
+func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projectID string, def ReportDefinition, title string, keepTitle func(string)) ([]string, string, error) {
 	destinations, err := s.reportAutoConfluenceDestinations(projectID)
 	if err != nil {
-		return nil, err
+		return nil, title, err
 	}
 	if len(destinations) == 0 {
-		return nil, errors.New(reportAutoConfluenceNoDestination)
+		return nil, title, errors.New(reportAutoConfluenceNoDestination)
 	}
 	rendered, err := renderReportAutoOutput(ctx, s, testID, def, "html")
 	if err != nil {
-		return nil, fmt.Errorf("render the report: %w", err)
+		return nil, title, fmt.Errorf("render the report: %w", err)
 	}
 	blocks, err := confluenceStorageFromReportHTML(rendered)
 	if err != nil {
-		return nil, err
+		return nil, title, err
 	}
 	record, ok := s.archiveDomainService().GetRunArchiveContext(ctx, testID)
 	if !ok || record == nil {
-		return nil, errors.New("the run archive is unavailable")
+		return nil, title, errors.New("the run archive is unavailable")
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {
-		return nil, fmt.Errorf("materialize run archive: %w", err)
+		return nil, title, fmt.Errorf("materialize run archive: %w", err)
+	}
+	// The title needs only the manifest's run name: it is chosen (and kept)
+	// first, so every later attempt reuses it whatever this one fails on.
+	if title = strings.TrimSpace(title); title == "" {
+		manifest, err := loadRunArchiveManifestFromRecord(record)
+		if err != nil {
+			lease.Release()
+			return nil, title, fmt.Errorf("read the run archive manifest: %w", err)
+		}
+		title = confluenceTemplatePageTitle(&RunArchiveReport{Manifest: manifest}, testID, def.Name, def.ID)
+		if keepTitle != nil {
+			keepTitle(title)
+		}
 	}
 	report, err := s.archiveReadCaches().cachedRunArchiveReport(record)
 	lease.Release()
 	if err != nil {
-		return nil, fmt.Errorf("build archived report: %w", err)
+		return nil, title, fmt.Errorf("build archived report: %w", err)
 	}
 	// The link is optional on a template page: without a public URL the page
 	// is still published.
 	link, _ := confluenceReportURL(nil, testID)
-	title := confluenceTemplatePageTitle(report, testID, def.Name, def.ID)
 	body := confluencePageBody(report, link, blocks)
 	var links []string
 	var failures []error
@@ -859,9 +1012,9 @@ func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projec
 		failures = append(failures, fmt.Errorf("%s: %w", c.Name, err))
 	}
 	if len(failures) > 0 {
-		return links, errors.Join(failures...)
+		return links, title, errors.Join(failures...)
 	}
-	return links, nil
+	return links, title, nil
 }
 
 // ReportAutoOutputView is one run-end report of a run.
@@ -904,7 +1057,8 @@ func (s *Server) handleListReportAutoOutputs(w http.ResponseWriter, r *http.Requ
 	}
 	rows, err := store.ListReportAutoOutputs(test.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list run-end reports: "+err.Error())
+		slog.Error("list run-end reports", "test_id", test.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to list run-end reports")
 		return
 	}
 	names := map[string]string{}
@@ -930,6 +1084,10 @@ func (s *Server) handleListReportAutoOutputs(w http.ResponseWriter, r *http.Requ
 	}
 	for _, row := range rows {
 		view := ReportAutoOutputView{ReportAutoOutput: row, DefinitionName: names[row.DefinitionID], MaxAttempts: storage.ReportAutoOutputMaxAttempts}
+		if row.Format == storage.ReportAutoOutputFormatConfluence && row.Status != storage.ReportAutoOutputComplete {
+			// Until the page publishes, the row keeps its page title there.
+			view.Artifact = ""
+		}
 		view.Final = row.Status == storage.ReportAutoOutputComplete || row.Status == storage.ReportAutoOutputAbandoned ||
 			(row.Status == storage.ReportAutoOutputFailed && row.Attempts >= storage.ReportAutoOutputMaxAttempts)
 		if archived && row.Status == storage.ReportAutoOutputComplete && row.Format != storage.ReportAutoOutputFormatConfluence && row.Artifact != "" {

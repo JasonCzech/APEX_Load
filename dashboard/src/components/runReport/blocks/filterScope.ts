@@ -43,13 +43,19 @@ export function groupsPhrase(groups?: readonly string[] | null): string {
   return groups?.length ? `VUser groups: ${listNames(groups)}` : ''
 }
 
-/** The run's zero of elapsed time, as the page's windows count it. */
-function scopeOrigin(ctx: Pick<BlockContext, 'runStartMs' | 'history' | 'startedAt'>): number | undefined {
-  return finite(ctx.runStartMs) ? ctx.runStartMs : timelineOrigin(ctx.history, ctx.startedAt)
+/**
+ * The run's zero of elapsed time, as the page's windows count it: the run
+ * start, else the page's scope origin (the unfiltered archive's first
+ * sample), and only then the first sample of the block's own history.
+ */
+export function scopeOrigin(ctx: Pick<BlockContext, 'runStartMs' | 'scopeOriginMs' | 'history' | 'startedAt'>): number | undefined {
+  if (finite(ctx.runStartMs)) return ctx.runStartMs
+  if (finite(ctx.scopeOriginMs)) return ctx.scopeOriginMs
+  return timelineOrigin(ctx.history, ctx.startedAt)
 }
 
 /** "Window 0:01:00–0:05:00 from run start" for RFC 3339 bounds; '' when open on both sides. */
-export function isoWindowPhrase(ctx: Pick<BlockContext, 'runStartMs' | 'history' | 'startedAt'>, from?: string, to?: string): string {
+export function isoWindowPhrase(ctx: Pick<BlockContext, 'runStartMs' | 'scopeOriginMs' | 'history' | 'startedAt'>, from?: string, to?: string): string {
   if (!from && !to) return ''
   const origin = scopeOrigin(ctx)
   const fromMs = from ? Date.parse(from) : Number.NaN

@@ -192,7 +192,13 @@ export function CommentaryHeader({ commentary, unplaced, canSave, reportBase, re
       <h3>{audience ? `${audience} commentary` : 'Commentary'}</h3>
       <label className="rb-commentary-audience">
         Commentary for
-        <select value={profile ?? ''} disabled={!profile || commentary.saving || audienceDisabled} onChange={event => onAudienceChange(event.currentTarget.value as DraftBaseProfile)}>
+        {/* Held, not disabled, during a save: disabling the focused select would drop focus to the page. */}
+        <select
+          value={profile ?? ''}
+          disabled={!profile || audienceDisabled}
+          aria-disabled={commentary.saving || undefined}
+          onChange={event => { if (!commentary.saving) onAudienceChange(event.currentTarget.value as DraftBaseProfile) }}
+        >
           {!profile && <option value="">Choosing…</option>}
           {AUDIENCES.map(item => <option key={item} value={item}>{BASE_PROFILE_LABELS[item]}{item === reportBase ? ' (this report)' : ''}</option>)}
         </select>
@@ -241,7 +247,14 @@ export function CommentaryHeader({ commentary, unplaced, canSave, reportBase, re
       {!canSave && <p id={reasonId} className="rb-muted" role="note">{VIEWER_COMMENTARY_REASON}</p>}
       {canSave && commentary.loaded && (
         <div className="rb-commentary-actions">
-          <button type="button" className="btn btn-primary btn-sm" disabled={!commentary.dirty || commentary.saving} aria-describedby={saveHint ? saveHintId : undefined} onClick={() => void commentary.save()}>
+          {/* aria-disabled, not disabled: the button keeps focus while it saves and once nothing is left to save. */}
+          <button
+            type="button"
+            className="btn btn-primary btn-sm rb-commentary-save"
+            aria-disabled={!commentary.dirty || commentary.saving}
+            aria-describedby={saveHint ? saveHintId : undefined}
+            onClick={() => { if (commentary.dirty && !commentary.saving) void commentary.save() }}
+          >
             {commentary.saving ? 'Saving…' : 'Save commentary'}
           </button>
           {saveHint && <span id={saveHintId} className="sr-only">{saveHint}</span>}

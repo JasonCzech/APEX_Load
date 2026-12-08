@@ -613,7 +613,10 @@ describe('ReportBuilder commentary', () => {
     })
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ title: 'Checkout release review' }), 'executive')
     expect(header().textContent).toContain('Commentary saved.')
-    expect((buttonNamed('Save commentary') as HTMLButtonElement).disabled).toBe(true)
+    // Nothing left to save: the button says so but keeps focus (aria-disabled, not disabled).
+    const save = buttonNamed('Save commentary') as HTMLButtonElement
+    expect(save.getAttribute('aria-disabled')).toBe('true')
+    expect(save.disabled).toBe(false)
   })
 
   it('keeps an unchanged narrative\'s population when saving', async () => {
@@ -760,8 +763,14 @@ describe('ReportBuilder commentary', () => {
     annotationsApi.saveTestReportAnnotations.mockImplementationOnce((...args: Parameters<typeof respond>) => new Promise(resolve => { finish = () => resolve(respond(...args)) }))
     await open()
     await act(async () => setValue(field(header(), 'Report title'), 'Release review'))
+    const saveButton = buttonNamed('Save commentary') as HTMLButtonElement
+    saveButton.focus()
     await click('Save commentary')
     expect(buttonNamed('Saving…')).toBeTruthy()
+    // The button keeps focus while it saves, and the audience select stays focusable.
+    expect(document.activeElement).toBe(saveButton)
+    expect(audienceSelect().disabled).toBe(false)
+    expect(audienceSelect().getAttribute('aria-disabled')).toBe('true')
     expect((buttonNamed('Preview') as HTMLButtonElement).disabled).toBe(true)
     expect((buttonNamed('Download PDF') as HTMLButtonElement).disabled).toBe(true)
     // Closing meanwhile and choosing to save joins the save in flight.
@@ -795,7 +804,10 @@ describe('ReportBuilder commentary', () => {
   it('describes the disabled Save, and keeps focus on a finding when one is removed', async () => {
     await open()
     const save = buttonNamed('Save commentary') as HTMLButtonElement
-    expect(save.disabled).toBe(true)
+    expect(save.getAttribute('aria-disabled')).toBe('true')
+    // Pressing it with nothing to save does nothing.
+    await act(async () => save.click())
+    expect(annotationsApi.saveTestReportAnnotations).not.toHaveBeenCalled()
     expect(document.getElementById(save.getAttribute('aria-describedby')!)?.textContent).toBe('Nothing to save: the commentary is as saved.')
     await click('Add finding')
     await click('Add finding')

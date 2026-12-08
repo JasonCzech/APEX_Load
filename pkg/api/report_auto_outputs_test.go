@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -195,7 +198,7 @@ func TestReportAutoOutputListedOnRun(t *testing.T) {
 	if err := h.server.runner.processArchiveRefreshJob(context.Background(), refresh); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
-	if published := h.server.publishedReportAutoOutputs(context.Background(), h.test.ID); len(published) != 2 {
+	if published, err := h.server.publishedReportAutoOutputs(context.Background(), h.test.ID); err != nil || len(published) != 2 {
 		t.Fatalf("after a refresh the archive declares %v", published)
 	}
 }
@@ -560,7 +563,7 @@ func TestReportAutoOutputLargeFilesPublish(t *testing.T) {
 			t.Fatalf("%s row = %+v", format, row)
 		}
 	}
-	if published := h.server.publishedReportAutoOutputs(context.Background(), h.test.ID); len(published) != 2 {
+	if published, err := h.server.publishedReportAutoOutputs(context.Background(), h.test.ID); err != nil || len(published) != 2 {
 		t.Fatalf("published = %v", published)
 	}
 }
@@ -731,5 +734,225 @@ func TestReportTemplateUpdateKeepsAuto(t *testing.T) {
 	edit.Auto = &ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"csv"}}
 	if reply := timeslotRequest(t, server, http.MethodPut, templateRoute(id, ""), ReportTemplateUpdateRequest{Definition: edit, ExpectedRevision: 8}); reply.Code != http.StatusBadRequest {
 		t.Fatalf("new csv: %d %s", reply.Code, reply.Body.String())
+	}
+}
+
+// TestReportAutoOutputFailingRunDoesNotBlockQueue (round 2 #1): a run whose
+// processing keeps failing (here its archive manifest cannot be read) is
+// passed over without an attempt counted and moved behind the other runs,
+// whose reports are still generated.
+func TestReportAutoOutputFailingRunDoesNotBlockQueue(t *testing.T) {
+	h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"html"}})
+	bad, record := createArchiveFinalizationTest(t, h.store, "bad-run", os.Getenv("APEXLOAD_ARCHIVE_DIR"))
+	h.server.runner.mu.Lock()
+	h.server.runner.tests[bad.ID] = bad
+	h.server.runner.mu.Unlock()
+	if err := h.server.runner.finalizeRunArchiveDurably(context.Background(), bad, record, true); err != nil {
+		t.Fatalf("finalize bad-run: %v", err)
+	}
+	catalogued, err := h.store.GetRunArchive(bad.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(catalogued.ManifestPath); err != nil {
+		t.Fatal(err)
+	}
+	// The healthy run's rows go behind the failing run's.
+	if err := h.store.DeferReportAutoOutputs(h.test.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	head, err := h.store.ListPendingReportAutoOutputs(1, 0)
+	if err != nil || len(head) != 1 || head[0].TestID != bad.ID {
+		t.Fatalf("setup: head of the queue = %+v, %v", head, err)
+	}
+	before := head[0].UpdatedAt
+	err = h.server.retryReportAutoOutputs(context.Background())
+	if err == nil || !strings.Contains(err.Error(), bad.ID) {
+		t.Fatalf("drain error = %v, want the failing run's", err)
+	}
+	if row := h.rows(t)["html"]; row.Status != storage.ReportAutoOutputComplete {
+		t.Fatalf("the failing run blocked the healthy run: %+v", row)
+	}
+	rows, err := h.store.ListReportAutoOutputs(bad.ID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("bad-run rows = %+v, %v", rows, err)
+	}
+	if row := rows[0]; row.Status != storage.ReportAutoOutputQueued || row.Attempts != 0 || !row.UpdatedAt.After(before) {
+		t.Fatalf("the failing run's row was not passed over and moved back: %+v (was %v)", row, before)
+	}
+}
+
+// TestConfluenceTemplatePageTitleFitsLimit (round 2 #2): the longest run
+// and template names still give a title within Confluence's 255 characters,
+// with the template, its id and the run id kept whole.
+func TestConfluenceTemplatePageTitleFitsLimit(t *testing.T) {
+	testID := "0f8e2c1a-1111-2222-3333-444455556666"
+	report := &RunArchiveReport{Manifest: &RunArchiveManifest{TestID: testID, TestName: strings.Repeat("é", 400), Status: "COMPLETE"}}
+	title := confluenceTemplatePageTitle(report, testID, strings.Repeat("Ü", 100), "abcdef12-3456")
+	if n := utf8.RuneCountInString(title); n > confluenceTitleMaxRunes {
+		t.Fatalf("title is %d characters: %q", n, title)
+	}
+	if want := " — " + strings.Repeat("Ü", 60) + " [abcdef12] — APEX Load run " + testID; !strings.HasSuffix(title, want) || !strings.HasPrefix(title, "éé") {
+		t.Fatalf("title = %q", title)
+	}
+	if !utf8.ValidString(title) {
+		t.Fatal("title cut inside a character")
+	}
+}
+
+// TestReportAutoOutputStaleLastClaimCompletesFromManifest (round 2 #3): a
+// claim that went stale on its last attempt after its file reached the
+// archive completes from the manifest instead of failing; one whose file
+// never arrived fails with the reason.
+func TestReportAutoOutputStaleLastClaimCompletesFromManifest(t *testing.T) {
+	h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"html", "pdf"}})
+	name := reportAutoOutputArtifactName(h.templateID, "html")
+	// The html file was committed, then the controller stopped.
+	if err := h.server.publishStagedReportAutoOutputs(context.Background(), h.test.ID, []stagedReportAutoOutput{{
+		output: RunArchiveReportAutoOutput{Name: name, DefinitionID: h.templateID, Format: "html", GeneratedAt: time.Now().UTC()},
+		data:   []byte("<html><body>stored</body></html>"),
+		result: &stagedReportAutoOutputResult{},
+	}}); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	var stale []storage.ReportAutoOutput
+	for _, format := range []string{"html", "pdf"} {
+		for attempt := 1; attempt <= storage.ReportAutoOutputMaxAttempts; attempt++ {
+			claim, claimed, err := h.store.ClaimReportAutoOutput(h.test.ID, h.templateID, format, 0)
+			if err != nil || !claimed {
+				t.Fatalf("%s claim %d: %v %v", format, attempt, claimed, err)
+			}
+			if attempt < storage.ReportAutoOutputMaxAttempts {
+				if err := h.store.FinishReportAutoOutput(h.test.ID, h.templateID, format, attempt, storage.ReportAutoOutputFailed, "", "transient"); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			stale = append(stale, *claim)
+		}
+	}
+	// The sweep lists such a row once its claim is stale; hand it over as
+	// listed.
+	progressed, err := h.server.processReportAutoOutputsForRun(context.Background(), h.store, h.test.ID, stale)
+	if err != nil || !progressed {
+		t.Fatalf("process: %v, %v", progressed, err)
+	}
+	rows := h.rows(t)
+	if row := rows["html"]; row.Status != storage.ReportAutoOutputComplete || row.Artifact != name || row.Attempts != storage.ReportAutoOutputMaxAttempts {
+		t.Fatalf("html row = %+v", row)
+	}
+	if row := rows["pdf"]; row.Status != storage.ReportAutoOutputFailed || !strings.Contains(row.Error, "controller generating it stopped") {
+		t.Fatalf("pdf row = %+v", row)
+	}
+	if h.renderCalls("html")+h.renderCalls("pdf") != 0 {
+		t.Fatal("a stale last claim was rendered again")
+	}
+}
+
+// TestReportAutoOutputConfluenceKeepsFirstTitle (round 2 #4): the first
+// attempt's page title is kept on the row and reused, so a template renamed
+// between attempts does not publish a second page; the list hides it.
+func TestReportAutoOutputConfluenceKeepsFirstTitle(t *testing.T) {
+	h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Confluence: true})
+	// Publishing fails after the title is chosen (the fixture archive builds
+	// no report, and there is no API token secret).
+	if err := h.store.CreateConfluenceConnection(&storage.ConfluenceConnection{
+		ID: "wiki-auto", ProjectID: storage.DefaultProjectID, Name: "Auto", Enabled: true, AutoPublish: true,
+		SiteURL: "https://example.atlassian.net", Email: "bot@example.com", SpaceID: "1", ParentPageID: "2", TokenSecretName: "wiki-token",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// One pass per attempt (a drain would retry at once: the test retry
+	// delay is zero).
+	pass := func() {
+		t.Helper()
+		items, err := h.store.ListReportAutoOutputs(h.test.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.server.processReportAutoOutputsForRun(context.Background(), h.store, h.test.ID, items); err != nil {
+			t.Fatalf("process: %v", err)
+		}
+	}
+	pass()
+	first := h.rows(t)[storage.ReportAutoOutputFormatConfluence]
+	if first.Status != storage.ReportAutoOutputFailed || !strings.Contains(first.Artifact, "Run-end review") {
+		t.Fatalf("first attempt = %+v", first)
+	}
+	def := sampleReportTemplate("Renamed review")
+	def.ID = h.templateID
+	def.Auto = &ReportDefinitionAuto{OnRunEnd: true, Confluence: true}
+	normalized, err := normalizeReportTemplate(def, h.templateID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(normalized)
+	if ok, err := h.store.UpdateReportDefinitionIfRevision(&storage.StoredReportDefinition{ID: h.templateID, ProjectID: storage.DefaultProjectID, Name: normalized.Name, DefinitionJSON: string(payload)}, 1); err != nil || !ok {
+		t.Fatalf("rename: %v %v", ok, err)
+	}
+	pass()
+	second := h.rows(t)[storage.ReportAutoOutputFormatConfluence]
+	if second.Attempts != 2 || second.Artifact != first.Artifact || strings.Contains(second.Artifact, "Renamed") {
+		t.Fatalf("second attempt = %+v, first title %q", second, first.Artifact)
+	}
+	reply := timeslotRequest(t, h.server, http.MethodGet, "/api/v1/tests/"+h.test.ID+"/report/auto-outputs", nil)
+	var listed ReportAutoOutputsResponse
+	if err := json.Unmarshal(reply.Body.Bytes(), &listed); err != nil || len(listed.Outputs) != 1 || listed.Outputs[0].Artifact != "" {
+		t.Fatalf("listed = %+v, %v", listed, err)
+	}
+}
+
+// TestReportAutoOutputClaimRefreshedWhileWorking (round 2 #5): a claim is
+// refreshed while its report renders, so a long batch never looks stale.
+func TestReportAutoOutputClaimRefreshedWhileWorking(t *testing.T) {
+	h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"html"}})
+	previous := reportAutoOutputClaimRefreshInterval
+	reportAutoOutputClaimRefreshInterval = 5 * time.Millisecond
+	t.Cleanup(func() { reportAutoOutputClaimRefreshInterval = previous })
+	refreshed := false
+	renderReportAutoOutput = func(_ context.Context, _ *Server, testID string, _ ReportDefinition, format string) ([]byte, error) {
+		rows, err := h.store.ListReportAutoOutputs(testID)
+		if err != nil || len(rows) != 1 {
+			return nil, fmt.Errorf("rows: %v %v", rows, err)
+		}
+		claimedAt := rows[0].UpdatedAt
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			rows, err = h.store.ListReportAutoOutputs(testID)
+			if err == nil && len(rows) == 1 && rows[0].Status == storage.ReportAutoOutputGenerating && rows[0].UpdatedAt.After(claimedAt) {
+				refreshed = true
+				break
+			}
+		}
+		return []byte("<html><body>" + format + "</body></html>"), nil
+	}
+	if err := h.server.retryReportAutoOutputs(context.Background()); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if !refreshed {
+		t.Fatal("the claim was not refreshed while the report rendered")
+	}
+	if row := h.rows(t)["html"]; row.Status != storage.ReportAutoOutputComplete || row.Attempts != 1 {
+		t.Fatalf("row = %+v", row)
+	}
+}
+
+// reportAutoOutputListFailingStore fails the run-end report list with a
+// detail that must not reach the client.
+type reportAutoOutputListFailingStore struct {
+	SQLiteStore *storage.SQLiteStore
+}
+
+func (reportAutoOutputListFailingStore) ListReportAutoOutputs(string) ([]storage.ReportAutoOutput, error) {
+	return nil, errors.New("pq: relation report_auto_outputs secret detail")
+}
+
+// TestReportAutoOutputListHidesStoreError (round 2 #6): a store failure is
+// answered with a generic message.
+func TestReportAutoOutputListHidesStoreError(t *testing.T) {
+	h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"html"}})
+	server := NewServer(ServerConfig{Store: sqliteOverlay(&reportAutoOutputListFailingStore{SQLiteStore: h.store})})
+	reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/"+h.test.ID+"/report/auto-outputs", nil)
+	if reply.Code != http.StatusInternalServerError || strings.Contains(reply.Body.String(), "secret detail") {
+		t.Fatalf("reply = %d %s", reply.Code, reply.Body.String())
 	}
 }

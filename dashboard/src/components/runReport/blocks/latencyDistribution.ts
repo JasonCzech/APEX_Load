@@ -1,9 +1,10 @@
-import type { ArchiveLatencyDistribution, ArchiveLatencyDistributionQuery } from '../../../types/latencyDistribution'
+import type { ArchiveLatencyDistribution, ArchiveLatencyDistributionQuery, LatencyDistributionItemMeta } from '../../../types/latencyDistribution'
 import { resolveTransactionSlaTooltipSummary } from '../../testExecutionChartModel'
 import type { LatencyDistributionView } from '../charts/LatencyDistribution'
 import { coverageText, heatmapColumns, LATENCY_MARKED_PERCENTILES, latencyViews, percentileAt } from '../charts/latencyDistributionModel'
 import { formatElapsed, formatMetric } from '../metricVocabulary'
-import { groupsFor, listNames, vusersPhrase, windowLead } from './filterScope'
+import { groupsFor, listNames, scopeOrigin, vusersPhrase, windowLead } from './filterScope'
+import type { FigureLegendItem } from './captureFigure'
 import { captureStageFigures, finishSnapshot, snapshotFact, snapshotTable, truncationNote, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
 import { throwIfAborted } from './stageWait'
 import type { BlockContext, BlockSnapshot, ReportBlock, ReportBlockView, SnapshotTable } from './types'
@@ -71,6 +72,12 @@ export interface LatencyDistributionScope {
   vuserGroups?: readonly string[]
   /** The P95 limit the card marks: the one item's own SLA, else the run's goal. */
   slaMs?: number
+  /**
+   * The card's per-series names, groups, colours and SLAs (the page's
+   * distributionItemsMeta): the block's items, else every item the rail
+   * lists, in that order. Undefined outside the page.
+   */
+  itemsMeta?: readonly LatencyDistributionItemMeta[]
   /** "Latency distribution for: Checkout · VUsers 10–50", as the card's caption. */
   subject: string
   windowLabel: string
@@ -87,7 +94,9 @@ export function latencyDistributionScope(ctx: BlockContext, view: LatencyDistrib
   const window = resolveWindow(view, ctx.history, ctx.startedAt)
   const notes = [...window.notes]
   const tx = view.tx ?? []
-  const iso = (offset: number | undefined) => window.origin !== undefined && offset !== undefined ? new Date(window.origin + offset).toISOString() : undefined
+  // The page's eventWindow counts from its scope origin (the unfiltered archive's first sample when the run start is unknown).
+  const origin = scopeOrigin(ctx) ?? window.origin
+  const iso = (offset: number | undefined) => origin !== undefined && offset !== undefined ? new Date(origin + offset).toISOString() : undefined
   const filters = ctx.filters
   const groups = groupsFor(filters, tx)
   const all = ctx.population === 'action' ? 'All requests' : 'All transactions'
@@ -104,10 +113,47 @@ export function latencyDistributionScope(ctx: BlockContext, view: LatencyDistrib
     vusersMax: filters?.vusersMax,
     vuserGroups: groups.length ? groups : undefined,
     slaMs: itemSla ?? ctx.goalConfig?.p95_latency_ms,
+    itemsMeta: latencyItemsMeta(ctx, tx),
     subject: `Latency distribution for: ${item}${vusers ? ` · ${vusers}` : ''}${tx.length > 1 ? ` (${listNames(tx, filters)})` : ''}`,
     windowLabel: window.label,
     notes,
   }
+}
+
+/**
+ * The item metadata the page hands the card (RunReportPage's
+ * distributionItemsMeta) for these items: the rail's display name, the
+ * item's groups, the timeline's colour slot by position, and the item's own
+ * SLA. With no items the rail's whole list, as the page with nothing selected.
+ */
+export function latencyItemsMeta(ctx: BlockContext, tx: readonly string[]): LatencyDistributionItemMeta[] | undefined {
+  const filters = ctx.filters
+  if (!filters) return undefined
+  const names = tx.length ? tx : filters.all
+  return names.map((name, index) => {
+    const itemSla = resolveTransactionSlaTooltipSummary(name, ctx.slaPoliciesByGroup, ctx.slaResults)?.thresholdMs
+    const groups = filters.groupsOf([name])
+    return {
+      name,
+      displayName: filters.displayName(name) || name,
+      ...(groups.length ? { groups } : {}),
+      color: `var(--chart-${(index % 8) + 1})`,
+      ...(typeof itemSla === 'number' && Number.isFinite(itemSla) && itemSla > 0 ? { slaMs: itemSla } : {}),
+    }
+  })
+}
+
+/**
+ * The card's per-series legend (HTML beside the chart, so the figure carries
+ * it): each series button's label and its swatch's resolved colour.
+ */
+function histogramLegend(host: HTMLElement): FigureLegendItem[] {
+  return [...host.querySelectorAll<HTMLElement>('button[data-hist-series]')].flatMap(button => {
+    const label = (button.textContent ?? '').replace(/\s+/g, ' ').trim()
+    const swatch = button.querySelector<HTMLElement>('.rr-chart-swatch')
+    const color = swatch ? window.getComputedStyle(swatch).backgroundColor || swatch.style.background : ''
+    return label ? [{ label, color }] : []
+  })
 }
 
 /** The card's query for a scope (LatencyDistribution's). */
@@ -184,8 +230,11 @@ export async function snapshotLatencyDistribution(ctx: BlockContext, view: Laten
   if (!host) throw new Error('The latency distribution is captured from its stage.')
   const [svg] = await waitForStageCharts(host, 'svg.rr-chart-svg', { ...options, empty: 'section[aria-busy="false"] .rr-chart-empty' })
   const title = drawn === 'heatmap' ? `${TITLE} over time` : TITLE
+  // A multi-series histogram stacks one layer per item: the key is part of the figure.
+  const legend = drawn === 'histogram' ? histogramLegend(host) : []
+  const series = legend.length ? ` Series: ${legend.map(item => item.label).join(', ')}.` : ''
   const captured = svg
-    ? await captureStageFigures([{ svg, id: `latency-${drawn}`, title, alt: `${svg.getAttribute('aria-label') || title}. ${scope.subject}, ${scope.windowLabel.toLowerCase()}.` }], options)
+    ? await captureStageFigures([{ svg, id: `latency-${drawn}`, title, alt: `${svg.getAttribute('aria-label') || title}. ${scope.subject}, ${scope.windowLabel.toLowerCase()}.${series}`, ...(legend.length ? { legend } : {}) }], options)
     : { figures: [], notes: ['The chart did not draw; its data is in the table.'] }
   return finishSnapshot({
     scope: [baseScope, sampleText, coverage].filter(Boolean).join(' · '),
@@ -193,6 +242,10 @@ export async function snapshotLatencyDistribution(ctx: BlockContext, view: Laten
       snapshotFact('Samples', data.count.toLocaleString('en-US')),
       ...marks.map(mark => snapshotFact(`P${mark.p}`, ms(mark.value), hasLimit && mark.p === 95 ? (mark.value > slaMs! ? 'bad' : 'good') : 'neutral')),
       ...(hasLimit ? [snapshotFact('Limit', ms(slaMs))] : []),
+      // The card's "Over SLA" pill: the server's exact count over the limit it was asked about.
+      ...(hasLimit && typeof data.over_sla_count === 'number' && Number.isFinite(data.over_sla_count) && data.over_sla_count >= 0
+        ? [snapshotFact('Over SLA', `${data.over_sla_count.toLocaleString('en-US')} (${(data.count > 0 ? (data.over_sla_count / data.count) * 100 : 0).toFixed(1)}%)`, data.over_sla_count > 0 ? 'bad' : 'good')]
+        : []),
     ],
     figures: captured.figures,
     tables: [table],

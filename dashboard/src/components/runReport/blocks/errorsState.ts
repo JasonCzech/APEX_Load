@@ -43,11 +43,16 @@ export async function snapshotErrorsState(ctx: BlockContext): Promise<Omit<Block
   // The page's filtered report, as the card reads it.
   const filtered = reportScope(ctx)
   const scope = `${scopeLead(filtered.parts)} · every population`
+  // The page narrows only the current population's counts (and the patterns)
+  // to the selection (scopeReportToSelectedItems): the rest stay every item's.
+  const notes = ctx.filters?.selected.length
+    ? [...filtered.notes, `The selection narrows only the ${ctx.populationLabel} population's counts and the error patterns; the other populations' counts and the SOAP faults cover every item.`]
+    : filtered.notes
   if (errorsState(report) === 'none') {
-    return finishSnapshot({ scope, notes: filtered.notes, facts: [snapshotFact('Errors', noErrorsSentence(report), 'good')] })
+    return finishSnapshot({ scope, notes, facts: [snapshotFact('Errors', noErrorsSentence(report), 'good')] })
   }
   const facts = errorFacts(report)
-  return finishSnapshot({ scope, notes: filtered.notes, facts: facts.length ? facts : [snapshotFact('Errors', 'Errors were recorded.', 'bad')] })
+  return finishSnapshot({ scope, notes, facts: facts.length ? facts : [snapshotFact('Errors', 'Errors were recorded.', 'bad')] })
 }
 
 export const errorsStateBlock: ReportBlock<ErrorsStateBlockView> = {

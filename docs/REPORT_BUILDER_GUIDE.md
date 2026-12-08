@@ -78,8 +78,11 @@ card, with its current view (time window, selected transactions, graphs, sort,
 filter, mode), to the run's working draft and confirms in place ("Added — 3
 blocks in report"). A draft holds at most 40 blocks.
 
-Open the builder from **Export report** › **Build a report**, or, as an
-editor, from **Review & sign-off** › **Edit commentary & findings**. The left
+Open the builder from **Export report** › **Build a report**, or, as someone
+who may edit the run's commentary, from the review drawer (**Review & sign-off**,
+or **Commentary & notes** when you cannot edit the assessment) › **Edit
+{Audience} commentary & findings** (for example **Edit Executive commentary &
+findings**). The left
 side is the report outline (the tray): drag a block to reorder it, show or hide
 it, give a card a title and a note (printed under the block, up to 4 KiB), or
 remove it. The right side is the preview.
@@ -130,7 +133,9 @@ definitions are read-only.
 The commentary of an audience (title, prepared by, executive narrative,
 per-section comments, the analyst assessment with its explanation, and the
 curated findings) is edited in the builder. **Commentary for** chooses the
-audience; it starts at the report's base. The report title and prepared by are
+audience. Opened from **Export report** it starts at the report's base; opened
+from the review drawer's edit button it starts at the audience the page shows.
+The report title and prepared by are
 report-level fields at the top of the commentary. The rest is edited beside the
 block that prints it: the narrative beside the executive or technical overview,
 the assessment beside the verdict and sign-off, findings beside the risk
@@ -164,11 +169,17 @@ the captures to `POST /api/v1/tests/{id}/report/compose?format=html|pdf|docx|ppt
   with its zone), then each block in order, then, when some blocks were not
   captured, slides naming them (14 a slide). A block gets one slide per figure,
   then its tables at 12 rows a slide, otherwise its facts as a tile grid. A
-  table shows at most 8 slides of rows and its first 12 columns; its last slide
-  says how many rows or columns are not shown, and for a server section that
-  the rest are in the CSV export (a captured table's rest is in no export). A
-  server section is laid out from its CSV rows and its server charts. The
-  block's note becomes the speaker notes of its first slide.
+  table shows at most 8 slides of rows and its first 12 columns: the table's
+  first slide says how many columns are not shown, and its last slide how many
+  rows are not shown, for a server section adding that the rest are in the CSV
+  export (a captured table's rest is in no export). A server section is laid
+  out from its server charts and its table: the timeline, load-impact and
+  latency-distribution sections use the same labelled table as the other
+  formats; any other section's CSV rows are shown with readable measure names
+  and at most two decimals. A server section's notes (its caveats, such as a
+  transaction selection it cannot apply or a series that could not be read)
+  follow its figures and tables on a slide of their own. The block's note
+  becomes the speaker notes of its first slide.
 
 A block that has no server rendering and was not captured, or whose section
 has nothing for this run, is named in the document's **Not captured for this
@@ -190,10 +201,13 @@ Without a browser there are no captures. A report rendered from a definition by
 
 - every server section in the definition;
 - every card that has a server fallback, rendered from that fallback (two cards
-  mapping to the same section render it once);
+  mapping to the same section render it once, with the first card's view: its
+  time window and transactions, or the whole run when it has none);
 - a **Not captured for this run** line naming the cards with no server rendering
   and the blocks whose section has nothing for this run (for example SOAP
-  breakdown on a run with no SOAP traffic).
+  breakdown on a run with no SOAP traffic). Every format names the same list;
+  the CSV still writes each such section's rows (a note at least), so it stays
+  a complete data export.
 
 | Card | Server rendering without a capture |
 | --- | --- |
@@ -224,7 +238,12 @@ Without a browser there are no captures. A report rendered from a definition by
 The timeline, load-impact and latency-distribution sections (`phases_timeline`,
 `infrastructure_timeline`, `load_impact`, `latency_distribution`) read the
 run's archived series and honour the block's time window and, where the card
-keeps them, its transactions.
+keeps them, its transactions (the latency distribution merges every selected
+transaction, as the card does). Their caveats are printed under the window line
+and written to the CSV as `note` rows. A series the controller could not read
+is stated in its section ("could not be read"), not listed as not captured. An
+absolute window that touches a single recorded interval shows that moment; one
+that falls between recorded intervals is kept and says it holds none.
 
 Responses rendered from a definition carry an `X-Report-Not-Captured` header:
 the not-captured block names, comma-separated, each percent-encoded as a URL
@@ -247,15 +266,19 @@ apexctl report export <run> --profile audit --format docx
 
 `definitions` lists the built-ins and the project's templates, each marked
 `built-in` or `template`. `export` renders on the controller (no browser).
-`--definition` takes a built-in id (checked against the listed built-ins), a
-template id, or a template name matched within the run's project ignoring case,
-which must name exactly one definition; `--profile` takes
+`--definition` takes a built-in id (`builtin:executive`, `builtin:engineer` or
+`builtin:audit`, checked before the controller is asked), a template id, or a
+template name matched within the run's project ignoring case, which must name
+exactly one definition; `--profile` takes
 `executive`, `engineer` (the default) or `audit` and cannot be combined with
 `--definition`. `--format` is required: `html`, `pdf`, `docx`, `pptx` or `csv`.
 Without `-o` the file takes the controller's file name; `-o -` writes to
-standard output. Each not-captured block is printed to standard error as a
+standard output, and refuses a `pdf`, `docx` or `pptx` report when standard
+output is a terminal. Each not-captured block is printed to standard error as a
 warning and the export still succeeds. Exit codes: 0 written; 2 usage
-(including an unknown built-in and an unknown or ambiguous template name);
+(including an unknown built-in or profile, an unknown or ambiguous template
+name, a template name when the controller does not say which project the run
+belongs to, and a binary report to a terminal);
 3 controller or transport error (including a template id the controller
 refuses) or a report that could not be written locally.
 The controller address and credentials come from `--api`, `--api-key` and
@@ -289,8 +312,15 @@ When the run's archive is first committed, the same transaction queues one row
 per generating template and format in `report_auto_outputs` (schema migration
 114); a template saved after that does not generate for that run. The execution
 leader drains the queue, on its primary execution slot only, like Confluence
-auto-publish. Each row gets three attempts, at least a minute apart and at most
-five minutes each; the last error is recorded on the row. A row is abandoned,
+auto-publish. Each row gets three attempts, at least a minute apart; the last
+error is recorded on the row. Rendering a file or publishing a page is limited
+to five minutes, and storing the rendered files in the archive (a new archive
+version) has its own, longer limit. A controller keeps its claim on a row while
+it works; if it stops mid-attempt, another controller takes the row over after
+15 minutes, and a last attempt whose file already reached the archive completes
+instead of failing. A run whose reports cannot be processed at all (for
+example, its archive cannot be read) is retried later without using an
+attempt and does not hold up other runs. A row is abandoned,
 with the reason recorded, when its template was deleted or belongs to another
 project, can no longer be read, or no longer generates that format (or
 Confluence) at run end, or when retention has removed the run's archive.
@@ -332,8 +362,9 @@ The dashboard captures within the same limits (`REPORT_LIMITS` in
 chart too large to capture is refused with a message saying how to narrow it.
 
 Each controller composes at most two reports at once, and each user one at a
-time; a PowerPoint from the GET report route and a run-end PowerPoint take the
-same slots. A request beyond that is refused with 429 and `Retry-After: 5`, and
+time; the GET report routes take the same slots for a PowerPoint and for any
+document rendered from a definition (HTML, PDF, Word or CSV, since those read
+the archived series), and a run-end PowerPoint takes them too. A request beyond that is refused with 429 and `Retry-After: 5`, and
 the builder offers **Try again** once the wait is over. Chromium gets 60 seconds
 to print a PDF (loading has its own 30 seconds); after that the print is
 abandoned.

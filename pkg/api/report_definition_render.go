@@ -176,12 +176,18 @@ func reportProfileForComposition(def ReportDefinition, captured map[string]captu
 			if index > 0 {
 				continue
 			}
-			if ref.View != nil && reportSectionsHonouringViews[id] {
+			// The first card to place a section sets its view, even when
+			// it has none (the whole run): a later card's view never
+			// replaces it. A section block carries no view.
+			if spec.Kind == reportBlockKindCard && reportSectionsHonouringViews[id] {
 				if _, set := plan.Views[id]; !set {
 					if plan.Views == nil {
 						plan.Views = map[string]*ReportBlockView{}
 					}
-					view := *ref.View
+					view := ReportBlockView{}
+					if ref.View != nil {
+						view = *ref.View
+					}
 					plan.Views[id] = &view
 				}
 			}

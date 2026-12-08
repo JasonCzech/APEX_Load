@@ -36,6 +36,13 @@ describe('targets block', () => {
     expect(snapshot.facts?.[0]).toMatchObject({ label: 'Targets', value: '2 and others' })
   })
 
+  it('says the Filters rail does not narrow the targets when a filter is set', async () => {
+    const filters: BlockContext['filters'] = { selected: ['Login'], all: ['Login'], groups: [], allGroups: [], groupsOf: () => [], displayName: name => name }
+    const snapshot = await snapshotTargets({ ...context(report), filters })
+    expect(snapshot.notes?.[0]).toBe('The Filters rail does not narrow the recorded request targets: it covers the whole run.')
+    expect((await snapshotTargets(context(report))).notes?.some(note => note.includes('Filters rail'))).toBe(false)
+  })
+
   it('is unavailable for an archive without targets', () => {
     expect(targetsBlock.toDefinitionView({})).toBeUndefined()
     expect(targetsBlock.available(context(report))).toBe(true)

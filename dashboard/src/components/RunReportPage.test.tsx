@@ -23,6 +23,8 @@ vi.mock('../hooks/apiClient', async (importOriginal) => ({
 
 const mocks = vi.hoisted(() => ({
   outcomeProps: {} as Record<string, unknown>,
+  /** The lazy report builder's props, as the page last passed them. */
+  builderProps: null as null | { onAnnotationsSaved?: (annotations: Record<string, unknown>, profile: string) => void; onClose: () => void; commentaryLens?: string },
   /** The Performance timeline's history and count basis, as the page last drew it. */
   timeline: { data: [] as MetricsHistoryPoint[], countBasis: undefined as string | undefined },
   summaryHistory: [] as MetricsHistoryPoint[],
@@ -114,6 +116,12 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../hooks/useApi', () => ({ useApi: () => mocks.api }))
+vi.mock('./ReportBuilder', () => ({
+  default: (props: NonNullable<typeof mocks.builderProps>) => {
+    mocks.builderProps = props
+    return <div data-testid="report-builder-stub" />
+  },
+}))
 vi.mock('./useExecutionTestPolling', () => ({ useExecutionTestPolling: () => mocks.polling }))
 vi.mock('./useExecutionArchiveModel', () => ({ useExecutionArchiveModel: (...args: unknown[]) => { mocks.lastArchiveScope = args[4] as Record<string, unknown> | undefined; return mocks.archiveModel } }))
 vi.mock('./useExecutionArchiveSummaryHistory', () => ({
@@ -2305,7 +2313,7 @@ describe('RunReportPage', () => {
       const summary = () => container.querySelector<HTMLElement>('[role="tabpanel"]')!
       expect(summary().querySelectorAll('textarea, select, input')).toHaveLength(0)
       expect(summary().textContent).not.toContain('Run timeline annotations')
-      expect(summary().textContent).not.toContain('Edit commentary')
+      expect(summary().textContent).not.toContain('commentary & findings')
       expect(summary().querySelector('[data-testid="verdict-readonly"]')).not.toBeNull()
       // A viewer gets the read-only drawer instead of the sign-off.
       expect(buttonByText(container, 'Review & sign-off')).toBeUndefined()
@@ -2341,6 +2349,72 @@ describe('RunReportPage', () => {
       await openReview(container)
       expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('')
       expect(mocks.api.saveTestReportAnnotations).not.toHaveBeenCalled()
+    })
+
+    it('offers the commentary editor in the read-only drawer to a reader who may edit the commentary, and says so', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport()
+      const { request } = await import('../hooks/apiClient')
+      const baseRequest = (request as Mock).getMockImplementation()!
+      ;(request as Mock).mockImplementation(async (path: string, ...rest: unknown[]) => path.includes('/auth/effective-access')
+        ? { resources: [{ operations: [{ id: 'manage_tests', allowed: true }] }] }
+        : baseRequest(path, ...rest))
+      onTestFinished(() => { (request as Mock).mockImplementation(baseRequest) })
+      // manage_tests in the run's project, but not the assessment (no canPublishConfluence).
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      await act(async () => buttonByText(container, 'Commentary & notes')!.click())
+      await flush()
+      const drawer = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(drawer.querySelector('[data-testid="verdict-readonly"]')).not.toBeNull()
+      expect(buttonByText(drawer, 'Edit Executive commentary & findings')).toBeTruthy()
+      expect(drawer.textContent).toContain('The analyst assessment and timeline annotations, to read. The commentary is edited in the report builder.')
+    })
+
+    it('takes the assessment the builder saved under another audience, so a later drawer save expects its revision', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport()
+      Object.assign(mocks, { builderProps: null })
+      const executive = {
+        test_id: 'run-1', profile: 'executive', title: '', prepared_by: '', executive_narrative: '', section_comments: {},
+        verdict_override: '', verdict_explanation: '', findings: [], updated_at: 'exec-rev-1', updated_by: '', verdict_updated_at: 'verdict-rev-1',
+      }
+      mocks.api.getTestReportAnnotations.mockResolvedValue({ annotations: executive, sections: [] })
+      const { request } = await import('../hooks/apiClient')
+      const baseRequest = (request as Mock).getMockImplementation()!
+      ;(request as Mock).mockImplementation(async (path: string, ...rest: unknown[]) => path.includes('/auth/effective-access')
+        ? { resources: [{ operations: [{ id: 'manage_tests', allowed: true }] }] }
+        : baseRequest(path, ...rest))
+      onTestFinished(() => { (request as Mock).mockImplementation(baseRequest) })
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      await openReview(container)
+      await act(async () => buttonByText(document.body.querySelector('[role="dialog"]')!, 'Edit Executive commentary & findings')!.click())
+      await flush()
+      await flush()
+      expect(mocks.builderProps?.commentaryLens).toBe('executive')
+      // In the builder: Commentary for → Engineer, a new assessment saved, then closed.
+      await act(async () => mocks.builderProps!.onAnnotationsSaved!({
+        ...executive, profile: 'engineer', updated_at: 'eng-rev-2',
+        verdict_override: 'Fail', verdict_explanation: 'Checkout broke under peak.', verdict_updated_at: 'verdict-rev-2', verdict_updated_by: 'sam',
+      }, 'engineer'))
+      await act(async () => mocks.builderProps!.onClose())
+      await flush()
+      // The page shows the shared assessment as saved.
+      await openReview(container)
+      expect(document.body.querySelector<HTMLInputElement>('input[aria-label="Verdict status"]')?.value).toBe('Fail')
+      expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('Checkout broke under peak.')
+      // A drawer save expects the new verdict revision (no 409), and keeps the Executive commentary's own revision.
+      await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Checkout broke under peak; fixed in 2.1.')
+      await act(async () => buttonByText(document.body, 'Save verdict')!.click())
+      await flush()
+      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
+        expected_updated_at: 'exec-rev-1',
+        expected_verdict_updated_at: 'verdict-rev-2',
+        verdict_override: 'Fail',
+      }))
+      expect(mocks.api.getTestReportAnnotations).toHaveBeenCalledTimes(1)
     })
 
     it('a scoreboard row filters the Events card instead of opening a second pane', async () => {
@@ -2465,7 +2539,8 @@ describe('RunReportPage', () => {
         expect(drawer.textContent).toContain('Deploy')
         expect(drawer.textContent).toContain('Version 2 rolled out')
         expect(drawer.querySelectorAll('textarea, select, input')).toHaveLength(0)
-        expect(buttonByText(drawer, 'Edit commentary')).toBeUndefined()
+        expect(buttonByText(drawer, 'commentary & findings')).toBeUndefined()
+        expect(drawer.textContent).toContain('The analyst assessment, commentary and timeline annotations, to read.')
         expect(buttonByText(drawer, 'Delete annotation')).toBeUndefined()
       } finally {
         ;(request as Mock).mockResolvedValue({ revision: 0, annotations: [] })

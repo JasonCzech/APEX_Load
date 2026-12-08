@@ -1,9 +1,12 @@
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../../types'
 import { buildLoadImpactModel } from '../../loadImpactModel'
 import { resolveReportSummary } from '../../runReportLLMModel'
+import { anatomyStackRows, networkPhasesFallbackBar } from '../charts/anatomyStackModel'
+import { connectionSummary } from '../charts/connectionPayloadModel'
 import { runShapePoints } from '../charts/runShapeModel'
 import { versionMixView } from '../httpVersionMixModel'
 import { reportTargets } from '../reportTargetsModel'
+import type { TransactionCollapse } from '../transactionCollapseModel'
 
 // Whether a card has anything for a report, for the blocks whose rule is not
 // a plain field check. Kept apart from the blocks (which pull in figure
@@ -11,6 +14,17 @@ import { reportTargets } from '../reportTargetsModel'
 // controls and "Exactly what I see" without loading the registry.
 
 type Report = RunArchiveReport | null | undefined
+
+/** Connection counts or HTTP versions (card.connection). */
+export function connectionReportAvailable(report: Report): boolean {
+  const summary = connectionSummary(report?.time_anatomy, report?.network_phases)
+  return summary.newCount + summary.reusedCount + summary.unknownCount > 0 || summary.versions.length > 0
+}
+
+/** Per-transaction anatomy rows under the charts' collapse, or the network-phases fallback bar (card.anatomy_stack). */
+export function anatomyStackReportAvailable(report: Report, collapse?: TransactionCollapse): boolean {
+  return anatomyStackRows(report?.time_anatomy, collapse).length > 0 || networkPhasesFallbackBar(report?.network_phases?.overall) !== null
+}
 
 /** Network phases or an HTTP version mix (card.network_phases). */
 export function networkPhasesReportAvailable(report: Report): boolean {

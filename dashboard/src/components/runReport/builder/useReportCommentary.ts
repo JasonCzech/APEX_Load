@@ -41,6 +41,11 @@ export interface ReportCommentaryState {
   reload: () => Promise<void>
 }
 
+/** Whose commentary is held: the run and the audience. */
+function commentaryKey(testId: string, profile: DraftBaseProfile): string {
+  return `${testId}\u0000${profile}`
+}
+
 /** A save the server refused because the commentary or the shared verdict changed since it was loaded. */
 function isConflict(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409
@@ -80,14 +85,19 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
   // save reads whether edits are left before the next render.
   const valueRef = useRef(value)
   const loadedRef = useRef<ReportAnnotations | null>(null)
+  // Whose commentary loadedRef holds (run and audience): the first render
+  // after a switch still holds the old one until the effect forgets it.
+  const loadedKeyRef = useRef('')
   const savedSnapshotRef = useRef<string | null>(null)
-  const inflight = useRef<Promise<boolean> | null>(null)
+  const inflight = useRef<{ key: string; promise: Promise<boolean> } | null>(null)
+  const saveRef = useRef<() => Promise<boolean>>(() => Promise.resolve(false))
 
-  const apply = useCallback((annotations: ReportAnnotations) => {
+  const apply = useCallback((annotations: ReportAnnotations, key: string) => {
     const next = commentaryFromAnnotations(annotations)
     const snapshot = commentarySnapshot(next)
     valueRef.current = next
     loadedRef.current = annotations
+    loadedKeyRef.current = key
     savedSnapshotRef.current = snapshot
     setLoadedAnnotations(annotations)
     setValue(next)
@@ -95,6 +105,7 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
   }, [])
   const forget = useCallback(() => {
     loadedRef.current = null
+    loadedKeyRef.current = ''
     savedSnapshotRef.current = null
     setLoadedAnnotations(null)
     setSavedSnapshot(null)
@@ -110,7 +121,7 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
       const response = await api.getTestReportAnnotations(testId, profile, { population: populationRef.current })
       if (request !== generation.current) return
       setSections(response.sections || [])
-      apply(response.annotations)
+      apply(response.annotations, commentaryKey(testId, profile))
     } catch (reason) {
       if (request !== generation.current) return
       forget()
@@ -139,11 +150,15 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
 
   valueRef.current = value
   const save = useCallback((): Promise<boolean> => {
+    const key = profile ? commentaryKey(testId, profile) : ''
     // A second save sent while one is in flight would carry the same
     // expected revision and be refused as a conflict: it joins the first.
-    if (inflight.current) return inflight.current
+    // Another audience's (or run's) save is waited for, then this one is sent.
+    if (inflight.current) return inflight.current.key === key ? inflight.current.promise : inflight.current.promise.then(() => saveRef.current(), () => saveRef.current())
     const loaded = loadedRef.current
     if (!canSave || !loaded || !profile) return Promise.resolve(false)
+    // Never send one audience's commentary as another's.
+    if (loadedKeyRef.current !== key) return Promise.resolve(false)
     const requestProfile = profile
     const request = generation.current
     setSaving(true)
@@ -156,7 +171,7 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
         // Another audience loaded meanwhile: the saved one is not shown.
         if (request !== generation.current) return true
         if (response.sections) setSections(response.sections)
-        apply(response.annotations)
+        apply(response.annotations, key)
         setConflict(false)
         setStatus('Commentary saved.')
         return true
@@ -174,13 +189,14 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
         setSaving(false)
       }
     })()
-    inflight.current = run
+    inflight.current = { key, promise: run }
     return run
   }, [api, apply, canSave, profile, testId])
+  saveRef.current = save
 
   const settle = useCallback(async (): Promise<boolean> => {
     if (!canSave) return true
-    if (inflight.current && !(await inflight.current)) return false
+    if (inflight.current && !(await inflight.current.promise)) return false
     const snapshot = savedSnapshotRef.current
     if (snapshot === null || commentarySnapshot(valueRef.current) === snapshot) return true
     return save()

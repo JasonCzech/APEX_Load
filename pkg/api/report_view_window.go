@@ -107,23 +107,46 @@ func resolveReportWindow(report *RunArchiveReport, window *ReportViewWindow) rep
 		if clampedFrom.Sub(from) >= time.Second || to.Sub(clampedTo) >= time.Second {
 			resolved.Note = "The window reaches past what this run recorded and is clamped to it."
 		}
-		if !clampedFrom.Before(clampedTo) {
+		if clampedFrom.After(clampedTo) {
 			resolved.Note = "The saved window holds no recorded interval; the whole run is shown."
 			return resolved
 		}
+		// A window that touches one recorded interval (it starts at the
+		// last or ends at the first) is that one moment.
 		resolved.From, resolved.To = clampedFrom, clampedTo
+		if !reportTimelineHoldsBetween(points, clampedFrom, clampedTo) {
+			// Between two sparse intervals: the window stands, and says
+			// it holds none.
+			resolved.Note = strings.TrimSpace(resolved.Note + " The window falls between recorded intervals and holds none of them.")
+		}
 	}
 	return resolved
 }
 
+// reportTimelineHoldsBetween says some recorded interval falls in
+// [from, to].
+func reportTimelineHoldsBetween(points []RunArchiveSummaryPoint, from, to time.Time) bool {
+	for _, point := range points {
+		if !point.Timestamp.IsZero() && !point.Timestamp.Before(from) && !point.Timestamp.After(to) {
+			return true
+		}
+	}
+	return false
+}
+
 // reportWindowOrigin is the zero an absolute window's from_ms and to_ms
 // count from: the run start, as the page measures it (timelineOrigin uses
-// the test's started_at), else the first recorded interval.
+// the test's started_at), else the run's first recorded interval — before
+// an interval scope cut the timeline, so a scoped report keeps the page's
+// zero.
 func reportWindowOrigin(report *RunArchiveReport, first time.Time) time.Time {
 	if report != nil && report.Manifest != nil {
 		if started := report.Manifest.Provenance.StartedAt; started != nil && !started.IsZero() {
 			return *started
 		}
+	}
+	if report != nil && !report.unscopedTimelineStart.IsZero() {
+		return report.unscopedTimelineStart
 	}
 	return first
 }

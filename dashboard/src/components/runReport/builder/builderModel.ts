@@ -210,11 +210,35 @@ export function draftBlockName(block: DraftBlock): string {
   return block.title?.trim() || blockLabel(block.block)
 }
 
+const identities = new WeakMap<object, number>()
+let nextIdentity = 1
+/** A number for an object while it is the same object: 0 for none. */
+function identity(value: object | null | undefined): number {
+  if (!value) return 0
+  let id = identities.get(value)
+  if (id === undefined) {
+    id = nextIdentity++
+    identities.set(value, id)
+  }
+  return id
+}
+
 /**
  * The key a captured snapshot is reused under while nothing it depends on
  * changed (the builder also drops every snapshot when the report itself is
- * replaced).
+ * replaced). Data that arrives after the report (the manifest, the findings,
+ * the root-cause analysis) and the page's time axis and timeline marks are
+ * part of it, so a block captured before they loaded is captured again.
  */
-export function snapshotCacheKey(block: DraftBlock, ctx: Pick<BlockContext, 'testId' | 'population' | 'history' | 'kpis'>): string {
-  return JSON.stringify([ctx.testId, ctx.population, ctx.history.length, ctx.kpis.map(kpi => kpi.value), block.block, block.view ?? null])
+export function snapshotCacheKey(
+  block: DraftBlock,
+  ctx: Pick<BlockContext, 'testId' | 'population' | 'history' | 'kpis' | 'manifest' | 'findings' | 'rootCause' | 'timeAxis' | 'timelineAnnotations'>,
+): string {
+  const rootCause = ctx.rootCause
+  return JSON.stringify([
+    ctx.testId, ctx.population, ctx.history.length, ctx.kpis.map(kpi => kpi.value), block.block, block.view ?? null,
+    identity(ctx.manifest), identity(ctx.findings),
+    rootCause ? [rootCause.loading, rootCause.error, rootCause.response?.state ?? null, rootCause.response?.revision ?? null, rootCause.response?.completed_at ?? null] : null,
+    ctx.timeAxis ?? null, ctx.timelineAnnotations?.length ?? 0,
+  ])
 }

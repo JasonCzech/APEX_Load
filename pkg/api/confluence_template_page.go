@@ -6,6 +6,7 @@ import (
 	"html"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	xhtml "golang.org/x/net/html"
 )
@@ -14,12 +15,14 @@ import (
 // (EX6.4): the run, the template, a short stable id of the template and the
 // run id. The id keeps two templates whose names share their first 60
 // characters (or are equal) on separate pages, and the run id keeps the page
-// apart from the run's fixed automatic page. The page is found again by this
-// title on a retry, so it must not change between attempts.
+// apart from the run's fixed automatic page. The run name is cut so the
+// title stays within Confluence's 255-character limit. The page is found
+// again by its title on a retry, so the first attempt's title is kept on the
+// row and reused (a template renamed between attempts keeps its page).
 func confluenceTemplatePageTitle(report *RunArchiveReport, testID, templateName, templateID string) string {
 	name := strings.TrimSpace(templateName)
 	if runes := []rune(name); len(runes) > 60 {
-		name = string(runes[:60])
+		name = strings.TrimSpace(string(runes[:60]))
 	}
 	if name == "" {
 		name = "Report"
@@ -28,9 +31,16 @@ func confluenceTemplatePageTitle(report *RunArchiveReport, testID, templateName,
 		name += " [" + short + "]"
 	}
 	base := confluencePageTitle(report, testID)
-	run := strings.TrimSuffix(base, " — APEX Load run "+testID)
-	return fmt.Sprintf("%s — %s — APEX Load run %s", run, name, testID)
+	suffix := fmt.Sprintf(" — %s — APEX Load run %s", name, testID)
+	run := []rune(strings.TrimSuffix(base, " — APEX Load run "+testID))
+	if budget := confluenceTitleMaxRunes - utf8.RuneCountInString(suffix); len(run) > budget {
+		run = run[:max(budget, 0)]
+	}
+	return strings.TrimSpace(string(run)) + suffix
 }
+
+// confluenceTitleMaxRunes is the longest page title Confluence accepts.
+const confluenceTitleMaxRunes = 255
 
 // confluenceTemplateShortID is the first 8 characters of a template id
 // (server-assigned UUIDs), letters and digits only.

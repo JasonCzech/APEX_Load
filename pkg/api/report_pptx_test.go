@@ -304,7 +304,7 @@ func TestPPTXRoutes(t *testing.T) {
 	if reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format=pptx&profile=executive", nil); reply.Code != http.StatusOK || reply.Header().Get(reportNotCapturedHeader) != "" {
 		t.Fatalf("profile pptx: %d %v", reply.Code, reply.Header())
 	}
-	// The other document formats name them too, CSV only its unrendered blocks.
+	// The other document formats name them too, CSV included.
 	def := url.QueryEscape("builtin:engineer")
 	for _, format := range []string{"csv", "docx", "pdf"} {
 		reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format="+format+"&definition="+def, nil)

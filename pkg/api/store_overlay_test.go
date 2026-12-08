@@ -2178,6 +2178,15 @@ func (o *sqliteStoreOverlay) DeferAnalysisCleanupJob(a0 storage.AnalysisCleanupJ
 	return o.base().DeferAnalysisCleanupJob(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) DeferReportAutoOutputs(a0 string, a1 time.Duration) error {
+	if fake, ok := o.fake.(interface {
+		DeferReportAutoOutputs(string, time.Duration) error
+	}); ok {
+		return fake.DeferReportAutoOutputs(a0, a1)
+	}
+	return o.base().DeferReportAutoOutputs(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) DeleteApplication(a0 string) error {
 	if fake, ok := o.fake.(interface{ DeleteApplication(string) error }); ok {
 		return fake.DeleteApplication(a0)
@@ -7087,6 +7096,15 @@ func (o *sqliteStoreOverlay) RecoverEntraAuth(a0 context.Context, a1 string, a2 
 		return fake.RecoverEntraAuth(a0, a1, a2, a3, a4, a5)
 	}
 	return o.base().RecoverEntraAuth(a0, a1, a2, a3, a4, a5)
+}
+
+func (o *sqliteStoreOverlay) RefreshReportAutoOutputClaim(a0 string, a1 string, a2 string, a3 int, a4 string) error {
+	if fake, ok := o.fake.(interface {
+		RefreshReportAutoOutputClaim(string, string, string, int, string) error
+	}); ok {
+		return fake.RefreshReportAutoOutputClaim(a0, a1, a2, a3, a4)
+	}
+	return o.base().RefreshReportAutoOutputClaim(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) RefuseGrantedTestsForTerm(a0 context.Context, a1 string, a2 string, a3 uint64) (bool, int, error) {

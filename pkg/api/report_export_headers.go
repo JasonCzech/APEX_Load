@@ -32,15 +32,11 @@ func reportDocumentFormat(format string) string {
 }
 
 // reportNotCapturedLabels is the document's "Not captured" list: the
-// definition's blocks with no server rendering and, unless the format keeps
-// every section (CSV), the sections that do not apply to the run.
-func reportNotCapturedLabels(report *RunArchiveReport, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest, applicability bool) []string {
-	if !applicability {
-		if profile.definition == nil {
-			return nil
-		}
-		return append([]string(nil), profile.definition.NotCaptured...)
-	}
+// definition's blocks with no server rendering and the sections that have
+// nothing for the run. Every format names the same list; the CSV still
+// writes those sections' rows (a note at least), so it stays a complete
+// data export.
+func reportNotCapturedLabels(report *RunArchiveReport, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) []string {
 	data := buildRunArchiveReportRenderData(report, profile, annotations, manifest)
 	_, notCaptured := reportApplicableSections(profile, &data)
 	return notCaptured
@@ -93,12 +89,26 @@ func setReportNotCaptured(w http.ResponseWriter, labels []string) {
 	w.Header().Set(reportNotCapturedHeader, encodeReportNotCaptured(labels))
 }
 
-// acquireReportDeckSlots takes a compose slot for a deck on the GET report
-// route (one per actor, reportComposeMaxInFlight per controller), as the
-// compose route does, since a deck rasterizes charts. It is taken before
-// the report is read, scoped or given its series, so a refused request does
+// reportRenderNeedsComposeSlots says a GET report render takes the compose
+// slots: a deck (it rasterizes charts) and every document rendered from a
+// definition (it reads the archive series and draws their charts). The
+// JSON report and the analysis tables never read the series.
+func reportRenderNeedsComposeSlots(format string, hasDefinition bool) bool {
+	switch format {
+	case "pptx":
+		return true
+	case "html", "pdf", "docx", "csv":
+		return hasDefinition
+	}
+	return false
+}
+
+// acquireReportRenderSlots takes a compose slot for a GET report render
+// (reportRenderNeedsComposeSlots; one per actor, reportComposeMaxInFlight
+// per controller), as the compose route does. It is taken before the
+// report is read, scoped or given its series, so a refused request does
 // none of that work. ok false means a 429 was written.
-func (s *Server) acquireReportDeckSlots(w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
+func (s *Server) acquireReportRenderSlots(w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
 	_, actorSubject, _ := s.resolveAuditActor(r)
 	releaseActor, ok := acquireComposeActor(actorSubject)
 	if !ok {
@@ -121,7 +131,7 @@ func (s *Server) acquireReportDeckSlots(w http.ResponseWriter, r *http.Request) 
 }
 
 // writeReportDeckResponse renders the deck for the GET report route; the
-// caller holds the compose slots (acquireReportDeckSlots). The "Not
+// caller holds the compose slots (acquireReportRenderSlots). The "Not
 // captured" header is the list the deck itself states, from the one render.
 func (s *Server) writeReportDeckResponse(w http.ResponseWriter, r *http.Request, report *RunArchiveReport, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest, filename string, hasDefinition bool) {
 	if r.Context().Err() != nil {

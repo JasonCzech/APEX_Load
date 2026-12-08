@@ -240,6 +240,10 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	document := &composeLimitWriter{limit: int(maxArchiveReportBatchBytes)}
 	contentType := ""
 	var writeErr error
+	// The deck returns the list it states, so its header needs no second
+	// render; the other formats compute it below.
+	var notCaptured []string
+	deckListed := false
 	switch format {
 	case "html":
 		_, writeErr = document.Write(htmlReport)
@@ -280,7 +284,8 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		if r.Context().Err() != nil {
 			return
 		}
-		writeErr = writeReportPPTX(report, document, profile, annotations, manifest)
+		notCaptured, writeErr = writeReportPPTXNotCaptured(report, document, profile, annotations, manifest)
+		deckListed = true
 		contentType = pptxContentType
 	}
 	if errors.Is(writeErr, errComposeOutputTooLarge) {
@@ -291,7 +296,10 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to write the composed report: "+writeErr.Error())
 		return
 	}
-	setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest, true))
+	if !deckListed {
+		notCaptured = reportNotCapturedLabels(report, profile, annotations, manifest)
+	}
+	setReportNotCaptured(w, notCaptured)
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", "attachment; filename=\""+filename+"."+format+"\"")
 	w.Header().Set("Content-Length", strconv.Itoa(document.buf.Len()))

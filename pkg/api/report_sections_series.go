@@ -37,8 +37,9 @@ const (
 	// reportSeriesMaxIntervals bounds the interval summaries one export
 	// holds; a longer run keeps an even sample (reportIntervalCollector).
 	reportSeriesMaxIntervals = 50_000
-	// reportSeriesMaxResourceBuckets bounds the merged resource buckets one
-	// export holds; a longer run widens the bucket (reportResourceMerger).
+	// reportSeriesMaxResourceBuckets bounds the per-generator resource
+	// buckets one export holds; a longer run (or a larger fleet) widens the
+	// bucket (reportResourceMerger).
 	reportSeriesMaxResourceBuckets = 50_000
 	// reportLoadImpactMaxBuckets is the dashboard's default bucket count.
 	reportLoadImpactMaxBuckets = 8
@@ -71,9 +72,16 @@ type reportServerSeries struct {
 	ResourceBucket     time.Duration
 	ResourcesError     bool
 	// Latency is the window's latency distribution; LatencyNote says why
-	// there is none.
-	Latency     *ArchiveLatencyDistribution
-	LatencyNote string
+	// there is none, and LatencyError that it could not be read (rather
+	// than was not captured).
+	Latency      *ArchiveLatencyDistribution
+	LatencyNote  string
+	LatencyError bool
+	// LatencyNames are the transactions the distribution merged (the
+	// placing card's selection); LatencyNamesNote says why a selection
+	// could not be applied.
+	LatencyNames     []string
+	LatencyNamesNote string
 }
 
 // reportIntervalPoint is one interval summary as the sections read it.
@@ -148,7 +156,7 @@ func (s *Server) attachReportServerSeries(ctx context.Context, record *storage.R
 			series.IntervalsRead, series.IntervalsError = phases || impact, phases || impact
 			series.ResourcesRead, series.ResourcesError = infrastructure || impact, infrastructure || impact
 			if latency {
-				series.LatencyNote = "The archived interval summaries the report's scope needs could not be read."
+				series.LatencyNote, series.LatencyError = "The archived interval summaries the report's scope needs could not be read.", true
 			}
 			report.ServerSeries = series
 			return
@@ -262,14 +270,14 @@ func attachReportLatencyDistribution(ctx context.Context, record *storage.RunArc
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {
 		slog.Warn("report series: archive unavailable for the latency distribution", "test", record.TestID, "err", err)
-		series.LatencyNote = "The archived latency distributions could not be read."
+		series.LatencyNote, series.LatencyError = "The archived latency distributions could not be read.", true
 		return
 	}
 	defer lease.Release()
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
 		slog.Warn("report series: manifest unreadable", "test", record.TestID, "err", err)
-		series.LatencyNote = "The archived latency distributions could not be read."
+		series.LatencyNote, series.LatencyError = "The archived latency distributions could not be read.", true
 		return
 	}
 	if strings.TrimSpace(manifest.IntervalDistributionsFile) == "" {
@@ -282,9 +290,7 @@ func attachReportLatencyDistribution(ctx context.Context, record *storage.RunArc
 	var window *ReportViewWindow
 	if view != nil {
 		window = view.Window
-		if len(view.Transactions) == 1 {
-			query.name = view.Transactions[0]
-		}
+		applyReportLatencySelection(&query, view.Transactions, series)
 	}
 	resolved := resolveReportWindow(report, window)
 	if resolved.bounded() {
@@ -300,7 +306,7 @@ func attachReportLatencyDistribution(ctx context.Context, record *storage.RunArc
 	out, err := buildArchiveLatencyDistribution(ctx, record, manifest, query)
 	if err != nil {
 		slog.Warn("report series: latency distribution failed", "test", record.TestID, "err", err)
-		series.LatencyNote = "The archived latency distributions could not be read."
+		series.LatencyNote, series.LatencyError = "The archived latency distributions could not be read.", true
 		return
 	}
 	// The run report holds the exact count of the whole run, so the
@@ -310,6 +316,25 @@ func attachReportLatencyDistribution(ctx context.Context, record *storage.RunArc
 		applyLatencyCoverage(out, report, query)
 	}
 	series.Latency = out
+}
+
+// applyReportLatencySelection applies the placing card's transactions to
+// the distribution query, one or several, as the page's distribution route
+// takes them (name=, repeated), and records them for the section's
+// population line; a selection the route would refuse is drawn as the
+// whole population, with a note saying so.
+func applyReportLatencySelection(query *latencyDistributionQuery, transactions []string, series *reportServerSeries) {
+	if len(transactions) == 0 {
+		return
+	}
+	nameSet, names, problem := parseArchiveScopedNames(transactions)
+	switch {
+	case problem != "":
+		series.LatencyNamesNote = "The block's transaction selection cannot be applied here (" + problem + "); the whole population is drawn."
+	case len(names) > 0:
+		query.nameSet, query.names, query.name = nameSet, names, names[0]
+		series.LatencyNames = names
+	}
 }
 
 // reportLatencyPopulation is the distribution's population for the report's
@@ -419,6 +444,12 @@ func reportSeriesSection(id string, build func(*runArchiveHTMLReportData) report
 			if err := write(id, "", "window", view.Window); err != nil {
 				return err
 			}
+			// The caveats travel with the rows: each is a note row.
+			for _, note := range view.Notes {
+				if err := csvNote(write, id, note); err != nil {
+					return err
+				}
+			}
 			if view.Absent != "" {
 				return csvNote(write, id, view.Absent)
 			}
@@ -436,6 +467,11 @@ func reportSeriesSection(id string, build func(*runArchiveHTMLReportData) report
 func reportSeriesSections() []reportSectionRenderer {
 	return []reportSectionRenderer{
 		reportSeriesSection(reportSectionPhasesTimeline, buildPhasesTimelineView, func(d *runArchiveHTMLReportData) bool {
+			// A read failure is stated by the section itself, not listed
+			// as not captured.
+			if series := reportServerSeriesOf(d); series != nil && series.IntervalsError {
+				return true
+			}
 			for _, point := range reportSeriesIntervals(d) {
 				if point.Phases != nil {
 					return true
@@ -444,9 +480,13 @@ func reportSeriesSections() []reportSectionRenderer {
 			return false
 		}),
 		reportSeriesSection(reportSectionInfrastructure, buildInfrastructureTimelineView, func(d *runArchiveHTMLReportData) bool {
-			return d != nil && d.Report != nil && d.Report.ServerSeries != nil && len(d.Report.ServerSeries.Resources) > 0
+			series := reportServerSeriesOf(d)
+			return series != nil && (series.ResourcesError || len(series.Resources) > 0)
 		}),
 		reportSeriesSection(reportSectionLoadImpact, buildLoadImpactView, func(d *runArchiveHTMLReportData) bool {
+			if series := reportServerSeriesOf(d); series != nil && (series.IntervalsError || series.ResourcesError) {
+				return true
+			}
 			for _, point := range reportLoadImpactIntervals(d) {
 				if point.VUsers > 0 {
 					return true
@@ -455,10 +495,14 @@ func reportSeriesSections() []reportSectionRenderer {
 			return false
 		}),
 		reportSeriesSection(reportSectionLatencyDistribution, buildLatencyDistributionView, func(d *runArchiveHTMLReportData) bool {
-			if d == nil || d.Report == nil || d.Report.ServerSeries == nil {
+			series := reportServerSeriesOf(d)
+			if series == nil {
 				return false
 			}
-			latency := d.Report.ServerSeries.Latency
+			if series.LatencyError {
+				return true
+			}
+			latency := series.Latency
 			return latency != nil && latency.UnavailableReason == "" && latency.Count > 0
 		}),
 	}
@@ -486,6 +530,37 @@ func reportSeriesSectionChartSpecs(id string, report *RunArchiveReport, plan *re
 	return nil
 }
 
+// reportSeriesSectionViewFor is a series section's view under the plan's
+// view of it (what its HTML, PDF and CSV render), for the PowerPoint
+// writer; ok is false for any other section.
+func reportSeriesSectionViewFor(id string, data *runArchiveHTMLReportData, plan *reportDefinitionPlan) (reportSeriesSectionView, bool) {
+	var build func(*runArchiveHTMLReportData) reportSeriesSectionView
+	switch id {
+	case reportSectionPhasesTimeline:
+		build = buildPhasesTimelineView
+	case reportSectionInfrastructure:
+		build = buildInfrastructureTimelineView
+	case reportSectionLoadImpact:
+		build = buildLoadImpactView
+	case reportSectionLatencyDistribution:
+		build = buildLatencyDistributionView
+	default:
+		return reportSeriesSectionView{}, false
+	}
+	scoped := &runArchiveHTMLReportData{}
+	if data != nil {
+		copied := *data
+		scoped = &copied
+	}
+	view := plan.sectionView(id)
+	resolved := resolveReportWindow(scoped.Report, nil)
+	if view != nil {
+		resolved = resolveReportWindow(scoped.Report, view.Window)
+	}
+	scoped.blockView, scoped.blockWindow = view, &resolved
+	return build(scoped), true
+}
+
 // newReportSeriesView starts a section's view: title, window statement and
 // the notes on the view keys the server rendering does not honour.
 func newReportSeriesView(d *runArchiveHTMLReportData, id, intro string) reportSeriesSectionView {
@@ -508,6 +583,14 @@ func newReportSeriesView(d *runArchiveHTMLReportData, id, intro string) reportSe
 		}
 	}
 	return view
+}
+
+// reportServerSeriesOf is the report's attached series, or nil.
+func reportServerSeriesOf(d *runArchiveHTMLReportData) *reportServerSeries {
+	if d == nil || d.Report == nil {
+		return nil
+	}
+	return d.Report.ServerSeries
 }
 
 // reportSeriesIntervals are the attached interval summaries.
@@ -747,28 +830,55 @@ var reportInfrastructureGraphs = []struct {
 // reportInfrastructureDefaultGraphs are drawn when the block names none.
 var reportInfrastructureDefaultGraphs = []string{"cpu", "memory", "network"}
 
+// reportResourceMetrics are the resource series the merger keeps, in one
+// list (each graph's series in graph order).
+var reportResourceMetrics = func() []reportInfrastructureSeries {
+	var metrics []reportInfrastructureSeries
+	for _, graph := range reportInfrastructureGraphs {
+		metrics = append(metrics, graph.series...)
+	}
+	return metrics
+}()
+
+// reportResourceCarryBuckets is how many buckets a load generator's last
+// sample stands in for it when it has none: its samples (one per metrics
+// batch, about a second apart) are not aligned with another generator's,
+// so a one-second bucket can miss one of them now and then.
+const reportResourceCarryBuckets = 2
+
 // reportResourceMerger merges the load generators' resource samples by
-// time first: each bucket (a second, doubled whenever more than limit
-// buckets are held) averages every sample in it, per metric, so a
-// distributed run draws one steady line per series instead of zigzagging
-// between generators. The bucket's active VUsers are the most any sample in
-// it reported (each generator reports the run's count).
+// time: each bucket (a second, doubled whenever more than limit
+// generator-buckets are held) first averages each generator's own samples
+// in it, then averages the generators, per metric, so a distributed run
+// draws one steady line per series instead of zigzagging between
+// generators. A generator missing from a bucket counts with its last
+// sample for up to reportResourceCarryBuckets buckets, and a generator
+// counts for a metric only once it has reported that metric (a non-zero
+// value), so a generator that does not report it adds no zeros. The
+// bucket's active VUsers are the most any sample in it reported (each
+// generator reports the run's count).
 type reportResourceMerger struct {
-	limit      int
-	width      time.Duration
-	total      int
-	generators map[string]struct{}
-	buckets    map[int64]*reportResourceBucket
+	limit, total, entries int
+	width                 time.Duration
+	generators            map[string]int
+	// reports marks, per generator, the metrics it reported.
+	reports [][]bool
+	buckets map[int64]*reportResourceBucket
 }
 
 type reportResourceBucket struct {
-	sum    ResourceSample
-	count  float64
 	vusers int64
+	// generators holds each generator's sums in the bucket, by index.
+	generators map[int]*reportResourceGeneratorSums
+}
+
+type reportResourceGeneratorSums struct {
+	sums  []float64
+	count float64
 }
 
 func newReportResourceMerger(limit int) *reportResourceMerger {
-	return &reportResourceMerger{limit: limit, width: time.Second, generators: map[string]struct{}{}, buckets: map[int64]*reportResourceBucket{}}
+	return &reportResourceMerger{limit: limit, width: time.Second, generators: map[string]int{}, buckets: map[int64]*reportResourceBucket{}}
 }
 
 func reportResourceBucketKey(at time.Time, width time.Duration) int64 {
@@ -785,28 +895,46 @@ func (m *reportResourceMerger) add(sample *ResourceSample) {
 		return
 	}
 	m.total++
-	m.generators[sample.Generator] = struct{}{}
+	generator, known := m.generators[sample.Generator]
+	if !known {
+		generator = len(m.generators)
+		m.generators[sample.Generator] = generator
+		m.reports = append(m.reports, make([]bool, len(reportResourceMetrics)))
+	}
 	key := reportResourceBucketKey(sample.Timestamp, m.width)
 	entry, ok := m.buckets[key]
 	if !ok {
-		entry = &reportResourceBucket{}
+		entry = &reportResourceBucket{generators: map[int]*reportResourceGeneratorSums{}}
 		m.buckets[key] = entry
 	}
-	entry.count++
 	entry.vusers = max(entry.vusers, sample.ActiveVUsers)
-	for _, graph := range reportInfrastructureGraphs {
-		for _, series := range graph.series {
-			reportAddResourceValue(&entry.sum, series.key, series.value(sample))
+	sums, ok := entry.generators[generator]
+	if !ok {
+		sums = &reportResourceGeneratorSums{sums: make([]float64, len(reportResourceMetrics))}
+		entry.generators[generator] = sums
+		m.entries++
+	}
+	sums.count++
+	for index, metric := range reportResourceMetrics {
+		value := metric.value(sample)
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			continue
+		}
+		sums.sums[index] += value
+		if value != 0 {
+			m.reports[generator][index] = true
 		}
 	}
-	for m.limit > 0 && len(m.buckets) > m.limit {
+	for m.limit > 0 && m.entries > m.limit && len(m.buckets) > 1 {
 		m.coarsen()
 	}
 }
 
-// coarsen doubles the bucket width, merging each pair of buckets.
+// coarsen doubles the bucket width, merging each pair of buckets (and each
+// generator's sums within them).
 func (m *reportResourceMerger) coarsen() {
 	merged := make(map[int64]*reportResourceBucket, len(m.buckets)/2+1)
+	entries := 0
 	for key, entry := range m.buckets {
 		wider := key / 2
 		if key%2 < 0 {
@@ -817,15 +945,23 @@ func (m *reportResourceMerger) coarsen() {
 			merged[wider] = entry
 			continue
 		}
-		target.count += entry.count
 		target.vusers = max(target.vusers, entry.vusers)
-		for _, graph := range reportInfrastructureGraphs {
-			for _, series := range graph.series {
-				reportAddResourceValue(&target.sum, series.key, series.value(&entry.sum))
+		for generator, sums := range entry.generators {
+			existing, ok := target.generators[generator]
+			if !ok {
+				target.generators[generator] = sums
+				continue
+			}
+			existing.count += sums.count
+			for index, value := range sums.sums {
+				existing.sums[index] += value
 			}
 		}
 	}
-	m.buckets, m.width = merged, m.width*2
+	for _, entry := range merged {
+		entries += len(entry.generators)
+	}
+	m.buckets, m.width, m.entries = merged, m.width*2, entries
 }
 
 // result is the merged samples in time order (each stamped with its
@@ -837,18 +973,35 @@ func (m *reportResourceMerger) result() ([]ResourceSample, int, int, time.Durati
 		keys = append(keys, key)
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	generators := len(m.generators)
+	last := make([][]float64, generators)
+	lastKey := make([]int64, generators)
 	merged := make([]ResourceSample, 0, len(keys))
 	for _, key := range keys {
 		entry := m.buckets[key]
+		for generator, sums := range entry.generators {
+			averages := make([]float64, len(sums.sums))
+			for index, value := range sums.sums {
+				averages[index] = value / sums.count
+			}
+			last[generator], lastKey[generator] = averages, key
+		}
 		average := ResourceSample{Timestamp: time.Unix(0, key*int64(m.width)).UTC(), ActiveVUsers: entry.vusers}
-		for _, graph := range reportInfrastructureGraphs {
-			for _, series := range graph.series {
-				reportAddResourceValue(&average, series.key, series.value(&entry.sum)/entry.count)
+		for index, metric := range reportResourceMetrics {
+			sum, count := 0.0, 0
+			for generator := range generators {
+				if last[generator] == nil || key-lastKey[generator] > reportResourceCarryBuckets || !m.reports[generator][index] {
+					continue
+				}
+				sum, count = sum+last[generator][index], count+1
+			}
+			if count > 0 {
+				reportAddResourceValue(&average, metric.key, sum/float64(count))
 			}
 		}
 		merged = append(merged, average)
 	}
-	return merged, m.total, len(m.generators), m.width
+	return merged, m.total, generators, m.width
 }
 
 // reportResourceMergeNote says how the resource samples were merged across
@@ -863,7 +1016,7 @@ func reportResourceMergeNote(series *reportServerSeries) string {
 	}
 	switch {
 	case series.ResourceGenerators > 1:
-		return fmt.Sprintf("Each point averages the samples of the %d load generators taken in the same %s.", series.ResourceGenerators, bucket)
+		return fmt.Sprintf("Each point averages the %d load generators over the same %s: each generator's own samples first, its last sample standing in when it has none there, and only the generators that report a metric.", series.ResourceGenerators, bucket)
 	case series.ResourceBucket > time.Second:
 		return "Each point averages the samples taken in the same " + bucket + "."
 	}
@@ -1124,10 +1277,28 @@ func buildLoadImpactView(d *runArchiveHTMLReportData) reportSeriesSectionView {
 	for _, sample := range resources {
 		loads = append(loads, sample.ActiveVUsers)
 	}
+	series := reportServerSeriesOf(d)
+	intervalsError := series != nil && series.IntervalsError
+	resourcesError := series != nil && series.ResourcesError
 	buckets := reportLoadImpactBuckets(loads, reportLoadImpactMaxBuckets)
 	if len(buckets) == 0 {
-		view.Absent = "No VUser levels were recorded" + reportWindowSuffix(window) + "."
+		switch {
+		case intervalsError && resourcesError:
+			view.Absent = "The archived interval summaries and resource samples could not be read."
+		case intervalsError:
+			view.Absent = "The archived interval summaries could not be read."
+		case resourcesError:
+			view.Absent = "The archived resource samples could not be read, and no VUser levels were recorded" + reportWindowSuffix(window) + "."
+		default:
+			view.Absent = "No VUser levels were recorded" + reportWindowSuffix(window) + "."
+		}
 		return view
+	}
+	if intervalsError {
+		view.Notes = append(view.Notes, "The archived interval summaries could not be read.")
+	}
+	if resourcesError {
+		view.Notes = append(view.Notes, "The archived resource samples could not be read, so the load generator rows are left out.")
 	}
 	if len(reportSeriesIntervals(d)) == 0 {
 		view.Notes = append(view.Notes, "Drawn from the report's interval timeline: throughput, P95 and error rate only.")
@@ -1209,7 +1380,10 @@ func buildLatencyDistributionView(d *runArchiveHTMLReportData) reportSeriesSecti
 		return view
 	}
 	scope := "Population: " + latency.Population
-	if latency.Name != "" {
+	switch {
+	case len(series.LatencyNames) > 0:
+		scope += ", " + strings.Join(series.LatencyNames, ", ")
+	case latency.Name != "":
 		scope += ", " + latency.Name
 	}
 	view.Notes = append(view.Notes, fmt.Sprintf("%s. %s samples, %s errors, from %s intervals (%s).", scope, formatReportCount(latency.Count), formatReportCount(latency.Errors), formatReportCount(int64(latency.Intervals)), reportLatencyQualityLabel(latency.Quality)))
@@ -1219,8 +1393,8 @@ func buildLatencyDistributionView(d *runArchiveHTMLReportData) reportSeriesSecti
 	if latency.Incomplete {
 		view.Notes = append(view.Notes, "Incomplete: an interval's distribution was incomplete or missing, so the distribution may not hold every sample.")
 	}
-	if d.blockView != nil && len(d.blockView.Transactions) > 1 {
-		view.Notes = append(view.Notes, "The block names several transactions; the server draws the whole population.")
+	if series.LatencyNamesNote != "" {
+		view.Notes = append(view.Notes, series.LatencyNamesNote)
 	}
 	mode := ""
 	if d.blockView != nil {
