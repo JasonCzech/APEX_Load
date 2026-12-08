@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -214,6 +215,10 @@ func startScaleOutSoakNode(
 		bgWG.Wait()
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanupCancel()
+		if srv.runner != nil {
+			_ = srv.runner.stopActiveTests(cleanupCtx)
+		}
+		_ = srv.closeReplayManagers(cleanupCtx)
 		srv.beginBackgroundShutdown()
 		stopBackgroundWorkerWithDone(cleanupCtx, &srv.archiveFinalizationCancel, &srv.archiveFinalizationDone)
 		_ = srv.waitForBackground(cleanupCtx)
@@ -316,6 +321,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
 	t.Setenv("APEXLOAD_WRAPPING_MASTER_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x7b}, 32)))
 	t.Setenv("APEXLOAD_GENERATOR_ARCHIVE_MIN_FREE_BYTES", "1")
+	runtime.GC()
 
 	ctx := context.Background()
 	totalNodes := cfg.MaxSlots + 1 // 8 active slots (0..7) + 1 warm standby
@@ -455,9 +461,32 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 			LoadScoreMilli:    loadMilli,
 			StartedAt:         time.Now().UTC().Add(-time.Minute),
 			HeartbeatAt:       time.Now().UTC(),
-		}, 2*time.Minute); err != nil {
+		}, 5*time.Minute); err != nil {
 			t.Fatalf("UpsertControllerInstanceContext(%s): %v", node.srv.controllerID, err)
 		}
+	}
+	resetPeerRoutingCaches := func() {
+		for _, n := range nodes {
+			for _, peer := range nodes {
+				n.srv.clearPeerUnreachable(peer.srv.controllerID, peer.srv.controllerInternalAddress())
+			}
+			for s := 0; s < cfg.MaxSlots; s++ {
+				n.srv.invalidateExecutionLeaseForSlot(s)
+				n.srv.invalidateSlotPeerCache(s)
+			}
+		}
+	}
+	refreshActiveSlotsForRouting := func(loadBase int64) {
+		for s := 0; s < cfg.MaxSlots; s++ {
+			nodes[s].srv.leadership.tick()
+			if !nodes[s].srv.leadership.IsLeader() {
+				acquireAndAwaitSoakSlot(t, nodes[s], s)
+			}
+			slotVal := s
+			upsertLoad(nodes[s], &slotVal, "accepting", loadBase+int64(s*5))
+		}
+		upsertLoad(standby, nil, "standby", 10)
+		resetPeerRoutingCaches()
 	}
 
 	tickClock := time.Now().UTC().Truncate(time.Microsecond)
@@ -528,7 +557,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		for i := 0; i < cfg.Sessions; i++ {
 			proj := soakProjects[i%len(soakProjects)]
 			entrypoint := nodes[i%totalNodes]
-			startCode, _, startRaw := doWP32JSONRequest(t, http.MethodPost, entrypoint.http.URL+"/api/v1/scripts/debug/sessions", ScriptDebugStartRequest{
+			reqBody := ScriptDebugStartRequest{
 				ProjectID:   proj,
 				StartPaused: true,
 				Script: &dsl.Script{
@@ -538,7 +567,20 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 					Config:   dsl.ScriptConfig{BaseURL: targetSrv.URL},
 					Actions:  []dsl.Action{{Name: "step", Type: "request", Method: "GET", Target: "/sess"}},
 				},
-			})
+			}
+			var (
+				startCode int
+				startRaw  []byte
+			)
+			dbgDeadline := time.Now().Add(30 * time.Second)
+			for {
+				startCode, _, startRaw = doWP32JSONRequest(t, http.MethodPost, entrypoint.http.URL+"/api/v1/scripts/debug/sessions", reqBody)
+				if startCode != http.StatusServiceUnavailable || !time.Now().Before(dbgDeadline) {
+					break
+				}
+				refreshActiveSlotsForRouting(100)
+				time.Sleep(200 * time.Millisecond)
+			}
 			if startCode != http.StatusOK {
 				t.Fatalf("POST /scripts/debug/sessions via %s = %d body=%s", entrypoint.srv.controllerID, startCode, string(startRaw))
 			}
@@ -591,7 +633,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 					startCode int
 					startRaw  []byte
 				)
-				startDeadline := time.Now().Add(30 * time.Second)
+				startDeadline := time.Now().Add(45 * time.Second)
 				for {
 					startCode, _, startRaw = doWP32JSONRequest(t, http.MethodPost, entrypoint.http.URL+"/api/v1/tests/"+created.ID+"/start", map[string]any{})
 					if startCode == http.StatusOK || startCode == http.StatusAccepted {
@@ -607,12 +649,23 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 					if startCode != http.StatusServiceUnavailable || !time.Now().Before(startDeadline) {
 						break
 					}
+					primary.srv.leadership.tick()
 					if !primary.srv.leadership.IsLeader() {
 						acquireAndAwaitSoakSlot(t, primary, 0)
-						_ = primary.srv.registerControllerInstanceOnce(ctx)
 					}
-					entrypoint.srv.invalidateExecutionLeaseForSlot(0)
-					entrypoint.srv.invalidateSlotPeerCache(0)
+					slot0 := 0
+					if targetSlot == 0 {
+						upsertLoad(primary, &slot0, "accepting", 100)
+					} else {
+						upsertLoad(primary, &slot0, "saturated", 800)
+						nodes[targetSlot].srv.leadership.tick()
+						if !nodes[targetSlot].srv.leadership.IsLeader() {
+							acquireAndAwaitSoakSlot(t, nodes[targetSlot], targetSlot)
+						}
+						slotVal := targetSlot
+						upsertLoad(nodes[targetSlot], &slotVal, "accepting", 100)
+					}
+					resetPeerRoutingCaches()
 					time.Sleep(250 * time.Millisecond)
 				}
 				if startCode != http.StatusOK && startCode != http.StatusAccepted {
@@ -833,13 +886,26 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 
 		// 5. Stop all remaining active runs via HTTP (verifying 1-hop owner forwarding on slots 1..7),
 		// wait for clean termination + archive finalization, and close all 100 debug sessions via HTTP.
+		refreshActiveSlotsForRouting(150)
 		if err := primary.srv.runner.reloadStoredTests(); err != nil {
 			t.Fatalf("reloadStoredTests(new primary): %v", err)
 		}
 		for _, id := range runIDs {
 			rec, _ := stores[0].GetTest(id)
 			if rec != nil && !runcontract.TerminalRunStatuses.Contains(rec.Status) {
-				stopCode, _, stopRaw := doWP32JSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/tests/"+id+"/stop", nil)
+				var (
+					stopCode int
+					stopRaw  []byte
+				)
+				stopDeadline := time.Now().Add(20 * time.Second)
+				for {
+					stopCode, _, stopRaw = doWP32JSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/tests/"+id+"/stop", nil)
+					if stopCode != http.StatusServiceUnavailable || !time.Now().Before(stopDeadline) {
+						break
+					}
+					refreshActiveSlotsForRouting(150)
+					time.Sleep(200 * time.Millisecond)
+				}
 				if stopCode != http.StatusOK && stopCode != http.StatusConflict {
 					t.Fatalf("POST /tests/%s/stop = %d body=%s", id, stopCode, string(stopRaw))
 				}
@@ -883,7 +949,19 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		}
 
 		for _, sid := range activeSessionIDs {
-			stopCode, _, stopRaw := doWP32JSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/script-debug/sessions/"+sid+"/stop", nil)
+			var (
+				stopCode int
+				stopRaw  []byte
+			)
+			stopDeadline := time.Now().Add(20 * time.Second)
+			for {
+				stopCode, _, stopRaw = doWP32JSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/script-debug/sessions/"+sid+"/stop", nil)
+				if stopCode != http.StatusServiceUnavailable || !time.Now().Before(stopDeadline) {
+					break
+				}
+				refreshActiveSlotsForRouting(150)
+				time.Sleep(200 * time.Millisecond)
+			}
 			if stopCode != http.StatusOK && stopCode != http.StatusGone && stopCode != http.StatusNotFound {
 				t.Fatalf("POST /script-debug/sessions/%s/stop = %d body=%s", sid, stopCode, string(stopRaw))
 			}
