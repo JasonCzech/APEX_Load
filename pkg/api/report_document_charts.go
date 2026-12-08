@@ -266,7 +266,9 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 	}
 	chartText(img, regular, left, bottom+31, chartMuted, spec.StartLabel, false)
 	chartText(img, regular, right, bottom+31, chartMuted, spec.EndLabel, true)
-	chartText(img, regular, 29, top+14, chartMuted, spec.Unit, false)
+	// The unit sits above the y axis's top tick label, clear of it (a long
+	// unit such as "samples" ran into the tick at the axis's top).
+	chartText(img, regular, 29, top-22, chartMuted, spec.Unit, false)
 	for _, series := range spec.Series {
 		if len(series.Values) < 2 {
 			continue

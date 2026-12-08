@@ -153,16 +153,40 @@ func TestPPTXOneSlidePerBlock(t *testing.T) {
 	for _, slide := range slides {
 		titles = append(titles, slide.Title)
 	}
-	// b2 is a captured card: its slide carries the card's own title.
-	want := []string{reportRunName(consistencyMatrixReport()), "Timeline", "KPI scorecard", reportSectionTitle("verdict"), "Not captured for this run"}
+	// b2 is a captured card: its slide carries the card's own title. The
+	// cover names the report; the closing slide indexes the deck.
+	want := []string{"Deck report", "Timeline", "KPI scorecard", reportSectionTitle("verdict"), "Not captured for this run", "End of report"}
 	if strings.Join(titles, "|") != strings.Join(want, "|") {
 		t.Fatalf("slides %q\nwant %q", titles, want)
 	}
-	lead := strings.Join(slides[0].Lead, "\n")
-	for _, line := range []string{"Deck report", "Verdict: ", "Prepared by: Ada Analyst", "Generated Dec 6, 2026, 12:00:00 PM UTC"} {
+	cover := slides[0]
+	if cover.Kind != pptxKindCover || !strings.HasPrefix(cover.Subtitle, reportRunName(consistencyMatrixReport())) || !strings.HasPrefix(cover.Tagline, "Verdict: ") {
+		t.Fatalf("cover = %+v", cover)
+	}
+	lead := strings.Join(cover.Lead, "\n")
+	for _, line := range []string{"Prepared by: Ada Analyst", "Generated Dec 6, 2026, 12:00:00 PM UTC"} {
 		if !strings.Contains(lead, line) {
 			t.Errorf("title slide lacks %q:\n%s", line, lead)
 		}
+	}
+	if strings.Join(cover.Agenda, "|") != "Timeline|KPI scorecard|"+reportSectionTitle("verdict") {
+		t.Errorf("agenda = %q", cover.Agenda)
+	}
+	closing := slides[len(slides)-1]
+	var index []string
+	for _, entry := range closing.Index {
+		index = append(index, strconv.Itoa(entry.Number)+" "+entry.Title)
+	}
+	if closing.Kind != pptxKindClosing || strings.Join(index, "|") != "2 Timeline|3 KPI scorecard|4 "+reportSectionTitle("verdict")+"|5 Appendix: not captured for this run" {
+		t.Errorf("closing index = %q", index)
+	}
+	for _, slide := range slides {
+		if !strings.HasPrefix(slide.Footer, "Deck report | ") || !strings.Contains(slide.Footer, "| Generated Dec 6, 2026, 12:00:00 PM UTC | APEX Load") {
+			t.Fatalf("footer = %q", slide.Footer)
+		}
+	}
+	if slides[4].Eyebrow != "APPENDIX" || slides[1].Eyebrow != "DASHBOARD VIEW" || slides[3].Eyebrow != "VERDICT" || slides[1].Subtitle != "steady state" {
+		t.Errorf("eyebrows %q %q %q, subtitle %q", slides[1].Eyebrow, slides[3].Eyebrow, slides[4].Eyebrow, slides[1].Subtitle)
 	}
 	if slides[1].Figure == nil || !strings.Contains(slides[1].Scope, "Dashboard view captured by Ada Analyst") || len(slides[1].Notes) != 1 || slides[1].Notes[0] != "Look at the ramp." {
 		t.Fatalf("captured figure slide = %+v", slides[1])
@@ -170,8 +194,9 @@ func TestPPTXOneSlidePerBlock(t *testing.T) {
 	if len(slides[2].Facts) != 2 || slides[2].Facts[1].Tone != "bad" {
 		t.Fatalf("facts slide = %+v", slides[2])
 	}
-	if slides[3].Table == nil || len(slides[3].Table.Rows) == 0 {
-		t.Fatalf("server section slide = %+v", slides[3])
+	// The verdict section is a toned stat card, its explanation a KEY POINT.
+	if verdict := slides[3]; len(verdict.Facts) != 1 || verdict.Facts[0].Label != "Status" || verdict.Facts[0].Tone != "bad" || len(verdict.Points) == 0 || verdict.Points[0].Label != "Explanation" {
+		t.Fatalf("server section slide = %+v", verdict)
 	}
 	if strings.Join(slides[4].Lines, "|") != "Trace exemplars" {
 		t.Fatalf("not captured = %q", slides[4].Lines)
@@ -180,8 +205,8 @@ func TestPPTXOneSlidePerBlock(t *testing.T) {
 	if pptxSlideCount(parts) != len(want) || !strings.Contains(string(parts["ppt/notesSlides/notesSlide2.xml"]), "Look at the ramp.") {
 		t.Fatalf("%d slide parts; notes %s", pptxSlideCount(parts), parts["ppt/notesSlides/notesSlide2.xml"])
 	}
-	if !strings.Contains(string(parts["ppt/slides/slide3.xml"]), `prst="roundRect"`) {
-		t.Fatal("facts are not a tile grid")
+	if slide3 := string(parts["ppt/slides/slide3.xml"]); strings.Count(slide3, `name="Stat card"`) != 2 || !strings.Contains(slide3, `prst="roundRect"`) {
+		t.Fatal("facts are not stat cards")
 	}
 }
 

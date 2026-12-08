@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // PowerPoint export (export track EX6.3): a hand-written PresentationML
@@ -20,9 +21,10 @@ import (
 // tables, re-encoded PNG figures), a server block from its server charts
 // (rasterizeReportCharts) and its table (a timeline, load-impact or latency
 // section's own table; any other section's CSV rows, labelled and
-// formatted), with the section's notes on a slide after them — and a
-// closing slide that names the blocks not captured for the run. A block's
-// note is its first slide's speaker notes.
+// formatted), with the section's caveats in its KEY POINTS card or on a
+// slide after them — then appendix slides that name the blocks not captured
+// for the run, and a closing slide indexing the deck. A block's note is its
+// first slide's speaker notes. report_pptx_layout.go draws the slides.
 
 const pptxContentType = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
@@ -36,18 +38,13 @@ const (
 	// pptxMaxTableColumns and pptxMaxCellRunes keep a table on its slide.
 	pptxMaxTableColumns = 12
 	pptxMaxCellRunes    = 200
-	// pptxMaxFacts is the tile grid's size (the snapshot cap).
+	// pptxMaxFacts is the stat-card grid's size (the snapshot cap).
 	pptxMaxFacts = 24
 	// pptxMaxLines bounds a text slide's bullets.
 	pptxMaxLines = 14
 
 	pptxSlideWidth  = 12192000
 	pptxSlideHeight = 6858000
-	pptxMarginX     = 457200
-	pptxContentTop  = 1463040
-	pptxContentW    = pptxSlideWidth - 2*pptxMarginX
-	pptxContentH    = 6583680 - pptxContentTop
-	pptxTableRowH   = 370840
 )
 
 // pptxCapturedContent is a captured block as the deck lays it out.
@@ -67,6 +64,11 @@ type pptxTable struct {
 	// Captured marks a captured snapshot's table, whose rows are in no
 	// export; a server section's table rows are its CSV rows.
 	Captured bool
+	// Pack lets a short table share a slide with the block's stat cards or
+	// other short tables.
+	Pack bool
+	// Tones colour cells (row, column) by tone; "" reads the cell's text.
+	Tones [][]string
 }
 
 func pptxCount(n int, one, many string) string {
@@ -85,26 +87,91 @@ func pptxIsAre(n int) string {
 
 // pptxBlock is one block of the document before it is cut into slides.
 type pptxBlock struct {
-	Title   string
+	Title string
+	// Eyebrow is the small label above the title ("DASHBOARD VIEW").
+	Eyebrow string
+	// Subtitle is the one-line scope under the title (a captured view's
+	// scope, a server section's window).
+	Subtitle string
+	// Scope is the provenance line at the foot of the slide.
 	Scope   string
 	Notes   []string
 	Figures []reportDocumentChart
 	Tables  []pptxTable
 	Facts   []SnapshotFact
-	Lines   []string
+	// Points are the KEY POINTS shown beside a figure, table or stat cards:
+	// facts that are not cards, and the snapshot's notes.
+	Points []pptxPoint
+	// Lines are a server section's caveats: KEY POINTS on its first slide
+	// when they fit, else a slide of their own.
+	Lines []string
+	// Findings are finding cards, six a slide.
+	Findings []pptxFinding
+	// Server marks a server section: its figures pair up two a slide, and
+	// its KEY POINTS that do not fit go to the speaker notes (a captured
+	// block's are there already).
+	Server bool
 }
+
+// pptxPoint is one KEY POINTS bullet: a fact ("Label — value", the value
+// in its tone's colour) or, with no label, a sentence.
+type pptxPoint struct {
+	Label string
+	Text  string
+	Tone  string
+}
+
+// pptxIndexEntry is one line of the closing slide's contents index.
+type pptxIndexEntry struct {
+	Number int
+	Title  string
+}
+
+// pptxSlideKind is a slide's layout.
+type pptxSlideKind int
+
+const (
+	pptxKindContent pptxSlideKind = iota
+	pptxKindCover
+	pptxKindClosing
+)
 
 // pptxSlide is one slide's content.
 type pptxSlide struct {
-	Title   string
-	Scope   string
-	Notes   []string
-	Figure  *reportDocumentChart
+	Kind     pptxSlideKind
+	Eyebrow  string
+	Title    string
+	Subtitle string
+	// Scope is a content slide's provenance line (with any "N more rows"
+	// sentence).
+	Scope  string
+	Notes  []string
+	Figure *reportDocumentChart
+	// Figure2 is a second figure stacked under the first.
+	Figure2 *reportDocumentChart
 	Table   *pptxTable
-	Facts   []SnapshotFact
-	Lines   []string
-	Lead    []string // title slide lines
-	IsTitle bool
+	// Stack are further short tables under Table (or under the cards).
+	Stack    []*pptxTable
+	Facts    []SnapshotFact
+	Findings []pptxFinding
+	Compact  []pptxCompactCard
+	Lines    []string
+	// LinesHeading heads the Lines card ("NOTES", "NOT CAPTURED").
+	LinesHeading string
+	Points       []pptxPoint
+	// PointsMore counts the KEY POINTS that did not fit; they are in the
+	// speaker notes.
+	PointsMore int
+	// Cover: Tagline is the verdict sentence, Lead the prepared-by and
+	// generated lines, Agenda the block titles.
+	Tagline string
+	Lead    []string
+	Agenda  []string
+	// Closing: the contents index.
+	Index []pptxIndexEntry
+	// Footer is the deck's footer text; the slide number is added when the
+	// slide is written.
+	Footer string
 }
 
 // writeReportPPTX renders the profile's document as a PowerPoint deck.
@@ -138,32 +205,73 @@ func buildPPTXSlides(report *RunArchiveReport, profile RunArchiveReportProfile, 
 func buildPPTXSlidesNotCaptured(report *RunArchiveReport, profile RunArchiveReportProfile, annotations *ReportAnnotations, manifest *TestRunManifest) ([]pptxSlide, []string, error) {
 	data := buildRunArchiveReportRenderData(report, profile, annotations, manifest)
 	location := reportTimeLocation(report)
-	lead := []string{
-		profile.Label + " report",
-		"Verdict: " + firstNonEmptyReportText(data.Verdict.Status, "Not assessed"),
+	reportTitle := profile.Label + " report"
+	runName := reportRunName(report)
+	runLine := runName
+	if report.Manifest == nil {
+		return nil, nil, fmt.Errorf("archive report is incomplete")
 	}
+	if id := strings.TrimSpace(report.Manifest.TestID); id != "" {
+		runLine += " · " + id
+	}
+	tagline := "Verdict: " + firstNonEmptyReportText(data.Verdict.Status, "Not assessed")
 	if explanation := strings.TrimSpace(data.Verdict.Explanation); explanation != "" {
-		lead = append(lead, explanation)
+		tagline += " — " + explanation
 	}
 	preparedBy := ""
 	if data.Annotations != nil {
 		preparedBy = strings.TrimSpace(data.Annotations.PreparedBy)
 	}
-	lead = append(lead, "Prepared by: "+firstNonEmptyReportText(preparedBy, "Not recorded"), "Generated "+formatReportDateTimeIn(data.GeneratedAt, location))
+	generated := formatReportDateTimeIn(data.GeneratedAt, location)
+	lead := []string{"Prepared by: " + firstNonEmptyReportText(preparedBy, "Not recorded"), "Generated " + generated}
 	if note := data.TimeZoneNote(); note != "" {
 		lead = append(lead, note)
 	}
-	slides := []pptxSlide{{IsTitle: true, Title: reportRunName(report), Lead: lead}}
+	cover := pptxSlide{Kind: pptxKindCover, Eyebrow: "APEX LOAD · RUN REPORT", Title: reportTitle, Subtitle: runLine, Tagline: tagline, Lead: lead}
+	slides := []pptxSlide{cover}
 
+	var index []pptxIndexEntry
 	sections, notCaptured := reportApplicableSections(profile, &data)
+	// Consecutive near-empty server sections share "At a glance" slides,
+	// each keeping its title on its own card.
+	var compact []pptxBlock
+	flush := func() {
+		for start := 0; start < len(compact); start += pptxCompactPerSlide {
+			for _, block := range compact[start:min(start+pptxCompactPerSlide, len(compact))] {
+				index = append(index, pptxIndexEntry{Number: len(slides) + 1, Title: block.Title})
+			}
+			slides = append(slides, pptxCompactSlides(compact[start:min(start+pptxCompactPerSlide, len(compact))])...)
+		}
+		compact = nil
+	}
 	for _, section := range sections {
 		block, err := pptxBlockForSection(section, report, profile, &data)
 		if err != nil {
 			return nil, nil, err
 		}
+		if pptxBlockIsCompact(block) {
+			compact = append(compact, block)
+			continue
+		}
+		flush()
+		index = append(index, pptxIndexEntry{Number: len(slides) + 1, Title: block.Title})
 		slides = append(slides, pptxSlidesForBlock(block)...)
 	}
+	flush()
+	if len(notCaptured) > 0 {
+		index = append(index, pptxIndexEntry{Number: len(slides) + 1, Title: "Appendix: not captured for this run"})
+	}
 	slides = append(slides, pptxNotCapturedSlides(notCaptured)...)
+	for _, entry := range index {
+		if !strings.HasPrefix(entry.Title, "Appendix: ") {
+			slides[0].Agenda = append(slides[0].Agenda, entry.Title)
+		}
+	}
+	slides = append(slides, pptxSlide{Kind: pptxKindClosing, Title: "End of report", Subtitle: reportTitle + " · " + runName, Index: index})
+	footer := pptxTruncate(reportTitle, 60) + " | " + pptxTruncate(runName, 60) + " | Generated " + generated + " | APEX Load"
+	for position := range slides {
+		slides[position].Footer = footer
+	}
 	return slides, notCaptured, nil
 }
 
@@ -172,7 +280,7 @@ func buildPPTXSlidesNotCaptured(report *RunArchiveReport, profile RunArchiveRepo
 func pptxNotCapturedSlides(labels []string) []pptxSlide {
 	var slides []pptxSlide
 	for start := 0; start < len(labels); start += pptxMaxLines {
-		slide := pptxSlide{Title: "Not captured for this run", Scope: "These blocks have no rendering for this run, or the run produced nothing for them.", Lines: labels[start:min(start+pptxMaxLines, len(labels))]}
+		slide := pptxSlide{Eyebrow: "APPENDIX", Title: "Not captured for this run", Subtitle: "These blocks have no rendering for this run, or the run produced nothing for them.", LinesHeading: "NOT CAPTURED", Lines: labels[start:min(start+pptxMaxLines, len(labels))]}
 		if start > 0 {
 			slide.Title += " (continued)"
 		}
@@ -190,7 +298,7 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 			return pptxCapturedBlock(content), nil
 		}
 	}
-	block := pptxBlock{Title: section.Label, Scope: "Rendered by the server from the run archive."}
+	block := pptxBlock{Title: section.Label, Eyebrow: pptxSectionFamily(section.ID), Scope: "Rendered by the server from the run archive.", Server: true}
 	if plan != nil {
 		block.Notes = append(block.Notes, plan.Overrides[section.ID].Notes...)
 	}
@@ -204,6 +312,7 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 	if section.Applies != nil {
 		if view, ok := reportSeriesSectionViewFor(section.ID, data, plan); ok {
 			block.Scope += " " + view.Window
+			block.Subtitle = view.Window
 			block.Lines = append(block.Lines, view.Notes...)
 			if view.Absent != "" {
 				block.Lines = append(block.Lines, view.Absent)
@@ -222,10 +331,9 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 		}
 	}
 	var window string
-	var rows [][3]string
-	keyed := false
+	var rows []pptxCSVRow
 	if section.CSV != nil {
-		err := section.CSV(data, func(_, key, metric, value string) error {
+		err := section.CSV(data, func(group, key, metric, value string) error {
 			switch metric {
 			case "analyst_note":
 				return nil
@@ -236,8 +344,7 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 				block.Lines = append(block.Lines, value)
 				return nil
 			}
-			keyed = keyed || strings.TrimSpace(key) != ""
-			rows = append(rows, [3]string{key, pptxMeasureLabel(metric), pptxValueText(value)})
+			rows = append(rows, pptxCSVRow{Group: group, Key: key, Metric: metric, Value: value})
 			return nil
 		})
 		if err != nil {
@@ -246,23 +353,9 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 	}
 	if window != "" {
 		block.Scope += " " + window
+		block.Subtitle = window
 	}
-	if len(rows) > 0 {
-		// The CSV's long rows, labelled and formatted: the item column only
-		// when some row names an item.
-		table := pptxTable{Columns: []string{"Measure", "Value"}, Numeric: []bool{false, true}}
-		if keyed {
-			table = pptxTable{Columns: []string{"Item", "Measure", "Value"}, Numeric: []bool{false, false, true}}
-		}
-		for _, row := range rows {
-			if keyed {
-				table.Rows = append(table.Rows, []string{row[0], row[1], row[2]})
-			} else {
-				table.Rows = append(table.Rows, []string{row[1], row[2]})
-			}
-		}
-		block.Tables = []pptxTable{table}
-	}
+	pptxShapeServerRows(&block, rows, reportTimeLocation(report))
 	return block, nil
 }
 
@@ -275,7 +368,15 @@ var pptxMeasureWords = map[string]string{"avg": "average", "tps": "TPS", "vusers
 // pptxMeasureLabel is a CSV measure key as a label: "avg_ms" reads
 // "Average (ms)", "error_pct" "Error (%)", "expected_count" "Expected count".
 func pptxMeasureLabel(metric string) string {
-	words := strings.FieldsFunc(strings.TrimSpace(metric), func(r rune) bool { return r == '_' || r == '-' })
+	var words []string
+	for _, word := range strings.FieldsFunc(strings.TrimSpace(metric), func(r rune) bool { return r == '_' || r == '-' }) {
+		for index, part := range pptxCamelWords(word) {
+			if index > 0 {
+				part = strings.ToLower(part)
+			}
+			words = append(words, part)
+		}
+	}
 	if len(words) == 0 {
 		return metric
 	}
@@ -320,7 +421,7 @@ func pptxValueText(value string) string {
 // pptxCapturedBlock is a captured snapshot as a block.
 func pptxCapturedBlock(content pptxCapturedContent) pptxBlock {
 	snap := content.Snapshot
-	block := pptxBlock{Title: content.Title, Scope: content.Provenance, Notes: append([]string(nil), content.Notes...), Facts: snap.Facts}
+	block := pptxBlock{Title: content.Title, Eyebrow: "DASHBOARD VIEW", Subtitle: strings.TrimSpace(snap.Scope), Scope: content.Provenance, Notes: append([]string(nil), content.Notes...), Facts: snap.Facts}
 	for _, figure := range snap.Figures {
 		block.Figures = append(block.Figures, figure.Document)
 	}
@@ -334,13 +435,21 @@ func pptxCapturedBlock(content pptxCapturedContent) pptxBlock {
 		block.Tables = append(block.Tables, converted)
 	}
 	// The snapshot's own notes travel with the block note in the speaker
-	// notes; facts shown beside a figure or table travel there too.
+	// notes; facts shown beside a figure or table travel there too. Both
+	// are the KEY POINTS beside the block's first slide: the facts first,
+	// in their tones, then the notes.
 	block.Notes = append(block.Notes, snap.Notes...)
 	if len(block.Figures)+len(block.Tables) > 0 {
 		for _, fact := range snap.Facts {
 			block.Notes = append(block.Notes, fact.Label+": "+fact.Value)
+			block.Points = append(block.Points, pptxPoint{Label: fact.Label, Text: fact.Value, Tone: fact.Tone})
 		}
 		block.Facts = nil
+	}
+	for _, note := range snap.Notes {
+		if note = strings.TrimSpace(note); note != "" {
+			block.Points = append(block.Points, pptxPoint{Text: note})
+		}
 	}
 	return block
 }
@@ -360,24 +469,65 @@ func pptxTableRestSentence(table pptxTable, rest int) string {
 	return fmt.Sprintf("%s %s in the CSV export.", what, pptxIsAre(rest))
 }
 
-// pptxSlidesForBlock cuts a block into slides: one per figure, then its
-// tables at pptxTableRowsPerSlide rows a slide, else its facts as a tile
-// grid, else its text. Only the first slide carries the speaker notes.
+// pptxSlidesForBlock cuts a block into slides: its stat cards, its figures
+// (a server section's two a slide), its finding cards, then its tables at
+// pptxTableRowsPerSlide rows a slide — a short server table joins the cards
+// or the tables before it when there is room — else its text. Only the
+// first slide carries the speaker notes and the KEY POINTS card; a
+// section's caveats join the card when they fit, and are a slide of their
+// own otherwise.
 func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 	var slides []pptxSlide
 	next := func() pptxSlide {
-		slide := pptxSlide{Title: block.Title, Scope: block.Scope}
+		slide := pptxSlide{Eyebrow: block.Eyebrow, Title: block.Title, Subtitle: block.Subtitle, Scope: block.Scope}
 		if len(slides) == 0 {
-			slide.Notes = block.Notes
+			slide.Notes = append([]string(nil), block.Notes...)
 		} else {
 			slide.Title += " (continued)"
 		}
 		return slide
 	}
-	for index := range block.Figures {
+	// The first slide has a KEY POINTS card when the block has points or
+	// caveats; its content is laid out narrower.
+	panel := len(block.Points)+len(block.Lines) > 0
+	contentWidth := func() float64 {
+		if len(slides) == 0 && panel {
+			return pptxMainW
+		}
+		return pptxFullW
+	}
+	if len(block.Facts) > 0 {
+		slide := next()
+		slide.Facts = block.Facts[:min(len(block.Facts), pptxMaxFacts)]
+		slides = append(slides, slide)
+	}
+	for index := 0; index < len(block.Figures); index++ {
 		slide := next()
 		slide.Figure = &block.Figures[index]
+		if block.Server && index+1 < len(block.Figures) {
+			index++
+			slide.Figure2 = &block.Figures[index]
+		}
 		slides = append(slides, slide)
+	}
+	start := 0
+	if len(slides) == 1 && len(block.Findings) > 0 {
+		// One row of findings fits under one row of stat cards.
+		width := contentWidth()
+		if panel {
+			width = pptxMainW
+		}
+		if len(slides[0].Facts) <= pptxStatColumns(len(slides[0].Facts), width) {
+			start = min(len(block.Findings), pptxFindingColumns(width))
+			slides[0].Findings = block.Findings[:start]
+		}
+	}
+	for start < len(block.Findings) {
+		perSlide := 2 * pptxFindingColumns(contentWidth())
+		slide := next()
+		slide.Findings = block.Findings[start:min(start+perSlide, len(block.Findings))]
+		slides = append(slides, slide)
+		start += perSlide
 	}
 	for _, table := range block.Tables {
 		var dropped string
@@ -386,6 +536,28 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 			dropped = fmt.Sprintf(" %s beyond the first %d %s not shown.", pptxCount(extra, "column", "columns"), pptxMaxTableColumns, pptxIsAre(extra))
 		}
 		rows := table.Rows
+		// A short server table shares the previous slide when it fits
+		// under that slide's cards or tables.
+		if table.Pack && len(rows) <= pptxTableRowsPerSlide && len(slides) > 0 {
+			last := &slides[len(slides)-1]
+			width := pptxFullW
+			if len(slides) == 1 && panel {
+				width = pptxMainW
+			}
+			if last.Figure == nil && len(last.Findings) == 0 && len(last.Lines) == 0 && (last.Table != nil || len(last.Facts) > 0) &&
+				pptxSlideStackHeight(*last, width)+pptxPackedTableHeight(&table) <= pptxContentBotPt-pptxContentTopPt {
+				packed := table
+				if last.Table == nil && len(last.Facts) == 0 {
+					last.Table = &packed
+				} else {
+					last.Stack = append(last.Stack, &packed)
+				}
+				if dropped != "" {
+					last.Scope = strings.TrimSpace(last.Scope + dropped)
+				}
+				continue
+			}
+		}
 		tableSlides := 0
 		for start := 0; start < len(rows) || start == 0; start += pptxTableRowsPerSlide {
 			if tableSlides == pptxMaxTableSlidesPerTable {
@@ -398,6 +570,9 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 			end := min(start+pptxTableRowsPerSlide, len(rows))
 			part := table
 			part.Rows = rows[start:end]
+			if table.Tones != nil {
+				part.Tones = table.Tones[start:min(end, len(table.Tones))]
+			}
 			slide := next()
 			slide.Table = &part
 			if dropped != "" && tableSlides == 0 {
@@ -410,27 +585,83 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 			}
 		}
 	}
-	if len(slides) > 0 {
-		// A section's notes are its caveats (selection not applied, a
-		// sample read, a read failure): they follow its figures and tables
-		// on a slide of their own rather than being dropped.
-		if len(block.Lines) > 0 && len(block.Facts) == 0 {
-			slide := next()
+	if len(slides) == 0 {
+		slide := next()
+		switch {
+		case len(block.Lines) > 0 && len(block.Points) == 0:
+			slide.LinesHeading = "NOTES"
 			slide.Lines = block.Lines[:min(len(block.Lines), pptxMaxLines)]
 			slides = append(slides, slide)
+			return slides
+		case len(block.Lines)+len(block.Points) == 0:
+			slide.Lines = []string{"This block has nothing to show for the run."}
+			slides = append(slides, slide)
+			return slides
 		}
+		// Only KEY POINTS and caveats: a card of them.
+		slide.LinesHeading = "KEY POINTS"
+		for _, point := range block.Points {
+			slide.Lines = append(slide.Lines, pptxPointText(point))
+		}
+		slide.Lines = append(slide.Lines, block.Lines...)
+		if len(slide.Lines) > pptxMaxLines {
+			for _, line := range slide.Lines[pptxMaxLines:] {
+				slide.Notes = append(slide.Notes, line)
+			}
+			slide.Lines = slide.Lines[:pptxMaxLines]
+		}
+		return append(slides, slide)
+	}
+	// A section's notes are its caveats (selection not applied, a sample
+	// read, a read failure): they join the first slide's KEY POINTS when
+	// everything fits there, and otherwise follow its figures and tables on
+	// a slide of their own rather than being dropped.
+	var caveats []pptxPoint
+	for _, line := range block.Lines[:min(len(block.Lines), pptxMaxLines)] {
+		caveats = append(caveats, pptxPoint{Text: line})
+	}
+	combined := append(append([]pptxPoint(nil), block.Points...), caveats...)
+	if pptxKeyPointsFit(combined) == len(combined) && pptxCaveatsFitWhole(caveats) {
+		slides[0].Points = combined
 		return slides
 	}
-	slide := next()
-	switch {
-	case len(block.Facts) > 0:
-		slide.Facts = block.Facts[:min(len(block.Facts), pptxMaxFacts)]
-	case len(block.Lines) > 0:
-		slide.Lines = block.Lines[:min(len(block.Lines), pptxMaxLines)]
-	default:
-		slide.Lines = []string{"This block has nothing to show for the run."}
+	slides[0].Points, slides[0].PointsMore = pptxKeyPointsFor(block.Points)
+	if block.Server && slides[0].PointsMore > 0 {
+		// A server section's points are in no other part of the deck: the
+		// ones the card leaves out are the first slide's speaker notes.
+		for _, point := range block.Points[len(slides[0].Points):] {
+			slides[0].Notes = append(slides[0].Notes, pptxPointText(point))
+		}
 	}
-	return append(slides, slide)
+	if len(caveats) > 0 {
+		slide := next()
+		slide.LinesHeading = "NOTES"
+		slide.Lines = block.Lines[:min(len(block.Lines), pptxMaxLines)]
+		slides = append(slides, slide)
+	}
+	return slides
+}
+
+// pptxKeyPointsFor is as many points as the KEY POINTS card holds, with
+// the count of those left out (each is in the speaker notes).
+func pptxKeyPointsFor(points []pptxPoint) ([]pptxPoint, int) {
+	fit := pptxKeyPointsFit(points)
+	if fit == len(points) {
+		return points, 0
+	}
+	fit = pptxKeyPointsFitWithMore(points)
+	return points[:fit], len(points) - fit
+}
+
+// pptxCaveatsFitWhole says no caveat would be cut short in the card: a
+// caveat is read whole or on the notes slide.
+func pptxCaveatsFitWhole(caveats []pptxPoint) bool {
+	for _, caveat := range caveats {
+		if utf8.RuneCountInString(caveat.Text) > pptxPointMaxRunes {
+			return false
+		}
+	}
+	return true
 }
 
 // ---- package -------------------------------------------------------------------
@@ -516,6 +747,13 @@ func writePPTXPackage(writer io.Writer, title string, slides []pptxSlide) error 
 			name := "image" + strconv.Itoa(images) + ".png"
 			rels = append(rels, [3]string{imageRel, "image", "../media/" + name})
 			parts = append(parts, pptxPart{"ppt/media/" + name, slide.Figure.PNG})
+			if slide.Figure2 != nil {
+				// The second figure is rId4 (rId3 is the notes).
+				images++
+				name := "image" + strconv.Itoa(images) + ".png"
+				rels = append(rels, [3]string{"rId4", "image", "../media/" + name})
+				parts = append(parts, pptxPart{"ppt/media/" + name, slide.Figure2.PNG})
+			}
 		}
 		if len(slide.Notes) > 0 {
 			notesName := "notesSlide" + strconv.Itoa(number) + ".xml"
@@ -527,7 +765,7 @@ func writePPTXPackage(writer io.Writer, title string, slides []pptxSlide) error 
 			fmt.Fprintf(&types, `<Override PartName="/ppt/notesSlides/%s" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>`, notesName)
 		}
 		parts = append(parts,
-			pptxPart{"ppt/slides/slide" + strconv.Itoa(number) + ".xml", []byte(pptxSlideXML(slide, imageRel))},
+			pptxPart{"ppt/slides/slide" + strconv.Itoa(number) + ".xml", []byte(pptxSlideXML(slide, imageRel, number))},
 			pptxPart{"ppt/slides/_rels/slide" + strconv.Itoa(number) + ".xml.rels", []byte(pptxRelationships(rels))},
 		)
 		fmt.Fprintf(&types, `<Override PartName="/ppt/slides/slide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`, number)
@@ -597,163 +835,6 @@ func pptxRelationships(rels [][3]string) string {
 	return body.String()
 }
 
-// pptxShapes builds one slide's shape tree with unique shape ids.
-type pptxShapes struct {
-	body strings.Builder
-	id   int
-}
-
-func (s *pptxShapes) nextID() int {
-	s.id++
-	return s.id
-}
-
-// paragraph is one text paragraph.
-func pptxParagraph(text string, size int, bold bool, color, align string) string {
-	attrs := ""
-	if bold {
-		attrs = ` b="1"`
-	}
-	ppr := ""
-	if align != "" {
-		ppr = `<a:pPr algn="` + align + `"/>`
-	}
-	return `<a:p>` + ppr + `<a:r><a:rPr lang="en-US" sz="` + strconv.Itoa(size) + `"` + attrs + ` dirty="0"><a:solidFill><a:srgbClr val="` + color + `"/></a:solidFill></a:rPr><a:t>` + pptxText(text) + `</a:t></a:r></a:p>`
-}
-
-func (s *pptxShapes) textBox(name string, x, y, cx, cy int, paragraphs string) {
-	fmt.Fprintf(&s.body, `<p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:normAutofit/></a:bodyPr><a:lstStyle/>%s</p:txBody></p:sp>`,
-		s.nextID(), name, x, y, cx, cy, paragraphs)
-}
-
-func (s *pptxShapes) picture(chart *reportDocumentChart, relID string) {
-	width, height := pptxContentW, pptxContentH
-	if chart.Width > 0 && chart.Height > 0 {
-		// Fit the figure in the content area, keeping its aspect ratio.
-		if scaled := pptxContentW * chart.Height / chart.Width; scaled <= pptxContentH {
-			height = scaled
-		} else {
-			width = pptxContentH * chart.Width / chart.Height
-		}
-	}
-	x := pptxMarginX + (pptxContentW-width)/2
-	fmt.Fprintf(&s.body, `<p:pic><p:nvPicPr><p:cNvPr id="%d" name="Figure" descr="%s"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="%s"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`,
-		s.nextID(), pptxText(chart.Title), relID, x, pptxContentTop, width, height)
-}
-
-func pptxCell(text string, numeric, header bool) string {
-	align := ""
-	if numeric {
-		align = "r"
-	}
-	color := "1F2933"
-	fill := ""
-	if header {
-		fill = `<a:solidFill><a:srgbClr val="F1F5F9"/></a:solidFill>`
-	}
-	return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>` + pptxParagraph(pptxTruncate(text, pptxMaxCellRunes), 1100, header, color, align) + `</a:txBody><a:tcPr marL="91440" marR="91440" marT="45720" marB="45720"><a:lnB w="6350"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:lnB>` + fill + `</a:tcPr></a:tc>`
-}
-
-func (s *pptxShapes) table(table *pptxTable) {
-	columns := max(1, len(table.Columns))
-	top := pptxContentTop
-	if table.Caption != "" {
-		s.textBox("Caption", pptxMarginX, top, pptxContentW, 320040, pptxParagraph(table.Caption, 1200, true, "5B6875", ""))
-		top += 365760
-	}
-	columnW := pptxContentW / columns
-	var grid, rows strings.Builder
-	for range columns {
-		fmt.Fprintf(&grid, `<a:gridCol w="%d"/>`, columnW)
-	}
-	numeric := func(index int) bool { return index < len(table.Numeric) && table.Numeric[index] }
-	rows.WriteString(`<a:tr h="` + strconv.Itoa(pptxTableRowH) + `">`)
-	for index := 0; index < columns; index++ {
-		label := ""
-		if index < len(table.Columns) {
-			label = table.Columns[index]
-		}
-		rows.WriteString(pptxCell(label, numeric(index), true))
-	}
-	rows.WriteString(`</a:tr>`)
-	for _, row := range table.Rows {
-		rows.WriteString(`<a:tr h="` + strconv.Itoa(pptxTableRowH) + `">`)
-		for index := 0; index < columns; index++ {
-			cell := ""
-			if index < len(row) {
-				cell = row[index]
-			}
-			rows.WriteString(pptxCell(cell, numeric(index), false))
-		}
-		rows.WriteString(`</a:tr>`)
-	}
-	fmt.Fprintf(&s.body, `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="%d" name="Table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>%s</a:tblGrid>%s</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`,
-		s.nextID(), pptxMarginX, top, columnW*columns, pptxTableRowH*(len(table.Rows)+1), grid.String(), rows.String())
-}
-
-// pptxToneColors are a fact tile's fill, border and value colours by tone.
-var pptxToneColors = map[string][3]string{
-	"good":    {"ECFDF5", "10B981", "047857"},
-	"warn":    {"FFFBEB", "F59E0B", "B45309"},
-	"bad":     {"FEF2F2", "EF4444", "B91C1C"},
-	"neutral": {"F8FAFC", "CBD5E1", "1F2933"},
-}
-
-func (s *pptxShapes) tiles(facts []SnapshotFact) {
-	const columns, gap = 4, 182880
-	rows := (len(facts) + columns - 1) / columns
-	tileW := (pptxContentW - (columns-1)*gap) / columns
-	tileH := min(1005840, (pptxContentH-(rows-1)*gap)/max(1, rows))
-	for index, fact := range facts {
-		colors, ok := pptxToneColors[fact.Tone]
-		if !ok {
-			colors = pptxToneColors["neutral"]
-		}
-		x := pptxMarginX + (index%columns)*(tileW+gap)
-		y := pptxContentTop + (index/columns)*(tileH+gap)
-		fmt.Fprintf(&s.body, `<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Fact"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="%s"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="%s"/></a:solidFill></a:ln></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="137160" tIns="91440" rIns="137160" bIns="91440" anchor="ctr"><a:normAutofit/></a:bodyPr><a:lstStyle/>%s%s</p:txBody></p:sp>`,
-			s.nextID(), x, y, tileW, tileH, colors[0], colors[1],
-			pptxParagraph(fact.Label, 1100, false, "5B6875", ""), pptxParagraph(fact.Value, 2000, true, colors[2], ""))
-	}
-}
-
-// pptxSlideXML is one slide part.
-func pptxSlideXML(slide pptxSlide, imageRel string) string {
-	shapes := &pptxShapes{id: 1}
-	if slide.IsTitle {
-		shapes.textBox("Title", pptxMarginX, 2011680, pptxContentW, 914400, pptxParagraph(slide.Title, 3600, true, "1F2933", ""))
-		var lead strings.Builder
-		for index, line := range slide.Lead {
-			size, color := 1600, "5B6875"
-			if index == 0 {
-				size, color = 2000, "0F766E"
-			}
-			lead.WriteString(pptxParagraph(line, size, index == 1, color, ""))
-		}
-		shapes.textBox("Subtitle", pptxMarginX, 3017520, pptxContentW, 2743200, lead.String())
-	} else {
-		shapes.textBox("Title", pptxMarginX, 274320, pptxContentW, 640080, pptxParagraph(slide.Title, 2600, true, "1F2933", ""))
-		if slide.Scope != "" {
-			shapes.textBox("Scope", pptxMarginX, 960120, pptxContentW, 457200, pptxParagraph(slide.Scope, 1100, false, "5B6875", ""))
-		}
-		switch {
-		case slide.Figure != nil:
-			shapes.picture(slide.Figure, imageRel)
-		case slide.Table != nil:
-			shapes.table(slide.Table)
-		case len(slide.Facts) > 0:
-			shapes.tiles(slide.Facts)
-		case len(slide.Lines) > 0:
-			var lines strings.Builder
-			for _, line := range slide.Lines {
-				lines.WriteString(pptxParagraph("• "+line, 1600, false, "1F2933", ""))
-			}
-			shapes.textBox("Text", pptxMarginX, pptxContentTop, pptxContentW, pptxContentH, lines.String())
-		}
-	}
-	return pptxXMLHeader + `<p:sld ` + pptxNamespaces + `><p:cSld><p:spTree>` + pptxGroupProps + shapes.body.String() + `</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`
-}
-
 // pptxNotesSlideXML is a slide's speaker notes.
 func pptxNotesSlideXML(notes []string) string {
 	var paragraphs strings.Builder
@@ -783,8 +864,8 @@ const pptxNotesMasterXML = pptxXMLHeader + `<p:notesMaster ` + pptxNamespaces + 
 	`<p:notesStyle><a:lvl1pPr marL="0" algn="l"><a:defRPr sz="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr></p:notesStyle></p:notesMaster>`
 
 const pptxThemeXML = pptxXMLHeader + `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="APEX Load"><a:themeElements>` +
-	`<a:clrScheme name="APEX Load"><a:dk1><a:srgbClr val="1F2933"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="0F766E"/></a:dk2><a:lt2><a:srgbClr val="F1F5F9"/></a:lt2>` +
-	`<a:accent1><a:srgbClr val="0F766E"/></a:accent1><a:accent2><a:srgbClr val="B45309"/></a:accent2><a:accent3><a:srgbClr val="2563EB"/></a:accent3><a:accent4><a:srgbClr val="7C3AED"/></a:accent4><a:accent5><a:srgbClr val="DB2777"/></a:accent5><a:accent6><a:srgbClr val="64748B"/></a:accent6>` +
+	`<a:clrScheme name="APEX Load"><a:dk1><a:srgbClr val="0F172A"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="00388F"/></a:dk2><a:lt2><a:srgbClr val="F3F4F6"/></a:lt2>` +
+	`<a:accent1><a:srgbClr val="009FDB"/></a:accent1><a:accent2><a:srgbClr val="B45309"/></a:accent2><a:accent3><a:srgbClr val="2563EB"/></a:accent3><a:accent4><a:srgbClr val="7C3AED"/></a:accent4><a:accent5><a:srgbClr val="DB2777"/></a:accent5><a:accent6><a:srgbClr val="64748B"/></a:accent6>` +
 	`<a:hlink><a:srgbClr val="0F766E"/></a:hlink><a:folHlink><a:srgbClr val="5B6875"/></a:folHlink></a:clrScheme>` +
 	`<a:fontScheme name="APEX Load"><a:majorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme>` +
 	`<a:fmtScheme name="APEX Load"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>` +

@@ -165,20 +165,38 @@ the captures to `POST /api/v1/tests/{id}/report/compose?format=html|pdf|docx|ppt
   controller it falls back to the built-in text renderer, which embeds the
   captured figures as images and says so on its first page.
 - **Word** is converted from the same HTML.
-- **PowerPoint** is a title slide (run, verdict, prepared by, generation time
-  with its zone), then each block in order, then, when some blocks were not
-  captured, slides naming them (14 a slide). A block gets one slide per figure,
-  then its tables at 12 rows a slide, otherwise its facts as a tile grid. A
+- **PowerPoint** is a blue cover slide (report title, run, verdict, prepared
+  by, generation time with its zone, and the block titles), then each block in
+  order, then, when some blocks were not captured, appendix slides naming them
+  (14 a slide), and a closing slide indexing the deck by slide number. Each
+  slide has a footer with the report, run, generation time and slide number;
+  long titles and text shrink and are then cut with an ellipsis. A block gets
+  one slide per figure, then its tables at 12 rows a slide, otherwise its facts
+  as stat cards. A captured block's facts shown beside a figure or table, and
+  its notes, are a KEY POINTS card on its first slide (any that do not fit are
+  in the speaker notes). A
   table shows at most 8 slides of rows and its first 12 columns: the table's
   first slide says how many columns are not shown, and its last slide how many
   rows are not shown, for a server section adding that the rest are in the CSV
   export (a captured table's rest is in no export). A server section is laid
-  out from its server charts and its table: the timeline, load-impact and
-  latency-distribution sections use the same labelled table as the other
-  formats; any other section's CSV rows are shown with readable measure names
-  and at most two decimals. A server section's notes (its caveats, such as a
+  out from its server charts (two a slide) and its rows, under an eyebrow
+  naming its family (Verdict, Performance, Reliability, Setup & evidence): the
+  timeline, load-impact and latency-distribution sections use the same
+  labelled table as the other formats. Any other section's CSV rows are
+  arranged rather than listed: its headline measures (status, count, error %,
+  P95, peak TPS, peak VUsers, completeness) are stat cards coloured by tone and
+  its other single values KEY POINTS; rows for several items are one table row
+  per item with a column per measure (a measure the same for every row is a
+  KEY POINT, and status columns are coloured); items with a title and a
+  severity are finding cards; long automatic transaction names are shortened,
+  with the full names in the speaker notes. Values use readable measure names
+  and at most two decimals, and times are in the report's zone. Consecutive
+  near-empty sections share an "At a glance" slide, each keeping its title.
+  Everything a slide leaves out is in the speaker notes or the CSV export. A
+  server section's notes (its caveats, such as a
   transaction selection it cannot apply or a series that could not be read)
-  follow its figures and tables on a slide of their own. The block's note
+  join its KEY POINTS card when they fit, and otherwise follow its figures and
+  tables on a slide of their own. The block's note
   becomes the speaker notes of its first slide.
 
 A block that has no server rendering and was not captured, or whose section

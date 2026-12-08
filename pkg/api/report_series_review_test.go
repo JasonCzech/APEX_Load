@@ -90,13 +90,30 @@ func TestSeriesNotesReachCSVAndDeck(t *testing.T) {
 	if !strings.Contains(joined, caveat) {
 		t.Fatalf("the deck drops the caveat:\n%s", joined)
 	}
-	// The caveat slide follows the figure and table slides.
-	last := slides[len(slides)-1]
-	if strings.Contains(last, "Not captured") {
-		last = slides[len(slides)-2]
+	// The caveat fits the KEY POINTS card of the block's first slide (the
+	// slide after the cover).
+	if first := slides[1]; !strings.Contains(first, "KEY POINTS") || !strings.Contains(first, caveat) {
+		t.Fatalf("the caveat is not in the block's KEY POINTS:\n%s", joined)
 	}
-	if !strings.Contains(last, caveat) {
-		t.Fatalf("the caveat is not on the block's last slide:\n%s", joined)
+}
+
+// TestSeriesCaveatsTooLongForTheCardGetASlide: caveats the KEY POINTS card
+// cannot hold whole follow the block's figures and tables on a NOTES slide.
+func TestSeriesCaveatsTooLongForTheCardGetASlide(t *testing.T) {
+	long := strings.Repeat("A caveat that runs on. ", 20)
+	block := pptxBlock{Title: "Series", Figures: []reportDocumentChart{{ID: "a", Width: 10, Height: 5, PNG: []byte("x")}}, Lines: []string{long, "short"}}
+	slides := pptxSlidesForBlock(block)
+	if len(slides) != 2 || len(slides[0].Points) != 0 || slides[1].LinesHeading != "NOTES" || len(slides[1].Lines) != 2 || slides[1].Title != "Series (continued)" {
+		t.Fatalf("slides = %+v", slides)
+	}
+	// Many short caveats that overflow the card move together too.
+	many := make([]string, pptxMaxLines)
+	for index := range many {
+		many[index] = strings.Repeat("Caveat words ", 12)
+	}
+	block.Lines = many
+	if slides = pptxSlidesForBlock(block); len(slides) != 2 || len(slides[0].Points) != 0 || len(slides[1].Lines) != pptxMaxLines {
+		t.Fatalf("many caveats: %+v", slides)
 	}
 }
 

@@ -206,7 +206,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'Commentary (narrative, section comments, analyst assessment, findings) is edited beside the block that prints it and saved with the audience’s commentary. Only project editors change it.',
       'Viewers can build, preview and download; saving the draft or a template needs the project editor role.',
       'Verdict, SLA rollup, sign-off and the Audit sections are always computed by the server. Without a browser (apexctl, run-end reports), a card renders from its server section or is named under Not captured for this run.',
-      'Templates are per project (up to 50) and keep relative windows only. PowerPoint puts each chart on its own slide and tables at 12 rows a slide; times are in your zone, or UTC for server-only reports.',
+      'Templates are per project (up to 50) and keep relative windows only. PowerPoint shows a captured chart on its own slide and server charts two a slide, headline measures as stat cards, findings as cards and tables at 12 rows a slide; times are in your zone, or UTC for server-only reports.',
     ],
     docsHref: REPORT_BUILDER_GUIDE,
     docsLabel: 'Open report builder guide',
