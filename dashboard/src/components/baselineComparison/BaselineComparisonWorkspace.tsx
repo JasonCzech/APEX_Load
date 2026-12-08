@@ -28,12 +28,12 @@ import '../RunReportDisclosures.css'
 // lens is the report audience the page shows; the comparison's exports use it.
 // reportSeeds are archive reports the page already loaded; the time anatomy diff uses them instead of refetching.
 // settingsHost, while set, holds the load alignment, thresholds and mappings (the page's Compare settings drawer).
-type Props = { test: TestSummary; settingsHost?: HTMLElement | null; initialBaseline?: string; comparisonId?: string; canEditPolicy?: boolean; lens?: ReportLens; currentHash?: string; reportSeeds?: AnatomyReportSeeds; openDetailRequest?: { row: ComparisonRow; seq: number } | null; onSnapshot: (id: string, selectedBaselineId?: string) => void; onAnalyzeRootCause?: (baselineId: string) => Promise<string>; onInspectRow?: (row: ComparisonRow, snapshot: ComparisonSnapshot) => void }
+type Props = { test: TestSummary; settingsHost?: HTMLElement | null; initialBaseline?: string; comparisonId?: string; canEditPolicy?: boolean; lens?: ReportLens; currentHash?: string; reportSeeds?: AnatomyReportSeeds; openDetailRequest?: { row: ComparisonRow; seq: number } | null; filterNames?: readonly string[]; activePopulation?: 'action' | 'transaction' | 'unknown'; onSnapshot: (id: string, selectedBaselineId?: string) => void; onAnalyzeRootCause?: (baselineId: string) => Promise<string>; onInspectRow?: (row: ComparisonRow, snapshot: ComparisonSnapshot) => void }
 const thresholdFields = [['load_tolerance_pct', 'Load tolerance %'], ['latency_pct', 'Latency change %'], ['latency_ms', 'Minimum latency change (ms)'], ['throughput_pct', 'Throughput change %'], ['error_points', 'Error change (percentage points)'], ['resource_pct', 'Resource change %']] as const
 const MATRIX_ROW_HEIGHT = 56
 const errorText = (e: unknown) => e instanceof Error ? e.message : 'The comparison could not be loaded.'
 
-export default function BaselineComparisonWorkspace({ test, settingsHost, initialBaseline, comparisonId, canEditPolicy = false, lens = 'engineer', currentHash, reportSeeds, openDetailRequest, onSnapshot, onAnalyzeRootCause, onInspectRow }: Props) {
+export default function BaselineComparisonWorkspace({ test, settingsHost, initialBaseline, comparisonId, canEditPolicy = false, lens = 'engineer', currentHash, reportSeeds, openDetailRequest, filterNames, activePopulation, onSnapshot, onAnalyzeRootCause, onInspectRow }: Props) {
   const [rcaBusy, setRcaBusy] = useState(false)
   const [rcaMessage, setRcaMessage] = useState<{ text: string; error: boolean } | null>(null)
   const workspaceRef = useRef<HTMLDivElement>(null)
@@ -53,7 +53,13 @@ export default function BaselineComparisonWorkspace({ test, settingsHost, initia
   const [windows, setWindows] = useState<Record<string, MeasurementWindow>>({})
   const [minimumLoad, setMinimumLoad] = useState(0)
   const [maximumLoad, setMaximumLoad] = useState(0)
-  const [population, setPopulation] = useState<ComparisonRequest['population']>('transaction')
+  const [population, setPopulation] = useState<ComparisonRequest['population']>(() =>
+    activePopulation === 'action' ? 'action' : 'transaction',
+  )
+  useEffect(() => {
+    if (comparisonId || !activePopulation || activePopulation === 'unknown') return
+    setPopulation(activePopulation === 'action' ? 'action' : 'transaction')
+  }, [activePopulation, comparisonId])
   const [regressionMetrics, setRegressionMetrics] = useState<string[]>([])
   const [regressionProtocols, setRegressionProtocols] = useState('')
   const [regressionGroups, setRegressionGroups] = useState('')
@@ -198,8 +204,12 @@ export default function BaselineComparisonWorkspace({ test, settingsHost, initia
     const source = view === 'resources' ? snapshot?.resources : snapshot?.transactions
     const value = view === 'resources' ? 'mean' : metric
     const magnitude = (row: ComparisonRow) => comparisonMagnitude(row, value, view === 'resources')
-    return [...(source || [])].filter(row => `${row.name} ${row.group} ${row.source} ${resourceProviderLabel(row)}`.toLowerCase().includes(search.toLowerCase())).sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : magnitude(b) - magnitude(a))
-  }, [snapshot, view, metric, search, sort])
+    const filterSet = filterNames && filterNames.length > 0 ? new Set(filterNames) : null
+    return [...(source || [])]
+      .filter(row => !filterSet || view === 'resources' || filterSet.has(row.name))
+      .filter(row => `${row.name} ${row.group} ${row.source} ${resourceProviderLabel(row)}`.toLowerCase().includes(search.toLowerCase()))
+      .sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : magnitude(b) - magnitude(a))
+  }, [snapshot, view, metric, search, sort, filterNames])
   const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => listRef.current, estimateSize: () => MATRIX_ROW_HEIGHT, overscan: 8 })
   const virtualItems = virtual.getVirtualItems()
   const visibleRows = virtualItems.length ? virtualItems : rows.slice(0, 12).map((_, index) => ({ index, start: index * MATRIX_ROW_HEIGHT, end: (index + 1) * MATRIX_ROW_HEIGHT, size: MATRIX_ROW_HEIGHT, key: index }))
@@ -468,7 +478,7 @@ export default function BaselineComparisonWorkspace({ test, settingsHost, initia
         />
         {view === 'setup' ? <div className="bc-table-scroll"><table data-table-pagination="off"><thead><tr><th scope="col">Setting</th><th scope="col">Baseline</th><th scope="col">Current</th><th scope="col">Reference</th><th scope="col">Qualification</th></tr></thead><tbody>{snapshot.setup.map((diff, i) => <tr key={i}><th scope="row">{diff.field}</th><td>{baselineTag(diff.baseline_id)}</td><td>{diff.current}</td><td>{diff.baseline}</td><td>{comparisonVerdictLabel(diff.status)}</td></tr>)}</tbody></table>{!snapshot.setup.length && <p>Recorded setup checks match.</p>}</div> : <>
           <div className="bc-controls"><label>Filter {view}<input type="search" autoComplete="off" value={search} onChange={e => setSearch(e.target.value)} placeholder="Name, group, or source" /></label>{view === 'transactions' && <label>Comparison metric<select value={metric} onChange={e => setMetric(e.target.value as Metric)}>{metricOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}<label>Sort<select value={sort} onChange={e => setSort(e.target.value as 'change' | 'name')}><option value="change">Largest change</option><option value="name">Name</option></select></label><label className="bc-mobile-picker">Visible baseline<select value={effectiveMobile || ''} onChange={e => setMobileBaseline(e.target.value)}>{shownBaselines.map(run => <option key={run.id} value={run.id}>{run.name}</option>)}</select></label></div>
-          <p className="bc-row-summary">{rows.length.toLocaleString()} {rows.length === 1 ? 'row' : 'rows'} <FieldHelpTip label="Comparison table populations">{view === 'resources' ? 'Prometheus means describe settled grid evaluations; other resource means use their recorded intervals. Higher and lower changes both need review.' : 'Latency columns show successful executions; throughput and error counts include all captured outcomes.'}</FieldHelpTip></p>
+          <p className="bc-row-summary">{rows.length.toLocaleString()} {rows.length === 1 ? 'row' : 'rows'}{filterNames && filterNames.length > 0 && view === 'transactions' ? ` · filtered to ${filterNames.length} selected item${filterNames.length === 1 ? '' : 's'} (verdict & findings cover full comparison)` : ''} <FieldHelpTip label="Comparison table populations">{view === 'resources' ? 'Prometheus means describe settled grid evaluations; other resource means use their recorded intervals. Higher and lower changes both need review.' : 'Latency columns show successful executions; throughput and error counts include all captured outcomes.'}</FieldHelpTip></p>
           <div ref={listRef} className="bc-matrix" tabIndex={0} role="region" aria-label={`${view} comparison table`}><table data-table-pagination="off"><thead><tr><th scope="col">{view === 'resources' ? 'Resource / system' : 'Transaction / group'} · load</th><th scope="col">Current {view === 'resources' ? 'mean' : metricOptions.find(([value]) => value === metric)?.[1]}</th>{view === 'transactions' && <><th scope="col" className="bc-extra">Attempts/s</th><th scope="col" className="bc-extra">Error rate</th><th scope="col" className="bc-extra">Samples</th></>}{shownBaselines.map((run, i) => <th scope="col" key={run.id} className={`bc-baseline ${run.id === effectiveMobile ? 'bc-visible' : ''}`} style={{ borderTop: `3px solid ${comparisonColors[i + 1]}` }}>Baseline {i + 1}<small>{run.release_name || 'No release'}</small><small>{run.name}</small></th>)}</tr></thead><tbody>
             {visibleRows.length > 0 && visibleRows[0].start > 0 && <tr aria-hidden="true"><td colSpan={matrixColumnCount} aria-hidden="true" style={{ height: visibleRows[0].start, padding: 0 }} /></tr>}
             {visibleRows.map(item => { const row = rows[item.index]; const selectedMetric = view === 'resources' ? 'mean' : metric; const unit = view === 'resources' ? row.unit : metricUnit(metric); return <tr key={row.id} style={{ height: MATRIX_ROW_HEIGHT }}><th scope="row"><button type="button" onClick={() => openRow(row)}>{row.name}</button><small>{row.group || row.source} · {number(row.window?.load)} VUsers</small>{row.provider && <small className="bc-provider" title={resourceProviderLabel(row)}>{resourceProviderLabel(row)}</small>}</th><td className="bc-value">{withUnit(number(measurementValue(row.current, selectedMetric, view === 'resources')), unit)}</td>{view === 'transactions' && <><td className="bc-extra">{withUnit(number(row.current?.throughput), '/s')}</td><td className="bc-extra">{withUnit(number(row.current?.error_pct), '%')}</td><td className="bc-extra">{number(row.current?.samples)}</td></>}{shownBaselines.map(run => { const cell = row.baselines[run.id]; return <td key={run.id} className={`bc-baseline ${run.id === effectiveMobile ? 'bc-visible' : ''}`}><button type="button" className="bc-cell" onClick={() => openRow(row)}>{withUnit(number(measurementValue(cell?.measurement, selectedMetric, view === 'resources')), unit)}<small>{view === 'resources' && cell?.delta === undefined ? 'Change unavailable' : difference(measurementValue(row.current, selectedMetric, view === 'resources'), measurementValue(cell?.measurement, selectedMetric, view === 'resources'), unit)}</small><small className={cell?.qualification?.length ? 'bc-caution' : ''}>{cell?.qualification?.length ? 'Review comparability' : cell?.approximate ? 'Approximate load match' : 'Exact load match'}</small></button></td> })}</tr> })}

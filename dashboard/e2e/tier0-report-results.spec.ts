@@ -404,9 +404,10 @@ test('[U16] a finished run produces a report and stays findable in results', asy
       await expect(catalog.getByRole('checkbox', { name: 'P50 response time', exact: true })).toHaveCount(0)
       await catalog.getByRole('button', { name: 'Restore defaults' }).click()
       await expect(timeline.locator('[data-lane]')).toHaveCount(4)
-      await timeline.getByRole('button', { name: 'Transactions Whole run', exact: true }).click()
-      await expect(timeline.getByRole('region', { name: 'Transaction filter' })).toBeVisible()
-      await expect(timeline.getByRole('combobox', { name: 'Display', exact: true })).toHaveValue('all')
+      await expect(timeline.getByRole('button', { name: /^Transactions / })).toHaveCount(0)
+      const expandRail = page.getByRole('button', { name: /Filters.*details/i })
+      if (await expandRail.isVisible()) await expandRail.click()
+      await expect(page.getByTestId('run-item-scope-filter')).toBeVisible()
     }
   }
   await page.getByRole('button', { name: 'Export report', exact: true }).click()

@@ -974,6 +974,154 @@ describe('SynchronizedTimeline', () => {
       expect(onChange.mock.lastCall).toStrictEqual([{ graphs: ['throughput', 'latency', 'errors'] }])
       expect(windowValues()).toEqual(['0', '2'])
     })
+
+    it('hides duplicate Transactions picker and window controls when hideWindowControls is true', async () => {
+      await act(async () => root.render(<SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" data={points()} hideWindowControls />))
+      expect(button('Transactions')).toBeUndefined()
+      expect(container.querySelector('.run-report-timeline-window-bar')).toBeNull()
+      expect(container.querySelector('.run-report-timeline-range-details')).toBeNull()
+      expect(button('Graphs')).toBeDefined()
+    })
+
+    it('renders separate lines for each transaction or scenario group contained in the right-rail filter', async () => {
+      const multiGroupPoint = (second: string): MetricsHistoryPoint => ({
+        time: second,
+        timestampMs: Date.parse(`2026-05-12T20:00:${second}Z`),
+        vusers: 20,
+        tps: 30,
+        avgMs: 115,
+        errorPct: 1,
+        p50: null,
+        p90: null,
+        p95: 220,
+        p99: null,
+        '2611+ICD+T3_vusers': 10,
+        '2611+IDWOL_vusers': 10,
+        '2611+ICD+T3_p95': 190,
+        '2611+IDWOL_p95': 250,
+        [transactionChartSeriesKey('InquireCollectionData', 'tps')]: 14,
+        [transactionChartSeriesKey('InquireCollectionData', 'avgMs')]: 95,
+        [transactionChartSeriesKey('InquireCollectionData', 'errorPct')]: 0,
+        [transactionChartSeriesKey('InquireDispatchWorkOrderList', 'tps')]: 16,
+        [transactionChartSeriesKey('InquireDispatchWorkOrderList', 'avgMs')]: 135,
+        [transactionChartSeriesKey('InquireDispatchWorkOrderList', 'errorPct')]: 2,
+      })
+      const multiData = [multiGroupPoint('00'), multiGroupPoint('01')]
+
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={multiData}
+            hideWindowControls
+            filterTransactions={['InquireCollectionData', 'InquireDispatchWorkOrderList']}
+            filterGroups={['2611+ICD+T3', '2611+IDWOL']}
+            filterIsSubset={false}
+            goalConfig={{ p95_latency_ms: 500, max_error_pct: 5 }}
+          />,
+        )
+      })
+
+      const laneKeys = (lane: string) =>
+        Array.from(container.querySelectorAll(`[data-lane="${lane}"] [data-testid="mock-line"]`)).map(el => el.getAttribute('data-key'))
+
+      expect(laneKeys('vusers')).toEqual(['2611+ICD+T3_vusers', '2611+IDWOL_vusers'])
+      expect(laneKeys('throughput')).toEqual([
+        transactionChartSeriesKey('InquireCollectionData', 'tps'),
+        transactionChartSeriesKey('InquireDispatchWorkOrderList', 'tps'),
+      ])
+      expect(laneKeys('latency')).toEqual([
+        transactionChartSeriesKey('InquireCollectionData', 'avgMs'),
+        transactionChartSeriesKey('InquireDispatchWorkOrderList', 'avgMs'),
+        '2611+ICD+T3_p95',
+        '2611+IDWOL_p95',
+      ])
+      expect(laneKeys('errors')).toEqual([
+        transactionChartSeriesKey('InquireCollectionData', 'errorPct'),
+        transactionChartSeriesKey('InquireDispatchWorkOrderList', 'errorPct'),
+      ])
+      expect(container.querySelector('[data-lane="vusers"] .run-report-lane-label')?.textContent).toContain('By group')
+      expect(container.querySelector('[data-lane="throughput"] .run-report-lane-label')?.textContent).toContain('By transaction')
+      // Whole-run SLA goal lines remain visible when All items in the filter are active.
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="500"]')).not.toBeNull()
+
+      // Narrowing the filter to 1 transaction and 1 group narrows every lane and displays the single-transaction SLA target.
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={multiData}
+            hideWindowControls
+            filterTransactions={['InquireCollectionData']}
+            filterGroups={['2611+ICD+T3']}
+            filterIsSubset
+            goalConfig={{ p95_latency_ms: 500, max_error_pct: 5 }}
+            slaPoliciesByGroup={{
+              '2611+ICD+T3': {
+                default_required_met_pct: 95,
+                transactions: {
+                  InquireCollectionData: { name: 'InquireCollectionData', threshold_ms: 350, required_met_pct: 95, threshold_source: 'script' },
+                },
+              },
+            }}
+          />,
+        )
+      })
+      expect(laneKeys('vusers')).toEqual(['2611+ICD+T3_vusers'])
+      expect(laneKeys('throughput')).toEqual([transactionChartSeriesKey('InquireCollectionData', 'tps')])
+      expect(laneKeys('latency')).toEqual([
+        transactionChartSeriesKey('InquireCollectionData', 'avgMs'),
+        '2611+ICD+T3_p95',
+      ])
+      expect(laneKeys('errors')).toEqual([transactionChartSeriesKey('InquireCollectionData', 'errorPct')])
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="500"]')).toBeNull()
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="350"]')).not.toBeNull()
+    })
+
+    it('caps per-entity timeline series at MAX_TIMELINE_TRANSACTIONS and falls back cleanly when ungrouped/aggregate', async () => {
+      const point = samplePoint('00', 100, 0)
+      const manyTx = Array.from({ length: 15 }, (_, index) => {
+        const name = `Tx_${String(index + 1).padStart(2, '0')}`
+        point[transactionChartSeriesKey(name, 'tps')] = index + 1
+        return name
+      })
+      const next = { ...point, time: '01', timestampMs: point.timestampMs! + 1000 }
+
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={[point, next]}
+            hideWindowControls
+            filterTransactions={manyTx}
+            filterGroups={[]}
+            filterIsSubset={false}
+          />,
+        )
+      })
+      expect(container.querySelector('.run-report-timeline-scope')?.textContent).toContain('Showing top 12 of 15 items in filter on timeline.')
+      expect(container.querySelectorAll('[data-lane="throughput"] [data-testid="mock-line"][data-key^="transaction:"]')).toHaveLength(12)
+
+      // Aggregate fallback when points carry no per-transaction or per-group keys.
+      const aggregateOnly: MetricsHistoryPoint[] = [
+        { time: '00', timestampMs: Date.parse('2026-05-12T20:00:00Z'), vusers: 5, tps: 12, avgMs: 80, p50: 60, p90: 100, p95: 120, p99: 140, errorPct: 0 },
+        { time: '01', timestampMs: Date.parse('2026-05-12T20:00:01Z'), vusers: 5, tps: 12, avgMs: 80, p50: 60, p90: 100, p95: 120, p99: 140, errorPct: 0 },
+      ]
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={aggregateOnly}
+            hideWindowControls
+            filterTransactions={[]}
+            filterGroups={[]}
+            filterIsSubset={false}
+          />,
+        )
+      })
+      expect(container.querySelector('[data-lane="vusers"] [data-testid="mock-area"]')?.getAttribute('data-key')).toBe('vusers')
+      expect(Array.from(container.querySelectorAll('[data-lane="throughput"] [data-testid="mock-line"]')).map(el => el.getAttribute('data-key'))).toEqual(['tps'])
+    })
   })
 
 })

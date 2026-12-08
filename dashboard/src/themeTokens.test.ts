@@ -372,4 +372,10 @@ describe('dashboard theme tokens', () => {
     )
     expect(whiteOnDanger).toEqual([])
   })
+
+  it('uses danger-text tokens instead of hardcoded status hex literals in RunReportPage.css', () => {
+    const runReportCss = cssFiles['components/RunReportPage.css']
+    expect(runReportCss).toBeTruthy()
+    expect(runReportCss).not.toMatch(/#(?:d92d20|e5534b|f0b429)\b/i)
+  })
 })

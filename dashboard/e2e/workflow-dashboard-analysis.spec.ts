@@ -422,7 +422,12 @@ test('partial archive sources remain visible beside retained measurements and te
   await expect(notice).toContainText('does not establish complete shard history')
   await page.getByRole('tab', { name: 'Performance', exact: true }).click()
   await expect(notice).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Analysis context', exact: true })).toContainText('500 samples')
+  const filtersRail = page.getByTestId('run-report-right-rail')
+  if (!(await filtersRail.isVisible())) {
+    await page.getByRole('button', { name: /Open filters|Filters/ }).first().click()
+  }
+  await filtersRail.getByRole('tab', { name: /Filters/ }).click()
+  await expect(filtersRail.getByRole('region', { name: 'Metric population', exact: true })).toContainText('500')
   await expect(page.getByText('archive not found', { exact: true })).toHaveCount(0)
   await page.setViewportSize({ width: 850, height: 1000 })
   await notice.evaluate(element => element.scrollIntoView({ block: 'center' }))

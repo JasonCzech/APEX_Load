@@ -3603,10 +3603,18 @@
 }
 
 .monitor-scroll-area {
-  max-height: 280px;
+  max-height: 360px;
+  max-block-size: min(360px, 46vh);
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   padding-right: 4px;
+}
+
+.monitor-scroll-area:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
 /* Custom scrollbar for monitor cards */
@@ -3694,12 +3702,49 @@
   background: var(--warning-bg);
 }
 
-/* Disclosure summaries in these lists are click targets: 24px minimum (WCAG 2.5.8). */
+.monitor-warning-list details {
+  padding: 4px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+
+.monitor-warning-list details:last-child {
+  border-bottom: none;
+}
+
+/* Disclosure summaries in these lists are click targets: 24px+ minimum (WCAG 2.5.8). */
 .monitor-warning-list details > summary {
-  min-height: 24px;
+  min-height: 28px;
   display: flex;
   align-items: center;
+  gap: 8px;
   cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.monitor-warning-list details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.monitor-warning-list details > summary::before {
+  content: '\25B8';
+  display: inline-block;
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 140ms ease;
+}
+
+.monitor-warning-list details[open] > summary::before {
+  transform: rotate(90deg);
+  color: var(--accent-text);
+}
+
+.monitor-warning-list details > ul {
+  margin: 6px 0 4px;
+  padding-inline-start: 24px;
+  display: grid;
+  gap: 4px;
 }
 
 .monitor-warning-list p {
@@ -4153,8 +4198,6 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  max-height: 360px;
-  overflow: auto;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -4176,9 +4219,12 @@
 }
 
 .run-calendar-reservations-panel .pp-list {
-  max-height: 220px;
-  overflow: auto;
-  padding-right: 2px;
+  max-height: 260px;
+  max-block-size: 260px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
 }
 
 .run-calendar-reservations-panel .pp-row {
@@ -4485,6 +4531,29 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.run-calendar-detail-icon-actions .btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.run-calendar-detail-icon-actions .btn-icon:hover {
+  background: var(--bg-hover);
+}
+
+.run-calendar-detail-icon-actions .btn-icon:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .run-calendar-source {

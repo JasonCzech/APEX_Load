@@ -19,9 +19,31 @@ export class ComposeBusyError extends Error {
  * Composes a report: the HTML preview, or the PDF, Word or PowerPoint file,
  * from one request shape (EX2.4), so the file is the preview.
  */
-export async function composeReport(testId: string, format: ComposeFormat, body: ComposeRequest, options: { comparisonId?: string; signal?: AbortSignal } = {}): Promise<{ blob: Blob; filename: string }> {
+export async function composeReport(
+  testId: string,
+  format: ComposeFormat,
+  body: ComposeRequest,
+  options: {
+    comparisonId?: string
+    from?: string
+    to?: string
+    vusersMin?: number
+    vusersMax?: number
+    vuserGroups?: readonly string[]
+    signal?: AbortSignal
+  } = {},
+): Promise<{ blob: Blob; filename: string }> {
   const query = new URLSearchParams({ format })
   if (options.comparisonId) query.set('comparison_id', options.comparisonId)
+  if (options.from) query.set('from', options.from)
+  if (options.to) query.set('to', options.to)
+  if (options.vusersMin !== undefined) query.set('vusers_min', String(options.vusersMin))
+  if (options.vusersMax !== undefined) query.set('vusers_max', String(options.vusersMax))
+  if (options.vuserGroups?.length) {
+    for (const group of options.vuserGroups) {
+      if (group) query.append('vuser_group', group)
+    }
+  }
   const response = await apiFetch(`/tests/${encodeURIComponent(testId)}/report/compose?${query.toString()}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: format === 'html' ? 'text/html' : '*/*' },

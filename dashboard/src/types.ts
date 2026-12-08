@@ -2472,6 +2472,13 @@ export interface RunArchiveReport {
   http3_preflight?: RunArchiveHTTP3Preflight
   artifact_inventory?: RunArchiveArtifact[]
   integrity?: RunArchiveIntegrityReport
+  interval_scope?: {
+    from?: string
+    to?: string
+    vusers_min?: number
+    vusers_max?: number
+    vuser_groups?: string[]
+  }
   manifest: RunArchiveManifest
   overview: RunArchiveOverview
   verdict?: RunArchiveVerdict
