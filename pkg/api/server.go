@@ -434,50 +434,50 @@ type Server struct {
 	// wrapping key against the installation (wrapping_key_check.go).
 	wrappingKey wrappingKeyCheck
 
-	scaleOutEnabled          bool
-	scaleOutAutoscaling      bool
-	scaleOutMaxSlots         int
-	scaleOutStandbys         int
+	scaleOutEnabled           bool
+	scaleOutAutoscaling       bool
+	scaleOutMaxSlots          int
+	scaleOutStandbys          int
 	scaleOutPeerKeyFile       string
 	scaleOutPeerScheme        string
 	scaleOutPeerCAFile        string
 	scaleOutPeerTLSServerName string
 	tlsCertFile               string
 	tlsKeyFile                string
-	peerKeyRing              *peerKeyRingStore
-	executionLeaseViewsMu    sync.Mutex
-	executionLeaseViews      map[int]*executionLeaseObserver
-	slotPeerCacheMu          sync.Mutex
-	slotPeerCache            map[int]slotPeerCacheEntry
-	peerUnreachableMu        sync.RWMutex
-	peerUnreachableUntil     map[string]time.Time
-	fanoutSubscribed         atomic.Bool
-	peerTransportOnce        sync.Once
-	peerTransport            *http.Transport
-	peerTransportErr         error
-	peerWSTransportOnce      sync.Once
-	peerWSTransport          *http.Transport
-	peerWSTransportErr       error
-	peerLongTransportOnce    sync.Once
-	peerLongTransport        *http.Transport
-	peerLongTransportErr     error
-	peerNonceMu              sync.Mutex
-	peerSeenNonces           map[string]time.Time
-	scaleOutStateMu          sync.RWMutex
-	scaleOutState            storage.ControllerScaleState
-	scaleOutStateLoaded      bool
-	maxObservedScaleOutSlots int
-	scaleOutAutoscalerCancel context.CancelFunc
-	scaleOutDemandMu         sync.Mutex
-	scaleOutSessionRefusalAt time.Time
-	scaleOutPlacementDemand  time.Time
-	scaleOutHighLoadTicks    int
-	scaleOutEmptyTicks       map[int]int
-	orphanRecoveryCacheMu    sync.Mutex
-	orphanRecoveryCache      map[int]orphanRecoveryCacheEntry
-	retiringPodCostMu        sync.Mutex
-	retiringPodCostPatched   bool
-	retiringPodCostName      string
+	peerKeyRing               *peerKeyRingStore
+	executionLeaseViewsMu     sync.Mutex
+	executionLeaseViews       map[int]*executionLeaseObserver
+	slotPeerCacheMu           sync.Mutex
+	slotPeerCache             map[int]slotPeerCacheEntry
+	peerUnreachableMu         sync.RWMutex
+	peerUnreachableUntil      map[string]time.Time
+	fanoutSubscribed          atomic.Bool
+	peerTransportOnce         sync.Once
+	peerTransport             *http.Transport
+	peerTransportErr          error
+	peerWSTransportOnce       sync.Once
+	peerWSTransport           *http.Transport
+	peerWSTransportErr        error
+	peerLongTransportOnce     sync.Once
+	peerLongTransport         *http.Transport
+	peerLongTransportErr      error
+	peerNonceMu               sync.Mutex
+	peerSeenNonces            map[string]time.Time
+	scaleOutStateMu           sync.RWMutex
+	scaleOutState             storage.ControllerScaleState
+	scaleOutStateLoaded       bool
+	maxObservedScaleOutSlots  int
+	scaleOutAutoscalerCancel  context.CancelFunc
+	scaleOutDemandMu          sync.Mutex
+	scaleOutSessionRefusalAt  time.Time
+	scaleOutPlacementDemand   time.Time
+	scaleOutHighLoadTicks     int
+	scaleOutEmptyTicks        map[int]int
+	orphanRecoveryCacheMu     sync.Mutex
+	orphanRecoveryCache       map[int]orphanRecoveryCacheEntry
+	retiringPodCostMu         sync.Mutex
+	retiringPodCostPatched    bool
+	retiringPodCostName       string
 
 	// dataPoolRowQuerySlots admits data pool row searches and sorts, which
 	// read the whole pool (data_pool_row_query.go).
@@ -680,10 +680,10 @@ type ServerConfig struct {
 	// ScaleOutEnabled enables multi-controller execution slots, request
 	// forwarding, and worker session hosting when HA + PostgreSQL + Redis/Valkey
 	// + peer authentication key are configured.
-	ScaleOutEnabled     bool
-	ScaleOutAutoscaling bool
-	ScaleOutMaxSlots    int
-	ScaleOutStandbys    int
+	ScaleOutEnabled           bool
+	ScaleOutAutoscaling       bool
+	ScaleOutMaxSlots          int
+	ScaleOutStandbys          int
 	ScaleOutPeerKeyFile       string
 	ScaleOutPeerScheme        string
 	ScaleOutPeerCAFile        string

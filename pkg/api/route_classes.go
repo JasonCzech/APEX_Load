@@ -121,7 +121,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"DELETE /api/v1/integrations/admin-support/credentials":                                           {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"DELETE /api/v1/integrations/ai-agent/credentials":                                                {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"DELETE /api/v1/library/remotes/{id}":                                                             {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
-	"DELETE /api/v1/scenarios/{id}":                                                                    {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
+	"DELETE /api/v1/scenarios/{id}":                                                                   {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"DELETE /api/v1/scenarios/{id}/schedules/{schedule_id}":                                           {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/archives/retention/apply":                                                           {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/integrations/github/sync-jobs":                                                      {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},

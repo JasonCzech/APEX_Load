@@ -34,21 +34,21 @@ type Service struct {
 	MaterializeBrowserStorageState  func(ctx context.Context, projectDir, stateFile, destPath string, retention time.Duration) error
 	StartPeerBrowserRecorderInstall func(ctx context.Context)
 	AggregateBrowserRecorderInstall func(ctx context.Context, local InstallSnapshot) InstallSnapshot
-	Replay                *BrowserReplayManager
-	Recorder              *recorder.Recorder
-	Install               *InstallState
-	Device                *DeviceCapture
-	Retention             time.Duration
-	Availability          func() BrowserRecordingAvailability
-	AuthorizedProject     func(*http.Request, string) string
-	CanExportRaw          func(*http.Request, string) bool
-	Audit                 func(*http.Request, string, string, string, string, string, map[string]any)
-	RecordReplayRedaction func(sessionID string, secrets []string, scripts ...*dsl.Script)
-	WriteError            func(http.ResponseWriter, int, string)
-	DecodeJSON            func(http.ResponseWriter, *http.Request, any) bool
-	DecodeOptionalJSON    func(http.ResponseWriter, *http.Request, any) bool
-	LogServerError        func(http.ResponseWriter, int, error, ...any) string
-	ExtendWriteDeadline   func(http.ResponseWriter)
+	Replay                          *BrowserReplayManager
+	Recorder                        *recorder.Recorder
+	Install                         *InstallState
+	Device                          *DeviceCapture
+	Retention                       time.Duration
+	Availability                    func() BrowserRecordingAvailability
+	AuthorizedProject               func(*http.Request, string) string
+	CanExportRaw                    func(*http.Request, string) bool
+	Audit                           func(*http.Request, string, string, string, string, string, map[string]any)
+	RecordReplayRedaction           func(sessionID string, secrets []string, scripts ...*dsl.Script)
+	WriteError                      func(http.ResponseWriter, int, string)
+	DecodeJSON                      func(http.ResponseWriter, *http.Request, any) bool
+	DecodeOptionalJSON              func(http.ResponseWriter, *http.Request, any) bool
+	LogServerError                  func(http.ResponseWriter, int, error, ...any) string
+	ExtendWriteDeadline             func(http.ResponseWriter)
 }
 
 func (s *Service) availability() BrowserRecordingAvailability {

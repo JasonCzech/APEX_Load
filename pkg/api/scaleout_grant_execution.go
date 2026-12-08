@@ -397,9 +397,9 @@ func (tr *TestRunner) refreshTestProjectionFromStore(id string) {
 	_, _ = tr.applyStoredTestRecordsLocked(
 		[]*storage.TestRecord{rec},
 		storedTestApplyScope{
-			limitDeletes:        true,
-			readRefresh:         true,
-			grantStateReadSeq:   readSeq,
+			limitDeletes:         true,
+			readRefresh:          true,
+			grantStateReadSeq:    readSeq,
 			hasGrantStateReadSeq: true,
 		},
 		tr.holdsExecutionLeadership(),

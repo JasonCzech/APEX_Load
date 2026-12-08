@@ -353,7 +353,7 @@ func (s *Server) loadProjectText(ctx context.Context, kind, projectID, digest st
 		return "", errSourceReviewTextNotFound
 	}
 	var (
-		data            []byte
+		data             []byte
 		loadedFromMirror bool
 	)
 	backend := currentArchiveBackend()

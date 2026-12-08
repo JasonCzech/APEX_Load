@@ -25,7 +25,7 @@ func (s *Server) recordingHTTPService() *recordbridge.Service {
 			}
 			return strings.TrimSpace(s.runner.GetSystemSettingsDurable().ArchiveRetention.HARArtifactDir)
 		},
-		Recorder:                  s.recorder,
+		Recorder:            s.recorder,
 		Retention:           defaultBrowserRecordingRetention,
 		Availability:        s.browserRecordingAvailability,
 		AuthorizedProject:   authorizedProjectOr,

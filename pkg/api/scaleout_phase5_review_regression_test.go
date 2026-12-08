@@ -5486,13 +5486,13 @@ func TestPhase5Round11ReviewRegressions(t *testing.T) {
 			t.Fatalf("SetObjectArchived: changed=%v err=%v", changed, err)
 		}
 		rec := &storage.TestRecord{
-			ID:        "t-pending-archived",
-			RefKey:    "RUN-1101",
-			ProjectID: storage.DefaultProjectID,
+			ID:         "t-pending-archived",
+			RefKey:     "RUN-1101",
+			ProjectID:  storage.DefaultProjectID,
 			ScenarioID: "sc-archived",
-			Status:    "PENDING",
-			Duration:  30,
-			StartTime: now,
+			Status:     "PENDING",
+			Duration:   30,
+			StartTime:  now,
 		}
 		if err := store.SQLiteStore.SaveTest(rec); err != nil {
 			t.Fatal(err)
@@ -5600,17 +5600,17 @@ func TestPhase5Round12ReviewRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 		testObj := &ManagedTest{
-			ID:                       rec.ID,
-			RefKey:                   rec.RefKey,
-			ProjectID:                rec.ProjectID,
-			Status:                   "SHAKEOUT",
-			MaterializationKey:       matKey,
-			CreatedAt:                now,
-			executionSlot:            1,
+			ID:                         rec.ID,
+			RefKey:                     rec.RefKey,
+			ProjectID:                  rec.ProjectID,
+			Status:                     "SHAKEOUT",
+			MaterializationKey:         matKey,
+			CreatedAt:                  now,
+			executionSlot:              1,
 			durableExecutionGeneration: 7,
-			placementState:           "in_window",
-			executionFence:           "worker-slot-1-dead",
-			executionGeneration:      0, // Simulate Primary's process-local generation == 0
+			placementState:             "in_window",
+			executionFence:             "worker-slot-1-dead",
+			executionGeneration:        0, // Simulate Primary's process-local generation == 0
 		}
 		runner.tests[rec.ID] = testObj
 		if gotGen := effectiveRemoteWorkerExecutionGeneration(testObj); gotGen != 7 {
@@ -7643,7 +7643,7 @@ func TestPhase5Round19ReviewRegressions(t *testing.T) {
 			runRec.ID: {
 				runID: runRec.ID, planID: plan.ID, planName: plan.Name, projectID: storage.DefaultProjectID,
 				status: "running", revision: 1, cursor: 0, entries: plan.Entries,
-				statuses: append([]storage.ExecutionPlanRunEntry(nil), runRec.Entries...),
+				statuses:  append([]storage.ExecutionPlanRunEntry(nil), runRec.Entries...),
 				createdAt: now, leaseTerm: term, rehydrated: false,
 			},
 		}
@@ -8037,7 +8037,7 @@ func TestPhase5Round20ReviewRegressions(t *testing.T) {
 		tr.seqPlanRuns[seqRun.ID] = &seqPlanRunState{
 			runID: seqRun.ID, planID: seqPlan.ID, planName: seqPlan.Name, projectID: storage.DefaultProjectID,
 			status: "running", revision: 1, cursor: 0, entries: seqPlan.Entries,
-			statuses: append([]storage.ExecutionPlanRunEntry(nil), seqRun.Entries...),
+			statuses:  append([]storage.ExecutionPlanRunEntry(nil), seqRun.Entries...),
 			createdAt: now, leaseTerm: term,
 		}
 		tr.seqPlanByTest[seqRec.ID] = seqRun.ID
@@ -10433,13 +10433,6 @@ func TestPhase5Round25ReviewRegressions(t *testing.T) {
 	})
 }
 
-
-
-
-
-
-
-
 type r26QuotaPendingFailStore struct {
 	*wp32LaunchSlotStore
 	pendingErr error
@@ -10902,15 +10895,15 @@ func TestPhase5Round27ReviewRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 		mt := &ManagedTest{
-			ID:                         "t-r27-requeue",
-			RefKey:                     "ref-r27-requeue",
-			ProjectID:                  storage.DefaultProjectID,
-			Name:                       "R27 Requeue",
-			Status:                     "QUEUED",
-			executionSlot:              0,
-			placementState:             "unbound",
-			CreatedAt:                  now,
-			Groups:                     []TestGroup{{Name: "g1", VUsers: 5}},
+			ID:             "t-r27-requeue",
+			RefKey:         "ref-r27-requeue",
+			ProjectID:      storage.DefaultProjectID,
+			Name:           "R27 Requeue",
+			Status:         "QUEUED",
+			executionSlot:  0,
+			placementState: "unbound",
+			CreatedAt:      now,
+			Groups:         []TestGroup{{Name: "g1", VUsers: 5}},
 		}
 		if err := store.SaveTest(&storage.TestRecord{
 			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name, Status: "QUEUED",
@@ -10999,7 +10992,22 @@ func TestPhase5Round27ReviewRegressions(t *testing.T) {
 			capOnly := primary.srv.runner.generatorWaitBackoffCapacityOnly[1]
 			primary.srv.runner.slotPlacementMu.Unlock()
 			t.Fatalf("expected Primary to arm pod-capacity backoff on slot 1 after requeueBeforePodWork (wake=%+v pCur=%v pStatus=%v pPS=%v pSlot=%v dbStatus=%v dbPS=%v dbSlot=%v until=%v capOnly=%v)",
-				gotWake, pCur != nil, func() string { if pCur != nil { return pCur.Status }; return "" }(), func() string { if pCur != nil { return pCur.placementState }; return "" }(), func() int { if pCur != nil { return pCur.executionSlot }; return -1 }(), dbRow.Status, dbRow.PlacementState, dbRow.ExecutionSlot, until, capOnly)
+				gotWake, pCur != nil, func() string {
+					if pCur != nil {
+						return pCur.Status
+					}
+					return ""
+				}(), func() string {
+					if pCur != nil {
+						return pCur.placementState
+					}
+					return ""
+				}(), func() int {
+					if pCur != nil {
+						return pCur.executionSlot
+					}
+					return -1
+				}(), dbRow.Status, dbRow.PlacementState, dbRow.ExecutionSlot, until, capOnly)
 		}
 
 		// Even if a worker still held stale placementState="in_window" alongside Status="PENDING",
@@ -11967,12 +11975,12 @@ func TestPhase5Round30ReviewRegressions(t *testing.T) {
 			t.Fatalf("encodeCIRunMetadata: %v", err)
 		}
 		testRun, err := server.runner.CreateTest(CreateTestRequest{
-			RequestedTestID: "d8ecf9b5-3a1b-4b4d-97a8-8c6f9f7aef33",
-			Name:            "CI abort 503 transition",
-			ProjectID:       "project-ci",
-			ScriptID:        script.ID,
-			VUsers:          1,
-			Duration:        "1m",
+			RequestedTestID:    "d8ecf9b5-3a1b-4b4d-97a8-8c6f9f7aef33",
+			Name:               "CI abort 503 transition",
+			ProjectID:          "project-ci",
+			ScriptID:           script.ID,
+			VUsers:             1,
+			Duration:           "1m",
 			MaterializationKey: materializationKey,
 		})
 		if err != nil {
@@ -13587,7 +13595,7 @@ func TestPhase5Round34ReviewRegressions(t *testing.T) {
 		tr.mu.Unlock()
 
 		for _, tc := range []struct {
-			code       string
+			code        string
 			wantBackoff bool
 		}{
 			{"start_rejected", false},
@@ -13641,7 +13649,7 @@ func TestPhase5Round34ReviewRegressions(t *testing.T) {
 		seqPlan := &storage.ExecutionPlan{
 			ID: "ep-r34-seq", ProjectID: storage.DefaultProjectID, Name: "R34 Seq Plan", RunMode: "sequential",
 			CreatedAt: now, UpdatedAt: now,
-			Entries:   []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: seqSc.ID, FailurePolicy: "halt"}},
+			Entries: []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: seqSc.ID, FailurePolicy: "halt"}},
 		}
 		if err := st.SaveExecutionPlan(seqPlan); err != nil {
 			t.Fatal(err)

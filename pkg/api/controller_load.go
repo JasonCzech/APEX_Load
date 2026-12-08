@@ -101,7 +101,7 @@ func newControllerLoadSampler() *controllerLoadSampler {
 }
 
 var (
-	currentProcessOnce sync.Once
+	currentProcessOnce   sync.Once
 	currentProcessHandle *process.Process
 )
 

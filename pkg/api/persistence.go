@@ -980,11 +980,11 @@ func (tr *TestRunner) applyRunChangesLocked(reader runChangeLogReader) (bool, er
 	// upsert entry) goes through the vanished-run handling; the by-id read
 	// is the confirmation.
 	deferred, err := tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{
-		limitDeletes:        true,
-		deleteCandidates:    requested,
-		missingConfirmed:    true,
-		readRefresh:         true,
-		grantStateReadSeq:   readSeq,
+		limitDeletes:         true,
+		deleteCandidates:     requested,
+		missingConfirmed:     true,
+		readRefresh:          true,
+		grantStateReadSeq:    readSeq,
 		hasGrantStateReadSeq: true,
 	},
 		leaderAtStart, tr.currentExecutionFenceToken())
@@ -1050,10 +1050,10 @@ func (tr *TestRunner) reloadStoredTestSnapshotWithScopeLocked(activeOnly bool, r
 		}
 	}
 	return tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{
-		limitDeletes:        activeOnly,
-		deleteCandidates:    staleActive,
-		readRefresh:         readRefresh,
-		grantStateReadSeq:   readSeq,
+		limitDeletes:         activeOnly,
+		deleteCandidates:     staleActive,
+		readRefresh:          readRefresh,
+		grantStateReadSeq:    readSeq,
 		hasGrantStateReadSeq: true,
 	}, leaderAtStart, executionFenceAtStart)
 }
@@ -1396,9 +1396,9 @@ type storedTestReloadDecision struct {
 	pendingStopProof                      bool
 	// reuseReplicaState keeps the copy's loaded history and archive; any other
 	// row is hydrated from the store.
-	reuseReplicaState        bool
-	retryHydration           bool
-	newlyTerminal            bool
+	reuseReplicaState bool
+	retryHydration    bool
+	newlyTerminal     bool
 }
 
 // storedTestReloadDecisionLocked decides how a reload treats record. The caller

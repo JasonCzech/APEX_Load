@@ -246,10 +246,10 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 	unlockScaleQuota := s.runner.lockTestScaleQuota(req.TestID)
 	defer unlockScaleQuota()
 	var (
-		conflictExisting   *storage.TestQuotaReservation
-		priorReserved      = -1
-		held               bool
-		res                *storage.TestQuotaReservation
+		conflictExisting *storage.TestQuotaReservation
+		priorReserved    = -1
+		held             bool
+		res              *storage.TestQuotaReservation
 	)
 	if reader, okR := s.store.(interface {
 		GetTestQuotaReservation(ctx context.Context, testID string) (*storage.TestQuotaReservation, error)
@@ -649,9 +649,9 @@ func (s *Server) ensureManagedTestHydratedForCommandWithGrant(idOrRef, expectedG
 	_, err = s.runner.applyStoredTestRecordsLocked(
 		[]*storage.TestRecord{record},
 		storedTestApplyScope{
-			limitDeletes:        true,
-			readRefresh:         true,
-			grantStateReadSeq:   readSeq,
+			limitDeletes:         true,
+			readRefresh:          true,
+			grantStateReadSeq:    readSeq,
 			hasGrantStateReadSeq: true,
 		},
 		s.runner.holdsExecutionLeadership(),

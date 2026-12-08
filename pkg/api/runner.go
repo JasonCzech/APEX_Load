@@ -261,68 +261,68 @@ type TestRunner struct {
 	retiredRuntimeSecrets retiredRuntimeSecretLog
 	// secretReferenceMutations is shared with Server so every durable script
 	// mutation path fences the usage snapshots used by secret create/rotation.
-	secretReferenceMutations *projectMutationCoordinator
-	shuttingDown             bool
-	shutdownOnce             sync.Once
-	shutdownCh               chan struct{}
-	mu                       sync.RWMutex
-	scriptMutationMu          contentmutation.Coordinator
-	scenarioMutationMu        contentmutation.Coordinator
-	compatCreateMu            sync.Mutex
-	reservedLaunchCreateMu    sync.Mutex
-	podCapacityMutationMu     sync.Mutex
-	archiveSourceIntentMu     sync.Mutex // serializes a run's archive source read-modify-writes; see extendRunArchiveSources
-	contentRevision           uint64
-	contentReloadMu           sync.Mutex
-	scriptReloadInstalls      uint64 // full script snapshot installs, guarded by mu; see reloadStoredScriptsApplied
-	scenarioReloadInstalls    uint64 // full scenario snapshot installs, guarded by mu
-	haScriptRefresh           haRefreshCoalescer
-	haScriptContent           haContentToken
-	testReloadMu              sync.Mutex
-	runChangeSync             runChangeCursor // follower's run change log position; guarded by testReloadMu
-	haTestRefresh             haRefreshCoalescer
-	capacityBindingRefresh    haRefreshCoalescer
-	haScenarioRefreshMu       sync.Mutex
-	haScenarioRefreshAt       time.Time
-	haScenarioContent         haContentToken
-	schedulerContentMu        sync.Mutex
-	schedulerContentToken     string
-	schedulerContentKnown     bool
-	schedulerContentStale     atomic.Bool // set under mu when the cache diverged from the sweep's token; see invalidateScenarioContentTokensLocked
-	activeStopMu              sync.Mutex
-	runtimeAdjustmentGatesMu  sync.Mutex
-	runtimeAdjustmentGates    map[string]*runtimeAdjustmentGate
-	scaleQuotaLocksMu         sync.Mutex
-	scaleQuotaLocks           map[string]*scaleQuotaLockGate
-	remoteControlMu           sync.Mutex
-	remoteControlGates        map[string]*distributedControlGate
-	hub                       *Hub
-	maxTests                  int
-	defaultMaxTests           int
-	settings                  SystemSettings
-	settingsRefreshMu         sync.Mutex
-	settingsWriteMu           sync.Mutex
-	settingsAuthRefreshAt     time.Time
-	settingsRefreshInFlight   chan struct{}
-	systemSettingsRaw         string
-	settingsRevision          uint64
-	scaleOutEnabled                bool
-	scaleOutMaxSlots               int
-	slotPlacementMu                sync.Mutex
-	generatorWaitBackoffUntil      map[int]time.Time
+	secretReferenceMutations         *projectMutationCoordinator
+	shuttingDown                     bool
+	shutdownOnce                     sync.Once
+	shutdownCh                       chan struct{}
+	mu                               sync.RWMutex
+	scriptMutationMu                 contentmutation.Coordinator
+	scenarioMutationMu               contentmutation.Coordinator
+	compatCreateMu                   sync.Mutex
+	reservedLaunchCreateMu           sync.Mutex
+	podCapacityMutationMu            sync.Mutex
+	archiveSourceIntentMu            sync.Mutex // serializes a run's archive source read-modify-writes; see extendRunArchiveSources
+	contentRevision                  uint64
+	contentReloadMu                  sync.Mutex
+	scriptReloadInstalls             uint64 // full script snapshot installs, guarded by mu; see reloadStoredScriptsApplied
+	scenarioReloadInstalls           uint64 // full scenario snapshot installs, guarded by mu
+	haScriptRefresh                  haRefreshCoalescer
+	haScriptContent                  haContentToken
+	testReloadMu                     sync.Mutex
+	runChangeSync                    runChangeCursor // follower's run change log position; guarded by testReloadMu
+	haTestRefresh                    haRefreshCoalescer
+	capacityBindingRefresh           haRefreshCoalescer
+	haScenarioRefreshMu              sync.Mutex
+	haScenarioRefreshAt              time.Time
+	haScenarioContent                haContentToken
+	schedulerContentMu               sync.Mutex
+	schedulerContentToken            string
+	schedulerContentKnown            bool
+	schedulerContentStale            atomic.Bool // set under mu when the cache diverged from the sweep's token; see invalidateScenarioContentTokensLocked
+	activeStopMu                     sync.Mutex
+	runtimeAdjustmentGatesMu         sync.Mutex
+	runtimeAdjustmentGates           map[string]*runtimeAdjustmentGate
+	scaleQuotaLocksMu                sync.Mutex
+	scaleQuotaLocks                  map[string]*scaleQuotaLockGate
+	remoteControlMu                  sync.Mutex
+	remoteControlGates               map[string]*distributedControlGate
+	hub                              *Hub
+	maxTests                         int
+	defaultMaxTests                  int
+	settings                         SystemSettings
+	settingsRefreshMu                sync.Mutex
+	settingsWriteMu                  sync.Mutex
+	settingsAuthRefreshAt            time.Time
+	settingsRefreshInFlight          chan struct{}
+	systemSettingsRaw                string
+	settingsRevision                 uint64
+	scaleOutEnabled                  bool
+	scaleOutMaxSlots                 int
+	slotPlacementMu                  sync.Mutex
+	generatorWaitBackoffUntil        map[int]time.Time
 	generatorWaitBackoffCapacityOnly map[int]bool
-	grantFirstSeenAt               map[string]time.Time
-	wokenGrantIDs             map[string]struct{}
-	refusedWorkerGrants       map[string]cachedWorkerGrantOutcome
-	refusedWorkerGrantOrder   []string
-	completedWorkerGrants     map[string]cachedWorkerGrantOutcome
-	completedWorkerGrantOrder []string
-	inFlightGrants            map[string]int
-	slotCandidateProvider      func(ctx context.Context) ([]slotPlacementCandidate, int, error)
-	boundSlotCandidateProvider func(ctx context.Context, boundSlot int) ([]slotPlacementCandidate, int, error)
-	scaleOutDemandHook         func(reason string)
-	rawGeneratorTargetsFn     func() []string
-	peerCommandCaller         func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
+	grantFirstSeenAt                 map[string]time.Time
+	wokenGrantIDs                    map[string]struct{}
+	refusedWorkerGrants              map[string]cachedWorkerGrantOutcome
+	refusedWorkerGrantOrder          []string
+	completedWorkerGrants            map[string]cachedWorkerGrantOutcome
+	completedWorkerGrantOrder        []string
+	inFlightGrants                   map[string]int
+	slotCandidateProvider            func(ctx context.Context) ([]slotPlacementCandidate, int, error)
+	boundSlotCandidateProvider       func(ctx context.Context, boundSlot int) ([]slotPlacementCandidate, int, error)
+	scaleOutDemandHook               func(reason string)
+	rawGeneratorTargetsFn            func() []string
+	peerCommandCaller                func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
 	// allowRetainedCredentialTransportEdits mirrors
 	// settings.ScriptImports.AllowRetainedCredentialTransportEdits for writers
 	// that already hold mu, where reading the settings snapshot would deadlock.
