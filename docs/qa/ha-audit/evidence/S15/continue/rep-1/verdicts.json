@@ -17,14 +17,14 @@
    "detail": "",
    "id": "ENV",
    "metrics": {
-    "docker_api_max": 0.102,
-    "docker_api_p50": 0.042,
-    "docker_api_p95": 0.067,
+    "docker_api_max": 0.136,
+    "docker_api_p50": 0.044,
+    "docker_api_p95": 0.069,
     "hiccups": 0,
     "stalls": 0,
     "stalls_tolerated": 0,
-    "ticks": 36,
-    "worst_clock_offset": 0.005
+    "ticks": 35,
+    "worst_clock_offset": 0.004
    },
    "status": "PASS",
    "title": "Lab health"
@@ -87,7 +87,7 @@
    "detail": "",
    "id": "I3",
    "metrics": {
-    "probes": 87,
+    "probes": 84,
     "violations": 0
    },
    "status": "PASS",
@@ -116,7 +116,7 @@
     "completeness_status": "complete",
     "delta_pct": 0.0,
     "errors": "0",
-    "p95_ms": "1.4671270499999998",
+    "p95_ms": "1.3035044999999998",
     "reports_counted": 1,
     "target_requests": 220
    },
@@ -177,9 +177,9 @@
      "controller-3": 0
     },
     "longest_unhealthy_seconds": {
-     "controller-1": 4.999000072479248,
-     "controller-2": 4.999000072479248,
-     "controller-3": 4.999000072479248
+     "controller-1": 4.997999906539917,
+     "controller-2": 4.997999906539917,
+     "controller-3": 4.997999906539917
     },
     "readiness_during_outage": {}
    },
@@ -190,26 +190,28 @@
    "detail": "",
    "id": "I12",
    "metrics": {
-    "convergence_seconds": 0.2,
+    "convergence_seconds": 0.1,
     "leadership_changes_after": 0,
     "lease_terms": 3,
-    "quiet_seconds_watched": 4.0
+    "quiet_seconds_watched": 5.0
    },
    "status": "PASS",
    "title": "Convergence"
   },
   {
-   "detail": "no scale-out demand series were exported in this repetition",
+   "detail": "",
    "id": "I13",
-   "metrics": {},
-   "status": "NA",
+   "metrics": {
+    "demand_samples": 2
+   },
+   "status": "PASS",
    "title": "Scale-out metrics uniqueness"
   },
   {
    "detail": "",
    "id": "S1",
    "metrics": {
-    "slot_lease_samples": 70,
+    "slot_lease_samples": 68,
     "slots_observed": [
      0,
      1
@@ -301,6 +303,6 @@
  "policy": "continue",
  "rep": 1,
  "result": "PASS",
- "samples": 36,
+ "samples": 35,
  "scenario": "S15"
 }
