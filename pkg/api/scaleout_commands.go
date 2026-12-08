@@ -881,6 +881,23 @@ func mergeRuntimeQuotaAdjustments(adjs ...runtimeQuotaAdjustment) runtimeQuotaAd
 }
 
 func (tr *TestRunner) newShrinkQuotaAdjustment(testID string, floor int, usedPrimaryRPC bool, execGen uint64) runtimeQuotaAdjustment {
+	if tr != nil {
+		if execGen == 0 && tr.leadership != nil {
+			_, execGen = tr.leadership.executionLeaseTerm()
+		}
+		if execGen == 0 {
+			workerSlot := tr.runnerExecutionSlot()
+			tr.mu.RLock()
+			if cur := tr.tests[testID]; cur != nil && cur.executionSlot == workerSlot && cur.executionGeneration > 0 {
+				execGen = cur.executionGeneration
+			}
+			tr.mu.RUnlock()
+		}
+	}
+	return tr.newShrinkQuotaAdjustmentLocked(nil, testID, floor, usedPrimaryRPC, execGen)
+}
+
+func (tr *TestRunner) newShrinkQuotaAdjustmentLocked(cur *ManagedTest, testID string, floor int, usedPrimaryRPC bool, execGen uint64) runtimeQuotaAdjustment {
 	adj := runtimeQuotaAdjustment{
 		applied:             true,
 		testID:              testID,
@@ -893,12 +910,8 @@ func (tr *TestRunner) newShrinkQuotaAdjustment(testID string, floor int, usedPri
 		if adj.executionGeneration == 0 && tr.leadership != nil {
 			_, adj.executionGeneration = tr.leadership.executionLeaseTerm()
 		}
-		if adj.executionGeneration == 0 {
-			tr.mu.RLock()
-			if cur := tr.tests[testID]; cur != nil && cur.executionSlot == adj.workerSlot && cur.executionGeneration > 0 {
-				adj.executionGeneration = cur.executionGeneration
-			}
-			tr.mu.RUnlock()
+		if adj.executionGeneration == 0 && cur != nil && cur.executionSlot == adj.workerSlot && cur.executionGeneration > 0 {
+			adj.executionGeneration = cur.executionGeneration
 		}
 		adj.knownUpdatedAtUnixNano = tr.quotaKnownUpdatedAtFor(testID)
 	}

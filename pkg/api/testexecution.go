@@ -4293,7 +4293,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 		effectiveAdj = mergeRuntimeQuotaAdjustments(prevAdj, quotaAdj, inherited)
 	}
 	if (targetVUsers < currentVUsers || opts.deferQuotaRelease) && !effectiveAdj.applied {
-		effectiveAdj = tr.newShrinkQuotaAdjustment(id, 0, tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1, 0)
+		effectiveAdj = tr.newShrinkQuotaAdjustmentLocked(test, id, 0, tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1, 0)
 	}
 
 	startedAt := time.Now()
