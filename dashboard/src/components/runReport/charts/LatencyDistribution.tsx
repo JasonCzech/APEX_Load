@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 
 import { useApi } from '../../../hooks/useApi'
-import type { ArchiveLatencyDistribution } from '../../../types/latencyDistribution'
+import type { ArchiveLatencyDistribution, LatencyDistributionItemMeta } from '../../../types/latencyDistribution'
 import ExportableChart from '../../ExportableChart'
 import type { ChartExportColumn } from '../../exportableChartUtils'
 import LoadingState from '../../ux/LoadingState'
@@ -9,7 +9,7 @@ import { formatElapsed, formatMetric } from '../metricVocabulary'
 import ChartTableToggle from './ChartTableToggle'
 import { linePath, niceCeil, round, useChartWidth } from './chartGeometry'
 import {
-  binIndexOf, coverageText, HEAT_COLOURS, heatLegend, heatLevel, heatmapCells, heatmapColumns, histogramBinStats, LATENCY_MARKED_PERCENTILES, latencyViews, limitPlacement, logDomain, logScale, ninesOf, percentileAt,
+  binIndexOf, coverageText, HEAT_COLOURS, heatLegend, heatLevel, heatmapCells, heatmapColumns, histogramBinStats, hitHistogramSeriesAt, LATENCY_MARKED_PERCENTILES, latencyViews, limitPlacement, logDomain, logScale, ninesOf, percentileAt, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
   type HeatmapCell, type HeatmapColumnSummary,
 } from './latencyDistributionModel'
 import './charts.css'
@@ -32,6 +32,8 @@ export interface LatencyDistributionProps {
   slaMs?: number
   /** Epoch ms of the run start: the heatmap's time axis reads as elapsed time from it (else from its first column). */
   runStartMs?: number
+  /** Optional transaction/group catalog metadata to keep histogram colors synced with the timeline. */
+  itemsMeta?: readonly LatencyDistributionItemMeta[]
   /** Notifies parent when distribution data finishes loading (used to supply exact merged percentiles for 1:N selections). */
   onLoaded?: (data: ArchiveLatencyDistribution | null) => void
   /** Narrows the report time window when the operator chooses a heatmap time slice. */
@@ -62,16 +64,6 @@ function hitPlotPosition(
   return {
     relX: Math.max(0, Math.min(plotWidth, event.clientX)),
     relY: Math.max(0, Math.min(plotHeight, event.clientY)),
-  }
-}
-
-function tooltipPlacement(anchorX: number, anchorY: number, containerWidth: number) {
-  const flipLeft = anchorX > containerWidth * 0.62
-  return {
-    top: Math.max(4, Math.min(HEIGHT - 86, round(anchorY - 10))),
-    ...(flipLeft
-      ? { right: Math.max(6, round(containerWidth - anchorX + 12)) }
-      : { left: Math.max(6, round(anchorX + 12)) }),
   }
 }
 
@@ -122,26 +114,34 @@ function pointToSegmentDistance(px: number, py: number, x1: number, y1: number, 
  * percentile curve; and a time × latency heatmap with the P95 line. An archive
  * that kept only scalar percentiles draws the curve alone.
  */
-export default function LatencyDistribution({ testId, population, name, names, group, from, to, vusersMin, vusersMax, vuserGroups, slaMs, runStartMs, onLoaded, onSelectTimeWindow }: LatencyDistributionProps) {
+export default function LatencyDistribution({ testId, population, name, names, group, from, to, vusersMin, vusersMax, vuserGroups, slaMs, runStartMs, itemsMeta, onLoaded, onSelectTimeWindow }: LatencyDistributionProps) {
   const { getTestArchiveLatencyDistribution } = useApi()
   const namesKey = names?.join('\u0001') ?? ''
   const vuserGroupsKey = vuserGroups?.join('\u0001') ?? ''
-  const key = [testId, population, name ?? '', namesKey, group ?? '', from ?? '', to ?? '', vusersMin ?? '', vusersMax ?? '', vuserGroupsKey].join('\u0000')
+  const validQuerySlaMs = typeof slaMs === 'number' && Number.isFinite(slaMs) && slaMs > 0 ? slaMs : undefined
+  const key = [testId, population, name ?? '', namesKey, group ?? '', from ?? '', to ?? '', vusersMin ?? '', vusersMax ?? '', vuserGroupsKey, validQuerySlaMs ?? ''].join('\u0000')
   const [state, setState] = useState<LoadState>({ key: '' })
   const [chosen, setChosen] = useState<View>('histogram')
   const [asTable, setAsTable] = useState(false)
   const [showCumulative, setShowCumulative] = useState(true)
-  const [hoveredBin, setHoveredBin] = useState<{ key: string; bin: number } | null>(null)
+  const [hoveredBin, setHoveredBin] = useState<{ key: string; bin: number; seriesKey: string | null } | null>(null)
   const [selectedBins, setSelectedBins] = useState<{ key: string; range: [number, number] } | null>(null)
   const [dragBins, setDragBins] = useState<{ key: string; startBin: number; currentBin: number; moved: boolean } | null>(null)
   const dragBinsRef = useRef<{ key: string; startBin: number; currentBin: number; moved: boolean } | null>(null)
   const [hoveredPercentile, setHoveredPercentile] = useState<{ key: string; p: number } | null>(null)
   const [selectedPercentile, setSelectedPercentile] = useState<{ key: string; p: number } | null>(null)
+  const [selectedHistSeries, setSelectedHistSeries] = useState<{ key: string; items: string[] } | null>(null)
   const [hoveredHeat, setHoveredHeat] = useState<HoveredHeatTarget | null>(null)
   const [selectedHeatSeries, setSelectedHeatSeries] = useState<{ key: string; items: string[] } | null>(null)
   const [pinnedHeatCol, setPinnedHeatCol] = useState<{ key: string; column: number } | null>(null)
   const [hoveredCurveIdx, setHoveredCurveIdx] = useState<{ key: string; idx: number } | null>(null)
   const suppressHistogramClickRef = useRef(false)
+  const clearHistogramDrag = () => {
+    dragBinsRef.current = null
+    suppressHistogramClickRef.current = false
+    setDragBins(null)
+    setHoveredBin(null)
+  }
   const [wrapRef, width] = useChartWidth()
   const onLoadedRef = useRef(onLoaded)
   onLoadedRef.current = onLoaded
@@ -165,6 +165,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
       vusers_min: vusersMin,
       vusers_max: vusersMax,
       vuser_group: currentGroups && currentGroups.length > 0 ? currentGroups : undefined,
+      ...(validQuerySlaMs !== undefined ? { sla_ms: validQuerySlaMs } : {}),
     }
     getTestArchiveLatencyDistribution(testId, query, { signal: controller.signal })
       .then(data => {
@@ -179,7 +180,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
         onLoadedRef.current?.(null)
       })
     return () => controller.abort()
-  }, [getTestArchiveLatencyDistribution, key, testId, population, name, namesKey, group, from, to, vusersMin, vusersMax, vuserGroupsKey])
+  }, [getTestArchiveLatencyDistribution, key, testId, population, name, namesKey, group, from, to, vusersMin, vusersMax, vuserGroupsKey, validQuerySlaMs])
 
   const current = state.key === key ? state : undefined
   const data = current?.data
@@ -188,14 +189,70 @@ export default function LatencyDistribution({ testId, population, name, names, g
   const curve = useMemo(() => (data?.percentile_curve ?? []).filter(point => Number.isFinite(point.ms) && point.ms >= 0), [data])
   const cells = useMemo(() => heatmapCells(data?.heatmap), [data])
   const columns = useMemo(() => heatmapColumns(data?.heatmap), [data])
-  const hasLimit = typeof slaMs === 'number' && slaMs > 0
-  const histogramSummary = useMemo(
-    () => (data?.histogram ? histogramBinStats(data.histogram.edges_ms, data.histogram.counts, hasLimit ? slaMs : undefined) : null),
-    [data, hasLimit, slaMs],
+  const resolvedSeries = useMemo(
+    () => resolveHistogramSeries(data?.histogram, itemsMeta),
+    [data?.histogram, itemsMeta],
   )
-  const marks = LATENCY_MARKED_PERCENTILES.flatMap(p => { const value = percentileAt(curve, p); return value === undefined ? [] : [{ p, value }] })
+  const isMultiSeries = resolvedSeries.length > 1
+  const validHistSeriesKeys = useMemo(() => new Set(resolvedSeries.map(s => s.key)), [resolvedSeries])
+  const selectedHistSet = useMemo(() => {
+    const activeItems = (selectedHistSeries?.key === key ? selectedHistSeries.items : []).filter(item => validHistSeriesKeys.has(item))
+    return new Set(activeItems)
+  }, [key, selectedHistSeries, validHistSeriesKeys])
+  const hasSeriesSelection = isMultiSeries && selectedHistSet.size > 0
+  const singleSelectedSeries = useMemo(
+    () => (hasSeriesSelection && selectedHistSet.size === 1 ? resolvedSeries.find(s => selectedHistSet.has(s.key)) : undefined),
+    [hasSeriesSelection, resolvedSeries, selectedHistSet],
+  )
+  const isHistogramChart = view === 'histogram' && !asTable
+  const effectiveSlaMs = isHistogramChart && singleSelectedSeries?.slaMs !== undefined ? singleSelectedSeries.slaMs : validQuerySlaMs
+  const hasLimit = typeof effectiveSlaMs === 'number' && effectiveSlaMs > 0
+  const limitSlaMs = validQuerySlaMs
+  const totalHistogramSummary = useMemo(
+    () => (data?.histogram
+      ? histogramBinStats(
+          data.histogram.edges_ms,
+          data.histogram.counts,
+          hasLimit ? effectiveSlaMs : undefined,
+          effectiveSlaMs === validQuerySlaMs ? data.over_sla_count : undefined,
+          data.count,
+        )
+      : null),
+    [data, effectiveSlaMs, hasLimit, validQuerySlaMs],
+  )
+  const activeHistogramSummary = useMemo(() => {
+    if (!data?.histogram || !totalHistogramSummary) return null
+    if (!hasSeriesSelection || selectedHistSet.size >= resolvedSeries.length) return totalHistogramSummary
+    const binCount = data.histogram.counts.length
+    const selectedCounts = new Array<number>(binCount).fill(0)
+    let selectedTotalCount = 0
+    let exactSelectedOver: number | undefined = effectiveSlaMs === validQuerySlaMs ? 0 : undefined
+    for (const s of resolvedSeries) {
+      if (!selectedHistSet.has(s.key)) continue
+      selectedTotalCount += s.count
+      for (let b = 0; b < binCount; b += 1) {
+        selectedCounts[b] += Math.max(0, s.counts[b] ?? 0)
+      }
+      if (exactSelectedOver !== undefined) {
+        if (s.overSlaCount === undefined) exactSelectedOver = undefined
+        else exactSelectedOver += s.overSlaCount
+      }
+    }
+    return histogramBinStats(data.histogram.edges_ms, selectedCounts, hasLimit ? effectiveSlaMs : undefined, exactSelectedOver, selectedTotalCount)
+  }, [data?.histogram, effectiveSlaMs, hasLimit, hasSeriesSelection, resolvedSeries, selectedHistSet, totalHistogramSummary, validQuerySlaMs])
+  const histogramSummary = activeHistogramSummary
+  const marks = useMemo(
+    () => LATENCY_MARKED_PERCENTILES.flatMap(p => { const value = percentileAt(curve, p); return value === undefined ? [] : [{ p, value }] }),
+    [curve],
+  )
+  const histogramMarks = useMemo(
+    () => resolveHistogramMarks(marks, data?.histogram?.edges_ms, resolvedSeries, selectedHistSet),
+    [data?.histogram?.edges_ms, marks, resolvedSeries, selectedHistSet],
+  )
+  const displayedMarks = isHistogramChart ? histogramMarks : marks
 
   const activeHoveredBin = hoveredBin?.key === key ? hoveredBin.bin : null
+  const activeHoveredSeries = hoveredBin?.key === key ? hoveredBin.seriesKey : null
   const activeSelectedRange = selectedBins?.key === key ? selectedBins.range : null
   const activeDragBins = dragBins?.key === key ? dragBins : null
   const activeSelectedPercentile = selectedPercentile?.key === key ? selectedPercentile.p : null
@@ -218,9 +275,12 @@ export default function LatencyDistribution({ testId, population, name, names, g
   const plotHeight = HEIGHT - MARGIN.top - MARGIN.bottom
   const base = MARGIN.top + plotHeight
   const scalar = data.quality === 'scalar'
-  const markText = marks.map(mark => `P${mark.p} ${ms(mark.value)}`).join(', ')
-  const limitText = hasLimit ? `; limit ${ms(slaMs)}` : ''
-  const sampleText = `${data.count.toLocaleString()} sample${data.count === 1 ? '' : 's'}`
+  const viewSlaMs = isHistogramChart ? effectiveSlaMs : limitSlaMs
+  const viewHasLimit = typeof viewSlaMs === 'number' && viewSlaMs > 0
+  const displayedCount = isHistogramChart && activeHistogramSummary ? activeHistogramSummary.totalCount : data.count
+  const markText = displayedMarks.map(mark => `P${mark.p} ${ms(mark.value)}`).join(', ')
+  const limitText = viewHasLimit ? `; limit ${ms(viewSlaMs)}` : ''
+  const sampleText = `${displayedCount.toLocaleString()} sample${displayedCount === 1 ? '' : 's'}`
   const captions = [
     scalar && 'Only the P50, P90, P95 and P99 were recorded for this scope, so the curve is drawn through them and there is no histogram or heatmap.',
     coverageText(data) ?? (data.incomplete && 'Some intervals were incomplete or kept only scalar percentiles; the distribution leaves them out.'),
@@ -233,16 +293,33 @@ export default function LatencyDistribution({ testId, population, name, names, g
   let exportColumns: readonly ChartExportColumn<never>[] = []
   let description = ''
 
-  if (view === 'histogram' && data.histogram && histogramSummary) {
+  const firstBreachBin = (bins: readonly { count: number; slaStatus: string }[]) =>
+    bins.findIndex(b => (b.slaStatus === 'straddles' || b.slaStatus === 'exceeds') && b.count > 0)
+  const activeFirstBreach = activeHistogramSummary && activeHistogramSummary.overSlaCount > 0
+    ? firstBreachBin(activeHistogramSummary.bins)
+    : -1
+  const isOverSlaSelected = Boolean(
+    activeHistogramSummary
+      && activeHistogramSummary.overSlaCount > 0
+      && activeFirstBreach >= 0
+      && activeSelectedRange
+      && activeSelectedRange[0] === activeFirstBreach
+      && activeSelectedRange[1] === activeHistogramSummary.bins.length - 1,
+  )
+
+  if (view === 'histogram' && data.histogram && histogramSummary && totalHistogramSummary) {
     const { edges_ms: edges, counts } = data.histogram
     const rows = counts.map((count, index) => ({ lower: edges[index], upper: edges[index + 1], count }))
     const x = logScale(edges[0], edges[edges.length - 1], MARGIN.left, MARGIN.left + plotWidth)
-    const countMax = niceCeil(Math.max(1, ...counts))
+    const maxSeriesCount = isMultiSeries
+      ? Math.max(1, ...resolvedSeries.flatMap(s => s.counts.map(c => Math.max(0, c))))
+      : Math.max(1, ...counts)
+    const countMax = niceCeil(maxSeriesCount)
     const y = (count: number) => MARGIN.top + (1 - count / countMax) * plotHeight
     const yPct = (pct: number) => MARGIN.top + (1 - pct / 100) * plotHeight
-    const placement = hasLimit ? limitPlacement(slaMs, edges[0], edges[edges.length - 1]) : undefined
-    const slaX = hasLimit && placement === 'in' ? round(x(slaMs)) : undefined
-    const slaLabel = hasLimit ? `SLA ${ms(slaMs)}` : ''
+    const placement = hasLimit && effectiveSlaMs !== undefined ? limitPlacement(effectiveSlaMs, edges[0], edges[edges.length - 1]) : undefined
+    const slaX = hasLimit && effectiveSlaMs !== undefined && placement === 'in' ? round(x(effectiveSlaMs)) : undefined
+    const slaLabel = hasLimit && effectiveSlaMs !== undefined ? `SLA ${ms(effectiveSlaMs)}` : ''
     const badgeWidth = Math.max(66, Math.round(slaLabel.length * 6.4 + 14))
     const cdfPoints: [number, number][] = showCumulative
       ? [
@@ -253,12 +330,14 @@ export default function LatencyDistribution({ testId, population, name, names, g
 
     const binFromRelX = (relX: number) => {
       const ratio = Math.max(0, Math.min(1, relX / plotWidth))
+      if (ratio <= 0) return 0
+      if (ratio >= 1) return Math.max(0, edges.length - 2)
       const loEdge = edges[0]
       const hiEdge = edges[edges.length - 1]
       const value = loEdge > 0 && hiEdge > loEdge
         ? loEdge * (hiEdge / loEdge) ** ratio
         : loEdge + ratio * (hiEdge - loEdge)
-      return binIndexOf(edges, value)
+      return binIndexOf(edges, Math.max(loEdge, Math.min(hiEdge, value)))
     }
 
     const activeDragRange: [number, number] | null = activeDragBins && activeDragBins.moved
@@ -267,23 +346,52 @@ export default function LatencyDistribution({ testId, population, name, names, g
     const highlightedRange = activeDragRange ?? activeSelectedRange
     const hoveredStat = activeHoveredBin !== null ? histogramSummary.bins[activeHoveredBin] : undefined
 
+    const toggleHistSeries = (seriesKey: string) => {
+      const baseItems = (selectedHistSeries?.key === key ? selectedHistSeries.items : []).filter(item => validHistSeriesKeys.has(item))
+      const nextItems = baseItems.includes(seriesKey)
+        ? baseItems.filter(item => item !== seriesKey)
+        : [...baseItems, seriesKey]
+      const hasSamplesInBand = activeSelectedRange !== null && (
+        nextItems.length > 0
+          ? resolvedSeries.some(
+              s => nextItems.includes(s.key) && s.counts.slice(activeSelectedRange[0], activeSelectedRange[1] + 1).some(c => Math.max(0, c) > 0),
+            )
+          : counts.slice(activeSelectedRange[0], activeSelectedRange[1] + 1).some(c => Math.max(0, c) > 0)
+      )
+      if (activeSelectedPercentile !== null || isOverSlaSelected || (activeSelectedRange !== null && !hasSamplesInBand)) {
+        setSelectedPercentile(null)
+        setSelectedBins(null)
+      }
+      setSelectedHistSeries(nextItems.length > 0 ? { key, items: nextItems } : null)
+    }
+
+    const activeSeriesSet = hasSeriesSelection ? selectedHistSet : undefined
+    const hitSeriesForBin = (bin: number, relY: number) => {
+      if (!isMultiSeries) return null
+      const inBin = highlightedRange === null || (bin >= highlightedRange[0] && bin <= highlightedRange[1])
+      return hitHistogramSeriesAt(bin, relY, plotHeight, countMax, resolvedSeries, inBin ? activeSeriesSet : undefined)
+    }
+
     const handleHistogramPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
       if (event.button !== 0 && event.button !== undefined) return
-      const { relX } = hitPlotPosition(event, plotWidth, plotHeight)
+      suppressHistogramClickRef.current = false
+      const { relX, relY } = hitPlotPosition(event, plotWidth, plotHeight)
       const bin = binFromRelX(relX)
+      const seriesKey = hitSeriesForBin(bin, relY)
       if (typeof event.pointerId === 'number') {
         event.currentTarget.setPointerCapture?.(event.pointerId)
       }
       const next = { key, startBin: bin, currentBin: bin, moved: false }
       dragBinsRef.current = next
       setDragBins(next)
-      setHoveredBin({ key, bin })
+      setHoveredBin({ key, bin, seriesKey })
     }
 
     const handleHistogramPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
-      const { relX } = hitPlotPosition(event, plotWidth, plotHeight)
+      const { relX, relY } = hitPlotPosition(event, plotWidth, plotHeight)
       const bin = binFromRelX(relX)
-      setHoveredBin({ key, bin })
+      const seriesKey = hitSeriesForBin(bin, relY)
+      setHoveredBin({ key, bin, seriesKey })
       const prev = dragBinsRef.current
       if (prev && prev.key === key) {
         const next = { ...prev, currentBin: bin, moved: prev.moved || bin !== prev.startBin }
@@ -311,16 +419,41 @@ export default function LatencyDistribution({ testId, population, name, names, g
     }
 
     const handleHistogramClick = (event: MouseEvent<HTMLButtonElement>) => {
+      if (event.detail === 0) {
+        clearHistogramDrag()
+        setAsTable(true)
+        return
+      }
       if (suppressHistogramClickRef.current) {
         suppressHistogramClickRef.current = false
         return
       }
-      if (event.detail === 0) {
-        setAsTable(true)
+      const { relX, relY } = hitPlotPosition(event, plotWidth, plotHeight)
+      const bin = binFromRelX(relX)
+      if (isMultiSeries) {
+        const hitSeries = hitSeriesForBin(bin, relY)
+        if (hitSeries !== null) {
+          const clearedOutOfBand = activeSelectedRange !== null && (bin < activeSelectedRange[0] || bin > activeSelectedRange[1])
+          if (activeSelectedPercentile !== null || isOverSlaSelected || clearedOutOfBand) {
+            setSelectedPercentile(null)
+            setSelectedBins(null)
+          }
+          if (event.shiftKey || event.metaKey || event.ctrlKey) {
+            toggleHistSeries(hitSeries)
+          } else {
+            setSelectedHistSeries(prev => {
+              const prevItems = (prev?.key === key ? prev.items : []).filter(item => validHistSeriesKeys.has(item))
+              if (!clearedOutOfBand && prevItems.length === 1 && prevItems[0] === hitSeries) return null
+              return { key, items: [hitSeries] }
+            })
+          }
+          return
+        }
+        setSelectedHistSeries(null)
+        setSelectedBins(null)
+        setSelectedPercentile(null)
         return
       }
-      const { relX } = hitPlotPosition(event, plotWidth, plotHeight)
-      const bin = binFromRelX(relX)
       setSelectedPercentile(null)
       setSelectedBins(prev => {
         const sameSingle = prev && prev.key === key && prev.range[0] === bin && prev.range[1] === bin
@@ -330,27 +463,148 @@ export default function LatencyDistribution({ testId, population, name, names, g
       })
     }
 
-    if (activeSelectedRange) {
-      const [selStart, selEnd] = activeSelectedRange
+    if (activeSelectedRange || hasSeriesSelection) {
+      const selStart = activeSelectedRange ? activeSelectedRange[0] : 0
+      const selEnd = activeSelectedRange ? activeSelectedRange[1] : counts.length - 1
       let selCount = 0
-      for (let i = selStart; i <= selEnd; i += 1) selCount += counts[i] ?? 0
-      const selPct = histogramSummary.totalCount > 0 ? (selCount / histogramSummary.totalCount) * 100 : 0
+      if (hasSeriesSelection && !activeSelectedRange) {
+        selCount = histogramSummary.totalCount
+      } else if (hasSeriesSelection) {
+        for (const s of resolvedSeries) {
+          if (!selectedHistSet.has(s.key)) continue
+          for (let i = selStart; i <= selEnd; i += 1) selCount += Math.max(0, s.counts[i] ?? 0)
+        }
+      } else {
+        for (let i = selStart; i <= selEnd; i += 1) selCount += counts[i] ?? 0
+      }
+      const activeBinTotal = histogramSummary.bins.reduce((sum, b) => sum + b.count, 0)
+      const overallBinTotal = totalHistogramSummary.bins.reduce((sum, b) => sum + b.count, 0)
+      const denomCount = activeSelectedRange
+        ? (hasSeriesSelection ? activeBinTotal : overallBinTotal)
+        : totalHistogramSummary.totalCount
+      const selPct = denomCount > 0 ? Math.min(100, (selCount / denomCount) * 100) : 0
+      const selectedSeriesList = resolvedSeries.filter(s => selectedHistSet.has(s.key))
+      const seriesLabel = selectedSeriesList.length === 1
+        ? selectedSeriesList[0].fullLabel
+        : `${selectedSeriesList.length} selected (${selectedSeriesList.map(s => s.displayName).join(', ')})`
       selectionFooter = (
         <div className="rr-latency-selection-bar" data-testid="latency-histogram-selection">
           <span>
-            Selected band: <strong>{ms(edges[selStart])}–{ms(edges[selEnd + 1])}</strong> · {selCount.toLocaleString()} sample{selCount === 1 ? '' : 's'} ({selPct.toFixed(1)}%)
+            {hasSeriesSelection && activeSelectedRange ? (
+              <>Selected: <strong>{seriesLabel}</strong> in <strong>{ms(edges[selStart])}–{ms(edges[selEnd + 1])}</strong></>
+            ) : hasSeriesSelection ? (
+              <>Selected: <strong>{seriesLabel}</strong></>
+            ) : (
+              <>Selected band: <strong>{ms(edges[selStart])}–{ms(edges[selEnd + 1])}</strong></>
+            )}{' '}
+            · {selCount.toLocaleString()} sample{selCount === 1 ? '' : 's'} ({selPct.toFixed(1)}%)
+            {isOverSlaSelected && effectiveSlaMs !== undefined && selCount !== histogramSummary.overSlaCount && (
+              <> · {histogramSummary.overSlaCount.toLocaleString()} ({histogramSummary.overSlaPct.toFixed(1)}%) &gt; {ms(effectiveSlaMs)}</>
+            )}
           </span>
           <div className="rr-latency-selection-actions">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSelectedBins(null); setSelectedPercentile(null) }}>Clear selection</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSelectedBins(null); setSelectedPercentile(null); setSelectedHistSeries(null) }}>Clear selection</button>
           </div>
         </div>
       )
     }
 
     description = `${TITLE}: ${sampleText} in ${counts.length} log-spaced bins from ${ms(edges[0])} to ${ms(edges[edges.length - 1])}. ${markText}${limitText}.`
-    exportRows = rows
+    exportRows = isHistogramChart && hasSeriesSelection
+      ? histogramSummary.bins.map(b => ({ lower: b.lowMs, upper: b.highMs, count: b.count }))
+      : rows
     exportColumns = HISTOGRAM_COLUMNS as ChartExportColumn<never>[]
-    chart = <div className="rr-latency-stage">
+    const histogramBarNodes = (() => {
+      const bars: { key: string; layer: number; segCount: number; seriesIdx: number; node: ReactNode }[] = []
+      const layerOf = (isDimmed: boolean, isSelected: boolean, isHovered: boolean) => {
+        if (isDimmed) return isHovered ? 1 : 0
+        if (isHovered) return 4
+        if (isSelected) return 3
+        return 2
+      }
+      rows.forEach((row, index) => {
+        if (row.count <= 0) return
+        const stat = totalHistogramSummary.bins[index]
+        const barX = round(x(row.lower))
+        const barW = Math.max(1, round(x(row.upper) - x(row.lower) - 1))
+        if (!isMultiSeries) {
+          const inSelection = highlightedRange !== null && index >= highlightedRange[0] && index <= highlightedRange[1]
+          const isDimmed = highlightedRange !== null && !inSelection
+          const isHovered = activeHoveredBin === index
+          const classes = ['rr-latency-bar']
+          if (stat?.slaStatus === 'exceeds') classes.push('rr-latency-bar--exceeds')
+          else if (stat?.slaStatus === 'straddles') classes.push('rr-latency-bar--straddles')
+          if (isDimmed) classes.push('rr-latency-bar--dimmed')
+          if (inSelection) classes.push('rr-latency-bar--selected')
+          if (isHovered) classes.push('rr-latency-bar--hovered')
+          bars.push({
+            key: `bin-${index}`,
+            layer: layerOf(isDimmed, inSelection, isHovered),
+            segCount: row.count,
+            seriesIdx: 0,
+            node: (
+              <rect key={index} className={classes.join(' ')} data-bin={index} data-sla-status={stat?.slaStatus ?? 'none'}
+                data-selected={inSelection ? 'true' : undefined}
+                data-dimmed={isDimmed ? 'true' : undefined}
+                x={barX} y={round(y(row.count))} width={barW} height={round(base - y(row.count))}>
+                <title>{`${ms(row.lower)}–${ms(row.upper)}: ${row.count.toLocaleString()}`}</title>
+              </rect>
+            ),
+          })
+          return
+        }
+        const hasAnyFilter = highlightedRange !== null || hasSeriesSelection
+        const inBinSelection = highlightedRange === null || (index >= highlightedRange[0] && index <= highlightedRange[1])
+        resolvedSeries.forEach((s, seriesIdx) => {
+          const segCount = Math.max(0, s.counts[index] ?? 0)
+          if (segCount <= 0) return
+          const yTop = round(y(segCount))
+          const inSeriesSelection = !hasSeriesSelection || selectedHistSet.has(s.key)
+          const isSelected = hasAnyFilter && inBinSelection && inSeriesSelection
+          const isDimmed = hasAnyFilter && !(inBinSelection && inSeriesSelection)
+          const isHoveredSeg = activeHoveredBin === index && (activeHoveredSeries !== null ? activeHoveredSeries === s.key : !isDimmed)
+          const minSegHeight = isSelected ? 2 : 1
+          const segHeight = Math.max(minSegHeight, round(base - yTop))
+          const segY = Math.max(MARGIN.top, round(base - segHeight))
+          const classes = ['rr-latency-bar', 'rr-latency-bar--series']
+          if (isDimmed) classes.push('rr-latency-bar--dimmed')
+          if (isSelected) classes.push('rr-latency-bar--selected')
+          if (isHoveredSeg) classes.push('rr-latency-bar--hovered')
+          bars.push({
+            key: `${index}:${s.key}`,
+            layer: layerOf(isDimmed, isSelected, isHoveredSeg),
+            segCount,
+            seriesIdx,
+            node: (
+              <rect
+                key={`${index}:${s.key}`}
+                className={classes.join(' ')}
+                style={{ fill: s.color }}
+                data-bin={index}
+                data-series={s.key}
+                data-sla-status={stat?.slaStatus ?? 'none'}
+                data-selected={isSelected ? 'true' : undefined}
+                data-dimmed={isDimmed ? 'true' : undefined}
+                x={barX}
+                y={segY}
+                width={barW}
+                height={segHeight}
+              >
+                <title>{`${s.fullLabel} · ${ms(row.lower)}–${ms(row.upper)}: ${segCount.toLocaleString()} / ${row.count.toLocaleString()}`}</title>
+              </rect>
+            ),
+          })
+        })
+      })
+      bars.sort((a, b) => {
+        if (a.layer !== b.layer) return a.layer - b.layer
+        if (a.segCount !== b.segCount) return b.segCount - a.segCount
+        return a.seriesIdx - b.seriesIdx
+      })
+      return bars.map(bar => bar.node)
+    })()
+
+    const stageNode = <div className="rr-latency-stage">
       <svg width={width} height={HEIGHT} role="img" aria-label={description} className="rr-chart-svg">
         {slaX !== undefined && (
           <rect
@@ -361,22 +615,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
             height={plotHeight}
           />
         )}
-        {rows.map((row, index) => {
-          if (row.count <= 0) return null
-          const stat = histogramSummary.bins[index]
-          const inSelection = highlightedRange !== null && index >= highlightedRange[0] && index <= highlightedRange[1]
-          const isHovered = activeHoveredBin === index
-          const classes = ['rr-latency-bar']
-          if (stat?.slaStatus === 'exceeds') classes.push('rr-latency-bar--exceeds')
-          else if (stat?.slaStatus === 'straddles') classes.push('rr-latency-bar--straddles')
-          if (highlightedRange && !inSelection) classes.push('rr-latency-bar--dimmed')
-          if (inSelection) classes.push('rr-latency-bar--selected')
-          if (isHovered) classes.push('rr-latency-bar--hovered')
-          return <rect key={index} className={classes.join(' ')} data-bin={index} data-sla-status={stat?.slaStatus ?? 'none'}
-            x={round(x(row.lower))} y={round(y(row.count))} width={Math.max(1, round(x(row.upper) - x(row.lower) - 1))} height={round(base - y(row.count))}>
-            <title>{`${ms(row.lower)}–${ms(row.upper)}: ${row.count.toLocaleString()}`}</title>
-          </rect>
-        })}
+        <g className="rr-latency-bars">{histogramBarNodes}</g>
         {activeDragRange && (
           <rect
             className="rr-latency-brush"
@@ -396,7 +635,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
             </g>
           </>
         )}
-        {marks.map((mark, index) => {
+        {histogramMarks.map((mark, index) => {
           const markBin = binIndexOf(edges, mark.value)
           const isMarkActive = currentPercentile === mark.p
           return <g key={mark.p} className={isMarkActive ? 'rr-latency-mark rr-latency-mark--active' : 'rr-latency-mark'} data-percentile={mark.p} data-bin={markBin}>
@@ -404,8 +643,8 @@ export default function LatencyDistribution({ testId, population, name, names, g
             <text x={round(x(mark.value)) + 3} y={MARGIN.top + 10 + index * 12}>P{mark.p}</text>
           </g>
         })}
-        {hasLimit && (placement === 'in' && slaX !== undefined
-          ? <g className="rr-latency-limit" data-bin={binIndexOf(edges, slaMs)}>
+        {hasLimit && effectiveSlaMs !== undefined && (placement === 'in' && slaX !== undefined
+          ? <g className="rr-latency-limit" data-bin={binIndexOf(edges, effectiveSlaMs)}>
             <line className="rr-latency-sla-halo" x1={slaX} x2={slaX} y1={MARGIN.top - 2} y2={base} />
             <line className="rr-chart-limit rr-latency-sla-line" x1={slaX} x2={slaX} y1={MARGIN.top - 2} y2={base} />
             <SlaBadge x={Math.max(MARGIN.left, Math.min(MARGIN.left + plotWidth - badgeWidth, round(slaX - badgeWidth / 2)))} y={1} label={slaLabel} />
@@ -414,7 +653,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
           : <text className="rr-chart-tick rr-latency-limit" data-off-scale={placement}
             x={placement === 'above' ? MARGIN.left + plotWidth : MARGIN.left} y={MARGIN.top - 6}
             textAnchor={placement === 'above' ? 'end' : 'start'}>
-            {placement === 'above' ? `Limit ${ms(slaMs)} →` : `← Limit ${ms(slaMs)}`}
+            {placement === 'above' ? `Limit ${ms(effectiveSlaMs)} →` : `← Limit ${ms(effectiveSlaMs)}`}
           </text>)}
         <line className="rr-chart-axis" x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={base} y2={base} />
         <text className="rr-chart-tick" x={MARGIN.left - 4} y={MARGIN.top + 8} textAnchor="end">{countMax.toLocaleString()}</text>
@@ -427,62 +666,145 @@ export default function LatencyDistribution({ testId, population, name, names, g
         className="rr-latency-hit"
         data-testid="latency-histogram-hit"
         style={{ left: MARGIN.left, top: MARGIN.top, width: plotWidth, height: plotHeight }}
-        aria-label="Inspect or drag across histogram response time bins to select a band; press Enter or Space to switch to table view"
+        aria-label={isMultiSeries
+          ? 'Inspect or click bars by transaction or group, or drag across bins; press Enter or Space to switch to table view'
+          : 'Inspect or drag across histogram response time bins to select a band; press Enter or Space to switch to table view'}
         onPointerDown={handleHistogramPointerDown}
         onPointerMove={handleHistogramPointerMove}
         onPointerUp={handleHistogramPointerUp}
-        onPointerCancel={() => {
-          dragBinsRef.current = null
-          setDragBins(null)
-        }}
+        onPointerCancel={clearHistogramDrag}
         onPointerLeave={() => setHoveredBin(null)}
         onMouseLeave={() => setHoveredBin(null)}
         onClick={handleHistogramClick}
       />
-      {hoveredStat && (
-        <div
-          className="rr-latency-tooltip"
-          data-testid="latency-histogram-tooltip"
-          role="tooltip"
-          style={tooltipPlacement((x(hoveredStat.lowMs) + x(hoveredStat.highMs)) / 2, y(hoveredStat.count), width)}
-        >
-          <div className="rr-latency-tooltip-row">
-            <strong>{ms(hoveredStat.lowMs)}–{ms(hoveredStat.highMs)}</strong>
-            <span>{hoveredStat.sharePct.toFixed(1)}%</span>
-          </div>
-          <div className="rr-latency-tooltip-row">
-            <span className="rr-latency-tooltip-meta">Count</span>
-            <span>{hoveredStat.count.toLocaleString()}</span>
-          </div>
-          <div className="rr-latency-tooltip-row">
-            <span className="rr-latency-tooltip-meta">Cumulative</span>
-            <span>{hoveredStat.cumulativePct.toFixed(1)}%</span>
-          </div>
-          {hasLimit && (
+      {hoveredStat && (() => {
+        const contributors = isMultiSeries && activeHoveredBin !== null
+          ? resolvedSeries
+            .map(s => ({
+              series: s,
+              binCount: Math.max(0, s.counts[activeHoveredBin] ?? 0),
+              active: activeHoveredSeries === s.key || selectedHistSet.has(s.key),
+            }))
+            .filter(entry => entry.binCount > 0)
+            .sort((a, b) => {
+              if (a.active !== b.active) return a.active ? -1 : 1
+              return b.binCount - a.binCount
+            })
+            .slice(0, 6)
+          : []
+        const hoveredAnchorCount = isMultiSeries && activeHoveredBin !== null
+          ? Math.min(
+              countMax,
+              Math.max(
+                0,
+                ...(hasSeriesSelection ? resolvedSeries.filter(s => selectedHistSet.has(s.key)) : resolvedSeries)
+                  .map(s => Math.max(0, s.counts[activeHoveredBin] ?? 0)),
+              ),
+            )
+          : hoveredStat.count
+        return (
+          <div
+            className="rr-latency-tooltip"
+            data-testid="latency-histogram-tooltip"
+            role="tooltip"
+            style={tooltipPlacement((x(hoveredStat.lowMs) + x(hoveredStat.highMs)) / 2, y(hoveredAnchorCount), width, contributors.length)}
+          >
             <div className="rr-latency-tooltip-row">
-              <span className="rr-latency-tooltip-meta">SLA ({ms(slaMs)})</span>
-              <span className={hoveredStat.slaStatus === 'within' ? '' : 'rr-latency-tooltip-sla'}>
-                {hoveredStat.slaStatus === 'exceeds' ? 'Exceeds SLA' : hoveredStat.slaStatus === 'straddles' ? 'Straddles SLA' : 'Within SLA'}
-              </span>
+              <strong>{ms(hoveredStat.lowMs)}–{ms(hoveredStat.highMs)}</strong>
+              <span className="rr-latency-tooltip-value">{hoveredStat.sharePct.toFixed(1)}%</span>
             </div>
-          )}
-        </div>
-      )}
+            <div className="rr-latency-tooltip-row">
+              <span className="rr-latency-tooltip-meta">Count</span>
+              <span className="rr-latency-tooltip-value">{hoveredStat.count.toLocaleString()}</span>
+            </div>
+            <div className="rr-latency-tooltip-row">
+              <span className="rr-latency-tooltip-meta">Cumulative</span>
+              <span className="rr-latency-tooltip-value">{hoveredStat.cumulativePct.toFixed(1)}%</span>
+            </div>
+            {hasLimit && effectiveSlaMs !== undefined && (
+              <div className="rr-latency-tooltip-row">
+                <span className="rr-latency-tooltip-meta">SLA ({ms(effectiveSlaMs)})</span>
+                <span className={`rr-latency-tooltip-value${hoveredStat.slaStatus === 'within' ? '' : ' rr-latency-tooltip-sla'}`}>
+                  {hoveredStat.slaStatus === 'exceeds' ? 'Exceeds SLA' : hoveredStat.slaStatus === 'straddles' ? 'Straddles SLA' : 'Within SLA'}
+                </span>
+              </div>
+            )}
+            {contributors.length > 0 && (
+              <div className="rr-latency-tooltip-series">
+                {contributors.map(({ series, binCount }) => {
+                  const active = activeHoveredSeries === series.key || selectedHistSet.has(series.key)
+                  return (
+                    <div key={series.key} className="rr-latency-tooltip-row">
+                      <span className={`rr-latency-tooltip-series-label${active ? ' is-active' : ''}`}>
+                        <span className="rr-latency-tooltip-swatch" style={{ background: series.color }} aria-hidden="true" />
+                        <span className="rr-latency-tooltip-series-text">{series.fullLabel}</span>
+                      </span>
+                      <span className="rr-latency-tooltip-value">{binCount.toLocaleString()}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )
+      })()}
     </div>
+    chart = isMultiSeries ? (
+      <>
+        {stageNode}
+        <ul className="rr-chart-legend rr-heat-legend" aria-label="Transactions and groups">
+          {resolvedSeries.map(series => {
+            const pressed = selectedHistSet.has(series.key)
+            return (
+              <li key={series.key}>
+                <button
+                  type="button"
+                  className={`rr-heat-legend-btn${hasSeriesSelection && !pressed ? ' is-dimmed' : ''}`}
+                  aria-pressed={pressed}
+                  data-hist-series={series.key}
+                  onClick={() => toggleHistSeries(series.key)}
+                >
+                  <span className="rr-chart-swatch" style={{ background: series.color }} aria-hidden="true" />
+                  {series.displayName}
+                  {series.groupLabel && series.groupLabel !== series.displayName ? ` · ${series.groupLabel}` : ''}
+                </button>
+              </li>
+            )
+          })}
+          {hasSeriesSelection && (
+            <li>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  if (activeSelectedPercentile !== null || isOverSlaSelected) {
+                    setSelectedPercentile(null)
+                    setSelectedBins(null)
+                  }
+                  setSelectedHistSeries(null)
+                }}
+              >
+                Clear
+              </button>
+            </li>
+          )}
+        </ul>
+      </>
+    ) : stageNode
     table = <table className="tx-table" data-table-pagination="off">
       <caption className="sr-only">{TITLE}: histogram</caption>
       <thead><tr><th scope="col">Response time</th><th scope="col">Samples</th></tr></thead>
       <tbody>{rows.map((row, index) => <tr key={index}><th scope="row">{ms(row.lower)}–{ms(row.upper)}</th><td>{row.count.toLocaleString()}</td></tr>)}</tbody>
     </table>
   } else if (view === 'curve') {
-    const values = [...curve.map(point => point.ms).filter(value => value > 0), ...(hasLimit ? [slaMs] : [])]
+    const values = [...curve.map(point => point.ms).filter(value => value > 0), ...(limitSlaMs !== undefined ? [limitSlaMs] : [])]
     // An all-zero curve with no limit still has a scale to draw its axis on.
     const [lo, hi] = logDomain(values.length ? Math.min(...values) : 1, values.length ? Math.max(...values) : 10)
     const y = logScale(lo, hi, base, MARGIN.top)
     const xMax = Math.max(3, ...curve.map(point => ninesOf(point.p)))
     const x = (p: number) => MARGIN.left + (ninesOf(p) / xMax) * plotWidth
-    const slaY = hasLimit ? round(y(slaMs)) : undefined
-    const slaLabel = hasLimit ? `SLA ${ms(slaMs)}` : ''
+    const slaY = limitSlaMs !== undefined ? round(y(limitSlaMs)) : undefined
+    const slaLabel = limitSlaMs !== undefined ? `SLA ${ms(limitSlaMs)}` : ''
     const badgeWidth = Math.max(66, Math.round(slaLabel.length * 6.4 + 14))
     const hoveredPoint = activeHoveredCurveIdx !== null ? curve[activeHoveredCurveIdx] : undefined
 
@@ -559,11 +881,11 @@ export default function LatencyDistribution({ testId, population, name, names, g
               <span>Top {(100 - hoveredPoint.p).toFixed(hoveredPoint.p >= 99 ? 2 : 1)}%</span>
             </div>
           )}
-          {hasLimit && (
+          {limitSlaMs !== undefined && (
             <div className="rr-latency-tooltip-row">
-              <span className="rr-latency-tooltip-meta">SLA ({ms(slaMs)})</span>
-              <span className={hoveredPoint.ms > slaMs ? 'rr-latency-tooltip-sla' : ''}>
-                {hoveredPoint.ms > slaMs ? 'Exceeds SLA' : 'Within SLA'}
+              <span className="rr-latency-tooltip-meta">SLA ({ms(limitSlaMs)})</span>
+              <span className={hoveredPoint.ms > limitSlaMs ? 'rr-latency-tooltip-sla' : ''}>
+                {hoveredPoint.ms > limitSlaMs ? 'Exceeds SLA' : 'Within SLA'}
               </span>
             </div>
           )}
@@ -592,15 +914,15 @@ export default function LatencyDistribution({ testId, population, name, names, g
       return [{ column: column.column, x: midX, y: y(column.p95Ms), p95Ms: column.p95Ms }]
     })
     const p95Line = linePath(columns.map((column: HeatmapColumnSummary) => [x((Date.parse(column.timeStart) + Date.parse(column.timeEnd)) / 2), column.p95Ms === undefined ? null : y(column.p95Ms)]))
-    const placement = hasLimit ? limitPlacement(slaMs, edges[0], edges[edges.length - 1]) : undefined
-    const slaY = hasLimit && placement === 'in' ? round(y(slaMs)) : undefined
-    const slaLabel = hasLimit ? `SLA ${ms(slaMs)}` : ''
+    const placement = limitSlaMs !== undefined ? limitPlacement(limitSlaMs, edges[0], edges[edges.length - 1]) : undefined
+    const slaY = limitSlaMs !== undefined && placement === 'in' ? round(y(limitSlaMs)) : undefined
+    const slaLabel = limitSlaMs !== undefined ? `SLA ${ms(limitSlaMs)}` : ''
     const badgeWidth = Math.max(66, Math.round(slaLabel.length * 6.4 + 14))
 
     const validSeriesKeys = new Set([
       ...legend.map(step => `colour:${step.colour}`),
       'p95',
-      ...(hasLimit ? ['sla'] : []),
+      ...(limitSlaMs !== undefined ? ['sla'] : []),
     ])
     const activeHeatItems = (selectedHeatSeries?.key === key ? selectedHeatSeries.items : []).filter(item => validSeriesKeys.has(item))
     const selectedHeatSet = new Set(activeHeatItems)
@@ -806,7 +1128,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
               <circle key={pt.column} className="rr-latency-p95-point" cx={round(pt.x)} cy={round(pt.y)} r="3" />
             ))}
           </g>
-          {hasLimit && (placement === 'in' && slaY !== undefined
+          {limitSlaMs !== undefined && (placement === 'in' && slaY !== undefined
             ? <g
               className={[
                 'rr-latency-limit',
@@ -834,7 +1156,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
               textAnchor="end"
               y={placement === 'above' ? MARGIN.top - 2 : base - 4}
             >
-              {placement === 'above' ? `Limit ${ms(slaMs)} ↑` : `Limit ${ms(slaMs)} ↓`}
+              {placement === 'above' ? `Limit ${ms(limitSlaMs)} ↑` : `Limit ${ms(limitSlaMs)} ↓`}
             </text>)}
           {hoveredCellTarget && hoveredRowLo !== undefined && hoveredRowHi !== undefined && (
             <>
@@ -914,11 +1236,11 @@ export default function LatencyDistribution({ testId, population, name, names, g
                   <span className="rr-latency-tooltip-meta">Slice P50 / P95</span>
                   <span>{ms(hoveredColSummary.p50Ms)} / {ms(hoveredColSummary.p95Ms)}</span>
                 </div>
-                {hasLimit && hoveredColSummary.p95Ms !== undefined && (
+                {limitSlaMs !== undefined && hoveredColSummary.p95Ms !== undefined && (
                   <div className="rr-latency-tooltip-row">
-                    <span className="rr-latency-tooltip-meta">SLA ({ms(slaMs)})</span>
-                    <span className={hoveredColSummary.p95Ms > slaMs ? 'rr-latency-tooltip-sla' : ''}>
-                      {hoveredColSummary.p95Ms > slaMs ? 'Above SLA' : 'Within SLA'}
+                    <span className="rr-latency-tooltip-meta">SLA ({ms(limitSlaMs)})</span>
+                    <span className={hoveredColSummary.p95Ms > limitSlaMs ? 'rr-latency-tooltip-sla' : ''}>
+                      {hoveredColSummary.p95Ms > limitSlaMs ? 'Above SLA' : 'Within SLA'}
                     </span>
                   </div>
                 )}
@@ -945,18 +1267,18 @@ export default function LatencyDistribution({ testId, population, name, names, g
                   <span className="rr-latency-tooltip-meta">Slice count</span>
                   <span>{hoveredColSummary.count.toLocaleString()}</span>
                 </div>
-                {hasLimit && (
+                {limitSlaMs !== undefined && (
                   <div className="rr-latency-tooltip-row">
-                    <span className="rr-latency-tooltip-meta">SLA ({ms(slaMs)})</span>
-                    <span className={hoveredColSummary.p95Ms > slaMs ? 'rr-latency-tooltip-sla' : ''}>
-                      {hoveredColSummary.p95Ms > slaMs ? 'Above SLA' : 'Within SLA'}
+                    <span className="rr-latency-tooltip-meta">SLA ({ms(limitSlaMs)})</span>
+                    <span className={hoveredColSummary.p95Ms > limitSlaMs ? 'rr-latency-tooltip-sla' : ''}>
+                      {hoveredColSummary.p95Ms > limitSlaMs ? 'Above SLA' : 'Within SLA'}
                     </span>
                   </div>
                 )}
               </div>
             )
           }
-          if (activeHoveredHeat.kind === 'sla' && slaY !== undefined && typeof slaMs === 'number') {
+          if (activeHoveredHeat.kind === 'sla' && slaY !== undefined && limitSlaMs !== undefined) {
             return (
               <div
                 className="rr-latency-tooltip"
@@ -966,7 +1288,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
               >
                 <div className="rr-latency-tooltip-row">
                   <strong>{sliceLabel}</strong>
-                  <span className="rr-latency-tooltip-sla">SLA {ms(slaMs)}</span>
+                  <span className="rr-latency-tooltip-sla">SLA {ms(limitSlaMs)}</span>
                 </div>
                 <div className="rr-latency-tooltip-row">
                   <span className="rr-latency-tooltip-meta">Slice P95</span>
@@ -979,8 +1301,8 @@ export default function LatencyDistribution({ testId, population, name, names, g
                 {hoveredColSummary.p95Ms !== undefined && (
                   <div className="rr-latency-tooltip-row">
                     <span className="rr-latency-tooltip-meta">Status</span>
-                    <span className={hoveredColSummary.p95Ms > slaMs ? 'rr-latency-tooltip-sla' : ''}>
-                      {hoveredColSummary.p95Ms > slaMs ? 'Above SLA' : 'Within SLA'}
+                    <span className={hoveredColSummary.p95Ms > limitSlaMs ? 'rr-latency-tooltip-sla' : ''}>
+                      {hoveredColSummary.p95Ms > limitSlaMs ? 'Above SLA' : 'Within SLA'}
                     </span>
                   </div>
                 )}
@@ -1021,7 +1343,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
             P95 of each column
           </button>
         </li>
-        {hasLimit && (
+        {limitSlaMs !== undefined && (
           <li>
             <button
               type="button"
@@ -1031,7 +1353,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
               onClick={() => toggleHeatSeries('sla')}
             >
               <span className="rr-latency-limit-swatch" aria-hidden="true" />
-              SLA limit {ms(slaMs)}
+              SLA limit {ms(limitSlaMs)}
             </button>
           </li>
         )}
@@ -1072,11 +1394,11 @@ export default function LatencyDistribution({ testId, population, name, names, g
   }
 
   const toggleOverSlaPill = () => {
-    if (!histogramSummary || histogramSummary.bins.length === 0) return
-    const firstBreach = histogramSummary.bins.findIndex(b => b.slaStatus === 'straddles' || b.slaStatus === 'exceeds')
+    if (!activeHistogramSummary || activeHistogramSummary.bins.length === 0 || activeHistogramSummary.overSlaCount <= 0) return
+    const firstBreach = activeFirstBreach
     if (firstBreach < 0) return
-    const lastBin = histogramSummary.bins.length - 1
-    if (activeSelectedRange && activeSelectedRange[0] === firstBreach && activeSelectedRange[1] === lastBin) {
+    const lastBin = activeHistogramSummary.bins.length - 1
+    if (isOverSlaSelected) {
       setSelectedBins(null)
       setSelectedPercentile(null)
       return
@@ -1090,18 +1412,18 @@ export default function LatencyDistribution({ testId, population, name, names, g
       rows={exportRows as never[]} columns={exportColumns} allowSVG={!asTable}>
       <div className="rr-chart-toolbar">
         {views.length > 1 && <div className="rr-chart-switch" role="group" aria-label="Latency view">
-          {views.map(item => <button key={item} type="button" className="btn btn-ghost btn-sm" aria-pressed={item === view} onClick={() => setChosen(item)}>{VIEW_LABELS[item]}</button>)}
+          {views.map(item => <button key={item} type="button" className="btn btn-ghost btn-sm" aria-pressed={item === view} onClick={() => { clearHistogramDrag(); setChosen(item) }}>{VIEW_LABELS[item]}</button>)}
         </div>}
         {view === 'histogram' && !asTable && (
           <button type="button" className="btn btn-ghost btn-sm" aria-pressed={showCumulative} onClick={() => setShowCumulative(value => !value)}>
             Cumulative %
           </button>
         )}
-        <ChartTableToggle asTable={asTable} onToggle={() => setAsTable(value => !value)} />
+        <ChartTableToggle asTable={asTable} onToggle={() => { clearHistogramDrag(); setAsTable(value => !value) }} />
       </div>
       <div className="rr-chart-muted rr-latency-summary">
         <span>{sampleText}</span>
-        {view === 'histogram' && !asTable && marks.map(mark => {
+        {isHistogramChart && histogramMarks.map(mark => {
           const bin = data.histogram ? binIndexOf(data.histogram.edges_ms, mark.value) : -1
           const pressed = bin >= 0 && activeSelectedPercentile === mark.p && activeSelectedRange?.[0] === bin && activeSelectedRange?.[1] === bin
           return (
@@ -1118,28 +1440,26 @@ export default function LatencyDistribution({ testId, population, name, names, g
             </button>
           )
         })}
-        {view !== 'histogram' && markText && <span>· {markText}</span>}
-        {view === 'histogram' && !asTable && hasLimit && histogramSummary && (
+        {!isHistogramChart && markText && <span>· {markText}</span>}
+        {isHistogramChart && hasLimit && activeHistogramSummary && (
           <button
             type="button"
-            className="rr-latency-stat-pill rr-latency-stat-pill--breach"
-            aria-pressed={(() => {
-              const firstBreach = histogramSummary.bins.findIndex(b => b.slaStatus === 'straddles' || b.slaStatus === 'exceeds')
-              return firstBreach >= 0 && activeSelectedRange?.[0] === firstBreach && activeSelectedRange?.[1] === histogramSummary.bins.length - 1
-            })()}
+            className={`rr-latency-stat-pill${activeHistogramSummary.overSlaCount > 0 ? ' rr-latency-stat-pill--breach' : ''}`}
+            aria-pressed={isOverSlaSelected}
+            disabled={activeFirstBreach < 0 || activeHistogramSummary.overSlaCount <= 0}
             onClick={toggleOverSlaPill}
           >
-            Over SLA {histogramSummary.overSlaCount.toLocaleString()} ({histogramSummary.overSlaPct.toFixed(1)}%)
+            Over SLA {activeHistogramSummary.overSlaCount.toLocaleString()} ({activeHistogramSummary.overSlaPct.toFixed(1)}%)
           </button>
         )}
-        {(view !== 'histogram' || asTable) && hasLimit && <span>· Limit {ms(slaMs)}</span>}
+        {!isHistogramChart && viewHasLimit && <span>· Limit {ms(viewSlaMs)}</span>}
       </div>
       {asTable ? <div className="table-viewport-wrap">{table}</div> : <div ref={wrapRef}>{chart}</div>}
       {!asTable && selectionFooter}
       {view !== 'heatmap' && !asTable && <ul className="rr-chart-legend" aria-label="Marks">
         {view === 'histogram' && <li><span className="rr-latency-mark-swatch" aria-hidden="true" />P50, P95, P99</li>}
         {view === 'histogram' && showCumulative && <li><span className="rr-latency-cdf-swatch" aria-hidden="true" />Cumulative %</li>}
-        {hasLimit && <li><span className="rr-latency-limit-swatch" aria-hidden="true" />SLA limit {ms(slaMs)}</li>}
+        {viewHasLimit && <li><span className="rr-latency-limit-swatch" aria-hidden="true" />SLA limit {ms(viewSlaMs)}</li>}
       </ul>}
       {captions.map(caption => <p key={caption} className="rr-chart-muted rr-latency-caption">{caption}</p>)}
     </ExportableChart>

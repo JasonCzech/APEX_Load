@@ -6,7 +6,9 @@ import type { ArchiveLatencyDistribution } from '../../../types/latencyDistribut
 import { RUN_START_MS, SLA_MS } from './__fixtures__/csi2611'
 import { buttonByText, click, mount, unmountAll } from './__fixtures__/mount'
 import LatencyDistribution from './LatencyDistribution'
-import { binIndexOf, columnPercentile, coverageText, heatLegend, heatLevel, heatmapColumns, HEAT_COLOURS, histogramBinStats, latencyViews, logScale } from './latencyDistributionModel'
+import {
+  binIndexOf, columnPercentile, coverageText, heatLegend, heatLevel, heatmapColumns, HEAT_COLOURS, histogramBinStats, hitHistogramSeriesAt, latencyViews, logScale, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
+} from './latencyDistributionModel'
 
 async function pointer(target: Element, type: string, clientX: number, clientY = 50) {
   await act(async () => {
@@ -14,8 +16,12 @@ async function pointer(target: Element, type: string, clientX: number, clientY =
   })
 }
 
-const mocks = vi.hoisted(() => ({ get: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), downloads: [] as Array<{ blob: Blob; filename: string }> }))
 vi.mock('../../../hooks/useApi', () => ({ useApi: () => ({ getTestArchiveLatencyDistribution: mocks.get }) }))
+vi.mock('../../../utils/fileUtils', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../utils/fileUtils')>(),
+  downloadBlob: vi.fn(async (blob: Blob, filename: string) => { mocks.downloads.push({ blob, filename }); return 'saved' as const }),
+}))
 
 /** Log-spaced edges from 100 ms to 3,200 ms: 100, 200, 400 … 3,200. */
 const EDGES = [100, 200, 400, 800, 1600, 3200]
@@ -46,7 +52,7 @@ async function settle() {
   await act(async () => { await Promise.resolve() })
 }
 
-beforeEach(() => { mocks.get.mockReset() })
+beforeEach(() => { mocks.get.mockReset(); mocks.downloads.length = 0 })
 afterEach(unmountAll)
 
 describe('latencyDistributionModel', () => {
@@ -143,6 +149,8 @@ describe('LatencyDistribution', () => {
     const limit = container.querySelector('.rr-latency-limit')!
     expect(limit.getAttribute('data-off-scale')).toBe('above')
     expect(limit.textContent).toBe('Limit 5,000 ms →')
+    const offScaleOverSla = buttonByText(container, 'Over SLA 0 (0.0%)')! as HTMLButtonElement
+    expect(offScaleOverSla.disabled).toBe(true)
   })
 
   it('draws an all-zero curve without breaking its scale', async () => {
@@ -211,6 +219,11 @@ describe('LatencyDistribution', () => {
     const straddleSummary = histogramBinStats([100, 200, 1000, 2000], [100, 400, 100], 600)
     expect(straddleSummary.bins.map(b => b.slaStatus)).toEqual(['within', 'straddles', 'exceeds'])
     expect(straddleSummary.overSlaCount).toBe(300)
+    expect(straddleSummary.overSlaPct).toBeCloseTo(50, 2)
+
+    const exactOverride = histogramBinStats([100, 200, 1000, 2000], [100, 400, 100], 600, 265)
+    expect(exactOverride.overSlaCount).toBe(265)
+    expect(exactOverride.overSlaPct).toBeCloseTo(44.167, 2)
 
     const cols = heatmapColumns(distribution().heatmap)
     expect(cols[0].p50Ms).toBeGreaterThan(100)
@@ -450,5 +463,471 @@ describe('LatencyDistribution', () => {
     await pointer(hit, 'pointercancel', 320)
     await pointer(hit, 'pointerup', 320)
     expect(container.querySelector('[data-testid="latency-histogram-selection"]')).toBeNull()
+  })
+
+  it('resolves series colors/groups cleanly and hit-tests stacked bar segments in model helpers', () => {
+    const resolved = resolveHistogramSeries(
+      {
+        edges_ms: EDGES,
+        counts: [20, 180, 560, 200, 40],
+        series: [
+          { name: 'Checkout', group: 'WebGroup', count: 600, counts: [10, 100, 340, 120, 30] },
+          { name: 'Login', count: 350, counts: [10, 80, 200, 50, 10] },
+          { name: 'Other', is_other: true, count: 50, counts: [0, 0, 20, 30, 0] },
+        ],
+      },
+      [
+        { name: 'Login', displayName: 'Sign In', groups: ['AuthGroup', 'MobileGroup'], color: 'var(--chart-4)' },
+      ],
+    )
+    expect(resolved.map(s => [s.key, s.displayName, s.groupLabel, s.color])).toEqual([
+      ['Checkout', 'Checkout', 'WebGroup', 'var(--chart-1)'],
+      ['Login', 'Sign In', '2 groups', 'var(--chart-4)'],
+      ['__other__', 'Other', undefined, 'var(--text-muted)'],
+    ])
+
+    // Overlaid baseline-anchored bars in bin 2 (plotHeight=158, countMax=600):
+    // Checkout=340 (topRelY=68.5), Login=200 (topRelY=105.3), Other=20 (topRelY=152.7).
+    expect(hitHistogramSeriesAt(2, 155, 158, 600, resolved)).toBe('__other__')
+    expect(hitHistogramSeriesAt(2, 120, 158, 600, resolved)).toBe('Login')
+    expect(hitHistogramSeriesAt(2, 80, 158, 600, resolved)).toBe('Checkout')
+    // When Checkout is selected, it stays in front and wins hits across its full height.
+    expect(hitHistogramSeriesAt(2, 155, 158, 600, resolved, new Set(['Checkout']))).toBe('Checkout')
+    // Far above tallest bar returns null.
+    expect(hitHistogramSeriesAt(2, 0, 158, 600, resolved)).toBeNull()
+
+    // Raw "__other__" and explicit is_other entries coalesce into a single "__other__" key.
+    const coalesced = resolveHistogramSeries({
+      edges_ms: EDGES,
+      counts: [10, 20, 30, 10, 5],
+      series: [
+        { name: 'Checkout', count: 45, over_sla_count: 5, counts: [10, 10, 20, 5, 0] },
+        { name: '__other__', count: 15, over_sla_count: 3, counts: [0, 5, 5, 5, 0] },
+        { name: 'Other', is_other: true, count: 15, over_sla_count: 2, counts: [0, 5, 5, 0, 5] },
+      ],
+    })
+    expect(coalesced.map(s => [s.key, s.displayName, s.count, s.overSlaCount, s.counts])).toEqual([
+      ['Checkout', 'Checkout', 45, 5, [10, 10, 20, 5, 0]],
+      ['__other__', 'Other', 30, 5, [0, 10, 10, 5, 5]],
+    ])
+  })
+
+  it('colors overlaid baseline-anchored bars per transaction/group, highlights clicked group in front, and dims others', async () => {
+    mocks.get.mockResolvedValue(
+      distribution({
+        count: 1030,
+        histogram: {
+          edges_ms: EDGES,
+          counts: [50, 180, 560, 200, 40],
+          series: [
+            { name: 'Checkout', group: 'Storefront', count: 620, counts: [10, 100, 340, 140, 30] },
+            { name: 'Login', group: 'Identity', count: 410, counts: [40, 80, 220, 60, 10] },
+          ],
+        },
+      }),
+    )
+    const container = await mount(
+      <LatencyDistribution
+        testId="run-1"
+        population="transaction"
+        slaMs={SLA_MS}
+        runStartMs={RUN_START_MS}
+        itemsMeta={[
+          { name: 'Checkout', displayName: 'Checkout', groups: ['Storefront'], color: 'var(--chart-1)' },
+          { name: 'Login', displayName: 'Login', groups: ['Identity'], color: 'var(--chart-2)' },
+        ]}
+      />,
+    )
+    await settle()
+
+    const checkoutSegs = Array.from(container.querySelectorAll<SVGRectElement>('rect[data-series="Checkout"]'))
+    const loginSegs = Array.from(container.querySelectorAll<SVGRectElement>('rect[data-series="Login"]'))
+    expect(checkoutSegs).toHaveLength(5)
+    expect(loginSegs).toHaveLength(5)
+    expect(checkoutSegs[0].style.fill).toBe('var(--chart-1)')
+    expect(loginSegs[0].style.fill).toBe('var(--chart-2)')
+    // Every overlaid bar sits on the X-axis baseline (y + height === 176).
+    expect([...checkoutSegs, ...loginSegs].every(el => Math.abs(Number(el.getAttribute('y')) + Number(el.getAttribute('height')) - 176) < 0.5)).toBe(true)
+    expect(container.querySelectorAll('.rr-latency-bar--dimmed')).toHaveLength(0)
+
+    const legend = container.querySelector('[aria-label="Transactions and groups"]')
+    expect(legend?.textContent).toContain('Checkout · Storefront')
+    expect(legend?.textContent).toContain('Login · Identity')
+
+    // Click exposed upper part of Checkout bar on bin 2 (340 > 220): Checkout highlights, Login dims.
+    const hit = container.querySelector('[data-testid="latency-histogram-hit"]')!
+    const segCheckoutBin2 = container.querySelector<SVGRectElement>('rect[data-bin="2"][data-series="Checkout"]')!
+    const clickTopOf = async (seg: SVGRectElement) => {
+      const cx = Number(seg.getAttribute('x')) - 52 + Number(seg.getAttribute('width')) / 2
+      const cy = Number(seg.getAttribute('y')) - 18 + Math.min(4, Number(seg.getAttribute('height')) / 2)
+      await pointer(hit, 'click', cx, cy)
+    }
+
+    await clickTopOf(segCheckoutBin2)
+    expect(checkoutSegs.every(el => el.getAttribute('data-selected') === 'true')).toBe(true)
+    expect(loginSegs.every(el => el.getAttribute('data-dimmed') === 'true' && el.classList.contains('rr-latency-bar--dimmed'))).toBe(true)
+    expect(container.querySelector('[data-testid="latency-histogram-selection"]')?.textContent).toContain('Checkout (Storefront)')
+
+    // Hovering bin 2 shows per-series breakdown in tooltip.
+    const binX = Number(segCheckoutBin2.getAttribute('x')) - 52 + Number(segCheckoutBin2.getAttribute('width')) / 2
+    const binY = Number(segCheckoutBin2.getAttribute('y')) - 18 + 4
+    await pointer(hit, 'pointermove', binX, binY)
+    const tip = container.querySelector('[data-testid="latency-histogram-tooltip"]')
+    expect(tip?.textContent).toContain('Checkout (Storefront)')
+    expect(tip?.textContent).toContain('340')
+    expect(tip?.textContent).toContain('Login (Identity)')
+    expect(tip?.textContent).toContain('220')
+
+    // Clicking exposed Login bar in bin 0 (40 > 10) switches focus from Checkout to Login.
+    const segLoginBin0 = container.querySelector<SVGRectElement>('rect[data-bin="0"][data-series="Login"]')!
+    await clickTopOf(segLoginBin0)
+    expect(loginSegs.every(el => el.getAttribute('data-selected') === 'true')).toBe(true)
+    expect(checkoutSegs.every(el => el.getAttribute('data-dimmed') === 'true')).toBe(true)
+    expect(container.querySelector('[data-testid="latency-histogram-selection"]')?.textContent).toContain('Login (Identity)')
+
+    // Clicking a legend pill adds Checkout back for multi-select; Clear removes selection & dimming.
+    const checkoutPill = container.querySelector<HTMLButtonElement>('button[data-hist-series="Checkout"]')!
+    await click(checkoutPill)
+    expect(checkoutPill.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelectorAll('.rr-latency-bar--dimmed')).toHaveLength(0)
+
+    await click(buttonByText(container, 'Clear selection')!)
+    expect(container.querySelector('[data-testid="latency-histogram-selection"]')).toBeNull()
+    expect(container.querySelectorAll('.rr-latency-bar--dimmed')).toHaveLength(0)
+  })
+
+  it('keeps selected green series anchored to baseline in front of taller blue left-tail bars, wraps tooltip, and switches P50/P95/P99', async () => {
+    const longSecondSeries = 'Login_POST_https_csi_perf_t3_test_att_com_38443_Services_InquireDispatchWorkOrderList'
+    const overallCurve = [
+      { p: 50, ms: 320 },
+      { p: 90, ms: 690 },
+      { p: 95, ms: 820 },
+      { p: 99, ms: 1350 },
+    ]
+    const resolvedForModel = resolveHistogramSeries(
+      {
+        edges_ms: [50, ...EDGES],
+        counts: [470, 602, 1434, 150, 50, 8],
+        series: [
+          { name: 'Checkout', group: 'Storefront', count: 1094, p50_ms: 180, p95_ms: 410, p99_ms: 690, counts: [470, 470, 100, 40, 11, 3] },
+          { name: longSecondSeries, group: '2611+IDWOL', count: 1620, p50_ms: 360, p95_ms: 880, p99_ms: 1420, counts: [0, 132, 1334, 110, 39, 5] },
+          { name: 'Search', group: 'Catalog', count: 100, counts: [0, 50, 50, 0, 0, 0] },
+        ],
+      },
+    )
+    const overallMarks = [{ p: 50 as const, value: 320 }, { p: 95 as const, value: 820 }, { p: 99 as const, value: 1350 }]
+    // Single series exact quantiles:
+    expect(resolveHistogramMarks(overallMarks, [50, ...EDGES], resolvedForModel, new Set(['Checkout']))).toEqual([
+      { p: 50, value: 180 },
+      { p: 95, value: 410 },
+      { p: 99, value: 690 },
+    ])
+    // Single series without precomputed quantiles falls back to bin interpolation:
+    const searchMarks = resolveHistogramMarks(overallMarks, [50, ...EDGES], resolvedForModel, new Set(['Search']))
+    expect(searchMarks.map(m => m.p)).toEqual([50, 95, 99])
+    expect(searchMarks[0].value).toBeGreaterThanOrEqual(199)
+    expect(searchMarks[0].value).toBeLessThanOrEqual(201)
+    // Multi-series subset interpolates combined counts; all or none falls back to overall marks:
+    expect(resolveHistogramMarks(overallMarks, [50, ...EDGES], resolvedForModel, new Set(['Checkout', 'Search'])).map(m => m.p)).toEqual([50, 95, 99])
+    expect(resolveHistogramMarks(overallMarks, [50, ...EDGES], resolvedForModel, new Set())).toEqual(overallMarks)
+    expect(resolveHistogramMarks(overallMarks, [50, ...EDGES], resolvedForModel, new Set(['Checkout', longSecondSeries, 'Search']))).toEqual(overallMarks)
+
+    mocks.get.mockResolvedValue(
+      distribution({
+        count: 2714,
+        over_sla_count: 90,
+        percentile_curve: overallCurve,
+        histogram: {
+          edges_ms: [50, ...EDGES],
+          counts: [470, 602, 1434, 150, 50, 8],
+          series: [
+            { name: 'Checkout', group: 'Storefront', count: 1094, over_sla_count: 14, p50_ms: 180, p95_ms: 410, p99_ms: 690, counts: [470, 470, 100, 40, 11, 3] },
+            { name: longSecondSeries, group: '2611+IDWOL', count: 1620, over_sla_count: 76, p50_ms: 360, p95_ms: 880, p99_ms: 1420, counts: [0, 132, 1334, 110, 39, 5] },
+          ],
+        },
+      }),
+    )
+    const container = await mount(
+      <LatencyDistribution
+        testId="run-1"
+        population="transaction"
+        slaMs={SLA_MS}
+        runStartMs={RUN_START_MS}
+        itemsMeta={[
+          { name: 'Checkout', displayName: 'Checkout', groups: ['Storefront'], color: 'var(--chart-1)' },
+          { name: longSecondSeries, displayName: longSecondSeries, groups: ['2611+IDWOL'], color: 'var(--chart-2)' },
+        ]}
+      />,
+    )
+    await settle()
+
+    // Unfiltered summary shows overall samples, P50/P95/P99, and Over SLA.
+    expect(container.querySelector('.rr-latency-summary')?.textContent).toContain('2,714 samples')
+    expect(buttonByText(container, 'Over SLA 90 (3.3%)')).not.toBeUndefined()
+    expect(buttonByText(container, 'P50 320 ms')).not.toBeUndefined()
+    expect(buttonByText(container, 'P95 820 ms')).not.toBeUndefined()
+    expect(buttonByText(container, 'P99 1,350 ms')).not.toBeUndefined()
+
+    // Click exposed upper part of second (green) series in bin 2 (1334 > 100), leaving bin 1's shorter left-side green bar (132 < 470) in front of dimmed blue.
+    const hit = container.querySelector('[data-testid="latency-histogram-hit"]')!
+    const segGreenBin2 = container.querySelector<SVGRectElement>(`rect[data-bin="2"][data-series="${longSecondSeries}"]`)!
+    const cx = Number(segGreenBin2.getAttribute('x')) - 52 + Number(segGreenBin2.getAttribute('width')) / 2
+    const cy = Number(segGreenBin2.getAttribute('y')) - 18 + 4
+    await pointer(hit, 'click', cx, cy)
+
+    // Summary pills, sample count, Over SLA pill, and SVG mark bins now display the second series's own values.
+    expect(container.querySelector('.rr-latency-summary')?.textContent).toContain('1,620 samples')
+    expect(buttonByText(container, 'Over SLA 76 (4.7%)')).not.toBeUndefined()
+    expect(buttonByText(container, 'Over SLA 90 (3.3%)')).toBeUndefined()
+    expect(buttonByText(container, 'P50 360 ms')).not.toBeUndefined()
+    expect(buttonByText(container, 'P95 880 ms')).not.toBeUndefined()
+    expect(buttonByText(container, 'P99 1,420 ms')).not.toBeUndefined()
+    expect(buttonByText(container, 'P95 820 ms')).toBeUndefined()
+    expect(container.querySelector('.rr-latency-mark[data-percentile="50"]')?.getAttribute('data-bin')).toBe('2')
+    expect(container.querySelector('.rr-latency-mark[data-percentile="95"]')?.getAttribute('data-bin')).toBe('4')
+    expect(container.querySelector('.rr-latency-mark[data-percentile="99"]')?.getAttribute('data-bin')).toBe('4')
+
+    // Left-side green bar on bin 1 (count=132 behind blue=470 in value) MUST sit at baseline y+h===176 and strictly AFTER all dimmed blue bars in SVG DOM order.
+    const greenBin1 = container.querySelector<SVGRectElement>(`rect[data-bin="1"][data-series="${longSecondSeries}"]`)!
+    expect(greenBin1.getAttribute('data-selected')).toBe('true')
+    expect(Math.abs(Number(greenBin1.getAttribute('y')) + Number(greenBin1.getAttribute('height')) - 176)).toBeLessThan(0.5)
+
+    const allBars = Array.from(container.querySelectorAll<SVGRectElement>('g.rr-latency-bars rect.rr-latency-bar'))
+    const lastDimmedIdx = allBars.reduce((acc, el, idx) => (el.getAttribute('data-dimmed') === 'true' ? idx : acc), -1)
+    const firstSelectedIdx = allBars.findIndex(el => el.getAttribute('data-series') === longSecondSeries && el.getAttribute('data-selected') === 'true')
+    expect(lastDimmedIdx).toBeGreaterThanOrEqual(0)
+    expect(firstSelectedIdx).toBeGreaterThan(lastDimmedIdx)
+
+    // Hovering bin 1 (where dimmed Checkout is taller at 470) keeps Checkout dimmed and behind greenBin1 in DOM order.
+    const segBlueBin1 = container.querySelector<SVGRectElement>('rect[data-bin="1"][data-series="Checkout"]')!
+    const hx = Number(segBlueBin1.getAttribute('x')) - 52 + Number(segBlueBin1.getAttribute('width')) / 2
+    const hy = Number(segBlueBin1.getAttribute('y')) - 18 + 4
+    await pointer(hit, 'pointermove', hx, hy)
+
+    expect(segBlueBin1.classList.contains('rr-latency-bar--dimmed')).toBe(true)
+    const afterHoverBars = Array.from(container.querySelectorAll<SVGRectElement>('g.rr-latency-bars rect.rr-latency-bar'))
+    const maxDimmedAfterHover = afterHoverBars.reduce((acc, el, idx) => (el.getAttribute('data-dimmed') === 'true' ? idx : acc), -1)
+    const minSelectedAfterHover = afterHoverBars.findIndex(el => el.getAttribute('data-series') === longSecondSeries && el.getAttribute('data-selected') === 'true')
+    expect(minSelectedAfterHover).toBeGreaterThan(maxDimmedAfterHover)
+
+    const tip = container.querySelector<HTMLElement>('[data-testid="latency-histogram-tooltip"]')!
+    expect(tip).not.toBeNull()
+    const seriesTexts = Array.from(tip.querySelectorAll('.rr-latency-tooltip-series-text')).map(el => el.textContent)
+    expect(seriesTexts).toContain(`${longSecondSeries} (2611+IDWOL)`)
+
+    // Clearing selection restores overall P50/P95/P99, samples, and Over SLA.
+    await click(buttonByText(container, 'Clear selection')!)
+    expect(container.querySelector('.rr-latency-summary')?.textContent).toContain('2,714 samples')
+    expect(buttonByText(container, 'Over SLA 90 (3.3%)')).not.toBeUndefined()
+    expect(buttonByText(container, 'P50 320 ms')).not.toBeUndefined()
+    expect(buttonByText(container, 'P95 820 ms')).not.toBeUndefined()
+    expect(buttonByText(container, 'P99 1,350 ms')).not.toBeUndefined()
+  })
+
+  it('scopes per-series slaMs and reverts consistently in table view, pins active contributors across >6 series, and clamps right-edge clicks', async () => {
+    const seriesList = Array.from({ length: 7 }, (_, i) => ({
+      name: `Tx_${i}`,
+      group: `G${i}`,
+      count: (7 - i) * 20,
+      over_sla_count: i === 6 ? 5 : 2,
+      p50_ms: 250 + i * 20,
+      p95_ms: 480 + i * 40,
+      p99_ms: 700 + i * 60,
+      counts: [0, 0, (7 - i) * 20, 0, 0],
+    }))
+    const totalCount = seriesList.reduce((sum, s) => sum + s.count, 0)
+    mocks.get.mockResolvedValue(
+      distribution({
+        count: totalCount,
+        over_sla_count: 17,
+        histogram: {
+          edges_ms: EDGES,
+          counts: [0, 0, totalCount, 0, 0],
+          series: seriesList,
+        },
+        percentile_curve: [
+          { p: 50, ms: 300 },
+          { p: 95, ms: 620 },
+          { p: 99, ms: 880 },
+        ],
+      }),
+    )
+    const container = await mount(
+      <LatencyDistribution
+        testId="run-1"
+        population="transaction"
+        slaMs={800}
+        runStartMs={RUN_START_MS}
+        itemsMeta={seriesList.map((s, i) => ({
+          name: s.name,
+          displayName: s.name,
+          groups: [s.group],
+          color: `var(--chart-${(i % 8) + 1})`,
+          ...(s.name === 'Tx_6' ? { slaMs: 300 } : {}),
+        }))}
+      />,
+    )
+    await settle()
+
+    // Select lowest-count series Tx_6 via legend pill: overrides Limit to 300 ms and pins Tx_6 into tooltip despite 6 taller series.
+    await click(container.querySelector<HTMLButtonElement>('button[data-hist-series="Tx_6"]')!)
+    expect(container.querySelector('.rr-latency-summary')?.textContent).toContain('20 samples')
+    expect(container.querySelector('[aria-label="Marks"]')?.textContent).toContain('SLA limit 300 ms')
+
+    const hit = container.querySelector<HTMLButtonElement>('[data-testid="latency-histogram-hit"]')!
+    const segBin2 = container.querySelector<SVGRectElement>('rect[data-bin="2"][data-series="Tx_6"]')!
+    const bx = Number(segBin2.getAttribute('x')) - 52 + Number(segBin2.getAttribute('width')) / 2
+    const by = Number(segBin2.getAttribute('y')) - 18 + 4
+    await pointer(hit, 'pointermove', bx, by)
+    const tip = container.querySelector<HTMLElement>('[data-testid="latency-histogram-tooltip"]')!
+    const tipLabels = Array.from(tip.querySelectorAll('.rr-latency-tooltip-series-text')).map(el => el.textContent)
+    expect(tipLabels).toHaveLength(6)
+    expect(tipLabels[0]).toBe('Tx_6 (G6)')
+
+    // Chart-mode CSV exports the selected series (20 samples), whereas table-mode CSV exports whole-run rows.
+    const csvSampleSum = async () => {
+      await click(container.querySelector('button[aria-label="Export Latency distribution data as CSV"]')!)
+      const last = mocks.downloads[mocks.downloads.length - 1]
+      const text = await last.blob.text()
+      return text.trim().split('\n').slice(1).reduce((sum, line) => sum + Number(line.split(',')[2].replace(/"/g, '').trim()), 0)
+    }
+    expect(await csvSampleSum()).toBe(20)
+
+    // Switching to table view reverts sample count, Limit, CSV export, and summary marks cleanly to whole-run table scope.
+    await click(buttonByText(container, 'View as table')!)
+    expect(await csvSampleSum()).toBe(totalCount)
+    const summaryText = container.querySelector('.rr-latency-summary')?.textContent ?? ''
+    expect(summaryText).toContain(`${totalCount} samples`)
+    expect(summaryText).toContain('P50 300 ms')
+    expect(summaryText).toContain('P95 620 ms')
+    expect(summaryText).toContain('P99 880 ms')
+    expect(summaryText).not.toContain('P95 720 ms')
+    expect(summaryText).toContain('Limit 800 ms')
+    expect(summaryText).not.toContain('Limit 300 ms')
+
+    // Returning to chart view restores Tx_6 scoping; clicking Tx_6's P95 then Legend Clear clears stale percentile & band state.
+    const tableToggle = buttonByText(container, 'View as table')!
+    expect(tableToggle.getAttribute('aria-pressed')).toBe('true')
+    await click(tableToggle)
+    expect(container.querySelector('.rr-latency-summary')?.textContent).toContain('20 samples')
+    await click(buttonByText(container, 'P95 720 ms')!)
+    expect(container.querySelector('.rr-latency-mark--active')?.getAttribute('data-percentile')).toBe('95')
+    expect(container.querySelector('[data-testid="latency-histogram-selection"]')).not.toBeNull()
+    const legendClear = buttonByText(container.querySelector('[aria-label="Transactions and groups"]')!, 'Clear')!
+    await click(legendClear)
+    expect(container.querySelector('.rr-latency-mark--active')).toBeNull()
+    expect(container.querySelector('[data-testid="latency-histogram-selection"]')).toBeNull()
+
+    // Clicking/dragging at the rightmost plot edge clamps to the final bin and never exceeds 100.0%.
+    const hitBtn = container.querySelector<HTMLButtonElement>('[data-testid="latency-histogram-hit"]')!
+    const rightEdgeX = Number.parseFloat(hitBtn.style.width || '548') + 200
+    await pointer(hitBtn, 'pointermove', rightEdgeX, 50)
+    expect(container.querySelector('[data-testid="latency-histogram-tooltip"]')?.textContent).toContain('1,600 ms–3,200 ms')
+    await pointer(hitBtn, 'pointerdown', 0, 50)
+    await pointer(hitBtn, 'pointermove', rightEdgeX, 50)
+    await pointer(hitBtn, 'pointerup', rightEdgeX, 50)
+    const selectionText = container.querySelector('[data-testid="latency-histogram-selection"]')?.textContent ?? ''
+    expect(selectionText).toContain('100 ms–3,200 ms')
+    expect(selectionText).toContain('samples (100.0%)')
+    expect(selectionText).not.toContain('NaN')
+
+    // Narrow containers (< 372 px) keep tooltips anchored cleanly inside [6px, containerWidth - 6px].
+    expect(tooltipPlacement(200, 60, 280)).toMatchObject({ left: 6, maxWidth: 268 })
+    expect(tooltipPlacement(80, 60, 280)).toMatchObject({ right: 6, maxWidth: 268 })
+    expect(tooltipPlacement(400, 60, 640)).toMatchObject({ maxWidth: 320 })
+
+    // In-scale SLA with 0 breaching samples disables Over SLA 0 (0.0%) instead of selecting empty/within-SLA bins.
+    mocks.get.mockResolvedValue(
+      distribution({
+        count: 650,
+        over_sla_count: 50,
+        histogram: {
+          edges_ms: EDGES,
+          counts: [100, 200, 300, 50, 0],
+          series: [
+            { name: 'FastTx', count: 450, over_sla_count: 0, counts: [100, 200, 150, 0, 0] },
+            { name: 'SlowTx', count: 200, over_sla_count: 50, counts: [0, 0, 150, 50, 0] },
+          ],
+        },
+      }),
+    )
+    const fastContainer = await mount(<LatencyDistribution testId="run-fast" population="transaction" slaMs={750} runStartMs={RUN_START_MS} />)
+    await settle()
+    const overallOverBtn = buttonByText(fastContainer, 'Over SLA 50 (7.7%)')! as HTMLButtonElement
+    expect(overallOverBtn.disabled).toBe(false)
+    await click(overallOverBtn)
+    expect(overallOverBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(fastContainer.querySelector('[data-testid="latency-histogram-selection"]')?.textContent).toContain('Selected band:')
+    await click(fastContainer.querySelector<HTMLButtonElement>('button[data-hist-series="FastTx"]')!)
+    const fastOverBtn = buttonByText(fastContainer, 'Over SLA 0 (0.0%)')! as HTMLButtonElement
+    expect(fastOverBtn.disabled).toBe(true)
+    expect(fastOverBtn.getAttribute('aria-pressed')).toBe('false')
+    await click(fastOverBtn)
+    // Switching from overall Over SLA to FastTx clears the breach band and leaves Over SLA 0 disabled.
+    const fastSelectionText = fastContainer.querySelector('[data-testid="latency-histogram-selection"]')?.textContent ?? ''
+    expect(fastSelectionText).toContain('450 samples')
+    expect(fastSelectionText).not.toContain(' in ')
+
+    // Dragging a manual brush [0, 1] then plain-clicking SlowTx outside [0, 1] clears the band instead of leaving SlowTx dimmed.
+    await click(buttonByText(fastContainer, 'Clear selection')!)
+    const fastHit = fastContainer.querySelector<HTMLButtonElement>('[data-testid="latency-histogram-hit"]')!
+    const xOf = (rect: SVGRectElement) => Number(rect.getAttribute('x')) - 52 + Number(rect.getAttribute('width')) / 2
+    const yOf = (rect: SVGRectElement) => Number(rect.getAttribute('y')) - 18 + Math.min(4, Number(rect.getAttribute('height')) / 2)
+    const fastBin0 = fastContainer.querySelector<SVGRectElement>('rect[data-bin="0"][data-series="FastTx"]')!
+    const fastBin1 = fastContainer.querySelector<SVGRectElement>('rect[data-bin="1"][data-series="FastTx"]')!
+    await pointer(fastHit, 'pointerdown', xOf(fastBin0), 50)
+    await pointer(fastHit, 'pointermove', xOf(fastBin1), 50)
+    await pointer(fastHit, 'pointerup', xOf(fastBin1), 50)
+    await pointer(fastHit, 'click', xOf(fastBin1), 50)
+    const slowBin3Before = fastContainer.querySelector<SVGRectElement>('rect[data-bin="3"][data-series="SlowTx"]')!
+    expect(slowBin3Before.getAttribute('data-dimmed')).toBe('true')
+    await pointer(fastHit, 'click', xOf(slowBin3Before), yOf(slowBin3Before))
+    const slowBin3After = fastContainer.querySelector<SVGRectElement>('rect[data-bin="3"][data-series="SlowTx"]')!
+    expect(slowBin3After.getAttribute('data-selected')).toBe('true')
+    expect(slowBin3After.getAttribute('data-dimmed')).toBeNull()
+    const slowSelText = fastContainer.querySelector('[data-testid="latency-histogram-selection"]')?.textContent ?? ''
+    expect(slowSelText).toContain('200 samples')
+    expect(slowSelText).not.toContain(' in ')
+
+    // Dragging [0, 1] then toggling SlowTx from the legend clears the disjoint [0, 1] band rather than leaving all bars dimmed.
+    await click(buttonByText(fastContainer, 'Clear selection')!)
+    await pointer(fastHit, 'pointerdown', xOf(fastBin0), 50)
+    await pointer(fastHit, 'pointermove', xOf(fastBin1), 50)
+    await pointer(fastHit, 'pointerup', xOf(fastBin1), 50)
+    // Keyboard Enter/Space (detail: 0) right after a drag without trailing click still switches to table view cleanly.
+    await click(fastHit, { detail: 0 })
+    const fastTableToggle = buttonByText(fastContainer, 'View as table')!
+    expect(fastTableToggle.getAttribute('aria-pressed')).toBe('true')
+    await click(fastTableToggle)
+    await click(fastContainer.querySelector<HTMLButtonElement>('button[data-hist-series="SlowTx"]')!)
+    const legendSlowText = fastContainer.querySelector('[data-testid="latency-histogram-selection"]')?.textContent ?? ''
+    expect(legendSlowText).toContain('200 samples')
+    expect(legendSlowText).not.toContain(' in ')
+
+    // Toggling the last selected series off via legend pill preserves an overlapping manual [0, 1] band selection.
+    await click(buttonByText(fastContainer, 'Clear selection')!)
+    const freshFastHit = fastContainer.querySelector<HTMLButtonElement>('[data-testid="latency-histogram-hit"]')!
+    await pointer(freshFastHit, 'pointerdown', xOf(fastBin0), 50)
+    await pointer(freshFastHit, 'pointermove', xOf(fastBin1), 50)
+    await pointer(freshFastHit, 'pointerup', xOf(fastBin1), 50)
+    await click(fastContainer.querySelector<HTMLButtonElement>('button[data-hist-series="FastTx"]')!)
+    expect(fastContainer.querySelector('[data-testid="latency-histogram-selection"]')?.textContent).toContain('FastTx')
+    await click(fastContainer.querySelector<HTMLButtonElement>('button[data-hist-series="FastTx"]')!)
+    const preservedBandText = fastContainer.querySelector('[data-testid="latency-histogram-selection"]')?.textContent ?? ''
+    expect(preservedBandText).toContain('Selected band:')
+    expect(preservedBandText).toContain('300 samples')
+
+    // Switching to table view mid-drag (before pointerup) clears drag state so returning to histogram does not leave a stuck brush.
+    await click(buttonByText(fastContainer, 'Clear selection')!)
+    const hitMidDrag = fastContainer.querySelector<HTMLButtonElement>('[data-testid="latency-histogram-hit"]')!
+    await pointer(hitMidDrag, 'pointerdown', xOf(fastBin0), 50)
+    await pointer(hitMidDrag, 'pointermove', xOf(fastBin1), 50)
+    expect(fastContainer.querySelector('.rr-latency-brush')).not.toBeNull()
+    await click(buttonByText(fastContainer, 'View as table')!)
+    await click(buttonByText(fastContainer, 'View as table')!)
+    expect(fastContainer.querySelector('.rr-latency-brush')).toBeNull()
+    const slowBin3AfterToggle = fastContainer.querySelector<SVGRectElement>('rect[data-bin="3"][data-series="SlowTx"]')!
+    await pointer(fastContainer.querySelector<HTMLButtonElement>('[data-testid="latency-histogram-hit"]')!, 'pointermove', xOf(slowBin3AfterToggle), 50)
+    expect(fastContainer.querySelector('.rr-latency-brush')).toBeNull()
   })
 })

@@ -99564,6 +99564,7 @@ export interface operations {
         "group"?: string;
         "name"?: Array<string>;
         "population"?: string;
+        "sla_ms"?: string;
         "to"?: string;
         "vuser_group"?: Array<string>;
         "vusers_max"?: number;
@@ -99589,10 +99590,23 @@ export interface operations {
             "histogram"?: ({
               "counts": Array<number>;
               "edges_ms": Array<number>;
+              "series"?: Array<{
+                "count": number;
+                "counts": Array<number>;
+                "errors"?: number;
+                "group"?: string;
+                "is_other"?: boolean;
+                "name": string;
+                "over_sla_count"?: (number) | null;
+                "p50_ms"?: (number) | null;
+                "p95_ms"?: (number) | null;
+                "p99_ms"?: (number) | null;
+              }>;
             }) | null;
             "incomplete"?: boolean;
             "intervals": number;
             "name"?: string;
+            "over_sla_count"?: (number) | null;
             "percentile_curve": Array<{
               "ms": number;
               "p": number;

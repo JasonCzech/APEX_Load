@@ -537919,6 +537919,48 @@ paths:
                         items:
                           type: number
                           format: double
+                      series:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            count:
+                              type: integer
+                              format: int64
+                            counts:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
+                            errors:
+                              type: integer
+                              format: int64
+                            group:
+                              type: string
+                            is_other:
+                              type: boolean
+                            name:
+                              type: string
+                            over_sla_count:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            p50_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                            p95_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                            p99_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                          required:
+                            - count
+                            - counts
+                            - name
                     required:
                       - counts
                       - edges_ms
@@ -537930,6 +537972,10 @@ paths:
                     format: int64
                   name:
                     type: string
+                  over_sla_count:
+                    type: integer
+                    format: int64
+                    nullable: true
                   percentile_curve:
                     type: array
                     items:
@@ -538033,6 +538079,12 @@ paths:
             items:
               type: string
         - name: population
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: sla_ms
           in: query
           description: Handler-defined query parameter.
           required: false
