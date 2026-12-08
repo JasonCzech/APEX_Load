@@ -34,7 +34,7 @@ import { isReportLens, type ReportLens } from '../appRouting'
 import { useApi } from '../hooks/useApi'
 import { useDatasetApi } from '../hooks/api/useDatasetApi'
 import type { ReportAnnotations, RunArchiveErrorPattern, RunArchiveLoadLevelSummary, RunArchiveReport, TestSummary } from '../types'
-import type { ArchiveLatencyDistribution } from '../types/latencyDistribution'
+import type { ArchiveLatencyDistribution, LatencyDistributionItemMeta } from '../types/latencyDistribution'
 import type { IterationReplayTarget } from '../types/iterationReplay'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
 import { getErrorMessage } from '../utils/errorUtils'
@@ -995,6 +995,22 @@ export default function RunReportPage({
       : test?.groups
     return Object.fromEntries((groups ?? []).map(group => [group.name, group.resolved_transaction_sla ?? null]))
   }, [scopedReport?.manifest?.provenance?.groups, test?.groups])
+
+  const distributionItemsMeta = useMemo<LatencyDistributionItemMeta[]>(() => {
+    const byName = new Map(catalogItems.map(item => [item.name, item]))
+    const slaResults = scopedReport?.transaction_response_time_sla_results
+    return timelineFilterTransactions.map((itemName, index) => {
+      const catalog = byName.get(itemName)
+      const itemSla = resolveTransactionSlaTooltipSummary(itemName, slaPoliciesByGroup, slaResults)?.thresholdMs
+      return {
+        name: itemName,
+        displayName: catalog?.displayName || itemName,
+        groups: catalog?.groups,
+        color: `var(--chart-${(index % 8) + 1})`,
+        ...(typeof itemSla === 'number' && Number.isFinite(itemSla) && itemSla > 0 ? { slaMs: itemSla } : {}),
+      }
+    })
+  }, [catalogItems, scopedReport?.transaction_response_time_sla_results, slaPoliciesByGroup, timelineFilterTransactions])
 
   // The headline tiles count script transactions when they are collapsed: the
   // archive's script-only totals. A baseline without them has no like figure.
@@ -2146,6 +2162,7 @@ export default function RunReportPage({
                   <LatencyDistribution
                     testId={testId}
                     population={distributionPopulation}
+                    itemsMeta={distributionItemsMeta}
                     name={selectedItems.length === 1 ? selectedItems[0] : undefined}
                     names={selectedItems.length > 1 ? selectedItems : undefined}
                     from={eventWindow?.from}

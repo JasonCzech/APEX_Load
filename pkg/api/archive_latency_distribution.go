@@ -21,6 +21,9 @@ const (
 	latencyDistributionMaxBins        = 60
 	latencyDistributionMaxTimeColumns = 120
 	latencyDistributionMaxLatencyRows = 40
+	// latencyDistributionMaxSeries caps per-transaction series returned on a histogram,
+	// folding any tail items into an "Other" series so bin totals reconcile exactly.
+	latencyDistributionMaxSeries = 12
 	// latencyDistributionMaxNames bounds the distinct transaction and request
 	// names one request tracks while it chooses what to merge.
 	latencyDistributionMaxNames = 10_000
@@ -66,6 +69,9 @@ type ArchiveLatencyDistribution struct {
 	// Count and Errors are the attempts the distribution describes.
 	Count  int64 `json:"count"`
 	Errors int64 `json:"errors"`
+	// OverSlaCount is populated when the caller specifies sla_ms > 0: the number
+	// of samples whose merged distribution duration exceeds sla_ms.
+	OverSlaCount *int64 `json:"over_sla_count,omitempty"`
 	// Intervals is how many archived intervals contributed; for a group,
 	// which is read from the archived rows, how many time columns did.
 	Intervals int `json:"intervals"`
@@ -93,8 +99,24 @@ type ArchiveLatencyDistribution struct {
 
 // LatencyHistogram has len(EdgesMs) == len(Counts)+1 log-spaced edges.
 type LatencyHistogram struct {
-	EdgesMs []float64 `json:"edges_ms"`
-	Counts  []int64   `json:"counts"`
+	EdgesMs []float64                `json:"edges_ms"`
+	Counts  []int64                  `json:"counts"`
+	Series  []LatencyHistogramSeries `json:"series,omitempty"`
+}
+
+// LatencyHistogramSeries breaks down one transaction or action across the
+// parent LatencyHistogram's bins so each bin's series counts sum to Counts[b].
+type LatencyHistogramSeries struct {
+	Name         string   `json:"name"`
+	Group        string   `json:"group,omitempty"`
+	IsOther      bool     `json:"is_other,omitempty"`
+	Count        int64    `json:"count"`
+	Errors       int64    `json:"errors,omitempty"`
+	OverSlaCount *int64   `json:"over_sla_count,omitempty"`
+	P50Ms        *float64 `json:"p50_ms,omitempty"`
+	P95Ms        *float64 `json:"p95_ms,omitempty"`
+	P99Ms        *float64 `json:"p99_ms,omitempty"`
+	Counts       []int64  `json:"counts"`
 }
 
 // LatencyPercentilePoint is one percentile (P, 0-100) of the window.
@@ -123,6 +145,7 @@ type latencyDistributionQuery struct {
 	scope      archiveIntervalScope
 	matcher    *archiveIntervalMatcher
 	bins       int
+	slaMs      float64
 }
 
 func (q latencyDistributionQuery) inWindow(at time.Time) bool {
@@ -198,13 +221,50 @@ func (s *Server) handleGetRunArchiveLatencyDistribution(w http.ResponseWriter, r
 		return
 	}
 	// The run report, once cached (the page requests it first), holds the
-	// exact count of every scope. It is only read when cached: rebuilding a
-	// whole report for a chart is not worth it, so a miss leaves the
-	// coverage unstated.
+	// exact count of every scope and single-group ownership of transactions.
+	cachedReport := s.archiveReadCaches().reports.peek(runArchiveReportCacheKey(record))
 	if query.from.IsZero() && query.to.IsZero() && !query.scope.hasVUsersFilter() && out.UnavailableReason == "" {
-		applyLatencyCoverage(out, s.archiveReadCaches().reports.peek(runArchiveReportCacheKey(record)), query)
+		applyLatencyCoverage(out, cachedReport, query)
 	}
+	applyLatencySeriesGroups(out, cachedReport, query)
 	writeJSON(w, http.StatusOK, out)
+}
+
+func applyLatencySeriesGroups(out *ArchiveLatencyDistribution, report *RunArchiveReport, query latencyDistributionQuery) {
+	if out == nil || out.Histogram == nil || len(out.Histogram.Series) == 0 || report == nil || query.group != "" {
+		return
+	}
+	pop := latencyPopulationTransaction
+	if query.population == latencyPopulationAction {
+		pop = latencyPopulationAction
+	}
+	breakdown := report.GroupBreakdown[pop]
+	if len(breakdown) == 0 {
+		return
+	}
+	for i := range out.Histogram.Series {
+		s := &out.Histogram.Series[i]
+		if s.IsOther || s.Name == "" {
+			continue
+		}
+		owner := ""
+		seen := false
+		multi := false
+		for gName, gb := range breakdown {
+			if item, ok := gb.Items[s.Name]; ok && item.Transactions > 0 {
+				if !seen {
+					owner = gName
+					seen = true
+				} else if owner != gName {
+					multi = true
+					break
+				}
+			}
+		}
+		if !multi && owner != "" {
+			s.Group = owner
+		}
+	}
 }
 
 // applyLatencyCoverage compares the distribution's count with the report's
@@ -340,6 +400,13 @@ func parseLatencyDistributionQuery(r *http.Request) (latencyDistributionQuery, s
 		}
 		query.bins = parsed
 	}
+	if raw := strings.TrimSpace(values.Get("sla_ms")); raw != "" {
+		parsed, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed <= 0 {
+			return query, "invalid sla_ms: want positive finite milliseconds"
+		}
+		query.slaMs = parsed
+	}
 	return query, ""
 }
 
@@ -356,6 +423,7 @@ type latencyDistributionLine struct {
 // latencyKeyFacts is what the first pass learns about one name.
 type latencyKeyFacts struct {
 	mergeable, sketch, digest, scalar, rows int
+	sketchSamples, digestSamples            int64
 }
 
 var errLatencyDistributionNames = errors.New("archive latency distributions exceed the name limit")
@@ -469,9 +537,11 @@ func buildArchiveLatencyDistribution(ctx context.Context, record *storage.RunArc
 				f.mergeable++
 				if hasSketch {
 					f.sketch++
+					f.sketchSamples += metric.Count
 				}
 				if hasDigest {
 					f.digest++
+					f.digestSamples += metric.Count
 				}
 				if metric.PercentileQuality == intervalPercentileRows {
 					f.rows++
@@ -564,6 +634,89 @@ func buildArchiveLatencyDistribution(ctx context.Context, record *storage.RunArc
 		out.Quality = latencyQualityRows
 	}
 
+	// Build ordered per-name series accumulators (capped at latencyDistributionMaxSeries).
+	var orderedSeries []*latencySeriesAcc
+	var seriesByName map[string]*latencySeriesAcc
+	if mode != latencyQualityScalar {
+		type seriesCandidate struct {
+			name    string
+			samples int64
+		}
+		var otherAcc *latencySeriesAcc
+		var overflowSamples int64
+		candidateSet := make(map[string]int64, len(facts))
+		for name, f := range facts {
+			if !selected(name) {
+				continue
+			}
+			var samples int64
+			if mode == latencyQualityDigest {
+				samples = f.digestSamples
+			} else {
+				samples = f.sketchSamples
+			}
+			if samples <= 0 {
+				continue
+			}
+			if name == latencyOverflowKey {
+				overflowSamples += samples
+				continue
+			}
+			candidateSet[name] = samples
+		}
+		if overflowSamples > 0 {
+			otherAcc = &latencySeriesAcc{name: "Other", isOther: true}
+		}
+		var orderedNames []string
+		if len(query.names) > 0 {
+			for _, name := range query.names {
+				if candidateSet[name] > 0 {
+					orderedNames = append(orderedNames, name)
+				}
+			}
+		} else {
+			cands := make([]seriesCandidate, 0, len(candidateSet))
+			for name, samples := range candidateSet {
+				cands = append(cands, seriesCandidate{name: name, samples: samples})
+			}
+			sort.Slice(cands, func(i, j int) bool {
+				if cands[i].samples != cands[j].samples {
+					return cands[i].samples > cands[j].samples
+				}
+				return cands[i].name < cands[j].name
+			})
+			orderedNames = make([]string, len(cands))
+			for i, c := range cands {
+				orderedNames[i] = c.name
+			}
+		}
+		if len(orderedNames) > 0 || otherAcc != nil {
+			seriesByName = make(map[string]*latencySeriesAcc, len(orderedNames)+1)
+			limit := len(orderedNames)
+			if len(orderedNames) > latencyDistributionMaxSeries || (otherAcc != nil && len(orderedNames) >= latencyDistributionMaxSeries) {
+				limit = latencyDistributionMaxSeries - 1
+				if otherAcc == nil {
+					otherAcc = &latencySeriesAcc{name: "Other", isOther: true}
+				}
+			}
+			for i, name := range orderedNames {
+				if i < limit {
+					acc := &latencySeriesAcc{name: name}
+					orderedSeries = append(orderedSeries, acc)
+					seriesByName[name] = acc
+				} else {
+					seriesByName[name] = otherAcc
+				}
+			}
+			if otherAcc != nil {
+				if overflowSamples > 0 {
+					seriesByName[latencyOverflowKey] = otherAcc
+				}
+				orderedSeries = append(orderedSeries, otherAcc)
+			}
+		}
+	}
+
 	// Pass 2: merge the selected distributions, overall and per time column.
 	columns := newLatencyColumns(start, last, window)
 	var scalar latencyScalarAccumulator
@@ -592,6 +745,10 @@ func buildArchiveLatencyDistribution(ctx context.Context, record *storage.RunArc
 				scalar.add(metric)
 			} else if !columns.mergeMetric(columns.midpoint(at, line.WindowSeconds), metric, mode) {
 				continue
+			} else if acc := seriesByName[name]; acc != nil {
+				acc.merge.mergeMetric(metric, mode)
+				acc.count += metric.Count
+				acc.errors += metric.Errors
 			}
 			out.Count += metric.Count
 			out.Errors += metric.Errors
@@ -615,7 +772,7 @@ func buildArchiveLatencyDistribution(ctx context.Context, record *storage.RunArc
 		}
 		return out, nil
 	}
-	columns.finish(out, query.bins)
+	columns.finish(out, query.bins, orderedSeries, query.slaMs)
 	return out, nil
 }
 
@@ -670,10 +827,10 @@ func (m *latencyMerge) boundsMs() (float64, float64) {
 	return 0, 0
 }
 
-// binCounts spreads the distribution over log-spaced edges. A sketch places
-// each bucket's count at the bucket's value (within its relative accuracy); a
-// digest places each centroid's weight at its mean.
-func (m *latencyMerge) binCounts(edges []float64) []int64 {
+// rawBinWeights spreads the distribution over log-spaced edges without rounding.
+// A sketch places each bucket's count at the bucket's value; a digest places
+// each centroid's weight at its mean.
+func (m *latencyMerge) rawBinWeights(edges []float64) []float64 {
 	bins := len(edges) - 1
 	weights := make([]float64, bins)
 	if m.sketch != nil && m.sketch.Count() > 0 {
@@ -690,8 +847,51 @@ func (m *latencyMerge) binCounts(edges []float64) []int64 {
 			weights[latencyBinIndex(edges, centroid.Mean/float64(time.Millisecond))] += centroid.Weight
 		}
 	}
-	counts := make([]int64, bins)
-	// Round cumulatively so the counts add up to the rounded total.
+	return weights
+}
+
+// rawCountAboveMs counts samples strictly exceeding thresholdMs inside the merged distribution.
+func (m *latencyMerge) rawCountAboveMs(thresholdMs float64) float64 {
+	if thresholdMs <= 0 {
+		return 0
+	}
+	thresholdNs := thresholdMs * float64(time.Millisecond)
+	var over float64
+	if m.sketch != nil && m.sketch.Count() > 0 {
+		snapshot := m.sketch.Snapshot()
+		gamma := (1 + engine.DurationSketchRelativeAccuracy) / (1 - engine.DurationSketchRelativeAccuracy)
+		for _, bin := range snapshot.Bins {
+			value := 2 * math.Pow(gamma, float64(bin.Index)) / (1 + gamma)
+			value = math.Min(snapshot.Max, math.Max(snapshot.Min, value))
+			if value > thresholdNs {
+				over += float64(bin.Count)
+			}
+		}
+		return over
+	}
+	if m.digest != nil && m.digest.Count() > 0 {
+		for _, centroid := range m.digest.Snapshot().Centroids {
+			if centroid.Mean > thresholdNs {
+				over += centroid.Weight
+			}
+		}
+	}
+	return over
+}
+
+func (m *latencyMerge) countAboveMs(thresholdMs float64) int64 {
+	total := m.count()
+	if total <= 0 || thresholdMs <= 0 {
+		return 0
+	}
+	rounded := int64(math.Round(m.rawCountAboveMs(thresholdMs)))
+	return min(max(rounded, 0), total)
+}
+
+// binCounts rounds rawBinWeights cumulatively so the counts add up to the rounded total.
+func (m *latencyMerge) binCounts(edges []float64) []int64 {
+	weights := m.rawBinWeights(edges)
+	counts := make([]int64, len(weights))
 	var cumulative float64
 	var assigned int64
 	for i, weight := range weights {
@@ -701,6 +901,319 @@ func (m *latencyMerge) binCounts(edges []float64) []int64 {
 		assigned = next
 	}
 	return counts
+}
+
+func (m *latencyMerge) mergeMetric(metric IntervalDistributionMetric, mode string) bool {
+	if mode == latencyQualityDigest {
+		if engine.ValidateDurationDigest(metric.DurationDigest, metric.Count) != nil {
+			return false
+		}
+		if m.digest == nil {
+			m.digest = engine.NewTDigest(intervalDistributionCompression)
+		}
+		m.digest.Merge(engine.NewTDigestFromSnapshot(*metric.DurationDigest))
+		return true
+	}
+	sketch := engine.DurationSketchForCount(metric.DurationSketch, metric.Count)
+	if sketch == nil {
+		return false
+	}
+	if m.sketch == nil {
+		m.sketch = engine.NewDurationSketch()
+	}
+	m.sketch.Merge(sketch)
+	return true
+}
+
+func (m *latencyMerge) addValue(ns float64) {
+	if m.sketch == nil {
+		m.sketch = engine.NewDurationSketch()
+	}
+	m.sketch.Add(ns)
+}
+
+func (m *latencyMerge) mergeFrom(other *latencyMerge) {
+	if other == nil {
+		return
+	}
+	if other.sketch != nil && other.sketch.Count() > 0 {
+		if m.sketch == nil {
+			m.sketch = engine.NewDurationSketch()
+		}
+		m.sketch.Merge(other.sketch)
+	}
+	if other.digest != nil && other.digest.Count() > 0 {
+		if m.digest == nil {
+			m.digest = engine.NewTDigest(intervalDistributionCompression)
+		}
+		m.digest.Merge(other.digest)
+	}
+}
+
+type latencySeriesAcc struct {
+	name    string
+	group   string
+	isOther bool
+	count   int64
+	errors  int64
+	merge   latencyMerge
+}
+
+func seriesQuantiles(acc *latencySeriesAcc) (*float64, *float64, *float64) {
+	if acc == nil || acc.merge.count() <= 0 {
+		return nil, nil, nil
+	}
+	p50 := roundLatencyMs(acc.merge.quantileMs(0.50))
+	p95 := roundLatencyMs(acc.merge.quantileMs(0.95))
+	p99 := roundLatencyMs(acc.merge.quantileMs(0.99))
+	return &p50, &p95, &p99
+}
+
+// reconcileHistogramSeriesCounts spreads each bin's integer total across active
+// series using Hamilton's largest-remainder apportionment so every bin sums
+// identically to totalCounts[b] (and similarly reconciles OverSlaCount when provided).
+func reconcileHistogramSeriesCounts(totalCounts []int64, series []*latencySeriesAcc, edges []float64, totalOverSla *int64, slaMs float64) []LatencyHistogramSeries {
+	active := make([]*latencySeriesAcc, 0, len(series))
+	for _, acc := range series {
+		if acc != nil && acc.count > 0 {
+			active = append(active, acc)
+		}
+	}
+	if len(active) == 0 {
+		return nil
+	}
+	if len(active) == 1 {
+		p50, p95, p99 := seriesQuantiles(active[0])
+		var overPtr *int64
+		if totalOverSla != nil && slaMs > 0 {
+			v := min(max(*totalOverSla, 0), active[0].count)
+			overPtr = &v
+		}
+		return []LatencyHistogramSeries{{
+			Name:         active[0].name,
+			Group:        active[0].group,
+			IsOther:      active[0].isOther,
+			Count:        active[0].count,
+			Errors:       active[0].errors,
+			OverSlaCount: overPtr,
+			P50Ms:        p50,
+			P95Ms:        p95,
+			P99Ms:        p99,
+			Counts:       append([]int64(nil), totalCounts...),
+		}}
+	}
+	bins := len(totalCounts)
+	rawWeights := make([][]float64, len(active))
+	expectedCounts := make([][]float64, len(active))
+	outCounts := make([][]int64, len(active))
+	for sIdx, acc := range active {
+		rawWeights[sIdx] = acc.merge.rawBinWeights(edges)
+		expectedCounts[sIdx] = make([]float64, bins)
+		outCounts[sIdx] = make([]int64, bins)
+	}
+	type binShare struct {
+		idx    int
+		rem    float64
+		weight float64
+	}
+	shares := make([]binShare, len(active))
+	var totalBinSum int64
+	for b := 0; b < bins; b++ {
+		target := totalCounts[b]
+		totalBinSum += target
+		if target <= 0 {
+			continue
+		}
+		var weightSum float64
+		for sIdx := range active {
+			w := math.Max(0, rawWeights[sIdx][b])
+			weightSum += w
+			shares[sIdx] = binShare{idx: sIdx, weight: w}
+		}
+		if weightSum <= 0 {
+			for sIdx, acc := range active {
+				w := float64(acc.count)
+				weightSum += w
+				shares[sIdx].weight = w
+			}
+		}
+		var assigned int64
+		for sIdx := range active {
+			exact := float64(target) * (shares[sIdx].weight / weightSum)
+			expectedCounts[sIdx][b] = exact
+			floor := int64(math.Floor(exact))
+			outCounts[sIdx][b] = floor
+			assigned += floor
+			shares[sIdx].rem = exact - float64(floor)
+		}
+		leftover := target - assigned
+		if leftover > 0 {
+			sort.Slice(shares, func(i, j int) bool {
+				if shares[i].rem != shares[j].rem {
+					return shares[i].rem > shares[j].rem
+				}
+				if shares[i].weight != shares[j].weight {
+					return shares[i].weight > shares[j].weight
+				}
+				return shares[i].idx < shares[j].idx
+			})
+			for k := int64(0); k < leftover && int(k) < len(shares); k++ {
+				outCounts[shares[k].idx][b]++
+			}
+		}
+	}
+	// Balance series row marginals while keeping every bin's column sum fixed at totalCounts[b].
+	var totalSeriesCount int64
+	rowSums := make([]int64, len(active))
+	for sIdx, acc := range active {
+		totalSeriesCount += acc.count
+		for b := 0; b < bins; b++ {
+			rowSums[sIdx] += outCounts[sIdx][b]
+		}
+	}
+	if totalBinSum == totalSeriesCount {
+		for {
+			bestScore := math.Inf(-1)
+			bestPlus, bestMinus, bestBin := -1, -1, -1
+			for sPlus := range active {
+				if rowSums[sPlus] <= active[sPlus].count {
+					continue
+				}
+				for b := 0; b < bins; b++ {
+					if outCounts[sPlus][b] <= 0 {
+						continue
+					}
+					plusExcess := float64(outCounts[sPlus][b]) - expectedCounts[sPlus][b]
+					for sMinus := range active {
+						if rowSums[sMinus] >= active[sMinus].count {
+							continue
+						}
+						score := plusExcess + (expectedCounts[sMinus][b] - float64(outCounts[sMinus][b]))
+						if rawWeights[sMinus][b] > 0 {
+							score += 1e6
+						}
+						if score > bestScore {
+							bestScore = score
+							bestPlus = sPlus
+							bestMinus = sMinus
+							bestBin = b
+						}
+					}
+				}
+			}
+			if bestPlus < 0 {
+				break
+			}
+			surplus := rowSums[bestPlus] - active[bestPlus].count
+			deficit := active[bestMinus].count - rowSums[bestMinus]
+			avail := outCounts[bestPlus][bestBin]
+			step := min(avail, min(surplus, deficit)) / 2
+			if step < 1 {
+				step = 1
+			}
+			outCounts[bestPlus][bestBin] -= step
+			outCounts[bestMinus][bestBin] += step
+			rowSums[bestPlus] -= step
+			rowSums[bestMinus] += step
+		}
+	}
+	var seriesOverSla []int64
+	if totalOverSla != nil && slaMs > 0 {
+		seriesOverSla = make([]int64, len(active))
+		target := max(*totalOverSla, 0)
+		if target > 0 {
+			overShares := make([]binShare, len(active))
+			var overWeightSum float64
+			for sIdx, acc := range active {
+				w := min(max(acc.merge.rawCountAboveMs(slaMs), 0), float64(acc.count))
+				overWeightSum += w
+				overShares[sIdx] = binShare{idx: sIdx, weight: w}
+			}
+			eligiblePositive := overWeightSum > 0
+			if !eligiblePositive {
+				for sIdx, acc := range active {
+					w := float64(acc.count)
+					overWeightSum += w
+					overShares[sIdx].weight = w
+				}
+			}
+			var assignedOver int64
+			for sIdx, acc := range active {
+				if eligiblePositive && overShares[sIdx].weight <= 0 {
+					continue
+				}
+				exact := float64(target) * (overShares[sIdx].weight / overWeightSum)
+				floor := min(int64(math.Floor(exact)), acc.count)
+				seriesOverSla[sIdx] = floor
+				assignedOver += floor
+				overShares[sIdx].rem = exact - float64(floor)
+			}
+			leftover := target - assignedOver
+			if leftover > 0 {
+				sort.Slice(overShares, func(i, j int) bool {
+					if (overShares[i].weight > 0) != (overShares[j].weight > 0) {
+						return overShares[i].weight > 0
+					}
+					if overShares[i].rem != overShares[j].rem {
+						return overShares[i].rem > overShares[j].rem
+					}
+					if overShares[i].weight != overShares[j].weight {
+						return overShares[i].weight > overShares[j].weight
+					}
+					return overShares[i].idx < overShares[j].idx
+				})
+				distributeOver := func(onlyPositive bool) {
+					for leftover > 0 {
+						progressed := false
+						for _, share := range overShares {
+							if leftover <= 0 {
+								break
+							}
+							if onlyPositive && share.weight <= 0 {
+								continue
+							}
+							if seriesOverSla[share.idx] < active[share.idx].count {
+								seriesOverSla[share.idx]++
+								leftover--
+								progressed = true
+							}
+						}
+						if !progressed {
+							break
+						}
+					}
+				}
+				// First exhaust capacity among series with positive SLA weights; fall back
+				// only if an externally supplied target exceeds breaching series capacity.
+				distributeOver(eligiblePositive)
+				if leftover > 0 && eligiblePositive {
+					distributeOver(false)
+				}
+			}
+		}
+	}
+	out := make([]LatencyHistogramSeries, len(active))
+	for sIdx, acc := range active {
+		p50, p95, p99 := seriesQuantiles(acc)
+		var overPtr *int64
+		if seriesOverSla != nil {
+			v := seriesOverSla[sIdx]
+			overPtr = &v
+		}
+		out[sIdx] = LatencyHistogramSeries{
+			Name:         acc.name,
+			Group:        acc.group,
+			IsOther:      acc.isOther,
+			Count:        acc.count,
+			Errors:       acc.errors,
+			OverSlaCount: overPtr,
+			P50Ms:        p50,
+			P95Ms:        p95,
+			P99Ms:        p99,
+			Counts:       outCounts[sIdx],
+		}
+	}
+	return out
 }
 
 // latencyBinIndex finds the bin of value among log-spaced edges.
@@ -778,53 +1291,57 @@ func (c *latencyColumns) columnFor(at time.Time) int {
 // whether it had that form.
 func (c *latencyColumns) mergeMetric(at time.Time, metric IntervalDistributionMetric, mode string) bool {
 	column := &c.columns[c.columnFor(at)]
-	if mode == latencyQualityDigest {
-		if engine.ValidateDurationDigest(metric.DurationDigest, metric.Count) != nil {
-			return false
-		}
-		for _, target := range []*latencyMerge{&c.overall, column} {
-			if target.digest == nil {
-				target.digest = engine.NewTDigest(intervalDistributionCompression)
-			}
-			target.digest.Merge(engine.NewTDigestFromSnapshot(*metric.DurationDigest))
-		}
-		return true
-	}
-	sketch := engine.DurationSketchForCount(metric.DurationSketch, metric.Count)
-	if sketch == nil {
+	if !c.overall.mergeMetric(metric, mode) {
 		return false
 	}
-	for _, target := range []*latencyMerge{&c.overall, column} {
-		if target.sketch == nil {
-			target.sketch = engine.NewDurationSketch()
-		}
-		target.sketch.Merge(sketch)
-	}
+	column.mergeMetric(metric, mode)
 	return true
 }
 
 // addValue adds one duration in nanoseconds (the archived-rows path).
 func (c *latencyColumns) addValue(at time.Time, ns float64) {
-	column := &c.columns[c.columnFor(at)]
-	for _, target := range []*latencyMerge{&c.overall, column} {
-		if target.sketch == nil {
-			target.sketch = engine.NewDurationSketch()
-		}
-		target.sketch.Add(ns)
-	}
+	c.overall.addValue(ns)
+	c.columns[c.columnFor(at)].addValue(ns)
 }
 
 // finish writes the histogram, curve and heatmap.
-func (c *latencyColumns) finish(out *ArchiveLatencyDistribution, bins int) {
+func (c *latencyColumns) finish(out *ArchiveLatencyDistribution, bins int, series []*latencySeriesAcc, slaMs float64) {
 	if c.overall.count() == 0 {
 		return
 	}
 	for _, p := range latencyDistributionQuantiles {
 		out.PercentileCurve = append(out.PercentileCurve, LatencyPercentilePoint{P: p, Ms: roundLatencyMs(c.overall.quantileMs(p / 100))})
 	}
+	if slaMs > 0 {
+		var totalOver int64
+		var seriesCountSum int64
+		var seriesOverSum float64
+		var seriesOverCap int64
+		for _, acc := range series {
+			if acc != nil && acc.count > 0 {
+				seriesCountSum += acc.count
+				w := min(max(acc.merge.rawCountAboveMs(slaMs), 0), float64(acc.count))
+				if w > 0 {
+					seriesOverSum += w
+					seriesOverCap += acc.count
+				}
+			}
+		}
+		if seriesCountSum == c.overall.count() && seriesCountSum > 0 {
+			totalOver = min(int64(math.Round(seriesOverSum)), seriesOverCap)
+		} else {
+			totalOver = c.overall.countAboveMs(slaMs)
+		}
+		out.OverSlaCount = &totalOver
+	}
 	low, high := c.overall.boundsMs()
 	edges := latencyLogEdges(low, high, bins)
-	out.Histogram = &LatencyHistogram{EdgesMs: roundLatencyEdges(edges), Counts: c.overall.binCounts(edges)}
+	totalCounts := c.overall.binCounts(edges)
+	out.Histogram = &LatencyHistogram{
+		EdgesMs: roundLatencyEdges(edges),
+		Counts:  totalCounts,
+		Series:  reconcileHistogramSeriesCounts(totalCounts, series, edges, out.OverSlaCount, slaMs),
+	}
 	rowEdges := latencyLogEdges(low, high, min(bins, latencyDistributionMaxLatencyRows))
 	heatmap := &LatencyHeatmap{LatencyEdgesMs: roundLatencyEdges(rowEdges), Counts: make([][]int64, len(c.columns))}
 	span := c.end.Sub(c.start)
@@ -948,6 +1465,8 @@ func mergeLatencyRows(ctx context.Context, record *storage.RunArchiveRecord, que
 	}
 	columns := newLatencyColumns(start, end, window)
 	intervals := map[int]struct{}{}
+	byName := make(map[string]*latencySeriesAcc)
+	var overflowAcc *latencySeriesAcc
 	err := forEachLatencyRow(ctx, record, func(row *latencyDistributionRow) error {
 		if row.Group != query.group || !query.inWindow(row.Timestamp.UTC()) || !selected(row.ActionName) {
 			return nil
@@ -959,8 +1478,34 @@ func mergeLatencyRows(ctx context.Context, record *storage.RunArchiveRecord, que
 			return nil
 		}
 		at := row.Timestamp.UTC()
-		columns.addValue(at, row.DurationMs*float64(time.Millisecond))
+		ns := row.DurationMs * float64(time.Millisecond)
+		columns.addValue(at, ns)
 		intervals[columns.columnFor(at)] = struct{}{}
+		var acc *latencySeriesAcc
+		if row.ActionName == latencyOverflowKey {
+			if overflowAcc == nil {
+				overflowAcc = &latencySeriesAcc{name: "Other", group: query.group, isOther: true}
+			}
+			acc = overflowAcc
+		} else {
+			acc = byName[row.ActionName]
+			if acc == nil {
+				if len(byName) < latencyDistributionMaxNames {
+					acc = &latencySeriesAcc{name: row.ActionName, group: query.group}
+					byName[row.ActionName] = acc
+				} else {
+					if overflowAcc == nil {
+						overflowAcc = &latencySeriesAcc{name: "Other", group: query.group, isOther: true}
+					}
+					acc = overflowAcc
+				}
+			}
+		}
+		acc.merge.addValue(ns)
+		acc.count++
+		if !row.Success {
+			acc.errors++
+		}
 		out.Count++
 		if !row.Success {
 			out.Errors++
@@ -979,8 +1524,47 @@ func mergeLatencyRows(ctx context.Context, record *storage.RunArchiveRecord, que
 	if out.Count == 0 {
 		return nil
 	}
+	var candidates []*latencySeriesAcc
+	if len(query.names) > 0 {
+		for _, name := range query.names {
+			if name == latencyOverflowKey {
+				continue
+			}
+			if acc := byName[name]; acc != nil {
+				candidates = append(candidates, acc)
+			}
+		}
+	} else {
+		candidates = make([]*latencySeriesAcc, 0, len(byName))
+		for _, acc := range byName {
+			candidates = append(candidates, acc)
+		}
+		sort.Slice(candidates, func(i, j int) bool {
+			if candidates[i].count != candidates[j].count {
+				return candidates[i].count > candidates[j].count
+			}
+			return candidates[i].name < candidates[j].name
+		})
+	}
+	var orderedSeries []*latencySeriesAcc
+	limit := len(candidates)
+	if len(candidates) > latencyDistributionMaxSeries || (overflowAcc != nil && len(candidates) >= latencyDistributionMaxSeries) {
+		limit = latencyDistributionMaxSeries - 1
+	}
+	if limit < len(candidates) && overflowAcc == nil {
+		overflowAcc = &latencySeriesAcc{name: "Other", group: query.group, isOther: true}
+	}
+	orderedSeries = append(orderedSeries, candidates[:limit]...)
+	for _, tail := range candidates[limit:] {
+		overflowAcc.merge.mergeFrom(&tail.merge)
+		overflowAcc.count += tail.count
+		overflowAcc.errors += tail.errors
+	}
+	if overflowAcc != nil && overflowAcc.count > 0 {
+		orderedSeries = append(orderedSeries, overflowAcc)
+	}
 	out.Quality = latencyQualityRows
 	out.Intervals = len(intervals)
-	columns.finish(out, query.bins)
+	columns.finish(out, query.bins, orderedSeries, query.slaMs)
 	return nil
 }

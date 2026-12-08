@@ -835,6 +835,10 @@
       },
       "query": {
         "properties": {
+          "from": {
+            "format": "date-time",
+            "type": "string"
+          },
           "group": {
             "type": "string"
           },
@@ -843,7 +847,10 @@
             "type": "integer"
           },
           "name": {
-            "type": "string"
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "offset": {
             "format": "int64",
@@ -857,6 +864,24 @@
           },
           "sort": {
             "type": "string"
+          },
+          "to": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "vuser_group": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "vusers_max": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "vusers_min": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"

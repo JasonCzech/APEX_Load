@@ -5,10 +5,33 @@
  */
 export type LatencyDistributionQuality = 'sketch' | 'digest' | 'rows' | 'scalar'
 
+export interface LatencyHistogramSeries {
+  name: string
+  group?: string
+  is_other?: boolean
+  count: number
+  errors?: number
+  over_sla_count?: number
+  p50_ms?: number
+  p95_ms?: number
+  p99_ms?: number
+  counts: number[]
+}
+
 export interface LatencyHistogram {
   /** len(edges_ms) === len(counts) + 1, log-spaced. */
   edges_ms: number[]
   counts: number[]
+  /** Per-transaction / action breakdown across the same bins; sums to counts per bin. */
+  series?: LatencyHistogramSeries[]
+}
+
+export interface LatencyDistributionItemMeta {
+  name: string
+  displayName: string
+  groups?: readonly string[]
+  color?: string
+  slaMs?: number
 }
 
 export interface LatencyPercentilePoint {
@@ -34,6 +57,7 @@ export interface ArchiveLatencyDistribution {
   to?: string | null
   count: number
   errors: number
+  over_sla_count?: number
   intervals: number
   quality: LatencyDistributionQuality | string
   incomplete?: boolean
@@ -62,4 +86,5 @@ export interface ArchiveLatencyDistributionQuery {
   vusers_max?: number
   vuser_group?: readonly string[]
   buckets?: number
+  sla_ms?: number
 }

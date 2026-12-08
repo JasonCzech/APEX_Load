@@ -146,7 +146,7 @@ type TimelineOriginLabel = 'run start' | 'first sample'
 
 const zoomKey = (from?: number, to?: number) => `${from ?? ''}:${to ?? ''}`
 
-const seriesColor = (index: number) => `var(--chart-${(index % 6) + 1})`
+const seriesColor = (index: number) => `var(--chart-${(index % 8) + 1})`
 
 const OVERLAY_COLORS: Record<TimelineOverlay['tone'], string> = { danger: 'var(--danger)', warning: 'var(--warning)', accent: 'var(--accent)', muted: 'var(--text-muted)' }
 
@@ -242,7 +242,7 @@ function resolveLaneSeries({
   }
 
   const entityDash = (entityIdx: number, metricIndex: number) =>
-    metricIndex > 0 ? '5 3' : entityIdx >= 6 ? '8 3' : undefined
+    metricIndex > 0 ? '5 3' : entityIdx >= 8 ? '8 3' : undefined
 
   if (lane.id === 'vusers') {
     const matchedGroups = (groups ?? []).filter(group => metricKeys.has(groupTimelineSeriesKey(group, 'vusers')))

@@ -1,7 +1,21 @@
-import type { ArchiveLatencyDistribution, LatencyHeatmap, LatencyPercentilePoint } from '../../../types/latencyDistribution'
+import type { ArchiveLatencyDistribution, LatencyDistributionItemMeta, LatencyHeatmap, LatencyHistogram, LatencyPercentilePoint } from '../../../types/latencyDistribution'
+import { shortAutomaticName } from '../transactionCollapseModel'
+import { round } from './chartGeometry'
 
 /** The lowest value a log axis draws: the route's own bin floor. */
 export const LATENCY_LOG_FLOOR_MS = 0.001
+
+/** Palette slots matching SynchronizedTimeline (--chart-1..--chart-8) for histogram series. */
+export const HISTOGRAM_SERIES_COLOURS = [
+  'var(--chart-1)',
+  'var(--chart-2)',
+  'var(--chart-3)',
+  'var(--chart-4)',
+  'var(--chart-5)',
+  'var(--chart-6)',
+  'var(--chart-7)',
+  'var(--chart-8)',
+] as const
 
 /** Percentiles marked on the histogram. */
 export const LATENCY_MARKED_PERCENTILES = [50, 95, 99] as const
@@ -195,9 +209,14 @@ export function histogramBinStats(
   edges: readonly number[],
   counts: readonly number[],
   slaMs?: number,
+  exactOverSlaCount?: number,
+  exactTotalCount?: number,
 ): HistogramSlaSummary {
   const safeCounts = counts.map(c => (Number.isFinite(c) && c > 0 ? c : 0))
-  const totalCount = safeCounts.reduce((sum, c) => sum + c, 0)
+  const binTotalCount = safeCounts.reduce((sum, c) => sum + c, 0)
+  const totalCount = typeof exactTotalCount === 'number' && Number.isFinite(exactTotalCount) && exactTotalCount > 0
+    ? Math.round(exactTotalCount)
+    : binTotalCount
   const hasSla = typeof slaMs === 'number' && Number.isFinite(slaMs) && slaMs > 0
 
   let cumulativeCount = 0
@@ -209,8 +228,8 @@ export function histogramBinStats(
     const lowMs = edges[bin] ?? 0
     const highMs = edges[bin + 1] ?? lowMs
     cumulativeCount += count
-    const sharePct = totalCount > 0 ? (count / totalCount) * 100 : 0
-    const cumulativePct = totalCount > 0 ? (cumulativeCount / totalCount) * 100 : 0
+    const sharePct = binTotalCount > 0 ? (count / binTotalCount) * 100 : 0
+    const cumulativePct = binTotalCount > 0 ? (cumulativeCount / binTotalCount) * 100 : 0
 
     let slaStatus: HistogramBinSlaStatus = 'none'
     if (hasSla) {
@@ -242,8 +261,15 @@ export function histogramBinStats(
     }
   })
 
-  const overSlaCount = hasSla ? Math.min(totalCount, Math.round(overSlaFloat)) : 0
-  const overSlaPct = hasSla && totalCount > 0 ? (overSlaFloat / totalCount) * 100 : 0
+  const scaledOverSla = binTotalCount > 0 && totalCount !== binTotalCount
+    ? overSlaFloat * (totalCount / binTotalCount)
+    : overSlaFloat
+  const overSlaCount = hasSla
+    ? typeof exactOverSlaCount === 'number' && Number.isFinite(exactOverSlaCount) && exactOverSlaCount >= 0
+      ? Math.min(totalCount, Math.round(exactOverSlaCount))
+      : Math.min(totalCount, Math.round(scaledOverSla))
+    : 0
+  const overSlaPct = hasSla && totalCount > 0 ? (overSlaCount / totalCount) * 100 : 0
 
   return {
     totalCount,
@@ -263,6 +289,202 @@ export function latencyViews(distribution: ArchiveLatencyDistribution | null | u
   if ((distribution.percentile_curve ?? []).length > 0) views.push('curve')
   if (distribution.quality !== 'scalar' && distribution.heatmap && distribution.heatmap.counts.length > 0) views.push('heatmap')
   return views
+}
+
+export interface ResolvedHistogramSeries {
+  key: string
+  name: string
+  displayName: string
+  groups: readonly string[]
+  groupLabel?: string
+  fullLabel: string
+  isOther: boolean
+  color: string
+  count: number
+  errors: number
+  overSlaCount?: number
+  slaMs?: number
+  p50Ms?: number
+  p95Ms?: number
+  p99Ms?: number
+  counts: readonly number[]
+}
+
+/**
+ * Resolves valid histogram series into display labels, owning group summaries,
+ * and theme colours aligned with SynchronizedTimeline.
+ */
+export function resolveHistogramSeries(
+  histogram: LatencyHistogram | null | undefined,
+  itemsMeta?: readonly LatencyDistributionItemMeta[],
+): ResolvedHistogramSeries[] {
+  if (!histogram?.series?.length) return []
+  const binCount = histogram.counts.length
+  const metaByName = new Map((itemsMeta ?? []).map(item => [item.name, item]))
+  const byKeyIndex = new Map<string, number>()
+  const out: ResolvedHistogramSeries[] = []
+  histogram.series.forEach(raw => {
+    if (!raw || raw.count <= 0 || !Array.isArray(raw.counts) || raw.counts.length !== binCount) return
+    const isOther = Boolean(raw.is_other) || raw.name === '__other__'
+    const key = isOther ? '__other__' : raw.name
+    const rawOverSla = typeof raw.over_sla_count === 'number' && Number.isFinite(raw.over_sla_count) && raw.over_sla_count >= 0
+      ? raw.over_sla_count
+      : undefined
+    const existingIdx = byKeyIndex.get(key)
+    if (existingIdx !== undefined) {
+      const prev = out[existingIdx]
+      out[existingIdx] = {
+        ...prev,
+        count: prev.count + raw.count,
+        errors: prev.errors + (raw.errors ?? 0),
+        overSlaCount: prev.overSlaCount !== undefined && rawOverSla !== undefined ? prev.overSlaCount + rawOverSla : undefined,
+        p50Ms: undefined,
+        p95Ms: undefined,
+        p99Ms: undefined,
+        counts: prev.counts.map((c, b) => c + Math.max(0, raw.counts[b] ?? 0)),
+      }
+      return
+    }
+    const index = out.length
+    const meta = isOther ? undefined : metaByName.get(raw.name)
+    const displayName = isOther ? (raw.is_other && raw.name && raw.name !== '__other__' ? raw.name : 'Other') : (meta?.displayName || shortAutomaticName(raw.name))
+    const groups = isOther
+      ? []
+      : (meta?.groups && meta.groups.length > 0 ? [...meta.groups] : raw.group ? [raw.group] : [])
+    const groupLabel = groups.length === 1 ? groups[0] : groups.length > 1 ? `${groups.length} groups` : undefined
+    const fullLabel = groupLabel && groupLabel !== displayName ? `${displayName} (${groupLabel})` : displayName
+    const color = isOther ? 'var(--text-muted)' : (meta?.color || HISTOGRAM_SERIES_COLOURS[index % HISTOGRAM_SERIES_COLOURS.length])
+    byKeyIndex.set(key, index)
+    out.push({
+      key,
+      name: raw.name,
+      displayName,
+      groups,
+      groupLabel,
+      fullLabel,
+      isOther,
+      color,
+      count: raw.count,
+      errors: raw.errors ?? 0,
+      overSlaCount: rawOverSla,
+      slaMs: typeof meta?.slaMs === 'number' && Number.isFinite(meta.slaMs) && meta.slaMs > 0 ? meta.slaMs : undefined,
+      p50Ms: typeof raw.p50_ms === 'number' && Number.isFinite(raw.p50_ms) && raw.p50_ms >= 0 ? raw.p50_ms : undefined,
+      p95Ms: typeof raw.p95_ms === 'number' && Number.isFinite(raw.p95_ms) && raw.p95_ms >= 0 ? raw.p95_ms : undefined,
+      p99Ms: typeof raw.p99_ms === 'number' && Number.isFinite(raw.p99_ms) && raw.p99_ms >= 0 ? raw.p99_ms : undefined,
+      counts: raw.counts,
+    })
+  })
+  return out
+}
+
+export type MarkedPercentile = { p: (typeof LATENCY_MARKED_PERCENTILES)[number]; value: number }
+
+/**
+ * Resolves the P50, P95, and P99 marks shown above and across the histogram:
+ * shows exact per-series quantiles when one series is selected, interpolated
+ * combined quantiles for a multi-series subset, and overall marks otherwise.
+ */
+export function resolveHistogramMarks(
+  overallMarks: readonly MarkedPercentile[],
+  edges: readonly number[] | undefined,
+  resolvedSeries: readonly ResolvedHistogramSeries[],
+  selectedSeriesKeys: ReadonlySet<string>,
+): MarkedPercentile[] {
+  if (resolvedSeries.length <= 1 || selectedSeriesKeys.size === 0 || selectedSeriesKeys.size >= resolvedSeries.length) {
+    return [...overallMarks]
+  }
+  const hasEdges = Array.isArray(edges) && edges.length > 1
+  if (selectedSeriesKeys.size === 1) {
+    const selected = resolvedSeries.find(s => selectedSeriesKeys.has(s.key))
+    if (!selected) return [...overallMarks]
+    const marks: MarkedPercentile[] = []
+    for (const p of LATENCY_MARKED_PERCENTILES) {
+      const exact = p === 50 ? selected.p50Ms : p === 95 ? selected.p95Ms : selected.p99Ms
+      const value = typeof exact === 'number' && Number.isFinite(exact)
+        ? exact
+        : hasEdges
+          ? columnPercentile(selected.counts, edges, p / 100)
+          : undefined
+      if (value !== undefined && Number.isFinite(value)) marks.push({ p, value })
+    }
+    return marks.length > 0 ? marks : [...overallMarks]
+  }
+  if (!hasEdges) return [...overallMarks]
+  const binCount = edges.length - 1
+  const combinedCounts = new Array<number>(binCount).fill(0)
+  for (const s of resolvedSeries) {
+    if (!selectedSeriesKeys.has(s.key)) continue
+    for (let b = 0; b < binCount; b += 1) {
+      combinedCounts[b] += Math.max(0, s.counts[b] ?? 0)
+    }
+  }
+  const marks: MarkedPercentile[] = []
+  for (const p of LATENCY_MARKED_PERCENTILES) {
+    const value = columnPercentile(combinedCounts, edges, p / 100)
+    if (value !== undefined && Number.isFinite(value)) marks.push({ p, value })
+  }
+  return marks.length > 0 ? marks : [...overallMarks]
+}
+
+/**
+ * Hit-tests which overlaid (baseline-anchored) histogram series bar lies under pointer Y within a bin.
+ * Returns null in single-series mode or when no bar is within reach of the pointer.
+ */
+export function hitHistogramSeriesAt(
+  bin: number,
+  relY: number,
+  plotHeight: number,
+  countMax: number,
+  series: readonly ResolvedHistogramSeries[],
+  selectedSeriesKeys?: ReadonlySet<string>,
+): string | null {
+  if (series.length <= 1 || bin < 0 || plotHeight <= 0 || countMax <= 0) return null
+  type Candidate = { key: string; selected: number; count: number; idx: number; topRelY: number }
+  const items: Candidate[] = []
+  series.forEach((s, idx) => {
+    const count = Math.max(0, s.counts[bin] ?? 0)
+    if (count <= 0) return
+    const selected = selectedSeriesKeys?.has(s.key) ? 1 : 0
+    const minPx = selected ? 2 : 1
+    const segPx = Math.max(minPx, (count / countMax) * plotHeight)
+    const topRelY = Math.max(0, plotHeight - segPx)
+    items.push({ key: s.key, selected, count, idx, topRelY })
+  })
+  if (items.length === 0) return null
+  let matches = items.filter(item => relY >= item.topRelY && relY <= plotHeight)
+  if (matches.length === 0) {
+    matches = items.filter(item => relY >= item.topRelY - 4 && relY <= plotHeight)
+  }
+  if (matches.length === 0) return null
+  matches.sort((a, b) => {
+    if (a.selected !== b.selected) return b.selected - a.selected
+    if (a.count !== b.count) return a.count - b.count
+    return b.idx - a.idx
+  })
+  return matches[0].key
+}
+
+/** Positions the hover tooltip safely inside container bounds, switching to full-width inset anchoring below 372 px. */
+export function tooltipPlacement(anchorX: number, anchorY: number, containerWidth: number, extraRows = 0, containerHeight = 200) {
+  const estHeight = 86 + extraRows * 22
+  const top = Math.max(4, Math.min(Math.max(4, containerHeight - estHeight), round(anchorY - 10)))
+  const flipLeft = anchorX > containerWidth * 0.5
+  if (containerWidth < 372) {
+    return {
+      top,
+      maxWidth: Math.max(96, round(containerWidth - 12)),
+      ...(flipLeft ? { left: 6 } : { right: 6 }),
+    }
+  }
+  const sideRoom = flipLeft ? anchorX - 18 : containerWidth - anchorX - 18
+  const maxWidth = Math.max(96, Math.min(320, round(sideRoom)))
+  return {
+    top,
+    maxWidth,
+    ...(flipLeft
+      ? { right: Math.max(6, round(containerWidth - anchorX + 12)) }
+      : { left: Math.max(6, round(anchorX + 12)) }),
+  }
 }
 
 /** "Covers 97% of the run's 19,523 samples …" when the archive lost some interval evidence. */
