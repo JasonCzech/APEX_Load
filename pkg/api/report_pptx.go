@@ -105,6 +105,9 @@ type pptxBlock struct {
 	Figures []reportDocumentChart
 	Tables  []pptxTable
 	Facts   []SnapshotFact
+	// FactsCaption says what the stat cards count ("Headline metrics:
+	// Transactions · whole run"); it is drawn above them.
+	FactsCaption string
 	// Points are the KEY POINTS shown beside a figure, table or stat cards:
 	// facts that are not cards, and the snapshot's notes.
 	Points []pptxPoint
@@ -157,11 +160,13 @@ type pptxSlide struct {
 	Figure2 *reportDocumentChart
 	Table   *pptxTable
 	// Stack are further short tables under Table (or under the cards).
-	Stack    []*pptxTable
-	Facts    []SnapshotFact
-	Findings []pptxFinding
-	Compact  []pptxCompactCard
-	Lines    []string
+	Stack []*pptxTable
+	Facts []SnapshotFact
+	// FactsCaption is drawn above the stat cards.
+	FactsCaption string
+	Findings     []pptxFinding
+	Compact      []pptxCompactCard
+	Lines        []string
 	// LinesHeading heads the Lines card ("NOTES", "NOT CAPTURED").
 	LinesHeading string
 	Points       []pptxPoint
@@ -301,8 +306,9 @@ type pptxBlockGroup struct {
 }
 
 // pptxGroupCompactBlocks groups consecutive compact blocks. A lone compact
-// block, which would fill a slide with one small card, joins the next run
-// of compact blocks when there is one later in the deck.
+// block (a full section on either side) stays where the definition puts it,
+// on a slide of its own: moving it to a later run of compact blocks would
+// reorder the deck against the report's other formats.
 func pptxGroupCompactBlocks(blocks []pptxBlock) []pptxBlockGroup {
 	var groups []pptxBlockGroup
 	for _, block := range blocks {
@@ -314,26 +320,7 @@ func pptxGroupCompactBlocks(blocks []pptxBlock) []pptxBlockGroup {
 		}
 		groups = append(groups, pptxBlockGroup{Compact: compact, Blocks: []pptxBlock{block}})
 	}
-	var out []pptxBlockGroup
-	var carried []pptxBlock
-	for position, group := range groups {
-		if !group.Compact {
-			out = append(out, group)
-			continue
-		}
-		group.Blocks = append(append([]pptxBlock(nil), carried...), group.Blocks...)
-		carried = nil
-		later := false
-		for _, next := range groups[position+1:] {
-			later = later || next.Compact
-		}
-		if len(group.Blocks) == 1 && later {
-			carried = group.Blocks
-			continue
-		}
-		out = append(out, group)
-	}
-	return out
+	return groups
 }
 
 // pptxBlockForSection is one rendered section as a block: a captured
@@ -409,6 +396,13 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 		block.Subtitle = window
 	}
 	pptxShapeServerRows(&block, rows, reportTimeLocation(report))
+	if isScopedReport(report) {
+		// The KPI set of a scoped report covers its window, as the PDF
+		// says ("Headline metrics: … · filtered window").
+		if caption, ok := strings.CutSuffix(block.FactsCaption, " · "+pptxKPIScopeWholeRun); ok {
+			block.FactsCaption = caption + " · filtered window"
+		}
+	}
 	return block, nil
 }
 
@@ -572,6 +566,7 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 	if len(block.Facts) > 0 {
 		slide := next()
 		slide.Facts = block.Facts[:min(len(block.Facts), pptxMaxFacts)]
+		slide.FactsCaption = block.FactsCaption
 		slides = append(slides, slide)
 	}
 	for index := 0; index < len(block.Figures); index++ {

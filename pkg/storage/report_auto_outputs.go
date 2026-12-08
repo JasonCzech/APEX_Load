@@ -50,7 +50,10 @@ type ReportAutoOutput struct {
 	Error        string    `json:"error,omitempty"`
 	Artifact     string    `json:"artifact,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	// UpdatedAt is when the row last changed, except on a queued row whose
+	// run was passed over (its error begins "waiting to retry:"): there it is
+	// the time the row may next run, which can be in the future.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // ReportAutoOutputStore is the queue's store.
@@ -66,14 +69,23 @@ type ReportAutoOutputStore interface {
 	ListPendingReportAutoOutputs(limit int, retryAfter time.Duration) ([]ReportAutoOutput, error)
 	// DeferReportAutoOutputs passes over a run whose processing failed
 	// without progress, without counting an attempt. Each of its rows that is
-	// not held by a live claim and not finished is either ended or put back:
-	// a row queued at least maxAge ago fails with no attempt left (the reason
-	// recorded), so a run that can never be processed ends; any other row
-	// with attempts left (queued, failed, or a stale claim) becomes queued
-	// with the reason as its error and is not listed again for delay (its
-	// update time is the time it may next run). A stale claim on its last
-	// attempt younger than maxAge is left as it is: the sweep ends it.
+	// not held by a live claim, not finished and not a stale claim on its
+	// last attempt (the sweep ends those, after checking whether they were
+	// published) is either ended or put back: a row queued at least maxAge
+	// ago that was already deferred before (its error begins "waiting to
+	// retry:") fails with no attempt left (the reason recorded), so a run
+	// that can never be processed ends; any other row with attempts left
+	// (queued, failed, or a stale claim) becomes queued with the error
+	// "waiting to retry: <reason>", followed by the row's own last failure
+	// when it had one, and is not listed again for delay (its update time is
+	// the time it may next run).
 	DeferReportAutoOutputs(testID string, delay, maxAge time.Duration, reason string) error
+	// RequeueReportAutoOutputClaim gives back the claim attempt holds on a
+	// row without counting the attempt: the row is queued again, due now.
+	// Used when the controller lost leadership before anything of the
+	// attempt was stored. A row that claim no longer holds is left as it is
+	// and ErrReportAutoOutputClaimLost returned.
+	RequeueReportAutoOutputClaim(testID, definitionID, format string, attempt int) error
 	// RefreshReportAutoOutputClaim keeps the claim attempt holds on a row
 	// from going stale and, when artifact is not empty, records it on the
 	// row (a Confluence row's page title, kept across attempts). A row that
@@ -146,9 +158,39 @@ func (s *SQLiteStore) ListPendingReportAutoOutputs(limit int, retryAfter time.Du
 }
 
 // reportAutoOutputOpenCondition is the rows a deferral may touch: not
-// finished and not held by a live claim. Parameters: max attempts, stale
-// cutoff.
-const reportAutoOutputOpenCondition = `(status = 'queued' OR (status = 'failed' AND attempts < ?) OR (status = 'generating' AND updated_at < ?))`
+// finished, not held by a live claim, and not a stale claim on its last
+// attempt (the sweep ends it after checking whether it was published).
+// Parameters: max attempts, stale cutoff, max attempts.
+const reportAutoOutputOpenCondition = `(status = 'queued' OR (status = 'failed' AND attempts < ?) OR (status = 'generating' AND updated_at < ? AND attempts < ?))`
+
+// reportAutoOutputWaitingPrefix begins the error of a deferred row; a row
+// that carries it was passed over before, which the deferral bound requires.
+const reportAutoOutputWaitingPrefix = "waiting to retry: "
+
+// reportAutoOutputLastFailureSeparator joins a deferred row's waiting reason
+// and its own last failure.
+const reportAutoOutputLastFailureSeparator = "; last failure: "
+
+// reportAutoOutputDeferredError is a deferred row's error: the waiting
+// reason, then the row's own last failure when it had one (kept across
+// deferrals, so a later deferral does not lose it).
+func reportAutoOutputDeferredError(previous, reason string) string {
+	previous = strings.TrimSpace(previous)
+	lastFailure := previous
+	if strings.HasPrefix(previous, reportAutoOutputWaitingPrefix) {
+		lastFailure = ""
+		if i := strings.Index(previous, reportAutoOutputLastFailureSeparator); i >= 0 {
+			lastFailure = strings.TrimSpace(previous[i+len(reportAutoOutputLastFailureSeparator):])
+		}
+	}
+	waiting := reportAutoOutputWaitingPrefix + reason
+	if lastFailure == "" {
+		return truncateReportAutoOutputText(waiting, reportAutoOutputMaxErrorBytes)
+	}
+	// The last failure keeps at least half the room.
+	waiting = truncateReportAutoOutputText(waiting, reportAutoOutputMaxErrorBytes/2)
+	return truncateReportAutoOutputText(waiting+reportAutoOutputLastFailureSeparator+lastFailure, reportAutoOutputMaxErrorBytes)
+}
 
 func (s *SQLiteStore) DeferReportAutoOutputs(testID string, delay, maxAge time.Duration, reason string) error {
 	testID = strings.TrimSpace(testID)
@@ -166,19 +208,62 @@ func (s *SQLiteStore) DeferReportAutoOutputs(testID string, delay, maxAge time.D
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// The bound: a run that could not be processed for maxAge ends.
-	if _, err := tx.Exec(`UPDATE report_auto_outputs SET status = 'failed', attempts = CASE WHEN attempts < ? THEN ? ELSE attempts END, error = ?, updated_at = ? WHERE test_id = ? AND created_at <= ? AND `+reportAutoOutputOpenCondition,
+	// The bound: a run already passed over, that still could not be
+	// processed maxAge after its rows were queued, ends. A run's first
+	// deferral never ends it, however old its rows (no drain for a day).
+	if _, err := tx.Exec(`UPDATE report_auto_outputs SET status = 'failed', attempts = CASE WHEN attempts < ? THEN ? ELSE attempts END, error = ?, updated_at = ? WHERE test_id = ? AND created_at <= ? AND status = 'queued' AND error LIKE ?`,
 		ReportAutoOutputMaxAttempts, ReportAutoOutputMaxAttempts,
 		truncateReportAutoOutputText("gave up: the run's reports could not be processed for "+reportAutoOutputDurationText(maxAge)+": "+reason, reportAutoOutputMaxErrorBytes),
-		now, testID, now.Add(-maxAge), ReportAutoOutputMaxAttempts, stale); err != nil {
+		now, testID, now.Add(-maxAge), reportAutoOutputWaitingPrefix+"%"); err != nil {
 		return err
 	}
-	// The rest waits: queued again, not listed before now+delay.
-	if _, err := tx.Exec(`UPDATE report_auto_outputs SET status = 'queued', error = ?, updated_at = ? WHERE test_id = ? AND attempts < ? AND `+reportAutoOutputOpenCondition,
-		truncateReportAutoOutputText("waiting to retry: "+reason, reportAutoOutputMaxErrorBytes), now.Add(delay), testID, ReportAutoOutputMaxAttempts, ReportAutoOutputMaxAttempts, stale); err != nil {
+	// The rest waits: queued again, not listed before now+delay, each row
+	// keeping its own last failure after the waiting reason.
+	type openRow struct{ definitionID, format, status, previous string }
+	rows, err := tx.Query(`SELECT definition_id, format, status, error FROM report_auto_outputs WHERE test_id = ? AND attempts < ? AND `+reportAutoOutputOpenCondition+` ORDER BY definition_id, format`,
+		testID, ReportAutoOutputMaxAttempts, ReportAutoOutputMaxAttempts, stale, ReportAutoOutputMaxAttempts)
+	if err != nil {
 		return err
+	}
+	var open []openRow
+	for rows.Next() {
+		var row openRow
+		if err := rows.Scan(&row.definitionID, &row.format, &row.status, &row.previous); err != nil {
+			rows.Close()
+			return err
+		}
+		open = append(open, row)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, row := range open {
+		// Fenced on the row as read: a claim or finish in between wins.
+		if _, err := tx.Exec(`UPDATE report_auto_outputs SET status = 'queued', error = ?, updated_at = ? WHERE test_id = ? AND definition_id = ? AND format = ? AND status = ? AND error = ? AND attempts < ? AND `+reportAutoOutputOpenCondition,
+			reportAutoOutputDeferredError(row.previous, reason), now.Add(delay), testID, row.definitionID, row.format, row.status, row.previous,
+			ReportAutoOutputMaxAttempts, ReportAutoOutputMaxAttempts, stale, ReportAutoOutputMaxAttempts); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
+}
+
+func (s *SQLiteStore) RequeueReportAutoOutputClaim(testID, definitionID, format string, attempt int) error {
+	r, err := s.db.Exec(`UPDATE report_auto_outputs SET status = 'queued', attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END, error = '', updated_at = ? WHERE test_id = ? AND definition_id = ? AND format = ? AND status = 'generating' AND attempts = ?`,
+		time.Now().UTC(), testID, definitionID, format, attempt)
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrReportAutoOutputClaimLost
+	}
+	return nil
 }
 
 func (s *SQLiteStore) RefreshReportAutoOutputClaim(testID, definitionID, format string, attempt int, artifact string) error {

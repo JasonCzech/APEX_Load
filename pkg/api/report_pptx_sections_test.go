@@ -305,15 +305,22 @@ func TestPPTXHeadlineCardsUseTheReportPopulation(t *testing.T) {
 	for _, fact := range block.Facts {
 		cards = append(cards, fact.Label+"="+fact.Value)
 	}
-	if got := strings.Join(cards, "|"); got != "Transactions=31,963|Error rate (%)=0|P95 (ms)=1,007.3|Peak throughput (/s)=41.9|Peak VUsers=20" {
+	if got := strings.Join(cards, "|"); got != "Transactions=31,963|Error rate=0.00%|P95 response time=≈ 1,007 ms|Peak throughput=41.9 /s|Peak VUsers=20" {
 		t.Fatalf("cards = %s", got)
+	}
+	if block.FactsCaption != "Headline metrics: Transactions · whole run" {
+		t.Fatalf("caption = %q", block.FactsCaption)
+	}
+	slide := pptxSlidesForBlock(block)[0]
+	if slide.FactsCaption != block.FactsCaption || !strings.Contains(pptxSlideXML(slide, "", 2), ">Headline metrics: Transactions · whole run<") {
+		t.Fatal("the caption is not drawn above the cards")
 	}
 	var points []string
 	for _, point := range block.Points {
 		points = append(points, pptxPointText(point))
 	}
 	joined := strings.Join(points, "|")
-	for _, want := range []string{"Archive records · Transactions — 95,907", "Archive records · Peak TPS — 80.1", "Archive records · Errors — 0", "Headline metrics · Errors — 0", "Headline metrics · P99 — 1,443.8", "Headline metrics · Population — Transaction"} {
+	for _, want := range []string{"Archive records · Transactions — 95,907", "Archive records · Peak TPS — 80.1", "Archive records · Errors — 0", "Headline metrics · Errors — 0", "Headline metrics · P99 — 1,443.8", "Headline metrics · Population — Transaction", "Metric populations · Errors — 0 (every row)"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("points lack %q: %s", want, joined)
 		}
@@ -329,6 +336,29 @@ func TestPPTXHeadlineCardsUseTheReportPopulation(t *testing.T) {
 	}
 	if len(block.Tables) != 1 || block.Tables[0].Columns[0] != "Population" {
 		t.Fatalf("tables = %+v", block.Tables)
+	}
+	// A goal run's card is the throughput against its target, as the
+	// set's ThroughputTile; a small error rate reads "<0.01%" and warns.
+	goal := pptxTestRows("kpis",
+		"action", "label", "Requests",
+		"action", "count", "100",
+		"action", "errorRate", "0.004",
+		"action", "throughput", "48.26",
+		"action", "throughput_target", "50",
+		"action", "vusersPeak", "5")
+	goalBlock := pptxBlock{Server: true}
+	pptxShapeServerRows(&goalBlock, goal, time.UTC)
+	cards = nil
+	for _, fact := range goalBlock.Facts {
+		cards = append(cards, fact.Label+"="+fact.Value+"/"+fact.Tone)
+	}
+	if got := strings.Join(cards, "|"); got != "Requests=100/|Error rate=<0.01%/warn|Throughput / target=48.3 / 50.0 /s/|Peak VUsers=5/" {
+		t.Fatalf("goal cards = %s", got)
+	}
+	for _, point := range goalBlock.Points {
+		if strings.Contains(point.Label, "target") {
+			t.Fatalf("the target is a point beside its card: %+v", point)
+		}
 	}
 	// With no KPI group the cards still come from one group only.
 	other := pptxBlock{Server: true}
@@ -369,6 +399,39 @@ func TestPPTXRepeatedItemMeasures(t *testing.T) {
 	}
 }
 
+// TestPPTXSecondResultSetInAnotherOrder: a key's second result set that
+// starts with a measure the first lacks is a second occurrence as a whole.
+func TestPPTXSecondResultSetInAnotherOrder(t *testing.T) {
+	rows := pptxTestRows("sla",
+		"Login", "p95_ms", "700", "Login", "result", "Pass",
+		"Search", "p95_ms", "900", "Search", "result", "Fail",
+		"Login", "notes", "second set", "Login", "p95_ms", "850", "Login", "result", "Fail")
+	groups := pptxGroupRows(rows)
+	if len(groups) != 1 || len(groups[0].Keys) != 3 {
+		t.Fatalf("groups = %+v", groups)
+	}
+	first, second := groups[0].Items[groups[0].Keys[0]], groups[0].Items[groups[0].Keys[2]]
+	if strings.Join(first.Metrics, ",") != "p95_ms,result" || strings.Join(second.Metrics, ",") != "notes,p95_ms,result" || second.Occurrence != 2 {
+		t.Fatalf("first = %+v, second = %+v", first, second)
+	}
+	// Rows written a measure at a time across items still make one item
+	// per key.
+	interleaved := pptxTestRows("actions", "A", "count", "1", "B", "count", "2", "A", "p95_ms", "3", "B", "p95_ms", "4")
+	if groups := pptxGroupRows(interleaved); len(groups[0].Keys) != 2 {
+		t.Fatalf("interleaved = %+v", groups[0].Keys)
+	}
+}
+
+// TestPPTXRowNouns: "Runtime" is not a time column, and a one-word acronym
+// keeps its capitals.
+func TestPPTXRowNouns(t *testing.T) {
+	for header, want := range map[string]string{"Time": "time points", "Start time": "time points", "Runtime": "runtimes", "URL": "URLs", "Transaction": "transactions", "Item": "items", "Status": "rows"} {
+		if _, many := pptxRowNoun(header); many != want {
+			t.Errorf("pptxRowNoun(%q) = %q, want %q", header, many, want)
+		}
+	}
+}
+
 // TestPPTXDisplayNameCollisions: names that shorten to the same text are
 // numbered, and each full name is in the notes under its own label.
 func TestPPTXDisplayNameCollisions(t *testing.T) {
@@ -396,6 +459,28 @@ func TestPPTXDisplayNameCollisions(t *testing.T) {
 	if rows := block.Tables[0].Rows; rows[0][0] == rows[1][0] || !strings.HasSuffix(rows[0][0], " #1") {
 		t.Fatalf("cut names = %q", rows)
 	}
+	// A number never repeats a name another row already reads.
+	block = pptxBlock{Server: true}
+	pptxShapeServerRows(&block, pptxTestRows("actions", hostA, "count", "1", hostB, "count", "2", "Inquire · POST … #1", "count", "3"), time.UTC)
+	seen := map[string]bool{}
+	for _, row := range block.Tables[0].Rows {
+		if seen[row[0]] {
+			t.Fatalf("names repeat: %q", block.Tables[0].Rows)
+		}
+		seen[row[0]] = true
+	}
+	// Time keys that read the same to the second are numbered, and the
+	// notes state them in the report's zone to the fraction of a second.
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Skip(err)
+	}
+	block = pptxBlock{Server: true}
+	pptxShapeServerRows(&block, pptxTestRows("summary_timeline", "2026-11-28T21:03:19.25Z", "tps", "1", "2026-11-28T21:03:19.75Z", "tps", "2", "2026-11-28T21:03:24Z", "tps", "3"), chicago)
+	notes = strings.Join(block.Notes, "\n")
+	if !strings.Contains(notes, "Nov 28, 2026, 3:03:19 PM CST #1 = Nov 28, 2026, 3:03:19.25 PM CST") || strings.Contains(notes, "21:03:19") {
+		t.Fatalf("time notes = %q", notes)
+	}
 }
 
 // TestPPTXCompactOverflow: a block whose items would not all fit a compact
@@ -420,8 +505,9 @@ func TestPPTXCompactOverflow(t *testing.T) {
 	}
 }
 
-// TestPPTXLoneCompactBlockMerges: a lone compact block joins the next run
-// of compact blocks; one with no later run stays in place.
+// TestPPTXLoneCompactBlockMerges: consecutive compact blocks share a group;
+// a lone compact block between full sections stays where the definition
+// puts it, so the deck's order is the definition's.
 func TestPPTXLoneCompactBlockMerges(t *testing.T) {
 	compact := func(title string) pptxBlock {
 		return pptxBlock{Title: title, Server: true, Lines: []string{"Nothing recorded."}}
@@ -440,7 +526,7 @@ func TestPPTXLoneCompactBlockMerges(t *testing.T) {
 		}
 		return strings.Join(out, " | ")
 	}
-	if got := describe(pptxGroupCompactBlocks([]pptxBlock{compact("Baseline"), big("Overview"), compact("Context"), compact("Sign-off"), big("Errors")})); got != "Overview | Baseline+Context+Sign-off | Errors" {
+	if got := describe(pptxGroupCompactBlocks([]pptxBlock{compact("Baseline"), big("Overview"), compact("Context"), compact("Sign-off"), big("Errors")})); got != "Baseline | Overview | Context+Sign-off | Errors" {
 		t.Fatalf("groups = %s", got)
 	}
 	if got := describe(pptxGroupCompactBlocks([]pptxBlock{big("Overview"), compact("Baseline"), big("Errors")})); got != "Overview | Baseline | Errors" {
@@ -449,14 +535,13 @@ func TestPPTXLoneCompactBlockMerges(t *testing.T) {
 }
 
 // TestPPTXTransposesWideFewItemPivots: a pivot of a few items and many
-// measures reads a row per measure; key "" is the run's own row.
+// measures reads a row per measure.
 func TestPPTXTransposesWideFewItemPivots(t *testing.T) {
 	var rows []pptxCSVRow
-	for index, metric := range []string{"release_id", "release_name", "metric_population", "run_count", "has_baseline", "regressed", "avg_response_trend_pct", "error_pct_trend"} {
-		rows = append(rows, pptxCSVRow{Group: "release_trend", Key: "", Metric: metric, Value: strconv.Itoa(index)})
-	}
-	for index, metric := range []string{"run_id", "run_name", "error_pct", "avg_response_ms"} {
-		rows = append(rows, pptxCSVRow{Group: "release_trend", Key: "current", Metric: metric, Value: strconv.Itoa(10 + index)})
+	for _, key := range []string{"current", "baseline"} {
+		for index, metric := range []string{"m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9"} {
+			rows = append(rows, pptxCSVRow{Group: "wide", Key: key, Metric: metric, Value: strconv.Itoa(index + len(key))})
+		}
 	}
 	block := pptxBlock{Server: true}
 	pptxShapeServerRows(&block, rows, time.UTC)
@@ -464,14 +549,131 @@ func TestPPTXTransposesWideFewItemPivots(t *testing.T) {
 		t.Fatalf("tables = %+v", block.Tables)
 	}
 	table := block.Tables[0]
-	if strings.Join(table.Columns, "|") != "Measure|Run|current" || len(table.Rows) != 12 || table.Rows[0][0] != "Release ID" || table.Rows[0][1] != "0" || table.Rows[11][2] != "13" {
+	if strings.Join(table.Columns, "|") != "Measure|Current|Baseline" || len(table.Rows) != 9 || table.Rows[0][0] != "M1" || table.Rows[0][1] != "7" || table.Rows[8][2] != "16" {
 		t.Fatalf("transposed = %q / %q", table.Columns, table.Rows)
 	}
-	// A narrow pivot keeps a row per item, key "" as "Run".
+	// A narrow pivot keeps a row per item; key "" is the group's summary
+	// row, and machine keys read as words.
 	block = pptxBlock{Server: true}
 	pptxShapeServerRows(&block, pptxTestRows("trend", "", "count", "1", "current", "count", "2"), time.UTC)
-	if table := block.Tables[0]; table.Rows[0][0] != "Run" || table.Columns[0] != "Item" {
+	if table := block.Tables[0]; table.Rows[0][0] != "Summary" || table.Rows[1][0] != "Current" || table.Columns[0] != "Item" {
 		t.Fatalf("narrow = %+v", table)
+	}
+	// A named group's keys are names, kept as written.
+	block = pptxBlock{Server: true}
+	pptxShapeServerRows(&block, pptxTestRows("actions", "login", "count", "1", "search", "count", "2"), time.UTC)
+	if table := block.Tables[0]; table.Rows[0][0] != "login" {
+		t.Fatalf("named = %+v", table)
+	}
+}
+
+// TestPPTXReleaseTrendRecords: the release trend's records (the release's
+// own summary, the run, its baseline, the deltas) share no measures with
+// one another except the run and its baseline: the summary is facts with
+// no prefix, the run and baseline a Measure | Current | Baseline table,
+// and the deltas its Change column. Without a baseline the run is facts
+// too, never a sparse table.
+func TestPPTXReleaseTrendRecords(t *testing.T) {
+	summary := pptxTestRows("release_trend",
+		"", "release_id", "rel-1",
+		"", "release_name", "Spring",
+		"", "metric_population", "transaction",
+		"", "run_count", "4",
+		"", "has_baseline", "true",
+		"", "regressed", "false",
+		"", "avg_response_trend_pct", "2.5",
+		"", "error_pct_trend", "0")
+	point := func(key, run string, errorPct, avg, peak, completeness string) []pptxCSVRow {
+		return pptxTestRows("release_trend",
+			key, "run_id", run,
+			key, "run_name", "Run "+run,
+			key, "error_pct", errorPct,
+			key, "avg_response_ms", avg,
+			key, "peak_tps", peak,
+			key, "completeness_pct", completeness,
+			key, "sla_breached", "false")
+	}
+	rows := append(append(append([]pptxCSVRow(nil), summary...), point("current", "r2", "0.5", "640", "41.9", "98")...), point("baseline", "r1", "0.25", "600", "40", "100")...)
+	rows = append(rows, pptxTestRows("release_trend",
+		"delta", "error_pct_delta", "0.25",
+		"delta", "avg_response_ms_delta", "40",
+		"delta", "avg_response_pct_delta", "6.67",
+		"delta", "peak_tps_delta", "1.9",
+		"delta", "completeness_delta", "-2")...)
+	block := pptxBlock{Server: true}
+	pptxShapeServerRows(&block, rows, time.UTC)
+	if len(block.Tables) != 1 {
+		t.Fatalf("tables = %+v", block.Tables)
+	}
+	table := block.Tables[0]
+	if got := strings.Join(table.Columns, "|"); got != "Measure|Current|Baseline|Change" {
+		t.Fatalf("columns = %s", got)
+	}
+	byMeasure := map[string][]string{}
+	for _, row := range table.Rows {
+		byMeasure[row[0]] = row
+	}
+	for measure, want := range map[string]string{
+		"Run ID":                "r2|r1|",
+		"Error (%)":             "0.50|0.25|+0.25",
+		"Average response (ms)": "640|600|+40 (+6.7%)",
+		"Peak TPS":              "41.9|40|+1.9",
+		"Completeness (%)":      "98|100|-2",
+		"SLA breached":          "No|No|",
+	} {
+		row, ok := byMeasure[measure]
+		if !ok || strings.Join(row[1:], "|") != want {
+			t.Errorf("%s = %q, want %s (rows %q)", measure, row, want, table.Rows)
+		}
+	}
+	var points []string
+	for _, point := range block.Points {
+		points = append(points, pptxPointText(point))
+	}
+	joined := strings.Join(points, "|")
+	for _, want := range []string{"Release ID — rel-1", "Run count — 4", "Regressed — No"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("points lack %q: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "Run ·") || strings.Contains(joined, "Delta") || strings.Contains(joined, "Summary ·") {
+		t.Errorf("points = %s", joined)
+	}
+	// No baseline: the run shares no measure, so it is facts named by its
+	// key, and there is no table.
+	rows = append(append([]pptxCSVRow(nil), summary...), point("current", "r2", "0.5", "640", "41.9", "98")...)
+	block = pptxBlock{Server: true}
+	pptxShapeServerRows(&block, rows, time.UTC)
+	if len(block.Tables) != 0 {
+		t.Fatalf("a run alone is a table: %+v", block.Tables)
+	}
+	var cards []string
+	for _, fact := range block.Facts {
+		cards = append(cards, fact.Label+"="+fact.Value)
+	}
+	if got := strings.Join(cards, "|"); !strings.Contains(got, "Current · Error (%)=0.5") || !strings.Contains(got, "Current · Peak TPS=41.9") {
+		t.Fatalf("cards = %s", got)
+	}
+}
+
+// TestPPTXSparsePivotsAreFacts: items that share a measure but leave most
+// cells blank are facts named by their items, not a table of blanks.
+func TestPPTXSparsePivotsAreFacts(t *testing.T) {
+	rows := pptxTestRows("failover",
+		"a", "count", "1", "a", "x1", "1", "a", "x2", "2", "a", "x3", "3",
+		"b", "count", "2", "b", "y1", "1", "b", "y2", "2", "b", "y3", "3",
+		"c", "count", "3", "c", "z1", "1", "c", "z2", "2", "c", "z3", "3")
+	block := pptxBlock{Server: true}
+	pptxShapeServerRows(&block, rows, time.UTC)
+	if len(block.Tables) != 0 {
+		t.Fatalf("a sparse pivot is a table: %+v", block.Tables)
+	}
+	var points []string
+	for _, point := range block.Points {
+		points = append(points, pptxPointText(point))
+	}
+	if joined := strings.Join(points, "|"); !strings.Contains(joined, "A · X1 — 1") || !strings.Contains(joined, "B · Y3 — 3") {
+		t.Fatalf("points = %s", joined)
 	}
 }
 
@@ -481,6 +683,7 @@ func TestPPTXStatusTones(t *testing.T) {
 	for value, want := range map[string]string{
 		"Pass": "good", "Pass — near limit (94%)": "good", "Passed with warnings": "warn", "Pass rate below target": "",
 		"Fail": "bad", "Failed: 2 of 3": "bad", "Failed to read": "", "Unknown": "", "Fail (unknown)": "",
+		"Fail — 3 unknown transactions": "bad", "Not read: 2 files": "", "Not ready": "",
 	} {
 		if got := pptxValueTone(value); got != want {
 			t.Errorf("pptxValueTone(%q) = %q, want %q", value, got, want)

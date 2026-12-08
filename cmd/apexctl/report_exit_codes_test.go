@@ -144,6 +144,12 @@ func TestReportExportRetriesBusyController(t *testing.T) {
 	if got := reportExportRetryDelay("3600", time.Now()); got != reportExportBusyDelay {
 		t.Fatalf("a long Retry-After is not bounded: %v", got)
 	}
+	now := time.Now()
+	for _, header := range []string{"0", "-5", "5.5", "soon", now.Add(-time.Hour).UTC().Format(http.TimeFormat)} {
+		if got := reportExportRetryDelay(header, now); got != reportExportDefaultBusyDelay {
+			t.Fatalf("Retry-After %q waits %v, want %v", header, got, reportExportDefaultBusyDelay)
+		}
+	}
 
 	// Always busy: the attempts are capped and the 429 is reported.
 	waits = nil
@@ -155,10 +161,11 @@ func TestReportExportRetriesBusyController(t *testing.T) {
 		t.Fatalf("always busy: exit %d, stderr %q, %d waits", code, errOut.String(), len(waits))
 	}
 
-	// A deadline too close for the wait: no wait, the 429 is reported.
+	// A deadline too close for the wait and the render: no wait, the 429
+	// is reported.
 	waits = nil
 	client := NewApiClientWithAuth(server.URL, "", "")
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), reportExportRenderMargin)
 	defer cancel()
 	if _, err := client.ExportReport(ctx, "/api/v1/tests/run-1/archive/report?format=pdf"); err == nil || !strings.Contains(err.Error(), "429") || len(waits) != 0 {
 		t.Fatalf("near deadline: err %v, %d waits", err, len(waits))

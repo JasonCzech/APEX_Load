@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ReportAnnotations } from '../../../types'
 import { appendText, blockServerSections, commentaryFromAnnotations, commentaryInput, commentarySnapshot, firstNoteLine, placeCommentary } from './commentaryModel'
+import { ZERO_VERDICT_REVISION } from '../verdictRevision'
 
 const executiveSections = [
   { id: 'decision', label: 'Decision Context' },
@@ -69,6 +70,14 @@ describe('commentaryModel', () => {
     // An unchanged narrative keeps the population it was written for; an edited one takes the page's.
     expect(input.narrative_population).toBe('action')
     expect(commentaryInput({ ...commentary, executive_narrative: 'Edited' }, loaded, 'transaction').narrative_population).toBe('transaction')
+  })
+
+  it('expects the zero verdict revision when the run had no verdict at load', () => {
+    const noVerdict: ReportAnnotations = { ...loaded, verdict_updated_at: undefined }
+    const input = commentaryInput(commentaryFromAnnotations(noVerdict), noVerdict)
+    // Not undefined: the server skips its verdict check for a request that names no revision.
+    expect(input.expected_verdict_updated_at).toBe(ZERO_VERDICT_REVISION)
+    expect(input.expected_verdict_updated_at).toBe('0001-01-01T00:00:00Z')
   })
 
   it('tells edited commentary from saved, ignoring an emptied comment that was never saved', () => {

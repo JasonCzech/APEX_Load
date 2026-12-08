@@ -2,6 +2,7 @@ import type { ReportAnnotations, ReportAnnotationsInput, ReportCommentarySection
 import type { DraftBaseProfile, DraftBlock } from '../blocks/draftStore'
 import { catalogEntry } from '../blocks/registry'
 import { blockIsCaptured } from './builderModel'
+import { expectedVerdictRevision } from '../verdictRevision'
 
 /**
  * The analyst commentary of one report audience (EX6.2): what the composer
@@ -97,7 +98,10 @@ export function commentaryInput(commentary: ReportCommentary, loaded: ReportAnno
     section_comments: commentary.section_comments,
     verdict_override: commentary.verdict_override,
     verdict_explanation: commentary.verdict_explanation.trim(),
-    expected_verdict_updated_at: loaded.verdict_updated_at,
+    // A run with no verdict yet expects none (the zero revision): a verdict
+    // set elsewhere while the builder was open then conflicts instead of
+    // being cleared by the empty verdict loaded here.
+    expected_verdict_updated_at: expectedVerdictRevision(loaded.verdict_updated_at),
     findings: commentary.findings
       .map(finding => ({ ...finding, title: finding.title.trim() }))
       .filter(finding => finding.title !== ''),

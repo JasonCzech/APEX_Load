@@ -98,6 +98,7 @@ import { defaultScriptTransaction } from './runReport/defaultTransactionModel'
 import { headerEnvironment } from './runReport/reportTargetsModel'
 import SlideOverDrawer from './ux/SlideOverDrawer'
 import { confirmAction } from './ux/confirmAction'
+import { expectedVerdictRevision as verdictRevisionToExpect, isVerdictConflict } from './runReport/verdictRevision'
 import { request } from '../hooks/apiClient'
 import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
 import { metricSlaResultsForReport } from './metricSlaModel'
@@ -243,9 +244,6 @@ function sharedVerdictFrom(current: ReportAnnotations, saved: ReportAnnotations)
     verdict_updated_by: saved.verdict_updated_by,
   }
 }
-
-/** The verdict revision a draft started before any verdict was saved expects. */
-const ZERO_VERDICT_REVISION = '0001-01-01T00:00:00Z'
 
 function reviewDrawerLabel(canEdit: boolean): string {
   return canEdit ? 'Review & sign-off' : 'Commentary & notes'
@@ -455,6 +453,10 @@ export default function RunReportPage({
   const [annotationsLoading, setAnnotationsLoading] = useState(false)
   const [annotationsError, setAnnotationsError] = useState('')
   const [savingAnnotations, setSavingAnnotations] = useState(false)
+  // The last verdict save was refused because the assessment changed
+  // elsewhere: the drawer offers to load the latest one.
+  const [verdictConflict, setVerdictConflict] = useState(false)
+  const [loadingLatestVerdict, setLoadingLatestVerdict] = useState(false)
   const [verdictDraft, setVerdictDraft] = useState<VerdictDraft>({ status: 'Conditional Pass', explanation: '' })
   const [verdictBaseline, setVerdictBaseline] = useState<VerdictDraft>({ status: 'Conditional Pass', explanation: '' })
   const verdictDraftRef = useRef(verdictDraft)
@@ -523,6 +525,7 @@ export default function RunReportPage({
     setVerdictBaseline(next)
     setVerdictDraft(next)
     verdictDraftOriginRef.current = undefined
+    setVerdictConflict(false)
   }, [activeLens, testId])
 
   useEffect(() => {
@@ -1274,7 +1277,7 @@ export default function RunReportPage({
     // A draft started before any verdict was saved expects none: the zero
     // time conflicts with a verdict saved since (the server skips the check
     // only when none exists).
-    const expectedVerdictRevision = verdictDraftOriginRef.current || ZERO_VERDICT_REVISION
+    const expectedVerdictRevision = verdictRevisionToExpect(verdictDraftOriginRef.current)
     const saveKey = JSON.stringify([requestTestID, requestLens, status, explanation, current.updated_at || ''])
     if (activeVerdictSaveRef.current?.key === saveKey) {
       return activeVerdictSaveRef.current.promise
@@ -1285,6 +1288,7 @@ export default function RunReportPage({
       && testIDRef.current === requestTestID
     setSavingAnnotations(true)
     setAnnotationsError('')
+    setVerdictConflict(false)
     const performSave = async (): Promise<boolean> => {
       try {
         let latest = current
@@ -1308,7 +1312,10 @@ export default function RunReportPage({
             })
             break
           } catch (error: unknown) {
-            if (httpStatus(error) !== 409 || attempt === 2) throw error
+            // Only a commentary-revision conflict is retried (against the
+            // latest commentary); a verdict conflict stays one until the
+            // analyst loads the latest assessment, so retrying cannot help.
+            if (httpStatus(error) !== 409 || isVerdictConflict(error) || attempt === 2) throw error
             latest = (await api.getTestReportAnnotations(requestTestID, requestLens, { population: annotationPopulation ?? undefined })).annotations
           }
         }
@@ -1323,7 +1330,10 @@ export default function RunReportPage({
         }
         return true
       } catch (error: unknown) {
-        if (requestIsCurrent()) setAnnotationsError(getErrorMessage(error, 'Unable to save the verdict override'))
+        if (requestIsCurrent()) {
+          setAnnotationsError(getErrorMessage(error, 'Unable to save the verdict override'))
+          setVerdictConflict(isVerdictConflict(error))
+        }
         return false
       } finally {
         if (requestGeneration === annotationSaveGenerationRef.current) setSavingAnnotations(false)
@@ -1360,7 +1370,34 @@ export default function RunReportPage({
     verdictRevisionRef.current += 1
     verdictDraftOriginRef.current = annotationsRef.current?.verdict_updated_at
     setVerdictDraft(verdictBaselineRef.current)
+    setVerdictConflict(false)
   }, [])
+
+  // After a verdict conflict: replace the draft (after the prompt) with the
+  // assessment as saved now, so the next save expects its revision.
+  const loadLatestVerdict = useCallback(async () => {
+    if (verdictDirtyRef.current && !(await confirmAction('Replace your unsaved assessment with the latest saved one?', { title: 'Load latest assessment', confirmLabel: 'Load latest', destructive: true }))) return
+    const requestLens = activeLensRef.current
+    const requestTestID = testIDRef.current
+    const isCurrent = () => activeLensRef.current === requestLens && testIDRef.current === requestTestID
+    setLoadingLatestVerdict(true)
+    try {
+      const latest = (await api.getTestReportAnnotations(requestTestID, requestLens, { population: annotationPopulation ?? undefined })).annotations
+      if (!isCurrent()) return
+      const next = verdictDraftFrom(archiveReportRef.current, latest)
+      verdictRevisionRef.current += 1
+      verdictDraftOriginRef.current = latest.verdict_updated_at
+      setAnnotations(latest)
+      setVerdictBaseline(next)
+      setVerdictDraft(next)
+      setVerdictConflict(false)
+      setAnnotationsError('')
+    } catch (error: unknown) {
+      if (isCurrent()) setAnnotationsError(getErrorMessage(error, 'Unable to load the latest assessment'))
+    } finally {
+      setLoadingLatestVerdict(false)
+    }
+  }, [annotationPopulation, api])
 
   const saveVerdictDraftRef = useRef<() => Promise<boolean>>(async () => false)
   saveVerdictDraftRef.current = () => saveOverride(verdictDraftRef.current.status, verdictDraftRef.current.explanation)
@@ -3071,6 +3108,13 @@ export default function RunReportPage({
               <RunReportVerdictBanner readOnly report={report} annotations={annotations} loading={annotationsLoading} unavailable={Boolean(annotationsError)} />
             )}
             {annotationsError && <p className="run-report-error" role="alert">{annotationsError}</p>}
+            {canPublishConfluence && verdictConflict && (
+              <div className="run-report-commentary-actions">
+                <button type="button" className="btn btn-secondary btn-sm" disabled={loadingLatestVerdict || savingAnnotations} onClick={() => void loadLatestVerdict()}>
+                  {loadingLatestVerdict ? 'Loading latest assessment…' : 'Load latest assessment'}
+                </button>
+              </div>
+            )}
             <section className="run-report-panel run-report-commentary-summary" aria-label="Commentary">
               <h3>{REPORT_LENS_LABELS[activeLens]} commentary</h3>
               {annotations?.executive_narrative?.trim() ? (

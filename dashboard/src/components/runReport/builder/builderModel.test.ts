@@ -117,4 +117,19 @@ describe('report builder model', () => {
     expect(snapshotCacheKey(block, { ...base, rootCause: rootCause(1) })).not.toBe(snapshotCacheKey(block, { ...base, rootCause: rootCause(2) }))
     expect(snapshotCacheKey(block, { ...base, timeAxis: 'clock' })).not.toBe(key)
   })
+
+  it('captures a block again when a memoized input is replaced, even at the same length', () => {
+    const block = { id: 'b1', block: 'card.timeline' }
+    const base = { testId: 'run-1', population: 'transaction', history: [], kpis: [] } as unknown as BlockContext
+    const key = snapshotCacheKey(block, base)
+    // Resource history merged into the points: a new array of the same length.
+    expect(snapshotCacheKey(block, { ...base, history: [] })).not.toBe(key)
+    const recorded = [] as unknown as BlockContext['recordedHistory']
+    expect(snapshotCacheKey(block, { ...base, recordedHistory: recorded })).not.toBe(key)
+    expect(snapshotCacheKey(block, { ...base, recordedHistory: recorded })).toBe(snapshotCacheKey(block, { ...base, recordedHistory: recorded }))
+    expect(snapshotCacheKey(block, { ...base, baselineTest: {} as BlockContext['baselineTest'] })).not.toBe(key)
+    expect(snapshotCacheKey(block, { ...base, sustainedBreachWindows: [] })).not.toBe(key)
+    expect(snapshotCacheKey(block, { ...base, slaPoliciesByGroup: {} as BlockContext['slaPoliciesByGroup'] })).not.toBe(key)
+    expect(snapshotCacheKey(block, { ...base, goalConfig: {} as BlockContext['goalConfig'] })).not.toBe(key)
+  })
 })

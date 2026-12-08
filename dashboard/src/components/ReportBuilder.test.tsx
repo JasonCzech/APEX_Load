@@ -258,6 +258,28 @@ describe('ReportBuilder', () => {
     expect(dialog().querySelector('.rb-status')?.textContent).toMatch(/1 block uses the server section/)
   })
 
+  it('reuses one capture per block across composes, and captures again when a memoized input is replaced', async () => {
+    const capture = vi.spyOn(kpiScorecardBlock, 'snapshot')
+    // The page's context: the same memoized report and histories on every render.
+    const stable = context()
+    let ctx = stable
+    await open({ getContext: () => ({ ...ctx }) })
+    await preview()
+    await preview()
+    expect(composeCalls()).toHaveLength(2)
+    expect(capture).toHaveBeenCalledTimes(1)
+    expect(lastCompose().body.snapshots?.map(snapshot => snapshot.ref)).toEqual(['b1', 'b2'])
+    // Resource history arrives: a new history array of the same length.
+    ctx = { ...stable, history: [] }
+    await preview()
+    expect(capture).toHaveBeenCalledTimes(2)
+    // One entry per block id: the replaced capture is gone, so going back captures again.
+    ctx = stable
+    await preview()
+    expect(capture).toHaveBeenCalledTimes(3)
+    expect(lastCompose().body.snapshots?.map(snapshot => snapshot.ref)).toEqual(['b1', 'b2'])
+  })
+
   it('explains a compose already in flight and offers it again after the wait', async () => {
     api.apiFetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'you already have a report being composed; retry when it finishes' }), { status: 429, headers: { 'Retry-After': '1' } }))
     await open()
@@ -624,6 +646,19 @@ describe('ReportBuilder commentary', () => {
     await act(async () => setValue(field(header(), 'Prepared by'), 'Jordan'))
     await click('Save commentary')
     expect(annotationsApi.saveTestReportAnnotations.mock.calls[0][2]).toMatchObject({ executive_narrative: 'Generated summary', narrative_population: 'action' })
+  })
+
+  it('expects the zero verdict revision when the run had no verdict at load, so a verdict set since conflicts', async () => {
+    annotationsApi.getTestReportAnnotations.mockResolvedValue(storedAnnotations('executive', { verdict_updated_at: undefined }))
+    // An editor without sign-off: the assessment is read-only, yet the save still carries the loaded (empty) verdict.
+    await open({ canEditAssessment: false })
+    await act(async () => setValue(field(header(), 'Prepared by'), 'Jordan'))
+    await click('Save commentary')
+    expect(annotationsApi.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+    expect(annotationsApi.saveTestReportAnnotations.mock.calls[0][2]).toMatchObject({
+      verdict_override: '',
+      expected_verdict_updated_at: '0001-01-01T00:00:00Z',
+    })
   })
 
   it('saves edited commentary before composing, and composes nothing when the save fails', async () => {

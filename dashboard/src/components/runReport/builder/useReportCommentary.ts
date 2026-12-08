@@ -102,6 +102,9 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     setLoadedAnnotations(annotations)
     setValue(next)
     setSavedSnapshot(snapshot)
+    // A save refused while this audience was loading ("has not loaded
+    // yet") no longer applies once it has.
+    setError('')
   }, [])
   const forget = useCallback(() => {
     loadedRef.current = null

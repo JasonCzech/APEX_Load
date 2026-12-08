@@ -129,5 +129,7 @@ describe('useReportCommentary', () => {
     await act(async () => engineerLoaded())
     await tick()
     expect(state.value.title).toBe('engineer title')
+    // The refusal is cleared once the audience has loaded.
+    expect(state.error).toBe('')
   })
 })

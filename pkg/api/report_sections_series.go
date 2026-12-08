@@ -42,10 +42,11 @@ const (
 	// longer run widens the bucket (reportResourceMerger).
 	reportSeriesMaxResourceBuckets = 50_000
 	// reportSeriesMaxResourceEntries bounds the per-generator sums those
-	// buckets hold (about 200 bytes each), so a large fleet widens the
-	// bucket too, but only once it holds this many: 1000 generators over an
-	// hour keep 8-second buckets (450 points), not a few dozen.
-	reportSeriesMaxResourceEntries = 500_000
+	// buckets hold (about 200 bytes each, so about 40 MB per export at the
+	// cap), so a large fleet widens the bucket too, but only once it holds
+	// this many: 1000 generators over an hour keep 32-second buckets (about
+	// 110 points), not a few dozen.
+	reportSeriesMaxResourceEntries = 200_000
 	// reportLoadImpactMaxBuckets is the dashboard's default bucket count.
 	reportLoadImpactMaxBuckets = 8
 )

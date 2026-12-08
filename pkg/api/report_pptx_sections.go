@@ -163,12 +163,15 @@ func pptxSeverityTone(severity string) string {
 
 // pptxValueTone is a status-like value's tone ("" when it has none):
 // "Pass — near limit" reads as a pass, "Passed with warnings" as a warning;
-// a read failure or an unknown status ("Failed to read", "Unknown") has no
-// tone, and "Pass rate below target" is not a pass.
+// a read failure or an unknown status ("Failed to read", "Unknown", "Fail
+// (unknown)") has no tone, and "Pass rate below target" is not a pass. The
+// unknown words count only as the value's first words or its parenthesised
+// qualifier: "Not ready" is not "not read", and "Fail — 3 unknown
+// transactions" is a failure.
 func pptxValueTone(value string) string {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	for _, unknown := range []string{"unknown", "failed to read", "could not read", "read failed", "not read", "unavailable", "not assessed"} {
-		if strings.Contains(lower, unknown) {
+		if pptxHasLeadingWords(lower, unknown) || strings.Contains(lower, "("+unknown+")") {
 			return ""
 		}
 	}
@@ -191,6 +194,17 @@ func pptxValueTone(value string) string {
 		return ""
 	}
 	return ""
+}
+
+// pptxHasLeadingWords says text starts with words, ending at a word
+// boundary ("not read" starts "not read: 2", not "not ready").
+func pptxHasLeadingWords(text, words string) bool {
+	rest, ok := strings.CutPrefix(text, words)
+	if !ok {
+		return false
+	}
+	next, _ := utf8.DecodeRuneInString(rest)
+	return rest == "" || !(unicode.IsLetter(next) || unicode.IsDigit(next))
 }
 
 // pptxStatusMetric says a measure is a status whose value has a tone.
@@ -223,40 +237,73 @@ type pptxRowItem struct {
 }
 
 // pptxGroupRows groups rows by group then item, keeping first-seen order
-// (a group's rows may be interleaved with another's).
+// (a group's rows may be interleaved with another's). A key's rows are read
+// in runs (consecutive rows of the group with that key): a run that brings
+// back a measure the key's latest item already has is a new occurrence as a
+// whole, so a second result set written in another measure order does not
+// leave its first rows on the first occurrence; within a run, a measure
+// that repeats starts a new occurrence too.
 func pptxGroupRows(rows []pptxCSVRow) []*pptxRowGroup {
+	type run struct {
+		key  string
+		rows []pptxCSVRow
+	}
 	var groups []*pptxRowGroup
 	byName := map[string]*pptxRowGroup{}
-	latest := map[string]map[string]*pptxRowItem{}
+	runs := map[string][]*run{}
 	for _, row := range rows {
 		group, ok := byName[row.Group]
 		if !ok {
 			group = &pptxRowGroup{Name: row.Group, Items: map[string]*pptxRowItem{}}
 			byName[row.Group] = group
-			latest[row.Group] = map[string]*pptxRowItem{}
 			groups = append(groups, group)
 		}
-		item := latest[row.Group][row.Key]
-		repeated := false
-		if item != nil {
-			_, repeated = item.Values[row.Metric]
+		groupRuns := runs[row.Group]
+		if len(groupRuns) == 0 || groupRuns[len(groupRuns)-1].key != row.Key {
+			groupRuns = append(groupRuns, &run{key: row.Key})
+			runs[row.Group] = groupRuns
 		}
-		if item == nil || repeated {
+		last := groupRuns[len(groupRuns)-1]
+		last.rows = append(last.rows, row)
+	}
+	for _, group := range groups {
+		latest := map[string]*pptxRowItem{}
+		start := func(key string) *pptxRowItem {
 			occurrence := 1
-			if item != nil {
-				occurrence = item.Occurrence + 1
+			if previous := latest[key]; previous != nil {
+				occurrence = previous.Occurrence + 1
 			}
-			id := row.Key
+			id := key
 			if occurrence > 1 {
 				id += string(rune(0)) + strconv.Itoa(occurrence)
 			}
-			item = &pptxRowItem{Key: row.Key, Occurrence: occurrence, Values: map[string]string{}}
+			item := &pptxRowItem{Key: key, Occurrence: occurrence, Values: map[string]string{}}
 			group.Items[id] = item
 			group.Keys = append(group.Keys, id)
-			latest[row.Group][row.Key] = item
+			latest[key] = item
+			return item
 		}
-		item.Metrics = append(item.Metrics, row.Metric)
-		item.Values[row.Metric] = row.Value
+		for _, run := range runs[group.Name] {
+			item := latest[run.key]
+			if item != nil {
+				for _, row := range run.rows {
+					if _, repeated := item.Values[row.Metric]; repeated {
+						item = nil
+						break
+					}
+				}
+			}
+			if item == nil {
+				item = start(run.key)
+			}
+			for _, row := range run.rows {
+				if _, repeated := item.Values[row.Metric]; repeated {
+					item = start(run.key)
+				}
+				item.Metrics = append(item.Metrics, row.Metric)
+				item.Values[row.Metric] = row.Value
+			}
+		}
 	}
 	return groups
 }
@@ -271,17 +318,37 @@ func pptxOccurrenceSuffix(item *pptxRowItem) string {
 
 // pptxItemName is an item's name in a deck table and whether it was
 // shortened: a time key in the report's zone, key "" (a group's own row
-// beside named ones) as "Run", a long name shortened, and a repeat
-// numbered.
-func pptxItemName(item *pptxRowItem, location *time.Location) (string, bool) {
+// beside named ones) as "Summary", a machine key of a group whose keys are
+// not names ("current", "overall") in words, a long name shortened, and a
+// repeat numbered.
+func pptxItemName(group string, item *pptxRowItem, location *time.Location) (string, bool) {
+	key := strings.TrimSpace(item.Key)
 	name, cut := pptxDisplayName(item.Key)
-	if moment, err := time.Parse(time.RFC3339, strings.TrimSpace(item.Key)); err == nil {
+	if moment, err := time.Parse(time.RFC3339, key); err == nil {
 		// A time key is stated in the report's zone (the export time rule).
 		name, cut = formatReportDateTimeIn(moment, location), false
-	} else if strings.TrimSpace(item.Key) == "" {
-		name, cut = "Run", false
+	} else if key == "" {
+		name, cut = "Summary", false
+	} else if pptxItemHeaders[group] == "" && pptxTokenPattern.MatchString(key) {
+		// A group with an item header keys its rows by names (transactions,
+		// errors), which are kept as written.
+		name, cut = reportTokenLabel(key), false
 	}
 	return name + pptxOccurrenceSuffix(item), cut
+}
+
+// pptxItemFullName is an item's key for the speaker notes: a time key in
+// the report's zone to the fraction of a second it was written with, any
+// other key as written.
+func pptxItemFullName(item *pptxRowItem, location *time.Location) string {
+	moment, err := time.Parse(time.RFC3339, strings.TrimSpace(item.Key))
+	if err != nil {
+		return item.Key
+	}
+	if location == nil {
+		location = time.UTC
+	}
+	return moment.In(location).Format("Jan 2, 2006, 3:04:05.999999999 PM") + " " + reportZoneAbbreviation(location, moment)
 }
 
 // pptxFact is a labelled value with the group and metric it came from.
@@ -296,18 +363,138 @@ type pptxFact struct {
 // numbers (csvKPIRows): the dashboard's KPI tiles.
 const pptxKPIGroup = "kpis"
 
-// pptxKPICards are the headline cards a section with a KPI group shows, in
-// order, each read from the first of its measures present; "count" is
-// labelled with the set's own label ("Transactions").
-var pptxKPICards = []struct {
-	Metrics []string
-	Labels  []string
-}{
-	{[]string{"count"}, []string{"Count"}},
-	{[]string{"errorRate"}, []string{"Error rate (%)"}},
-	{[]string{"p95"}, []string{"P95 (ms)"}},
-	{[]string{"throughputPeak", "throughput"}, []string{"Peak throughput (/s)", "Throughput (/s)"}},
-	{[]string{"vusersPeak"}, []string{"Peak VUsers"}},
+// pptxKPIScopeWholeRun is the scope the KPI caption names for a report of
+// the whole run (the HTML overview's "Headline metrics: <label> · whole
+// run"); a scoped report's caption names its filtered window instead.
+const pptxKPIScopeWholeRun = "whole run"
+
+// pptxKPISet reads the KPI group's facts back into the KPI set csvKPIRows
+// wrote them from, so the cards are the set's own tiles: the same labels,
+// the same throughput choice (ThroughputTile) and the same formatting
+// (formatReportMetric) as the other formats. positions maps each KPI's
+// id, and "label", "count" and each "<id>_target", to its fact.
+func pptxKPISet(facts []pptxFact) (ReportKPISet, map[string]int) {
+	var set ReportKPISet
+	positions := map[string]int{}
+	parse := func(raw string) *float64 {
+		value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+		if err != nil {
+			return nil
+		}
+		return reportKPIFloat(value)
+	}
+	sources := map[string]string{}
+	targets := map[string]*float64{}
+	for position, fact := range facts {
+		if fact.Group != pptxKPIGroup {
+			continue
+		}
+		switch fact.Metric {
+		case "label":
+			set.Label, positions["label"] = fact.Raw, position
+			continue
+		case "population":
+			set.Population = fact.Raw
+			continue
+		case "count", "errors":
+			value := parse(fact.Raw)
+			if value == nil {
+				continue
+			}
+			if fact.Metric == "count" {
+				set.Count, positions["count"] = int64(*value), position
+			} else {
+				set.Errors = int64(*value)
+			}
+			continue
+		}
+		if id, ok := strings.CutSuffix(fact.Metric, "_percentile_source"); ok {
+			sources[id] = fact.Raw
+			continue
+		}
+		if id, ok := strings.CutSuffix(fact.Metric, "_target"); ok {
+			targets[id], positions[fact.Metric] = parse(fact.Raw), position
+			continue
+		}
+		kpi := reportVocabularyKPI(fact.Metric, parse(fact.Raw))
+		if kpi.Label == "" || kpi.Value == nil {
+			continue
+		}
+		if fact.Metric == reportKPIThroughputGoal {
+			kpi.Label = reportKPIThroughputGoalLabel
+		}
+		set.KPIs = append(set.KPIs, kpi)
+		positions[fact.Metric] = position
+	}
+	for index := range set.KPIs {
+		kpi := &set.KPIs[index]
+		if source := sources[kpi.ID]; source != "" {
+			kpi.PercentileSource, kpi.Approximate = source, source != "exact"
+		}
+		kpi.Target = targets[kpi.ID]
+	}
+	return set, positions
+}
+
+// pptxKPICards are the KPI set's cards, in order: its count (labelled with
+// the set's label), error rate, P95 (marked "≈" when approximate), the
+// throughput tile the set shows (the goal against its target on a goal
+// run, else the peak) and peak VUsers. used marks the facts they show.
+func pptxKPICards(facts []pptxFact, used map[int]bool) ([]SnapshotFact, string) {
+	set, positions := pptxKPISet(facts)
+	var cards []SnapshotFact
+	add := func(card SnapshotFact, ids ...string) {
+		if utf8.RuneCountInString(card.Value) > pptxCardValueRunes {
+			return
+		}
+		for _, id := range ids {
+			if position, ok := positions[id]; ok {
+				used[position] = true
+			}
+		}
+		cards = append(cards, card)
+	}
+	has := func(id string) bool {
+		_, ok := positions[id]
+		return ok
+	}
+	if has("count") {
+		label := set.Label
+		if label == "" {
+			label = "Count"
+		}
+		add(SnapshotFact{Label: label, Value: formatReportMetric("", float64(set.Count), true)}, "count")
+	}
+	if has(reportKPIErrorRate) {
+		tile := set.Tile(reportKPIErrorRate)
+		card := SnapshotFact{Label: tile.Label, Value: tile.Value}
+		if tile.Warn {
+			card.Tone = "warn"
+		}
+		add(card, reportKPIErrorRate)
+	}
+	if has(reportKPIP95) {
+		tile := set.Tile(reportKPIP95)
+		value := tile.Value
+		if tile.Quality != "" {
+			value = "≈ " + value
+		}
+		add(SnapshotFact{Label: tile.Label, Value: value}, reportKPIP95)
+	}
+	if tile := set.ThroughputTile(); has(tile.ID) {
+		add(SnapshotFact{Label: tile.Label, Value: tile.Value}, tile.ID, tile.ID+"_target")
+	}
+	if has(reportKPIVUsersPeak) {
+		tile := set.Tile(reportKPIVUsersPeak)
+		add(SnapshotFact{Label: tile.Label, Value: tile.Value}, reportKPIVUsersPeak)
+	}
+	caption := ""
+	if label := strings.TrimSpace(set.Label); label != "" && len(cards) > 0 {
+		// The caption states the set's label, so its own point is dropped.
+		caption = "Headline metrics: " + label + " · " + pptxKPIScopeWholeRun
+		used[positions["label"]] = true
+	}
+	return cards, caption
 }
 
 // pptxFactGroupLabel names a group of facts when a section has several:
@@ -325,12 +512,22 @@ func pptxFactGroupLabel(group string, facts []pptxFact) string {
 	return pptxMeasureLabel(group)
 }
 
+// pptxFillRatio is the least share of a pivot's cells that must hold a
+// value; a sparser pivot (items that mostly do not share measures) reads
+// better as facts.
+const pptxFillRatio = 0.5
+
 // pptxShapeServerRows lays a server section's CSV rows into the block:
 // stat cards, KEY POINTS, finding cards and pivoted tables. Stat cards come
 // from one group only, so one card row never mixes two populations: the KPI
-// group (the dashboard's tiles) when there is one, else the first group
-// with a headline measure. When facts come from several groups each KEY
-// POINT names its group ("Archive records · Errors").
+// group (the dashboard's tiles, captioned with what they count) when there
+// is one, else the first group with a headline measure. When facts come
+// from several groups each KEY POINT names its group ("Archive records ·
+// Errors"). Within a group, an item that shares no measure with any other
+// (a release's own summary beside its runs) is a record of its own: its
+// measures are facts, named by its key, and only the items that share
+// measures are pivoted; a record of "<x>_delta" measures beside a pivot of
+// at most three items is the pivot's "Change" column.
 func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Location) {
 	groups := pptxGroupRows(rows)
 	var facts []pptxFact
@@ -352,17 +549,33 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 		seen[dedupe] = true
 		facts = append(facts, pptxFact{Group: group, Metric: metric, Raw: strings.TrimSpace(value), Fact: fact})
 	}
-	itemFacts := func(group *pptxRowGroup, key string, named bool) {
+	itemFacts := func(group *pptxRowGroup, key string, named bool, skip map[string]bool) {
 		item := group.Items[key]
 		prefix := ""
 		if named && (strings.TrimSpace(item.Key) != "" || item.Occurrence > 1) {
-			// A titleless item beside finding cards keeps its name.
-			name, _ := pptxItemName(item, location)
+			// A titleless item beside finding cards, or a record beside
+			// others, keeps its name; key "" (the group's own) needs none.
+			name, _ := pptxItemName(group.Name, item, location)
 			prefix = name + " · "
 		}
 		for _, metric := range item.Metrics {
-			addFact(group.Name, prefix, metric, item.Values[metric])
+			if !skip[metric] {
+				addFact(group.Name, prefix, metric, item.Values[metric])
+			}
 		}
+	}
+	addPivotPoints := func(group *pptxRowGroup, points []pptxPoint) {
+		if len(groups) > 1 {
+			// A constant column's point names its table when the section
+			// has several ("Metric populations · Errors — 0 (every row)").
+			caption := pptxMeasureLabel(group.Name)
+			for index := range points {
+				if points[index].Label != "" {
+					points[index].Label = caption + " · " + points[index].Label
+				}
+			}
+		}
+		block.Points = append(block.Points, points...)
 	}
 	tables := 0
 	for _, group := range groups {
@@ -370,32 +583,65 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 			block.Findings = append(block.Findings, findings...)
 			// An item without a title (the group's summary) is facts.
 			for _, key := range others {
-				itemFacts(group, key, true)
+				itemFacts(group, key, true, nil)
 			}
 			continue
 		}
 		if len(group.Keys) <= 1 {
-			itemFacts(group, group.Keys[0], false)
+			itemFacts(group, group.Keys[0], false, nil)
 			continue
 		}
-		if metrics := pptxGroupMetrics(group); len(metrics) == 1 {
+		shared, isolated := pptxSplitByOverlap(group)
+		var pivot *pptxRowGroup
+		if len(shared) > 0 {
+			pivot = &pptxRowGroup{Name: group.Name, Keys: shared, Items: group.Items}
+		}
+		// A delta record beside a pivot of a few items is its Change
+		// column; any measure that does not map stays a fact.
+		changes := map[string]string{}
+		consumed := map[string]map[string]bool{}
+		if pivot != nil && len(shared) <= pptxTransposeItems {
+			for _, key := range isolated {
+				mapped, used := pptxDeltaChanges(pivot, group.Items[key], location)
+				for metric, text := range mapped {
+					if _, taken := changes[metric]; !taken {
+						changes[metric] = text
+					}
+				}
+				consumed[key] = used
+			}
+		}
+		for _, key := range isolated {
+			itemFacts(group, key, true, consumed[key])
+		}
+		if pivot == nil {
+			continue
+		}
+		if metrics := pptxGroupMetrics(pivot); len(metrics) == 1 && len(changes) == 0 {
 			// One measure an item: short values are a two-column table,
 			// sentences KEY POINTS.
 			long := false
-			for _, key := range group.Keys {
-				long = long || utf8.RuneCountInString(group.Items[key].Values[metrics[0]]) > pptxCardValueRunes
+			for _, key := range pivot.Keys {
+				long = long || utf8.RuneCountInString(pivot.Items[key].Values[metrics[0]]) > pptxCardValueRunes
 			}
 			if long {
-				for _, key := range group.Keys {
-					if value := strings.TrimSpace(group.Items[key].Values[metrics[0]]); value != "" {
+				for _, key := range pivot.Keys {
+					if value := strings.TrimSpace(pivot.Items[key].Values[metrics[0]]); value != "" {
 						block.Points = append(block.Points, pptxPoint{Text: value})
 					}
 				}
 				continue
 			}
 		}
-		table, points, fullNames := pptxPivotGroup(group, location)
-		block.Points = append(block.Points, points...)
+		table, points, fullNames, ok := pptxPivotGroup(pivot, location, changes)
+		if !ok {
+			// Too sparse for a table: each item's measures are facts.
+			for _, key := range pivot.Keys {
+				itemFacts(group, key, true, nil)
+			}
+			continue
+		}
+		addPivotPoints(group, points)
 		block.Notes = append(block.Notes, fullNames...)
 		if len(table.Rows) > 0 {
 			block.Tables = append(block.Tables, table)
@@ -425,38 +671,11 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 			}
 		}
 	}
-	fits := func(fact pptxFact) bool {
-		return utf8.RuneCountInString(fact.Fact.Value) <= pptxCardValueRunes
-	}
 	used := map[int]bool{}
 	var cards []SnapshotFact
 	if cardGroup == pptxKPIGroup {
 		// The report's own population, as the dashboard's tiles.
-		setLabel := -1
-		for index, fact := range facts {
-			if fact.Group == pptxKPIGroup && fact.Metric == "label" {
-				setLabel = index
-				break
-			}
-		}
-	kpi:
-		for _, card := range pptxKPICards {
-			for position, name := range card.Metrics {
-				for index, fact := range facts {
-					if used[index] || fact.Group != pptxKPIGroup || fact.Metric != name || !fits(fact) {
-						continue
-					}
-					used[index] = true
-					label := card.Labels[position]
-					if name == "count" && setLabel >= 0 {
-						label = facts[setLabel].Raw
-						used[setLabel] = true
-					}
-					cards = append(cards, SnapshotFact{Label: label, Value: fact.Fact.Value, Tone: fact.Fact.Tone})
-					continue kpi
-				}
-			}
-		}
+		cards, block.FactsCaption = pptxKPICards(facts, used)
 	} else if cardGroup != "" {
 		// Headline measures are stat cards; any other fact is a KEY POINT.
 		for _, concept := range pptxHeadlineConcepts {
@@ -466,7 +685,7 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 		concept:
 			for _, name := range concept {
 				for index, fact := range facts {
-					if !used[index] && fact.Group == cardGroup && strings.EqualFold(fact.Metric, name) && fits(fact) {
+					if !used[index] && fact.Group == cardGroup && strings.EqualFold(fact.Metric, name) && utf8.RuneCountInString(fact.Fact.Value) <= pptxCardValueRunes {
 						used[index] = true
 						cards = append(cards, fact.Fact)
 						break concept
@@ -504,6 +723,112 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 	addPoints(false)
 	block.Facts = cards
 	block.Points = append(points, block.Points...)
+}
+
+// pptxSplitByOverlap splits a group's items into those that share a
+// measure (with a value) with another item and those that share none, each
+// in first-seen order.
+func pptxSplitByOverlap(group *pptxRowGroup) (shared, isolated []string) {
+	measures := make([][]string, len(group.Keys))
+	count := map[string]int{}
+	for index, key := range group.Keys {
+		item := group.Items[key]
+		for _, metric := range item.Metrics {
+			if pptxNoiseMetrics[metric] || strings.TrimSpace(item.Values[metric]) == "" {
+				continue
+			}
+			measures[index] = append(measures[index], metric)
+			count[metric]++
+		}
+	}
+	for index, key := range group.Keys {
+		sharing := false
+		for _, metric := range measures[index] {
+			sharing = sharing || count[metric] > 1
+		}
+		if sharing {
+			shared = append(shared, key)
+		} else {
+			isolated = append(isolated, key)
+		}
+	}
+	return shared, isolated
+}
+
+// pptxDeltaChanges reads a record of "<x>_delta" measures as a pivot's
+// changes: "<x>_delta" is the change of measure <x> (or of the one measure
+// named "<x>_…", as completeness_delta of completeness_pct), and
+// "<x>_pct_delta" its relative change, shown beside it in brackets. It
+// returns the change text by measure and the delta measures it placed; nil
+// when the record is not all deltas or none maps.
+func pptxDeltaChanges(pivot *pptxRowGroup, item *pptxRowItem, location *time.Location) (map[string]string, map[string]bool) {
+	metrics := pptxGroupMetrics(pivot)
+	present := map[string]bool{}
+	for _, metric := range metrics {
+		present[metric] = true
+	}
+	only := func(prefix string) string {
+		found := ""
+		for _, metric := range metrics {
+			if strings.HasPrefix(metric, prefix) {
+				if found != "" {
+					return ""
+				}
+				found = metric
+			}
+		}
+		return found
+	}
+	signed := func(raw string) string {
+		text := pptxDisplayValue(raw, location)
+		if value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil && value > 0 {
+			text = "+" + text
+		}
+		return text
+	}
+	changes := map[string]string{}
+	placed := map[string]bool{}
+	var relative []string
+	for _, metric := range item.Metrics {
+		stem, ok := strings.CutSuffix(metric, "_delta")
+		if !ok || stem == "" {
+			return nil, nil
+		}
+		target := stem
+		if !present[target] {
+			target = only(stem + "_")
+		}
+		if target == "" {
+			relative = append(relative, metric)
+			continue
+		}
+		if value := strings.TrimSpace(item.Values[metric]); value != "" {
+			changes[target] = signed(value)
+		}
+		placed[metric] = true
+	}
+	for _, metric := range relative {
+		stem, ok := strings.CutSuffix(strings.TrimSuffix(metric, "_delta"), "_pct")
+		if !ok || stem == "" {
+			continue
+		}
+		target := only(stem + "_")
+		if target == "" {
+			continue
+		}
+		if value := strings.TrimSpace(item.Values[metric]); value != "" {
+			text := signed(value) + "%"
+			if changes[target] != "" {
+				text = changes[target] + " (" + text + ")"
+			}
+			changes[target] = text
+		}
+		placed[metric] = true
+	}
+	if len(changes) == 0 {
+		return nil, nil
+	}
+	return changes, placed
 }
 
 // pptxGroupMetrics are a group's measures across its items, first seen
@@ -566,16 +891,25 @@ func pptxGroupFindings(group *pptxRowGroup, location *time.Location) ([]pptxFind
 }
 
 // pptxRowNoun is what a table's rows are, by its item column's header, for
-// the "N more … are in the CSV export" sentence.
+// the "N more … are in the CSV export" sentence: a header with the word
+// "time" (not "Runtime") counts time points, and a one-word acronym keeps
+// its capitals ("URLs").
 func pptxRowNoun(header string) (one, many string) {
-	lower := strings.ToLower(strings.TrimSpace(header))
+	trimmed := strings.TrimSpace(header)
+	lower := strings.ToLower(trimmed)
+	words := strings.Fields(lower)
+	for _, word := range words {
+		if word == "time" || word == "times" || word == "timestamp" {
+			return "time point", "time points"
+		}
+	}
 	switch {
 	case lower == "" || lower == "item":
 		return "item", "items"
-	case strings.Contains(lower, "time"):
-		return "time point", "time points"
-	case strings.Contains(lower, " ") || strings.HasSuffix(lower, "s"):
+	case len(words) > 1 || strings.HasSuffix(lower, "s"):
 		return "row", "rows"
+	case utf8.RuneCountInString(trimmed) > 1 && strings.ToUpper(trimmed) == trimmed && strings.ToLower(trimmed) != trimmed:
+		return trimmed, trimmed + "s"
 	}
 	return lower, lower + "s"
 }
@@ -592,15 +926,17 @@ const (
 // columns become KEY POINTS, its status companions colour their columns,
 // and long item names are shortened, names that would read the same are
 // numbered, and the full names are returned for the speaker notes. A few
-// items with many measures are transposed (a row per measure).
-func pptxPivotGroup(group *pptxRowGroup, location *time.Location) (pptxTable, []pptxPoint, []string) {
+// items with many measures, or with changes (a delta record's values by
+// measure), are transposed: a row per measure, a column per item and a
+// "Change" column. ok is false when under pptxFillRatio of the table's
+// cells would hold a value (the caller shows the items as facts).
+func pptxPivotGroup(group *pptxRowGroup, location *time.Location, changes map[string]string) (table pptxTable, points []pptxPoint, fullNames []string, ok bool) {
 	metrics := pptxGroupMetrics(group)
 	present := map[string]bool{}
 	for _, metric := range metrics {
 		present[metric] = true
 	}
 	toneSource := map[string]string{}
-	var points []pptxPoint
 	var columns []string
 	for _, metric := range metrics {
 		if pptxNoiseMetrics[metric] {
@@ -620,10 +956,10 @@ func pptxPivotGroup(group *pptxRowGroup, location *time.Location) (pptxTable, []
 			values[value] = true
 			empty = empty && value == ""
 		}
-		if empty {
+		if empty && changes[metric] == "" {
 			continue
 		}
-		if len(values) == 1 && len(group.Keys) > 2 && !pptxStatusMetric(metric) {
+		if len(values) == 1 && len(group.Keys) > 2 && !pptxStatusMetric(metric) && changes[metric] == "" {
 			for value := range values {
 				points = append(points, pptxPoint{Label: pptxMeasureLabel(metric), Text: pptxDisplayValue(value, location) + " (every row)"})
 			}
@@ -631,17 +967,34 @@ func pptxPivotGroup(group *pptxRowGroup, location *time.Location) (pptxTable, []
 		}
 		columns = append(columns, metric)
 	}
+	// Items that mostly do not share measures make a table of blanks.
+	filled := 0
+	for _, key := range group.Keys {
+		for _, metric := range columns {
+			if strings.TrimSpace(group.Items[key].Values[metric]) != "" {
+				filled++
+			}
+		}
+	}
+	if cells := len(group.Keys) * len(columns); cells > 0 && float64(filled) < pptxFillRatio*float64(cells) {
+		return pptxTable{}, nil, nil, false
+	}
 	header := pptxItemHeaders[group.Name]
 	if header == "" {
 		header = "Item"
 	}
-	// Item names: shortened, and numbered when two would read the same.
+	// Item names: shortened, and numbered when two would read the same;
+	// a number is never one another name already reads.
 	names := make([]string, len(group.Keys))
 	cuts := make([]bool, len(group.Keys))
 	counts := map[string]int{}
 	for index, key := range group.Keys {
-		names[index], cuts[index] = pptxItemName(group.Items[key], location)
+		names[index], cuts[index] = pptxItemName(group.Name, group.Items[key], location)
 		counts[names[index]]++
+	}
+	taken := map[string]bool{}
+	for _, name := range names {
+		taken[name] = true
 	}
 	numbered := map[string]int{}
 	for index, key := range group.Keys {
@@ -649,14 +1002,23 @@ func pptxPivotGroup(group *pptxRowGroup, location *time.Location) (pptxTable, []
 		if counts[base] < 2 {
 			continue
 		}
-		numbered[base]++
-		names[index] = base + " #" + strconv.Itoa(numbered[base])
+		number := numbered[base]
+		candidate := ""
+		for {
+			number++
+			candidate = base + " #" + strconv.Itoa(number)
+			if !taken[candidate] {
+				break
+			}
+		}
+		numbered[base] = number
+		taken[candidate] = true
+		names[index] = candidate
 		cuts[index] = cuts[index] || group.Items[key].Key != base
 	}
-	var fullNames []string
 	for index, key := range group.Keys {
 		if cuts[index] {
-			fullNames = append(fullNames, names[index]+" = "+group.Items[key].Key)
+			fullNames = append(fullNames, names[index]+" = "+pptxItemFullName(group.Items[key], location))
 		}
 	}
 	tone := func(item *pptxRowItem, metric string) string {
@@ -669,9 +1031,9 @@ func pptxPivotGroup(group *pptxRowGroup, location *time.Location) (pptxTable, []
 		}
 		return tone
 	}
-	table := pptxTable{Caption: pptxMeasureLabel(group.Name), Pack: true}
-	if len(group.Keys) <= pptxTransposeItems && len(columns) > pptxTransposeMeasures {
-		// A row per measure, a column per item.
+	table = pptxTable{Caption: pptxMeasureLabel(group.Name), Pack: true}
+	if len(group.Keys) <= pptxTransposeItems && (len(columns) > pptxTransposeMeasures || len(changes) > 0) {
+		// A row per measure, a column per item (and the change).
 		table.Columns, table.Numeric = []string{"Measure"}, []bool{false}
 		table.RowNoun, table.RowsNoun = "measure", "measures"
 		for index, key := range group.Keys {
@@ -682,6 +1044,9 @@ func pptxPivotGroup(group *pptxRowGroup, location *time.Location) (pptxTable, []
 			}
 			table.Numeric = append(table.Numeric, numeric)
 		}
+		if len(changes) > 0 {
+			table.Columns, table.Numeric = append(table.Columns, "Change"), append(table.Numeric, true)
+		}
 		for _, metric := range columns {
 			row := []string{pptxMeasureLabel(metric)}
 			tones := []string{""}
@@ -689,6 +1054,9 @@ func pptxPivotGroup(group *pptxRowGroup, location *time.Location) (pptxTable, []
 				item := group.Items[key]
 				row = append(row, pptxDisplayValue(item.Values[metric], location))
 				tones = append(tones, tone(item, metric))
+			}
+			if len(changes) > 0 {
+				row, tones = append(row, changes[metric]), append(tones, "")
 			}
 			table.Rows = append(table.Rows, row)
 			table.Tones = append(table.Tones, tones)
@@ -719,7 +1087,7 @@ func pptxPivotGroup(group *pptxRowGroup, location *time.Location) (pptxTable, []
 	if len(fullNames) > 0 {
 		fullNames = append([]string{"Full names in " + table.Caption + ":"}, fullNames...)
 	}
-	return table, points, fullNames
+	return table, points, fullNames, true
 }
 
 // pptxCompanionBase says a measure is a status companion of another
@@ -740,10 +1108,10 @@ const pptxCompactLimit = 5
 const pptxCompactRunes = 160
 
 // pptxBlockIsCompact says a server block is small enough to share an "At a
-// glance" slide: no figures, tables or findings, a few short items, and no
-// pass/fail facts (those keep their own verdict slide).
+// glance" slide: no figures, tables, findings or captioned cards, a few
+// short items, and no pass/fail facts (those keep their own verdict slide).
 func pptxBlockIsCompact(block pptxBlock) bool {
-	if !block.Server || len(block.Figures)+len(block.Tables)+len(block.Findings) > 0 {
+	if !block.Server || len(block.Figures)+len(block.Tables)+len(block.Findings) > 0 || block.FactsCaption != "" {
 		return false
 	}
 	items := len(block.Facts) + len(block.Points) + len(block.Lines)

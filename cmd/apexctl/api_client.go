@@ -1471,9 +1471,15 @@ type reportExportResult struct {
 }
 
 // reportExportMaxAttempts bounds the requests one export makes while the
-// controller answers 429 (its compose slots are busy); the caller's
-// deadline bounds the time.
-const reportExportMaxAttempts = 30
+// controller answers 429 (its compose slots are busy). The caller's
+// deadline bounds the time: a retry is sent only while the deadline leaves
+// the wait plus reportExportRenderMargin, so the controller is not asked to
+// render a report the client will abandon.
+const reportExportMaxAttempts = 100
+
+// reportExportRenderMargin is the time a retry must still have for the
+// render once its wait is over.
+const reportExportRenderMargin = 30 * time.Second
 
 // reportExportBusyDelay bounds one wait between them: the Retry-After the
 // controller sent (reportExportDefaultBusyDelay when it sent none), at most
@@ -1487,19 +1493,26 @@ const (
 var reportExportWait = waitForContext
 
 // reportExportRetryDelay is the wait before retrying a 429: the controller's
-// Retry-After (seconds or an HTTP date), bounded by reportExportBusyDelay.
+// Retry-After (seconds or an HTTP date), bounded by reportExportBusyDelay. A
+// missing, unreadable, zero, negative or past value waits
+// reportExportDefaultBusyDelay, so retries never run back to back.
 func reportExportRetryDelay(header string, now time.Time) time.Duration {
 	header = strings.TrimSpace(header)
 	if header == "" {
 		return reportExportDefaultBusyDelay
 	}
-	return min(parseCIRetryAfter(header, now), reportExportBusyDelay)
+	delay := parseCIRetryAfter(header, now)
+	if delay <= 0 {
+		return reportExportDefaultBusyDelay
+	}
+	return min(delay, reportExportBusyDelay)
 }
 
 // ExportReport downloads a rendered report from path (a GET report route
 // with its query). A 429 (the controller is composing other reports, or
 // this caller's other export) is retried after its Retry-After, up to
-// reportExportMaxAttempts and while ctx's deadline leaves room for the wait.
+// reportExportMaxAttempts and while ctx's deadline leaves room for the wait
+// and the render (reportExportRenderMargin).
 func (c *ApiClient) ExportReport(ctx context.Context, path string) (*reportExportResult, error) {
 	var resp *http.Response
 	for attempt := 1; ; attempt++ {
@@ -1512,7 +1525,7 @@ func (c *ApiClient) ExportReport(ctx context.Context, path string) (*reportExpor
 			break
 		}
 		delay := reportExportRetryDelay(resp.Header.Get("Retry-After"), c.now())
-		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < delay {
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < delay+reportExportRenderMargin {
 			break
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))

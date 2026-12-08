@@ -230,6 +230,18 @@ func (s *Server) renderReportDefinitionServerOnly(ctx context.Context, testID st
 	report.SelectedPopulation = def.populationFor(report)
 	// Server-only renders state UTC (EX5.4).
 	report.TimeLocation = time.UTC
+	if format == "pptx" {
+		// A deck rasterizes charts: share the controller's compose slots
+		// with the compose and deck routes, waiting rather than failing. The
+		// slot is held before the archive series are read, so a deck waiting
+		// for one does not hold their memory.
+		select {
+		case reportComposeSlots <- struct{}{}:
+			defer func() { <-reportComposeSlots }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	// Every format reads the definition's server-rendered cards from the
 	// archive series, as the GET report route does for a definition (the
 	// HTML file and the Confluence page included).
@@ -241,16 +253,6 @@ func (s *Server) renderReportDefinitionServerOnly(ctx context.Context, testID st
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
-	}
-	if format == "pptx" {
-		// A deck rasterizes charts: share the controller's compose slots
-		// with the compose and deck routes, waiting rather than failing.
-		select {
-		case reportComposeSlots <- struct{}{}:
-			defer func() { <-reportComposeSlots }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
 	}
 	data, err := renderer(report, profile, annotations, s.reportTestManifest(testID))
 	if err != nil {
@@ -613,10 +615,17 @@ func (s *Server) processReportAutoOutputsForRun(ctx context.Context, store stora
 	published, manifestErr := s.publishedReportAutoOutputs(ctx, testID)
 	if manifestErr != nil {
 		// Without the manifest a published file would render (and fail)
-		// again: nothing is claimed. A stale last claim is still ended (a
-		// file that cannot be checked fails with the reason) rather than
-		// left generating; the caller defers the other rows.
+		// again: nothing is claimed, and the caller defers the other rows. A
+		// stale last claim is left generating for a later sweep (its file
+		// may be stored) until the deferral bound; a cancelled drain or a
+		// lost lease ends nothing.
 		for _, item := range items {
+			if err := ctx.Err(); err != nil {
+				return progressed, errors.Join(manifestErr, err)
+			}
+			if !s.isExecutionLeader() {
+				return progressed, errors.Join(manifestErr, errNotExecutionLeader)
+			}
 			if !reportAutoOutputStaleLastClaim(item) {
 				continue
 			}
@@ -750,6 +759,15 @@ func (s *Server) processReportAutoOutputsForRun(ctx context.Context, store stora
 		if renderErr == nil && len(data) > reportAutoOutputMaxBytes {
 			renderErr = reportAutoOutputTooLarge(item.Format, len(data))
 		}
+		if renderErr != nil && ctx.Err() != nil {
+			// The drain stopped (leadership lost) mid-render: the attempt
+			// is given back, not counted, for the next leader.
+			claims.release(item)
+			if err := store.RequeueReportAutoOutputClaim(item.TestID, item.DefinitionID, item.Format, attempt); err != nil && !errors.Is(err, storage.ErrReportAutoOutputClaimLost) {
+				failures = append(failures, err)
+			}
+			return progressed, errors.Join(append(failures, ctx.Err())...)
+		}
 		if renderErr != nil {
 			slog.Warn("run-end report: render failed", "test_id", testID, "definition_id", item.DefinitionID, "format", item.Format, "attempt", attempt, "error", renderErr)
 			finish(item, attempt, storage.ReportAutoOutputFailed, "", "render failed: "+renderErr.Error())
@@ -780,45 +798,81 @@ func reportAutoOutputStaleLastClaim(item storage.ReportAutoOutput) bool {
 
 // endStaleLastReportAutoOutput ends a claim that went stale on its last
 // attempt. A file row completes when published (the archive manifest)
-// declares its file, and fails otherwise, with manifestErr in the reason
-// when the manifest could not be read. A Confluence row completes when its
-// page (the title the row kept) is found on every destination, and fails
-// otherwise, saying the page may have been published when it could not be
-// looked up. ended is false when the row was no longer this claim's.
+// declares its file, and fails otherwise. A Confluence row completes when
+// its page (the title the row kept) is found on every destination; found on
+// some only, it fails saying where it was published, with those links kept.
+// When whether it was published cannot be checked (manifestErr, or a page
+// lookup that failed), the row is left generating for a later sweep, and
+// fails with the reason only once the run's rows were queued
+// reportAutoOutputMaxDeferAge ago. A controller that is no longer the
+// leader, or whose drain was cancelled, ends nothing: the next leader
+// checks. ended is false when the row was left, or no longer this claim's.
 func (s *Server) endStaleLastReportAutoOutput(ctx context.Context, store storage.ReportAutoOutputStore, item storage.ReportAutoOutput, projectID string, published map[string]string, manifestErr error) (bool, error) {
-	complete := func(artifact string) (bool, error) {
-		err := store.FinishReportAutoOutput(item.TestID, item.DefinitionID, item.Format, item.Attempts, storage.ReportAutoOutputComplete, artifact, "")
-		if errors.Is(err, storage.ErrReportAutoOutputClaimLost) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !s.isExecutionLeader() {
+		return false, errNotExecutionLeader
+	}
+	finish := func(status, artifact, message string) (bool, error) {
+		err := store.FinishReportAutoOutput(item.TestID, item.DefinitionID, item.Format, item.Attempts, status, artifact, message)
+		if errors.Is(err, storage.ErrReportAutoOutputClaimLost) || errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return err == nil, err
+	}
+	// unchecked leaves a row whose publication could not be checked for a
+	// later sweep, until the deferral bound ends it with message.
+	unchecked := func(message string, cause error) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if !s.isExecutionLeader() {
+			return false, errNotExecutionLeader
+		}
+		if time.Since(item.CreatedAt) < reportAutoOutputMaxDeferAge {
+			slog.Warn("run-end report: stale last attempt left for a later sweep, its publication could not be checked", "test_id", item.TestID, "definition_id", item.DefinitionID, "format", item.Format, "error", cause)
+			// Its stale clock restarts, so it is checked again after the
+			// stale-claim window rather than on every drain (no attempt is
+			// left for anyone to claim it meanwhile).
+			if err := store.RefreshReportAutoOutputClaim(item.TestID, item.DefinitionID, item.Format, item.Attempts, ""); err != nil && !errors.Is(err, storage.ErrReportAutoOutputClaimLost) {
+				return false, err
+			}
+			return false, nil
+		}
+		return finish(storage.ReportAutoOutputFailed, item.Artifact, message)
 	}
 	message := "the report was not finished: the controller generating it stopped"
 	if item.Format == storage.ReportAutoOutputFormatConfluence {
 		if title := strings.TrimSpace(item.Artifact); title != "" {
 			lookupCtx, cancel := context.WithTimeout(ctx, time.Minute)
-			links, found, err := s.findReportAutoConfluencePages(lookupCtx, projectID, title)
+			links, destinations, err := s.findReportAutoConfluencePages(lookupCtx, projectID, title)
 			cancel()
+			found := ""
+			if len(links) > 0 {
+				found = fmt.Sprintf("; it was found on %d of %d destinations: %s", len(links), destinations, strings.Join(links, " "))
+			}
 			switch {
-			case err == nil && found:
-				return complete(joinReportAutoOutputLinks(links))
 			case err != nil:
-				message = fmt.Sprintf("the report was not confirmed: the controller publishing it stopped and the page %q could not be looked up (%v); it may have been published", title, err)
+				return unchecked(fmt.Sprintf("the report was not confirmed: the controller publishing it stopped and the page %q could not be looked up (%v); it may have been published%s", title, err, found), err)
+			case destinations > 0 && len(links) == destinations:
+				return finish(storage.ReportAutoOutputComplete, joinReportAutoOutputLinks(links), "")
+			case len(links) > 0:
+				return finish(storage.ReportAutoOutputFailed, joinReportAutoOutputLinks(links), fmt.Sprintf("the report was not finished: the controller publishing it stopped after the page %q was published on %d of %d destinations: %s", title, len(links), destinations, strings.Join(links, " ")))
+			case destinations == 0:
+				message = fmt.Sprintf("the report was not confirmed: the controller publishing it stopped, and no Confluence destination is left to look the page %q up on", title)
 			}
 		}
 	} else {
 		name := reportAutoOutputArtifactName(item.DefinitionID, item.Format)
-		if _, ok := published[name]; ok && manifestErr == nil {
-			return complete(name)
-		}
 		if manifestErr != nil {
-			message = fmt.Sprintf("the report was not confirmed: the controller generating it stopped and whether its file reached the archive could not be checked (%v)", manifestErr)
+			return unchecked(fmt.Sprintf("the report was not confirmed: the controller generating it stopped and whether its file reached the archive could not be checked (%v)", manifestErr), manifestErr)
+		}
+		if _, ok := published[name]; ok {
+			return finish(storage.ReportAutoOutputComplete, name, "")
 		}
 	}
-	if err := store.GiveUpReportAutoOutput(item.TestID, item.DefinitionID, item.Format, storage.ReportAutoOutputFailed, message); err != nil {
-		return false, err
-	}
-	return true, nil
+	return finish(storage.ReportAutoOutputFailed, item.Artifact, message)
 }
 
 // flushReportAutoOutputs publishes a batch of rendered files as one new
@@ -830,7 +884,9 @@ func (s *Server) endStaleLastReportAutoOutput(ctx context.Context, store storage
 // committed): its claim goes stale and a later sweep completes it from the
 // archive manifest instead of failing a file that may be stored. A file the
 // refresh refused, or never reached (it failed before its adjunct step),
-// fails with the reason.
+// fails with the reason, except that a file never reached because the drain
+// was cancelled (leadership lost) is queued again without counting the
+// attempt.
 func (s *Server) flushReportAutoOutputs(ctx context.Context, store storage.ReportAutoOutputStore, claims *reportAutoOutputClaimKeeper, testID string, batch []reportAutoOutputRendered, published map[string]string) error {
 	staged := make([]stagedReportAutoOutput, 0, len(batch))
 	for _, file := range batch {
@@ -855,8 +911,22 @@ func (s *Server) flushReportAutoOutputs(ctx context.Context, store storage.Repor
 			slog.Warn("run-end report: left for the stale-claim sweep, the archive could not be read back", "test_id", item.TestID, "definition_id", item.DefinitionID, "format", item.Format, "attempt", file.attempt, "error", readErr)
 			continue
 		}
+		sum, stored := now[file.file.output.Name]
+		stored = stored && sum == sha256BytesHex(file.file.data)
+		if !stored && ctx.Err() != nil && !file.file.result.wasWritten() && file.file.result.get() == nil {
+			// The drain stopped (leadership lost) before the refresh
+			// reached this file: nothing of the attempt was stored, so it
+			// is given back, not counted, for the next leader.
+			err := store.RequeueReportAutoOutputClaim(item.TestID, item.DefinitionID, item.Format, file.attempt)
+			if errors.Is(err, storage.ErrReportAutoOutputClaimLost) {
+				slog.Warn("run-end report: claim lost before the attempt ended", "test_id", item.TestID, "definition_id", item.DefinitionID, "format", item.Format, "attempt", file.attempt)
+			} else if err != nil {
+				failures = append(failures, err)
+			}
+			continue
+		}
 		status, artifact, message := storage.ReportAutoOutputComplete, file.file.output.Name, ""
-		if sum, ok := now[file.file.output.Name]; !ok || sum != sha256BytesHex(file.file.data) {
+		if !stored {
 			status, artifact = storage.ReportAutoOutputFailed, ""
 			switch fileErr := file.file.result.get(); {
 			case fileErr != nil:

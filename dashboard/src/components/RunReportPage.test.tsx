@@ -2432,7 +2432,7 @@ describe('RunReportPage', () => {
       ;(request as Mock).mockImplementation(async (path: string, ...rest: unknown[]) => path.includes('/auth/effective-access')
         ? { resources: [{ operations: [{ id: 'manage_tests', allowed: true }] }] }
         : baseRequest(path, ...rest))
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true).mockReturnValueOnce(true)
       onTestFinished(() => { (request as Mock).mockImplementation(baseRequest); confirm.mockRestore() })
       await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
@@ -2468,6 +2468,82 @@ describe('RunReportPage', () => {
         verdict_explanation: 'Stale drawer draft.',
         expected_verdict_updated_at: 'verdict-rev-1',
       })
+      // A verdict conflict is not retried (a retry expects the same revision and is refused again).
+      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+      // The drawer offers the latest assessment instead; loading it replaces the draft after the prompt.
+      const loadsBefore = mocks.api.getTestReportAnnotations.mock.calls.length
+      mocks.api.getTestReportAnnotations.mockResolvedValueOnce({ annotations: {
+        ...executive, verdict_override: 'Fail', verdict_explanation: 'Checkout broke under peak.', verdict_updated_at: 'verdict-rev-2', verdict_updated_by: 'sam',
+      }, sections: [] })
+      await act(async () => buttonByText(document.body.querySelector('[role="dialog"]')!, 'Load latest assessment')!.click())
+      await flush()
+      expect(confirm).toHaveBeenLastCalledWith('Replace your unsaved assessment with the latest saved one?')
+      expect(mocks.api.getTestReportAnnotations).toHaveBeenCalledTimes(loadsBefore + 1)
+      expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('Checkout broke under peak.')
+      expect(buttonByText(document.body.querySelector('[role="dialog"]')!, 'Load latest assessment')).toBeFalsy()
+      expect(document.body.querySelector('[role="dialog"] [role="alert"]')).toBeNull()
+      // The next save expects the loaded revision.
+      await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Checkout broke under peak; fixed in 2.1.')
+      await act(async () => buttonByText(document.body, 'Save verdict')!.click())
+      await flush()
+      expect(mocks.api.saveTestReportAnnotations.mock.calls[1][2]).toMatchObject({ expected_verdict_updated_at: 'verdict-rev-2' })
+    })
+
+    it('a drawer draft started before any verdict was saved expects the zero revision', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport()
+      mocks.api.getTestReportAnnotations.mockResolvedValue({ annotations: {
+        test_id: 'run-1', profile: 'executive', title: '', prepared_by: '', executive_narrative: '', section_comments: {},
+        verdict_override: '', verdict_explanation: '', findings: [], updated_at: 'exec-rev-1', updated_by: '',
+      }, sections: [] })
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      await openReview(container)
+      await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'First assessment.')
+      await act(async () => buttonByText(document.body, 'Save verdict')!.click())
+      await flush()
+      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
+        verdict_explanation: 'First assessment.',
+        expected_verdict_updated_at: '0001-01-01T00:00:00Z',
+      }))
+    })
+
+    it('a clean drawer draft expects the revision a same-audience builder save set', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport()
+      Object.assign(mocks, { builderProps: null })
+      const executive = {
+        test_id: 'run-1', profile: 'executive', title: '', prepared_by: '', executive_narrative: '', section_comments: {},
+        verdict_override: '', verdict_explanation: '', findings: [], updated_at: 'exec-rev-1', updated_by: '', verdict_updated_at: 'verdict-rev-1',
+      }
+      mocks.api.getTestReportAnnotations.mockResolvedValue({ annotations: executive, sections: [] })
+      const { request } = await import('../hooks/apiClient')
+      const baseRequest = (request as Mock).getMockImplementation()!
+      ;(request as Mock).mockImplementation(async (path: string, ...rest: unknown[]) => path.includes('/auth/effective-access')
+        ? { resources: [{ operations: [{ id: 'manage_tests', allowed: true }] }] }
+        : baseRequest(path, ...rest))
+      onTestFinished(() => { (request as Mock).mockImplementation(baseRequest) })
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      await openReview(container)
+      await act(async () => buttonByText(document.body.querySelector('[role="dialog"]')!, 'Edit Executive commentary & findings')!.click())
+      await flush()
+      await flush()
+      await act(async () => mocks.builderProps!.onAnnotationsSaved!({
+        ...executive, updated_at: 'exec-rev-2',
+        verdict_override: 'Fail', verdict_explanation: 'Checkout broke under peak.', verdict_updated_at: 'verdict-rev-2', verdict_updated_by: 'sam',
+      }, 'executive'))
+      await act(async () => mocks.builderProps!.onClose())
+      await flush()
+      await openReview(container)
+      await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Checkout broke under peak; fixed in 2.1.')
+      await act(async () => buttonByText(document.body, 'Save verdict')!.click())
+      await flush()
+      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
+        expected_updated_at: 'exec-rev-2',
+        expected_verdict_updated_at: 'verdict-rev-2',
+      }))
     })
 
     it('a scoreboard row filters the Events card instead of opening a second pane', async () => {

@@ -230,16 +230,21 @@ function identity(value: object | null | undefined): number {
  * the root-cause analysis) and the page's time axis and timeline marks are
  * part of it, so a block captured before they loaded is captured again.
  * The findings are keyed by what they say, not by object: the page ranks them
- * anew on every render.
+ * anew on every render. The histories, the baseline run, the breach windows,
+ * the SLA policies and the goals are keyed by object: the page memoizes them,
+ * and a history that gains fields (resource history merged into its points)
+ * is a new array of the same length.
  */
 export function snapshotCacheKey(
   block: DraftBlock,
-  ctx: Pick<BlockContext, 'testId' | 'population' | 'history' | 'kpis' | 'manifest' | 'findings' | 'rootCause' | 'timeAxis' | 'timelineAnnotations'>,
+  ctx: Pick<BlockContext, 'testId' | 'population' | 'history' | 'kpis' | 'manifest' | 'findings' | 'rootCause' | 'timeAxis' | 'timelineAnnotations'
+    | 'recordedHistory' | 'baselineTest' | 'sustainedBreachWindows' | 'slaPoliciesByGroup' | 'goalConfig'>,
 ): string {
   const rootCause = ctx.rootCause
   return JSON.stringify([
-    ctx.testId, ctx.population, ctx.history.length, ctx.kpis.map(kpi => kpi.value), block.block, block.view ?? null,
+    ctx.testId, ctx.population, identity(ctx.history), ctx.kpis.map(kpi => kpi.value), block.block, block.view ?? null,
     identity(ctx.manifest),
+    identity(ctx.recordedHistory), identity(ctx.baselineTest), identity(ctx.sustainedBreachWindows), identity(ctx.slaPoliciesByGroup), identity(ctx.goalConfig),
     ctx.findings ? ctx.findings.map(finding => [finding.id, finding.severity, finding.sentence, finding.curated ?? false, finding.jump?.section ?? null, finding.jump?.focus ?? null, finding.jump?.transaction ?? null]) : null,
     rootCause ? [rootCause.loading, rootCause.error, rootCause.response?.state ?? null, rootCause.response?.revision ?? null, rootCause.response?.completed_at ?? null] : null,
     ctx.timeAxis ?? null, ctx.timelineAnnotations?.length ?? 0,

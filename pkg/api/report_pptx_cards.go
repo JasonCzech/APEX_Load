@@ -21,6 +21,19 @@ func pptxStackedCardsHeight(n int, width float64) float64 {
 	return float64(rows)*pptxStackedCardHeight + float64(rows-1)*pptxStackGap
 }
 
+// pptxCardsCaptionH is the height of the caption over a row of stat cards.
+const pptxCardsCaptionH = 20.0
+
+// pptxSlideCardsHeight is the height of a slide's stat cards above tables,
+// with their caption.
+func pptxSlideCardsHeight(slide pptxSlide, width float64) float64 {
+	height := pptxStackedCardsHeight(len(slide.Facts), width)
+	if strings.TrimSpace(slide.FactsCaption) != "" {
+		height += pptxCardsCaptionH
+	}
+	return height
+}
+
 // pptxPackedTableHeight is a short table's height in a stack (its caption,
 // a header of up to two lines, one-line rows, and the gap after it).
 func pptxPackedTableHeight(table *pptxTable) float64 {
@@ -37,7 +50,7 @@ func pptxPackedTableHeight(table *pptxTable) float64 {
 func pptxSlideStackHeight(slide pptxSlide, width float64) float64 {
 	used := 0.0
 	if len(slide.Facts) > 0 {
-		used += pptxStackedCardsHeight(len(slide.Facts), width) + pptxStackGap
+		used += pptxSlideCardsHeight(slide, width) + pptxStackGap
 	}
 	if slide.Table != nil {
 		used += pptxPackedTableHeight(slide.Table)

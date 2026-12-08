@@ -36,3 +36,13 @@ func TestPostgresReportAutoOutputsDeletedWithRun(t *testing.T) {
 	store, _ := newPostgresTestStore(t, "report_auto_outputs_run_delete")
 	exerciseReportAutoOutputsDeletedWithRun(t, store.SQLiteStore)
 }
+
+func TestPostgresReportAutoOutputBoundNeedsPriorDeferral(t *testing.T) {
+	store, _ := newPostgresTestStore(t, "report_auto_outputs_prior_deferral")
+	exerciseReportAutoOutputBoundNeedsPriorDeferral(t, store.SQLiteStore)
+}
+
+func TestPostgresReportAutoOutputRequeueClaim(t *testing.T) {
+	store, _ := newPostgresTestStore(t, "report_auto_outputs_requeue")
+	exerciseReportAutoOutputRequeueClaim(t, store.SQLiteStore)
+}

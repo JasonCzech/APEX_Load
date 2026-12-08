@@ -355,13 +355,14 @@ func exerciseReportAutoOutputDeferAndRefresh(t *testing.T, s *SQLiteStore) {
 	}
 }
 
-// exerciseReportAutoOutputDeferralIsBounded (round 3 #1): a deferred run is
-// not listed (or claimed) again before its delay; a deferral queues a failed
-// row and a stale claim with attempts left again, with the reason, without
-// counting an attempt, and leaves a stale last claim to the sweep; once the
-// rows were queued maxAge ago a deferral ends every row that is not held
-// (the stale last claim included) failed with no attempt left, and a live
-// claim is never touched.
+// exerciseReportAutoOutputDeferralIsBounded (round 3 #1, round 4 #3, #6): a
+// deferred run is not listed (or claimed) again before its delay; a deferral
+// queues a failed row and a stale claim with attempts left again, with the
+// reason and the row's own last failure, without counting an attempt, and
+// leaves a stale last claim to the sweep; once the rows were queued maxAge
+// ago a deferral ends every deferred row that is not held failed with no
+// attempt left, and never touches a live claim or a stale last claim (the
+// sweep ends it after checking whether it was published).
 func exerciseReportAutoOutputDeferralIsBounded(t *testing.T, s *SQLiteStore) {
 	t.Helper()
 	seedReportAutoOutputRun(t, s, "auto-bound", "bound-run", map[string]string{"t-on": reportAutoTemplateOn, "t-doc": reportAutoTemplateDocOnly})
@@ -418,8 +419,8 @@ func exerciseReportAutoOutputDeferralIsBounded(t *testing.T, s *SQLiteStore) {
 		t.Fatal(err)
 	}
 	rows := reportAutoOutputKeys(t, s, "bound-run")
-	if row := rows["t-on/html"]; row.Status != ReportAutoOutputQueued || row.Attempts != 1 {
-		t.Fatalf("a failed row was not queued again: %+v", row)
+	if row := rows["t-on/html"]; row.Status != ReportAutoOutputQueued || row.Attempts != 1 || row.Error != "waiting to retry: manifest unreadable; last failure: transient" {
+		t.Fatalf("a failed row was not queued again with its last failure: %+v", row)
 	}
 	if row := rows["t-on/confluence"]; row.Status != ReportAutoOutputQueued || row.Attempts != 1 {
 		t.Fatalf("a stale claim with attempts left was not queued again: %+v", row)
@@ -439,7 +440,10 @@ func exerciseReportAutoOutputDeferralIsBounded(t *testing.T, s *SQLiteStore) {
 		t.Fatal(err)
 	}
 	rows = reportAutoOutputKeys(t, s, "bound-run")
-	for _, key := range []string{"t-on/html", "t-on/pdf", "t-on/confluence"} {
+	if row := rows["t-on/pdf"]; row.Status != ReportAutoOutputGenerating || row.Attempts != ReportAutoOutputMaxAttempts || row.UpdatedAt.After(staleAt.Add(time.Second)) {
+		t.Fatalf("the bound ended a stale last claim the sweep had not checked: %+v", row)
+	}
+	for _, key := range []string{"t-on/html", "t-on/confluence"} {
 		row := rows[key]
 		if row.Status != ReportAutoOutputFailed || row.Attempts != ReportAutoOutputMaxAttempts || !strings.Contains(row.Error, "gave up") || !strings.Contains(row.Error, "24 hours") || !strings.Contains(row.Error, "manifest unreadable") {
 			t.Fatalf("row %s did not end at the bound: %+v", key, row)
@@ -449,9 +453,95 @@ func exerciseReportAutoOutputDeferralIsBounded(t *testing.T, s *SQLiteStore) {
 		t.Fatalf("the bound ended a live claim: %+v", row)
 	}
 	for _, row := range listed() {
-		if row.TestID == "bound-run" {
+		if row.TestID == "bound-run" && row.Format != "pdf" {
 			t.Fatalf("an ended row is still listed: %+v", row)
 		}
+	}
+}
+
+// exerciseReportAutoOutputBoundNeedsPriorDeferral (round 4 #2, #6): rows
+// queued long ago (no drain for a day) are not ended by the run's first
+// deferral, only queued with the reason; a later deferral ends them. A row's
+// own last failure is kept after the waiting reason across deferrals.
+func exerciseReportAutoOutputBoundNeedsPriorDeferral(t *testing.T, s *SQLiteStore) {
+	t.Helper()
+	seedReportAutoOutputRun(t, s, "auto-first", "first-run", map[string]string{"t-on": reportAutoTemplateOn})
+	if err := s.SaveRunArchive(sampleReportAutoOutputArchive("first-run")); err != nil {
+		t.Fatal(err)
+	}
+	// html failed once, with attempts left.
+	if _, claimed, err := s.ClaimReportAutoOutput("first-run", "t-on", "html", 0); err != nil || !claimed {
+		t.Fatalf("claim html = %v, %v", claimed, err)
+	}
+	if err := s.FinishReportAutoOutput("first-run", "t-on", "html", 1, ReportAutoOutputFailed, "", "render failed: boom"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET created_at = ? WHERE test_id = ?`, time.Now().UTC().Add(-48*time.Hour), "first-run"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeferReportAutoOutputs("first-run", 0, 24*time.Hour, "blob store blip"); err != nil {
+		t.Fatal(err)
+	}
+	rows := reportAutoOutputKeys(t, s, "first-run")
+	for key, row := range rows {
+		if row.Status != ReportAutoOutputQueued || strings.Contains(row.Error, "gave up") || !strings.HasPrefix(row.Error, "waiting to retry: blob store blip") {
+			t.Fatalf("the first deferral of an old run ended row %s: %+v", key, row)
+		}
+	}
+	if row := rows["t-on/html"]; row.Error != "waiting to retry: blob store blip; last failure: render failed: boom" || row.Attempts != 1 {
+		t.Fatalf("the deferral lost the row's failure: %+v", row)
+	}
+	if row := rows["t-on/pdf"]; row.Error != "waiting to retry: blob store blip" {
+		t.Fatalf("a row with no failure got one: %+v", row)
+	}
+	// A second deferral within the bound keeps the last failure, with the
+	// new reason.
+	if err := s.DeferReportAutoOutputs("first-run", 0, 72*time.Hour, "still unreadable"); err != nil {
+		t.Fatal(err)
+	}
+	if row := reportAutoOutputKeys(t, s, "first-run")["t-on/html"]; row.Status != ReportAutoOutputQueued || row.Error != "waiting to retry: still unreadable; last failure: render failed: boom" {
+		t.Fatalf("a second deferral lost the row's failure: %+v", row)
+	}
+	// Past the bound, a run already deferred ends.
+	if err := s.DeferReportAutoOutputs("first-run", 0, 24*time.Hour, "still unreadable"); err != nil {
+		t.Fatal(err)
+	}
+	for key, row := range reportAutoOutputKeys(t, s, "first-run") {
+		if row.Status != ReportAutoOutputFailed || row.Attempts != ReportAutoOutputMaxAttempts || !strings.Contains(row.Error, "gave up") || !strings.Contains(row.Error, "still unreadable") {
+			t.Fatalf("row %s did not end at the bound after a prior deferral: %+v", key, row)
+		}
+	}
+}
+
+// exerciseReportAutoOutputRequeueClaim (round 4 #7): a claim given back is
+// queued again, due now, without counting its attempt; a claim no longer
+// held is refused.
+func exerciseReportAutoOutputRequeueClaim(t *testing.T, s *SQLiteStore) {
+	t.Helper()
+	seedReportAutoOutputRun(t, s, "auto-requeue", "requeue-run", map[string]string{"t-doc": reportAutoTemplateDocOnly})
+	if err := s.SaveRunArchive(sampleReportAutoOutputArchive("requeue-run")); err != nil {
+		t.Fatal(err)
+	}
+	claim, claimed, err := s.ClaimReportAutoOutput("requeue-run", "t-doc", "docx", 0)
+	if err != nil || !claimed || claim.Attempts != 1 {
+		t.Fatalf("claim = %+v, %v, %v", claim, claimed, err)
+	}
+	if err := s.RequeueReportAutoOutputClaim("requeue-run", "t-doc", "docx", 2); !errors.Is(err, ErrReportAutoOutputClaimLost) {
+		t.Fatalf("requeue of another attempt = %v", err)
+	}
+	if err := s.RequeueReportAutoOutputClaim("requeue-run", "t-doc", "docx", claim.Attempts); err != nil {
+		t.Fatalf("requeue: %v", err)
+	}
+	row := reportAutoOutputKeys(t, s, "requeue-run")["t-doc/docx"]
+	if row.Status != ReportAutoOutputQueued || row.Attempts != 0 || row.Error != "" {
+		t.Fatalf("requeued row = %+v", row)
+	}
+	if err := s.RequeueReportAutoOutputClaim("requeue-run", "t-doc", "docx", claim.Attempts); !errors.Is(err, ErrReportAutoOutputClaimLost) {
+		t.Fatalf("second requeue = %v", err)
+	}
+	pending, err := s.ListPendingReportAutoOutputs(10, 0)
+	if err != nil || len(pending) != 1 || pending[0].TestID != "requeue-run" {
+		t.Fatalf("a requeued row is not due at once: %+v, %v", pending, err)
 	}
 }
 
@@ -489,6 +579,14 @@ func TestReportAutoOutputDeferAndRefresh(t *testing.T) {
 
 func TestReportAutoOutputDeferralIsBounded(t *testing.T) {
 	exerciseReportAutoOutputDeferralIsBounded(t, openReportDefinitionStore(t))
+}
+
+func TestReportAutoOutputBoundNeedsPriorDeferral(t *testing.T) {
+	exerciseReportAutoOutputBoundNeedsPriorDeferral(t, openReportDefinitionStore(t))
+}
+
+func TestReportAutoOutputRequeueClaim(t *testing.T) {
+	exerciseReportAutoOutputRequeueClaim(t, openReportDefinitionStore(t))
 }
 
 func TestReportAutoOutputsDeletedWithRun(t *testing.T) {

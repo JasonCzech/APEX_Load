@@ -338,14 +338,24 @@ to five minutes, and storing the rendered files in the archive (a new archive
 version) has its own, longer limit. A controller keeps its claim on a row while
 it works; if it stops mid-attempt, another controller takes the row over after
 15 minutes, and a last attempt whose file already reached the archive (or whose
-Confluence page is found under the title the row kept) completes instead of
-failing; when that cannot be checked, the row fails with the reason. A run
-whose reports cannot be processed at all (for example, its archive manifest
-cannot be read) does not hold up other runs and uses no attempt: its rows stay
-queued, with the error `waiting to retry: <reason>`, and are tried again after
-a minute, then after as long as they have been queued, at most an hour apart.
-Rows queued more than 24 hours ago that still cannot be processed fail with
-the reason (`gave up: ...`) and are not retried. A row is abandoned,
+Confluence page is found under the title the row kept on every destination)
+completes instead of failing. A page found on only some destinations fails
+with `published on X of N destinations` and keeps the links it found. When
+that cannot be checked (the manifest or the page lookup fails), the row stays
+generating and is checked again 15 minutes later; only once it was queued
+more than 24 hours ago does it fail with the reason. A controller that loses
+the execution lease mid-drain ends nothing: a file it rendered but had not
+stored yet is queued again without using an attempt. A run whose reports
+cannot be processed at all (for example, its archive manifest cannot be read)
+does not hold up other runs and uses no attempt: its rows stay queued, with
+the error `waiting to retry: <reason>` (followed by `; last failure: ...`
+when the row had failed before), and are tried again after a minute, then
+after as long as they have been queued, at most an hour apart. While a row
+waits like this, its `updated_at` is the time it may next run, which can be
+in the future, not the time it last changed. Rows queued more than 24 hours
+ago that were already waiting and still cannot be processed fail with the
+reason (`gave up: ...`) and are not retried; a run's first such error never
+ends it, however long the queue went undrained. A row is abandoned,
 with the reason recorded, when its template was deleted or belongs to another
 project, can no longer be read, or no longer generates that format (or
 Confluence) at run end, or when retention has removed the run's archive.
@@ -391,10 +401,12 @@ time; the GET report routes take the same slots for a PowerPoint and for a
 document rendered from a definition that places a card reading the archived
 series (network phases, infrastructure over time, load impact or the latency
 distribution; HTML, PDF, Word or CSV), and a run-end PowerPoint takes them too.
-A built-in definition renders as its profile and takes no slot.
-`apexctl report export` waits out a 429 and retries (honouring `Retry-After`)
-within its five-minute limit. A request beyond that is refused with 429 and `Retry-After: 5`, and
-the builder offers **Try again** once the wait is over. Chromium gets 60 seconds
+A built-in definition renders as its profile, so it takes a slot only as a
+PowerPoint. A request beyond that is refused with 429 and `Retry-After: 5`, and
+the builder offers **Try again** once the wait is over. `apexctl report export`
+waits out a 429 and retries (honouring `Retry-After`, at least 2 and at most 30
+seconds per wait) while its five-minute limit leaves the wait plus 30 seconds
+for the render; after that it exits with code 3. Chromium gets 60 seconds
 to print a PDF (loading has its own 30 seconds); after that the print is
 abandoned.
 

@@ -7441,6 +7441,15 @@ func (o *sqliteStoreOverlay) RequestEntraGraphSync(a0 context.Context, a1 int64,
 	return o.base().RequestEntraGraphSync(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) RequeueReportAutoOutputClaim(a0 string, a1 string, a2 string, a3 int) error {
+	if fake, ok := o.fake.(interface {
+		RequeueReportAutoOutputClaim(string, string, string, int) error
+	}); ok {
+		return fake.RequeueReportAutoOutputClaim(a0, a1, a2, a3)
+	}
+	return o.base().RequeueReportAutoOutputClaim(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) ReserveDynatraceScan(a0 string, a1 string, a2 string, a3 int64, a4 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		ReserveDynatraceScan(string, string, string, int64, time.Time) (bool, error)

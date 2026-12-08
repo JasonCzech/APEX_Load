@@ -195,7 +195,7 @@ func sanitizeDOCXText(value string) string {
 		// The zero-width joiner and non-joiner (format characters) are
 		// kept: they join emoji sequences and shape scripts, and XML holds
 		// them.
-		if r == '\t' || r == '\n' || r == '\r' || unicode.IsGraphic(r) || r == ' ' || r == '‍' || r == '‌' {
+		if r == '\t' || r == '\n' || r == '\r' || unicode.IsGraphic(r) || r == ' ' || r == '\u200d' || r == '\u200c' {
 			return r
 		}
 		return -1

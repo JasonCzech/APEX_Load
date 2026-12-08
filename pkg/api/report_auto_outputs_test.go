@@ -1018,12 +1018,14 @@ func TestReportAutoOutputUnreadableManifestWaitsThenEnds(t *testing.T) {
 		h.removeManifest(t)
 		queued := h.rows(t)["html"]
 		progressed, err := h.server.processReportAutoOutputsForRun(context.Background(), h.store, h.test.ID, []storage.ReportAutoOutput{queued, stale})
-		if err == nil || !progressed {
-			t.Fatalf("process = %v, %v; want the manifest error with the stale claim ended", progressed, err)
+		if err == nil || progressed {
+			t.Fatalf("process = %v, %v; want the manifest error with nothing ended", progressed, err)
 		}
 		rows := h.rows(t)
-		if row := rows["pdf"]; row.Status != storage.ReportAutoOutputFailed || !strings.Contains(row.Error, "could not be checked") {
-			t.Fatalf("stale last claim = %+v", row)
+		// Round 4 #1: a read error does not fail a last attempt whose file
+		// may be stored; the row is left for a later sweep.
+		if row := rows["pdf"]; row.Status != storage.ReportAutoOutputGenerating || row.Attempts != storage.ReportAutoOutputMaxAttempts || row.Error != "" {
+			t.Fatalf("stale last claim was not left for a later sweep: %+v", row)
 		}
 		if row := rows["html"]; row.Status != storage.ReportAutoOutputQueued || row.Attempts != 0 {
 			t.Fatalf("a row was claimed without the manifest: %+v", row)
@@ -1047,6 +1049,16 @@ func TestReportAutoOutputUnreadableManifestWaitsThenEnds(t *testing.T) {
 		if h.renderCalls("html")+h.renderCalls("pdf") != 0 {
 			t.Fatal("a report rendered without the manifest")
 		}
+		// Once the rows were queued longer than the bound, the sweep ends
+		// the stale last claim with the reason.
+		reportAutoOutputMaxDeferAge = time.Nanosecond
+		stale = h.rows(t)["pdf"]
+		if progressed, err := h.server.processReportAutoOutputsForRun(context.Background(), h.store, h.test.ID, []storage.ReportAutoOutput{stale}); err == nil || !progressed {
+			t.Fatalf("process past the bound = %v, %v", progressed, err)
+		}
+		if row := h.rows(t)["pdf"]; row.Status != storage.ReportAutoOutputFailed || !strings.Contains(row.Error, "could not be checked") {
+			t.Fatalf("stale last claim past the bound = %+v", row)
+		}
 		for _, view := range h.listed(t).Outputs {
 			if view.Status == storage.ReportAutoOutputGenerating {
 				t.Fatalf("a row is still generating: %+v", view)
@@ -1058,6 +1070,19 @@ func TestReportAutoOutputUnreadableManifestWaitsThenEnds(t *testing.T) {
 		h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"html", "pdf"}})
 		h.removeManifest(t)
 		reportAutoOutputMaxDeferAge = time.Nanosecond
+		if err := h.server.retryReportAutoOutputs(context.Background()); err == nil {
+			t.Fatal("drain succeeded without the manifest")
+		}
+		// Round 4 #2: the run's first deferral never ends it, however old
+		// its rows.
+		for _, view := range h.listed(t).Outputs {
+			if view.Status != storage.ReportAutoOutputQueued || !strings.HasPrefix(view.Error, "waiting to retry: ") {
+				t.Fatalf("the first deferral ended a row: %+v", view)
+			}
+		}
+		// Due again once its delay (as long as the rows have been queued)
+		// is over.
+		time.Sleep(time.Since(h.rows(t)["html"].CreatedAt) + 100*time.Millisecond)
 		if err := h.server.retryReportAutoOutputs(context.Background()); err == nil {
 			t.Fatal("drain succeeded without the manifest")
 		}
@@ -1114,56 +1139,222 @@ func TestReportAutoOutputFlushFailsFilesTheRefreshNeverWrote(t *testing.T) {
 	}
 }
 
-// TestReportAutoOutputConfluenceStaleLastClaimLooksPageUp (round 3 #3): a
-// Confluence claim that went stale on its last attempt completes when its
-// kept title is found on the destination, fails saying the page may have
-// been published when the lookup fails, and fails as stopped when no page
-// has that title.
+// TestReportAutoOutputConfluenceStaleLastClaimLooksPageUp (round 3 #3,
+// round 4 #1, #4): a Confluence claim that went stale on its last attempt
+// completes when its kept title is found on every destination; found on
+// some only, it fails saying where, with those links kept; when the lookup
+// fails it is left for a later sweep until the bound, then fails saying the
+// page may have been published; a drain cancelled mid-lookup ends nothing;
+// with no page of that title it fails as stopped.
 func TestReportAutoOutputConfluenceStaleLastClaimLooksPageUp(t *testing.T) {
-	previous := reportAutoConfluencePageLookup
-	t.Cleanup(func() { reportAutoConfluencePageLookup = previous })
-	run := func(t *testing.T, lookup func(context.Context, *Server, *storage.ConfluenceConnection, string) (string, bool, error)) storage.ReportAutoOutput {
+	previous, previousAge := reportAutoConfluencePageLookup, reportAutoOutputMaxDeferAge
+	t.Cleanup(func() { reportAutoConfluencePageLookup, reportAutoOutputMaxDeferAge = previous, previousAge })
+	type outcome struct {
+		before, row storage.ReportAutoOutput
+		progressed  bool
+		err         error
+	}
+	run := func(t *testing.T, ctx context.Context, connections int, lookup func(context.Context, *Server, *storage.ConfluenceConnection, string) (string, bool, error)) outcome {
 		t.Helper()
 		h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Confluence: true})
 		if err := h.store.CreateConfluenceConnection(&storage.ConfluenceConnection{
-			ID: "wiki-auto", ProjectID: storage.DefaultProjectID, Name: "Auto", Enabled: true, AutoPublish: true,
+			ID: "wiki-auto-0", ProjectID: storage.DefaultProjectID, Name: "Auto 0", Enabled: true, AutoPublish: true,
 			SiteURL: "https://example.atlassian.net", Email: "bot@example.com", SpaceID: "1", ParentPageID: "2", TokenSecretName: "wiki-token",
 		}); err != nil {
 			t.Fatal(err)
 		}
-		stale := h.staleLastClaim(t, storage.ReportAutoOutputFormatConfluence, "Kept title")
-		reportAutoConfluencePageLookup = lookup
-		progressed, err := h.server.processReportAutoOutputsForRun(context.Background(), h.store, h.test.ID, []storage.ReportAutoOutput{stale})
-		if err != nil || !progressed {
-			t.Fatalf("process = %v, %v", progressed, err)
+		if connections > 1 {
+			// The store keeps one connection per project; the destination
+			// code takes any number.
+			h.server.store = sqliteOverlay(&extraConfluenceDestinationsStore{SQLiteStore: h.store, extra: connections - 1})
 		}
-		return h.rows(t)[storage.ReportAutoOutputFormatConfluence]
+		stale := h.staleLastClaim(t, storage.ReportAutoOutputFormatConfluence, "Kept title")
+		before := h.rows(t)[storage.ReportAutoOutputFormatConfluence]
+		reportAutoConfluencePageLookup = lookup
+		progressed, err := h.server.processReportAutoOutputsForRun(ctx, h.store, h.test.ID, []storage.ReportAutoOutput{stale})
+		return outcome{before: before, row: h.rows(t)[storage.ReportAutoOutputFormatConfluence], progressed: progressed, err: err}
 	}
+	const link0 = "https://example.atlassian.net/wiki/spaces/1/pages/77"
 	t.Run("found", func(t *testing.T) {
-		row := run(t, func(_ context.Context, _ *Server, _ *storage.ConfluenceConnection, title string) (string, bool, error) {
+		got := run(t, context.Background(), 1, func(_ context.Context, _ *Server, _ *storage.ConfluenceConnection, title string) (string, bool, error) {
 			if title != "Kept title" {
 				return "", false, nil
 			}
-			return "https://example.atlassian.net/wiki/spaces/1/pages/77", true, nil
+			return link0, true, nil
 		})
-		if row.Status != storage.ReportAutoOutputComplete || row.Artifact != "https://example.atlassian.net/wiki/spaces/1/pages/77" {
-			t.Fatalf("a published page was failed: %+v", row)
+		if got.err != nil || !got.progressed || got.row.Status != storage.ReportAutoOutputComplete || got.row.Artifact != link0 {
+			t.Fatalf("a published page was failed: %+v (%v, %v)", got.row, got.progressed, got.err)
+		}
+	})
+	t.Run("found on some destinations", func(t *testing.T) {
+		got := run(t, context.Background(), 2, func(_ context.Context, _ *Server, c *storage.ConfluenceConnection, _ string) (string, bool, error) {
+			if c.ID == "wiki-auto-0" {
+				return link0, true, nil
+			}
+			return "", false, nil
+		})
+		row := got.row
+		if got.err != nil || !got.progressed || row.Status != storage.ReportAutoOutputFailed || !strings.Contains(row.Error, "published on 1 of 2 destinations") || !strings.Contains(row.Error, link0) || !strings.Contains(row.Artifact, link0) {
+			t.Fatalf("partial publication = %+v (%v, %v)", row, got.progressed, got.err)
 		}
 	})
 	t.Run("lookup failed", func(t *testing.T) {
-		row := run(t, func(context.Context, *Server, *storage.ConfluenceConnection, string) (string, bool, error) {
+		got := run(t, context.Background(), 1, func(context.Context, *Server, *storage.ConfluenceConnection, string) (string, bool, error) {
 			return "", false, errors.New("Confluence returned HTTP 503")
 		})
-		if row.Status != storage.ReportAutoOutputFailed || !strings.Contains(row.Error, "may have been published") || !strings.Contains(row.Error, "Kept title") {
-			t.Fatalf("row = %+v", row)
+		if got.err != nil || got.progressed || got.row.Status != storage.ReportAutoOutputGenerating || got.row.Attempts != storage.ReportAutoOutputMaxAttempts || got.row.Error != "" {
+			t.Fatalf("a failed lookup ended the row: %+v (%v, %v)", got.row, got.progressed, got.err)
+		}
+		if got.row.UpdatedAt.Before(got.before.UpdatedAt) {
+			t.Fatalf("the left row's stale clock went back: %+v (was %+v)", got.row, got.before)
+		}
+	})
+	t.Run("lookup failed past the bound", func(t *testing.T) {
+		reportAutoOutputMaxDeferAge = time.Nanosecond
+		defer func() { reportAutoOutputMaxDeferAge = previousAge }()
+		got := run(t, context.Background(), 1, func(context.Context, *Server, *storage.ConfluenceConnection, string) (string, bool, error) {
+			return "", false, errors.New("Confluence returned HTTP 503")
+		})
+		if got.err != nil || !got.progressed || got.row.Status != storage.ReportAutoOutputFailed || !strings.Contains(got.row.Error, "may have been published") || !strings.Contains(got.row.Error, "Kept title") {
+			t.Fatalf("row = %+v (%v, %v)", got.row, got.progressed, got.err)
+		}
+	})
+	t.Run("drain cancelled during the lookup", func(t *testing.T) {
+		reportAutoOutputMaxDeferAge = time.Nanosecond // even past the bound
+		defer func() { reportAutoOutputMaxDeferAge = previousAge }()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		got := run(t, ctx, 1, func(lookupCtx context.Context, _ *Server, _ *storage.ConfluenceConnection, _ string) (string, bool, error) {
+			cancel()
+			<-lookupCtx.Done()
+			return "", false, lookupCtx.Err()
+		})
+		if !errors.Is(got.err, context.Canceled) || got.progressed {
+			t.Fatalf("process = %v, %v; want the cancellation", got.progressed, got.err)
+		}
+		if got.row.Status != storage.ReportAutoOutputGenerating || got.row.Error != "" || !got.row.UpdatedAt.Equal(got.before.UpdatedAt) {
+			t.Fatalf("a cancelled drain touched the row: %+v (was %+v)", got.row, got.before)
 		}
 	})
 	t.Run("not found", func(t *testing.T) {
-		row := run(t, func(context.Context, *Server, *storage.ConfluenceConnection, string) (string, bool, error) {
+		got := run(t, context.Background(), 1, func(context.Context, *Server, *storage.ConfluenceConnection, string) (string, bool, error) {
 			return "", false, nil
 		})
-		if row.Status != storage.ReportAutoOutputFailed || !strings.Contains(row.Error, "controller generating it stopped") {
-			t.Fatalf("row = %+v", row)
+		if got.err != nil || !got.progressed || got.row.Status != storage.ReportAutoOutputFailed || !strings.Contains(got.row.Error, "controller generating it stopped") {
+			t.Fatalf("row = %+v (%v, %v)", got.row, got.progressed, got.err)
+		}
+	})
+}
+
+// extraConfluenceDestinationsStore lists extra copies of a project's
+// Confluence connection, as further destinations.
+type extraConfluenceDestinationsStore struct {
+	SQLiteStore *storage.SQLiteStore
+	extra       int
+}
+
+func (s *extraConfluenceDestinationsStore) ListConfluenceConnections(projectID string) ([]*storage.ConfluenceConnection, error) {
+	connections, err := s.SQLiteStore.ListConfluenceConnections(projectID)
+	if err != nil || len(connections) == 0 {
+		return connections, err
+	}
+	for i := 1; i <= s.extra; i++ {
+		c := *connections[0]
+		c.ID, c.Name = fmt.Sprintf("wiki-auto-%d", i), fmt.Sprintf("Auto %d", i)
+		connections = append(connections, &c)
+	}
+	return connections, nil
+}
+
+// TestReportAutoOutputUnreadableManifestLeavesStaleLastWhenNotLeading
+// (round 4 #1): with the manifest unreadable, a cancelled drain or a
+// controller that lost the lease ends nothing, even past the bound.
+func TestReportAutoOutputUnreadableManifestLeavesStaleLastWhenNotLeading(t *testing.T) {
+	previousAge := reportAutoOutputMaxDeferAge
+	t.Cleanup(func() { reportAutoOutputMaxDeferAge = previousAge })
+	reportAutoOutputMaxDeferAge = time.Nanosecond
+	check := func(t *testing.T, h *reportAutoOutputHarness, ctx context.Context, stale storage.ReportAutoOutput) {
+		t.Helper()
+		h.removeManifest(t)
+		progressed, err := h.server.processReportAutoOutputsForRun(ctx, h.store, h.test.ID, []storage.ReportAutoOutput{stale})
+		if err == nil || progressed {
+			t.Fatalf("process = %v, %v", progressed, err)
+		}
+		if row := h.rows(t)["pdf"]; row.Status != storage.ReportAutoOutputGenerating || row.Error != "" || !row.UpdatedAt.Equal(stale.UpdatedAt) {
+			t.Fatalf("the stale last claim was touched: %+v (was %+v)", row, stale)
+		}
+	}
+	t.Run("cancelled", func(t *testing.T) {
+		h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"pdf"}})
+		stale := h.staleLastClaim(t, "pdf", "")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		check(t, h, ctx, stale)
+	})
+	t.Run("not leading", func(t *testing.T) {
+		h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"pdf"}})
+		stale := h.staleLastClaim(t, "pdf", "")
+		h.server.runner.leadership = newExecutionLeadership(h.store, "follower")
+		check(t, h, context.Background(), stale)
+	})
+}
+
+// TestReportAutoOutputLeaderHandoffRequeuesRenderedRows (round 4 #7): a
+// drain cancelled (leadership handed off) before anything was stored gives
+// its claims back without counting the attempt: rendered rows waiting in a
+// batch, and the row being rendered.
+func TestReportAutoOutputLeaderHandoffRequeuesRenderedRows(t *testing.T) {
+	t.Run("flush", func(t *testing.T) {
+		h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"html", "pdf"}})
+		batch := []reportAutoOutputRendered{}
+		for _, format := range []string{"html", "pdf"} {
+			claim, claimed, err := h.store.ClaimReportAutoOutput(h.test.ID, h.templateID, format, 0)
+			if err != nil || !claimed {
+				t.Fatalf("claim %s: %v %v", format, claimed, err)
+			}
+			batch = append(batch, reportAutoOutputRendered{item: *claim, attempt: claim.Attempts, file: stagedReportAutoOutput{
+				output: RunArchiveReportAutoOutput{Name: reportAutoOutputArtifactName(h.templateID, format), DefinitionID: h.templateID, Format: format, GeneratedAt: time.Now().UTC()},
+				data:   []byte("<html><body>" + format + "</body></html>"),
+				result: &stagedReportAutoOutputResult{},
+			}})
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := h.server.flushReportAutoOutputs(ctx, h.store, nil, h.test.ID, batch, map[string]string{}); err != nil {
+			t.Fatalf("flush: %v", err)
+		}
+		for format, row := range h.rows(t) {
+			if row.Status != storage.ReportAutoOutputQueued || row.Attempts != 0 || row.Error != "" {
+				t.Fatalf("%s was not given back without an attempt: %+v", format, row)
+			}
+		}
+	})
+	t.Run("render", func(t *testing.T) {
+		h := newReportAutoOutputHarness(t, ReportDefinitionAuto{OnRunEnd: true, Formats: []string{"html", "pdf"}})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		renderReportAutoOutput = func(attemptCtx context.Context, _ *Server, _ string, _ ReportDefinition, format string) ([]byte, error) {
+			h.mu.Lock()
+			h.calls[format]++
+			h.mu.Unlock()
+			cancel()
+			<-attemptCtx.Done()
+			return nil, attemptCtx.Err()
+		}
+		items, err := h.store.ListPendingReportAutoOutputs(10, 0)
+		if err != nil || len(items) != 2 {
+			t.Fatalf("pending = %+v, %v", items, err)
+		}
+		if _, err := h.server.processReportAutoOutputsForRun(ctx, h.store, h.test.ID, items); !errors.Is(err, context.Canceled) {
+			t.Fatalf("process = %v, want the cancellation", err)
+		}
+		if calls := h.renderCalls("html") + h.renderCalls("pdf"); calls != 1 {
+			t.Fatalf("renders = %d, want 1", calls)
+		}
+		for format, row := range h.rows(t) {
+			if row.Status != storage.ReportAutoOutputQueued || row.Attempts != 0 || row.Error != "" {
+				t.Fatalf("%s was not given back without an attempt: %+v", format, row)
+			}
 		}
 	})
 }

@@ -463,8 +463,8 @@ func (s *pptxShapes) content(slide pptxSlide, imageRel string) {
 		s.picture(slide.Figure, imageRel, pptxMarginPt, top, mainW, height)
 	case len(slide.Facts) > 0 && len(slide.Findings) > 0:
 		// A row of stat cards over a row of findings.
-		cardsH := pptxStackedCardsHeight(len(slide.Facts), mainW)
-		s.statCards(slide.Facts, pptxMarginPt, top, mainW, cardsH)
+		cardsH := pptxSlideCardsHeight(slide, mainW)
+		s.statCards(slide.FactsCaption, slide.Facts, pptxMarginPt, top, mainW, cardsH)
 		rest := height - cardsH - pptxStackGap
 		s.findingCards(slide.Findings, pptxMarginPt, top+cardsH+pptxStackGap, mainW, math.Min(rest, 2*220+pptxStackGap))
 	case stacked:
@@ -472,8 +472,8 @@ func (s *pptxShapes) content(slide pptxSlide, imageRel string) {
 		// estimated height.
 		y := top
 		if len(slide.Facts) > 0 {
-			cardsH := pptxStackedCardsHeight(len(slide.Facts), mainW)
-			s.statCards(slide.Facts, pptxMarginPt, y, mainW, cardsH)
+			cardsH := pptxSlideCardsHeight(slide, mainW)
+			s.statCards(slide.FactsCaption, slide.Facts, pptxMarginPt, y, mainW, cardsH)
 			y += cardsH + pptxStackGap
 		}
 		for _, table := range append([]*pptxTable{slide.Table}, slide.Stack...) {
@@ -491,7 +491,7 @@ func (s *pptxShapes) content(slide pptxSlide, imageRel string) {
 	case len(slide.Compact) > 0:
 		s.compactCards(slide.Compact, pptxMarginPt, top, mainW, height)
 	case len(slide.Facts) > 0:
-		s.statCards(slide.Facts, pptxMarginPt, top, mainW, height)
+		s.statCards(slide.FactsCaption, slide.Facts, pptxMarginPt, top, mainW, height)
 	case len(slide.Lines) > 0:
 		s.linesCard(slide.LinesHeading, slide.Lines, pptxMarginPt, top, mainW, height)
 	}
@@ -703,8 +703,16 @@ func pptxStatColumns(n int, width float64) int {
 
 // statCards lays facts out as stat cards: a white card with a tone bar on
 // its left, the value large in the tone's colour, the label under it.
-func (s *pptxShapes) statCards(facts []SnapshotFact, x, y, w, h float64) {
+func (s *pptxShapes) statCards(caption string, facts []SnapshotFact, x, y, w, h float64) {
 	const gap = 12.0
+	if caption = strings.TrimSpace(caption); caption != "" {
+		// What the cards count ("Headline metrics: Transactions · whole
+		// run"), as the other formats state it above their tiles.
+		caption, _ = pptxFitText(caption, w, 1, pptxProseEm, 11)
+		s.text("Cards caption", x, y, w, 16, "ctr", pptxPara("", false, 0, pptxRun(caption, pptxRunStyle{Size: 11, Italic: true, Color: pptxSlate})))
+		y += pptxCardsCaptionH
+		h -= pptxCardsCaptionH
+	}
 	columns := pptxStatColumns(len(facts), w)
 	rows := (len(facts) + columns - 1) / columns
 	// A card is never wider than a third of the full width, so one or two

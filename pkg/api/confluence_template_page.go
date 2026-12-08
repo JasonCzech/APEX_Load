@@ -184,30 +184,26 @@ var reportAutoConfluencePageLookup = func(ctx context.Context, s *Server, c *sto
 
 // findReportAutoConfluencePages looks a template's run-end page up by the
 // title a row kept, on every destination of the run's project (a claim that
-// went stale on its last attempt may have published it). found says the page
-// is on every destination; an error is a lookup that failed, so whether the
-// page was published is unknown.
-func (s *Server) findReportAutoConfluencePages(ctx context.Context, projectID, title string) ([]string, bool, error) {
-	destinations, err := s.reportAutoConfluenceDestinations(projectID)
-	if err != nil || len(destinations) == 0 {
-		return nil, false, err
+// went stale on its last attempt may have published it). links are the
+// destinations the page was found on, out of destinations; the page is on
+// every destination when len(links) == destinations > 0. An error is a
+// lookup that failed, so whether the page was published there is unknown
+// (the links found elsewhere are still returned).
+func (s *Server) findReportAutoConfluencePages(ctx context.Context, projectID, title string) (links []string, destinations int, err error) {
+	targets, err := s.reportAutoConfluenceDestinations(projectID)
+	if err != nil || len(targets) == 0 {
+		return nil, 0, err
 	}
-	links := make([]string, 0, len(destinations))
-	found := true
+	links = make([]string, 0, len(targets))
 	var failures []error
-	for _, c := range destinations {
+	for _, c := range targets {
 		link, ok, err := reportAutoConfluencePageLookup(ctx, s, c, title)
 		switch {
 		case err != nil:
 			failures = append(failures, fmt.Errorf("%s: %w", c.Name, err))
 		case ok:
 			links = append(links, link)
-		default:
-			found = false
 		}
 	}
-	if len(failures) > 0 {
-		return links, false, errors.Join(failures...)
-	}
-	return links, found, nil
+	return links, len(targets), errors.Join(failures...)
 }

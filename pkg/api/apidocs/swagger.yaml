@@ -704818,7 +704818,7 @@ paths:
             application/json:
               schema:
                 type: object
-                description: 'The run-end reports the run''s project templates generate (EX6.4): one row per template and format (confluence for a template''s Confluence page), with status queued, generating, complete, failed or abandoned, attempts out of max_attempts, the last error, and the archive download URL of a complete file.'
+                description: 'The run-end reports the run''s project templates generate (EX6.4): one row per template and format (confluence for a template''s Confluence page), with status queued, generating, complete, failed or abandoned, attempts out of max_attempts, the last error, and the archive download URL of a complete file. updated_at is when the row last changed, except on a queued row waiting after its run was passed over (error beginning "waiting to retry:"), where it is the time the row may next run and can be in the future.'
                 properties:
                   outputs:
                     type: array
