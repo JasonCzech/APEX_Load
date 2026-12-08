@@ -84,6 +84,13 @@ func openScaleOutSoakPostgresPools(t *testing.T, poolCount int) ([]*storage.SQLi
 	if err != nil {
 		t.Fatal(err)
 	}
+	rawDB.SetMaxOpenConns(2)
+	if _, err := rawDB.ExecContext(ctx, "ALTER TABLE "+schema+".projects SET (fillfactor = 50, vacuum_truncate = false)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawDB.ExecContext(ctx, "ALTER TABLE "+schema+".scheduler_leases SET (fillfactor = 50, vacuum_truncate = false)"); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = rawDB.Close() })
 	return stores, rawDB
 }
@@ -94,6 +101,8 @@ type soakRenewalGate struct {
 }
 
 var soakRenewalGates sync.Map
+
+var soakNodeJitterSeq atomic.Uint64
 
 func getOrCreateSoakRenewalGate(srv *Server) *soakRenewalGate {
 	if srv == nil {
@@ -166,22 +175,28 @@ func startScaleOutSoakNode(
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	var bgWG sync.WaitGroup
 	if srv.leadership != nil {
+		jitterIdx := soakNodeJitterSeq.Add(1) % 9
 		bgWG.Add(1)
 		go func() {
 			defer bgWG.Done()
-			ticker := time.NewTicker(2 * time.Second)
-			defer ticker.Stop()
+			wait := time.Duration(jitterIdx)*210*time.Millisecond + 100*time.Millisecond
+			timer := time.NewTimer(wait)
+			defer timer.Stop()
 			for {
 				select {
 				case <-bgCtx.Done():
 					return
-				case <-ticker.C:
+				case <-timer.C:
+					nextWait := 2 * time.Second
 					gate := getOrCreateSoakRenewalGate(srv)
 					gate.mu.Lock()
 					if !gate.paused && srv.leadership.IsLeader() {
-						srv.leadership.tick()
+						if srv.leadership.tick() {
+							nextWait = 150 * time.Millisecond
+						}
 					}
 					gate.mu.Unlock()
+					timer.Reset(nextWait)
 				}
 			}
 		}()
@@ -383,12 +398,15 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 	if _, err := primary.srv.runner.UpdateSystemSettings(settings); err != nil {
 		t.Fatalf("UpdateSystemSettings: %v", err)
 	}
-	if err := stores[0].SaveProject(&storage.Project{
-		ID:        "soak-proj-2",
-		Name:      "D5 Soak Project 2",
-		UpdatedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("SaveProject(soak-proj-2): %v", err)
+	soakProjects := []string{storage.DefaultProjectID, "soak-proj-2", "soak-proj-3", "soak-proj-4"}
+	for idx, projID := range soakProjects[1:] {
+		if err := stores[0].SaveProject(&storage.Project{
+			ID:        projID,
+			Name:      fmt.Sprintf("D5 Soak Project %d", idx+2),
+			UpdatedAt: time.Now().UTC(),
+		}); err != nil {
+			t.Fatalf("SaveProject(%s): %v", projID, err)
+		}
 	}
 	for _, n := range nodes {
 		n.srv.runner.refreshSystemSettingsFromStore(true)
@@ -396,28 +414,32 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 
 	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/load" {
-			time.Sleep(25 * time.Millisecond)
+			time.Sleep(120 * time.Millisecond)
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer targetSrv.Close()
 
-	script, err := primary.srv.runner.StoreScriptDurable(&dsl.Script{
-		ID:        "d5-soak-script",
-		Name:      "D5 Soak Script",
-		Version:   "1.0.0",
-		Protocol:  "http",
-		ProjectID: storage.DefaultProjectID,
-		Config:    dsl.ScriptConfig{BaseURL: targetSrv.URL},
-		Actions:   []dsl.Action{{Name: "hit", Type: "request", Method: "GET", Target: "/load"}},
-	})
-	if err != nil {
-		t.Fatalf("StoreScriptDurable: %v", err)
-	}
-	for _, n := range nodes {
-		n.srv.runner.mu.Lock()
-		n.srv.runner.scripts[script.ID] = script
-		n.srv.runner.mu.Unlock()
+	soakScripts := make(map[string]*StoredScript, len(soakProjects))
+	for _, projID := range soakProjects {
+		script, sErr := primary.srv.runner.StoreScriptDurable(&dsl.Script{
+			ID:        "d5-soak-script-" + projID,
+			Name:      "D5 Soak Script " + projID,
+			Version:   "1.0.0",
+			Protocol:  "http",
+			ProjectID: projID,
+			Config:    dsl.ScriptConfig{BaseURL: targetSrv.URL},
+			Actions:   []dsl.Action{{Name: "hit", Type: "request", Method: "GET", Target: "/load"}},
+		})
+		if sErr != nil {
+			t.Fatalf("StoreScriptDurable(%s): %v", projID, sErr)
+		}
+		soakScripts[projID] = script
+		for _, n := range nodes {
+			n.srv.runner.mu.Lock()
+			n.srv.runner.scripts[script.ID] = script
+			n.srv.runner.mu.Unlock()
+		}
 	}
 
 	upsertLoad := func(node *wp24TestNode, slot *int, state string, loadMilli int64) {
@@ -441,9 +463,6 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 	tickClock := time.Now().UTC().Truncate(time.Microsecond)
 
 	for cycle := 1; cycle <= cfg.Cycles; cycle++ {
-		for _, gen := range gens {
-			gen.clock.Reset()
-		}
 		for i := 1; i < totalNodes; i++ {
 			nodes[i].srv.leadership.setContendGate(func() bool { return false })
 		}
@@ -476,19 +495,24 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 			upsertLoad(nodes[openSlot], &slotVal, "accepting", 100)
 		}
 
-		// Ensure every active slot's real generator has processed its initial execution epoch claim.
+		// Ensure every active slot's real generator has processed its current-term execution epoch claim.
 		for s := 0; s < cfg.MaxSlots; s++ {
-			deadline := time.Now().Add(15 * time.Second)
+			slotTerm, termErr := nodes[s].srv.runner.captureExecutionLeaseTerm()
+			if termErr != nil {
+				t.Fatalf("cycle %d: captureExecutionLeaseTerm(slot %d): %v", cycle, s, termErr)
+			}
+			deadline := time.Now().Add(20 * time.Second)
 			for time.Now().Before(deadline) {
 				snap := lineage.Snapshot()
-				if claim, ok := snap[gens[s].addr]; ok && claim.Generation > 0 {
+				if claim, ok := snap[gens[s].addr]; ok && claim.OwnerID == slotTerm.ownerID && claim.Generation == slotTerm.generation {
 					break
 				}
 				time.Sleep(25 * time.Millisecond)
 			}
 			snap := lineage.Snapshot()
-			if claim, ok := snap[gens[s].addr]; !ok || claim.Generation == 0 {
-				t.Fatalf("cycle %d: generator %s for slot %d never recorded epoch claim", cycle, gens[s].addr, s)
+			if claim, ok := snap[gens[s].addr]; !ok || claim.OwnerID != slotTerm.ownerID || claim.Generation != slotTerm.generation {
+				t.Fatalf("cycle %d: generator %s for slot %d claim = (%+v, ok=%v), want owner=%q gen=%d",
+					cycle, gens[s].addr, s, claim, ok, slotTerm.ownerID, slotTerm.generation)
 			}
 		}
 
@@ -502,10 +526,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		// 2. Start ~100 real interactive HTTP script-debug sessions distributed across slots 0..7.
 		activeSessionIDs := make([]string, 0, cfg.Sessions)
 		for i := 0; i < cfg.Sessions; i++ {
-			proj := storage.DefaultProjectID
-			if i%2 == 1 {
-				proj = "soak-proj-2"
-			}
+			proj := soakProjects[i%len(soakProjects)]
 			entrypoint := nodes[i%totalNodes]
 			startCode, _, startRaw := doWP32JSONRequest(t, http.MethodPost, entrypoint.http.URL+"/api/v1/scripts/debug/sessions", ScriptDebugStartRequest{
 				ProjectID:   proj,
@@ -533,8 +554,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		runIDs := make([]string, 0, cfg.Runs)
 		runPolicies := make(map[string]string, cfg.Runs)
 		enteredByID := make(map[string]int, cfg.Runs)
-		for i := 0; i < cfg.Runs; i++ {
-			targetSlot := i % cfg.MaxSlots
+		for targetSlot := 0; targetSlot < cfg.MaxSlots; targetSlot++ {
 			for s := 0; s < cfg.MaxSlots; s++ {
 				slotVal := s
 				if s == targetSlot {
@@ -544,66 +564,71 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 				}
 			}
 
-			policy := "fail"
-			if (i/cfg.MaxSlots)%2 == 1 {
-				policy = "continue"
-			}
-			created, cErr := primary.srv.runner.CreateTest(CreateTestRequest{
-				Name:      fmt.Sprintf("D5 Soak Run c%d-%03d", cycle, i),
-				ProjectID: storage.DefaultProjectID,
-				Duration:  "5m",
-				Assignment: &GeneratorAssignmentSettings{
-					FailoverPolicy: policy,
-				},
-				Groups: []CreateGroupEntry{{
-					Name:     "load",
-					ScriptID: script.ID,
-					VUsers:   1,
-				}},
-			})
-			if cErr != nil {
-				t.Fatalf("CreateTest(%d): %v", i, cErr)
-			}
-			entrypoint := nodes[(i+3)%totalNodes]
-			var (
-				startCode int
-				startRaw  []byte
-			)
-			startDeadline := time.Now().Add(30 * time.Second)
-			for {
-				startCode, _, startRaw = doWP32JSONRequest(t, http.MethodPost, entrypoint.http.URL+"/api/v1/tests/"+created.ID+"/start", map[string]any{})
-				if startCode == http.StatusOK || startCode == http.StatusAccepted {
-					break
+			for i := targetSlot; i < cfg.Runs; i += cfg.MaxSlots {
+				policy := "fail"
+				if (i/cfg.MaxSlots)%2 == 1 {
+					policy = "continue"
 				}
-				if startCode == http.StatusConflict || startCode == http.StatusServiceUnavailable {
-					cur, gErr := stores[0].GetTest(created.ID)
-					if gErr == nil && cur != nil && ((cur.Status != "QUEUED" && !runcontract.TerminalRunStatuses.Contains(cur.Status)) || cur.PlacementState == "granted" || cur.PlacementState == "in_window") {
-						startCode = http.StatusAccepted
+				runProj := soakProjects[((i/cfg.MaxSlots)+(i%cfg.MaxSlots))%len(soakProjects)]
+				created, cErr := primary.srv.runner.CreateTest(CreateTestRequest{
+					Name:      fmt.Sprintf("D5 Soak Run c%d-%03d", cycle, i),
+					ProjectID: runProj,
+					Duration:  "5m",
+					Assignment: &GeneratorAssignmentSettings{
+						FailoverPolicy: policy,
+					},
+					Groups: []CreateGroupEntry{{
+						Name:     "load",
+						ScriptID: soakScripts[runProj].ID,
+						VUsers:   1,
+					}},
+				})
+				if cErr != nil {
+					t.Fatalf("CreateTest(%d): %v", i, cErr)
+				}
+				entrypoint := nodes[(i+3)%totalNodes]
+				var (
+					startCode int
+					startRaw  []byte
+				)
+				startDeadline := time.Now().Add(30 * time.Second)
+				for {
+					startCode, _, startRaw = doWP32JSONRequest(t, http.MethodPost, entrypoint.http.URL+"/api/v1/tests/"+created.ID+"/start", map[string]any{})
+					if startCode == http.StatusOK || startCode == http.StatusAccepted {
 						break
 					}
+					if startCode == http.StatusConflict || startCode == http.StatusServiceUnavailable {
+						cur, gErr := stores[0].GetTest(created.ID)
+						if gErr == nil && cur != nil && ((cur.Status != "QUEUED" && !runcontract.TerminalRunStatuses.Contains(cur.Status)) || cur.PlacementState == "granted" || cur.PlacementState == "in_window") {
+							startCode = http.StatusAccepted
+							break
+						}
+					}
+					if startCode != http.StatusServiceUnavailable || !time.Now().Before(startDeadline) {
+						break
+					}
+					if !primary.srv.leadership.IsLeader() {
+						acquireAndAwaitSoakSlot(t, primary, 0)
+						_ = primary.srv.registerControllerInstanceOnce(ctx)
+					}
+					entrypoint.srv.invalidateExecutionLeaseForSlot(0)
+					entrypoint.srv.invalidateSlotPeerCache(0)
+					time.Sleep(250 * time.Millisecond)
 				}
-				if startCode != http.StatusServiceUnavailable || !time.Now().Before(startDeadline) {
-					break
+				if startCode != http.StatusOK && startCode != http.StatusAccepted {
+					cur, _ := stores[0].GetTest(created.ID)
+					t.Fatalf("POST /tests/%s/start via %s = %d body=%s durable=%+v", created.ID, entrypoint.srv.controllerID, startCode, string(startRaw), cur)
 				}
-				if !primary.srv.leadership.IsLeader() {
-					acquireAndAwaitSoakSlot(t, primary, 0)
-					_ = primary.srv.registerControllerInstanceOnce(ctx)
-				}
-				entrypoint.srv.invalidateExecutionLeaseForSlot(0)
-				entrypoint.srv.invalidateSlotPeerCache(0)
-				time.Sleep(250 * time.Millisecond)
+				runIDs = append(runIDs, created.ID)
+				runPolicies[created.ID] = policy
 			}
-			if startCode != http.StatusOK && startCode != http.StatusAccepted {
-				t.Fatalf("POST /tests/%s/start via %s = %d body=%s", created.ID, entrypoint.srv.controllerID, startCode, string(startRaw))
-			}
-			runIDs = append(runIDs, created.ID)
-			runPolicies[created.ID] = policy
 		}
 
 		// Wait until all 64 runs enter real distributed RUNNING execution across slots 0..7.
-		waitDeadline := time.Now().Add(60 * time.Second)
+		waitDeadline := time.Now().Add(90 * time.Second)
 		for len(enteredByID) < cfg.Runs && time.Now().Before(waitDeadline) {
 			for _, n := range nodes {
+				n.srv.runner.refreshTestsForHARead()
 				n.srv.sweepGrantPlacementCycle(ctx, true)
 			}
 			for _, id := range runIDs {
@@ -616,11 +641,23 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 				}
 			}
 			if len(enteredByID) < cfg.Runs {
-				time.Sleep(30 * time.Millisecond)
+				time.Sleep(200 * time.Millisecond)
 			}
 		}
 		if len(enteredByID) != cfg.Runs {
-			t.Fatalf("cycle %d: only %d/%d runs entered RUNNING", cycle, len(enteredByID), cfg.Runs)
+			var missing []string
+			for _, id := range runIDs {
+				if _, ok := enteredByID[id]; ok {
+					continue
+				}
+				rec, gErr := stores[0].GetTest(id)
+				if rec != nil {
+					missing = append(missing, fmt.Sprintf("%s(status=%s,placement=%s,grantSlot=%d,execSlot=%d)", id, rec.Status, rec.PlacementState, rec.GrantSlot, rec.ExecutionSlot))
+				} else {
+					missing = append(missing, fmt.Sprintf("%s(err=%v)", id, gErr))
+				}
+			}
+			t.Fatalf("cycle %d: only %d/%d runs entered RUNNING; missing=%v", cycle, len(enteredByID), cfg.Runs, missing)
 		}
 		for s := 0; s < cfg.MaxSlots; s++ {
 			slotCount := 0
@@ -656,17 +693,33 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 				setSoakNodeRenewalPaused(oldWorker3.srv, false)
 				t.Fatalf("ExecutionLeaseNameForSlot(3): %v", lErr)
 			}
-			res, expErr := pgSQL.ExecContext(ctx, `UPDATE scheduler_leases SET expires_at = clock_timestamp() - interval '1 second' WHERE name = $1`, slot3LeaseName)
+			expTx, txErr := pgSQL.BeginTx(ctx, nil)
+			if txErr != nil {
+				setSoakNodeRenewalPaused(oldWorker3.srv, false)
+				t.Fatalf("cycle %d begin expire slot 3 lease tx: %v", cycle, txErr)
+			}
+			if _, cfgErr := expTx.ExecContext(ctx, `SELECT set_config('apexload.slot_aware', '1', true)`); cfgErr != nil {
+				_ = expTx.Rollback()
+				setSoakNodeRenewalPaused(oldWorker3.srv, false)
+				t.Fatalf("cycle %d set slot_aware for expire slot 3 lease: %v", cycle, cfgErr)
+			}
+			res, expErr := expTx.ExecContext(ctx, `UPDATE scheduler_leases SET expires_at = clock_timestamp() - interval '1 second' WHERE name = $1`, slot3LeaseName)
 			if expErr != nil {
+				_ = expTx.Rollback()
 				setSoakNodeRenewalPaused(oldWorker3.srv, false)
 				t.Fatalf("cycle %d expire slot 3 lease in SQL: %v", cycle, expErr)
 			}
 			if n, rErr := res.RowsAffected(); rErr != nil || n != 1 {
+				_ = expTx.Rollback()
 				setSoakNodeRenewalPaused(oldWorker3.srv, false)
 				t.Fatalf("cycle %d expire slot 3 lease rowsAffected = (%d, %v), want 1", cycle, n, rErr)
 			}
+			if cErr := expTx.Commit(); cErr != nil {
+				setSoakNodeRenewalPaused(oldWorker3.srv, false)
+				t.Fatalf("cycle %d commit expire slot 3 lease tx: %v", cycle, cErr)
+			}
 		}
-		gens[3].clock.Advance(40 * time.Second)
+		gens[3].clock.Advance(16 * time.Second)
 		standby.srv.leadership.setContendGate(nil)
 		acquireAndAwaitSoakSlot(t, standby, 3)
 		if cycle >= 2 {
@@ -729,7 +782,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 		oldPrimary := nodes[0]
 		oldPrimary.srv.leadership.setContendGate(func() bool { return false })
 		oldPrimary.srv.leadership.relinquish()
-		gens[0].clock.Advance(40 * time.Second)
+		gens[0].clock.Advance(16 * time.Second)
 		standby.srv.leadership.setContendGate(nil)
 		acquireAndAwaitSoakSlot(t, standby, 0)
 		slot0Val := 0

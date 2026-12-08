@@ -1178,12 +1178,24 @@ func (tr *TestRunner) createTestWithIDAndTermAttempt(req CreateTestRequest, broa
 		return cloneManagedTestForReadLocked(test), nil
 	}
 	if existing := tr.tests[id]; existing != nil {
-		if materializationKey == "" || !sameManagedTestMaterialization(existing, id, materializationKey, req.ProjectID) {
+		sameCommitted := false
+		if materializationKey != "" {
+			sameCommitted = sameManagedTestMaterialization(existing, id, materializationKey, req.ProjectID)
+		} else {
+			sameCommitted = sameCommittedManagedTestWithoutMaterialization(existing, test)
+		}
+		if !sameCommitted {
 			tr.mu.Unlock()
 			return nil, fmt.Errorf("%w: test %s", errTestIdentityCollision, id)
 		}
+		tr.indexRefKeyLocked(existing.RefKey, existing.ID)
+		if materializationKey == "" && broadcast && !test.creationAdopted {
+			tr.broadcastEvent("test_created", cloneManagedTestLifecycleEvent(existing))
+		}
 		adopted := cloneManagedTestForReadLocked(existing)
-		adopted.creationAdopted = true
+		if materializationKey != "" || test.creationAdopted {
+			adopted.creationAdopted = true
+		}
 		tr.mu.Unlock()
 		return adopted, nil
 	}
@@ -1250,6 +1262,20 @@ func sameManagedTestMaterialization(existing *ManagedTest, id, materializationKe
 	}
 	projectID = strings.TrimSpace(projectID)
 	return projectID == "" || normalizeProjectID(existing.ProjectID) == normalizeProjectID(projectID)
+}
+
+func sameCommittedManagedTestWithoutMaterialization(existing, committed *ManagedTest) bool {
+	if existing == nil || committed == nil || strings.TrimSpace(existing.ID) == "" || strings.TrimSpace(existing.ID) != strings.TrimSpace(committed.ID) {
+		return false
+	}
+	if strings.TrimSpace(existing.MaterializationKey) != "" || strings.TrimSpace(committed.MaterializationKey) != "" {
+		return false
+	}
+	if normalizeProjectID(existing.ProjectID) != normalizeProjectID(committed.ProjectID) {
+		return false
+	}
+	refKey := strings.TrimSpace(committed.RefKey)
+	return refKey != "" && strings.TrimSpace(existing.RefKey) == refKey
 }
 
 func ceilToNextQuarterHour(value time.Time) time.Time {
