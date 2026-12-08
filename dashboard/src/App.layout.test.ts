@@ -149,6 +149,11 @@ describe('standalone layout fixes', () => {
     expect(cssRule(pagesCss, '.dashboard-workspace-card-library')).toContain('100dvh / var(--dashboard-zoom, 1) - 96px')
     expect(cssRule(pagesCss, '.run-calendar-detail')).toContain('100vh / var(--dashboard-zoom, 1) - 156px')
     expect(cssRule(pagesCss, '.run-calendar-detail')).toContain('100dvh / var(--dashboard-zoom, 1) - 156px')
+    // New run's right rail scrolls once zoom shortens it; its cards must keep their height, or the
+    // Run timing card (overflow hidden, so no content minimum) collapses and clips its launch buttons.
+    expect(cssRule(pagesCss, '.new-test-sidebar-column')).toContain('100dvh / var(--dashboard-zoom, 1) - 92px')
+    expect(cssRule(pagesCss, '.new-test-sidebar-column')).toContain('overflow-y: auto;')
+    expect(cssRule(pagesCss, '.new-test-sidebar-column > *')).toContain('flex-shrink: 0;')
     expect(atRuleBlocks(pagesCss, '@media (width <= 900px)')).toContain('.run-calendar-workspace.detail-collapsed')
     const pagesOver900 = atRuleBlocks(pagesCss, '@media (width > 900px)')
     expect(pagesOver900).toContain('.run-calendar-workspace.detail-collapsed')
