@@ -85,7 +85,7 @@ type ExecutionTargetPoolCapacity struct {
 }
 
 func (s *Server) handleTestCloudConnection(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	connection, ok := s.loadCloudConnection(w, r.PathValue("id"))
@@ -108,10 +108,9 @@ func (s *Server) handleTestCloudConnection(w http.ResponseWriter, r *http.Reques
 	if s.cloudStore != nil {
 		if fencedStore, ok := s.cloudStore.(interface {
 			UpdateCloudConnectionHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time) (bool, error)
-		}); ok && s.runner != nil && s.runner.durableExecutionFence {
-			term, termErr := s.runner.captureExecutionLeaseTerm()
-			if termErr != nil {
-				writeNotExecutionLeader(w, "", termErr)
+		}); ok && s.scaleOutPrimaryFencingEnabled() {
+			term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+			if !termOK {
 				return
 			}
 			held, healthErr := fencedStore.UpdateCloudConnectionHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, connection.ID, result.Status, result.Summary, result.CheckedAt)
@@ -124,7 +123,7 @@ func (s *Server) handleTestCloudConnection(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			if !held {
-				writeNotExecutionLeader(w, "", errNotExecutionLeader)
+				writeScaleOutFencedMutationNotHeld(w)
 				return
 			}
 		} else {

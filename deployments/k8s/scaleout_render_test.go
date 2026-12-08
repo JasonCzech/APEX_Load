@@ -496,7 +496,37 @@ func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
 		if bytes.Contains(out, []byte("APEXLOAD_CONTROLLER_SCALE_OUT")) {
 			t.Fatal("default HA render must not enable APEXLOAD_CONTROLLER_SCALE_OUT")
 		}
+		for _, scaleOutPath := range []string{
+			"/api/v1/system/deployment-targets",
+			"/api/v1/system/cloud-connections",
+			"/api/v1/system/clusters",
+			"/api/v1/system/execution-targets",
+			"/api/v1/system/controllers/slots",
+		} {
+			if bytes.Contains(out, []byte(scaleOutPath)) {
+				t.Fatalf("default HA render must not include scale-out ingress path %s", scaleOutPath)
+			}
+		}
 		assertIngressActiveControllerRoutes(t, bytes.NewReader(out))
+		sawDeployment := false
+		for _, doc := range decodeScaleOutDocs(t, out) {
+			if doc.Kind == "Deployment" && doc.Metadata.Name == "apexload-controller" {
+				sawDeployment = true
+				if doc.Spec.Template.Spec.TerminationGracePeriodSeconds == nil || *doc.Spec.Template.Spec.TerminationGracePeriodSeconds != 45 {
+					t.Fatalf("flag-off HA render terminationGracePeriodSeconds = %v, want 45", doc.Spec.Template.Spec.TerminationGracePeriodSeconds)
+				}
+			}
+			if doc.Kind == "Role" && doc.Metadata.Name == "apexload-restart-controls" {
+				for _, rule := range doc.Rules {
+					if slices.Contains(rule.Resources, "pods") && slices.Contains(rule.Verbs, "patch") {
+						t.Fatalf("flag-off HA render must not grant pods: patch on Role %s", doc.Metadata.Name)
+					}
+				}
+			}
+		}
+		if !sawDeployment {
+			t.Fatal("default HA render missing Deployment apexload-controller")
+		}
 	})
 
 	t.Run("enabled defaults to 3 replicas and unified ingress", func(t *testing.T) {

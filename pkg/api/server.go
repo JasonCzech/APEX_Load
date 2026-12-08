@@ -137,6 +137,7 @@ type Server struct {
 	cache                     CacheBackend
 	controllerID              string
 	processNonce              string
+	controllerStartedAt       time.Time
 	controllerLoad            *controllerLoadSampler
 	metricsControllerLoad     *controllerLoadSampler
 	controllerHeartbeatMu     sync.Mutex
@@ -904,6 +905,7 @@ func NewServer(cfg ServerConfig) *Server {
 		cache:                          cache,
 		controllerID:                   controllerID,
 		processNonce:                   newControllerProcessNonce(),
+		controllerStartedAt:            time.Now().UTC(),
 		controllerLoad:                 newControllerLoadSampler(),
 		metricsControllerLoad:          newControllerLoadSampler(),
 		haExecution:                    cfg.HAExecutionLeadership,
@@ -2166,7 +2168,9 @@ func (s *Server) Start() (startErr error) {
 	s.startAuthoringReceiptOutcomeJanitor()
 	s.startProtectedSourceSecretSessionJanitor()
 	s.startCacheFanout()
-	s.startTestMirrorCadence()
+	if s.scaleOutEnabled {
+		s.startTestMirrorCadence()
+	}
 	s.startGeneratorDiscovery()
 
 	if err := s.startRecorderProxy(); err != nil {
@@ -2265,7 +2269,9 @@ func (s *Server) Start() (startErr error) {
 		}
 	}
 	s.setBoundAddr(listener.Addr().String())
-	s.startControllerInstanceHeartbeat(startupCtx)
+	if s.haExecution || s.scaleOutEnabled {
+		s.startControllerInstanceHeartbeat(startupCtx)
+	}
 	s.startScaleOutAutoscaler(startupCtx)
 	s.finishServerStartup()
 	slog.Info("apexload API server starting", "addr", s.httpServer.Addr, "bound_addr", s.BoundAddr())
@@ -3297,7 +3303,7 @@ func (s *Server) wakeGrantRunner() {
 }
 
 func (s *Server) startTestMirrorCadence() {
-	if s == nil || s.runner == nil || s.leadership == nil || s.testMirrorCancel != nil {
+	if s == nil || !s.scaleOutEnabled || s.runner == nil || s.leadership == nil || s.testMirrorCancel != nil {
 		return
 	}
 	if s.testMirrorWakeCh == nil {

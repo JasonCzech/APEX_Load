@@ -1167,7 +1167,7 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 		tr.mu.Unlock()
 		return adj, nil
 	}
-	if tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence {
+	if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence {
 		quotaStore, ok := tr.testStore.(testQuotaReservationPersistence)
 		if !ok {
 			return adj, nil
@@ -1287,7 +1287,7 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 		}
 		return nil
 	}
-	if tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence {
+	if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence {
 		quotaStore, ok := tr.testStore.(testQuotaReservationPersistence)
 		if !ok {
 			return nil

@@ -172,41 +172,6 @@ spec:
                 name: apexload-controller-active
                 port:
                   name: http
-          - path: /api/v1/system/deployment-targets
-            pathType: Prefix
-            backend:
-              service:
-                name: apexload-controller-active
-                port:
-                  name: http
-          - path: /api/v1/system/cloud-connections
-            pathType: Prefix
-            backend:
-              service:
-                name: apexload-controller-active
-                port:
-                  name: http
-          - path: /api/v1/system/clusters
-            pathType: Prefix
-            backend:
-              service:
-                name: apexload-controller-active
-                port:
-                  name: http
-          - path: /api/v1/system/execution-targets
-            pathType: Prefix
-            backend:
-              service:
-                name: apexload-controller-active
-                port:
-                  name: http
-          - path: /api/v1/system/controllers/slots
-            pathType: Prefix
-            backend:
-              service:
-                name: apexload-controller-active
-                port:
-                  name: http
           - path: /api/v1/generator-gateway
             pathType: Prefix
             backend:

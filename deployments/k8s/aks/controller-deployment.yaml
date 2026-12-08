@@ -31,7 +31,7 @@ spec:
         azure.workload.identity/use: "true"
     spec:
       serviceAccountName: apexload-controller
-      terminationGracePeriodSeconds: 90
+      terminationGracePeriodSeconds: 45
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true

@@ -1013,6 +1013,21 @@ func computeTestQuotaCeilingAndPool(test *TestRecord) (int, string) {
 	if test == nil {
 		return 0, ""
 	}
+	if test.PrecomputedQuotaCeiling > 0 {
+		var assign struct {
+			PoolID string `json:"pool_id"`
+		}
+		if test.Assignment != nil {
+			if raw, err := json.Marshal(test.Assignment); err == nil {
+				_ = json.Unmarshal(raw, &assign)
+			}
+		}
+		ceiling := test.PrecomputedQuotaCeiling
+		if test.ReservedVUsers > ceiling {
+			ceiling = test.ReservedVUsers
+		}
+		return ceiling, strings.TrimSpace(assign.PoolID)
+	}
 	var groupsBytes, goalBytes, trafficBytes, assignBytes []byte
 	if test.Groups != nil {
 		groupsBytes, _ = json.Marshal(test.Groups)

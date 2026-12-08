@@ -1593,6 +1593,7 @@ type TestRecord struct {
 	// before inserting test_quota_reservations.
 	EnforceQuotaOnStart      bool `json:"-"`
 	GlobalMaxConcurrentTests int  `json:"-"`
+	PrecomputedQuotaCeiling  int  `json:"-"`
 }
 
 // TestCapacityBindingState is the lightweight durable projection used by HA

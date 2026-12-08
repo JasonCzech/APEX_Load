@@ -788,7 +788,7 @@ func (s *Server) configureReplaySessionReservations() {
 	if s.browserReplay != nil {
 		s.browserReplay.setSessionIDReserver(s.reserveReplaySessionIDContext)
 	}
-	if s.browserRecording != nil {
+	if s.browserRecording != nil && (s.haExecution || s.scaleOutEnabled) {
 		s.browserRecording.SetSessionIDReserver(func(ctx context.Context, requested, projectID string) (string, func(), recordbridge.SessionLease, error) {
 			id, release, signal, err := s.reserveReplaySessionIDContext(ctx, requested, projectID)
 			if signal == nil {

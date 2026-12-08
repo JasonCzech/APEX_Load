@@ -2957,23 +2957,63 @@ func (tr *TestRunner) ReconcilePendingTests() {
 	if !tr.isExecutionLeader() || tr.runnerExecutionSlot() != 0 {
 		return
 	}
-	// Rebuild sequential plan mappings before pending promotion. Otherwise a
-	// recovered plan-owned test could run to completion without its terminal hook
-	// knowing which durable sequence to advance.
-	leaseTerm, termErr := tr.captureExecutionLeaseTerm()
-	if termErr != nil {
-		slog.Error("failed to capture execution leadership term for plan recovery", "error", termErr)
+	tr.reconcilePendingMu.Lock()
+	if tr.reconcilePendingActive {
+		tr.reconcilePendingDirty = true
+		tr.reconcilePendingMu.Unlock()
 		return
 	}
-	if err := tr.recoverSequentialExecutionPlanRunsWithTerm(leaseTerm); err != nil {
-		slog.Error("failed to recover sequential execution-plan runs", "error", err)
-		tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
-		if !executionPlanOnlyDeferredStarts(err) {
+	tr.reconcilePendingActive = true
+	tr.reconcilePendingMu.Unlock()
+
+	active := true
+	defer func() {
+		if active {
+			tr.reconcilePendingMu.Lock()
+			tr.reconcilePendingActive = false
+			tr.reconcilePendingDirty = false
+			tr.reconcilePendingMu.Unlock()
+		}
+	}()
+
+	pass := 0
+	for {
+		if !tr.isExecutionLeader() || tr.runnerExecutionSlot() != 0 {
 			return
 		}
+		pass++
+		if hook := tr.reconcilePendingPassHook; hook != nil {
+			hook(pass)
+		}
+		// Rebuild sequential plan mappings before pending promotion. Otherwise a
+		// recovered plan-owned test could run to completion without its terminal hook
+		// knowing which durable sequence to advance.
+		leaseTerm, termErr := tr.captureExecutionLeaseTerm()
+		if termErr != nil {
+			slog.Error("failed to capture execution leadership term for plan recovery", "error", termErr)
+			return
+		}
+		if err := tr.recoverSequentialExecutionPlanRunsWithTerm(leaseTerm); err != nil {
+			slog.Error("failed to recover sequential execution-plan runs", "error", err)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			if !executionPlanOnlyDeferredStarts(err) {
+				return
+			}
+		}
+		tr.promotePendingTests()
+		tr.refreshPendingQueueMetadata()
+
+		tr.reconcilePendingMu.Lock()
+		if tr.reconcilePendingDirty {
+			tr.reconcilePendingDirty = false
+			tr.reconcilePendingMu.Unlock()
+			continue
+		}
+		tr.reconcilePendingActive = false
+		active = false
+		tr.reconcilePendingMu.Unlock()
+		return
 	}
-	tr.promotePendingTests()
-	tr.refreshPendingQueueMetadata()
 }
 
 func (tr *TestRunner) reconcilePendingTestsDuringAcquire() error {
@@ -4213,7 +4253,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
 	targetWindowEnd := runtimeProposalWindowEnd(proposal, now)
 	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
-		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && proposedCeiling > previousReserved)
+		(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && proposedCeiling > previousReserved)
 	var quotaAdj runtimeQuotaAdjustment
 	if !needQuotaReserve {
 		if _, err := tr.validateVUserScaleProposalLocked(test, proposal, now, evidence); err != nil {
@@ -5067,7 +5107,7 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 	previousWindowEnd := cloneTimePtr(preTest.CapacityWindowEndAt)
 	targetWindowEnd := runtimeProposalWindowEnd(proposal, now)
 	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(preTest, proposal, now)) ||
-		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && proposedCeiling > previousReserved)
+		(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && proposedCeiling > previousReserved)
 	if needQuotaReserve {
 		tr.mu.Unlock()
 		var quotaErr error
@@ -5834,7 +5874,7 @@ func (tr *TestRunner) adjustDurationInternal(id string, newDuration time.Duratio
 	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
 	windowExtended := targetWindowEnd != nil && ((previousWindowEnd == nil && newDuration > oldDuration) || (previousWindowEnd != nil && targetWindowEnd.After(*previousWindowEnd)))
 	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
-		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended))
+		(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended))
 	if needQuotaReserve {
 		tr.mu.Unlock()
 		var quotaErr error
@@ -6275,7 +6315,7 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
 	windowExtended := targetWindowEnd != nil && (previousWindowEnd == nil || targetWindowEnd.After(*previousWindowEnd))
 	needQuotaReserve := pauseDelta > 0 && ((tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
-		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended)))
+		(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended)))
 	if needQuotaReserve {
 		tr.mu.Unlock()
 		var quotaErr error
@@ -8520,8 +8560,8 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					pending.StartAuthorization = previousStartAuthorization
 				}
 				if isQuotaExceeded {
-					if strings.TrimSpace(quotaErr.Reason) != "" && pending.PendingReason != quotaErr.Reason {
-						if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, quotaErr.Reason, &leaseTerm); pendingErr != nil {
+					if deferReason := formatPendingPromotionDeferralReason(quotaErr.Reason); deferReason != "" && pending.PendingReason != deferReason {
+						if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, deferReason, &leaseTerm); pendingErr != nil {
 							tr.mu.Unlock()
 							return pendingErr
 						}
@@ -8858,8 +8898,8 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				pending.expectedStartAdmissionRevision = previousExpectedStartAdmissionRevision
 			}
 			if isQuotaExceeded {
-				if strings.TrimSpace(quotaErr.Reason) != "" && pending.PendingReason != quotaErr.Reason {
-					if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, quotaErr.Reason, &leaseTerm); pendingErr != nil {
+				if deferReason := formatPendingPromotionDeferralReason(quotaErr.Reason); deferReason != "" && pending.PendingReason != deferReason {
+					if pendingErr := tr.markTestPendingLockedWithExpectedTerm(pending, deferReason, &leaseTerm); pendingErr != nil {
 						tr.mu.Unlock()
 						return pendingErr
 					}

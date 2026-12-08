@@ -316,7 +316,7 @@ func (s *Server) requireClusterStore(w http.ResponseWriter) (storage.ClusterConn
 }
 
 func (s *Server) handleCreateClusterConnection(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	store, ok := s.requireClusterStore(w)
@@ -340,10 +340,9 @@ func (s *Server) handleCreateClusterConnection(w http.ResponseWriter, r *http.Re
 	}
 	if fencedStore, ok := store.(interface {
 		CreateClusterConnectionIfLeaseHeld(context.Context, string, uint64, *storage.ClusterConnection) (bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
-			writeNotExecutionLeader(w, "", termErr)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			return
 		}
 		held, createErr := fencedStore.CreateClusterConnectionIfLeaseHeld(r.Context(), term.ownerID, term.generation, conn)
@@ -352,7 +351,7 @@ func (s *Server) handleCreateClusterConnection(w http.ResponseWriter, r *http.Re
 			return
 		}
 		if !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else if err := store.CreateClusterConnection(conn); err != nil {
@@ -388,7 +387,7 @@ func (s *Server) handleGetClusterConnection(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleUpdateClusterConnection(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	store, ok := s.requireClusterStore(w)
@@ -425,16 +424,15 @@ func (s *Server) handleUpdateClusterConnection(w http.ResponseWriter, r *http.Re
 	)
 	if fencedStore, ok := store.(interface {
 		UpdateClusterConnectionIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.ClusterConnection, time.Time) (bool, bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
-			writeNotExecutionLeader(w, "", termErr)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			return
 		}
 		var held bool
 		held, updated, updErr = fencedStore.UpdateClusterConnectionIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, conn, req.UpdatedAt)
 		if updErr == nil && !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else {
@@ -455,7 +453,7 @@ func (s *Server) handleUpdateClusterConnection(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleDeleteClusterConnection(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	store, ok := s.requireClusterStore(w)
@@ -465,7 +463,7 @@ func (s *Server) handleDeleteClusterConnection(w http.ResponseWriter, r *http.Re
 	id := r.PathValue("id")
 	var deleted bool
 	var err error
-	if s.runner != nil && s.runner.durableExecutionFence {
+	if s.scaleOutPrimaryFencingEnabled() {
 		fencedStore, ok := store.(interface {
 			DeleteClusterConnectionIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
 		})
@@ -473,15 +471,14 @@ func (s *Server) handleDeleteClusterConnection(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusServiceUnavailable, "cluster connection store does not support execution-lease fencing")
 			return
 		}
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
-			writeNotExecutionLeader(w, "", termErr)
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			return
 		}
 		var leaseHeld bool
 		leaseHeld, deleted, err = fencedStore.DeleteClusterConnectionIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
 		if err == nil && !leaseHeld {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else {
@@ -524,7 +521,7 @@ func (s *Server) handleDeleteClusterConnection(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleTestClusterConnection(w http.ResponseWriter, r *http.Request) {
-	if !s.requirePrimaryExecutionLeader(w) {
+	if !requireScaleOutPrimaryLeader(s, w) {
 		return
 	}
 	store, ok := s.requireClusterStore(w)
@@ -548,10 +545,9 @@ func (s *Server) handleTestClusterConnection(w http.ResponseWriter, r *http.Requ
 	// window: a probe must never restore stale administrator fields.
 	if fencedStore, ok := store.(interface {
 		UpdateClusterConnectionHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time) (bool, error)
-	}); ok && s.runner != nil && s.runner.durableExecutionFence {
-		term, termErr := s.runner.captureExecutionLeaseTerm()
-		if termErr != nil {
-			writeNotExecutionLeader(w, "", termErr)
+	}); ok && s.scaleOutPrimaryFencingEnabled() {
+		term, termOK := captureScaleOutPrimaryTermForHandler(s, w)
+		if !termOK {
 			return
 		}
 		held, healthErr := fencedStore.UpdateClusterConnectionHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, conn.ID, result.Status, result.Summary, result.CheckedAt)
@@ -568,7 +564,7 @@ func (s *Server) handleTestClusterConnection(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if !held {
-			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			writeScaleOutFencedMutationNotHeld(w)
 			return
 		}
 	} else {

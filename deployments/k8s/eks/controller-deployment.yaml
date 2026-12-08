@@ -30,7 +30,7 @@ spec:
         # token volume (Key Vault, Blob Storage access without secrets).
     spec:
       serviceAccountName: apexload-controller
-      terminationGracePeriodSeconds: 90
+      terminationGracePeriodSeconds: 45
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
