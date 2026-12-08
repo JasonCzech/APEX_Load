@@ -6132,8 +6132,10 @@ func TestPhase5Round14ReviewRegressions(t *testing.T) {
 			t.Fatalf("GET /api/v1/browser-recorder/sessions = %d %s, want 200", listResp.StatusCode, listRaw)
 		}
 		var listPayload struct {
-			Sessions []BrowserRecordingSession `json:"sessions"`
-			Count    int                       `json:"count"`
+			Sessions []struct {
+				ID string `json:"id"`
+			} `json:"sessions"`
+			Count int `json:"count"`
 		}
 		if err := json.Unmarshal(listRaw, &listPayload); err != nil {
 			t.Fatalf("decode browser recordings list: %v", err)
