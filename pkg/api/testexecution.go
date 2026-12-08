@@ -620,6 +620,7 @@ func (tr *TestRunner) loadRuntimeLaunchEvidence(id string, now time.Time, update
 type startSecretRequirementError struct {
 	message   string
 	retryable bool
+	missing   bool
 	cause     error
 }
 
@@ -640,6 +641,11 @@ func (e *startSecretRequirementError) Unwrap() error {
 func retryableStartSecretRequirement(err error) bool {
 	var requirementErr *startSecretRequirementError
 	return errors.As(err, &requirementErr) && requirementErr.retryable
+}
+
+func transientStartSecretRequirement(err error) bool {
+	var requirementErr *startSecretRequirementError
+	return errors.As(err, &requirementErr) && requirementErr.retryable && !requirementErr.missing
 }
 
 // validateStartSecretRequirements keeps saved scripts independently
@@ -737,6 +743,7 @@ func (tr *TestRunner) validateStartSecretRequirements(id string) error {
 				return &startSecretRequirementError{
 					message:   fmt.Sprintf("group %q: %v", groupName, engine.MissingSecretsError(group.Script, "configure the following secret(s) before starting the test: ", missing)),
 					retryable: true,
+					missing:   true,
 				}
 			}
 			resolved = required

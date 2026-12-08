@@ -2186,7 +2186,7 @@ func scenarioScheduleStartRetryableForSweep(test *ManagedTest, err error) bool {
 		return false
 	}
 	return errors.Is(err, errStartAdmissionEvidenceStale) ||
-		retryableStartSecretRequirement(err) ||
+		transientStartSecretRequirement(err) ||
 		errors.Is(err, storage.ErrDeploymentLeaseActive) ||
 		errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline)
 }

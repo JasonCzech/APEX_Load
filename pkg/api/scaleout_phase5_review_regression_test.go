@@ -6252,7 +6252,28 @@ func TestPhase5Round14ReviewRegressions(t *testing.T) {
 		}
 		secretErr := &startSecretRequirementError{message: "secret store unavailable", retryable: true}
 		if !scenarioScheduleStartRetryableForSweep(queuedTest, secretErr) {
-			t.Fatal("expected retryable startSecretRequirementError to be retryable in scheduler sweep")
+			t.Fatal("expected retryable transient startSecretRequirementError to be retryable in scheduler sweep")
+		}
+		missingSecretErr := &startSecretRequirementError{
+			message:   "configure the following secret(s) before starting the test: SCHEDULE_TOKEN",
+			retryable: true,
+			missing:   true,
+		}
+		if scenarioScheduleStartRetryableForSweep(queuedTest, missingSecretErr) {
+			t.Fatal("expected pre-shakeout missing static secret to fail scheduled sweep deterministically")
+		}
+		postShakeoutTest := &ManagedTest{
+			Status:         "QUEUED",
+			ScriptShakeout: true,
+			StartAuthorization: &QueuedStartAuthorization{
+				ScriptShakeoutPass: &ScriptShakeoutPassEvidence{
+					PassedAt:       time.Now().UTC(),
+					EvidenceSHA256: "abc",
+				},
+			},
+		}
+		if !scenarioScheduleStartRetryableForSweep(postShakeoutTest, missingSecretErr) {
+			t.Fatal("expected post-shakeout missing static secret to remain retryable in scheduler sweep")
 		}
 
 		dbPath := filepath.Join(t.TempDir(), "r14_promo.db")
