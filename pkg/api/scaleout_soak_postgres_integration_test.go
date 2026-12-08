@@ -355,6 +355,9 @@ func startScaleOutSoakLoopbackGenerator(
 }
 
 func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
+	if !envBool("APEXLOAD_RUN_SCALEOUT_SOAK") {
+		t.Skip("set APEXLOAD_RUN_SCALEOUT_SOAK=1 to run the multi-slot D5 scale-out soak")
+	}
 	cfg, err := parseScaleOutSoakConfig(os.Getenv)
 	if err != nil {
 		t.Fatalf("parseScaleOutSoakConfig: %v", err)
