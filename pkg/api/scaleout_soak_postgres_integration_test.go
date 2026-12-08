@@ -711,7 +711,7 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 			}
 
 			startResults := make([]soakHTTPResult, len(slotRuns))
-			startSem := make(chan struct{}, 4)
+			startSem := make(chan struct{}, 2)
 			var startWG sync.WaitGroup
 			for idx, item := range slotRuns {
 				startWG.Add(1)

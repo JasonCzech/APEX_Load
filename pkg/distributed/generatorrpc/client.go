@@ -883,6 +883,7 @@ type generatorClockEstimate struct {
 const (
 	coordinatedStartClockEstimateMaxAge         = 5 * time.Minute
 	coordinatedStartClockEstimateMaxUncertainty = 250 * time.Millisecond
+	maxCoordinatedStartClockProbeSamples        = 3
 )
 
 type MetricsStream struct {
@@ -1314,10 +1315,14 @@ func (c *Client) observeGeneratorClock(controllerSentAt, controllerReceivedAt, g
 	}
 	c.clockMu.Lock()
 	current := c.clockEstimate
-	// Preserve a more precise recent sample when an unrelated heartbeat is
-	// briefly delayed. A stale estimate is always replaced so clock correction
-	// can follow long-lived drift.
-	if !current.known || controllerReceivedAt.Sub(current.observedAt) > coordinatedStartClockEstimateMaxAge || estimate.uncertainty <= current.uncertainty {
+	// Preserve a more precise eligible sample when an unrelated heartbeat is
+	// briefly delayed, while always allowing an ineligible or stale estimate
+	// (such as an initial high-uncertainty RTT spike) to be superseded.
+	currentIneligible := !current.known ||
+		controllerReceivedAt.Sub(current.observedAt) > coordinatedStartClockEstimateMaxAge ||
+		current.offset < -maxCoordinatedStartClockOffset || current.offset > maxCoordinatedStartClockOffset ||
+		current.uncertainty < 0 || current.uncertainty > coordinatedStartClockEstimateMaxUncertainty
+	if currentIneligible || estimate.uncertainty <= current.uncertainty {
 		c.clockEstimate = estimate
 	}
 	c.clockMu.Unlock()
@@ -1354,24 +1359,29 @@ func (c *Client) ensureCoordinatedStartClockEstimate(ctx context.Context) (gener
 		return generatorClockEstimate{}, fmt.Errorf("open coordinated start clock probe: %w", err)
 	}
 	defer heartbeat.CloseSend()
-	// Zero is deliberate for rolling compatibility: legacy generators return
-	// max(generatorNow,pingTimestamp), so a controller timestamp here would hide
-	// a generator clock that is behind the controller.
-	if err := heartbeat.Send(Heartbeat{GeneratorID: ClockProbeGeneratorID}); err != nil {
-		return generatorClockEstimate{}, fmt.Errorf("send coordinated start clock probe: %w", err)
+	// Sample up to maxCoordinatedStartClockProbeSamples times on the open
+	// stream so a single scheduler/GC RTT spike does not fail coordinated start
+	// before a clean sample is observed, while still failing closed if every
+	// sample exceeds the uncertainty bound.
+	for sample := 0; sample < maxCoordinatedStartClockProbeSamples; sample++ {
+		// Zero is deliberate for rolling compatibility: legacy generators return
+		// max(generatorNow,pingTimestamp), so a controller timestamp here would hide
+		// a generator clock that is behind the controller.
+		if err := heartbeat.Send(Heartbeat{GeneratorID: ClockProbeGeneratorID}); err != nil {
+			return generatorClockEstimate{}, fmt.Errorf("send coordinated start clock probe: %w", err)
+		}
+		if _, err := heartbeat.Receive(); err != nil {
+			return generatorClockEstimate{}, fmt.Errorf("receive coordinated start clock probe: %w", err)
+		}
+		if estimate, ok := c.coordinatedStartClockEstimate(time.Now()); ok {
+			return estimate, nil
+		}
 	}
-	if _, err := heartbeat.Receive(); err != nil {
-		return generatorClockEstimate{}, fmt.Errorf("receive coordinated start clock probe: %w", err)
-	}
-	estimate, ok := c.coordinatedStartClockEstimate(time.Now())
-	if !ok {
-		return generatorClockEstimate{}, fmt.Errorf(
-			"coordinated start clock estimate is unavailable, outside the %s offset bound, or exceeds %s uncertainty",
-			maxCoordinatedStartClockOffset,
-			coordinatedStartClockEstimateMaxUncertainty,
-		)
-	}
-	return estimate, nil
+	return generatorClockEstimate{}, fmt.Errorf(
+		"coordinated start clock estimate is unavailable, outside the %s offset bound, or exceeds %s uncertainty",
+		maxCoordinatedStartClockOffset,
+		coordinatedStartClockEstimateMaxUncertainty,
+	)
 }
 
 func (c *Client) AdjustVUsers(ctx context.Context, adjustment VUserAdjustment) (AdjustmentResult, error) {
