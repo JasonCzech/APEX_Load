@@ -774,11 +774,15 @@ func TestHAArchiveLookupFailureIsRetryable(t *testing.T) {
 	}
 }
 
-// scanFailingArchiveStore returns a run archive row that does not decode.
-type scanFailingArchiveStore struct{ archivePersistence }
+// scanFailingArchiveStore returns a run archive row that does not decode:
+// scanErr is a real database/sql scan failure (realSQLScanError).
+type scanFailingArchiveStore struct {
+	archivePersistence
+	scanErr error
+}
 
-func (scanFailingArchiveStore) GetRunArchive(string) (*storage.RunArchiveRecord, error) {
-	return nil, errors.New(`sql: Scan error on column index 9, name "transaction_count": converting driver.Value type string ("x") to a int64: invalid syntax`)
+func (s scanFailingArchiveStore) GetRunArchive(string) (*storage.RunArchiveRecord, error) {
+	return nil, fmt.Errorf("get run archive: %w", s.scanErr)
 }
 
 // missingTestStore has no row for any test.
@@ -813,7 +817,7 @@ func TestHAArchiveLookupUnreadableRowsAreNoArchive(t *testing.T) {
 		t.Fatalf("HA lookup = %v %v %v, want the archive", record, ok, err)
 	}
 
-	server.runner.archiveStore = scanFailingArchiveStore{archives}
+	server.runner.archiveStore = scanFailingArchiveStore{archives, realSQLScanError(t)}
 	if record, ok, err := lookup(); ok || err != nil || record != nil {
 		t.Fatalf("lookup of an undecodable archive row = %v %v %v, want no archive", record, ok, err)
 	}
@@ -867,6 +871,44 @@ func TestArchiveIOFailureRefusesResentGeneratedText(t *testing.T) {
 	stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer")
 	if err != nil || stored == nil || stored.ExecutiveNarrative != "" || stored.Title != "" || stored.SectionComments["overview"] != "Hand-written overview." {
 		t.Fatalf("retried save stored %+v %v, want the generated text left out", stored, err)
+	}
+}
+
+// An archive that keeps failing with a transient error does not refuse
+// commentary saves forever: once its failures have lasted the bound
+// (archiveUnavailableTracker) it counts as no archive and the save goes
+// through.
+func TestArchiveTransientFailureBoundEndsRefusals(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("file permissions do not deny this user a read")
+	}
+	server, _ := narrativeRouteServer(t)
+	_, shown, _ := getNarrative(t, server, "profile=engineer")
+	now := time.Now()
+	server.archiveUnavailable.now = func() time.Time { return now }
+	server.runner.mu.Lock()
+	record := server.runner.archives["narrative-run"]
+	server.runner.mu.Unlock()
+	if err := os.Chmod(record.ManifestPath, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(record.ManifestPath, 0o644) })
+	server.archiveReadCaches().reports.deleteTest("narrative-run")
+
+	sent := resendWithVerdict(shown, "", "")
+	sent.SectionComments = map[string]string{"overview": "Hand-written overview."}
+	step := archiveUnavailableMaxSpan / (archiveUnavailableMaxFailures - 1)
+	for i := 0; i < archiveUnavailableMaxFailures-1; i++ {
+		resp := putReportAnnotations(t, server, "narrative-run", "engineer", sent)
+		if resp.Code != http.StatusServiceUnavailable || reportAnnotationsErrorBody(t, resp)["code"] != reportArchiveUnavailableCode {
+			t.Fatalf("PUT %d within the bound = %d %s, want 503", i+1, resp.Code, resp.Body.String())
+		}
+		now = now.Add(step)
+	}
+	saveNarrative(t, server, "engineer", sent)
+	stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer")
+	if err != nil || stored == nil || stored.SectionComments["overview"] != "Hand-written overview." {
+		t.Fatalf("save past the bound stored %+v %v", stored, err)
 	}
 }
 

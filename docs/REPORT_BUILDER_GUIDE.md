@@ -157,7 +157,11 @@ drawer, sends the verdict alone (`verdict_only` on
 left as stored, so the save never conflicts with another editor's commentary
 and does not wait for the run's archive. A commentary save answers 503
 (`report_archive_unavailable`, nothing saved) only while the run's archive
-cannot be read for a moment; try it again shortly.
+cannot be read for a moment; try it again shortly. The refusal is bounded:
+once the archive has failed five times in a row over at least ten minutes
+(failures more than 30 minutes apart start over), the controller treats it as
+having no archive and the save goes through, as for a run without one; a
+successful read resets the count. The count is kept in memory per controller.
 
 ## Exports
 

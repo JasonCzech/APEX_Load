@@ -60,7 +60,8 @@ const (
 	// reportArchiveUnavailableCode (503): nothing was saved; the run's
 	// archive could not be read just now (a timeout, a wait or a failed store
 	// read) to tell generated text from the analyst's. Retryable. An archive
-	// that cannot be read at all counts as no archive and is no refusal.
+	// that cannot be read at all, or that has kept failing past the bound of
+	// archiveUnavailableTracker, counts as no archive and is no refusal.
 	reportArchiveUnavailableCode = "report_archive_unavailable"
 )
 
@@ -457,12 +458,33 @@ func (s *Server) tryBuildRunArchiveReport(ctx context.Context, testID string) *R
 
 // loadRunArchiveReport returns the archived report for a test. A run with no
 // archive, or one whose archive cannot be read at all (files missing or
-// corrupt, an unsupported backend, over the materialization budget, evidence
-// that does not decode), has no report and no error, as a read shows it. Any
-// other failure is an error that may pass when retried
-// (isTransientArchiveError): a timeout, a wait to reserve or admit the
-// archive, a failed store read, an object-store or local I/O failure.
+// corrupt, an unsupported backend, evidence that does not decode), has no
+// report and no error, as a read shows it. Any other failure is an error that
+// may pass when retried (isTransientArchiveError): a timeout, a wait to
+// reserve or admit the archive, a failed store read, an object-store or local
+// I/O failure, a budget or configuration that does not admit it. Transient
+// failures are bounded (archiveUnavailableTracker): once a run's archive has
+// failed archiveUnavailableMaxFailures times in a row over at least
+// archiveUnavailableMaxSpan, it counts as no archive until a read succeeds.
+// A failure that ends with the caller's own context is not counted.
 func (s *Server) loadRunArchiveReport(ctx context.Context, testID string) (*RunArchiveReport, error) {
+	report, err := s.readRunArchiveReport(ctx, testID)
+	switch {
+	case err == nil:
+		s.archiveUnavailable.succeeded(testID)
+		return report, nil
+	case ctx != nil && ctx.Err() != nil:
+		return nil, err
+	case s.archiveUnavailable.failed(testID):
+		return nil, nil
+	default:
+		return nil, err
+	}
+}
+
+// readRunArchiveReport is loadRunArchiveReport without the bound on
+// transient failures.
+func (s *Server) readRunArchiveReport(ctx context.Context, testID string) (*RunArchiveReport, error) {
 	record, ok, err := s.runner.LookupRunArchiveContext(ctx, testID)
 	if err != nil || !ok {
 		return nil, transientArchiveErrorOrNil(err)

@@ -947,8 +947,9 @@ func acquireArchiveMaterialized(ctx context.Context, record *storage.RunArchiveR
 
 	backend, err := archiveMaterializationRuntime(currentArchiveBackend(), record)
 	if err != nil {
-		// The record's own backend, URI and source identity decide it.
-		return nil, markRunArchiveUnreadable(err)
+		// archiveMaterializationRuntime marks what the record alone decides;
+		// a mismatch with the configured endpoint or account stays transient.
+		return nil, err
 	}
 	backend, err = archiveReaderRuntime(backend)
 	if err != nil {
@@ -1007,7 +1008,9 @@ func acquireArchiveMaterialized(ctx context.Context, record *storage.RunArchiveR
 	}
 	bucket, err := backend.openBucket(boundedCtx)
 	if err != nil {
-		return nil, err
+		// Opening depends on configuration and credentials (a missing
+		// credentials file wraps ENOENT), never on the archive.
+		return nil, markRunArchiveReadRetryable(err)
 	}
 	if err := materializeArchiveFromBucketWithLimit(boundedCtx, bucket, backend, record, maximumBytes); err != nil {
 		_ = bucket.Close()
@@ -1041,30 +1044,30 @@ func setMaterializedArchiveRecordPaths(record *storage.RunArchiveRecord, localRo
 // silently redirect an old archive to a different object namespace.
 func archiveMaterializationRuntime(configured archiveBackendRuntime, record *storage.RunArchiveRecord) (archiveBackendRuntime, error) {
 	if record == nil {
-		return archiveBackendRuntime{}, fmt.Errorf("archive record is required")
+		return archiveBackendRuntime{}, runArchiveUnreadableErrorf("archive record is required")
 	}
 	testID := record.TestID
 	if err := validateArchiveRunID(testID); err != nil {
-		return archiveBackendRuntime{}, err
+		return archiveBackendRuntime{}, markRunArchiveUnreadable(err)
 	}
 	recordedBackend := archiveRecordBackend(record)
 	if recordedBackend == "" || recordedBackend == archiveBackendFilesystem {
-		return archiveBackendRuntime{}, fmt.Errorf("archive record does not identify an object backend")
+		return archiveBackendRuntime{}, runArchiveUnreadableErrorf("archive record does not identify an object backend")
 	}
 	runURI := strings.TrimSpace(record.ArchiveURI)
 	manifestURI := strings.TrimSpace(record.ManifestURI)
 	if runURI == "" && manifestURI != "" {
 		if !strings.HasSuffix(strings.TrimRight(manifestURI, "/"), "/manifest.json") {
-			return archiveBackendRuntime{}, fmt.Errorf("persisted manifest URI is not a manifest object")
+			return archiveBackendRuntime{}, runArchiveUnreadableErrorf("persisted manifest URI is not a manifest object")
 		}
 		runURI = strings.TrimSuffix(strings.TrimRight(manifestURI, "/"), "/manifest.json")
 	}
 	if runURI == "" {
-		return archiveBackendRuntime{}, fmt.Errorf("object archive %q has no persisted archive URI", testID)
+		return archiveBackendRuntime{}, runArchiveUnreadableErrorf("object archive %q has no persisted archive URI", testID)
 	}
 	parsed, err := url.Parse(runURI)
 	if err != nil {
-		return archiveBackendRuntime{}, fmt.Errorf("parse persisted archive URI: %w", err)
+		return archiveBackendRuntime{}, runArchiveUnreadableErrorf("parse persisted archive URI: %w", err)
 	}
 	expectedScheme := map[string]string{
 		archiveBackendS3:        "s3",
@@ -1072,20 +1075,23 @@ func archiveMaterializationRuntime(configured archiveBackendRuntime, record *sto
 		archiveBackendGCS:       "gs",
 	}[recordedBackend]
 	if expectedScheme == "" || !strings.EqualFold(parsed.Scheme, expectedScheme) {
-		return archiveBackendRuntime{}, fmt.Errorf("archive URI scheme %q does not match persisted backend %q", parsed.Scheme, recordedBackend)
+		return archiveBackendRuntime{}, runArchiveUnreadableErrorf("archive URI scheme %q does not match persisted backend %q", parsed.Scheme, recordedBackend)
 	}
 	if strings.TrimSpace(parsed.Host) == "" {
-		return archiveBackendRuntime{}, fmt.Errorf("persisted archive URI has no object target")
+		return archiveBackendRuntime{}, runArchiveUnreadableErrorf("persisted archive URI has no object target")
 	}
 	prefix, err := archiveObjectRunPathPrefix(parsed, testID)
 	if err != nil {
-		return archiveBackendRuntime{}, fmt.Errorf("archive URI %q: %w", runURI, err)
+		return archiveBackendRuntime{}, runArchiveUnreadableErrorf("archive URI %q: %w", runURI, err)
 	}
+	// The source identity is checked against the configured endpoint and
+	// account, so a mismatch may be a configuration in change: not marked
+	// permanent (the bound on transient failures covers one that stays).
 	if err := validatePersistedArchiveSource(configured, recordedBackend, parsed.Host, prefix); err != nil {
 		return archiveBackendRuntime{}, err
 	}
 	if manifestURI != "" && strings.TrimRight(manifestURI, "/") != joinArchiveURI(strings.TrimRight(runURI, "/"), "manifest.json") {
-		return archiveBackendRuntime{}, fmt.Errorf("persisted manifest URI does not belong to archive URI")
+		return archiveBackendRuntime{}, runArchiveUnreadableErrorf("persisted manifest URI does not belong to archive URI")
 	}
 
 	backend := configured
@@ -1755,7 +1761,8 @@ func materializeArchiveFromBucketWithLimit(ctx context.Context, bucket *blob.Buc
 	}
 	totalBytes := int64(len(manifestData))
 	if totalBytes > maxBytes {
-		return runArchiveUnreadableErrorf("archive manifest exceeds materialization byte limit %d", maxBytes)
+		// The limit is configuration: not marked permanent.
+		return fmt.Errorf("archive manifest exceeds materialization byte limit %d", maxBytes)
 	}
 	for _, artifact := range artifacts {
 		if artifact == runArchiveManifestFileName {
@@ -1817,15 +1824,19 @@ func archiveMaterializationLocalRoot(backend archiveBackendRuntime, record *stor
 	return filepath.Join(rootAbs, record.TestID), nil
 }
 
+// readArchiveObjectLimited reads an archive object of at most limit bytes.
+// A failed read is classified where it happens
+// (classifyArchiveObjectReadError): permanent only when the provider
+// confirmed the object is absent.
 func readArchiveObjectLimited(ctx context.Context, bucket *blob.Bucket, key string, limit int64) ([]byte, error) {
 	reader, err := bucket.NewReader(ctx, key, nil)
 	if err != nil {
-		return nil, err
+		return nil, classifyArchiveObjectReadError(bucket, err)
 	}
 	defer reader.Close()
 	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, classifyArchiveObjectReadError(bucket, err)
 	}
 	if int64(len(data)) > limit {
 		return nil, runArchiveUnreadableErrorf("archive manifest exceeds %d bytes", limit)
@@ -2071,27 +2082,31 @@ func atomicReplaceArchiveDirectory(tempRoot, finalRoot string) error {
 	return nil
 }
 
+// downloadArchiveObjectToFile copies an archive object of at most limit bytes
+// to name under localRoot. A failed object read is classified where it
+// happens (classifyArchiveObjectReadError); a local write failure is not. The
+// limit is configuration, so exceeding it is not marked permanent.
 func downloadArchiveObjectToFile(ctx context.Context, bucket *blob.Bucket, key string, localRoot string, name string, limit int64) (int64, error) {
 	if limit < 0 {
-		return 0, runArchiveUnreadableErrorf("archive materialization byte limit exceeded")
+		return 0, fmt.Errorf("archive materialization byte limit exceeded")
 	}
 	reader, err := bucket.NewReader(ctx, key, nil)
 	if err != nil {
-		return 0, err
+		return 0, classifyArchiveObjectReadError(bucket, err)
 	}
 	defer reader.Close()
 	file, err := createArchiveArtifactExclusive(localRoot, name, 0o644, true)
 	if err != nil {
 		return 0, err
 	}
-	written, copyErr := io.Copy(file, io.LimitReader(reader, limit+1))
+	written, copyErr := io.Copy(file, io.LimitReader(archiveObjectStreamReader{bucket: bucket, reader: reader}, limit+1))
 	if copyErr != nil {
 		_ = file.Close()
 		return written, copyErr
 	}
 	if written > limit {
 		_ = file.Close()
-		return written, runArchiveUnreadableErrorf("archive materialization exceeds configured byte limit")
+		return written, fmt.Errorf("archive materialization exceeds configured byte limit")
 	}
 	if err := file.Sync(); err != nil {
 		_ = file.Close()
@@ -2101,6 +2116,22 @@ func downloadArchiveObjectToFile(ctx context.Context, bucket *blob.Bucket, key s
 		return written, err
 	}
 	return written, nil
+}
+
+// archiveObjectStreamReader classifies the read errors of an archive object
+// stream (classifyArchiveObjectReadError), keeping them apart from a copy's
+// local write errors.
+type archiveObjectStreamReader struct {
+	bucket *blob.Bucket
+	reader io.Reader
+}
+
+func (r archiveObjectStreamReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	if err != nil && err != io.EOF {
+		err = classifyArchiveObjectReadError(r.bucket, err)
+	}
+	return n, err
 }
 
 func configuredArchiveMaterializationMaxBytes() int64 {

@@ -19,7 +19,8 @@ const envArchiveActiveReaderMaxBytes = "APEXLOAD_ARCHIVE_ACTIVE_READER_MAX_BYTES
 // legacy manifests with no trustworthy declared artifact sizes.
 func (m *archiveMaterializationCoordinator) admitActiveBytes(ctx context.Context, entry *archiveMaterializationEntry, bytes, limit int64) error {
 	if bytes <= 0 || limit <= 0 || bytes > limit {
-		return runArchiveUnreadableErrorf("archive materialization bound %d exceeds active reader budget %d", bytes, limit)
+		// The bound and the budget are configuration: not marked permanent.
+		return fmt.Errorf("archive materialization bound %d exceeds active reader budget %d", bytes, limit)
 	}
 	for {
 		if err := ctx.Err(); err != nil {

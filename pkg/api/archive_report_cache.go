@@ -194,7 +194,8 @@ func (c *boundedArchiveCache[T]) completeLoad(key string, call *boundedArchiveCa
 		defer func() {
 			if recover() != nil {
 				call.value = nil
-				call.err = errors.New("archive cache load failed")
+				// The same archive panics the same loader again: permanent.
+				call.err = markRunArchiveUnreadable(errors.New("archive cache load failed"))
 				cacheEligible = false
 			}
 		}()
