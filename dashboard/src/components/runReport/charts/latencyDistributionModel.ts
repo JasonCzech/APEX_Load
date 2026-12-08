@@ -151,10 +151,11 @@ export interface HeatmapColumnSummary {
   timeStart: string
   timeEnd: string
   count: number
+  p50Ms?: number
   p95Ms?: number
 }
 
-/** One row per time column: its sample count and P95, for the table and the P95 line. */
+/** One row per time column: its sample count, P50, and P95, for the table, tooltips, and the P95 line. */
 export function heatmapColumns(heatmap: LatencyHeatmap | null | undefined): HeatmapColumnSummary[] {
   if (!heatmap) return []
   return heatmap.counts.map((counts, column) => ({
@@ -162,8 +163,96 @@ export function heatmapColumns(heatmap: LatencyHeatmap | null | undefined): Heat
     timeStart: heatmap.time_edges[column],
     timeEnd: heatmap.time_edges[column + 1],
     count: counts.reduce((sum, count) => sum + Math.max(0, count), 0),
+    p50Ms: columnPercentile(counts, heatmap.latency_edges_ms, 0.5),
     p95Ms: columnPercentile(counts, heatmap.latency_edges_ms, 0.95),
   }))
+}
+
+export type HistogramBinSlaStatus = 'within' | 'straddles' | 'exceeds' | 'none'
+
+export interface HistogramBinStat {
+  bin: number
+  lowMs: number
+  highMs: number
+  count: number
+  sharePct: number
+  cumulativeCount: number
+  cumulativePct: number
+  slaStatus: HistogramBinSlaStatus
+}
+
+export interface HistogramSlaSummary {
+  totalCount: number
+  overSlaCount: number
+  overSlaPct: number
+  straddlingBins: number
+  exceedingBins: number
+  bins: HistogramBinStat[]
+}
+
+/** Per-bin distribution shares, cumulative CDF progress, and SLA breach classification. */
+export function histogramBinStats(
+  edges: readonly number[],
+  counts: readonly number[],
+  slaMs?: number,
+): HistogramSlaSummary {
+  const safeCounts = counts.map(c => (Number.isFinite(c) && c > 0 ? c : 0))
+  const totalCount = safeCounts.reduce((sum, c) => sum + c, 0)
+  const hasSla = typeof slaMs === 'number' && Number.isFinite(slaMs) && slaMs > 0
+
+  let cumulativeCount = 0
+  let overSlaFloat = 0
+  let straddlingBins = 0
+  let exceedingBins = 0
+
+  const bins: HistogramBinStat[] = safeCounts.map((count, bin) => {
+    const lowMs = edges[bin] ?? 0
+    const highMs = edges[bin + 1] ?? lowMs
+    cumulativeCount += count
+    const sharePct = totalCount > 0 ? (count / totalCount) * 100 : 0
+    const cumulativePct = totalCount > 0 ? (cumulativeCount / totalCount) * 100 : 0
+
+    let slaStatus: HistogramBinSlaStatus = 'none'
+    if (hasSla) {
+      if (lowMs >= slaMs) {
+        slaStatus = 'exceeds'
+        if (count > 0) exceedingBins += 1
+        overSlaFloat += count
+      } else if (highMs > slaMs) {
+        slaStatus = 'straddles'
+        if (count > 0) straddlingBins += 1
+        const span = highMs - lowMs
+        if (span > 0 && count > 0) {
+          overSlaFloat += count * ((highMs - slaMs) / span)
+        }
+      } else {
+        slaStatus = 'within'
+      }
+    }
+
+    return {
+      bin,
+      lowMs,
+      highMs,
+      count,
+      sharePct,
+      cumulativeCount,
+      cumulativePct,
+      slaStatus,
+    }
+  })
+
+  const overSlaCount = hasSla ? Math.min(totalCount, Math.round(overSlaFloat)) : 0
+  const overSlaPct = hasSla && totalCount > 0 ? (overSlaFloat / totalCount) * 100 : 0
+
+  return {
+    totalCount,
+    overSlaCount,
+    overSlaPct,
+    straddlingBins,
+    exceedingBins,
+    bins,
+  }
 }
 
 /** The views a response can draw: scalar-only archives have the curve alone. */

@@ -557,7 +557,7 @@ function formatCompactGroup(group: NonNullable<NonNullable<RunArchiveReport['man
 // short IDs so they stay apart.
 function archiveScriptNames(report: RunArchiveReport): Map<string, string> {
   const names = new Map<string, string>()
-  for (const group of report.manifest.provenance?.groups || []) {
+  for (const group of report.manifest?.provenance?.groups || []) {
     const id = group.script_id?.trim()
     const name = group.script_name?.trim()
     if (id && name && !names.has(id)) names.set(id, name)
@@ -571,7 +571,7 @@ function archiveScriptNames(report: RunArchiveReport): Map<string, string> {
 // The run's project, application, release and scenario by name. An ID the
 // controller could not resolve (a deleted entity) is shown as recorded.
 function archiveScopeLabel(report: RunArchiveReport): string {
-  const provenance = report.manifest.provenance
+  const provenance = report.manifest?.provenance
   const names = report.identity_names || {}
   const project = !provenance?.project_id || provenance.project_id === 'unassigned' ? names.project || 'Unassigned' : names.project || provenance.project_id
   return [
@@ -607,8 +607,8 @@ function buildArchiveCompactPanels(
   runtimeBrowserSummary: string | null,
   hasExternalDataInputs?: boolean,
 ): ArchiveCompactPanel[] {
-  const telemetry = report.overview.telemetry
-  const provenance = report.manifest.provenance
+  const telemetry = report.overview?.telemetry
+  const provenance = report.manifest?.provenance
   const scriptNames = archiveScriptNames(report)
   const telemetryStatus = telemetry?.status || 'not captured'
   const compatibilityStatus = report.compatibility?.status || 'not captured'
@@ -1032,7 +1032,7 @@ export default function TestExecutionArchive({
     soapFaultTimelineEntries: buildArchiveFaultTimelineEntries(archiveReport?.soap_fault_timeline),
     soapPayloadTimelineEntries: buildArchivePayloadTimelineEntries(archiveReport?.soap_payload_timeline),
     summaryTimelineEntries: buildArchiveSummaryTimelineEntries(archiveReport?.summary_timeline),
-    runtimeBrowserSummary: formatBrowserRuntimeSummary(runtimeBrowserSettings(archiveReport?.manifest.provenance?.runtime_settings)),
+    runtimeBrowserSummary: formatBrowserRuntimeSummary(runtimeBrowserSettings(archiveReport?.manifest?.provenance?.runtime_settings)),
   }), [archiveReport])
   const soapOperationEntries = archiveSOAPOperationEntries.length > 0
     ? archiveSOAPOperationEntries
@@ -1130,7 +1130,7 @@ export default function TestExecutionArchive({
                 const metricSlaResults = metricSlaResultsForReport(report)
                 // Not-applicable results are not evidence: a run judged only by defaults that did not apply has none.
                 const metricSlaCount = metricSlaResults.filter(result => normalizeMetricSlaStatus(result.status) !== 'not_applicable').length
-                const monitorCoverageCount = report.manifest.monitor_coverage?.length || 0
+                const monitorCoverageCount = report.manifest?.monitor_coverage?.length || 0
                 const monitorDiagCount = report.monitor_diagnostics?.length || 0
                 const elkCount = report.elk_samples?.length || 0
                 const dynatraceCount = report.dynatrace_evidence?.length || 0
@@ -1156,7 +1156,7 @@ export default function TestExecutionArchive({
                       )}
                       {!standalone && <MetricSlaScoreboard results={metricSlaResults} compact reportFocus="archive-metric-slas" />}
                       <PrometheusArchiveEvidence report={report} testId={test.id} history={loadImpactData} />
-                      <ElasticArchiveEvidence report={report} testId={test.id} history={loadImpactData} hideDuplicateFileDownloads={Boolean(report.manifest.monitor_coverage?.some(source => source.appdynamics || source.dynatrace) || (report.monitor_diagnostics || []).length > 0)} />
+                      <ElasticArchiveEvidence report={report} testId={test.id} history={loadImpactData} hideDuplicateFileDownloads={Boolean(report.manifest?.monitor_coverage?.some(source => source.appdynamics || source.dynatrace) || (report.monitor_diagnostics || []).length > 0)} />
                       <MonitorArchiveEvidence report={report} testId={test.id} history={loadImpactData} />
                       <CaptureArchiveSummary report={report} />
                       {(report.elk_samples?.length || 0) > 0 && (
@@ -1401,10 +1401,10 @@ export default function TestExecutionArchive({
                         <DesktopApiResourceLink className="btn btn-secondary btn-sm" href={buildArchiveReportHref(test.id, 'docx', profile.id)} target="_blank" rel="noreferrer" filename={`${test.id}-${profile.id}-report.docx`}>{profile.label} DOCX</DesktopApiResourceLink>
                       )}
                       {profile.export_formats.includes('jsonl') && (
-                        <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.transactions_file || 'transactions.jsonl')}>{profile.label} JSONL</button>
+                        <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest?.transactions_file || 'transactions.jsonl')}>{profile.label} JSONL</button>
                       )}
                       {profile.export_formats.includes('parquet') && (
-                        <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.transactions_parquet_file || 'transactions.parquet')}>{profile.label} Parquet</button>
+                        <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest?.transactions_parquet_file || 'transactions.parquet')}>{profile.label} Parquet</button>
                       )}
                     </div>
                   </div>
@@ -1522,7 +1522,7 @@ export default function TestExecutionArchive({
               {showReportMetadataView && <TelemetryPolicy evidence={archiveReport.telemetry_policy} compact={!deduplicateExecutionMetadata} />}
               {showReportMetadataView && <TelemetryPolicySegmentList segments={archiveReport.telemetry_policy_segments ?? test.telemetry_policy_segments} />}
               {showReportMetadataView && !deduplicateExecutionMetadata && <RunInputsSummary inputs={runInputs} headingLevel={3} className="archive-metadata-summary" />}
-              {showReportMetadataView && <LiveTableReportSummary tables={archiveReport.manifest.provenance?.live_tables} projectTables={archiveReport.manifest.provenance?.project_live_tables} projectId={archiveReport.manifest.provenance?.project_id} />}
+              {showReportMetadataView && <LiveTableReportSummary tables={archiveReport.manifest?.provenance?.live_tables} projectTables={archiveReport.manifest?.provenance?.project_live_tables} projectId={archiveReport.manifest?.provenance?.project_id} />}
               {showReportMetadataView && (() => {
                 return (
                 <section className="archive-metadata-summary" aria-label="Archive metadata summary">
@@ -1549,8 +1549,8 @@ export default function TestExecutionArchive({
                   {!deduplicateExecutionMetadata && (
                     <div className="advanced-group-table-wrap archive-effective-runtime">
                       <EffectiveRuntimeSettingsView
-                        groups={withManifestScriptConfigs(effectiveRuntimeGroupSources(archiveReport.manifest.provenance?.groups), manifest?.test_id === archiveReport.manifest.test_id ? manifest : null)}
-                        scenarioRow={archiveReport.manifest.provenance?.runtime_settings}
+                        groups={withManifestScriptConfigs(effectiveRuntimeGroupSources(archiveReport.manifest?.provenance?.groups), manifest?.test_id === archiveReport.manifest?.test_id ? manifest : null)}
+                        scenarioRow={archiveReport.manifest?.provenance?.runtime_settings}
                         scenarioRowLabel={RUN_DEFAULT_LABEL}
                         headingLevel={3}
                         showAllToggle
@@ -1727,32 +1727,32 @@ export default function TestExecutionArchive({
               </div>}
               <div className="archive-artifact-group">
                 <span className="archive-artifact-label">JSONL</span>
-                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.transactions_file || 'transactions.jsonl')}>
+                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest?.transactions_file || 'transactions.jsonl')}>
                   Download transactions JSONL
                 </button>
-                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.resource_samples_file || 'resources.jsonl')}>
+                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest?.resource_samples_file || 'resources.jsonl')}>
                   Download resources JSONL
                 </button>
-                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.interval_summaries_file || 'interval_summaries.jsonl')}>
+                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest?.interval_summaries_file || 'interval_summaries.jsonl')}>
                   Download summaries JSONL
                 </button>
               </div>
               <div className="archive-artifact-group">
                 <span className="archive-artifact-label">Parquet</span>
-                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.transactions_parquet_file || 'transactions.parquet')}>
+                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest?.transactions_parquet_file || 'transactions.parquet')}>
                   Download transactions Parquet
                 </button>
-                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.resource_samples_parquet_file || 'resources.parquet')}>
+                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest?.resource_samples_parquet_file || 'resources.parquet')}>
                   Download resources Parquet
                 </button>
-                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.interval_summaries_parquet_file || 'interval_summaries.parquet')}>
+                <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest?.interval_summaries_parquet_file || 'interval_summaries.parquet')}>
                   Download summaries Parquet
                 </button>
               </div>
             </div>
           )}
 
-          {view === 'report-summary-timeline' && !hideReportExports && archiveReport && <><PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /><ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} hideDuplicateFileDownloads={Boolean(archiveReport.manifest.monitor_coverage?.some(source => source.appdynamics || source.dynatrace) || (archiveReport.monitor_diagnostics || []).length > 0)} /><MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /></>}
+          {view === 'report-summary-timeline' && !hideReportExports && archiveReport && <><PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /><ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} hideDuplicateFileDownloads={Boolean(archiveReport.manifest?.monitor_coverage?.some(source => source.appdynamics || source.dynatrace) || (archiveReport.monitor_diagnostics || []).length > 0)} /><MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /></>}
           {showReportSummaryTimelineView && (
             summaryTimelineEntriesAll.length > 0 ? (
               <div className="tx-section archive-summary-section">

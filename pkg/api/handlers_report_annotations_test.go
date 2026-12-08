@@ -362,22 +362,22 @@ func getNarrative(t *testing.T, server *Server, query string) (int, *ReportAnnot
 func TestDefaultNarrativeUsesRequestedPopulation(t *testing.T) {
 	server, report := narrativeRouteServer(t)
 	selected := *report
-	selected.SelectedPopulation = "transaction"
+	selected.SelectedPopulation = "action"
 	transactions := reportHeadline(&selected)
-	if transactions.Population != "transaction" || transactions.Label == reportHeadline(report).Label {
-		t.Fatalf("headline for transactions = %+v", transactions)
+	if transactions.Population != "action" || transactions.Label == reportHeadline(report).Label {
+		t.Fatalf("headline for requests = %+v", transactions)
 	}
 	for _, profile := range []string{"engineer", "executive"} {
-		code, ann, body := getNarrative(t, server, "profile="+profile+"&population=transaction")
+		code, ann, body := getNarrative(t, server, "profile="+profile+"&population=action")
 		if code != http.StatusOK {
 			t.Fatalf("%s: %d %s", profile, code, body)
 		}
 		want := defaultReportAnnotations(&selected, "narrative-run", profile).ExecutiveNarrative
-		if ann.ExecutiveNarrative != want || ann.NarrativePopulation != "transaction" {
+		if ann.ExecutiveNarrative != want || ann.NarrativePopulation != "action" {
 			t.Fatalf("%s narrative (%s) = %q, want %q", profile, ann.NarrativePopulation, ann.ExecutiveNarrative, want)
 		}
 		if !strings.Contains(ann.ExecutiveNarrative, transactions.Label) || !strings.Contains(ann.ExecutiveNarrative, fmt.Sprintf("%.1f attempts/s", transactions.PeakTPS)) {
-			t.Fatalf("%s narrative does not state the transaction figures: %q", profile, ann.ExecutiveNarrative)
+			t.Fatalf("%s narrative does not state the request figures: %q", profile, ann.ExecutiveNarrative)
 		}
 	}
 }
@@ -388,11 +388,11 @@ func TestDefaultNarrativeWithoutPopulationIsUnchanged(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("%d %s", code, body)
 	}
-	if want := defaultReportAnnotations(report, "narrative-run", "engineer").ExecutiveNarrative; ann.ExecutiveNarrative != want || ann.NarrativePopulation != "action" {
+	if want := defaultReportAnnotations(report, "narrative-run", "engineer").ExecutiveNarrative; ann.ExecutiveNarrative != want || ann.NarrativePopulation != "script" {
 		t.Fatalf("default narrative (%s) = %q, want %q", ann.NarrativePopulation, ann.ExecutiveNarrative, want)
 	}
-	if !strings.Contains(ann.ExecutiveNarrative, "Requests / actions · whole run") {
-		t.Fatalf("default narrative should state the request population: %q", ann.ExecutiveNarrative)
+	if !strings.Contains(ann.ExecutiveNarrative, "Transactions · whole run") {
+		t.Fatalf("default narrative should state the page's default population, script transactions: %q", ann.ExecutiveNarrative)
 	}
 }
 
@@ -454,13 +454,13 @@ func TestSavedNarrativeKeepsItsPopulation(t *testing.T) {
 	// An older client sends no population: its narrative was edited from the
 	// run's default population.
 	legacy := save(reportAnnotationsRequest{ExpectedUpdatedAt: resaved.UpdatedAt, ExecutiveNarrative: "Edited by an older client."})
-	if legacy.NarrativePopulation != "action" {
-		t.Fatalf("legacy save population = %q, want the default action", legacy.NarrativePopulation)
+	if legacy.NarrativePopulation != "script" {
+		t.Fatalf("legacy save population = %q, want the default, script transactions", legacy.NarrativePopulation)
 	}
 	// Clearing the narrative falls back to one generated for the requested
 	// population.
 	save(reportAnnotationsRequest{ExpectedUpdatedAt: legacy.UpdatedAt, NarrativePopulation: "transaction"})
-	if _, ann, _ := getNarrative(t, server, "profile=engineer&population=transaction"); ann.NarrativePopulation != "transaction" || !strings.Contains(ann.ExecutiveNarrative, "Named transactions") {
+	if _, ann, _ := getNarrative(t, server, "profile=engineer&population=transaction"); ann.NarrativePopulation != "transaction" || !strings.Contains(ann.ExecutiveNarrative, "All recorded rows · whole run") {
 		t.Fatalf("cleared narrative (%s) %q", ann.NarrativePopulation, ann.ExecutiveNarrative)
 	}
 }
@@ -500,6 +500,35 @@ func TestLegacySavedNarrativeShowsDefaultPopulation(t *testing.T) {
 	}
 }
 
+// keeps "transaction" and no version (its figures were every row's); one saved
+// since records version 2.
+// transactions; one saved since keeps "transaction" (all rows).
+func TestPreEX5TransactionNarrativeKeepsItsRecordedPopulation(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	if err := saveReportAnnotations(server.store, &ReportAnnotations{TestID: "narrative-run", Profile: "engineer", ExecutiveNarrative: "Old text.", NarrativePopulation: "transaction", UpdatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}); err != nil {
+		t.Fatal(err)
+	}
+	// Its figures were every row's: it is not passed off as the script view; the
+	// page names it as written for an earlier population.
+	if _, ann, _ := getNarrative(t, server, "profile=engineer&population=script"); ann.NarrativePopulation != "transaction" || ann.NarrativePopulationVersion != 0 {
+		t.Fatalf("pre-EX5 transaction narrative reads as %q v%d", ann.NarrativePopulation, ann.NarrativePopulationVersion)
+	}
+
+	saved := saveNarrative(t, server, "engineer", reportAnnotationsRequest{ExpectedUpdatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), ExecutiveNarrative: "New text.", NarrativePopulation: "transaction"})
+	stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer")
+	if err != nil || stored.NarrativePopulationVersion != reportNarrativePopulationVersion {
+		t.Fatalf("stored %+v %v", stored, err)
+	}
+	if _, ann, _ := getNarrative(t, server, "profile=engineer&population=script"); ann.NarrativePopulation != "transaction" {
+		t.Fatalf("a narrative saved for all rows reads as %q", ann.NarrativePopulation)
+	}
+	// An unchanged resave keeps the meaning it was saved under.
+	resaved := saveNarrative(t, server, "engineer", reportAnnotationsRequest{ExpectedUpdatedAt: saved.UpdatedAt, ExecutiveNarrative: "New text.", Title: "T"})
+	if resaved.NarrativePopulation != "transaction" {
+		t.Fatalf("resave = %q", resaved.NarrativePopulation)
+	}
+}
+
 // cachedReportCount is how many archive reports the server has built and
 // kept; a save that never built the report leaves an emptied cache empty.
 func cachedReportCount(server *Server) int {
@@ -514,7 +543,10 @@ func cachedReportCount(server *Server) int {
 // not build the archive report.
 func TestStoredGeneratedNarrativeSurvivesVerdictOnlySave(t *testing.T) {
 	server, report := narrativeRouteServer(t)
-	defaults := defaultReportAnnotations(report, "narrative-run", "engineer")
+	// Written before EX5, under the old default: requests.
+	legacyDefault := *report
+	legacyDefault.SelectedPopulation = "action"
+	defaults := defaultReportAnnotations(&legacyDefault, "narrative-run", "engineer")
 	savedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	comments := map[string]string{"performance": defaults.SectionComments["performance"]}
 	if err := saveReportAnnotations(server.store, &ReportAnnotations{TestID: "narrative-run", Profile: "engineer", ExecutiveNarrative: defaults.ExecutiveNarrative, SectionComments: comments, UpdatedAt: savedAt}); err != nil {
@@ -566,7 +598,9 @@ func TestUneditedGeneratedCommentaryKeepsRegenerating(t *testing.T) {
 	if err != nil || stored.ExecutiveNarrative != "" || stored.NarrativePopulation != "" || stored.SectionComments["performance"] != "" || stored.SectionComments["overview"] != "Hand-written overview." || stored.Title != "Retitled" {
 		t.Fatalf("stored commentary %+v %v", stored, err)
 	}
-	want := defaultReportAnnotations(report, "narrative-run", "engineer")
+	requests := *report
+	requests.SelectedPopulation = "action"
+	want := defaultReportAnnotations(&requests, "narrative-run", "engineer")
 	_, ann, _ := getNarrative(t, server, "profile=engineer&population=action")
 	if ann.ExecutiveNarrative != want.ExecutiveNarrative || ann.NarrativePopulation != "action" || ann.SectionComments["performance"] != want.SectionComments["performance"] || ann.SectionComments["performance"] == sent["performance"] {
 		t.Fatalf("regenerated for action: (%s) %q / %q", ann.NarrativePopulation, ann.ExecutiveNarrative, ann.SectionComments["performance"])

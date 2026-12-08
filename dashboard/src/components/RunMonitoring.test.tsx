@@ -394,3 +394,34 @@ it('reports no-project, checking, disabled, and enabled states via onSummaryChan
   await act(async () => retryBtn?.click())
   expect(onSummaryChange).toHaveBeenLastCalledWith({ status: 'enabled', sourceCount: 0, collectorCount: 1 })
 })
+
+it('applies requestedPack pre-selection with pack intervals and exposes config links when disabled', async () => {
+  request.mockImplementation(async (path: string) => {
+    if (path.includes('capabilities')) return { monitoring_enabled: false }
+    return []
+  })
+  await act(async () => {
+    root.render(<RunMonitorSources projectId="p1" canManage showEnableHint currentHash="#/monitoring?category=telemetry&projectId=p1" />)
+  })
+  const controllerLink = container.querySelector<HTMLAnchorElement>('a[href*="setting=platform"]')
+  expect(controllerLink?.textContent).toBe('Controller settings')
+  expect(container.querySelector<HTMLAnchorElement>('a[href*="article=monitoring-governance"]')?.textContent).toBe('Monitoring governance guide')
+
+  request.mockImplementation(async (path: string) => {
+    if (path.includes('capabilities')) return { monitoring_enabled: true }
+    if (path.includes('collectors?')) return { collectors: [{ id: 'c1', name: 'C1', health: 'healthy' }] }
+    return []
+  })
+  await act(async () => {
+    root.render(
+      <RunMonitorSources
+        projectId="p2"
+        canManage
+        showEnableHint
+        requestedPack={{ pack: 'cloudwatch', nonce: 1 }}
+      />,
+    )
+  })
+  expect(container.querySelectorAll('select')[1]?.value).toBe('cloudwatch')
+  expect(container.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('60')
+})

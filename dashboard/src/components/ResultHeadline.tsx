@@ -57,6 +57,8 @@ export default function ResultHeadline({ testId }: { testId: string }) {
   }, [api, testId, visible])
   const population = defaultReportPopulation(report)
   const metrics = reportPopulationOverview(report, population)
+  const serverSet = report?.kpi_default ? report.kpis?.[report.kpi_default] : undefined
+  const serverKpi = (id: string) => serverSet?.kpis.find(kpi => kpi.id === id)?.value ?? undefined
   // Validity and the root cause sit beside acceptance; a project that does
   // not present root cause shows neither, and unknown validity says nothing.
   const rootCause = report?.root_cause_summary?.state === 'not_enabled' ? null : rcaSummaryLine(report?.root_cause_summary)
@@ -70,7 +72,10 @@ export default function ResultHeadline({ testId }: { testId: string }) {
       <strong role="status">Loading assessment…</strong>
     )}
     {validity && <span className={`rca-badge rca-badge-${rcaTone(validity)}`}>{rcaValidityLabel(validity)}</span>}
-    {report && <span>{populationLabels[population]} · {metrics?.transactions ?? 0} samples · P95 {formatMs(metrics?.p95_ms)} · error rate {formatReportPercent(metrics?.error_pct)}</span>}
+    {report && (serverSet
+      // The server's KPI set the page opens on (EX5): script transactions when it tells them apart.
+      ? <span>{serverSet.label} · {serverSet.count.toLocaleString()} samples · P95 {formatMs(serverKpi('p95'))} · error rate {formatReportPercent(serverKpi('errorRate'))}</span>
+      : <span>{populationLabels[population]} · {(metrics?.transactions ?? 0).toLocaleString()} samples · P95 {formatMs(metrics?.p95_ms)} · error rate {formatReportPercent(metrics?.error_pct)}</span>)}
     {rootCause && <span className="result-headline-root-cause" data-tone={rootCause.tone}>Root cause: {rootCause.text}</span>}
   </div>
 }

@@ -6,7 +6,13 @@ import type { ArchiveLatencyDistribution } from '../../../types/latencyDistribut
 import { RUN_START_MS, SLA_MS } from './__fixtures__/csi2611'
 import { buttonByText, click, mount, unmountAll } from './__fixtures__/mount'
 import LatencyDistribution from './LatencyDistribution'
-import { binIndexOf, columnPercentile, coverageText, heatLegend, heatLevel, HEAT_COLOURS, latencyViews, logScale } from './latencyDistributionModel'
+import { binIndexOf, columnPercentile, coverageText, heatLegend, heatLevel, heatmapColumns, HEAT_COLOURS, histogramBinStats, latencyViews, logScale } from './latencyDistributionModel'
+
+async function pointer(target: Element, type: string, clientX: number, clientY = 50) {
+  await act(async () => {
+    target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, clientY, button: 0, detail: 1 }))
+  })
+}
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('../../../hooks/useApi', () => ({ useApi: () => ({ getTestArchiveLatencyDistribution: mocks.get }) }))
@@ -192,5 +198,257 @@ describe('LatencyDistribution', () => {
     // The stale answer arriving late is ignored; the current one is drawn.
     await act(async () => { pending[0](distribution({ count: 0 })); pending[1](distribution({ name: 'CSI_Update' })) })
     expect(container.querySelectorAll('.rr-latency-bar').length).toBeGreaterThan(0)
+  })
+
+  it('computes histogramBinStats and heatmap p50Ms accurately', () => {
+    const summary = histogramBinStats(EDGES, [50, 150, 450, 300, 50], SLA_MS)
+    expect(summary.totalCount).toBe(1000)
+    expect(summary.bins.map(b => b.slaStatus)).toEqual(['within', 'within', 'within', 'exceeds', 'exceeds'])
+    expect(summary.overSlaCount).toBe(350)
+    expect(summary.overSlaPct).toBeCloseTo(35, 2)
+    expect(summary.bins[2].cumulativePct).toBeCloseTo(65, 2)
+
+    const straddleSummary = histogramBinStats([100, 200, 1000, 2000], [100, 400, 100], 600)
+    expect(straddleSummary.bins.map(b => b.slaStatus)).toEqual(['within', 'straddles', 'exceeds'])
+    expect(straddleSummary.overSlaCount).toBe(300)
+
+    const cols = heatmapColumns(distribution().heatmap)
+    expect(cols[0].p50Ms).toBeGreaterThan(100)
+    expect(cols[0].p95Ms).toBeGreaterThanOrEqual(cols[0].p50Ms!)
+  })
+
+  it('renders high-contrast SLA visuals, CDF toggle, hover tooltip, pill highlighting, and bin selection on histogram', async () => {
+    mocks.get.mockResolvedValue(distribution())
+    const container = await mount(<LatencyDistribution testId="run-1" population="transaction" slaMs={SLA_MS} runStartMs={RUN_START_MS} />)
+    await act(async () => {})
+
+    // Contrast-haloed SLA line + zone + badge + breach bar styling
+    expect(container.querySelector('.rr-latency-sla-halo')).not.toBeNull()
+    expect(container.querySelector('.rr-latency-sla-line')).not.toBeNull()
+    expect(container.querySelector('.rr-latency-sla-zone')).not.toBeNull()
+    expect(container.querySelector('.rr-latency-sla-badge')?.textContent).toContain('SLA 800 ms')
+    expect(container.querySelectorAll('.rr-latency-bar--exceeds')).toHaveLength(2)
+
+    // Cumulative % overlay enabled by default and toggleable
+    expect(container.querySelector('.rr-latency-cdf')).not.toBeNull()
+    await click(buttonByText(container, 'Cumulative %')!)
+    expect(container.querySelector('.rr-latency-cdf')).toBeNull()
+    await click(buttonByText(container, 'Cumulative %')!)
+    expect(container.querySelector('.rr-latency-cdf')).not.toBeNull()
+
+    // Hovering hit area shows floating tooltip and dismisses on mouseout
+    const hit = container.querySelector('[data-testid="latency-histogram-hit"]')!
+    await pointer(hit, 'pointermove', 250)
+    const tooltip = container.querySelector('[data-testid="latency-histogram-tooltip"]')
+    expect(tooltip).not.toBeNull()
+    expect(tooltip?.textContent).toContain('Cumulative')
+    expect(tooltip?.textContent).toContain('SLA (800 ms)')
+    await pointer(hit, 'mouseout', 0)
+    expect(container.querySelector('[data-testid="latency-histogram-tooltip"]')).toBeNull()
+
+    // Dragging across bins selects a band and Clear selection dismisses it
+    await pointer(hit, 'pointerdown', 80)
+    await pointer(hit, 'pointermove', 320)
+    await pointer(hit, 'pointerup', 320)
+    const selectionBar = container.querySelector('[data-testid="latency-histogram-selection"]')
+    expect(selectionBar).not.toBeNull()
+    expect(selectionBar?.textContent).toContain('Selected band:')
+    await click(buttonByText(container, 'Clear selection')!)
+    expect(container.querySelector('[data-testid="latency-histogram-selection"]')).toBeNull()
+
+    // Clicking percentile & Over SLA pills highlights corresponding mark / breach bins
+    const p95Pill = buttonByText(container, 'P95 1,149 ms')!
+    await click(p95Pill)
+    expect(p95Pill.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('.rr-latency-mark--active')?.getAttribute('data-percentile')).toBe('95')
+    expect(container.querySelector('[data-testid="latency-histogram-selection"]')).not.toBeNull()
+    // Leaving the percentile pill keeps its clicked active/pressed state intact.
+    await pointer(p95Pill, 'mouseout', 0)
+    expect(p95Pill.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('.rr-latency-mark--active')?.getAttribute('data-percentile')).toBe('95')
+    await click(buttonByText(container, 'Over SLA 240 (24.0%)')!)
+    expect(container.querySelector('[data-testid="latency-histogram-selection"]')?.textContent).toContain('800 ms–3,200 ms')
+    expect(p95Pill.getAttribute('aria-pressed')).toBe('false')
+
+    // Below-floor percentile value (binIndexOf === -1) must not select an invalid [-1, -1] band.
+    const distWithZeroP50 = distribution()
+    distWithZeroP50.percentile_curve = [{ p: 50, ms: 0 }, ...(distWithZeroP50.percentile_curve ?? []).filter(pt => pt.p !== 50)]
+    mocks.get.mockResolvedValue(distWithZeroP50)
+    const containerZero = await mount(<LatencyDistribution testId="run-zero" population="transaction" slaMs={SLA_MS} runStartMs={RUN_START_MS} />)
+    await act(async () => {})
+    const p50Zero = Array.from(containerZero.querySelectorAll<HTMLButtonElement>('.rr-latency-stat-pill')).find(btn => btn.textContent?.startsWith('P50'))!
+    await click(p50Zero)
+    expect(containerZero.querySelector('[data-testid="latency-histogram-selection"]')).toBeNull()
+    expect(p50Zero.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('shows hover details on percentile curve and heatmap with time-window pinning', async () => {
+    mocks.get.mockResolvedValue(distribution())
+    const onSelectTimeWindow = vi.fn()
+    const container = await mount(
+      <LatencyDistribution
+        testId="run-1"
+        population="transaction"
+        slaMs={SLA_MS}
+        runStartMs={RUN_START_MS}
+        onSelectTimeWindow={onSelectTimeWindow}
+      />,
+    )
+    await act(async () => {})
+
+    // Switch to Percentile curve and hover
+    await click(buttonByText(container, 'Percentile curve')!)
+    expect(container.querySelector('.rr-latency-sla-halo')).not.toBeNull()
+    expect(container.querySelector('.rr-latency-sla-badge')?.textContent).toContain('SLA 800 ms')
+    const curveHit = container.querySelector('[data-testid="latency-curve-hit"]')!
+    await pointer(curveHit, 'pointermove', 200)
+    const curveTooltip = container.querySelector('[data-testid="latency-curve-tooltip"]')
+    expect(curveTooltip).not.toBeNull()
+    expect(curveTooltip?.textContent).toContain('Tail share')
+    expect(container.querySelector('.rr-latency-curve-hover')).not.toBeNull()
+    await pointer(curveHit, 'mouseout', 0)
+    expect(container.querySelector('[data-testid="latency-curve-tooltip"]')).toBeNull()
+
+    // Switch to Over time heatmap
+    await click(buttonByText(container, 'Over time')!)
+    expect(container.querySelector('.rr-latency-p95-halo')).not.toBeNull()
+    expect(container.querySelector('.rr-latency-sla-halo')).not.toBeNull()
+    expect(container.querySelector('.rr-latency-sla-badge')?.textContent).toContain('SLA 800 ms')
+
+    const heatHit = container.querySelector('[data-testid="latency-heatmap-hit"]')!
+    await pointer(heatHit, 'pointermove', 400, 60)
+    const heatTooltip = container.querySelector('[data-testid="latency-heatmap-tooltip"]')
+    expect(heatTooltip).not.toBeNull()
+    expect(heatTooltip?.textContent).toContain('Slice P50 / P95')
+    expect(heatTooltip?.textContent).toContain('Above SLA')
+
+    // Clicking pins the slice and allows filtering the report time window
+    await click(heatHit, { clientX: 400, clientY: 60 })
+    const pinBar = container.querySelector('[data-testid="latency-heatmap-selection"]')
+    expect(pinBar).not.toBeNull()
+    await click(buttonByText(container, 'Filter report to 1:00–2:00')!)
+    expect(onSelectTimeWindow).toHaveBeenCalledWith({ from: 60000, to: 120000 })
+
+    // Keyboard activation (detail: 0) switches to accessible table view
+    await click(heatHit, { detail: 0 })
+    expect(container.querySelector('table.tx-table')).not.toBeNull()
+  })
+
+  it('shows hover popup only when directly over active heatmap datapoints or lines', async () => {
+    mocks.get.mockResolvedValue(
+      distribution({
+        heatmap: {
+          time_edges: [0, 1, 2].map(minute => new Date(RUN_START_MS + minute * 60_000).toISOString()),
+          latency_edges_ms: EDGES,
+          // Top row (1600–3200) and bottom row (100–200) have 0 samples in column 0; row 3 in col 1 is also 0 so SLA line is isolated there.
+          counts: [
+            [0, 10, 80, 10, 0],
+            [0, 20, 0, 0, 0],
+          ],
+        },
+      }),
+    )
+    const container = await mount(<LatencyDistribution testId="run-1" population="transaction" slaMs={SLA_MS} runStartMs={RUN_START_MS} />)
+    await settle()
+    await click(buttonByText(container, 'Over time')!)
+
+    const heatHit = container.querySelector('[data-testid="latency-heatmap-hit"]')!
+
+    // Bottom empty row (100–200 ms, count=0, far from P95 & SLA): no popup or focus box
+    await pointer(heatHit, 'pointermove', 60, 152)
+    expect(container.querySelector('[data-testid="latency-heatmap-tooltip"]')).toBeNull()
+    expect(container.querySelector('.rr-latency-heat-focus')).toBeNull()
+
+    // Active middle cell (400–800 ms, count=80): shows cell popup
+    await pointer(heatHit, 'pointermove', 60, 82)
+    expect(container.querySelector('[data-testid="latency-heatmap-tooltip"]')?.textContent).toContain('80')
+    expect(container.querySelector('.rr-latency-heat-focus')).not.toBeNull()
+
+    // Moving straight onto empty top row (1600–3200 ms, count=0) hides popup without mouseout
+    await pointer(heatHit, 'pointermove', 60, 10)
+    expect(container.querySelector('[data-testid="latency-heatmap-tooltip"]')).toBeNull()
+    expect(container.querySelector('.rr-latency-heat-focus')).toBeNull()
+
+    // Hovering directly on SLA line (relY ~63 in column 1 where cells are empty) shows SLA popup
+    await pointer(heatHit, 'pointermove', 400, 63)
+    const slaTip = container.querySelector('[data-testid="latency-heatmap-tooltip"]')
+    expect(slaTip).not.toBeNull()
+    expect(slaTip?.textContent).toContain('SLA 800 ms')
+  })
+
+  it('allows multi-selecting legend measurements including P95 and SLA and dims unselected data', async () => {
+    mocks.get.mockResolvedValue(distribution())
+    const container = await mount(<LatencyDistribution testId="run-1" population="transaction" slaMs={SLA_MS} runStartMs={RUN_START_MS} />)
+    await settle()
+    await click(buttonByText(container, 'Over time')!)
+
+    const firstCellColour = container.querySelector('.rr-latency-heat-cell')?.getAttribute('fill')
+    expect(firstCellColour).toBeTruthy()
+    const cellBucketBtn = container.querySelector(`[data-heat-series="colour:${firstCellColour}"]`) as HTMLButtonElement | null
+    expect(cellBucketBtn).not.toBeNull()
+    const p95Btn = buttonByText(container, 'P95 of each column')!
+    const slaBtn = buttonByText(container, 'SLA limit 800 ms')!
+
+    // Select matching density bucket: matching cells highlight; P95, SLA, and other cells dim significantly
+    await click(cellBucketBtn!)
+    expect(cellBucketBtn!.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelectorAll('.rr-latency-heat-cell--highlighted').length).toBeGreaterThan(0)
+    expect(container.querySelectorAll('.rr-latency-heat-cell--dimmed').length).toBeGreaterThan(0)
+    expect(container.querySelector('.rr-latency-p95-layer--dimmed')).not.toBeNull()
+    expect(container.querySelector('.rr-latency-limit--dimmed')).not.toBeNull()
+
+    // Hovering a dimmed high-density cell (col 0 row 2, count=300, relY=80) shows no tooltip
+    const heatHit = container.querySelector('[data-testid="latency-heatmap-hit"]')!
+    await pointer(heatHit, 'pointermove', 140, 80)
+    expect(container.querySelector('[data-testid="latency-heatmap-tooltip"]')).toBeNull()
+
+    // Multi-select P95 and SLA alongside the bucket
+    await click(p95Btn)
+    await click(slaBtn)
+    expect(cellBucketBtn!.getAttribute('aria-pressed')).toBe('true')
+    expect(p95Btn.getAttribute('aria-pressed')).toBe('true')
+    expect(slaBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('.rr-latency-p95-layer--highlighted')).not.toBeNull()
+    expect(container.querySelectorAll('.rr-latency-p95-point').length).toBe(2)
+    expect(container.querySelector('.rr-latency-limit--highlighted')).not.toBeNull()
+    expect(container.querySelectorAll('.rr-latency-heat-cell--dimmed').length).toBeGreaterThan(0)
+
+    // Hovering SLA while selected shows SLA tooltip
+    await pointer(heatHit, 'pointermove', 400, 63)
+    expect(container.querySelector('[data-testid="latency-heatmap-tooltip"]')?.textContent).toContain('SLA 800 ms')
+
+    // Clearing restores all measurements and removes dimming
+    await click(buttonByText(container, 'Clear')!)
+    expect(cellBucketBtn!.getAttribute('aria-pressed')).toBe('false')
+    expect(p95Btn.getAttribute('aria-pressed')).toBe('false')
+    expect(slaBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(container.querySelectorAll('.rr-latency-heat-cell--dimmed')).toHaveLength(0)
+  })
+
+  it('commits a histogram brush range even when pointerdown/pointermove/pointerup arrive in a single batch', async () => {
+    mocks.get.mockResolvedValue(distribution())
+    const container = await mount(<LatencyDistribution testId="run-1" population="transaction" slaMs={SLA_MS} runStartMs={RUN_START_MS} />)
+    await settle()
+
+    const hit = container.querySelector('[data-testid="latency-histogram-hit"]')!
+    await act(async () => {
+      hit.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, detail: 1, clientX: 80, clientY: 50 }))
+      hit.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, button: 0, detail: 1, clientX: 320, clientY: 50 }))
+      hit.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0, detail: 1, clientX: 320, clientY: 50 }))
+    })
+    expect(container.querySelector('[data-testid="latency-histogram-selection"]')).not.toBeNull()
+  })
+
+  it('clears pending histogram drag ref on pointercancel so a later stray pointerup does not commit a range', async () => {
+    mocks.get.mockResolvedValue(distribution())
+    const container = await mount(<LatencyDistribution testId="run-1" population="transaction" slaMs={SLA_MS} runStartMs={RUN_START_MS} />)
+    await settle()
+
+    const hit = container.querySelector('[data-testid="latency-histogram-hit"]')!
+    await pointer(hit, 'pointerdown', 80)
+    await pointer(hit, 'pointermove', 320)
+    await pointer(hit, 'pointercancel', 320)
+    await pointer(hit, 'pointerup', 320)
+    expect(container.querySelector('[data-testid="latency-histogram-selection"]')).toBeNull()
   })
 })

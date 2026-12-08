@@ -197,13 +197,13 @@ func buildPostgresLeaseSlotGuardV113() string {
 		$body$ LANGUAGE plpgsql`
 }
 
-// scaleoutPhase5HardeningMigration (113) adds SQLite/PostgreSQL slot-awareness
+// scaleoutPhase5HardeningMigration (114) adds SQLite/PostgreSQL slot-awareness
 // guards for live_tables, aligns non-slot-aware lease guards with worker quota
 // reservations and open worker live tables, and unblocks cleanup of expired
 // worker replay session tombstones and completed worker test rows.
 func scaleoutPhase5HardeningMigration() schemaMigration {
 	return schemaMigration{
-		version: 113,
+		version: 114,
 		name:    scaleoutPhase5HardeningMigrationName,
 		sqlite: []string{
 			sqliteLiveTablesSlotGuardInsertSQL,

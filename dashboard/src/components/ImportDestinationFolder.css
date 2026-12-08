@@ -113,3 +113,61 @@
 @container import-destination-folder (max-width: 620px) {
   .import-destination-folder-create > label { flex: 0 0 auto; }
 }
+
+.import-destination-folder-rail {
+  gap: 6px;
+  margin-bottom: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.import-destination-folder-rail .import-destination-folder-heading {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.import-destination-folder-rail .import-destination-folder-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.import-destination-folder-rail h3 {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: var(--label-case, uppercase);
+  letter-spacing: var(--label-tracking, 0.05em);
+  color: var(--text-muted);
+}
+
+.import-destination-folder-rail .import-destination-new-toggle {
+  padding: 2px 6px;
+  min-height: 24px;
+  font-size: 11px;
+}
+
+.import-destination-folder-rail label > span {
+  font-size: 11px;
+}
+
+.import-destination-folder-rail select,
+.import-destination-folder-rail input,
+.import-destination-folder-rail .import-destination-folder-create .btn {
+  width: 100%;
+  min-height: 30px;
+  font-size: 12px;
+}
+
+.import-destination-folder-rail .import-destination-folder-create {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.import-destination-folder-rail .import-destination-folder-guidance {
+  font-size: 11px;
+  line-height: 1.35;
+}

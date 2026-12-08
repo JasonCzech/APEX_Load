@@ -15,9 +15,15 @@ interface Props {
   activeLens: ReportLens
   onLensChange: (lens: ReportLens) => void
   population: MetricPopulation
+  /** The page's name for the population ("Transactions", "All recorded rows"); the shared name otherwise. */
+  populationLabel?: string
+  /** Optional summary of active report scope (e.g. filtered window & VUsers). */
+  scopeSummary?: string
   canIncludeHar: boolean
   canPublishConfluence: boolean
   onOpenComposer: () => void
+  /** Opens the report builder: choose and arrange blocks, preview, export. */
+  onOpenBuilder?: () => void
   downloadHTML: (id: string, lens: string) => Promise<Blob>
   downloadFormat: (id: string, lens: string, format: 'pdf' | 'csv' | 'docx' | 'analysis_zip') => Promise<Blob>
   downloadDataset?: (id: string, options?: { includeHar?: boolean }) => Promise<Blob>
@@ -33,9 +39,12 @@ export default function RunReportExportDialog({
   activeLens,
   onLensChange,
   population,
+  populationLabel,
+  scopeSummary,
   canIncludeHar,
   canPublishConfluence,
   onOpenComposer,
+  onOpenBuilder,
   downloadHTML,
   downloadFormat,
   downloadDataset,
@@ -47,7 +56,7 @@ export default function RunReportExportDialog({
       open={open}
       onClose={onClose}
       title="Export & share report"
-      subtitle={`${populationLabels[population]} · whole captured run`}
+      subtitle={`${populationLabel ?? populationLabels[population]} · ${scopeSummary || 'whole captured run'}`}
       size="lg"
       dataTestId="run-report-export-dialog"
       footer={
@@ -72,6 +81,22 @@ export default function RunReportExportDialog({
         <div className="run-report-export-audience-row">
           <RunReportLensSwitcher activeLens={activeLens} onLensChange={onLensChange} />
         </div>
+
+        {onOpenBuilder && (
+          <section className="run-report-export-builder" aria-label="Build a report">
+            <p>Choose the blocks, keep the views you set on the page, add notes, and preview before you export.</p>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                onClose()
+                onOpenBuilder()
+              }}
+            >
+              Build a report
+            </button>
+          </section>
+        )}
 
         <section className="run-report-export-options-region" aria-label="Report export options">
           <RunReportExportActions

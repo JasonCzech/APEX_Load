@@ -1,14 +1,42 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, useState, type ReactNode } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../hooks/apiClient'
 import EnterpriseArchiveImport from './EnterpriseArchiveImport'
+import ImportRightRail from './ImportRightRail'
+import {
+  createImportReviewRailStore,
+  ImportCoverageContext,
+  ImportReviewRailHostContext,
+  ImportReviewRailStoreContext,
+  type ImportCoverageData,
+} from './importRightRailState'
 import { storedZipFixture } from '../test/zipFixture'
 import { setCachedDslParameterCatalog } from './dslParameterCatalog'
 import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
+
+function EnterpriseArchiveCoverageHarness({ children }: { children: ReactNode }) {
+  const [coverage, setCoverage] = useState<ImportCoverageData | null>(null)
+  const [activeTab, setActiveTab] = useState<'review' | 'help' | 'coverage'>('help')
+  return (
+    <ImportCoverageContext.Provider value={setCoverage}>
+      <div className="scripts-import-layout">
+        <div className="scripts-import-main">{children}</div>
+        <ImportRightRail
+          sourceKey="enterprise_archive"
+          collapsed={false}
+          onToggleCollapsed={vi.fn()}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          coverage={coverage}
+        />
+      </div>
+    </ImportCoverageContext.Provider>
+  )
+}
 
 setCachedDslParameterCatalog(FALLBACK_DSL_PARAMETER_CATALOG)
 
@@ -997,22 +1025,27 @@ describe('EnterpriseArchiveImport', () => {
     })
 
     await act(async () => {
-      root.render(<EnterpriseArchiveImport />)
+      root.render(
+        <EnterpriseArchiveCoverageHarness>
+          <EnterpriseArchiveImport />
+        </EnterpriseArchiveCoverageHarness>,
+      )
     })
 
     await flushPromises()
 
-    const coverage = container.querySelector('[aria-label="enterprise protocol import coverage"]') as HTMLElement | null
-    expect(coverage).not.toBeNull()
-    const coverageButton = coverage?.querySelector('button') as HTMLButtonElement | null
-    expect(coverageButton).not.toBeNull()
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Import Coverage')).toBe(false)
+    const coverageTab = container.querySelector<HTMLButtonElement>('#import-right-rail-tab-coverage')!
+    expect(coverageTab).toBeTruthy()
     await act(async () => {
-      coverageButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      coverageTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(coverage?.querySelector('.import-coverage-modal-header h3')?.textContent).toBe('Import Coverage')
-    expect(coverage?.querySelector('.lr-preserved-grid')).not.toBeNull()
+    const coverage = container.querySelector('#import-right-rail-panel-coverage') as HTMLElement | null
+    expect(coverage).not.toBeNull()
+    expect(coverage?.hidden).toBe(false)
+    expect(coverage?.querySelector('.import-coverage-rail-summary')).not.toBeNull()
 
-    const executableCard = coverage?.querySelector('.lr-preserved-card.coverage-executable') as HTMLElement | null
+    const executableCard = coverage?.querySelector('[data-coverage-summary="executable"]') as HTMLElement | null
     expect(executableCard).not.toBeNull()
     expect(executableCard?.textContent).toContain('4 protocols')
     expect(executableCard?.textContent).toContain('Web HTTP/HTML')
@@ -1092,81 +1125,41 @@ describe('EnterpriseArchiveImport', () => {
     })
 
     await act(async () => {
-      root.render(<EnterpriseArchiveImport folderId="folder-9" onImported={onImported} />)
+      root.render(
+        <EnterpriseArchiveCoverageHarness>
+          <EnterpriseArchiveImport folderId="folder-9" onImported={onImported} />
+        </EnterpriseArchiveCoverageHarness>,
+      )
     })
 
     await flushPromises()
 
     expect(container.textContent).toContain('Protocol-aware detection uses .usr metadata plus source signatures')
-    expect(container.textContent).toContain('Runtime settings coverage')
     expect(container.textContent).not.toContain('Protocol Import Coverage')
     expect(container.querySelector('.lr-conversion-row')).not.toBeNull()
     expect(container.querySelector('.lr-import-actions-card')).not.toBeNull()
-    expect(container.querySelector('[aria-label="enterprise protocol import coverage"]')).not.toBeNull()
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Import Coverage')).toBe(false)
+    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent?.includes('Runtime settings coverage'))).toBe(false)
     expect(container.textContent).toContain('Selected migration block policy: Blocked')
     expect(Array.from(container.querySelectorAll<HTMLInputElement>('.lr-advanced-policy input')).every(input => !input.checked)).toBe(true)
     expect(container.querySelector('[role="dialog"]')).toBeNull()
-    expect(container.textContent).not.toContain('HTTP: Timeouts, redirects, and connection reuse')
-    expect(container.textContent).not.toContain('Tested Examples')
-    expect(container.textContent).not.toContain('Known Caveats')
-    expect(container.textContent).not.toContain('Streaming settings execute in the HTTP runtime for media-like responses')
 
-    const importCoverageButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Import Coverage')
-    expect(importCoverageButton).toBeTruthy()
-    if (!importCoverageButton) return
+    const coverageTab = container.querySelector<HTMLButtonElement>('#import-right-rail-tab-coverage')!
+    expect(coverageTab).toBeTruthy()
     await act(async () => {
-      importCoverageButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      coverageTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(container.textContent).toContain('Executable')
-    expect(container.textContent).toContain('External Runner')
-    expect(container.querySelector('.lr-preserved-card.coverage-executable')).not.toBeNull()
-    const closeImportCoverageButton = container.querySelector('.import-coverage-modal-header button') as HTMLButtonElement | null
-    expect(closeImportCoverageButton).not.toBeNull()
-    if (closeImportCoverageButton) {
-      await act(async () => {
-        closeImportCoverageButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      })
-    }
-
-    const coverageButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Runtime settings coverage'))
-    expect(coverageButton).toBeTruthy()
-    if (!coverageButton) {
-      return
-    }
-
-    coverageButton.focus()
-    await act(async () => {
-      coverageButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    await act(async () => {
-      await new Promise(resolve => window.setTimeout(resolve, 0))
-    })
-
-    const coverageDialog = container.querySelector<HTMLElement>('[role="dialog"]')
-    expect(coverageDialog).not.toBeNull()
-    expect(container.textContent).toContain('Coverage Details')
-    expect(container.textContent).toContain('Executed')
-    expect(container.textContent).toContain('HTTP: Timeouts, redirects, and connection reuse')
-    expect(container.textContent).toContain('Tested Examples')
-    expect(container.textContent).toContain('Known Caveats')
-    expect(container.textContent).toContain('Streaming settings execute in the HTTP runtime for media-like responses')
-
-    const closeCoverageButton = coverageDialog?.querySelector<HTMLButtonElement>('.lr-modal-header button')
-    expect(closeCoverageButton).toBeDefined()
-    expect(document.activeElement).toBe(closeCoverageButton)
-
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }))
-    })
-    expect(coverageDialog?.contains(document.activeElement)).toBe(true)
-
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    })
-
-    expect(container.querySelector('[role="dialog"]')).toBeNull()
-    expect(container.textContent).not.toContain('HTTP: Timeouts, redirects, and connection reuse')
-    expect(document.activeElement).toBe(coverageButton)
+    const coveragePanel = container.querySelector<HTMLElement>('#import-right-rail-panel-coverage')!
+    expect(coveragePanel.hidden).toBe(false)
+    expect(coveragePanel.textContent).toContain('Executable')
+    expect(coveragePanel.textContent).toContain('External Runner')
+    expect(coveragePanel.querySelector('[data-coverage-summary="executable"]')).not.toBeNull()
+    expect(coveragePanel.textContent).toContain('Runtime settings coverage')
+    expect(coveragePanel.textContent).toContain('Executed')
+    expect(coveragePanel.textContent).toContain('HTTP: Timeouts, redirects, and connection reuse')
+    expect(coveragePanel.textContent).toContain('Tested examples')
+    expect(coveragePanel.textContent).toContain('Known caveats')
+    expect(coveragePanel.textContent).toContain('Streaming settings execute in the HTTP runtime for media-like responses')
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement | null
     expect(fileInput).toBeTruthy()
@@ -7600,7 +7593,7 @@ describe('EnterpriseArchiveImport', () => {
 
     const validateButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Validate Script'))
     expect(validateButton).toBeTruthy()
-    expect(container.querySelector('[aria-label="enterprise protocol import coverage"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="enterprise protocol import coverage"]')).toBeNull()
     if (!validateButton) {
       return
     }
@@ -10349,6 +10342,124 @@ describe('EnterpriseArchiveImport', () => {
       const alertText = view.querySelector('[role="alert"]')?.textContent || ''
       expect(alertText).toContain('100.0 MB')
       expect(alertText).toContain('combined')
+    } finally {
+      await act(async () => viewRoot.unmount())
+      view.remove()
+    }
+  })
+
+  it('refreshes hosted right-rail ImportConversionDetails actions when folderId and queue items change', async () => {
+    await import('./ImportReviewRailPanel')
+    const view = document.createElement('div')
+    document.body.appendChild(view)
+    const viewRoot = createRoot(view)
+    try {
+      const store = createImportReviewRailStore()
+      const onEditInitial = vi.fn()
+      const onEditReplaced = vi.fn()
+      const archiveA = new File([storedZipFixture(['First.usr'])], 'First.usz', { type: 'application/octet-stream' })
+      const archiveB = new File([storedZipFixture(['Second.usr'])], 'Second.usz', { type: 'application/octet-stream' })
+      const initialArchiveFiles = [archiveA, archiveB]
+      apiMock.validateEnterpriseArchiveImport
+        .mockResolvedValueOnce(
+          executableEnterpriseResult(
+            { name: 'First', protocol: 'http', actions: [{ name: 'Home' }] },
+            {
+              unsupported_elements: ['lr_custom_fn'],
+              review_sections: [
+                {
+                  key: 'unsupported_elements',
+                  title: 'Unsupported Elements',
+                  severity: 'warning',
+                  summary: 'Custom C calls need review.',
+                  items: ['lr_custom_fn'],
+                },
+              ],
+              repair_suggestions: [
+                {
+                  id: 'rep-1',
+                  category: 'unsupported',
+                  severity: 'warning',
+                  title: 'Replace lr_custom_fn',
+                  description: 'Unsupported custom call.',
+                  action: 'Edit in Visual Editor.',
+                  target_action: 'Home',
+                },
+              ],
+            },
+          ),
+        )
+        .mockRejectedValueOnce(new Error('Corrupt archive'))
+
+      function HostedEnterpriseHarness({ folderId, onEdit }: { folderId: string | null; onEdit: typeof onEditInitial }) {
+        return (
+          <ImportReviewRailStoreContext.Provider value={store}>
+            <ImportReviewRailHostContext.Provider value={{ hosted: true, railCollapsed: false, reviewPanelVisible: true, openRailReview: vi.fn(), destinationLabel: folderId || 'Project root' }}>
+              <div className="scripts-import-layout">
+                <EnterpriseArchiveImport initialFiles={initialArchiveFiles} projectId="project-1" folderId={folderId} onEdit={onEdit} />
+                <ImportRightRail
+                  sourceKey="enterprise_archive"
+                  collapsed={false}
+                  onToggleCollapsed={vi.fn()}
+                  activeTab="review"
+                  onSelectTab={vi.fn()}
+                  reviewRailStore={store}
+                />
+              </div>
+            </ImportReviewRailHostContext.Provider>
+          </ImportReviewRailStoreContext.Provider>
+        )
+      }
+
+      await act(async () => {
+        viewRoot.render(<HostedEnterpriseHarness folderId={null} onEdit={onEditInitial} />)
+      })
+      await settle(() => view.querySelectorAll('.lr-file-row').length === 2)
+      await clickImportAction(view, 'Validate Only')
+      await settle(() => view.querySelectorAll('#import-right-rail-panel-review [data-testid="import-rail-scripts"] .lr-file-row').length === 2)
+
+      // Ensure First.usz is selected and its ImportConversionDetails renders in the right rail
+      const firstRowBtn = Array.from(view.querySelectorAll<HTMLButtonElement>('#import-right-rail-panel-review [data-testid="import-rail-scripts"] .lr-file-row-select'))
+        .find(btn => btn.textContent?.includes('First.usz'))!
+      await clickButton(firstRowBtn)
+      await settle(() => Boolean(view.querySelector('#import-right-rail-panel-review [data-testid="import-rail-extra-reference"]')))
+
+      // Replace onEdit WITHOUT changing folderId, options, or queue items (extraReferenceKey stays unchanged),
+      // and click Converter assessments -> Open Imported Script In Editor to verify getReviewSectionActions uses latestConversionDetailsActionsRef
+      await act(async () => {
+        viewRoot.render(<HostedEnterpriseHarness folderId={null} onEdit={onEditReplaced} />)
+      })
+      const railRef = view.querySelector<HTMLElement>('#import-right-rail-panel-review [data-testid="import-rail-extra-reference"]')!
+      const converterAssessmentsDetails = Array.from(railRef.querySelectorAll('details'))
+        .find(d => d.querySelector('summary')?.textContent?.includes('Converter assessments'))!
+      expect(converterAssessmentsDetails).toBeTruthy()
+      const assessmentOpenScriptBtn = Array.from(converterAssessmentsDetails.querySelectorAll<HTMLButtonElement>('button'))
+        .find(btn => btn.textContent?.trim() === 'Open Imported Script In Editor')!
+      expect(assessmentOpenScriptBtn).toBeTruthy()
+      await clickButton(assessmentOpenScriptBtn)
+      await settle(() => onEditReplaced.mock.calls.length === 1)
+      expect(onEditInitial).not.toHaveBeenCalled()
+
+      // Update folderId AND remove the failed Second.usz sibling while keeping First.usz mounted and active
+      onEditReplaced.mockClear()
+      await act(async () => {
+        viewRoot.render(<HostedEnterpriseHarness folderId="folder-77" onEdit={onEditReplaced} />)
+      })
+      const removeSecondBtn = view.querySelector<HTMLButtonElement>('#import-right-rail-panel-review button[aria-label="Remove Second.usz"]')!
+      expect(removeSecondBtn).toBeTruthy()
+      await clickButton(removeSecondBtn)
+      await settle(() => view.querySelectorAll('#import-right-rail-panel-review [data-testid="import-rail-scripts"] .lr-file-row').length === 1)
+
+      const openScriptBtn = Array.from(railRef.querySelectorAll<HTMLButtonElement>('button'))
+        .find(btn => btn.textContent?.trim() === 'Open Imported Script In Editor')!
+      expect(openScriptBtn).toBeTruthy()
+      await clickButton(openScriptBtn)
+      await settle(() => onEditReplaced.mock.calls.length === 1)
+
+      // Verify the editor approval callback registered by the rail button enforces the updated folderId ('folder-77')
+      const onEditorQueued = onEditReplaced.mock.calls[0][3] as (approval: { sessionId: string; name: string; projectId: string; folderId: string | null }) => boolean
+      expect(onEditorQueued({ sessionId: 's-stale', name: 'First', projectId: 'project-1', folderId: null })).toBe(false)
+      expect(onEditorQueued({ sessionId: 's-fresh', name: 'First', projectId: 'project-1', folderId: 'folder-77' })).toBe(true)
     } finally {
       await act(async () => viewRoot.unmount())
       view.remove()

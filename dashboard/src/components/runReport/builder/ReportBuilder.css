@@ -1,0 +1,211 @@
+.report-builder-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 220);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+}
+
+.rb-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.rb-toolbar .report-toolbar-left,
+.rb-toolbar .report-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rb-body {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) 1fr;
+  flex: 1;
+  min-height: 0;
+}
+
+.rb-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  overflow: auto;
+  border-right: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+.rb-start {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.rb-muted,
+.rb-tray-empty,
+.rb-tray-fixed {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.rb-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rb-tray-item {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-card);
+}
+
+.rb-tray-item--hidden {
+  opacity: 0.6;
+}
+
+.rb-tray-item--over {
+  border-color: var(--accent);
+}
+
+.rb-tray-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.rb-tray-grip {
+  cursor: grab;
+  color: var(--text-muted);
+  user-select: none;
+  padding-top: 2px;
+}
+
+.rb-tray-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.rb-tray-name small {
+  color: var(--text-muted);
+}
+
+.rb-tray-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.rb-tray-show {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.rb-templates,
+.rb-template-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rb-template-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.rb-template-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rb-draft-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.rb-draft-status--conflict,
+.rb-draft-status--error {
+  color: var(--warning-text, var(--warning));
+}
+
+.rb-tray-flag {
+  margin: 6px 0 0;
+  color: var(--warning-text, var(--warning));
+  font-size: 12px;
+}
+
+.rb-tray-text {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.rb-tray-text label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.rb-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
+  overflow: auto;
+}
+
+.rb-status {
+  min-height: 1.4em;
+  color: var(--text-secondary);
+}
+
+.rb-preview > .btn {
+  align-self: flex-start;
+}
+
+.rb-preview-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 600px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+
+@media (max-width: 760px) {
+  .rb-body {
+    grid-template-columns: 1fr;
+  }
+
+  .rb-side {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}

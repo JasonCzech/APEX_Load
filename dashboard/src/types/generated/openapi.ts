@@ -2749,6 +2749,23 @@ export interface operations {
                 "current"?: Record<string, unknown>;
               }) | null;
             }) | null;
+            "breach_windows"?: ({
+              "basis"?: string;
+              "gap_count"?: number;
+              "interval_count"?: number;
+              "max_error_pct"?: (number) | null;
+              "p95_limit_ms"?: (number) | null;
+              "raw"?: Array<{
+                "end_ms"?: number;
+                "start_ms"?: number;
+              }>;
+              "sustained"?: Array<{
+                "end_ms"?: number;
+                "start_ms"?: number;
+              }>;
+              "sustained_metric"?: string;
+              "sustained_window_ms"?: number;
+            }) | null;
             "browser_authored_pages"?: ({
               "bindings"?: Array<({
                 "association"?: string;
@@ -6216,6 +6233,13 @@ export interface operations {
               "verified"?: boolean;
               "verified_at"?: string;
             }) | null;
+            "interval_scope"?: ({
+              "from"?: string;
+              "to"?: string;
+              "vuser_groups"?: Array<string>;
+              "vusers_max"?: (number) | null;
+              "vusers_min"?: (number) | null;
+            }) | null;
             "iterations"?: ({
               "identities"?: number;
               "identities_evicted"?: number;
@@ -6259,6 +6283,14 @@ export interface operations {
               "truncated"?: boolean;
               "untimed_iterations"?: number;
             }) | null;
+            "kpi_default"?: string;
+            "kpis"?: Record<string, {
+              "count"?: number;
+              "errors"?: number;
+              "kpis"?: Array<Record<string, unknown>>;
+              "label"?: string;
+              "population"?: string;
+            }>;
             "llm"?: ({
               "by_action"?: Record<string, ({
                 "cache_hit_rate_pct"?: number;
@@ -8195,6 +8227,7 @@ export interface operations {
               "response_time_sla_threshold_source"?: string;
               "result"?: string;
               "result_kind"?: string;
+              "result_status"?: string;
               "sla_ms"?: number;
               "volume"?: number;
             }>;
@@ -38864,7 +38897,12 @@ export interface operations {
       "query"?: {
         "comparison_id"?: string;
         "format"?: string;
+        "from"?: string;
         "population"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody: {
@@ -51427,6 +51465,129 @@ export interface operations {
         };
       };
       "502": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleCreateReportDefinition": {
+    parameters: {
+      "query"?: {
+        "project_id"?: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "auto"?: ({
+            "confluence"?: boolean;
+            "formats"?: Array<string>;
+            "on_run_end"?: boolean;
+          }) | null;
+          "base_profile"?: string;
+          "blocks"?: Array<{
+            "block"?: string;
+            "hidden"?: boolean;
+            "id"?: string;
+            "note"?: string;
+            "title"?: string;
+            "view"?: ({
+              "filter"?: string;
+              "graphs"?: Array<string>;
+              "mode"?: string;
+              "sort"?: ({
+                "dir"?: string;
+                "key"?: string;
+              }) | null;
+              "transactions"?: Array<string>;
+              "window"?: ({
+                "from_ms"?: number;
+                "mode"?: string;
+                "to_ms"?: number;
+              }) | null;
+            }) | null;
+          }>;
+          "id"?: string;
+          "name"?: string;
+          "population"?: string;
+          "schema_version"?: number;
+        };
+      };
+    };
+    responses: {
+      "201": {
+        content: {
+          "application/json": {
+            "created_at": string;
+            "definition": {
+              "auto"?: ({
+                "confluence": boolean;
+                "formats": Array<string>;
+                "on_run_end": boolean;
+              }) | null;
+              "base_profile": string;
+              "blocks": Array<{
+                "block": string;
+                "hidden"?: boolean;
+                "id": string;
+                "note"?: string;
+                "title"?: string;
+                "view"?: ({
+                  "filter"?: string;
+                  "graphs"?: Array<string>;
+                  "mode"?: string;
+                  "sort"?: (Record<string, unknown>) | null;
+                  "transactions"?: Array<string>;
+                  "window"?: (Record<string, unknown>) | null;
+                }) | null;
+              }>;
+              "id": string;
+              "name": string;
+              "population": string;
+              "schema_version": number;
+            };
+            "owner"?: string;
+            "project_id": string;
+            "revision": number;
+            "updated_at": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -67862,6 +68023,64 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleDeleteReportDefinition": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "query"?: {
+        "revision"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "deleted": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -97852,6 +98071,7 @@ export interface operations {
                 "title": string;
               }>;
               "narrative_population"?: string;
+              "narrative_population_version"?: number;
               "prepared_by": string;
               "profile": string;
               "section_comments": Record<string, string>;
@@ -97893,6 +98113,66 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetReportDraft": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "definition": ({
+              "base_profile": string;
+              "blocks": Array<{
+                "block": string;
+                "hidden"?: boolean;
+                "id": string;
+                "note"?: string;
+                "title"?: string;
+                "view"?: unknown;
+              }>;
+              "name": string;
+            }) | null;
+            "revision": number;
+            "unreadable"?: boolean;
+            "updated_at"?: (string) | null;
+            "updated_by"?: string;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -98023,12 +98303,13 @@ export interface operations {
       };
       "query"?: {
         "action"?: string;
-        "action_exact"?: string;
+        "action_exact"?: Array<string>;
         "baseline_id"?: string;
         "correlation_id"?: string;
         "dependency_target"?: string;
         "dependency_type"?: string;
         "error_contains"?: string;
+        "from"?: string;
         "group"?: string;
         "group_dimension"?: string;
         "group_value"?: string;
@@ -98055,7 +98336,11 @@ export interface operations {
         "time_from"?: string;
         "time_to"?: string;
         "time_to_exclusive"?: string;
+        "to"?: string;
         "trace_id"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;
@@ -98900,13 +99185,18 @@ export interface operations {
         "id": string;
       };
       "query"?: {
+        "from"?: string;
         "group"?: string;
         "limit"?: number;
-        "name"?: string;
+        "name"?: Array<string>;
         "offset"?: number;
         "population"?: string;
         "reason"?: string;
         "sort"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;
@@ -99270,9 +99560,14 @@ export interface operations {
       };
       "query"?: {
         "buckets"?: string;
+        "from"?: string;
         "group"?: string;
-        "name"?: string;
+        "name"?: Array<string>;
         "population"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;
@@ -102246,12 +102541,16 @@ export interface operations {
       };
       "query"?: {
         "comparison_id"?: string;
-        "definition"?: string;
         "download"?: boolean;
         "format"?: string;
+        "from"?: string;
         "include_release_trend"?: string;
         "population"?: string;
         "profile"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;
@@ -103335,6 +103634,23 @@ export interface operations {
                   "version": number;
                 };
               }) | null;
+            }) | null;
+            "breach_windows"?: ({
+              "basis": string;
+              "gap_count": number;
+              "interval_count": number;
+              "max_error_pct"?: (number) | null;
+              "p95_limit_ms"?: (number) | null;
+              "raw": Array<{
+                "end_ms": number;
+                "start_ms": number;
+              }>;
+              "sustained": Array<{
+                "end_ms": number;
+                "start_ms": number;
+              }>;
+              "sustained_metric": string;
+              "sustained_window_ms": number;
             }) | null;
             "browser_authored_pages"?: ({
               "bindings": Array<({
@@ -107269,6 +107585,13 @@ export interface operations {
               "verified": boolean;
               "verified_at": string;
             }) | null;
+            "interval_scope"?: ({
+              "from"?: string;
+              "to"?: string;
+              "vuser_groups"?: Array<string>;
+              "vusers_max"?: (number) | null;
+              "vusers_min"?: (number) | null;
+            }) | null;
             "iterations"?: ({
               "identities": number;
               "identities_evicted"?: number;
@@ -107312,6 +107635,22 @@ export interface operations {
               "truncated": boolean;
               "untimed_iterations"?: number;
             }) | null;
+            "kpi_default"?: string;
+            "kpis"?: Record<string, {
+              "count": number;
+              "errors": number;
+              "kpis": Array<{
+                "approximate"?: boolean;
+                "id": string;
+                "label": string;
+                "percentile_source"?: string;
+                "target"?: (number) | null;
+                "unit": string;
+                "value": (number) | null;
+              }>;
+              "label": string;
+              "population": string;
+            }>;
             "llm"?: ({
               "by_action"?: Record<string, ({
                 "cache_hit_rate_pct"?: number;
@@ -110754,6 +111093,7 @@ export interface operations {
               "response_time_sla_threshold_source"?: string;
               "result": string;
               "result_kind": string;
+              "result_status"?: string;
               "sla_ms"?: number;
               "volume": number;
             }>;
@@ -111626,12 +111966,13 @@ export interface operations {
       };
       "query"?: {
         "action"?: string;
-        "action_exact"?: string;
+        "action_exact"?: Array<string>;
         "correlation_id"?: string;
         "dependency_target"?: string;
         "dependency_type"?: string;
         "error_contains"?: string;
         "format"?: string;
+        "from"?: string;
         "group"?: string;
         "group_dimension"?: string;
         "group_value"?: string;
@@ -111658,7 +111999,11 @@ export interface operations {
         "time_from"?: string;
         "time_to"?: string;
         "time_to_exclusive"?: string;
+        "to"?: string;
         "trace_id"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;
@@ -128412,9 +128757,13 @@ export interface operations {
       };
       "query"?: {
         "comparison_id"?: string;
-        "definition"?: string;
+        "from"?: string;
         "population"?: string;
         "profile"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
       };
     };
     requestBody?: never;
@@ -142379,6 +142728,27 @@ export interface operations {
               "population": string;
               "schema_version": number;
             }>;
+            "template_limit": number;
+            "templates": Array<{
+              "created_at": string;
+              "definition": {
+                "auto"?: ({
+                  "confluence": boolean;
+                  "formats": Array<string>;
+                  "on_run_end": boolean;
+                }) | null;
+                "base_profile": string;
+                "blocks": Array<Record<string, unknown>>;
+                "id": string;
+                "name": string;
+                "population": string;
+                "schema_version": number;
+              };
+              "owner"?: string;
+              "project_id": string;
+              "revision": number;
+              "updated_at": string;
+            }>;
           };
         };
       };
@@ -142393,6 +142763,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -209596,6 +209971,7 @@ export interface operations {
                 "title": string;
               }>;
               "narrative_population"?: string;
+              "narrative_population_version"?: number;
               "prepared_by": string;
               "profile": string;
               "section_comments": Record<string, string>;
@@ -209613,6 +209989,99 @@ export interface operations {
               "id": string;
               "label": string;
             }>;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleSaveReportDraft": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "definition"?: {
+            "base_profile"?: string;
+            "blocks"?: Array<{
+              "block"?: string;
+              "hidden"?: boolean;
+              "id"?: string;
+              "note"?: string;
+              "title"?: string;
+              "view"?: unknown;
+            }>;
+            "name"?: string;
+          };
+          "expected_revision"?: number;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "definition": ({
+              "base_profile": string;
+              "blocks": Array<{
+                "block": string;
+                "hidden"?: boolean;
+                "id": string;
+                "note"?: string;
+                "title"?: string;
+                "view"?: unknown;
+              }>;
+              "name": string;
+            }) | null;
+            "revision": number;
+            "unreadable"?: boolean;
+            "updated_at"?: (string) | null;
+            "updated_by"?: string;
           };
         };
       };
@@ -247972,6 +248441,130 @@ export interface operations {
       };
     };
   };
+  "handleUpdateReportDefinition": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "definition"?: {
+            "auto"?: ({
+              "confluence"?: boolean;
+              "formats"?: Array<string>;
+              "on_run_end"?: boolean;
+            }) | null;
+            "base_profile"?: string;
+            "blocks"?: Array<{
+              "block"?: string;
+              "hidden"?: boolean;
+              "id"?: string;
+              "note"?: string;
+              "title"?: string;
+              "view"?: ({
+                "filter"?: string;
+                "graphs"?: Array<string>;
+                "mode"?: string;
+                "sort"?: (Record<string, unknown>) | null;
+                "transactions"?: Array<string>;
+                "window"?: (Record<string, unknown>) | null;
+              }) | null;
+            }>;
+            "id"?: string;
+            "name"?: string;
+            "population"?: string;
+            "schema_version"?: number;
+          };
+          "expected_revision"?: number;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "created_at": string;
+            "definition": {
+              "auto"?: ({
+                "confluence": boolean;
+                "formats": Array<string>;
+                "on_run_end": boolean;
+              }) | null;
+              "base_profile": string;
+              "blocks": Array<{
+                "block": string;
+                "hidden"?: boolean;
+                "id": string;
+                "note"?: string;
+                "title"?: string;
+                "view"?: ({
+                  "filter"?: string;
+                  "graphs"?: Array<string>;
+                  "mode"?: string;
+                  "sort"?: (Record<string, unknown>) | null;
+                  "transactions"?: Array<string>;
+                  "window"?: (Record<string, unknown>) | null;
+                }) | null;
+              }>;
+              "id": string;
+              "name": string;
+              "population": string;
+              "schema_version": number;
+            };
+            "owner"?: string;
+            "project_id": string;
+            "revision": number;
+            "updated_at": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleUpdateRepositoryCategory": {
     parameters: {
       "path": {
@@ -265630,6 +266223,11 @@ export interface paths {
   };
   "/api/v1/reports/definitions": {
     "get": operations["handleListReportDefinitions"];
+    "post": operations["handleCreateReportDefinition"];
+  };
+  "/api/v1/reports/definitions/{id}": {
+    "put": operations["handleUpdateReportDefinition"];
+    "delete": operations["handleDeleteReportDefinition"];
   };
   "/api/v1/reports/profiles": {
     "get": operations["handleListReportProfiles"];
@@ -266609,6 +267207,10 @@ export interface paths {
   };
   "/api/v1/tests/{id}/report/compose": {
     "post": operations["handleComposeTestReport"];
+  };
+  "/api/v1/tests/{id}/report/draft": {
+    "get": operations["handleGetReportDraft"];
+    "put": operations["handleSaveReportDraft"];
   };
   "/api/v1/tests/{id}/resume": {
     "post": operations["handleResumeTest"];

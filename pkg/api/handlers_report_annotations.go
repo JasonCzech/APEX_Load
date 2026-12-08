@@ -179,6 +179,15 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		UpdatedAt:           time.Now().UTC(),
 		UpdatedBy:           firstNonEmpty(actorDisplay, actorSubject),
 	}
+	// The population is recorded under EX5's meaning; an unchanged narrative
+	// keeps the meaning it was saved under.
+	switch {
+	case narrativePopulation == "":
+	case unchangedNarrative && previous != nil && narrativePopulation == previous.NarrativePopulation:
+		ann.NarrativePopulationVersion = previous.NarrativePopulationVersion
+	default:
+		ann.NarrativePopulationVersion = reportNarrativePopulationVersion
+	}
 	if _, err := marshalReportAnnotations(ann); err != nil {
 		if errors.Is(err, errReportAnnotationsTooLarge) {
 			writeError(w, http.StatusRequestEntityTooLarge, err.Error())

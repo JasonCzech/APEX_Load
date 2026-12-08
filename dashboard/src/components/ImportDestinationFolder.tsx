@@ -23,6 +23,8 @@ interface Props {
   suggestedName?: string
   /** Reports the resolved hierarchical label for the currently selected folder ID. */
   onSelectedLabelChange?: (label: string) => void
+  /** Compact layout for the right-rail Review & save companion panel. */
+  variant?: 'default' | 'rail'
 }
 
 type FolderCreationAccess = 'checking' | 'allowed' | 'denied' | 'unavailable'
@@ -37,7 +39,7 @@ const FOLDER_CREATION_DENIED_MESSAGE = 'Your current role can import scripts but
  * creation is an administrative operation and is therefore exposed only after
  * effective access confirms manage_projects.
  */
-export default function ImportDestinationFolder({ projectId, value, onChange, disabled = false, onOperationBusyChange, suggestedName = '', onSelectedLabelChange }: Props) {
+export default function ImportDestinationFolder({ projectId, value, onChange, disabled = false, onOperationBusyChange, suggestedName = '', onSelectedLabelChange, variant = 'default' }: Props) {
   const api = useApi()
   const [folders, setFolders] = useState<Folder[]>([])
   const [foldersLoadedForProject, setFoldersLoadedForProject] = useState('')
@@ -48,6 +50,7 @@ export default function ImportDestinationFolder({ projectId, value, onChange, di
   // null until the operator types a name: the source's name is offered then.
   const [typedFolderName, setTypedFolderName] = useState<string | null>(null)
   const [creatingFolder, setCreatingFolder] = useState(false)
+  const [createExpanded, setCreateExpanded] = useState(false)
   const [createError, setCreateError] = useState('')
   const [notice, setNotice] = useState('')
   const previousProjectIdRef = useRef(projectId)
@@ -180,6 +183,7 @@ export default function ImportDestinationFolder({ projectId, value, onChange, di
       setFoldersLoadedForProject(sourceProjectId)
       onChange(created.id)
       setTypedFolderName(null)
+      setCreateExpanded(false)
       setNotice(`Created and selected script folder “${created.name}”.`)
     } catch (cause) {
       if (projectScopeRef.current !== sourceProjectScope) return
@@ -194,16 +198,34 @@ export default function ImportDestinationFolder({ projectId, value, onChange, di
     }
   }
 
+  const isRail = variant === 'rail'
+  const showCreateForm = !isRail || createExpanded || Boolean(createError) || creatingFolder
+
   return (
-    <section className="import-destination-folder" aria-labelledby={titleId}>
+    <section className={`import-destination-folder${isRail ? ' import-destination-folder-rail' : ''}`} aria-labelledby={titleId}>
       <div className="import-destination-folder-heading">
-        <div>
-          <h3 id={titleId}>Save destination</h3>
-          <p>Choose where the imported scripts will appear in this project.</p>
+        <div className="import-destination-folder-title-row">
+          <h3 id={titleId}>{isRail ? 'Save destination' : 'Save destination'}</h3>
+          {!isRail && <p>Choose where the imported scripts will appear in this project.</p>}
+          {isRail && projectId && folderCreationAccess === 'allowed' && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm import-destination-new-toggle"
+              aria-expanded={showCreateForm}
+              disabled={disabled || creatingFolder}
+              onClick={() => {
+                setCreateExpanded(current => !current)
+                setCreateError('')
+              }}
+            >
+              {showCreateForm ? 'Hide new folder' : '+ New folder'}
+            </button>
+          )}
         </div>
-        <label>
+        <label data-help-topic="import.destination_folder">
           <span>Destination folder</span>
           <select
+            className="settings-input"
             value={value}
             disabled={!projectId || disabled || creatingFolder}
             onChange={event => {
@@ -232,16 +254,16 @@ export default function ImportDestinationFolder({ projectId, value, onChange, di
             ? 'Loading script folders… Project root remains the default destination.'
             : options.length === 0 && !loadError
               ? folderCreationAccess === 'allowed'
-                ? 'No script folders exist in this project yet. Imports will save to Project root, or create a folder below.'
+                ? (isRail ? 'No script folders yet. Saving to Project root.' : 'No script folders exist in this project yet. Imports will save to Project root, or create a folder below.')
                 : 'No script folders exist in this project. Imports will save to Project root.'
               : value
                 ? 'Imported scripts will be saved in the selected script folder.'
                 : 'Imported scripts will be saved at Project root.'}
       </p>
 
-      {projectId && folderCreationAccess === 'allowed' && (
+      {projectId && folderCreationAccess === 'allowed' && showCreateForm && (
         <div className="import-destination-folder-create">
-          <label>
+          <label data-help-topic="import.destination_folder">
             <span>New script folder name</span>
             <input
               className="settings-input"

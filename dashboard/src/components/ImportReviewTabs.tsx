@@ -65,13 +65,15 @@ export function ImportReviewTabList<T extends string = ImportReviewTab>({
   </TabList>
 }
 
-export default function ImportReviewTabs({ active, onChange, counts = {}, visibleTabs, idPrefix, children }: {
+export default function ImportReviewTabs({ active, onChange, counts = {}, visibleTabs, idPrefix, actions, children }: {
   active: ImportReviewTab
   onChange: (tab: ImportReviewTab) => void
   counts?: Partial<Record<ImportReviewTab, number>>
   visibleTabs?: readonly ImportReviewTab[]
   /** Stable ids (`<prefix>-tab-<tab>`, `<prefix>-panel`) for links that focus a tab. */
   idPrefix?: string
+  /** Optional primary/secondary CTAs rendered inline on the right of the sticky tab bar. */
+  actions?: ReactNode
   children: ReactNode
 }) {
   const generatedId = useId()
@@ -83,14 +85,17 @@ export default function ImportReviewTabs({ active, onChange, counts = {}, visibl
     if (resolvedActive && resolvedActive !== active) onChange(resolvedActive)
   }, [active, onChange, resolvedActive])
   return <div className="import-review-layout">
-    <ImportReviewTabList
-      tabs={tabs}
-      active={resolvedActive ?? active}
-      onChange={onChange}
-      counts={counts}
-      tabId={tabId}
-      panelId={panelId}
-    />
+    <div className={`import-review-topbar${actions ? ' has-actions' : ''}`}>
+      <ImportReviewTabList
+        tabs={tabs}
+        active={resolvedActive ?? active}
+        onChange={onChange}
+        counts={counts}
+        tabId={tabId}
+        panelId={panelId}
+      />
+      {actions && <div className="import-review-topbar-actions">{actions}</div>}
+    </div>
     <div role="tabpanel" id={panelId} aria-labelledby={resolvedActive ? tabId(resolvedActive) : undefined} className="import-review-panel">{children}</div>
   </div>
 }

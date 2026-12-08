@@ -177,7 +177,7 @@ export default function ParameterAllocationPreview({
 
   return (
     <section className="parameter-info-group parameter-allocation-preview" aria-label="Row allocation">
-      <h5 className="parameter-info-group-title">Row allocation</h5>
+      <h4 className="parameter-info-group-title">Row allocation</h4>
       <p>
         Each VUser reserves its own {isCounter ? 'number block' : 'rows'} for the whole run. Enter
         a planned VUser count to check capacity.

@@ -305,14 +305,15 @@ export function metricSlaResultsFromManifest(manifest: Pick<RunArchiveManifest, 
 }
 
 /** The report's list when the controller attached one, otherwise the manifest projection. */
-export function metricSlaResultsForReport(report: Pick<RunArchiveReport, 'metric_sla_results' | 'manifest'> | null | undefined): MetricSLAResult[] {
+export function metricSlaResultsForReport(report: Pick<RunArchiveReport, 'interval_scope' | 'metric_sla_results' | 'manifest'> | null | undefined): MetricSLAResult[] {
   if (!report) return []
   if (report.metric_sla_results) return report.metric_sla_results
+  if (report.interval_scope) return []
   return metricSlaResultsFromManifest(report.manifest)
 }
 
 /** The SLAs that judged a finished run: every result's SLA except the ones that did not apply. */
-export function judgedMetricSlasForReport(report: Pick<RunArchiveReport, 'metric_sla_results' | 'manifest'> | null | undefined): ResolvedMetricSLA[] {
+export function judgedMetricSlasForReport(report: Pick<RunArchiveReport, 'interval_scope' | 'metric_sla_results' | 'manifest'> | null | undefined): ResolvedMetricSLA[] {
   return metricSlaResultsForReport(report)
     .filter(result => normalizeMetricSlaStatus(result.status) !== 'not_applicable')
     .map(result => result.sla)

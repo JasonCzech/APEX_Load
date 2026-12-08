@@ -8,9 +8,9 @@ export default function CaptureArchiveSummary({ report }: { report: RunArchiveRe
     <dl className="manifest-definition-grid">
       {(['elk', 'dynatrace'] as const).map(provider => {
         const label = provider === 'elk' ? 'Elastic' : 'Dynatrace'
-        const selected = report.manifest.provenance?.[`${provider}_capture`]
+        const selected = report.manifest?.provenance?.[`${provider}_capture`]
         const samples = provider === 'elk' ? report.elk_samples : report.dynatrace_evidence
-        const artifacts = report.manifest.artifacts?.filter(a => a.name.includes(provider)) || []
+        const artifacts = report.manifest?.artifacts?.filter(a => a.name.includes(provider)) || []
         const unavailable = report.integrity?.artifacts?.some(a => a.name.includes(provider) && ['missing', 'mismatch', 'unverifiable'].includes(a.status))
         const state = unavailable ? 'Evidence unavailable or integrity check failed' : samples?.length ? `${samples.length} retained evidence records` : selected ? 'Capture selected; no evidence records returned in this report' : 'Capture not recorded for this run (disabled or older archive)'
         return (

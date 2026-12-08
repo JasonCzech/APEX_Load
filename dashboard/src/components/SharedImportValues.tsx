@@ -3,6 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 
 import { useApi } from '../hooks/useApi'
+import { useImportReviewRailHost } from './importRightRailState'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import type { SharedDataPool } from '../types/dataPools'
 import {
@@ -186,6 +187,7 @@ export default function SharedImportValues({
 }: Props) {
   const headingId = useId()
   const api = useApi()
+  const railHost = useImportReviewRailHost()
   const candidates = useMemo(() => (sharedValues.candidates ?? []).filter(candidate => !guided || candidate.kind !== 'source_variable'), [sharedValues.candidates, guided])
   const [values, setValues] = useState<Record<string, string>>(() => initialValues(candidates))
   const [selected, setSelected] = useState<Record<string, boolean>>(initialSelection)
@@ -491,8 +493,11 @@ export default function SharedImportValues({
       ))}
 
       {(guided || groupRequirements) && <div className="import-review-toolbar"><label>{guided ? 'Find optional value' : 'Find value'}<input type="search" autoComplete="off" value={search} onChange={e => setSearch(e.target.value)} /></label></div>}
-      {(groupRequirements ? ['Required runtime inputs', 'Optional substitutions'] : guided ? ['Environment overrides', 'Advanced repeated values'] : ['Values']).map(group => <details key={group} open={groupRequirements ? (group === 'Required runtime inputs' ? hasRequiredInputs : !hasRequiredInputs) || !!search : !guided || group === 'Environment overrides' || !!search}><summary>{group}</summary><ul className="shared-values-list">
-        {candidates.filter(candidate => (!groupRequirements || (group === 'Required runtime inputs') === (candidate.kind === 'source_variable')) && (!guided || (group === 'Environment overrides') === (candidate.targets_base_url || candidate.name === 'base_url' || candidate.name.toLowerCase() === 'origin')) && (!search || candidate.name.toLowerCase().includes(search.toLowerCase()))).map(candidate => {
+      {(groupRequirements ? ['Required runtime inputs', 'Optional substitutions'] : guided ? ['Environment overrides', 'Advanced repeated values'] : ['Values']).map(group => {
+        const groupCandidates = candidates.filter(candidate => (!groupRequirements || (group === 'Required runtime inputs') === (candidate.kind === 'source_variable')) && (!guided || (group === 'Environment overrides') === (candidate.targets_base_url || candidate.name === 'base_url' || candidate.name.toLowerCase() === 'origin')) && (!search || candidate.name.toLowerCase().includes(search.toLowerCase())))
+        if (railHost.hosted && groupCandidates.length === 0) return null
+        return <details key={group} open={groupRequirements ? (group === 'Required runtime inputs' ? hasRequiredInputs : !hasRequiredInputs) || !!search : !guided || group === 'Environment overrides' || !!search}><summary>{group}</summary><ul className="shared-values-list">
+        {groupCandidates.map(candidate => {
           const inputId = `shared-value-${candidate.id}`
           const nameError = nameErrors.get(candidate.id)
           return (
@@ -504,7 +509,7 @@ export default function SharedImportValues({
                 </span>
                 <span className="shared-values-reach">{reachLabel(candidate)}</span>
               </div>
-              {candidate.rationale && <p className="shared-values-rationale">{guided ? 'Only detected occurrences are eligible for this substitution.' : candidate.rationale}</p>}{guided && <details><summary>Affected scripts</summary><ul>{(candidate.script_names || []).map(name => <li key={name}>{name}</li>)}</ul><p>Exact request changes are returned after applying. The import does not expose individual request paths for these suggestions.</p></details>}
+              {candidate.rationale && <p className="shared-values-rationale">{guided ? 'Only detected occurrences are eligible for this substitution.' : candidate.rationale}</p>}{guided && (candidate.script_names?.length ?? 0) > 1 && <details><summary>Affected scripts ({candidate.script_names!.length})</summary><ul>{(candidate.script_names || []).map(name => <li key={name}>{name}</li>)}</ul><p>Exact request changes are returned after applying. The import does not expose individual request paths for these suggestions.</p></details>}
               {bindable && candidate.kind === 'source_variable' ? (
                 <>
                   <ImportInputSupply
@@ -555,7 +560,8 @@ export default function SharedImportValues({
             </li>
           )
         })}
-      </ul></details>)}
+      </ul></details>
+      })}
       {guided && reviewing && <section aria-label="Substitution preview"><h4>Review selected substitutions</h4><p>Only the detected occurrences will change.</p><ul>{editable.filter(c => selectedIds.includes(c.id)).map(c => <li key={c.id}><strong>{c.name}</strong> · {reachLabel(c)}<p>Before: <code>{c.current_value ? '[existing value]' : '[empty]'}</code> → After: <code>[replacement supplied]</code></p></li>)}</ul></section>}
       <div className="shared-values-actions">
         {collectOnly ? (

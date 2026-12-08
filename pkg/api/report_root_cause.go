@@ -281,6 +281,41 @@ func (s *Server) attachRootCause(report *RunArchiveReport) {
 	report.RootCauseView = &view
 }
 
+// attachRootCauseApplies records whether the run's rca section renders
+// (EX5.4): when the project's root-cause gate is on (the page presents or
+// computes analyses) or the run has a saved, completed analysis. Otherwise
+// the export lists the section under "Not captured", as the page says
+// root-cause analysis is not enabled. Without a store it is left unknown.
+func (s *Server) attachRootCauseApplies(report *RunArchiveReport) {
+	if s == nil || s.store == nil || report == nil || report.Manifest == nil {
+		return
+	}
+	project := normalizeProjectID(report.Manifest.Provenance.ProjectID)
+	gates := projectAnalysisGates(s.store, project)
+	applies := gates.RootCause.Present || gates.RootCause.Enabled
+	if !applies {
+		if store, ok := s.store.(storage.RCAStore); ok {
+			if testID := strings.TrimSpace(report.Manifest.TestID); testID != "" {
+				latest, err := store.LatestCompletedRCAAnalysis(project, testID)
+				if err != nil {
+					// A read that failed says nothing either way: the
+					// section stays, as it does without a store.
+					slog.Warn("archive report: saved root-cause analyses unavailable", "test", testID, "err", err)
+					return
+				}
+				applies = latest != nil
+			}
+		}
+	}
+	report.RootCauseApplies = &applies
+}
+
+// reportRootCauseApplies is the rca section's applicability: unknown counts
+// as applying, so a render without a store keeps the section.
+func reportRootCauseApplies(d *runArchiveHTMLReportData) bool {
+	return d == nil || d.Report == nil || d.Report.RootCauseApplies == nil || *d.Report.RootCauseApplies
+}
+
 // latestRootCauseV2 reads the run's latest completed v2 assessment: nil
 // without an error when none completed.
 func (s *Server) latestRootCauseV2(project, testID string) (*ReportRootCause, error) {

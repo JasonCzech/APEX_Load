@@ -130,11 +130,21 @@ describe('ScriptRuntimeSettingsTransactionSlaSection', () => {
     })
 
     const defaultInput = host.querySelector<HTMLInputElement>('[data-catalog-path="config.transaction_sla.default_threshold_ms"]')!
+    expect(defaultInput.closest('label')?.querySelector('span')?.textContent).toContain('(ms)')
+    expect(defaultInput.value).toBe('2000')
+    expect(defaultInput.closest('label')?.querySelector('[data-duration-hint]')?.textContent).toBe('2 s')
     act(() => { defaultInput.focus() })
     act(() => setInputValue(defaultInput, '-5'))
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('greater than 0 seconds')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('greater than 0 ms')
     act(() => { defaultInput.blur() })
     expect(onUpdateField).not.toHaveBeenCalled()
+
+    act(() => { defaultInput.focus() })
+    act(() => setInputValue(defaultInput, '1500'))
+    act(() => { defaultInput.blur() })
+    expect(onUpdateField).toHaveBeenLastCalledWith('config.transaction_sla', expect.objectContaining({
+      default_threshold_ms: 1500,
+    }))
 
     // Fractional Must meet (%) in (0, 0.1) is valid per Go/TS bounds.
     const defaultPctInput = host.querySelector<HTMLInputElement>('[data-catalog-path="config.transaction_sla.default_required_met_pct"]')!

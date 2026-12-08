@@ -574,9 +574,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 17px;
-  height: 17px;
-  min-height: 0;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
@@ -599,6 +600,20 @@
 .ux-field-help-tip:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+.ux-dialog-layer .ux-field-help-tip,
+[aria-modal='true'] .ux-field-help-tip {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.settings-right-rail .related-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
 }
 
 .ux-field-help-panel {

@@ -620,5 +620,45 @@ describe('MonitoringCollectorsCard', () => {
 			expect(container.querySelector(`button[aria-label="Rotate token for collector ${label}"]`)).toBeTruthy()
 			expect(container.querySelector(`button[aria-label="Delete collector ${label}"]`)).toBeTruthy()
 		}
+		expect(container.querySelector('.pp-list[role="region"][tabindex="0"][aria-label="Registered monitoring collectors"]')).toBeTruthy()
+	})
+
+	it('renders without inline accordions, pre-selects requestedCreatePack, and includes env setup block in token reveal', async () => {
+		collectorsApiMock.listCollectors.mockResolvedValue({ collectors: [], count: 0 })
+		collectorsApiMock.createCollector.mockResolvedValue({
+			collector: collector({ id: 'col-cw', name: 'cw-collector', allowed_metric_packs: ['cloudwatch'] }),
+			token: 'secret-token-123',
+		})
+
+		await act(async () => {
+			root.render(
+				<MonitoringCollectorsCard
+					projectId="proj-a"
+					canManage
+					requestedCreatePack={{ pack: 'cloudwatch', nonce: 1 }}
+				/>,
+			)
+		})
+		await flush()
+
+		expect(container.querySelectorAll('details')).toHaveLength(0)
+		const dialog = container.querySelector<HTMLElement>('[role="dialog"][aria-labelledby="collector-create-dialog-title"]')
+		expect(dialog).not.toBeNull()
+		expect(dialog?.querySelector<HTMLInputElement>('input[placeholder="linux-hosts"]')?.value).toBe('cloudwatch')
+
+		const nameInput = dialog?.querySelector<HTMLInputElement>('input[placeholder="e.g. edge-eu-collector"]')
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(nameInput, 'cw-collector')
+			nameInput?.dispatchEvent(new Event('input', { bubbles: true }))
+		})
+		await act(async () => {
+			dialog?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click()
+		})
+		await flush()
+
+		const tokenEnv = container.querySelector('.pp-token-env')?.textContent
+		expect(tokenEnv).toContain('APEXLOAD_COLLECTOR_ID=col-cw')
+		expect(tokenEnv).toContain('APEXLOAD_COLLECTOR_TOKEN=secret-token-123')
+		expect(tokenEnv).toContain('APEXLOAD_COLLECTOR_PACKS=cloudwatch')
 	})
 })

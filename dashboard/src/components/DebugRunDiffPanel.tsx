@@ -243,6 +243,7 @@ export function DebugRunDiffPanel({
           <select
             id={`${baseId}-baseline`}
             value={baseline.id}
+            title={baseline.label}
             onChange={e => {
               const nextId = e.target.value
               if (nextId.startsWith('saved:')) {
@@ -257,6 +258,7 @@ export function DebugRunDiffPanel({
           <select
             id={`${baseId}-compare`}
             value={compare.id}
+            title={compare.label}
             onChange={e => {
               const nextId = e.target.value
               if (nextId.startsWith('saved:')) {

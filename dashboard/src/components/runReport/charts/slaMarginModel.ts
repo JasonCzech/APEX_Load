@@ -93,10 +93,10 @@ export function slaMarginRows(report: RunArchiveReport | null | undefined, colla
     if (!row) continue
     const observed = row.volume > 0 && slaRowStatusKind(row) !== 'not_observed'
     if (row.has_sla && typeof row.sla_ms === 'number' && row.sla_ms > 0) {
-      // The margin comes from the P95 itself: the server's limit_pct is rounded, so 800.3 ms of 800 would read "0% under".
+      // The margin comes from the P95 itself, over the limit at full precision: 800.3 ms of 800 reads as over, not "0% under".
       const pct = !observed ? null : ratioPct(row.p95_ms, row.sla_ms)
-      // Near-limit reads the server's rounded percentage, as its label does (89.96% is 90% everywhere).
-      const shownPct = pct === null ? null : typeof row.limit_pct === 'number' ? row.limit_pct : Math.round(pct * 10) / 10
+      // Near-limit reads the server's one percentage (P95 × 100 / limit, unrounded), as its label does.
+      const shownPct = pct === null ? null : typeof row.limit_pct === 'number' ? row.limit_pct : row.p95_ms * 100 / row.sla_ms
       // The verdict compares the P95 with the limit, never the rounded percentage.
       const kind: SlaStatusKind = shownPct === null ? 'not_observed' : row.p95_ms > row.sla_ms ? 'fail' : shownPct >= NEAR_LIMIT_PCT ? 'warn' : 'pass'
       rows.push({

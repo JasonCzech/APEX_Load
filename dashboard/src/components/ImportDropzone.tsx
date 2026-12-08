@@ -17,6 +17,9 @@ interface Props {
   onFile: (file: File | null) => boolean | void | Promise<unknown>
   // Optional 2-file handler (e.g. primary + comparison HAR captures dropped or picked together).
   onPairFiles?: (primary: File, secondary: File) => boolean | void
+  /** Optional multi-file picker/drop handler (e.g. Oracle E-Business Review supporting files). */
+  multiple?: boolean
+  onFiles?: (files: FileList | readonly File[]) => boolean | void | Promise<unknown>
   dropHint: string
   // Optional validation: return an error message to reject the dropped file.
   validate?: (file: File) => string | null
@@ -38,7 +41,7 @@ interface Props {
 // drops (which carry real absolute paths via Wails OnFileDrop), reconstructing a
 // File for the existing upload path. In the browser it uses the standard
 // <input type=file> + HTML5 drag-drop.
-export default function ImportDropzone({ accept, file, onFile, onPairFiles, dropHint, validate, onError, disabled = false, workingLabel }: Props) {
+export default function ImportDropzone({ accept, file, onFile, onPairFiles, multiple = false, onFiles, dropHint, validate, onError, disabled = false, workingLabel }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
   const zoneRef = useRef<HTMLDivElement>(null)
   const disabledRef = useRef(disabled)
@@ -86,9 +89,25 @@ export default function ImportDropzone({ accept, file, onFile, onPairFiles, drop
     return accepted
   }, [validate, onError, onFile])
 
-  const acceptFiles = useCallback((incoming: ArrayLike<File> | null | undefined): string | null => {
+  const acceptFiles = useCallback((incoming: ArrayLike<File> | FileList | null | undefined): string | null => {
     if (disabledRef.current || !incoming || incoming.length === 0) return null
     setMultiFileNotice('')
+    if (onFiles) {
+      const list = Array.from(incoming)
+      if (validate) {
+        for (const candidate of list) {
+          const err = validate(candidate)
+          if (err) {
+            onError?.(err)
+            return null
+          }
+        }
+      }
+      onError?.('')
+      const accepted = onFiles('item' in incoming ? incoming : list)
+      if (accepted === false) return null
+      return list.length === 1 ? `Added ${list[0].name}` : `Added ${list.length} files`
+    }
     if (incoming.length > 1 && onPairFiles) {
       if (incoming.length > 2) {
         onError?.('Drop at most two HAR captures (primary and comparison).')
@@ -119,7 +138,7 @@ export default function ImportDropzone({ accept, file, onFile, onPairFiles, drop
       return `Added ${incoming[0].name}`
     }
     return null
-  }, [acceptFile, onError, onPairFiles, validate])
+  }, [acceptFile, onError, onFiles, onPairFiles, validate])
 
   const finishAcceptFeedback = useCallback((files: ArrayLike<File> | null | undefined) => {
     const label = acceptFiles(files)
@@ -150,7 +169,7 @@ export default function ImportDropzone({ accept, file, onFile, onPairFiles, drop
   const handleBrowse = useCallback(() => {
     if (disabledRef.current) return
     if (nativeDialogs) {
-      const picked = onPairFiles ? pickFilesViaBridge(accept, true) : pickFilesViaBridge(accept)
+      const picked = (onPairFiles || multiple) ? pickFilesViaBridge(accept, true) : pickFilesViaBridge(accept)
       void picked.then(files => {
         if (files.length > 0) {
           acceptFiles(files)
@@ -165,7 +184,7 @@ export default function ImportDropzone({ accept, file, onFile, onPairFiles, drop
       return
     }
     inputRef.current?.click()
-  }, [nativeDialogs, accept, acceptFiles, onError, onPairFiles])
+  }, [nativeDialogs, accept, acceptFiles, multiple, onError, onPairFiles])
 
   const handleDrop = (event: DragEvent) => {
     event.preventDefault()
@@ -226,7 +245,7 @@ export default function ImportDropzone({ accept, file, onFile, onPairFiles, drop
           ref={inputRef}
           type="file"
           accept={accept}
-          multiple={Boolean(onPairFiles)}
+          multiple={Boolean(onPairFiles || multiple)}
           disabled={disabled}
           onClick={event => event.stopPropagation()}
           onChange={event => {

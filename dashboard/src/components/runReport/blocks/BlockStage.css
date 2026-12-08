@@ -1,0 +1,19 @@
+/* The off-screen stage a report block is drawn in for capture (BlockStage). */
+.report-block-stage {
+  position: fixed;
+  top: 0;
+  left: -20000px;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: #ffffff;
+  color: var(--text-primary);
+  font-family: var(--font-sans, inherit);
+}
+
+.report-block-stage *,
+.report-block-stage *::before,
+.report-block-stage *::after {
+  animation: none !important;
+  transition: none !important;
+}

@@ -6,7 +6,7 @@ import { emptyDynatraceSelection, type DynatraceOperation, type DynatraceSelecti
 import { settingsHref } from './settingsNavigation'
 
 const list = (value: string) => value.split(/[\s,]+/).filter(Boolean)
-export default function DynatraceSourceFields({ projectId, source, onChange }: { projectId: string; source: MonitorSource; onChange: (source: MonitorSource) => void }) {
+export default function DynatraceSourceFields({ projectId, source, currentHash, onChange }: { projectId: string; source: MonitorSource; currentHash?: string; onChange: (source: MonitorSource) => void }) {
   const api = useDynatraceConnectionsApi()
   const [connections, setConnections] = useState<DynatraceConnection[]>([])
   const [error, setError] = useState('')
@@ -40,7 +40,10 @@ export default function DynatraceSourceFields({ projectId, source, onChange }: {
       const connection = connections.find(item => item.id === event.target.value)
       onChange({ ...source, connection_id: event.target.value, executor_mode: connection?.collection_mode || 'direct', collector_id: connection?.collector_agent_id || '', interval_seconds: 60, dynatrace: { ...selection, project_id: projectId } })
     }}><option value="">Select a saved connection</option>{source.connection_id && !connections.some(item => item.id === source.connection_id) && <option value={source.connection_id}>Selected connection unavailable — review required</option>}{connections.map(connection => <option key={connection.id} value={connection.id} disabled={!connection.revision || connection.verified_revision !== connection.revision}>{connection.name}{!connection.revision || connection.verified_revision !== connection.revision ? ' · unverified revision' : ''}</option>)}</select></label>
-    <p>Collection location: {source.executor_mode === 'collector' ? `Assigned collector ${source.collector_id}` : 'Direct from controller'}. The saved connection controls execution, credentials and Grail scan budgets. <a href={settingsHref('dynatrace-capture')}>Manage and discover Dynatrace connections</a></p>
+    <p>Collection location: {source.executor_mode === 'collector' ? `Assigned collector ${source.collector_id}` : 'Direct from controller'}. The saved connection controls execution, credentials and Grail scan budgets.</p>
+    <div className="monitor-inline-link-row">
+      <a className="related-link" href={settingsHref('dynatrace-capture', currentHash)}>Manage and discover Dynatrace connections</a>
+    </div>
     <label>Problems/events/topology entity selector<input disabled={selection.topology_mode === 'smartscape'} value={selection.entity_selector || ''} placeholder="type(SERVICE)" onChange={event => change({ ...selection, entity_selector: event.target.value })} /></label>
     <p>This selector scopes Classic problems, events and topology. Set each metric's entity selector independently; Grail queries use their own approved entity fields and IDs. Entity and time selection includes all matching activity. Metrics retain buckets, dimensions and descriptor units.</p>
     <fieldset><legend>Classic metric selections</legend>{selection.metrics.map((metric, index) => {

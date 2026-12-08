@@ -61,10 +61,11 @@ import { apiFetch, request, requestWithResponse } from '../apiClient'
 import { withCallOptions, type ApiCallOptions } from './requestOptions'
 
 type ArchiveTransactionsParams = {
-  population?: 'action' | 'transaction' | 'unknown'
+  population?: 'action' | 'transaction' | 'unknown' | 'script'
   limit?: number
   offset?: number
   action?: string
+  action_exact?: string | readonly string[]
   soap_operation?: string
   group?: string
 	region?: string
@@ -74,8 +75,13 @@ type ArchiveTransactionsParams = {
 	phase?: string
 	has_detail?: boolean
   success?: boolean
+  from?: string
+  to?: string
   time_from?: string
   time_to?: string
+  vusers_min?: number
+  vusers_max?: number
+  vuser_group?: readonly string[]
   status?: string
   min_duration_ms?: number
   max_duration_ms?: number
@@ -325,7 +331,36 @@ type ArchiveAnalysisParams = ArchiveTransactionsParams & {
   baseline_id?: string
 }
 
-function buildQuery(params?: Record<string, string | number | boolean | string[] | undefined>) {
+type ReportDownloadScopeOptions = ApiCallOptions & {
+  comparisonId?: string
+  population?: 'action' | 'transaction' | 'unknown' | 'script'
+  from?: string
+  to?: string
+  vusersMin?: number
+  vusersMax?: number
+  vuserGroups?: readonly string[]
+}
+
+function buildReportQuery(profile: string, options?: ReportDownloadScopeOptions, format?: string) {
+  return buildQuery(
+    {
+      format,
+      profile: profile || undefined,
+      comparison_id: options?.comparisonId || undefined,
+      population: options?.population,
+      from: options?.from || undefined,
+      to: options?.to || undefined,
+      vusers_min: options?.vusersMin,
+      vusers_max: options?.vusersMax,
+    },
+    { vuser_group: options?.vuserGroups },
+  )
+}
+
+function buildQuery(
+  params?: Record<string, string | number | boolean | string[] | undefined>,
+  repeated?: Record<string, readonly string[] | undefined>,
+) {
   const query = new URLSearchParams()
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -338,8 +373,61 @@ function buildQuery(params?: Record<string, string | number | boolean | string[]
     query.set(key, String(value))
   })
 
+  Object.entries(repeated || {}).forEach(([key, values]) => {
+    if (!values || values.length === 0) return
+    for (const item of values) {
+      if (item !== undefined && item !== '') {
+        query.append(key, item)
+      }
+    }
+  })
+
   const suffix = query.toString()
   return suffix ? `?${suffix}` : ''
+}
+
+function buildArchiveTransactionQuery(params?: ArchiveAnalysisParams) {
+  const actionExactList = Array.isArray(params?.action_exact)
+    ? params.action_exact
+    : typeof params?.action_exact === 'string' && params.action_exact
+      ? [params.action_exact]
+      : undefined
+  return buildQuery(
+    {
+      baseline_id: params?.baseline_id,
+      limit: params?.limit,
+      offset: params?.offset,
+      action: params?.action,
+      population: params?.population,
+      region: params?.region,
+      network_profile: params?.network_profile,
+      source_transaction: params?.source_transaction,
+      hierarchy: params?.hierarchy,
+      phase: params?.phase,
+      has_detail: params?.has_detail,
+      soap_operation: params?.soap_operation,
+      group: params?.group,
+      success: params?.success,
+      from: params?.from,
+      to: params?.to,
+      time_from: params?.time_from,
+      time_to: params?.time_to,
+      vusers_min: params?.vusers_min,
+      vusers_max: params?.vusers_max,
+      status: params?.status,
+      min_duration_ms: params?.min_duration_ms,
+      max_duration_ms: params?.max_duration_ms,
+      min_bytes: params?.min_bytes,
+      max_bytes: params?.max_bytes,
+      error_contains: params?.error_contains,
+      sort_by: params?.sort_by,
+      sort_dir: params?.sort_dir,
+    },
+    {
+      action_exact: actionExactList,
+      vuser_group: params?.vuser_group,
+    },
+  )
 }
 
 async function fetchBlob(path: string, options?: ApiCallOptions): Promise<Blob> {
@@ -660,31 +748,7 @@ export function useTestApi() {
 
   const getTestArchiveTransactions = useCallback(
     (id: string, params?: ArchiveTransactionsParams, options?: ApiCallOptions) => {
-      const suffix = buildQuery({
-        limit: params?.limit,
-        offset: params?.offset,
-        action: params?.action,
-        population: params?.population,
-        region: params?.region,
-        network_profile: params?.network_profile,
-        source_transaction: params?.source_transaction,
-        hierarchy: params?.hierarchy,
-        phase: params?.phase,
-        has_detail: params?.has_detail,
-        soap_operation: params?.soap_operation,
-        group: params?.group,
-        success: params?.success,
-        time_from: params?.time_from,
-        time_to: params?.time_to,
-        status: params?.status,
-        min_duration_ms: params?.min_duration_ms,
-        max_duration_ms: params?.max_duration_ms,
-        min_bytes: params?.min_bytes,
-        max_bytes: params?.max_bytes,
-        error_contains: params?.error_contains,
-        sort_by: params?.sort_by,
-        sort_dir: params?.sort_dir,
-      })
+      const suffix = buildArchiveTransactionQuery(params)
       return request<ArchiveTransactionsResponse>(`/tests/${id}/archive/transactions${suffix}`, withCallOptions(undefined, options))
     },
     [],
@@ -712,7 +776,35 @@ export function useTestApi() {
     [],
   )
 
-  const getTestArchiveReport = useCallback((id: string, options?: ApiCallOptions & { includeReleaseTrend?: boolean; comparisonId?: string }) => request<RunArchiveReport>(`/tests/${id}/archive/report${buildQuery({ include_release_trend: options?.includeReleaseTrend, comparison_id: options?.comparisonId })}`, withCallOptions(undefined, options)), [])
+  const getTestArchiveReport = useCallback(
+    (
+      id: string,
+      options?: ApiCallOptions & {
+        includeReleaseTrend?: boolean
+        comparisonId?: string
+        from?: string
+        to?: string
+        vusersMin?: number
+        vusersMax?: number
+        vuserGroups?: readonly string[]
+      },
+    ) =>
+      request<RunArchiveReport>(
+        `/tests/${id}/archive/report${buildQuery(
+          {
+            include_release_trend: options?.includeReleaseTrend,
+            comparison_id: options?.comparisonId,
+            from: options?.from,
+            to: options?.to,
+            vusers_min: options?.vusersMin,
+            vusers_max: options?.vusersMax,
+          },
+          { vuser_group: options?.vuserGroups },
+        )}`,
+        withCallOptions(undefined, options),
+      ),
+    [],
+  )
 
   const getTestArchiveReports = useCallback(
     (ids: string[], projectId: string, options?: ApiCallOptions) =>
@@ -758,15 +850,51 @@ export function useTestApi() {
   )
 
   const getTestArchiveExemplars = useCallback(
-    (id: string, query: { name?: string; group?: string; population?: string; from?: string; to?: string; limit?: number; offset?: number; sort?: 'duration_desc' | 'time'; reason?: string } = {}, options?: ApiCallOptions) =>
-      request<ExemplarPage>(`/tests/${encodeURIComponent(id)}/archive/exemplars${buildQuery(query)}`, withCallOptions(undefined, options)),
+    (
+      id: string,
+      query: {
+        name?: string
+        names?: readonly string[]
+        group?: string
+        population?: string
+        from?: string
+        to?: string
+        vusers_min?: number
+        vusers_max?: number
+        vuser_group?: readonly string[]
+        limit?: number
+        offset?: number
+        sort?: 'duration_desc' | 'time'
+        reason?: string
+      } = {},
+      options?: ApiCallOptions,
+    ) => {
+      const { names, vuser_group, ...rest } = query
+      const nameList = names && names.length > 0 ? names : query.name ? [query.name] : undefined
+      return request<ExemplarPage>(
+        `/tests/${encodeURIComponent(id)}/archive/exemplars${buildQuery(
+          { ...rest, name: undefined },
+          { name: nameList, vuser_group },
+        )}`,
+        withCallOptions(undefined, options),
+      )
+    },
     [],
   )
 
   // One scope's archived latency distribution: histogram, percentile curve and heatmap (PT2.6).
   const getTestArchiveLatencyDistribution = useCallback(
-    (id: string, query: ArchiveLatencyDistributionQuery = {}, options?: ApiCallOptions) =>
-      request<ArchiveLatencyDistribution>(`/tests/${encodeURIComponent(id)}/archive/latency-distribution${buildQuery({ ...query })}`, withCallOptions(undefined, options)),
+    (id: string, query: ArchiveLatencyDistributionQuery = {}, options?: ApiCallOptions) => {
+      const { names, vuser_group, ...rest } = query
+      const nameList = names && names.length > 0 ? names : query.name ? [query.name] : undefined
+      return request<ArchiveLatencyDistribution>(
+        `/tests/${encodeURIComponent(id)}/archive/latency-distribution${buildQuery(
+          { ...rest, name: undefined },
+          { name: nameList, vuser_group },
+        )}`,
+        withCallOptions(undefined, options),
+      )
+    },
     [],
   )
 
@@ -844,7 +972,8 @@ export function useTestApi() {
   )
 
   const downloadTestReport = useCallback(
-    (id: string, profile: string, options?: ApiCallOptions & { comparisonId?: string; population?: 'action' | 'transaction' | 'unknown' }) => fetchBlob(`/tests/${id}/report${buildQuery({ profile, comparison_id: options?.comparisonId, population: options?.population })}`, options),
+    (id: string, profile: string, options?: ReportDownloadScopeOptions) =>
+      fetchBlob(`/tests/${id}/report${buildReportQuery(profile, options)}`, options),
     [],
   )
 
@@ -863,39 +992,18 @@ export function useTestApi() {
   )
 
   const downloadTestReportFormat = useCallback(
-    (id: string, profile: string, format: 'pdf' | 'csv' | 'docx' | 'analysis_zip', options?: ApiCallOptions & { comparisonId?: string; population?: 'action' | 'transaction' | 'unknown' }) =>
-      fetchBlob(`/tests/${id}/archive/report${buildQuery({ format, profile, comparison_id: options?.comparisonId, population: options?.population })}`, options),
+    (
+      id: string,
+      profile: string,
+      format: 'pdf' | 'csv' | 'docx' | 'analysis_zip',
+      options?: ReportDownloadScopeOptions,
+    ) => fetchBlob(`/tests/${id}/archive/report${buildReportQuery(profile, options, format)}`, options),
     [],
   )
 
   const getTestArchiveAnalysis = useCallback(
     (id: string, params?: ArchiveAnalysisParams, options?: ApiCallOptions) => {
-      const suffix = buildQuery({
-        baseline_id: params?.baseline_id,
-        limit: params?.limit,
-        offset: params?.offset,
-        action: params?.action,
-        population: params?.population,
-        region: params?.region,
-        network_profile: params?.network_profile,
-        source_transaction: params?.source_transaction,
-        hierarchy: params?.hierarchy,
-        phase: params?.phase,
-        has_detail: params?.has_detail,
-        soap_operation: params?.soap_operation,
-        group: params?.group,
-        success: params?.success,
-        time_from: params?.time_from,
-        time_to: params?.time_to,
-        status: params?.status,
-        min_duration_ms: params?.min_duration_ms,
-        max_duration_ms: params?.max_duration_ms,
-        min_bytes: params?.min_bytes,
-        max_bytes: params?.max_bytes,
-        error_contains: params?.error_contains,
-        sort_by: params?.sort_by,
-        sort_dir: params?.sort_dir,
-      })
+      const suffix = buildArchiveTransactionQuery(params)
       return request<RunArchiveAnalysisResponse>(`/tests/${id}/archive/analysis${suffix}`, withCallOptions(undefined, options))
     },
     [],

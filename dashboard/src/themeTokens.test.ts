@@ -111,7 +111,6 @@ const DYNAMIC_INLINE_CSS_VARS = new Set([
   'settings-right-rail-max-height',
   'snapshot-preview-max-height',
   'source-map-panels-room',
-  'source-map-panels-top',
   'vars-w',
   'window-end',
   'window-start',
@@ -372,5 +371,11 @@ describe('dashboard theme tokens', () => {
         .map(() => file),
     )
     expect(whiteOnDanger).toEqual([])
+  })
+
+  it('uses danger-text tokens instead of hardcoded status hex literals in RunReportPage.css', () => {
+    const runReportCss = cssFiles['components/RunReportPage.css']
+    expect(runReportCss).toBeTruthy()
+    expect(runReportCss).not.toMatch(/#(?:d92d20|e5534b|f0b429)\b/i)
   })
 })

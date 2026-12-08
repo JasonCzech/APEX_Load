@@ -45,6 +45,8 @@ it('emits access/seriesCount via onSummaryChange and invokes onOpenHelp from the
   await act(async()=>root.render(<MonitoringEvidenceCard canManage={true} access="allowed" highlighted onSummaryChange={onSummaryChange} onOpenHelp={onOpenHelp} />))
   expect(onSummaryChange).toHaveBeenLastCalledWith({ loaded: true, seriesCount: 1, error: '', access: 'allowed' })
   expect(host.querySelector('[data-card-id="target-evidence"]')?.classList.contains('monitor-card-highlighted')).toBe(true)
+  expect(host.querySelectorAll('details')).toHaveLength(0)
+  expect(host.querySelector('.monitor-evidence-graph-card')?.textContent).toContain('CPU')
 
   const helpBtn=host.querySelector<HTMLButtonElement>('button[aria-label="Explain Datasource evidence"]')
   await act(async()=>{helpBtn?.click()})

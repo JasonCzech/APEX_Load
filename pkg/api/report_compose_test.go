@@ -1001,7 +1001,7 @@ func TestComposeRouteRequestErrors(t *testing.T) {
 		{"unknown format", route + "?format=csv", valid, http.StatusBadRequest, "not html, pdf or docx"},
 		{"pptx not yet", route + "?format=pptx", valid, http.StatusBadRequest, "not html, pdf or docx"},
 		{"unknown body field", route, map[string]any{"definition": valid.Definition, "actor": "mallory"}, http.StatusBadRequest, "unknown field"},
-		{"stored template id", route, ComposeRequest{Definition: ReportDefinition{ID: "tmpl-1", Name: "T", BaseProfile: "engineer", Blocks: []ReportBlockRef{{ID: "b1", Block: "card.timeline"}}}}, http.StatusBadRequest, "not a built-in"},
+		{"stored template id", route, ComposeRequest{Definition: ReportDefinition{ID: "tmpl-1", Name: "T", BaseProfile: "engineer", Blocks: []ReportBlockRef{{ID: "b1", Block: "card.timeline"}}}}, http.StatusNotFound, "not found in the run's project"},
 		{"bad time zone", route, ComposeRequest{Definition: valid.Definition, TimeZone: "Local"}, http.StatusBadRequest, "time_zone"},
 		{"bad snapshot", route, ComposeRequest{Definition: valid.Definition, Snapshots: []BlockSnapshot{{Ref: "b3", Facts: []SnapshotFact{{Label: "a"}}}}}, http.StatusBadRequest, "archive only"},
 		{"bad population", route + "?population=everything", valid, http.StatusBadRequest, "population"},
@@ -1056,6 +1056,10 @@ func TestComposeRouteRendersCapturedBlocks(t *testing.T) {
 	}
 	if !strings.Contains(html, "Dec 6, 2026, 12:00:00 PM UTC") {
 		t.Fatal("the header no longer states UTC")
+	}
+	// EX5.4: the composed export states its times in the viewer's zone and names it.
+	if !strings.Contains(html, "Times are in America/Chicago (CST); generated Dec 6, 2026, 12:00:00 PM UTC.") || !strings.Contains(html, "Dec 6, 2026, 6:00:00 AM CST") {
+		t.Fatal("the composed export does not state the viewer's zone")
 	}
 	for _, format := range []string{"pdf", "docx"} {
 		reply := composeHTTP(t, server, "/api/v1/tests/native/report/compose?format="+format, composeRequestBody(t, request), headers)

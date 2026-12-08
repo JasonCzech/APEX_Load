@@ -162,7 +162,10 @@ func (s *Server) enrichArchiveReportForResolvedProfile(ctx context.Context, repo
 	s.attachIdentityNames(report)
 	s.attachDashboardPanelsWhenRendered(report, renders("dashboard_panels"))
 	if renders("rca") {
-		s.attachRootCause(report)
+		s.attachRootCauseApplies(report)
+		if report.RootCauseApplies == nil || *report.RootCauseApplies {
+			s.attachRootCause(report)
+		}
 	}
 	s.attachBrowserIntelligenceForSections(ctx, report, renders)
 	s.attachTimelineAnnotationsWhenRendered(report, renders("graphs"))

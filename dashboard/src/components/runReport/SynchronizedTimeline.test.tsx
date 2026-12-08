@@ -133,8 +133,8 @@ describe('SynchronizedTimeline', () => {
     expect(container.querySelectorAll('[data-lane="networkPhases"] [data-testid="mock-line"]')).toHaveLength(0)
     const rows = probe.rows.get('time')!
     // The empty interval is a gap; a missing phase inside a measured one is zero.
-    expect(rows[1].txServerMs).toBeUndefined()
-    expect(rows[1].txDnsMs).toBeUndefined()
+    expect(rows[1].txServerMs).toBeNull()
+    expect(rows[1].txDnsMs).toBeNull()
     expect(rows[2].txConnectMs).toBe(0)
     expect(rows[0].txNoResponseMs).toBe(0)
     // The legend carries each phase's average over the window.
@@ -204,14 +204,83 @@ describe('SynchronizedTimeline', () => {
   })
 
   it('draws continuous lines across resource-only samples', async () => {
-    // A resource sample between two intervals has no throughput or latency.
-    const resourceOnly = { ...samplePoint('01', Number.NaN, 0), avgMs: Number.NaN, p95: Number.NaN, errorPct: Number.NaN, resourceSampleOnly: 1 }
+    // A resource sample between two intervals has no throughput or latency:
+    // it is left out of the performance lanes, so it does not break them.
+    const resourceOnly = { ...samplePoint('01', Number.NaN, 0), tps: Number.NaN, avgMs: Number.NaN, p95: Number.NaN, errorPct: Number.NaN, baselineTps: undefined, baselineP95: undefined, baselineErrorPct: undefined, targetTps: undefined, resourceSampleOnly: 1 }
     await act(async () => {
-      root.render(<SynchronizedTimeline data={[samplePoint('00', 100, 0), resourceOnly, samplePoint('02', 120, 0)]} />)
+      root.render(<SynchronizedTimeline data={[samplePoint('00', 100, 0), resourceOnly, samplePoint('02', 120, 0)]} defaultGraphs={['vusers', 'throughput', 'latency', 'errors']} syncId="resources" />)
     })
     const lines = Array.from(container.querySelectorAll('[data-testid="mock-line"]'))
     expect(lines.length).toBeGreaterThan(0)
-    expect(lines.every(line => line.getAttribute('data-connect-nulls') === 'true')).toBe(true)
+    expect(lines.every(line => line.getAttribute('data-connect-nulls') === 'false')).toBe(true)
+    for (const lane of ['throughput', 'latency', 'errors']) {
+      expect(container.querySelector(`[data-lane="${lane}"] [data-testid="mock-chart"]`)!.getAttribute('data-length')).toBe('2')
+    }
+    // VUsers is a gauge every sample carries, and keeps connecting them.
+    expect(container.querySelector('[data-lane="vusers"] [data-testid="mock-area"]')!.getAttribute('data-connect-nulls')).toBe('true')
+  })
+
+  it('breaks performance lines where an interval measured nothing or was lost, and leaves resource lanes connected', async () => {
+    const empty = { ...samplePoint('01', 100, 0), tps: 0, avgMs: null, p50: null, p90: null, p95: null, p99: null, errorPct: null, cpuProcess: 40 }
+    const lost: MetricsHistoryPoint = { time: '02', timestampMs: Date.parse('2026-05-12T20:00:02Z'), vusers: Number.NaN, tps: null, avgMs: null, errorPct: null, p50: null, p90: null, p95: null, p99: null, isGapBoundary: 1 }
+    const data = [
+      { ...samplePoint('00', 100, 0), cpuProcess: 30 },
+      empty,
+      lost,
+      { ...samplePoint('03', 120, 0), cpuProcess: 50 },
+    ]
+    const lanes = new Map<string, Array<Record<string, unknown>>>()
+    // Read the rows each lane is given by rendering one lane at a time.
+    for (const lane of ['throughput', 'latency', 'cpu']) {
+      await act(async () => root.render(<SynchronizedTimeline key={lane} data={data} defaultGraphs={[lane]} syncId={lane} />))
+      lanes.set(lane, probe.rows.get(lane)!)
+    }
+    // Throughput: the measured zero is a 0; the lost interval is a gap.
+    expect(lanes.get('throughput')!.map(row => row.tps)).toEqual([20, 0, null, 20])
+    // Latency: the interval with no response is a gap, not 0 ms, and so is the lost one.
+    expect(lanes.get('latency')!.map(row => row.p95)).toEqual([100, null, null, 120])
+    expect(lanes.get('latency')!.map(row => row.avgMs)).toEqual([100, null, null, 100])
+    // CPU comes from the generators: a lost summary interval is no gap in it, and its line connects across.
+    expect(lanes.get('cpu')!.map(row => row.cpuProcess)).toEqual([30, 40, undefined, 50])
+    await act(async () => root.render(<SynchronizedTimeline key="all" data={data} defaultGraphs={['throughput', 'cpu']} syncId="all" />))
+    expect(container.querySelector('[data-lane="throughput"] [data-key="tps"]')!.getAttribute('data-connect-nulls')).toBe('false')
+    expect(container.querySelector('[data-lane="cpu"] [data-key="cpuProcess"]')!.getAttribute('data-connect-nulls')).toBe('true')
+  })
+
+  it('draws a selected transaction that had no attempts in an observed interval as 0, and a lost or overflowed one as a gap', async () => {
+    const checkoutTps = transactionChartSeriesKey('Checkout', 'tps')
+    const checkoutAvg = transactionChartSeriesKey('Checkout', 'avgMs')
+    const without = (second: string, values: Partial<MetricsHistoryPoint> = {}) => ({ ...samplePoint(second, 100, 0), transactionBreakdown: 1, [checkoutTps]: undefined, [checkoutAvg]: undefined, [transactionChartSeriesKey('Checkout', 'errorPct')]: undefined, ...values })
+    const lost: MetricsHistoryPoint = { time: '03', timestampMs: Date.parse('2026-05-12T20:00:03Z'), vusers: Number.NaN, tps: null, avgMs: null, errorPct: null, p50: null, p90: null, p95: null, p99: null, isGapBoundary: 1 }
+    const data = [
+      { ...samplePoint('00', 100, 0), transactionBreakdown: 1 },
+      without('01'),
+      without('02', { [transactionChartSeriesKey('[other]', 'tps')]: 3 }),
+      lost,
+      { ...samplePoint('04', 100, 0), transactionBreakdown: 1 },
+    ]
+    const view: ReportViewState = { txOnly: true, tx: ['Checkout'], graphs: ['throughput'] }
+    await act(async () => root.render(<SynchronizedTimeline data={data} viewState={view} syncId="tx" />))
+    expect(probe.rows.get('tx')!.map(row => row[checkoutTps])).toEqual([8, 0, null, null, 8])
+    await act(async () => root.render(<SynchronizedTimeline data={data} viewState={{ ...view, graphs: ['latency'] }} syncId="txl" />))
+    expect(probe.rows.get('txl')!.map(row => row[checkoutAvg])).toEqual([92, null, null, null, 92])
+  })
+
+  it('says why script-only throughput has gaps where transaction names overflowed', async () => {
+    const unsplit = { ...samplePoint('01', 100, 0), tps: null, errorPct: null, countBasisUnsplit: 1 }
+    await act(async () => root.render(<SynchronizedTimeline data={[samplePoint('00', 100, 0), unsplit]} countBasis="script" />))
+    expect(container.querySelector('[data-lane="throughput"] [data-testid="timeline-unsplit-note"]')).not.toBeNull()
+    expect(container.querySelector('[data-lane="latency"] [data-testid="timeline-unsplit-note"]')).toBeNull()
+  })
+
+  it('names what throughput and error rate count when the page gives a basis', async () => {
+    await act(async () => root.render(<SynchronizedTimeline data={[samplePoint('00', 100, 0), samplePoint('01', 100, 0)]} countBasis="script" />))
+    const throughput = container.querySelector('[data-lane="throughput"]')!
+    expect(throughput.querySelector('.run-report-lane-label')!.textContent).toContain('/s · Script transactions · Whole run')
+    expect(throughput.querySelector('.run-report-timeline-legend')!.textContent).toContain('Throughput · script transactions')
+    expect(container.querySelector('[data-lane="errors"] .run-report-timeline-legend')!.textContent).toContain('Error rate · script transactions')
+    // Response times are not counts: no basis.
+    expect(container.querySelector('[data-lane="latency"] .run-report-lane-label')!.textContent).not.toContain('Script')
   })
 
   it('keeps one continuous line across unreported intervals', async () => {
@@ -904,6 +973,154 @@ describe('SynchronizedTimeline', () => {
       expect(lanes()).toEqual(['throughput', 'latency', 'errors'])
       expect(onChange.mock.lastCall).toStrictEqual([{ graphs: ['throughput', 'latency', 'errors'] }])
       expect(windowValues()).toEqual(['0', '2'])
+    })
+
+    it('hides duplicate Transactions picker and window controls when hideWindowControls is true', async () => {
+      await act(async () => root.render(<SynchronizedTimeline startedAt="2026-05-12T20:00:00Z" data={points()} hideWindowControls />))
+      expect(button('Transactions')).toBeUndefined()
+      expect(container.querySelector('.run-report-timeline-window-bar')).toBeNull()
+      expect(container.querySelector('.run-report-timeline-range-details')).toBeNull()
+      expect(button('Graphs')).toBeDefined()
+    })
+
+    it('renders separate lines for each transaction or scenario group contained in the right-rail filter', async () => {
+      const multiGroupPoint = (second: string): MetricsHistoryPoint => ({
+        time: second,
+        timestampMs: Date.parse(`2026-05-12T20:00:${second}Z`),
+        vusers: 20,
+        tps: 30,
+        avgMs: 115,
+        errorPct: 1,
+        p50: null,
+        p90: null,
+        p95: 220,
+        p99: null,
+        '2611+ICD+T3_vusers': 10,
+        '2611+IDWOL_vusers': 10,
+        '2611+ICD+T3_p95': 190,
+        '2611+IDWOL_p95': 250,
+        [transactionChartSeriesKey('InquireCollectionData', 'tps')]: 14,
+        [transactionChartSeriesKey('InquireCollectionData', 'avgMs')]: 95,
+        [transactionChartSeriesKey('InquireCollectionData', 'errorPct')]: 0,
+        [transactionChartSeriesKey('InquireDispatchWorkOrderList', 'tps')]: 16,
+        [transactionChartSeriesKey('InquireDispatchWorkOrderList', 'avgMs')]: 135,
+        [transactionChartSeriesKey('InquireDispatchWorkOrderList', 'errorPct')]: 2,
+      })
+      const multiData = [multiGroupPoint('00'), multiGroupPoint('01')]
+
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={multiData}
+            hideWindowControls
+            filterTransactions={['InquireCollectionData', 'InquireDispatchWorkOrderList']}
+            filterGroups={['2611+ICD+T3', '2611+IDWOL']}
+            filterIsSubset={false}
+            goalConfig={{ p95_latency_ms: 500, max_error_pct: 5 }}
+          />,
+        )
+      })
+
+      const laneKeys = (lane: string) =>
+        Array.from(container.querySelectorAll(`[data-lane="${lane}"] [data-testid="mock-line"]`)).map(el => el.getAttribute('data-key'))
+
+      expect(laneKeys('vusers')).toEqual(['2611+ICD+T3_vusers', '2611+IDWOL_vusers'])
+      expect(laneKeys('throughput')).toEqual([
+        transactionChartSeriesKey('InquireCollectionData', 'tps'),
+        transactionChartSeriesKey('InquireDispatchWorkOrderList', 'tps'),
+      ])
+      expect(laneKeys('latency')).toEqual([
+        transactionChartSeriesKey('InquireCollectionData', 'avgMs'),
+        transactionChartSeriesKey('InquireDispatchWorkOrderList', 'avgMs'),
+        '2611+ICD+T3_p95',
+        '2611+IDWOL_p95',
+      ])
+      expect(laneKeys('errors')).toEqual([
+        transactionChartSeriesKey('InquireCollectionData', 'errorPct'),
+        transactionChartSeriesKey('InquireDispatchWorkOrderList', 'errorPct'),
+      ])
+      expect(container.querySelector('[data-lane="vusers"] .run-report-lane-label')?.textContent).toContain('By group')
+      expect(container.querySelector('[data-lane="throughput"] .run-report-lane-label')?.textContent).toContain('By transaction')
+      // Whole-run SLA goal lines remain visible when All items in the filter are active.
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="500"]')).not.toBeNull()
+
+      // Narrowing the filter to 1 transaction and 1 group narrows every lane and displays the single-transaction SLA target.
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={multiData}
+            hideWindowControls
+            filterTransactions={['InquireCollectionData']}
+            filterGroups={['2611+ICD+T3']}
+            filterIsSubset
+            goalConfig={{ p95_latency_ms: 500, max_error_pct: 5 }}
+            slaPoliciesByGroup={{
+              '2611+ICD+T3': {
+                default_required_met_pct: 95,
+                transactions: {
+                  InquireCollectionData: { name: 'InquireCollectionData', threshold_ms: 350, required_met_pct: 95, threshold_source: 'script' },
+                },
+              },
+            }}
+          />,
+        )
+      })
+      expect(laneKeys('vusers')).toEqual(['2611+ICD+T3_vusers'])
+      expect(laneKeys('throughput')).toEqual([transactionChartSeriesKey('InquireCollectionData', 'tps')])
+      expect(laneKeys('latency')).toEqual([
+        transactionChartSeriesKey('InquireCollectionData', 'avgMs'),
+        '2611+ICD+T3_p95',
+      ])
+      expect(laneKeys('errors')).toEqual([transactionChartSeriesKey('InquireCollectionData', 'errorPct')])
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="500"]')).toBeNull()
+      expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="350"]')).not.toBeNull()
+    })
+
+    it('caps per-entity timeline series at MAX_TIMELINE_TRANSACTIONS and falls back cleanly when ungrouped/aggregate', async () => {
+      const point = samplePoint('00', 100, 0)
+      const manyTx = Array.from({ length: 15 }, (_, index) => {
+        const name = `Tx_${String(index + 1).padStart(2, '0')}`
+        point[transactionChartSeriesKey(name, 'tps')] = index + 1
+        return name
+      })
+      const next = { ...point, time: '01', timestampMs: point.timestampMs! + 1000 }
+
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={[point, next]}
+            hideWindowControls
+            filterTransactions={manyTx}
+            filterGroups={[]}
+            filterIsSubset={false}
+          />,
+        )
+      })
+      expect(container.querySelector('.run-report-timeline-scope')?.textContent).toContain('Showing top 12 of 15 items in filter on timeline.')
+      expect(container.querySelectorAll('[data-lane="throughput"] [data-testid="mock-line"][data-key^="transaction:"]')).toHaveLength(12)
+
+      // Aggregate fallback when points carry no per-transaction or per-group keys.
+      const aggregateOnly: MetricsHistoryPoint[] = [
+        { time: '00', timestampMs: Date.parse('2026-05-12T20:00:00Z'), vusers: 5, tps: 12, avgMs: 80, p50: 60, p90: 100, p95: 120, p99: 140, errorPct: 0 },
+        { time: '01', timestampMs: Date.parse('2026-05-12T20:00:01Z'), vusers: 5, tps: 12, avgMs: 80, p50: 60, p90: 100, p95: 120, p99: 140, errorPct: 0 },
+      ]
+      await act(async () => {
+        root.render(
+          <SynchronizedTimeline
+            startedAt="2026-05-12T20:00:00Z"
+            data={aggregateOnly}
+            hideWindowControls
+            filterTransactions={[]}
+            filterGroups={[]}
+            filterIsSubset={false}
+          />,
+        )
+      })
+      expect(container.querySelector('[data-lane="vusers"] [data-testid="mock-area"]')?.getAttribute('data-key')).toBe('vusers')
+      expect(Array.from(container.querySelectorAll('[data-lane="throughput"] [data-testid="mock-line"]')).map(el => el.getAttribute('data-key'))).toEqual(['tps'])
     })
   })
 

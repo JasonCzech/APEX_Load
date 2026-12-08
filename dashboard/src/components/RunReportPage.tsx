@@ -21,19 +21,25 @@ import SegmentedControl from './ux/SegmentedControl'
 import TestExecutionArchive from './TestExecutionArchive'
 import LiveTablesPanel from './LiveTablesPanel'
 import RunOutcomeSummary, { RunMetricPopulations } from './RunOutcomeSummary'
-import ReportComposer from './ReportComposer'
 import { defaultReportPopulation, reportPopulationActions, reportPopulationOverview, populationLabels, type MetricPopulation } from './runReport/reportPresentation'
-import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import ReportBlockFrame from './runReport/blocks/ReportBlockFrame'
+import { useReportDraftPersistence } from './runReport/blocks/draftStore'
+import { useRunProjectCanManageTests } from './runReport/useRunProjectAccess'
+import type { BlockContext } from './runReport/blocks/types'
+import LoadingState from './ux/LoadingState'
+import LazyLoadBoundary from './LazyLoadBoundary'
 
 import { isReportLens, type ReportLens } from '../appRouting'
 import { useApi } from '../hooks/useApi'
 import { useDatasetApi } from '../hooks/api/useDatasetApi'
-import type { MetricsHistoryPoint, ReportAnnotations, RunArchiveErrorPattern, RunArchiveLoadLevelSummary, RunArchiveReport, TestSummary } from '../types'
+import type { ReportAnnotations, RunArchiveErrorPattern, RunArchiveLoadLevelSummary, RunArchiveReport, TestSummary } from '../types'
+import type { ArchiveLatencyDistribution } from '../types/latencyDistribution'
 import type { IterationReplayTarget } from '../types/iterationReplay'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
 import { getErrorMessage } from '../utils/errorUtils'
 import { isCompletedTestStatus, resolveTestStatus } from '../utils/testStatusUtils'
-import { useExecutionArchiveModel } from './useExecutionArchiveModel'
+import { useExecutionArchiveModel, type ExecutionArchiveScope } from './useExecutionArchiveModel'
 import { useExecutionArchiveResourceHistory } from './useExecutionArchiveResourceHistory'
 import { useExecutionArchiveSummaryHistory } from './useExecutionArchiveSummaryHistory'
 import { useExecutionTestPolling } from './useExecutionTestPolling'
@@ -93,30 +99,51 @@ import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
 import { metricSlaResultsForReport } from './metricSlaModel'
 import JourneyRiskPanel from './runReport/JourneyRiskPanel'
 import BrowserIntelligenceView from './runReport/BrowserIntelligenceView'
-import { deriveSlaMissPercentages, transactionChartSeriesKey } from './transactionChartSeries'
-import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
+import { deriveSlaMissPercentages } from './transactionChartSeries'
+import { resolveTransactionSlaTooltipSummary, type TransactionSlaPolicyMap } from './testExecutionChartModel'
 import TransactionTimeAnatomy from './runReport/TransactionTimeAnatomy'
 import IterationReplay from './runReport/IterationReplay'
 import ArchiveExemplarBrowser, { defaultEventSource, type EventSource } from './runReport/ArchiveExemplarBrowser'
 import { formatMetric, reportTime } from './runReport/metricVocabulary'
 import RunReportRightRail, { type RunReportInspectorSelection } from './runReport/RunReportRightRail'
+import RunReportFiltersPanel, { type PopulationFilterOption } from './runReport/RunReportFiltersPanel'
 import { getRunReportDefaultHelpTopic, getRunReportHelpTopic, type RunReportAreaKey } from './runReport/runReportHelpCatalog'
+import {
+  buildCompactVUserHeatmapModel,
+  buildFilterCatalogItems,
+  effectivePointVUsers,
+  resolveSelectionGroups,
+  scopeReportToSelectedItems,
+  scopeTimelineHistory,
+} from './runReport/runReportScopeModel'
+import { timelineTimeWindow } from './runReport/timelineSampling'
 import {
   alignBaselineTimeline,
   buildBaselineOverviewDiff,
   buildReportKpis,
+  breachWindowsAsTimeline,
+  reportKpiKey,
+  serverBreachWindows,
+  markLostIntervals,
   mergeTimelineHistory,
   slaRowsForReport,
 } from './runReport/runReportModel'
+import { baselineTimelineHistory, populationTimelineHistory, timelineCountBasis } from './runReport/timelinePopulationModel'
 import { formatImportProvenanceSummary } from '../utils/importProvenance'
 import './RunReportDisclosures.css'
 import './RunReportPage.css'
+
+// Opened on request only: the composer's editor and the report builder (with
+// its capture stage) stay out of the page chunk.
+const ReportComposer = lazy(() => import('./ReportComposer'))
+const ReportBuilder = lazy(() => import('./ReportBuilder'))
 
 // A section's area is its id capitalized (time → Time).
 type ReportArea = LensArea
 type SetupSubView = 'runtime' | 'telemetry'
 
 const RUN_REPORT_RIGHT_RAIL_COLLAPSED_KEY = 'apexload.runReport.rightRailCollapsed'
+const EMPTY_STRING_LIST: string[] = []
 
 const sectionForArea = (area: ReportArea) => area.toLowerCase() as ReportSection & RunReportAreaKey
 const areaForSection = (section: ReportSection) => (section[0].toUpperCase() + section.slice(1)) as ReportArea
@@ -178,16 +205,21 @@ function archiveReadyTest(test: TestSummary | null, status: string): TestSummary
 
 type VerdictDraft = { status: string; explanation: string }
 
+/**
+ * The population a saved narrative names: "Transactions" for script
+ * transactions; a "transaction" recorded before EX5 stated every row's
+ * figures, so it is named as an earlier population, never as a match.
+ */
+function narrativePopulationText(annotations: Pick<ReportAnnotations, 'narrative_population' | 'narrative_population_version'>): string {
+  const population = annotations.narrative_population ?? ''
+  if (population === 'script') return COLLAPSED_POPULATION_LABELS.transaction
+  if (population === 'transaction' && !annotations.narrative_population_version) return 'an earlier population (all recorded rows)'
+  return populationLabels[population as MetricPopulation] ?? population
+}
+
 function verdictDraftFrom(report: RunArchiveReport | null, annotations: ReportAnnotations | null): VerdictDraft {
   void report
   return { status: annotations?.verdict_override || '', explanation: annotations?.verdict_explanation || '' }
-}
-
-/** A moment as the archived-event time filter's datetime-local field takes it: local time, whole seconds. */
-function localDateTimeInput(ms: number, round: 'floor' | 'ceil'): string {
-  const at = new Date((round === 'floor' ? Math.floor(ms / 1000) : Math.ceil(ms / 1000)) * 1000)
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
 }
 
 function reviewDrawerLabel(canEdit: boolean): string {
@@ -238,6 +270,8 @@ export default function RunReportPage({
   const [showExport, setShowExport] = useState(false)
   const [showNotes, setShowNotes] = useState(false)
   const [showComposer, setShowComposer] = useState(false)
+  const [showBuilder, setShowBuilder] = useState(false)
+  const [builderLiveBlocks, setBuilderLiveBlocks] = useState<Array<{ block: string; view?: object }>>([])
   // The Review & sign-off drawer: the assessment form, commentary and timeline
   // annotations, off the reading surface. Not part of the address.
   const [showReview, setShowReview] = useState(false)
@@ -247,13 +281,49 @@ export default function RunReportPage({
   const reviewLabel = reviewDrawerLabel(canPublishConfluence)
   const [populationChoice, setPopulationChoice] = useState<MetricPopulation | null>(null)
   const [compareId, setCompareId] = useState(initialCompare || '')
-  // Collapsed until something is selected: only a stored 'false' (the reader
-  // opened it) keeps it open across visits.
-  const [rightRailCollapsed, setRightRailCollapsed] = useState(() => readStoredString(RUN_REPORT_RIGHT_RAIL_COLLAPSED_KEY) !== 'false')
+  const [rightRailCollapsed, setRightRailCollapsed] = useState(() => {
+    const stored = readStoredString(RUN_REPORT_RIGHT_RAIL_COLLAPSED_KEY)
+    if (stored === 'true' || stored === 'false') return stored === 'true'
+    return typeof window !== 'undefined' ? window.innerWidth <= 1320 : true
+  })
   const [inspectorSelection, setInspectorSelection] = useState<RunReportInspectorSelection | null>(null)
   const [detailsFocusTrigger, setDetailsFocusTrigger] = useState(0)
+  const [filtersFocusTrigger, setFiltersFocusTrigger] = useState(0)
   const [helpFocusTrigger] = useState(0)
   const [activeHelpTopicId, setActiveHelpTopicId] = useState<string | null>(null)
+  const [timeFormat, setTimeFormat] = useState<'elapsed' | 'clock'>('elapsed')
+
+  const routeViewKey = `${testId}\n${reportViewQuery(parseReportViewState(viewQuery))}`
+  const [viewState, setViewState] = useState<ReportViewState>(() => parseReportViewState(viewQuery))
+  const viewStateRef = useRef(viewState)
+  const syncedViewKey = useRef(routeViewKey)
+  const viewWrite = useRef<{ timer?: number }>({})
+  const onViewQueryChangeRef = useRef(onViewQueryChange)
+  onViewQueryChangeRef.current = onViewQueryChange
+  useEffect(() => {
+    if (syncedViewKey.current === routeViewKey) return
+    syncedViewKey.current = routeViewKey
+    window.clearTimeout(viewWrite.current.timer)
+    const next = parseReportViewState(routeViewKey.slice(routeViewKey.indexOf('\n') + 1))
+    viewStateRef.current = next
+    setViewState(next)
+  }, [routeViewKey])
+  useEffect(() => {
+    const pending = viewWrite.current
+    return () => window.clearTimeout(pending.timer)
+  }, [])
+  const changeViewState = useCallback((change: ReportViewState) => {
+    const next: ReportViewState = { ...viewStateRef.current, ...change }
+    for (const key of Object.keys(next) as (keyof ReportViewState)[]) if (next[key] === undefined) delete next[key]
+    const query = reportViewQuery(next)
+    viewStateRef.current = next
+    syncedViewKey.current = `${testId}\n${query}`
+    setViewState(next)
+    window.clearTimeout(viewWrite.current.timer)
+    viewWrite.current.timer = window.setTimeout(() => {
+      onViewQueryChangeRef.current?.(testId, query)
+    }, VIEW_STATE_WRITE_DELAY_MS)
+  }, [testId])
 
   const toggleRightRail = useCallback(() => {
     setRightRailCollapsed(prev => {
@@ -277,14 +347,58 @@ export default function RunReportPage({
   }, [])
 
   const { test, error: testError, archiveCheckPending, archiveCheckError, checkArchiveAgain } = useExecutionTestPolling(testId, { stopOnTerminal: true })
+  // The run's shared report draft (EX4.1): read for everyone, saved by the
+  // editors of the run's own project (not the project the app has active).
+  const canSaveReport = useRunProjectCanManageTests(test?.project_id || (test ? 'default' : undefined))
+  useReportDraftPersistence(testId, canSaveReport, { reread: true })
   const resolvedStatus = test ? resolveTestStatus(test, statusOverride ? { [test.id]: statusOverride } : {}) : ''
   const completed = isCompletedTestStatus(resolvedStatus)
   const archivedTest = useMemo(() => archiveReadyTest(test, resolvedStatus), [resolvedStatus, test])
   const manifestModel = useExecutionTestManifest(archivedTest)
-  // The report's release trend feeds Release readiness (and the exports read it too), so it is requested here.
-  const archiveModel = useExecutionArchiveModel(archivedTest, true, compareId, populationChoice)
-  const { archiveSummaryHistory, archiveSummaryError, archiveSummariesLoading } = useExecutionArchiveSummaryHistory(archivedTest)
+  const { archiveSummaryHistory, archiveSummarySampled, archiveSummaryError, archiveSummariesLoading } = useExecutionArchiveSummaryHistory(archivedTest)
   const { archiveResourceHistory, archiveResourceError, archiveResourcesLoading } = useExecutionArchiveResourceHistory(archivedTest)
+  const [globalScopeGroupsState, setGlobalScopeGroupsState] = useState<{ settledFor: string; groups: string[] }>({ settledFor: '', groups: [] })
+  const rawStartedAtMs = Date.parse(test?.started_at || '')
+  const scopeOriginMs = Number.isFinite(rawStartedAtMs)
+    ? rawStartedAtMs
+    : (archiveSummaryHistory.find(point => Number.isFinite(point.timestampMs))?.timestampMs ??
+       archiveResourceHistory.find(point => Number.isFinite(point.timestampMs))?.timestampMs)
+  const txScopeInputKey = viewState.tx?.join('\u0001') ?? ''
+  const expectedScopeSettlementKey = `${testId}\u0000${populationChoice ?? ''}\u0000${txScopeInputKey}`
+  const scopeGroupsPending = Boolean(
+    txScopeInputKey &&
+    (viewState.vusersMin !== undefined || viewState.vusersMax !== undefined) &&
+    globalScopeGroupsState.settledFor !== expectedScopeSettlementKey,
+  )
+  const globalArchiveScope = useMemo<ExecutionArchiveScope | undefined>(() => {
+    const actionNames = viewState.tx?.length ? viewState.tx : undefined
+    const timeFrom = scopeOriginMs !== undefined && viewState.from !== undefined ? new Date(scopeOriginMs + viewState.from).toISOString() : undefined
+    const timeTo = scopeOriginMs !== undefined && viewState.to !== undefined ? new Date(scopeOriginMs + viewState.to).toISOString() : undefined
+    const vusersMin = viewState.vusersMin
+    const vusersMax = viewState.vusersMax
+    const vuserGroups =
+      txScopeInputKey !== '' &&
+      globalScopeGroupsState.settledFor === expectedScopeSettlementKey &&
+      globalScopeGroupsState.groups.length > 0
+        ? globalScopeGroupsState.groups
+        : undefined
+    if (!actionNames && !timeFrom && !timeTo && vusersMin === undefined && vusersMax === undefined) return undefined
+    return { actionNames, timeFrom, timeTo, vusersMin, vusersMax, vuserGroups, scopeGroupsPending }
+  }, [
+    expectedScopeSettlementKey,
+    globalScopeGroupsState.groups,
+    globalScopeGroupsState.settledFor,
+    scopeGroupsPending,
+    scopeOriginMs,
+    txScopeInputKey,
+    viewState.from,
+    viewState.to,
+    viewState.tx,
+    viewState.vusersMax,
+    viewState.vusersMin,
+  ])
+  // The report's release trend feeds Release readiness (and the exports read it too), so it is requested here.
+  const archiveModel = useExecutionArchiveModel(archivedTest, true, compareId, populationChoice, globalArchiveScope)
   const rootCause = useRootCauseAnalysis(testId, initialRootCause?.analysis, Boolean(archivedTest?.archive))
   const reportRootCauseSummary = archiveModel.archiveReport?.root_cause_summary
   const rootCauseSummaryInput = useMemo(() => rcaSummaryWithLatest(reportRootCauseSummary, rootCause.response), [reportRootCauseSummary, rootCause.response])
@@ -335,7 +449,10 @@ export default function RunReportPage({
   // Without script-only totals (no script rows at all) the recorded rows are the transactions.
   const canCollapseTransactions = transactionCollapse.basis !== 'none' && scriptTransactions !== undefined
   const collapsingTransactions = population === 'transaction' && !allRecordedRows && canCollapseTransactions
-  const pageCollapse = collapsingTransactions ? transactionCollapse : undefined
+  // What the export routes are asked for: "script" for collapsed
+  // Transactions, so an export of "All recorded rows" (transaction) counts
+  // every row as the page does (EX5).
+  const exportPopulation: MetricPopulation | 'script' = collapsingTransactions ? 'script' : population
   const recordedPopulations = archiveModel.archiveReport?.metric_populations
   // A report that can be collapsed reads Requests / Transactions / All recorded
   // rows (page-local names); any other keeps the shared population names.
@@ -347,7 +464,6 @@ export default function RunReportPage({
       : [{ value: key, label: pageLabels[key], records }]
   })
   const populationLabel = collapsingTransactions || population !== 'transaction' || !canCollapseTransactions ? pageLabels[population] : ALL_RECORDED_ROWS_LABEL
-  const populationRecords = collapsingTransactions ? scriptTransactions : recordedPopulations?.[population]?.transactions
   const primaryCompareId = useMemo(() => compareId.split(',')[0]?.trim() || '', [compareId])
   const baselineReadyTest = useMemo(() => baselineTest && isCompletedTestStatus(baselineTest.status) ? baselineTest : null, [baselineTest])
   const { archiveSummaryHistory: baselineSummaryHistory, archiveSummariesLoading: baselineSummaryLoading } = useExecutionArchiveSummaryHistory(baselineReadyTest)
@@ -382,6 +498,7 @@ export default function RunReportPage({
     setShowCompareSettings(false)
     setComparisonMounted(false)
     setShowComposer(false)
+    setShowBuilder(false)
     setShowExport(false)
     setShowReview(false)
     setAnnotationDraftDirty(false)
@@ -400,13 +517,17 @@ export default function RunReportPage({
   }, [testId, initialPopulation])
   const appliedAnalysisSelection = useRef('')
   useEffect(() => {
-    const stamp = JSON.stringify([testId, initialTransaction, initialPopulation])
+    const stamp = JSON.stringify([testId, initialTransaction, initialPopulation, viewState.tx?.join('\u0001') ?? ''])
     if (!archiveModel.archiveReport || !initialTransaction || appliedAnalysisSelection.current === stamp) return
     if (archiveModel.archiveReport.manifest?.test_id && archiveModel.archiveReport.manifest.test_id !== testId) return
+    if (viewState.tx?.length && !viewState.tx.includes(initialTransaction)) {
+      appliedAnalysisSelection.current = stamp
+      return
+    }
     const stats = reportPopulationActions(archiveModel.archiveReport, initialPopulation || defaultReportPopulation(archiveModel.archiveReport))
     if (stats?.[initialTransaction]) archiveModel.onSelectedArchiveActionChange(initialTransaction)
     appliedAnalysisSelection.current = stamp
-  }, [testId, initialTransaction, initialPopulation, archiveModel])
+  }, [testId, initialTransaction, initialPopulation, archiveModel, viewState.tx])
 
   // The archive model opens on its busiest row, which under the collapsed
   // presentation (PT1.5) can be an automatic per-request row. The report opens
@@ -418,13 +539,14 @@ export default function RunReportPage({
   const explicitSelectionRun = useRef('')
   const selectedArchiveAction = archiveModel.selectedArchiveAction
   const selectArchiveAction = archiveModel.onSelectedArchiveActionChange
+  const selectedTxCount = viewState.tx?.length ?? 0
   useEffect(() => {
     const key = `${testId}\n${population}`
-    if (!collapsingTransactions || initialTransaction || !selectedArchiveAction || appliedDefaultTransaction.current === key || explicitSelectionRun.current === testId) return
+    if (!collapsingTransactions || initialTransaction || selectedTxCount > 0 || !selectedArchiveAction || appliedDefaultTransaction.current === key || explicitSelectionRun.current === testId) return
     appliedDefaultTransaction.current = key
     const preferred = defaultScriptTransaction(archiveModel.archiveReport, transactionCollapse)
     if (preferred && preferred !== selectedArchiveAction) selectArchiveAction(preferred)
-  }, [archiveModel.archiveReport, collapsingTransactions, initialTransaction, population, selectArchiveAction, selectedArchiveAction, testId, transactionCollapse])
+  }, [archiveModel.archiveReport, collapsingTransactions, initialTransaction, population, selectArchiveAction, selectedArchiveAction, selectedTxCount, testId, transactionCollapse])
 
   const helpSectionKeyRef = useRef('')
   // The section the page itself last navigated to, until the address answers.
@@ -491,9 +613,12 @@ export default function RunReportPage({
     return () => window.clearTimeout(timer)
   }, [hasCurrentTest, testId])
   const reportPending = Boolean(currentTest?.archive) && !archiveModel.archiveError && (archiveModel.archiveLoading || annotationWaitOverFor !== testId)
-  const annotationPopulation: MetricPopulation | null | undefined = populationRunId !== testId || !currentTest
+  const pagePopulation: MetricPopulation | null | undefined = populationRunId !== testId || !currentTest
     ? null
     : populationChoice ?? (currentReport ? defaultReportPopulation(currentReport) : reportPending ? null : undefined)
+  // The narrative is generated for what the page shows: script transactions
+  // when it collapses them (EX5).
+  const annotationPopulation: MetricPopulation | 'script' | null | undefined = pagePopulation === 'transaction' && collapsingTransactions ? 'script' : pagePopulation
   useEffect(() => {
     const requestGeneration = ++annotationRequestGenerationRef.current
     let cancelled = false
@@ -557,24 +682,325 @@ export default function RunReportPage({
     }
   }, [api, primaryCompareId, testId])
 
-  const timelineHistory = useMemo(() => {
-    const merged = mergeTimelineHistory(archiveSummaryHistory, archiveResourceHistory)
-    const aligned = (archiveModel.archiveReport?.metric_populations?.transaction?.transactions || 0) > 0 && (baselineReport?.metric_populations?.transaction?.transactions || 0) > 0 ? alignBaselineTimeline(merged, baselineSummaryHistory) : merged
+  // The timeline's throughput and error rate count what the population counts
+  // (audit N9): an archived interval's own rate counts each request twice,
+  // as its script transaction and as the automatic per-request row.
+  const timelineBasis = useMemo(
+    () => timelineCountBasis(population, collapsingTransactions, archiveSummaryHistory),
+    [archiveSummaryHistory, collapsingTransactions, population],
+  )
+  const scriptTransactionNames = useMemo(
+    () => transactionCollapse.basis === 'none' ? [] : transactionCollapse.rows.map(row => row.name),
+    [transactionCollapse],
+  )
+  const baselineScriptTransactionNames = useMemo(() => {
+    const collapse = collapseTransactions(baselineReport)
+    return collapse.basis === 'none' ? [] : collapse.rows.map(row => row.name)
+  }, [baselineReport])
+  const selectedItems = viewState.tx?.length ? viewState.tx : EMPTY_STRING_LIST
+  const catalogItems = useMemo(
+    () => buildFilterCatalogItems(archiveModel.archiveReport, population, archiveSummaryHistory, {
+      scriptOnly: collapsingTransactions,
+    }),
+    [archiveModel.archiveReport, archiveSummaryHistory, collapsingTransactions, population],
+  )
+  const rawSelectionGroups = useMemo(
+    () => resolveSelectionGroups(catalogItems, selectedItems),
+    [catalogItems, selectedItems],
+  )
+  const selectionGroupsKey = rawSelectionGroups.groups.join('\u0001')
+  const stableSelectedGroups = useMemo(
+    () => (selectionGroupsKey ? selectionGroupsKey.split('\u0001') : EMPTY_STRING_LIST),
+    [selectionGroupsKey],
+  )
+  const selectionGroups = useMemo(
+    () => ({ ...rawSelectionGroups, groups: stableSelectedGroups }),
+    [rawSelectionGroups, stableSelectedGroups],
+  )
+  useEffect(() => {
+    if (!archiveModel.archiveReport) return
+    setGlobalScopeGroupsState(prev =>
+      prev.settledFor === expectedScopeSettlementKey && prev.groups.join('\u0001') === selectionGroupsKey
+        ? prev
+        : { settledFor: expectedScopeSettlementKey, groups: stableSelectedGroups },
+    )
+  }, [archiveModel.archiveReport, expectedScopeSettlementKey, selectionGroupsKey, stableSelectedGroups])
+
+  const summaryOnlyHistory = useMemo(
+    () => populationTimelineHistory(markLostIntervals(archiveSummaryHistory, archiveSummarySampled), timelineBasis, scriptTransactionNames),
+    [archiveSummaryHistory, archiveSummarySampled, scriptTransactionNames, timelineBasis],
+  )
+
+  const baseTimelineHistory = useMemo(() => {
+    // Lost intervals are marked before the resource samples join, so the
+    // marking reads the summaries' own spacing.
+    const merged = mergeTimelineHistory(summaryOnlyHistory, archiveResourceHistory)
+    const aligned = (archiveModel.archiveReport?.metric_populations?.transaction?.transactions || 0) > 0 && (baselineReport?.metric_populations?.transaction?.transactions || 0) > 0
+      ? alignBaselineTimeline(merged, baselineTimelineHistory(baselineSummaryHistory, timelineBasis, baselineScriptTransactionNames))
+      : merged
     return deriveSlaMissPercentages(aligned)
-  }, [archiveResourceHistory, archiveSummaryHistory, baselineSummaryHistory, archiveModel.archiveReport, baselineReport])
+  }, [archiveResourceHistory, baselineSummaryHistory, archiveModel.archiveReport, baselineReport, timelineBasis, baselineScriptTransactionNames, summaryOnlyHistory])
+
+  const summaryProjectedHistory = useMemo(
+    () => scopeTimelineHistory(summaryOnlyHistory, {
+      selectedNames: selectedItems,
+      selectedGroups: selectionGroups.groups,
+    }),
+    [selectedItems, selectionGroups.groups, summaryOnlyHistory],
+  )
+
+  const itemProjectedHistory = useMemo(
+    () => scopeTimelineHistory(baseTimelineHistory, {
+      selectedNames: selectedItems,
+      selectedGroups: selectionGroups.groups,
+    }),
+    [baseTimelineHistory, selectedItems, selectionGroups.groups],
+  )
+
+  const filterTimelineHistory = summaryProjectedHistory.length > 0 ? summaryProjectedHistory : itemProjectedHistory
+
+  const [windowStartIndex, windowEndIndex] = useMemo<[number, number]>(() => {
+    if (filterTimelineHistory.length === 0) return [0, 0]
+    const last = filterTimelineHistory.length - 1
+    if (viewState.from === undefined && viewState.to === undefined) return [0, last]
+    const firstTs = filterTimelineHistory[0]?.timestampMs
+    const lastTs = filterTimelineHistory[last]?.timestampMs
+    const origin = scopeOriginMs ?? firstTs
+    if (origin === undefined || firstTs === undefined || lastTs === undefined) return [0, last]
+    const startTarget = viewState.from === undefined ? firstTs : origin + viewState.from
+    const endTarget = viewState.to === undefined ? lastTs : origin + viewState.to
+    const matched = timelineTimeWindow(filterTimelineHistory, Math.max(firstTs, startTarget), Math.min(lastTs, endTarget), origin)
+    return matched ?? [0, last]
+  }, [filterTimelineHistory, scopeOriginMs, viewState.from, viewState.to])
+
+  const windowedWithoutVUsers = useMemo(
+    () => (filterTimelineHistory.length > 0 ? filterTimelineHistory.slice(windowStartIndex, windowEndIndex + 1) : []),
+    [filterTimelineHistory, windowEndIndex, windowStartIndex],
+  )
+
+  const vuserHeatmap = useMemo(
+    () => buildCompactVUserHeatmapModel(windowedWithoutVUsers, {
+      vusersMin: viewState.vusersMin,
+      vusersMax: viewState.vusersMax,
+      maxBuckets: 10,
+    }),
+    [viewState.vusersMax, viewState.vusersMin, windowedWithoutVUsers],
+  )
+
+  const timelineHistory = useMemo(
+    () => scopeTimelineHistory(baseTimelineHistory, {
+      selectedNames: selectedItems,
+      selectedGroups: selectionGroups.groups,
+      vusersMin: viewState.vusersMin,
+      vusersMax: viewState.vusersMax,
+    }),
+    [baseTimelineHistory, selectedItems, selectionGroups.groups, viewState.vusersMax, viewState.vusersMin],
+  )
+
+  const timelineFilterIsSubset = selectedItems.length > 0
+  const timelineFilterTransactions = useMemo(
+    () => (selectedItems.length > 0 ? selectedItems : catalogItems.map(item => item.name)),
+    [catalogItems, selectedItems],
+  )
+  const timelineFilterGroups = useMemo(() => {
+    if (selectedItems.length > 0) return selectionGroups.groups
+    if (selectionGroups.allKnownGroups.length > 0) return selectionGroups.allKnownGroups
+    const configured = test?.groups?.map(group => group.name).filter(Boolean) ?? []
+    return configured.length > 0 ? Array.from(new Set(configured)) : EMPTY_STRING_LIST
+  }, [selectedItems.length, selectionGroups.allKnownGroups, selectionGroups.groups, test?.groups])
+
+  // The history as recorded (every transaction row, no lost-interval markers)
+  // for the cards that read it on their own terms and do not follow the
+  // population: Load impact's TPS by load level, the root cause analysis, the
+  // project's monitor panels and the execution details.
+  const recordedTimelineHistory = useMemo(
+    () => scopeTimelineHistory(
+      deriveSlaMissPercentages(mergeTimelineHistory(archiveSummaryHistory, archiveResourceHistory)),
+      {
+        selectedNames: [],
+        selectedGroups: selectionGroups.groups,
+        vusersMin: viewState.vusersMin,
+        vusersMax: viewState.vusersMax,
+      },
+    ),
+    [archiveResourceHistory, archiveSummaryHistory, selectionGroups.groups, viewState.vusersMax, viewState.vusersMin],
+  )
+
+  const scopeWindowOrigin = scopeOriginMs ?? itemProjectedHistory.find(point => Number.isFinite(point.timestampMs))?.timestampMs
+  const scopeFromIso = scopeWindowOrigin !== undefined && viewState.from !== undefined ? new Date(scopeWindowOrigin + viewState.from).toISOString() : undefined
+  const scopeToIso = scopeWindowOrigin !== undefined && viewState.to !== undefined ? new Date(scopeWindowOrigin + viewState.to).toISOString() : undefined
+  const hasServerWindowScope = Boolean(scopeFromIso || scopeToIso || viewState.vusersMin !== undefined || viewState.vusersMax !== undefined)
+  const serverScopeKey = [
+    testId,
+    scopeFromIso ?? '',
+    scopeToIso ?? '',
+    viewState.vusersMin ?? '',
+    viewState.vusersMax ?? '',
+    selectionGroups.groups.join('\u0001'),
+  ].join('\u0000')
+  const [windowedReportState, setWindowedReportState] = useState<{ key: string; report: RunArchiveReport | null; loading: boolean; error: string }>({
+    key: '',
+    report: null,
+    loading: false,
+    error: '',
+  })
+  useEffect(() => {
+    if (!archiveModel.archiveReport || !hasServerWindowScope) {
+      setWindowedReportState(prev => (prev.key === '' && prev.report === null && !prev.loading && !prev.error ? prev : { key: '', report: null, loading: false, error: '' }))
+      return
+    }
+    const abort = new AbortController()
+    setWindowedReportState(prev => ({
+      key: serverScopeKey,
+      report: prev.key === serverScopeKey ? prev.report : null,
+      loading: true,
+      error: '',
+    }))
+    const groupsSnapshot = selectionGroups.groups
+    const timer = window.setTimeout(() => {
+      Promise.resolve(
+        api.getTestArchiveReport(
+          testId,
+          {
+            includeReleaseTrend: false,
+            from: scopeFromIso,
+            to: scopeToIso,
+            vusersMin: viewState.vusersMin,
+            vusersMax: viewState.vusersMax,
+            vuserGroups: groupsSnapshot.length > 0 ? groupsSnapshot : undefined,
+            signal: abort.signal,
+          },
+        ),
+      )
+        .then(scoped => {
+          if (abort.signal.aborted || !scoped || !scoped.overview) return
+          setWindowedReportState({ key: serverScopeKey, report: scoped, loading: false, error: '' })
+        })
+        .catch((reason: unknown) => {
+          if (abort.signal.aborted) return
+          setWindowedReportState(prev => ({
+            ...prev,
+            key: serverScopeKey,
+            loading: false,
+            error: reason instanceof Error && reason.message ? reason.message : 'Unable to load the filtered report slice; showing whole-run totals instead.',
+          }))
+        })
+    }, 250)
+    return () => {
+      window.clearTimeout(timer)
+      abort.abort()
+    }
+    // serverScopeKey encodes scopeFromIso, scopeToIso, vusersMin, vusersMax, and selectionGroups.groups stably.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, archiveModel.archiveReport, hasServerWindowScope, serverScopeKey, testId])
+
+  const distributionPopulation = collapsingTransactions ? 'script' : population
+  const distScopeKey = [
+    testId,
+    distributionPopulation,
+    selectedItems.join('\u0001'),
+    scopeFromIso ?? '',
+    scopeToIso ?? '',
+    viewState.vusersMin ?? '',
+    viewState.vusersMax ?? '',
+    selectionGroups.groups.join('\u0001'),
+  ].join('\u0000')
+  const [mergedDistState, setMergedDistState] = useState<{ key: string; data: ArchiveLatencyDistribution | null }>({
+    key: '',
+    data: null,
+  })
+  const handleDistributionLoaded = useCallback((dist: ArchiveLatencyDistribution | null) => {
+    setMergedDistState({ key: distScopeKey, data: dist })
+  }, [distScopeKey])
+  const matchedDistribution = mergedDistState.key === distScopeKey ? mergedDistState.data : null
+
+  const hasArchivedRun = Boolean(test?.archive)
+  useEffect(() => {
+    if (!hasArchivedRun || selectedItems.length <= 1 || area === 'Performance' || mergedDistState.key === distScopeKey) return
+    const controller = new AbortController()
+    api.getTestArchiveLatencyDistribution(
+      testId,
+      {
+        population: distributionPopulation === 'unknown' ? undefined : distributionPopulation,
+        names: selectedItems,
+        from: scopeFromIso,
+        to: scopeToIso,
+        vusers_min: viewState.vusersMin,
+        vusers_max: viewState.vusersMax,
+        vuser_group: selectionGroups.groups.length > 0 ? selectionGroups.groups : undefined,
+      },
+      { signal: controller.signal },
+    )
+      .then(data => {
+        if (!controller.signal.aborted) setMergedDistState({ key: distScopeKey, data })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setMergedDistState({ key: distScopeKey, data: null })
+      })
+    return () => controller.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, area, distScopeKey, hasArchivedRun, mergedDistState.key, selectedItems.length, testId])
+
+  const scopedPeakActiveVUsers = useMemo(() => {
+    const scopeChangesVUsers =
+      selectionGroups.isSubset ||
+      viewState.from !== undefined ||
+      viewState.to !== undefined ||
+      viewState.vusersMin !== undefined ||
+      viewState.vusersMax !== undefined
+    if (!scopeChangesVUsers || windowedWithoutVUsers.length === 0) return undefined
+    let sawObservedVUsers = false
+    let peak: number | undefined
+    for (const point of windowedWithoutVUsers) {
+      if (!point || point.isGapBoundary || typeof point.vusers !== 'number' || !Number.isFinite(point.vusers)) continue
+      sawObservedVUsers = true
+      const vusers = effectivePointVUsers(point, selectionGroups.groups)
+      if (viewState.vusersMin !== undefined && vusers < viewState.vusersMin) continue
+      if (viewState.vusersMax !== undefined && vusers > viewState.vusersMax) continue
+      peak = peak === undefined ? vusers : Math.max(peak, vusers)
+    }
+    return peak ?? (sawObservedVUsers ? 0 : undefined)
+  }, [selectionGroups.groups, selectionGroups.isSubset, viewState.from, viewState.to, viewState.vusersMax, viewState.vusersMin, windowedWithoutVUsers])
+
+  const activeServerReport = hasServerWindowScope && windowedReportState.key === serverScopeKey && windowedReportState.report
+    ? windowedReportState.report
+    : archiveModel.archiveReport
+  const scopedReport = useMemo(
+    () => scopeReportToSelectedItems(activeServerReport, selectedItems, population, {
+      mergedDistribution: matchedDistribution,
+      peakActiveVUsersOverride: scopedPeakActiveVUsers,
+    }),
+    [activeServerReport, matchedDistribution, population, scopedPeakActiveVUsers, selectedItems],
+  )
+  const scopedArchiveActionEntries = useMemo(() => {
+    const targetReport = scopedReport ?? archiveModel.archiveReport
+    if (!targetReport) return archiveModel.archiveActionEntries
+    const stats = reportPopulationActions(targetReport, archiveModel.archivePopulation ?? population)
+    if (!stats) return []
+    const entries = Object.entries(stats).sort((a, b) => b[1].transactions - a[1].transactions)
+    if (selectedItems.length === 0) return entries
+    const allowed = new Set(selectedItems)
+    return entries.filter(([name]) => allowed.has(name))
+  }, [archiveModel.archiveActionEntries, archiveModel.archivePopulation, archiveModel.archiveReport, population, scopedReport, selectedItems])
+  const scopedSelectedArchiveAction =
+    selectedItems.length > 0 && archiveModel.selectedArchiveAction && !selectedItems.includes(archiveModel.selectedArchiveAction)
+      ? ''
+      : (scopedArchiveActionEntries.some(([name]) => name === archiveModel.selectedArchiveAction) ? archiveModel.selectedArchiveAction : '')
+  const scopedTransactionCollapse = useMemo(() => collapseTransactions(scopedReport), [scopedReport])
+  const pageCollapse = collapsingTransactions ? scopedTransactionCollapse : undefined
 
   const slaPoliciesByGroup = useMemo<TransactionSlaPolicyMap>(() => {
-    const groups = archiveModel.archiveReport?.manifest?.provenance?.groups?.length
-      ? archiveModel.archiveReport.manifest.provenance.groups
+    const groups = scopedReport?.manifest?.provenance?.groups?.length
+      ? scopedReport.manifest.provenance.groups
       : test?.groups
     return Object.fromEntries((groups ?? []).map(group => [group.name, group.resolved_transaction_sla ?? null]))
-  }, [archiveModel.archiveReport?.manifest?.provenance?.groups, test?.groups])
+  }, [scopedReport?.manifest?.provenance?.groups, test?.groups])
 
   // The headline tiles count script transactions when they are collapsed: the
   // archive's script-only totals. A baseline without them has no like figure.
   const headlineReport = useMemo(
-    () => collapsingTransactions ? scriptOnlyHeadlineReport(archiveModel.archiveReport) : archiveModel.archiveReport,
-    [archiveModel.archiveReport, collapsingTransactions],
+    () => collapsingTransactions ? scriptOnlyHeadlineReport(scopedReport) : scopedReport,
+    [scopedReport, collapsingTransactions],
   )
   // The Compare bar's qualification, decided once the baseline run and its
   // report are both in: until then overlays wait. A baseline from another
@@ -592,37 +1018,87 @@ export default function RunReportPage({
     () => buildBaselineOverviewDiff(reportPopulationOverview(headlineReport, population), reportPopulationOverview(headlineBaselineReport, population)),
     [headlineReport, headlineBaselineReport, population],
   )
-  // A script-only peak throughput gets a script-only trend: the summed
-  // per-transaction rate of the script transactions, or none at all when the
-  // history has no per-transaction series (never the mixed one beneath it).
-  const scriptThroughputSparkline = useMemo(() => {
-    if (!collapsingTransactions) return undefined
-    const keys = transactionCollapse.rows.map(row => transactionChartSeriesKey(row.name, 'tps'))
-    const present = (point: MetricsHistoryPoint, key: string) => typeof point[key] === 'number' && Number.isFinite(point[key])
-    if (!timelineHistory.some(point => keys.some(key => present(point, key)))) return []
-    // An interval in which no script transaction ran delivered none: 0, not a gap.
-    return timelineHistory
-      .filter(point => point.resourceSampleOnly !== 1)
-      .map(point => keys.reduce((total, key) => total + (present(point, key) ? point[key] as number : 0), 0))
-      .slice(-24)
-  }, [collapsingTransactions, timelineHistory, transactionCollapse.rows])
+  // The timeline history's throughput already counts the population's rows,
+  // so a script-only peak throughput gets a script-only trend (none at all
+  // when the history has no per-transaction series, never the mixed one).
   const kpis = useMemo(
     () => buildReportKpis(
       headlineReport,
       timelineHistory,
       baselineDiff,
       population,
-      population === 'transaction' || !archiveModel.archiveReport?.metric_populations ? timelineHistory : [],
-    ).map(kpi => kpi.id === 'peakTps' && scriptThroughputSparkline ? { ...kpi, sparkline: scriptThroughputSparkline } : kpi),
-    [archiveModel.archiveReport?.metric_populations, headlineReport, baselineDiff, timelineHistory, population, scriptThroughputSparkline],
+      population === 'transaction' || !scopedReport?.metric_populations ? timelineHistory : [],
+      reportKpiKey(population, collapsingTransactions),
+    ),
+    [scopedReport?.metric_populations, headlineReport, baselineDiff, timelineHistory, population, collapsingTransactions],
   )
-  const slaPopulation: MetricPopulation = archiveModel.archiveReport?.metric_populations ? 'transaction' : 'unknown'
-  const slaRows = useMemo(() => slaRowsForReport(archiveModel.archiveReport), [archiveModel.archiveReport])
-  const goalConfig = archiveModel.archiveReport?.manifest?.provenance?.goal_config
+  // The report's breach windows (EX5.3) for the timeline's count basis; an
+  // older report without them leaves the timeline and strip to find their own.
+  const reportBreachWindows = useMemo(() => serverBreachWindows(scopedReport, timelineBasis), [scopedReport, timelineBasis])
+  const sustainedBreachBands = useMemo(() => reportBreachWindows ? breachWindowsAsTimeline(reportBreachWindows.sustained) : undefined, [reportBreachWindows])
+  const slaPopulation: MetricPopulation = scopedReport?.metric_populations ? 'transaction' : 'unknown'
+  const slaRows = useMemo(() => slaRowsForReport(scopedReport), [scopedReport])
+  const goalConfig = scopedReport?.manifest?.provenance?.goal_config
 
-  const choosePopulation = (choice: MetricPopulation | typeof ALL_RECORDED_ROWS) => {
-    const next: MetricPopulation = choice === ALL_RECORDED_ROWS ? 'transaction' : choice
-    setAllRecordedRows(choice === ALL_RECORDED_ROWS)
+  const handleTimeWindowChange = useCallback((nextStartIdx: number, nextEndIdx: number) => {
+    const count = filterTimelineHistory.length
+    if (count === 0) return
+    const last = count - 1
+    const first = Math.max(0, Math.min(nextStartIdx, nextEndIdx, last))
+    const final = Math.min(last, Math.max(nextStartIdx, nextEndIdx, 0))
+    if (first === 0 && final === last) {
+      changeViewState({ from: undefined, to: undefined })
+      return
+    }
+    const firstTs = filterTimelineHistory[0]?.timestampMs
+    const origin = scopeOriginMs ?? firstTs
+    const fromTs = filterTimelineHistory[first]?.timestampMs
+    const toTs = filterTimelineHistory[final]?.timestampMs
+    if (origin === undefined || fromTs === undefined || toTs === undefined) return
+    changeViewState({
+      from: Math.round(fromTs - origin),
+      to: Math.round(toTs - origin),
+    })
+  }, [changeViewState, filterTimelineHistory, scopeOriginMs])
+
+  const selectedPopulationChoice = collapsingTransactions || population !== 'transaction' || !canCollapseTransactions ? population : ALL_RECORDED_ROWS
+  const populationFilterOptions = useMemo<PopulationFilterOption[]>(() => (
+    populationChoices.map(({ value, label, records }) => ({
+      value,
+      label,
+      count: records,
+      disabled: records === 0 && value !== selectedPopulationChoice,
+      description:
+        value === ALL_RECORDED_ROWS
+          ? 'Every recorded transaction and auto-request row.'
+          : value === 'transaction'
+            ? canCollapseTransactions
+              ? 'Named script transactions (auto-requests collapsed).'
+              : 'Named transactions recorded during the run.'
+            : value === 'action'
+              ? 'Individual HTTP / protocol requests and actions.'
+              : 'Unclassified legacy timing records.',
+    }))
+  ), [canCollapseTransactions, populationChoices, selectedPopulationChoice])
+
+  const defaultPopulationChoice = useMemo(
+    () => defaultReportPopulation(archiveModel.archiveReport),
+    [archiveModel.archiveReport],
+  )
+  const hasNonDefaultPopulation = Boolean(
+    archiveModel.archiveReport?.metric_populations &&
+    (allRecordedRows || population !== defaultPopulationChoice),
+  )
+  const activeFilterCount =
+    (selectedItems.length > 0 ? 1 : 0) +
+    (viewState.from !== undefined || viewState.to !== undefined ? 1 : 0) +
+    (viewState.vusersMin !== undefined || viewState.vusersMax !== undefined ? 1 : 0) +
+    (hasNonDefaultPopulation ? 1 : 0)
+
+  const choosePopulation = (choice: string) => {
+    const typedChoice = choice as MetricPopulation | typeof ALL_RECORDED_ROWS
+    const next: MetricPopulation = typedChoice === ALL_RECORDED_ROWS ? 'transaction' : typedChoice
+    setAllRecordedRows(typedChoice === ALL_RECORDED_ROWS)
     setPopulationChoice(next)
     // A transaction selected in one population is not a name in another: the
     // selection, and the charts and events that follow it, start afresh.
@@ -631,9 +1107,35 @@ export default function RunReportPage({
       archiveModel.onSelectedArchiveGroupChange('')
       archiveModel.onSelectedArchiveActionChange('')
       setExemplarFilterName('')
+      changeViewState({ tx: undefined, vusersMin: undefined, vusersMax: undefined })
+    } else if (selectedItems.length > 0) {
+      const nextCatalog = buildFilterCatalogItems(archiveModel.archiveReport, next, archiveSummaryHistory, {
+        scriptOnly: next === 'transaction' && typedChoice !== ALL_RECORDED_ROWS && canCollapseTransactions,
+      })
+      const allowed = new Set(nextCatalog.map(item => item.name))
+      const kept = selectedItems.filter(name => allowed.has(name))
+      if (kept.length !== selectedItems.length) {
+        changeViewState({ tx: kept.length > 0 ? kept : undefined })
+      }
     }
     onNavigateReport({ section: sectionForArea(area), lens: activeLens, compare: compareId || undefined, comparisonId: initialComparisonId, population: next, ...(next !== population ? { transaction: undefined } : {}) })
   }
+
+  const resetAllReportFilters = useCallback(() => {
+    changeViewState({ tx: undefined, from: undefined, to: undefined, vusersMin: undefined, vusersMax: undefined })
+    if (hasNonDefaultPopulation) {
+      setAllRecordedRows(false)
+      setPopulationChoice(defaultPopulationChoice)
+      onNavigateReport({
+        section: sectionForArea(area),
+        lens: activeLens,
+        compare: compareId || undefined,
+        comparisonId: initialComparisonId,
+        population: defaultPopulationChoice,
+        transaction: undefined,
+      })
+    }
+  }, [activeLens, area, changeViewState, compareId, defaultPopulationChoice, hasNonDefaultPopulation, initialComparisonId, onNavigateReport])
   const [linkCopied, setLinkCopied] = useState('')
   const [timelineAnnotations, setTimelineAnnotations] = useState<TimelineAnnotation[]>([])
   // The timeline draws the run's annotations whichever section opened first;
@@ -649,43 +1151,7 @@ export default function RunReportPage({
     return () => abort.abort()
   }, [annotationReload, testId])
 
-  // View state is held here so the page answers at once, and written to the
-  // address a moment later: dragging the zoom window would otherwise rewrite
-  // the address, and render this page, on every step. The address wins when
-  // it changes under the page (another run, or an edited link).
-  const routeViewKey = `${testId}\n${reportViewQuery(parseReportViewState(viewQuery))}`
-  const [viewState, setViewState] = useState<ReportViewState>(() => parseReportViewState(viewQuery))
-  const viewStateRef = useRef(viewState)
-  const syncedViewKey = useRef(routeViewKey)
-  const viewWrite = useRef<{ timer?: number }>({})
-  const onViewQueryChangeRef = useRef(onViewQueryChange)
-  onViewQueryChangeRef.current = onViewQueryChange
-  useEffect(() => {
-    if (syncedViewKey.current === routeViewKey) return
-    syncedViewKey.current = routeViewKey
-    window.clearTimeout(viewWrite.current.timer)
-    const next = parseReportViewState(routeViewKey.slice(routeViewKey.indexOf('\n') + 1))
-    viewStateRef.current = next
-    setViewState(next)
-  }, [routeViewKey])
-  useEffect(() => {
-    const pending = viewWrite.current
-    return () => window.clearTimeout(pending.timer)
-  }, [])
-  const changeViewState = useCallback((change: ReportViewState) => {
-    const next: ReportViewState = { ...viewStateRef.current, ...change }
-    for (const key of Object.keys(next) as (keyof ReportViewState)[]) if (next[key] === undefined) delete next[key]
-    const query = reportViewQuery(next)
-    viewStateRef.current = next
-    syncedViewKey.current = `${testId}\n${query}`
-    // The timeline draws its own zoom window; the page takes it up with the address.
-    if (Object.keys(change).some(key => key !== 'from' && key !== 'to')) setViewState(next)
-    window.clearTimeout(viewWrite.current.timer)
-    viewWrite.current.timer = window.setTimeout(() => {
-      setViewState(next)
-      onViewQueryChangeRef.current?.(testId, query)
-    }, VIEW_STATE_WRITE_DELAY_MS)
-  }, [testId])
+  // View state is held above before archive hooks so global filters can scope API loads.
 
   const copyReportLink = async () => {
     // The page's own view state, which the address may not have caught up with.
@@ -862,35 +1328,10 @@ export default function RunReportPage({
   const [importedDashboardsPresent, setImportedDashboardsPresent] = useState<boolean | null>(null)
   useEffect(() => { setIterationTarget(null); setExemplarFilterName(''); setEventsSourceChoice(null); setComparisonDetailRequest(null); setImportedDashboardsPresent(null) }, [testId])
 
-  // The timeline's zoom window filters the Events card's archived events too:
-  // it is written into their time filter, in the field's local time, when it
-  // changes (and once on opening a link that carries one).
   const zoomFromMs = viewState.from
   const zoomToMs = viewState.to
   const startedAtMs = Date.parse(test?.started_at || '')
-  const eventsOrigin = Number.isFinite(startedAtMs) ? startedAtMs : timelineHistory.find(point => Number.isFinite(point.timestampMs))?.timestampMs
-  const onArchiveTimeFilterRef = useRef(archiveModel.onArchiveTransactionFilterChange)
-  onArchiveTimeFilterRef.current = archiveModel.onArchiveTransactionFilterChange
-  const archiveTimeFiltersRef = useRef(archiveModel.archiveTransactionFilters)
-  archiveTimeFiltersRef.current = archiveModel.archiveTransactionFilters
-  // The window this page last wrote into the filter (any run's), so a later
-  // whole-run view or another run clears it, and only it.
-  const appliedEventWindowRef = useRef<{ key: string; from: string; to: string }>({ key: '', from: '', to: '' })
-  useEffect(() => {
-    const from = eventsOrigin !== undefined && zoomFromMs !== undefined ? localDateTimeInput(eventsOrigin + zoomFromMs, 'floor') : ''
-    const to = eventsOrigin !== undefined && zoomToMs !== undefined ? localDateTimeInput(eventsOrigin + zoomToMs, 'ceil') : ''
-    const key = `${testId}\n${from}\n${to}`
-    const applied = appliedEventWindowRef.current
-    if (applied.key === key) return
-    appliedEventWindowRef.current = { key, from, to }
-    // Each side the window sets is written; a side it leaves open undoes only
-    // what this page wrote there before, leaving a time the reader typed alone.
-    const current = archiveTimeFiltersRef.current
-    if (from) onArchiveTimeFilterRef.current('timeFrom', from)
-    else if (applied.from && current?.timeFrom === applied.from) onArchiveTimeFilterRef.current('timeFrom', '')
-    if (to) onArchiveTimeFilterRef.current('timeTo', to)
-    else if (applied.to && current?.timeTo === applied.to) onArchiveTimeFilterRef.current('timeTo', '')
-  }, [eventsOrigin, testId, zoomFromMs, zoomToMs])
+  const eventsOrigin = scopeOriginMs
   useEffect(() => {
     if (!pendingFocus) return
     const target = document.querySelector<HTMLElement>(pendingFocus)
@@ -930,7 +1371,7 @@ export default function RunReportPage({
     return <div className="page run-report-page"><p role="status">Opening command center…</p></div>
   }
 
-  const report = archiveModel.archiveReport
+  const report = scopedReport
   const effectiveHash = currentHash || window.location.hash || `#/report/${testId}`
   const scope = workspaceScopeForAppView(parseAppViewFromHash(effectiveHash))
   const backToResultsHref = viewToLocationHash(scopeAppViewToWorkspace({ page: 'results' }, scope))
@@ -950,6 +1391,9 @@ export default function RunReportPage({
     },
   ) => <TestExecutionArchive
     {...archiveModel}
+    archiveActionEntries={scopedArchiveActionEntries}
+    selectedArchiveAction={scopedSelectedArchiveAction}
+    archiveReport={report ?? archiveModel.archiveReport}
     test={test}
     manifest={manifestModel.manifest}
     view={view}
@@ -957,7 +1401,7 @@ export default function RunReportPage({
     errorPatternHypotheses={errorPatternHypotheses}
     onOpenHypothesis={openHypothesis}
     runInputs={manifestModel.manifest?.inputs}
-    loadImpactData={timelineHistory}
+    loadImpactData={recordedTimelineHistory}
     loadImpactLoading={archiveSummariesLoading || archiveResourcesLoading}
     loadImpactError={archiveSummaryError || archiveResourceError}
     deduplicateExecutionMetadata={extra?.deduplicateExecutionMetadata}
@@ -984,6 +1428,7 @@ export default function RunReportPage({
     }) : undefined}
     onInspectEvent={event => {
       if (event.action_name) {
+        if (selectedItems.length > 0 && !selectedItems.includes(event.action_name)) changeViewState({ tx: undefined })
         explicitSelectionRun.current = testId
         archiveModel.onSelectedArchiveGroupChange(event.group || '')
         archiveModel.onSelectedArchiveActionChange(event.action_name)
@@ -1017,6 +1462,7 @@ export default function RunReportPage({
   }
 
   const inspectTransaction = (name: string, group?: string, targetPopulation: MetricPopulation = population) => {
+    if (name && selectedItems.length > 0 && !selectedItems.includes(name)) changeViewState({ tx: undefined })
     explicitSelectionRun.current = testId
     // The latest selection wins: an exemplar filter left by an earlier one is dropped.
     setExemplarFilterName('')
@@ -1032,6 +1478,7 @@ export default function RunReportPage({
   }
 
   const selectActionInPopulation = (nextPopulation: MetricPopulation, name: string, group = '', section: ReportSection = 'performance') => {
+    if (name && selectedItems.length > 0 && !selectedItems.includes(name)) changeViewState({ tx: undefined })
     explicitSelectionRun.current = testId
     // The latest selection wins: an exemplar filter left by an earlier one is dropped.
     setExemplarFilterName('')
@@ -1163,7 +1610,7 @@ export default function RunReportPage({
   const scalability = reportScalability(report)
   // The SLA margin and the anatomy stack read one row per script transaction
   // unless the reader asked for the rows as recorded.
-  const chartCollapse = canCollapseTransactions && !allRecordedRows ? transactionCollapse : undefined
+  const chartCollapse = canCollapseTransactions && !allRecordedRows ? scopedTransactionCollapse : undefined
   const runStartMs = Number.isFinite(startedAtMs) ? startedAtMs : undefined
   const environment = headerEnvironment(report)
   // Decided only once the report is in; until then the band says nothing.
@@ -1181,12 +1628,59 @@ export default function RunReportPage({
   const hasPhaseHistory = timelineHistory.some(point => ['txDnsMs', 'txConnectMs', 'txTlsMs', 'txServerMs', 'txDownloadMs', 'txNoResponseMs'].some(key => typeof point[key] === 'number'))
   const hasMonitorEvidence = monitorEvidenceCount(report) > 0
   // The distribution reads one transaction or all: the timeline's scope when it names exactly one.
-  // The timeline's scope names transactions, so it applies only to the transaction population.
-  const scopeApplies = population === 'transaction'
-  const distributionTransaction = scopeApplies && viewState.tx?.length === 1 ? viewState.tx[0] : undefined
-  // Collapsed transactions are the script transactions: automatic per-request rows stay out.
-  const distributionPopulation = collapsingTransactions ? 'script' : population
   const distributionAll = population === 'action' ? 'All requests' : 'All transactions'
+  // The report builder (EX3) captures the cards from what the page has
+  // already worked out; the scoreboard and timeline inputs are the ones drawn below.
+  const actionPopulationStats = reportPopulationActions(report, 'action')
+  const scoreboardRows = population === 'action' && actionPopulationStats && Object.keys(actionPopulationStats).length > 0 ? [] : slaRows
+  const timelineShowsBaseline = overlaysOn && Boolean(primaryCompareId && timelineHistory.some(point => point.baselineTps !== undefined))
+  const blockContext = (): BlockContext => ({
+    testId,
+    report,
+    history: timelineHistory,
+    timelineBasis,
+    kpis,
+    population,
+    populationLabel,
+    exportPopulation,
+    comparisonId: initialComparisonId,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    startedAt: test.started_at,
+    goalConfig,
+    showBaseline: timelineShowsBaseline,
+    baselineId: primaryCompareId || undefined,
+    slaPoliciesByGroup,
+    slaResults: report?.transaction_response_time_sla_results,
+    intervalScope: hasServerWindowScope
+      ? {
+          from: scopeFromIso,
+          to: scopeToIso,
+          vusersMin: viewState.vusersMin,
+          vusersMax: viewState.vusersMax,
+          vuserGroups: selectionGroups.groups.length > 0 ? selectionGroups.groups : undefined,
+        }
+      : undefined,
+    scoreboard: {
+      rows: scoreboardRows,
+      actionsStats: reportPopulationActions(report, population) ?? undefined,
+      responseTimeSlaResults: population === 'transaction' ? report?.transaction_response_time_sla_results : undefined,
+      collapse: pageCollapse,
+      groups: scoreboardGroups(report, population, pageCollapse),
+    },
+  })
+  // "Exactly what I see": the section's registered cards with their live views.
+  // Read when the builder opens, so a zoom still on its way to the address is included.
+  const liveReportBlocks = () => area === 'Performance' && report
+    ? [
+        ...(kpis.length ? [{ block: 'card.kpi_scorecard' }] : []),
+        ...(timelineHistory.length ? [{ block: 'card.timeline', view: viewStateRef.current }] : []),
+        { block: 'card.sla_scoreboard', view: viewStateRef.current },
+      ]
+    : []
+  const openReportBuilder = () => {
+    setBuilderLiveBlocks(liveReportBlocks())
+    setShowBuilder(true)
+  }
   // A click on the run-shape strip opens Performance on that window (PT1.13):
   // the window is the page's view state at once, so the timeline opens on it.
   const openRunWindow = (span: { from: number; to: number }) => {
@@ -1233,12 +1727,12 @@ export default function RunReportPage({
 
   return (
     <div className="page run-report-page">
-      <div className={`workspace-companion-layout${rightRailCollapsed ? ' right-rail-collapsed' : ''}`}>
-        <div
-          className="workspace-companion-main run-report-main"
-          onFocusCapture={handleMainInteraction}
-          onClickCapture={handleMainInteraction}
-        >
+      <div
+        className={`workspace-companion-layout${rightRailCollapsed ? ' right-rail-collapsed' : ''}`}
+        onFocusCapture={handleMainInteraction}
+        onClickCapture={handleMainInteraction}
+      >
+        <div className="workspace-companion-main run-report-main">
           <div className="run-report-toolbar">
             <div className="run-report-toolbar-identity">
               <div className="run-report-title-row">
@@ -1397,31 +1891,81 @@ export default function RunReportPage({
                 )
               })}
             </TabList>
-
-            {hasArchive && (area === 'Verdict' || area === 'Performance' || area === 'Time' || area === 'Errors') && (
-              <section className="run-report-context run-report-population-inline" aria-label="Analysis context" data-help-topic="population">
-                <label>
-                  Metric population{' '}
-                  <select value={collapsingTransactions || population !== 'transaction' || !canCollapseTransactions ? population : ALL_RECORDED_ROWS} onChange={e => choosePopulation(e.target.value as MetricPopulation | typeof ALL_RECORDED_ROWS)}>
-                    {populationChoices.map(({ value, label, records }) => (
-                      <option key={value} value={value} disabled={records === 0 && value !== population}>
-                        {label}{records === undefined ? '' : canCollapseTransactions ? ` (${records.toLocaleString()})` : ` (${records.toLocaleString()} records)`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <FieldHelpTip label="About metric populations">
-                  {`${populationLabel} · ${populationRecords?.toLocaleString() ?? 'Unknown'} samples across the whole captured run.${collapsingTransactions ? ' Each script transaction is one row; an automatic per-request row is shown beneath the transaction that sends it, or under Other requests.' : ''} ${(report?.metric_populations?.transaction?.transactions || 0) > 0 ? 'Interval graphs show named transaction metrics.' : 'Legacy interval graphs have no identified named transaction population; their values are separate from these KPIs.'} Resource curves show the load generators.`}
-                </FieldHelpTip>
-                <span className="sr-only">{populationRecords?.toLocaleString() ?? 'Unknown'} samples</span>
-                {report?.metric_populations?.[population]?.transactions === 0 && (
-                  <p role="status" className="run-report-population-empty">
-                    <strong>No records in this population.</strong> Choose another population to see results.
-                  </p>
-                )}
-              </section>
-            )}
           </div>
+
+          {hasArchive && (activeFilterCount > 0 || rightRailCollapsed) && (
+            <div className="run-report-active-filters-bar" role="region" aria-label="Active filters">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setFiltersFocusTrigger(prev => prev + 1)
+                  setRightRailCollapsed(false)
+                  writeStoredString(RUN_REPORT_RIGHT_RAIL_COLLAPSED_KEY, 'false')
+                }}
+              >
+                {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Open filters'}
+              </button>
+              {hasNonDefaultPopulation && (
+                <button
+                  type="button"
+                  className="run-report-filter-summary-chip"
+                  onClick={() => choosePopulation(defaultPopulationChoice)}
+                >
+                  <span>Population: {populationLabel}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {selectedItems.length > 0 && (
+                <button
+                  type="button"
+                  className="run-report-filter-summary-chip"
+                  onClick={() => changeViewState({ tx: undefined })}
+                >
+                  <span>
+                    {selectedItems.length === 1
+                      ? `Item: ${catalogItems.find(i => i.name === selectedItems[0])?.displayName || selectedItems[0]}`
+                      : `${selectedItems.length} items selected`}
+                  </span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {(viewState.from !== undefined || viewState.to !== undefined) && (
+                <button
+                  type="button"
+                  className="run-report-filter-summary-chip"
+                  onClick={() => changeViewState({ from: undefined, to: undefined })}
+                >
+                  <span>Time window active</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {(viewState.vusersMin !== undefined || viewState.vusersMax !== undefined) && (
+                <button
+                  type="button"
+                  className="run-report-filter-summary-chip"
+                  onClick={() => changeViewState({ vusersMin: undefined, vusersMax: undefined })}
+                >
+                  <span>
+                    VUsers: {viewState.vusersMin ?? vuserHeatmap.minObservedVusers}–{viewState.vusersMax ?? vuserHeatmap.maxObservedVusers}
+                    {selectionGroups.groups.length > 0 ? ` (${selectionGroups.groups.length} group${selectionGroups.groups.length === 1 ? '' : 's'})` : ''}
+                  </span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {activeFilterCount > 0 && (
+                <button type="button" className="run-filter-reset-link" onClick={resetAllReportFilters}>
+                  Reset all
+                </button>
+              )}
+            </div>
+          )}
+
+          {hasArchive && archiveModel.archiveReport?.metric_populations?.[population]?.transactions === 0 && (
+            <p role="status" className="run-report-population-empty">
+              <strong>No records in {populationLabel}.</strong> Switch metric population in Filters to see results.
+            </p>
+          )}
 
           <section
             role="tabpanel"
@@ -1458,6 +2002,10 @@ export default function RunReportPage({
               </section>
             )}
 
+            {hasArchive && !archiveModel.archiveError && hasServerWindowScope && windowedReportState.error && (
+              <p className="run-report-error" role="alert">{windowedReportState.error}</p>
+            )}
+
             {hasArchive && (
               <div hidden={area !== 'Comparison'}>
                 {(area === 'Comparison' || initialComparisonId || comparisonMounted) && (
@@ -1471,6 +2019,8 @@ export default function RunReportPage({
                     lens={activeLens}
                     currentHash={effectiveHash}
                     reportSeeds={anatomySeeds}
+                    filterNames={selectedItems}
+                    activePopulation={population}
                     openDetailRequest={comparisonDetailRequest}
                     onInspectRow={(row, snap) => {
                       setInspectorSelection({ kind: 'comparison-row', row, snapshot: snap })
@@ -1507,6 +2057,7 @@ export default function RunReportPage({
                         errorLimitPct={goalConfig?.max_error_pct}
                         runStartMs={runStartMs}
                         onSelectWindow={openRunWindow}
+                        sustainedWindows={sustainedBreachBands}
                       />
                     </div>
                   </div>
@@ -1535,8 +2086,20 @@ export default function RunReportPage({
 
             {area === 'Performance' && hasArchive && (
               <>
-                {report && <RunReportKpiScorecard kpis={kpis} />}
+                {report && (
+                  <ReportBlockFrame testId={testId} block="card.kpi_scorecard" label="KPI scorecard" base={activeLens} unavailable={kpis.length === 0}>
+                    <RunReportKpiScorecard kpis={kpis} />
+                  </ReportBlockFrame>
+                )}
                 <div data-timeline="performance">
+                <ReportBlockFrame
+                  testId={testId}
+                  block="card.timeline"
+                  label="Synchronized timeline"
+                  base={activeLens}
+                  unavailable={!report || timelineHistory.length === 0}
+                  getView={() => viewStateRef.current}
+                >
                 <SynchronizedTimeline
                   startedAt={test.started_at}
                   key={testId}
@@ -1548,39 +2111,72 @@ export default function RunReportPage({
                   onOverlaySelect={selectTimelineOverlay}
                   goalConfig={goalConfig}
                   slaPoliciesByGroup={slaPoliciesByGroup}
-                  slaResults={archiveModel.archiveReport?.transaction_response_time_sla_results}
+                  slaResults={report?.transaction_response_time_sla_results}
                   loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading}
                   error={archiveSummaryError || archiveResourceError}
-                  showBaseline={overlaysOn && Boolean(primaryCompareId && timelineHistory.some(point => point.baselineTps !== undefined))}
+                  showBaseline={timelineShowsBaseline}
+                  countBasis={timelineBasis}
+                  breachWindows={reportBreachWindows?.raw}
                   viewState={viewState}
                   onViewStateChange={changeViewState}
+                  hideWindowControls
+                  filterTransactions={timelineFilterTransactions}
+                  filterGroups={timelineFilterGroups}
+                  filterIsSubset={timelineFilterIsSubset}
+                  timeAxis={timeFormat}
+                  onTimeAxisChange={setTimeFormat}
                 />
+                </ReportBlockFrame>
                 </div>
-                {/* PT2.7: follows the timeline's transaction scope and zoom window, not a row selection.
-                    Mounted once the report is in, so its first request follows the report's. */}
+                {/* PT2.7: follows the global 1:N item scope, time window, and VUsers range. */}
                 {report && <div data-help-topic="latency-distribution">
                   <p className="run-report-muted run-report-distribution-scope" data-testid="distribution-scope">
-                    Latency distribution for: <strong>{distributionTransaction ?? distributionAll}</strong>
-                    {!scopeApplies && (viewState.tx?.length ?? 0) > 0
-                      ? ' (the timeline\'s transaction scope applies to transactions only)'
-                      : (viewState.tx?.length ?? 0) > 1 ? ` (${viewState.tx!.length.toLocaleString()} transactions are selected on the timeline; choose one to see its own distribution)` : ''}
+                    Latency distribution for:{' '}
+                    <strong>
+                      {selectedItems.length === 1
+                        ? (catalogItems.find(i => i.name === selectedItems[0])?.displayName || selectedItems[0])
+                        : selectedItems.length > 1
+                          ? `${selectedItems.length} selected items`
+                          : distributionAll}
+                    </strong>
+                    {viewState.vusersMin !== undefined || viewState.vusersMax !== undefined
+                      ? ` · ${viewState.vusersMin ?? vuserHeatmap.minObservedVusers}–${viewState.vusersMax ?? vuserHeatmap.maxObservedVusers} VUsers`
+                      : ''}
                   </p>
                   <LatencyDistribution
                     testId={testId}
                     population={distributionPopulation}
-                    name={distributionTransaction}
+                    name={selectedItems.length === 1 ? selectedItems[0] : undefined}
+                    names={selectedItems.length > 1 ? selectedItems : undefined}
                     from={eventWindow?.from}
                     to={eventWindow?.to}
-                    slaMs={goalConfig?.p95_latency_ms}
-                    runStartMs={runStartMs}
+                    vusersMin={viewState.vusersMin}
+                    vusersMax={viewState.vusersMax}
+                    vuserGroups={selectionGroups.groups.length > 0 ? selectionGroups.groups : undefined}
+                    slaMs={
+                      (selectedItems.length === 1
+                        ? resolveTransactionSlaTooltipSummary(
+                            selectedItems[0],
+                            slaPoliciesByGroup,
+                            report?.transaction_response_time_sla_results,
+                          )?.thresholdMs
+                        : undefined) ?? goalConfig?.p95_latency_ms
+                    }
+                    runStartMs={scopeOriginMs}
+                    onLoaded={handleDistributionLoaded}
+                    onSelectTimeWindow={scopeOriginMs !== undefined ? span => changeViewState({ from: span.from, to: span.to }) : undefined}
                   />
                 </div>}
-                {(() => {
-                  const actionPopStats = reportPopulationActions(report, 'action')
-                  const hasActionPopStats = Boolean(actionPopStats && Object.keys(actionPopStats).length > 0)
-                  return (
+                <ReportBlockFrame
+                  testId={testId}
+                  block="card.sla_scoreboard"
+                  label="SLA scoreboard"
+                  base={activeLens}
+                  unavailable={!report}
+                  getView={() => viewStateRef.current}
+                >
                     <TransactionSlaScoreboard
-                      rows={population === 'action' && hasActionPopStats ? [] : slaRows}
+                      rows={scoreboardRows}
                       actionsStats={reportPopulationActions(report, population) ?? undefined}
                       responseTimeSlaResults={population === 'transaction' ? report?.transaction_response_time_sla_results : undefined}
                       population={population}
@@ -1602,8 +2198,7 @@ export default function RunReportPage({
                         setExemplarFilterName(name)
                       }}
                     />
-                  )
-                })()}
+                </ReportBlockFrame>
                 <MetricSlaScoreboard
                   key={`metric-slas-${testId}`}
                   results={metricSlaResults}
@@ -1665,7 +2260,7 @@ export default function RunReportPage({
                     key={`${testId}-${test.project_id}`}
                     testId={testId}
                     projectId={test.project_id}
-                    history={timelineHistory}
+                    history={recordedTimelineHistory}
                     properties={Object.keys(report?.by_property || {}).sort()}
                     canManage={canManageTests}
                   />
@@ -1711,7 +2306,7 @@ export default function RunReportPage({
                   testId={testId}
                   model={rootCause}
                   report={report}
-                  history={timelineHistory}
+                  history={recordedTimelineHistory}
                   historyLoading={archiveSummariesLoading || archiveResourcesLoading}
                   canAnalyze={canPublishConfluence}
                   baselineTestId={primaryCompareId || undefined}
@@ -1746,6 +2341,7 @@ export default function RunReportPage({
                       error={archiveSummaryError || archiveResourceError}
                       viewState={viewState}
                       onViewStateChange={changeViewState}
+                      hideWindowControls
                     />
                   </div>
                 )}
@@ -1772,13 +2368,19 @@ export default function RunReportPage({
                   <ExemplarScatter
                     testId={testId}
                     population={population}
-                    name={exemplarFilterName || archiveModel.selectedArchiveAction || undefined}
+                    name={exemplarFilterName || undefined}
+                    names={!exemplarFilterName && selectedItems.length > 0 ? selectedItems : undefined}
                     from={eventWindow?.from}
                     to={eventWindow?.to}
+                    vusersMin={viewState.vusersMin}
+                    vusersMax={viewState.vusersMax}
+                    vuserGroups={selectionGroups.groups.length > 0 ? selectionGroups.groups : undefined}
                     slaMs={goalConfig?.p95_latency_ms}
                     runStartMs={eventsOrigin}
                     selectedTraceId={inspectorSelection?.kind === 'exemplar' ? inspectorSelection.exemplar.trace_id : undefined}
+                    selectedExemplar={inspectorSelection?.kind === 'exemplar' ? inspectorSelection.exemplar : undefined}
                     onInspect={(_traceId, exemplar) => {
+                      if (eventsSource === 'archived') setEventsSourceChoice('exemplars')
                       setInspectorSelection({ kind: 'exemplar', exemplar })
                       bumpDetailsFocus()
                     }}
@@ -1790,7 +2392,13 @@ export default function RunReportPage({
                   report={report}
                   population={population}
                   initialName={exemplarFilterName}
+                  onNameFilterChange={setExemplarFilterName}
+                  scopedNames={selectedItems.length > 0 ? selectedItems : undefined}
+                  vusersMin={viewState.vusersMin}
+                  vusersMax={viewState.vusersMax}
+                  vuserGroups={selectionGroups.groups.length > 0 ? selectionGroups.groups : undefined}
                   selectedTraceId={inspectorSelection?.kind === 'exemplar' ? inspectorSelection.exemplar.trace_id : undefined}
+                  selectedExemplar={inspectorSelection?.kind === 'exemplar' ? inspectorSelection.exemplar : undefined}
                   onInspectExemplar={exemplar => {
                     setInspectorSelection({ kind: 'exemplar', exemplar })
                     bumpDetailsFocus()
@@ -1865,6 +2473,7 @@ export default function RunReportPage({
                   <SectionTimeline
                     section="errors"
                     lanes={['errorTypes', 'errors']}
+                    countBasis={timelineBasis}
                     startedAt={test.started_at}
                     key={testId}
                     runId={testId}
@@ -1875,6 +2484,10 @@ export default function RunReportPage({
                     error={archiveSummaryError || archiveResourceError}
                     viewState={viewState}
                     onViewStateChange={changeViewState}
+                    hideWindowControls
+                    filterTransactions={timelineFilterTransactions}
+                    filterGroups={timelineFilterGroups}
+                    filterIsSubset={timelineFilterIsSubset}
                   />
                 </div>
                 <div data-report-focus="error-patterns">{renderEvidence('report-error-patterns')}</div>
@@ -1904,6 +2517,7 @@ export default function RunReportPage({
                     error={archiveSummaryError || archiveResourceError}
                     viewState={viewState}
                     onViewStateChange={changeViewState}
+                    hideWindowControls
                   />
                 </div>
                 {/* System under test: monitor evidence and imported dashboards, or a caveat that it was not observed. */}
@@ -1975,7 +2589,7 @@ export default function RunReportPage({
                       manifestModel={manifestModel}
                       test={test}
                       report={report}
-                      history={timelineHistory}
+                      history={recordedTimelineHistory}
                       historyLoading={archiveSummariesLoading}
                       historyError={archiveSummaryError}
                       hideFacts={Boolean(hasArchive)}
@@ -2088,6 +2702,35 @@ export default function RunReportPage({
           onOpen={() => setRightRailCollapsed(false)}
           detailsFocusTrigger={detailsFocusTrigger}
           helpFocusTrigger={helpFocusTrigger}
+          filtersFocusTrigger={filtersFocusTrigger}
+          filtersActiveCount={activeFilterCount}
+          filtersSlot={hasArchive ? (
+            <RunReportFiltersPanel
+              population={selectedPopulationChoice}
+              itemPopulation={population}
+              populationOptions={populationFilterOptions}
+              onPopulationChange={choosePopulation}
+              catalogItems={catalogItems}
+              selectedNames={selectedItems}
+              onSelectedNamesChange={nextNames => changeViewState({ tx: nextNames.length > 0 ? nextNames : undefined })}
+              timelineData={filterTimelineHistory}
+              startedAt={test.started_at}
+              startIndex={windowStartIndex}
+              endIndex={windowEndIndex}
+              onTimeWindowChange={handleTimeWindowChange}
+              breachWindows={reportBreachWindows?.raw ? breachWindowsAsTimeline(reportBreachWindows.raw) : undefined}
+              timeFormat={timeFormat}
+              onTimeFormatChange={setTimeFormat}
+              vuserHeatmap={vuserHeatmap}
+              vusersMin={viewState.vusersMin}
+              vusersMax={viewState.vusersMax}
+              selectionGroups={selectionGroups}
+              onVUsersChange={(nextMin, nextMax) => changeViewState({ vusersMin: nextMin, vusersMax: nextMax })}
+              activeFilterCount={activeFilterCount}
+              onResetAll={resetAllReportFilters}
+              scopedLoading={hasServerWindowScope && windowedReportState.loading}
+            />
+          ) : undefined}
           defaultHelpTopic={defaultHelpTopic}
           activeHelpTopic={activeHelpTopic}
           onClearHelpTopic={() => setActiveHelpTopicId(null)}
@@ -2097,6 +2740,7 @@ export default function RunReportPage({
             setPendingFocus('[data-report-focus="time-anatomy"]')
           }}
           onOpenExemplars={(txName, targetPopulation) => {
+            if (txName && selectedItems.length > 0 && !selectedItems.includes(txName)) changeViewState({ tx: undefined })
             const nextPopulation = targetPopulation && (report?.metric_populations?.[targetPopulation]?.transactions ?? 0) > 0 ? targetPopulation : undefined
             if (nextPopulation) setPopulationChoice(nextPopulation)
             setExemplarFilterName(txName || '')
@@ -2105,6 +2749,7 @@ export default function RunReportPage({
             setPendingFocus('[data-report-focus="transaction-drilldown"]')
           }}
           onOpenEventDrilldown={(txName, group, targetPopulation) => {
+            if (txName && selectedItems.length > 0 && !selectedItems.includes(txName)) changeViewState({ tx: undefined })
             if (txName || group) explicitSelectionRun.current = testId
             const nextPopulation = targetPopulation && (report?.metric_populations?.[targetPopulation]?.transactions ?? 0) > 0 ? targetPopulation : undefined
             if (nextPopulation) setPopulationChoice(nextPopulation)
@@ -2140,11 +2785,38 @@ export default function RunReportPage({
           activeLens={activeLens}
           onLensChange={setLens}
           population={population}
+          populationLabel={populationLabel}
+          scopeSummary={
+            hasServerWindowScope && selectedItems.length > 0
+              ? 'active time and load filters (selected items scope scenario groups)'
+              : hasServerWindowScope
+                ? 'active time and load filters'
+                : selectedItems.length > 0
+                  ? 'whole captured run (item filter applies interactively on page)'
+                  : undefined
+          }
           canIncludeHar={canManageTests}
           canPublishConfluence={canPublishConfluence}
           onOpenComposer={() => setShowComposer(true)}
-          downloadHTML={(id, lens) => api.downloadTestReport(id, lens, { comparisonId: initialComparisonId, population })}
-          downloadFormat={(id, lens, format) => api.downloadTestReportFormat(id, lens, format, { comparisonId: initialComparisonId, population })}
+          onOpenBuilder={openReportBuilder}
+          downloadHTML={(id, lens) => api.downloadTestReport(id, lens, {
+            comparisonId: initialComparisonId,
+            population: exportPopulation,
+            from: scopeFromIso,
+            to: scopeToIso,
+            vusersMin: viewState.vusersMin,
+            vusersMax: viewState.vusersMax,
+            vuserGroups: selectionGroups.groups.length > 0 ? selectionGroups.groups : undefined,
+          })}
+          downloadFormat={(id, lens, format) => api.downloadTestReportFormat(id, lens, format, {
+            comparisonId: initialComparisonId,
+            population: exportPopulation,
+            from: scopeFromIso,
+            to: scopeToIso,
+            vusersMin: viewState.vusersMin,
+            vusersMax: viewState.vusersMax,
+            vuserGroups: selectionGroups.groups.length > 0 ? selectionGroups.groups : undefined,
+          })}
           downloadDataset={(id, options) => datasetApi.downloadTestDataset(id, options)}
           publishPowerBI={api.publishTestToPowerBI}
           getPowerBIStatus={api.getPowerBIPublishStatus}
@@ -2212,8 +2884,8 @@ export default function RunReportPage({
               {annotations?.executive_narrative?.trim() ? (
                 <>
                   {/* A saved narrative keeps the population it was written for. */}
-                  {annotations.narrative_population && annotations.narrative_population !== population && (
-                    <span className="ux-type-chip">written for {populationLabels[annotations.narrative_population as MetricPopulation] ?? annotations.narrative_population}</span>
+                  {annotations.narrative_population && annotations.narrative_population !== exportPopulation && (
+                    <span className="ux-type-chip">written for {narrativePopulationText(annotations)}</span>
                   )}
                   <p>{annotations.executive_narrative}</p>
                 </>
@@ -2253,17 +2925,40 @@ export default function RunReportPage({
       )}
 
       {showComposer && (
-        <ReportComposer
-          comparisonId={initialComparisonId}
-          population={population}
-          testId={testId}
-          testName={test.name}
-          profile={activeLens}
-          onAnnotationsSaved={saved => {
-            if (activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved)
-          }}
-          onClose={() => setShowComposer(false)}
-        />
+        <LazyLoadBoundary dialog title="The report composer could not be loaded." onDismiss={() => setShowComposer(false)}>
+        <Suspense fallback={<LoadingState what="report composer" />}>
+          <ReportComposer
+            comparisonId={initialComparisonId}
+            population={population}
+            requestPopulation={exportPopulation}
+            testId={testId}
+            testName={test.name}
+            profile={activeLens}
+            onAnnotationsSaved={saved => {
+              if (activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved)
+            }}
+            onClose={() => setShowComposer(false)}
+          />
+        </Suspense>
+        </LazyLoadBoundary>
+      )}
+
+      {showBuilder && hasArchive && (
+        <LazyLoadBoundary dialog title="The report builder could not be loaded." onDismiss={() => setShowBuilder(false)}>
+        <Suspense fallback={<LoadingState what="report builder" />}>
+          <ReportBuilder
+            testId={testId}
+            testName={test.name}
+            projectId={test.project_id || 'default'}
+            lens={activeLens}
+            sectionLabel={AREA_LABELS[area] ?? area}
+            liveBlocks={builderLiveBlocks}
+            getContext={blockContext}
+            canSave={canSaveReport}
+            onClose={() => setShowBuilder(false)}
+          />
+        </Suspense>
+        </LazyLoadBoundary>
       )}
     </div>
   )

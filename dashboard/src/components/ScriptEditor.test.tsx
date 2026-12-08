@@ -2175,9 +2175,16 @@ describe('ScriptEditor', () => {
     expect(version.value).toBe('1.1')
     expect(version.options[0].textContent).toContain('HTTP/2 required')
     expect(region.querySelector('.http-captured-pill')?.textContent).toBe('Captured: HTTP/2 / HTTP/1.1')
-    await act(async () => { region.querySelector<HTMLButtonElement>('button[aria-label="About request HTTP version"]')?.click() })
-    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Captured request HTTP versionHTTP/2')
-    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Captured response HTTP versionHTTP/1.1')
+    expect(region.querySelector('button[aria-label="About request HTTP version"]')).toBeNull()
+    await act(async () => {
+      version.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      container.querySelector<HTMLButtonElement>('#author-companion-tab-help')?.click()
+    })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('#script-details-panel')?.textContent).toMatch(/HTTP version|http_version/i)
     await act(async () => { version.value = 'auto'; version.dispatchEvent(new Event('change', { bubbles: true })) })
     await act(async () => { findCenterTab(container, 'DSL')?.click() })
     expect(JSON.parse(container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!.value).http_version).toBe('auto')
@@ -2190,8 +2197,8 @@ describe('ScriptEditor', () => {
     expect(selected.vendor_extension).toEqual({ keep: true })
     await act(async () => { findCenterTab(container, 'Action editor')?.click() })
     const regionAfter = container.querySelector('[aria-label="Request HTTP version policy"]')!
-    await act(async () => { regionAfter.querySelector<HTMLButtonElement>('button[aria-label="About request HTTP version"]')?.click() })
-    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Authored policy: Inherit script setting (HTTP/2 required')
+    expect(regionAfter.querySelector<HTMLSelectElement>('select')?.value).toBe('inherit')
+    expect(regionAfter.querySelector('button[aria-label="About request HTTP version"]')).toBeNull()
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.click(); await Promise.resolve() })
     expect(apiMock.createScript).toHaveBeenCalledTimes(1)
     const payload = apiMock.createScript.mock.calls[0][0] as ScriptDefinition
@@ -4598,13 +4605,16 @@ describe('ScriptEditor', () => {
 
     expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('context-signals')).toBe(true)
     expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Insights')
-    // The opening selection adds its Details tab alongside Help and Agent.
-    expect(Array.from(container.querySelectorAll('.script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
+    // Consolidated top-level companion header has 3 tabs (Context | Help | Agent) and keeps Details inside Context.
+    expect(Array.from(container.querySelectorAll('.script-json-sidebar-header .script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
+      'Context',
+      'Help',
+      'Agent',
+    ])
+    expect(Array.from(container.querySelectorAll('.script-json-context-subtabs .script-json-sidebar-tab')).map(button => button.textContent?.trim())).toEqual([
       'Insights',
       'Parameters',
       'Details',
-      'Help',
-      'Agent',
     ])
     expect(container.querySelector('.json-source-map')).toBeNull()
     expect(container.querySelector('.json-source-map-scroll-thumb')).toBeNull()
@@ -13719,7 +13729,7 @@ describe('ScriptEditor', () => {
     await clickRuntimeCategory('Run logic')
 
     expect(activeRuntimeBodyText()).not.toContain('Block Scheduling')
-    expect(activeRuntimeBodyText()).toContain('Imported source runtime settings')
+    expect(activeRuntimeBodyText()).toContain('Imported block scheduling: sequential.')
     expect(activeRuntimeBodyText()).toContain('Shared iteration quota')
     expect(activeRuntimeBodyText()).toContain('Shared transaction limit')
     expect(activeRuntimeBodyText()).toContain('Workload arrival model')
@@ -22248,14 +22258,14 @@ describe('ScriptEditor', () => {
     }
 
     try {
-      // Unselected Action editor (`actions: []`) shows Insights | Help | Agent and keeps readiness proxy mounted.
+      // Unselected Action editor (`actions: []`) shows Context | Help | Agent and keeps readiness proxy mounted.
       await act(async () => {
         root.render(<ScriptEditor scriptId="script-e2-empty" projectId="project-1" initialScript={{ ...multiTabScript, actions: [] }} />)
       })
       await flushReact()
       expect(
         Array.from(container.querySelectorAll('#script-details-panel .side-pane-header [role="tab"]')).map(tab => tab.textContent?.trim()),
-      ).toEqual(['Insights', 'Help', 'Agent'])
+      ).toEqual(['Context', 'Help', 'Agent'])
       const emptyHelpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]'))
         .find(tab => tab.textContent?.trim() === 'Help')!
       await act(async () => { emptyHelpTab.click() })
@@ -22287,11 +22297,11 @@ describe('ScriptEditor', () => {
       expect(container.querySelector('.script-readiness-proxy')).not.toBeNull()
       expect(container.querySelector('[data-testid="contextual-help-card"]')?.textContent).toContain('Sends an HTTP POST request with a payload body.')
 
-      // Switch to DSL: header appends Help | Agent and outline step selection preserves Help instead of snapping to Details.
+      // Switch to DSL: top header consolidates to Context | Help | Agent and outline step selection preserves Help instead of snapping to Details.
       await act(async () => { findCenterTab(container, 'DSL')?.click() })
       await flushReact()
       const dslTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('#script-details-panel .side-pane-header [role="tab"]'))
-      expect(dslTabs.map(tab => tab.textContent?.trim())).toEqual(['Insights', 'Parameters', 'Details', 'Help', 'Agent'])
+      expect(dslTabs.map(tab => tab.textContent?.trim())).toEqual(['Context', 'Help', 'Agent'])
 
       await act(async () => {
         dslTabs.find(tab => tab.textContent?.trim() === 'Help')?.click()
@@ -30991,5 +31001,61 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
     expect(container.querySelector('#center-tab-panel-browser-replay')?.classList.contains('active')).toBe(true)
     expect(onCenterTabChange).toHaveBeenLastCalledWith('browser-replay')
+  })
+
+  it('uses Help label across Author and Debug rails, keeps editable transaction cards in Action editor, and clears stale focus on Overview & bulk', async () => {
+    const txnScript: ScriptDefinition = {
+      name: 'Transaction Relocation',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [
+        { name: 'Checkout', type: 'transaction', target: 'Checkout' },
+      ],
+    }
+    const pair = authoringFixture(txnScript, 'script-txn-reloc', 'project-1')
+    apiMock.getScript.mockResolvedValue(savedAuthoringFixture(txnScript, 'script-txn-reloc', 'project-1'))
+    apiMock.getScriptAuthoring.mockResolvedValue(pair)
+    apiMock.listScriptDebugRuns.mockResolvedValue({ script_id: 'script-txn-reloc', runs: [], count: 0, limit: 50 })
+
+    await act(async () => {
+      root.render(
+        <RealScriptEditor
+          scriptId="script-txn-reloc"
+          initialScript={pair.projection.script}
+          initialAuthoring={pair}
+          projectId="project-1"
+          initialWorkspace="author"
+          initialCenterTab="action-list"
+        />,
+      )
+    })
+    await act(async () => { await vi.dynamicImportSettled() })
+    await flushReact()
+
+    const authorRailTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.editor-utility-sidebar [role="tab"]')).map(b => b.textContent?.trim())
+    expect(authorRailTabs).toContain('Context')
+    expect(authorRailTabs).toContain('Help')
+    expect(authorRailTabs).not.toContain('Contextual help')
+
+    const contextTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.editor-utility-sidebar [role="tab"]')).find(b => b.textContent?.trim() === 'Context')!
+    await act(async () => { contextTab.click() })
+    const detailsSubTab = container.querySelector<HTMLButtonElement>('#script-json-companion-tab-details')
+    if (detailsSubTab) {
+      await act(async () => { detailsSubTab.click() })
+    }
+    const submitRow = container.querySelector<HTMLElement>('[role="treeitem"]')
+    if (submitRow) {
+      await act(async () => { submitRow.click() })
+    }
+    expect(container.querySelector('.editor-utility-sidebar [data-testid="action-context-transaction-summary"]')).not.toBeNull()
+    expect(container.querySelector('.author-main-action')?.textContent).toContain('Transaction')
+
+    const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.editor-utility-sidebar [role="tab"]')).find(b => b.textContent?.trim() === 'Help')!
+    await act(async () => { helpTab.click() })
+    const overviewBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Overview & bulk')!
+    await act(async () => { overviewBtn.click() })
+    expect(overviewBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('.editor-utility-sidebar [data-testid="contextual-help-focused-item"]')).toBeNull()
   })
 })

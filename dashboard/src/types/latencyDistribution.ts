@@ -54,8 +54,12 @@ export interface ArchiveLatencyDistribution {
 export interface ArchiveLatencyDistributionQuery {
   population?: string
   name?: string
+  names?: readonly string[]
   group?: string
   from?: string
   to?: string
+  vusers_min?: number
+  vusers_max?: number
+  vuser_group?: readonly string[]
   buckets?: number
 }

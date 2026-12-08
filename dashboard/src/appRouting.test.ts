@@ -795,8 +795,9 @@ describe('report view state', () => {
   it('keeps the view state when the report is rescoped, and rewrites a copied link in place', () => {
     const view: AppView = { page: 'report', testId: 'run-1', reportViewQuery: 'from=1000&to=2000', projectId: 'p1' }
     expect(scopeAppViewToWorkspace(view, { projectId: 'p2' })).toEqual({ ...view, projectId: 'p2' })
-    const link = reportLinkWithViewState('https://apex.example/app/#/report/run-1?section=performance&from=1&to=2&graphs=cpu&projectId=p1', { from: 60000, to: 120000 })
-    expect(link).toBe('https://apex.example/app/#/report/run-1?section=performance&projectId=p1&from=60000&to=120000')
+    const link = reportLinkWithViewState('https://apex.example/app/#/report/run-1?section=performance&from=1&to=2&graphs=cpu&projectId=p1', { from: 60000, to: 120000, vusersMin: 5, vusersMax: 15 })
+    expect(link).toBe('https://apex.example/app/#/report/run-1?section=performance&projectId=p1&from=60000&to=120000&vmin=5&vmax=15')
+    expect(parseReportViewState('vmin=15&vmax=5')).toEqual({ vusersMin: 5, vusersMax: 15 })
     expect(reportLinkWithViewState('https://apex.example/app/#/report/run-1?stage=1', {})).toBe('https://apex.example/app/#/report/run-1')
     expect(reportLinkWithViewState('https://apex.example/app/', { stage: true })).toBe('https://apex.example/app/')
   })

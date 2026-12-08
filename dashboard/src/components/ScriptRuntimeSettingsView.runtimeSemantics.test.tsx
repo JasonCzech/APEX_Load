@@ -452,7 +452,7 @@ describe('ScriptRuntimeSettingsView runtime semantics', () => {
     const select = Array.from(container.querySelectorAll<HTMLSelectElement>('select'))
       .find(sel => sel.closest('label')?.textContent?.includes('Workload arrival model'))!
     expect(select.value).toBe('open')
-    expect(container.querySelector('input[aria-label="Arrival target"]')).not.toBeNull()
+    expect(container.querySelector('input[aria-label="Target iterations per second"]')).not.toBeNull()
   })
 
   it('removes a deleted run block weight instead of keeping it hidden', () => {

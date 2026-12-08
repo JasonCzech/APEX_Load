@@ -798,6 +798,11 @@ select option:checked {
 
 /* Shared button styles */
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-decoration: none;
   padding: 8px 16px;
   border-radius: var(--radius-control);
   font-size: 14px;

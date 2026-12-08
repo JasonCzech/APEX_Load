@@ -151,6 +151,19 @@ describe('route static imports', () => {
     expect(sources['/src/components/metricSlaChartLines.ts']).toBeTruthy()
   })
 
+  it('loads the report builder and the composer only on request', () => {
+    // EX3.7: the builder (with its capture stage, registry and figure capture)
+    // and the composer are React.lazy in RunReportPage; a static import would
+    // put them in the page chunk, and from any shared module onto other routes.
+    expect(sources['/src/components/ReportBuilder.tsx']).toBeTruthy()
+    for (const lazyOnly of ['ReportBuilder.tsx', 'runReport/blocks/registry.ts', 'runReport/blocks/captureFigure.ts', 'runReport/blocks/BlockStage.tsx']) {
+      for (const entry of ['/src/main.tsx', '/src/components/TestExecution.tsx', '/src/components/RunReportPage.tsx']) {
+        expect(forbiddenLocalImportChain(entry, `/src/components/${lazyOnly}`), `${entry} → ${lazyOnly}`).toBeNull()
+      }
+    }
+    expect(forbiddenLocalImportChain('/src/components/RunReportPage.tsx', '/src/components/ReportComposer.tsx')).toBeNull()
+  })
+
   it('keeps the virtual list off the Test execution route', () => {
     expect(forbiddenImportChain('/src/components/TestExecution.tsx', /^@tanstack\/(?:react-virtual|virtual-core)(?:\/|$)/)).toBeNull()
   })

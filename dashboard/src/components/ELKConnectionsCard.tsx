@@ -160,29 +160,44 @@ function ELKConnectionEditor({ projectId, canManage = false, canView = true, sum
     {error && <button type="button" className="btn btn-secondary" onClick={() => void load()}>Retry loading connections</button>}
     {error && <p className="form-error" role="alert">{error}</p>}
     {connections.length === 0 && !loading && !error && <p>No ELK connections are configured for this project.</p>}
-    {connections.map(connection => <div className="capture-connection-row" key={connection.id}>
-      <div><strong>{connection.name}</strong><p>{canManage && `${connection.endpoint || 'Endpoint not configured'} · `}{connection.status}</p>
-        {canManage && <CaptureConnectionHealth enabled={connection.enabled} missing={elkMissing(draftFrom(connection), connection)} checkedAt={connection.last_checked_at} updatedAt={connection.updated_at} status={connection.last_check_status} message={connection.last_check_message} capabilities={elasticCapabilityHealth(connection.capabilities)} />}
-        {canManage && connection.revision && <p>Revision {connection.revision} · {connection.verified_revision === connection.revision ? 'Verified' : 'Current revision needs verification'} · {connection.collection_mode === 'collector' ? 'Assigned collector' : 'Direct collection'}</p>}
-        {canManage && connection.capabilities && <p>{connection.capabilities.product} {connection.capabilities.version || ''}{connection.capabilities.serverless ? ' · serverless' : ''}</p>}
-        {canManage && elasticConnectionVerified(connection) && safeElasticDashboardsLink(connection.config?.dashboards_url) && <a href={safeElasticDashboardsLink(connection.config?.dashboards_url)} target="_blank" rel="noopener noreferrer">Open approved Kibana / OpenSearch Dashboards</a>}</div>
-      {canManage && !summaryOnly && <div className="capture-actions">
-        <button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen} onClick={() => { setEditing(connection); setDraft(draftFrom(connection)); setCidrDrafts({}); setEditorOpen(true); setNotice('') }}>Edit</button>
-        <button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen || elkMissing(draftFrom(connection), connection).length > 0} onClick={async () => {
-          setBusy(true); setError('')
-          let failure = ''
-          try { if ((connection.product || connection.config?.product) && connection.revision) await inspection.start(connection.id, { kind: 'verify', expected_revision: connection.revision }); else await api.testELKConnection(projectId, connection.id) }
-          catch (err) { failure = getErrorMessage(err, 'Connection test failed') }
-          finally { await load(); if (failure) setError(failure); setBusy(false) }
-        }}>Test saved connection</button>
-        <button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen || inspection.busy || !connection.revision} onClick={() => void inspection.start(connection.id, { kind: 'discover_indices', expected_revision: connection.revision, limit: 100 })}>Discover indices</button>
-        <button className="btn btn-danger btn-sm" type="button" disabled={busy || editorOpen} onClick={() => setDeleting(connection.id)}>Delete</button>
-        {deleting === connection.id && <div role="group" aria-label="Confirm connection deletion"><p>Delete {connection.name}? It will no longer be available for new tests. Existing run snapshots are unchanged.</p><button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={async () => { setBusy(true); try { await api.deleteELKConnection(projectId, connection.id); if (!mounted.current) return; setDeleting(null); if (editing?.id === connection.id) resetDraft(); await load() } catch (err) { setError(getErrorMessage(err, 'Delete failed')) } finally { setBusy(false) } }}>Confirm delete</button><button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setDeleting(null)}>Keep connection</button></div>}
-      </div>}
-    </div>)}
+    {connections.length > 0 && (
+      <div
+        className={summaryOnly ? 'capture-connection-list capture-connection-list-bounded' : 'capture-connection-list'}
+        tabIndex={summaryOnly ? 0 : undefined}
+        role={summaryOnly ? 'region' : undefined}
+        aria-label={summaryOnly ? 'Elastic connections list' : undefined}
+      >
+        {connections.map(connection => <div className="capture-connection-row" key={connection.id}>
+          <div><strong>{connection.name}</strong><p>{canManage && `${connection.endpoint || 'Endpoint not configured'} · `}{connection.status}</p>
+            {canManage && <CaptureConnectionHealth enabled={connection.enabled} missing={elkMissing(draftFrom(connection), connection)} checkedAt={connection.last_checked_at} updatedAt={connection.updated_at} status={connection.last_check_status} message={connection.last_check_message} capabilities={elasticCapabilityHealth(connection.capabilities)} />}
+            {canManage && connection.revision && <p>Revision {connection.revision} · {connection.verified_revision === connection.revision ? 'Verified' : 'Current revision needs verification'} · {connection.collection_mode === 'collector' ? 'Assigned collector' : 'Direct collection'}</p>}
+            {canManage && connection.capabilities && <p>{connection.capabilities.product} {connection.capabilities.version || ''}{connection.capabilities.serverless ? ' · serverless' : ''}</p>}
+            {canManage && elasticConnectionVerified(connection) && safeElasticDashboardsLink(connection.config?.dashboards_url) && (
+              <div className="capture-row-links">
+                <a className="related-link related-link-external" href={safeElasticDashboardsLink(connection.config?.dashboards_url)} target="_blank" rel="noopener noreferrer">
+                  Open approved Kibana / OpenSearch Dashboards<span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              </div>
+            )}</div>
+          {canManage && !summaryOnly && <div className="capture-actions">
+            <button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen} onClick={() => { setEditing(connection); setDraft(draftFrom(connection)); setCidrDrafts({}); setEditorOpen(true); setNotice('') }}>Edit</button>
+            <button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen || elkMissing(draftFrom(connection), connection).length > 0} onClick={async () => {
+              setBusy(true); setError('')
+              let failure = ''
+              try { if ((connection.product || connection.config?.product) && connection.revision) await inspection.start(connection.id, { kind: 'verify', expected_revision: connection.revision }); else await api.testELKConnection(projectId, connection.id) }
+              catch (err) { failure = getErrorMessage(err, 'Connection test failed') }
+              finally { await load(); if (failure) setError(failure); setBusy(false) }
+            }}>Test saved connection</button>
+            <button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen || inspection.busy || !connection.revision} onClick={() => void inspection.start(connection.id, { kind: 'discover_indices', expected_revision: connection.revision, limit: 100 })}>Discover indices</button>
+            <button className="btn btn-danger btn-sm" type="button" disabled={busy || editorOpen} onClick={() => setDeleting(connection.id)}>Delete</button>
+            {deleting === connection.id && <div role="group" aria-label="Confirm connection deletion"><p>Delete {connection.name}? It will no longer be available for new tests. Existing run snapshots are unchanged.</p><button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={async () => { setBusy(true); try { await api.deleteELKConnection(projectId, connection.id); if (!mounted.current) return; setDeleting(null); if (editing?.id === connection.id) resetDraft(); await load() } catch (err) { setError(getErrorMessage(err, 'Delete failed')) } finally { setBusy(false) } }}>Confirm delete</button><button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setDeleting(null)}>Keep connection</button></div>}
+          </div>}
+        </div>)}
+      </div>
+    )}
     {inspection.error && <p className="form-error" role="alert">{inspection.error}</p>}
     <ElasticInspectionResult operation={inspection.operation} onCancel={() => void inspection.cancel()} />
-    {summaryOnly && canManage && <a className="btn btn-secondary" href={settingsHref('elk-capture', currentHash)}>Manage Elastic connections</a>}
+    {summaryOnly && canManage && <a className="btn btn-secondary btn-sm" href={settingsHref('elk-capture', currentHash)}>Manage Elastic connections</a>}
     {canManage && !summaryOnly && !editorOpen && <button type="button" className="btn btn-primary" onClick={() => { resetDraft(); setEditorOpen(true); setNotice('') }}>Add ELK connection</button>}
     {canManage && !summaryOnly && editorOpen && <section aria-label="ELK connection editor"><fieldset className="capture-editor" disabled={busy}>
       <h3>{editing ? `Edit ${editing.name}` : 'Add ELK connection'}</h3>

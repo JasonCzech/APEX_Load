@@ -99,25 +99,31 @@
  .import-runtime-content:has(.import-category-editbar > span:nth-child(2)) .import-runtime-table thead th { position: static; }
 }
 
-.import-runtime-summary { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
-.import-runtime-summary > label { display: inline-flex; align-items: center; gap: .5rem; padding: .5rem .7rem; border: 1px solid var(--border); border-radius: var(--radius-control); background: transparent; font-size: 14px; cursor: pointer; }
-.import-runtime-summary > label.is-hidden { background: transparent; color: var(--text-secondary); }
-.import-runtime-summary input { margin: 0; accent-color: var(--accent); }
-.import-runtime-summary strong { font-weight: 600; font-variant-numeric: tabular-nums; }
-.import-runtime-summary > label:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.import-runtime-workspace, .lr-parameter-inventory, .import-source-inventory { padding: 20px; }
+.import-runtime-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.import-runtime-summary > label,
+.import-runtime-unconfigured-toggle { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-control); background: transparent; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.import-runtime-summary > label.is-hidden { color: var(--text-secondary); }
+.import-runtime-summary input,
+.import-runtime-unconfigured-toggle input { margin: 0; accent-color: var(--accent); width: 14px; height: 14px; }
+.import-runtime-summary strong { font-weight: 700; font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--text-primary); }
+.import-runtime-summary > label:focus-within,
+.import-runtime-unconfigured-toggle:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.import-runtime-filter-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 8px 0 12px; }
+.import-runtime-search-bar { margin: 0; flex: 1 1 220px; max-width: 340px; }
+.import-runtime-search-bar > label { width: 100%; gap: 4px; font-size: 12px; }
+.import-runtime-search-bar input[type=search] { min-height: 32px !important; padding: 4px 10px; font-size: 12.5px; }
+.import-runtime-workspace, .lr-parameter-inventory, .import-source-inventory { padding: 14px 16px; }
 .import-data-nav button[aria-selected="true"] { background: transparent; color: var(--accent-text); border-bottom: 2px solid currentColor; border-radius: 0; font-weight: 600; }
 .import-data-nav button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.import-runtime-repair-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--radius-control); }
+.import-runtime-repair-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 14px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius-control); }
 .import-runtime-repair-notice p { flex: 1 1 320px; margin: 0; max-width: 80ch; }
-/* Match the saved script runtime editor's table treatment. */
-.import-runtime-content { padding: 12px 16px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.lr-parameter-inventory { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 0; }
+/* Match the saved script runtime editor's table treatment; horizontal sub-tabs give Parameters 100% width. */
+.import-runtime-content { padding: 10px 14px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.lr-parameter-inventory { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
 .lr-parameter-inventory > .import-review-section-heading { grid-column: 1 / -1; }
-.lr-parameter-inventory > [role="tabpanel"] { min-width: 0; padding: 12px 16px 16px; border: 1px solid var(--border); border-left: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
-.import-data-nav { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; padding: 10px; border: 0; border-right: 1px solid var(--border); border-radius: var(--radius-sm) 0 0 var(--radius-sm); background: var(--bg-secondary); }
-.import-data-nav { flex-wrap: nowrap; }
-.import-data-nav button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 38px; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--bg-secondary); color: var(--text-secondary); font-size: 12px; font-weight: 600; white-space: normal; }
+.lr-parameter-inventory > [role="tabpanel"] { min-width: 0; padding: 12px 14px 14px; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
+.import-data-nav { display: flex; flex-direction: row; flex-wrap: nowrap; overflow-x: auto; align-items: center; gap: 6px; min-width: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: var(--bg-secondary); }
+.import-data-nav button { display: inline-flex; align-items: center; justify-content: center; width: auto; flex: none; min-height: 32px; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--bg-primary); color: var(--text-secondary); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .import-data-nav button:hover { border-color: var(--accent-border); background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-secondary)); color: var(--text-primary); }
 .import-data-nav button[aria-selected="true"] { border: 1px solid var(--accent-border); border-radius: var(--radius-control); background: var(--accent-soft); color: var(--text-primary); font-weight: 700; }
 .import-data-nav button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
@@ -138,16 +144,14 @@
 .import-runtime-table { min-width: 0; }
 @media (max-width: 1000px) {
   .lr-parameter-inventory { grid-template-columns: minmax(0, 1fr); }
-  .import-data-nav { flex-direction: column; flex-wrap: nowrap; max-height: 220px; overflow-y: auto; position: static; border-right: 0; border-bottom: 1px solid var(--border); border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
-  .lr-parameter-inventory > [role="tabpanel"] { border-left: 1px solid var(--border); border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
 }
 
 /* Import runtime settings: provenance filter, canonical group nav and per-setting resets. */
-.import-provenance-filter-bar { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0 .5rem; }
+.import-provenance-filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 0; }
 .import-provenance-filter-bar button[aria-pressed="true"] { border-color: var(--accent-border); background: var(--accent-soft); color: var(--text-primary); }
 .import-provenance-filter-bar small { font-size: 11px; font-weight: normal; color: var(--text-secondary); }
-.import-canonical-group-nav { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0 1rem; }
-.import-canonical-group-nav button { display: inline-flex; align-items: center; gap: .5rem; padding: .4rem .7rem; border: 1px solid var(--border); border-radius: var(--radius-control); background: transparent; color: var(--text-secondary); font: inherit; font-size: 13px; cursor: pointer; }
+.import-canonical-group-nav { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 6px; margin: 8px 0; padding-bottom: 2px; }
+.import-canonical-group-nav button { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: transparent; color: var(--text-secondary); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
 .import-canonical-group-nav button:hover { border-color: var(--accent-border); color: var(--text-primary); }
 .import-canonical-group-nav button[aria-pressed="true"] { border-color: var(--accent-border); background: var(--accent-soft); color: var(--text-primary); font-weight: 600; }
 .import-canonical-group-nav button:focus-visible, .import-provenance-filter-bar button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

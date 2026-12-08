@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
 
 import { type StoredScript } from '../types'
 import { type ScriptDefinition } from '../types/scripts'
@@ -20,6 +21,7 @@ interface Props {
 }
 
 export default function YAMLImportChooser({ initialFiles, projectId, folderId, onFolderChange, onImported, onEdit, onClose, onOperationBusyChange, onChoiceChange }: Props) {
+  const hasTopbar = useHasTopbarContributionProvider()
   const [selection, setSelection] = useState<{
     source: File[] | null | undefined
     retainedFiles: File[]
@@ -68,7 +70,7 @@ export default function YAMLImportChooser({ initialFiles, projectId, folderId, o
       <header className="bruno-import-header">
         <div>
           <span className="bruno-kicker">Ambiguous YAML source</span>
-          <h2>Choose an importer</h2>
+          <h2 className={hasTopbar ? 'sr-only' : undefined}>Choose an importer</h2>
           <p>The file does not contain a definitive Bruno or OpenAPI marker. Choose the source format; neither importer will silently reinterpret unsupported content.</p>
         </div>
         {onClose && <button className="btn btn-secondary" onClick={onClose}>Back</button>}
@@ -78,13 +80,13 @@ export default function YAMLImportChooser({ initialFiles, projectId, folderId, o
           <span className="bruno-kicker">Native HTTP conversion</span>
           <h3>Bruno collection or request</h3>
           <p>Convert supported Bruno HTTP requests into native APEX scripts and review conversion requirements before replay.</p>
-          <button className="btn btn-primary" onClick={() => setChoice('bruno')}>Use Bruno importer</button>
+          <button className="btn btn-primary" data-help-topic="import.yaml_choice" onClick={() => setChoice('bruno')}>Use Bruno importer</button>
         </article>
         <article className="bruno-card">
           <span className="bruno-kicker">Native HTTP generation</span>
           <h3>OpenAPI / Swagger contract</h3>
           <p>Generate a native APEX HTTP draft from an OpenAPI contract with operations, examples, authentication placeholders, and schema review.</p>
-          <button className="btn btn-secondary" onClick={() => setChoice('openapi')}>Use OpenAPI importer</button>
+          <button className="btn btn-secondary" data-help-topic="import.yaml_choice" onClick={() => setChoice('openapi')}>Use OpenAPI importer</button>
         </article>
       </section>
     </div>

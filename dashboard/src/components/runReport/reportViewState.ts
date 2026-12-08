@@ -12,6 +12,7 @@ import { MAX_TIMELINE_GRAPHS, MAX_TIMELINE_TRANSACTIONS, TIMELINE_GRAPHS } from 
  * | `tx`     | transaction names, comma-separated, at most 12    | none               |
  * | `txonly` | `1`: the timeline shows selected transactions only | whole run          |
  * | `from`, `to` | zoom window, milliseconds from run start      | whole run          |
+ * | `vmin`, `vmax` | active VUsers filter bounds                 | full VUsers range  |
  * | `sort`   | SLA scoreboard sort, `key:dir`                    | `result:desc`      |
  * | `result` | SLA scoreboard result filter                      | all results        |
  * | `stage`  | `1`: results by load stage                        | by group           |
@@ -30,6 +31,9 @@ export interface ReportViewState {
   /** Zoom window start and end, in milliseconds from run start. */
   from?: number
   to?: number
+  /** Active VUsers filter bounds across selected items' scenario groups. */
+  vusersMin?: number
+  vusersMax?: number
   /** SLA scoreboard sort. Omitted: result, descending. */
   sort?: ReportScoreboardSort
   /** SLA scoreboard result filter. Omitted: all results. */
@@ -54,6 +58,7 @@ const NO_GRAPHS = 'none'
 
 const GRAPH_IDS = TIMELINE_GRAPHS.map(graph => graph.id)
 const OFFSET = /^-?\d{1,12}$/
+const VUSER_BOUND = /^\d{1,7}$/
 
 // A name is written as itself, except for the separator and the escape character.
 const escapeName = (name: string) => name.replace(/%/g, '%25').replace(/,/g, '%2C')
@@ -110,6 +115,18 @@ export function parseReportViewState(query: string | undefined | null): ReportVi
   const window = { ...(OFFSET.test(from) ? { from: Number(from) } : {}), ...(OFFSET.test(to) ? { to: Number(to) } : {}) }
   if (window.from === undefined || window.to === undefined || window.from <= window.to) Object.assign(state, window)
 
+  const rawVMin = params.get('vmin') || ''
+  const rawVMax = params.get('vmax') || ''
+  const parsedVMin = VUSER_BOUND.test(rawVMin) ? Number(rawVMin) : undefined
+  const parsedVMax = VUSER_BOUND.test(rawVMax) ? Number(rawVMax) : undefined
+  if (parsedVMin !== undefined && parsedVMax !== undefined && parsedVMin > parsedVMax) {
+    state.vusersMin = parsedVMax
+    state.vusersMax = parsedVMin
+  } else {
+    if (parsedVMin !== undefined) state.vusersMin = parsedVMin
+    if (parsedVMax !== undefined) state.vusersMax = parsedVMax
+  }
+
   const [key, dir] = (params.get('sort') || '').split(':')
   if (REPORT_SCOREBOARD_SORT_KEYS.includes(key as ReportScoreboardSortKey) && (dir === 'asc' || dir === 'desc') && !(key === 'result' && dir === 'desc')) {
     state.sort = { key: key as ReportScoreboardSortKey, dir }
@@ -135,6 +152,9 @@ export function reportViewQuery(state: ReportViewState | undefined | null): stri
   const offset = (value: number | undefined) => typeof value === 'number' && Number.isFinite(value) ? String(Math.round(value)) : ''
   if (offset(state.from)) params.set('from', offset(state.from))
   if (offset(state.to)) params.set('to', offset(state.to))
+  const vuserBound = (value: number | undefined) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? String(Math.round(value)) : '')
+  if (vuserBound(state.vusersMin)) params.set('vmin', vuserBound(state.vusersMin))
+  if (vuserBound(state.vusersMax)) params.set('vmax', vuserBound(state.vusersMax))
   if (state.sort && !(state.sort.key === 'result' && state.sort.dir === 'desc')) params.set('sort', `${state.sort.key}:${state.sort.dir}`)
   if (state.result) params.set('result', state.result)
   if (state.stage) params.set('stage', '1')

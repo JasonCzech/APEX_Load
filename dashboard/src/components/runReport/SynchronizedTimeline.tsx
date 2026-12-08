@@ -2,7 +2,7 @@ import SeriesChartExport from "../SeriesChartExport"
 import FieldHelpTip from '../ux/FieldHelpTip'
 import LoadingState from '../ux/LoadingState'
 import SegmentedControl from '../ux/SegmentedControl'
-import { formatMetric, reportTime, reportTimeZone } from './metricVocabulary'
+import { countBasisLabel, formatMetric, reportTime, reportTimeZone, type TimelineCountBasis } from './metricVocabulary'
 import { MISSING_VALUE } from './reportPresentation'
 import { linkedTransactionCount, type ReportViewState } from './reportViewState'
 import { memo, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useDeferredValue, type CSSProperties } from 'react'
@@ -19,7 +19,7 @@ import {
   YAxis,
 } from 'recharts'
 
-import type { GoalConfig, MetricsHistoryPoint, TransactionResponseTimeSLAResult } from '../../types'
+import type { GoalConfig, MetricsHistoryPoint, RunArchiveBreachWindow, TransactionResponseTimeSLAResult } from '../../types'
 import { chartTooltipContentStyle, chartTooltipLabelStyle } from '../chartTooltipTheme'
 import {
   resolveSharedSlaBreachBudgetPct,
@@ -28,21 +28,28 @@ import {
 } from '../testExecutionChartModel'
 import { formatFixed } from '../../utils/numberFormat'
 import {
+  isTransactionChartSeriesKey,
   transactionChartSeriesKey,
   transactionChartSeriesNames,
   transactionChartSeriesPresentation,
 } from '../transactionChartSeries'
-import { buildBreachWindows, type TimelineBreachWindow } from './runReportModel'
+import { buildBreachWindows, clipBreachWindows, type TimelineBreachWindow } from './runReportModel'
+import { historyHasUnsplitIntervals, scopedTransactionValue, UNSPLIT_INTERVALS_NOTE } from './timelinePopulationModel'
+import { shortAutomaticName } from './transactionCollapseModel'
 import { timelineOverlayBands, type TimelineOverlay, type TimelineOverlayBand } from './timelineOverlays'
 import { initialTimelineZoomState, timelineZoomReducer } from './timelineZoomModel'
 import {
   DEFAULT_TIMELINE_GRAPHS,
   graphHasData,
   graphSupportsTransactions,
+  groupTimelineSeriesKey,
   MAX_TIMELINE_GRAPHS,
   MAX_TIMELINE_TRANSACTIONS,
   TIMELINE_GRAPHS,
+  timelineLaneCounts,
   timelineMetricKeys,
+  timelineSeriesName,
+  transactionToGroupTimelineMetric,
   type TimelineGraph,
 } from './timelineGraphModel'
 
@@ -104,6 +111,34 @@ interface Props {
   defaultGraphs?: readonly string[]
   /** Hover is shared between charts with the same id; every timeline shares 'metrics' unless told otherwise. */
   syncId?: string
+  /**
+   * What the data's `tps` and `errorPct` count (the page's population, applied
+   * by populationTimelineHistory); the throughput and error lanes say so.
+   * Without it they are named as recorded.
+   */
+  countBasis?: TimelineCountBasis
+  /**
+   * The report's raw breach windows (EX5.3, serverBreachWindows), epoch ms.
+   * When given, the lanes shade them, clipped to the zoom window, instead of
+   * finding windows among the samples.
+   */
+  breachWindows?: readonly RunArchiveBreachWindow[]
+  /** When true, time-window slider, exact range inputs, and duplicate transaction picker are delegated to the Filters rail. */
+  hideWindowControls?: boolean
+  /**
+   * Transactions/actions currently contained in the right-rail filter (either
+   * all items in the active population or the 1..N selected subset). When
+   * provided (alongside `filterGroups`), each performance lane draws a separate
+   * series line per transaction or group in the filter.
+   */
+  filterTransactions?: readonly string[]
+  /** Deduplicated scenario groups currently contained in the right-rail filter. */
+  filterGroups?: readonly string[]
+  /** True when the right-rail filter has narrowed items to a 1..N subset. */
+  filterIsSubset?: boolean
+  /** Shared report time axis format when controlled by the page. */
+  timeAxis?: 'elapsed' | 'clock'
+  onTimeAxisChange?: (axis: 'elapsed' | 'clock') => void
 }
 
 /** What elapsed time on the axis counts from. */
@@ -114,6 +149,214 @@ const zoomKey = (from?: number, to?: number) => `${from ?? ''}:${to ?? ''}`
 const seriesColor = (index: number) => `var(--chart-${(index % 6) + 1})`
 
 const OVERLAY_COLORS: Record<TimelineOverlay['tone'], string> = { danger: 'var(--danger)', warning: 'var(--warning)', accent: 'var(--accent)', muted: 'var(--text-muted)' }
+
+interface ResolvedLaneSeriesItem {
+  key: string
+  name: string
+  color: string
+  dash?: string
+}
+
+interface ResolvedLaneSeries {
+  series: ResolvedLaneSeriesItem[]
+  hasPerTxSeries: boolean
+  hasPerGroupSeries: boolean
+}
+
+function resolveLaneSeries({
+  lane,
+  metricKeys,
+  transactions,
+  groups,
+  filterMode,
+  filterIsSubset,
+  transactionScoped,
+  slaTransactionNames,
+  showBaseline,
+  countBasis,
+}: {
+  lane: TimelineGraph
+  metricKeys: Set<string>
+  transactions?: readonly string[]
+  groups?: readonly string[]
+  filterMode: boolean
+  filterIsSubset: boolean
+  transactionScoped: boolean
+  slaTransactionNames: readonly string[]
+  showBaseline?: boolean
+  countBasis?: TimelineCountBasis
+}): ResolvedLaneSeries {
+  if (!filterMode) {
+    const series = lane.series.flatMap((item, index) => {
+      if (transactionScoped) {
+        if (!item.transactionMetric) return []
+        return (transactions ?? []).flatMap((name) => {
+          const key = transactionChartSeriesKey(name, item.transactionMetric!)
+          if (!metricKeys.has(key)) return []
+          const presentation = transactionChartSeriesPresentation(name)
+          return [
+            {
+              key,
+              name: `${name} · ${item.name}`,
+              color: presentation.color,
+              dash: index > 0 ? '5 3' : presentation.strokeDasharray,
+            },
+          ]
+        })
+      }
+      const name = timelineSeriesName(item, countBasis)
+      const result: ResolvedLaneSeriesItem[] = metricKeys.has(item.key)
+        ? [
+            {
+              key: item.key,
+              name,
+              color: lane.id === 'slaMisses' ? 'var(--text-muted)' : seriesColor(index),
+              dash: item.key === 'targetTps' ? '4 4' : undefined,
+            },
+          ]
+        : []
+      if (lane.id === 'slaMisses' && item.transactionMetric === 'slaMissPct') {
+        for (const txName of slaTransactionNames) {
+          const key = transactionChartSeriesKey(txName, 'slaMissPct')
+          if (!metricKeys.has(key)) continue
+          const presentation = transactionChartSeriesPresentation(txName)
+          result.push({
+            key,
+            name: txName,
+            color: presentation.color,
+            dash: presentation.strokeDasharray,
+          })
+        }
+      }
+      if (showBaseline && item.baselineKey && metricKeys.has(item.baselineKey)) {
+        result.push({
+          key: item.baselineKey,
+          name: `Baseline · ${timelineSeriesName({ key: item.baselineKey, name: item.name }, countBasis)}`,
+          color: seriesColor(index),
+          dash: '5 4',
+        })
+      }
+      return result
+    })
+    return { series, hasPerTxSeries: transactionScoped, hasPerGroupSeries: false }
+  }
+
+  const entityDash = (entityIdx: number, metricIndex: number) =>
+    metricIndex > 0 ? '5 3' : entityIdx >= 6 ? '8 3' : undefined
+
+  if (lane.id === 'vusers') {
+    const matchedGroups = (groups ?? []).filter(group => metricKeys.has(groupTimelineSeriesKey(group, 'vusers')))
+    if (matchedGroups.length > 0) {
+      const series: ResolvedLaneSeriesItem[] = matchedGroups.map((group, groupIdx) => ({
+        key: groupTimelineSeriesKey(group, 'vusers'),
+        name: `${group} · ${lane.series[0].name}`,
+        color: seriesColor(groupIdx),
+        dash: entityDash(groupIdx, 0),
+      }))
+      if (showBaseline && !filterIsSubset && metricKeys.has('baselineVusers')) {
+        series.push({
+          key: 'baselineVusers',
+          name: `Baseline · ${lane.series[0].name}`,
+          color: 'var(--text-muted)',
+          dash: '5 4',
+        })
+      }
+      return { series, hasPerTxSeries: false, hasPerGroupSeries: true }
+    }
+  }
+
+  if (graphSupportsTransactions(lane)) {
+    let hasPerTxSeries = false
+    let hasPerGroupSeries = false
+    const series = lane.series.flatMap((item, metricIndex) => {
+      const result: ResolvedLaneSeriesItem[] = []
+      if (!item.transactionMetric) {
+        const groupTargets = item.key === 'targetTps'
+          ? (groups ?? []).filter(group => metricKeys.has(groupTimelineSeriesKey(group, 'targetTps')))
+          : []
+        if (groupTargets.length > 0) {
+          hasPerGroupSeries = true
+          groupTargets.forEach((group, groupIdx) => {
+            result.push({
+              key: groupTimelineSeriesKey(group, 'targetTps'),
+              name: `${group} · ${item.name}`,
+              color: seriesColor(groupIdx),
+              dash: '4 4',
+            })
+          })
+        } else if (!filterIsSubset && metricKeys.has(item.key)) {
+          result.push({
+            key: item.key,
+            name: item.name,
+            color: seriesColor(metricIndex),
+            dash: '4 4',
+          })
+        }
+        return result
+      }
+
+      const matchedTx = (transactions ?? []).filter(name => metricKeys.has(transactionChartSeriesKey(name, item.transactionMetric!)))
+      if (matchedTx.length > 0) {
+        hasPerTxSeries = true
+        matchedTx.forEach((name, txIdx) => {
+          result.push({
+            key: transactionChartSeriesKey(name, item.transactionMetric!),
+            name: `${shortAutomaticName(name)} · ${item.name}`,
+            color: seriesColor(txIdx),
+            dash: entityDash(txIdx, metricIndex),
+          })
+        })
+      } else {
+        const groupMetric = transactionToGroupTimelineMetric(item.transactionMetric)
+        const matchedGroups = groupMetric
+          ? (groups ?? []).filter(group => metricKeys.has(groupTimelineSeriesKey(group, groupMetric)))
+          : []
+        if (matchedGroups.length > 0) {
+          hasPerGroupSeries = true
+          matchedGroups.forEach((group, groupIdx) => {
+            result.push({
+              key: groupTimelineSeriesKey(group, groupMetric!),
+              name: `${group} · ${item.name}`,
+              color: seriesColor(groupIdx),
+              dash: entityDash(groupIdx, metricIndex),
+            })
+          })
+        } else if (metricKeys.has(item.key)) {
+          result.push({
+            key: item.key,
+            name: timelineSeriesName(item, countBasis),
+            color: lane.id === 'slaMisses' ? 'var(--text-muted)' : seriesColor(metricIndex),
+          })
+        }
+      }
+
+      if (showBaseline && !filterIsSubset && item.baselineKey && metricKeys.has(item.baselineKey)) {
+        result.push({
+          key: item.baselineKey,
+          name: `Baseline · ${timelineSeriesName({ key: item.baselineKey, name: item.name }, countBasis)}`,
+          color: 'var(--text-muted)',
+          dash: '5 4',
+        })
+      }
+      return result
+    })
+    return { series, hasPerTxSeries, hasPerGroupSeries }
+  }
+
+  const series: ResolvedLaneSeriesItem[] = lane.series.flatMap((item, index) =>
+    metricKeys.has(item.key)
+      ? [
+          {
+            key: item.key,
+            name: timelineSeriesName(item, countBasis),
+            color: seriesColor(index),
+            dash: undefined,
+          },
+        ]
+      : [],
+  )
+  return { series, hasPerTxSeries: false, hasPerGroupSeries: false }
+}
 
 const LaneChart = memo(function LaneChart({
   lane,
@@ -127,6 +370,9 @@ const LaneChart = memo(function LaneChart({
   breachWindows,
   showBaseline,
   transactions,
+  groups,
+  filterMode = false,
+  filterIsSubset = false,
   onRemove,
   runId,
   baselineId,
@@ -136,8 +382,10 @@ const LaneChart = memo(function LaneChart({
   slaPoliciesByGroup,
   slaResults,
   syncId,
+  countBasis,
 }: {
   syncId: string
+  countBasis?: TimelineCountBasis
   lane: TimelineGraph
   annotations?: TimelineAnnotation[]
   overlayBands?: TimelineOverlayBand<string | number>[]
@@ -152,7 +400,10 @@ const LaneChart = memo(function LaneChart({
   goalConfig?: GoalConfig
   breachWindows: TimelineBreachWindow<string | number>[]
   showBaseline?: boolean
-  transactions?: string[]
+  transactions?: readonly string[]
+  groups?: readonly string[]
+  filterMode?: boolean
+  filterIsSubset?: boolean
   onRemove: (id: string) => void
   runId?: string
   baselineId?: string
@@ -160,50 +411,18 @@ const LaneChart = memo(function LaneChart({
   slaPoliciesByGroup?: TransactionSlaPolicyMap
   slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>
 }) {
-  const transactionScoped = transactions !== undefined && graphSupportsTransactions(lane)
-  const series = lane.series.flatMap((item, index) => {
-    if (transactionScoped) {
-      if (!item.transactionMetric) return []
-      return transactions.flatMap((name) => {
-        const key = transactionChartSeriesKey(name, item.transactionMetric!)
-        if (!metricKeys.has(key)) return []
-        const presentation = transactionChartSeriesPresentation(name)
-        return [
-          {
-            key,
-            name: `${name} · ${item.name}`,
-            color: presentation.color,
-            dash: index > 0 ? '5 3' : presentation.strokeDasharray,
-          },
-        ]
-      })
-    }
-    const result = metricKeys.has(item.key)
-      ? [
-          {
-            key: item.key,
-            name: item.name,
-            color: lane.id === 'slaMisses' ? 'var(--text-muted)' : seriesColor(index),
-            dash: item.key === 'targetTps' ? '4 4' : undefined,
-          },
-        ]
-      : []
-    if (lane.id === 'slaMisses' && item.transactionMetric === 'slaMissPct') {
-      for (const name of slaTransactionNames) {
-        const key = transactionChartSeriesKey(name, 'slaMissPct')
-        if (!metricKeys.has(key)) continue
-        const presentation = transactionChartSeriesPresentation(name)
-        result.push({
-          key,
-          name,
-          color: presentation.color,
-          dash: presentation.strokeDasharray,
-        })
-      }
-    }
-    if (showBaseline && item.baselineKey && metricKeys.has(item.baselineKey))
-      result.push({ key: item.baselineKey, name: `Baseline · ${item.name}`, color: seriesColor(index), dash: '5 4' })
-    return result
+  const transactionScoped = !filterMode && transactions !== undefined && graphSupportsTransactions(lane)
+  const { series, hasPerTxSeries, hasPerGroupSeries } = resolveLaneSeries({
+    lane,
+    metricKeys,
+    transactions,
+    groups,
+    filterMode,
+    filterIsSubset,
+    transactionScoped,
+    slaTransactionNames,
+    showBaseline,
+    countBasis,
   })
   const chartRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(600)
@@ -218,21 +437,46 @@ const LaneChart = memo(function LaneChart({
   }, [])
   const keySignature = JSON.stringify(series.map(item => item.key))
   const stacked = Boolean(lane.stacked) && !transactionScoped
+  // Interval lines break where the run measured nothing: an interval with no
+  // response (null), or a lost interval (a gap marker). Samples that do not
+  // carry this lane's values at all (another stream's) are left out of it,
+  // so they neither break nor bridge anything. VUsers and the generators'
+  // resource lanes keep connecting the samples they have.
+  const breaksAtGaps = !lane.fromResources && lane.id !== 'vusers'
+  const perEntityScoped = transactionScoped || filterMode
   const chartRows = useMemo(() => {
     const keys: string[] = JSON.parse(keySignature)
-    return sampleTimeline(data, keys, Math.max(1, width - 76)).map(point => {
+    const laneData = !breaksAtGaps ? data : data.flatMap(point => {
+      if (point.isGapBoundary === 1) {
+        const marker = { ...point }
+        for (const key of keys) if (typeof marker[key] !== 'number' || !Number.isFinite(marker[key])) marker[key] = null
+        return [marker]
+      }
+      if (stacked && point.resourceSampleOnly !== 1) return [point]
+      // A selected transaction missing from an interval that names its
+      // transactions had no attempts there: a rate of 0 and no response time
+      // or error rate. Unless the interval folded names into an overflow row,
+      // when it may have run after all: unknown.
+      if (perEntityScoped && point.transactionBreakdown === 1 && point.resourceSampleOnly !== 1 && keys.some(key => isTransactionChartSeriesKey(key) && point[key] === undefined)) {
+        const filled = { ...point }
+        for (const key of keys) if (isTransactionChartSeriesKey(key) && filled[key] === undefined) filled[key] = scopedTransactionValue(point, key)
+        return [filled]
+      }
+      return keys.some(key => point[key] === null || (typeof point[key] === 'number' && Number.isFinite(point[key]))) ? [point] : []
+    })
+    return sampleTimeline(laneData, keys, Math.max(1, width - 76)).map(point => {
       const row = { ...point }
       let any = false
       for (const key of keys) {
-        if (typeof row[key] !== 'number' || !Number.isFinite(row[key])) row[key] = undefined
+        if (typeof row[key] !== 'number' || !Number.isFinite(row[key])) row[key] = breaksAtGaps ? null : undefined
         else any = true
       }
       // A stack needs every layer: within a measured interval a missing phase
       // is zero. An interval with no phase at all stays a gap.
-      if (stacked && any) for (const key of keys) if (row[key] === undefined) row[key] = 0
+      if (stacked && any) for (const key of keys) if (row[key] === undefined || row[key] === null) row[key] = 0
       return row
     })
-  }, [data, keySignature, width, stacked])
+  }, [data, keySignature, width, stacked, breaksAtGaps, perEntityScoped])
   // A stacked lane's legend carries each series' mean of interval values over
   // the window (unweighted: not the run's per-request average).
   const averages = useMemo(() => {
@@ -243,6 +487,8 @@ const LaneChart = memo(function LaneChart({
       return [key, values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined] as const
     }))
   }, [data, keySignature, stacked])
+  const wholeRunScope = filterMode ? !filterIsSubset : !transactionScoped
+  const unsplitNote = wholeRunScope && !hasPerTxSeries && countBasis === 'script' && timelineLaneCounts(lane) && historyHasUnsplitIntervals(data)
   const singlePoints = new Set(series.filter(item => chartRows.filter(point => Number.isFinite(point[item.key])).length === 1).map(item => item.key))
   // Recharts formats ticks in order; the one before tells a clock axis when midnight has passed.
   const ticks = useRef<number[]>([])
@@ -263,29 +509,45 @@ const LaneChart = memo(function LaneChart({
   // Whole-run thresholds and bands are not transaction-specific evidence; a
   // single selected transaction shows its own SLA target when active groups agree.
   const isLatencyLane = lane.id === 'latency' || lane.id === 'p50' || lane.id === 'p90' || lane.id === 'p95' || lane.id === 'p99'
-  const singleTxTarget = transactionScoped && isLatencyLane && transactions?.length === 1
+  const showSubsetSla = transactionScoped || (filterMode && filterIsSubset)
+  const singleTxTarget = showSubsetSla && isLatencyLane && transactions?.length === 1
     ? resolveTransactionSlaTooltipSummary(transactions[0], slaPoliciesByGroup, slaResults)
     : undefined
   const slaBreachBudget = lane.id === 'slaMisses'
     ? resolveSharedSlaBreachBudgetPct(
-        transactionScoped ? (transactions ?? []) : slaTransactionNames,
+        showSubsetSla ? (transactions ?? []) : slaTransactionNames,
         slaPoliciesByGroup,
         slaResults,
       )
     : undefined
-  const sla = transactionScoped
+  const sla = !wholeRunScope
     ? undefined
     : lane.id === 'latency' || lane.id === 'p95'
       ? goalConfig?.p95_latency_ms
       : lane.id === 'errors'
         ? goalConfig?.max_error_pct
         : undefined
+  const scopeLabel = !filterMode
+    ? transactionScoped
+      ? 'Selected transactions'
+      : 'Whole run'
+    : hasPerTxSeries
+      ? filterIsSubset
+        ? 'Selected items'
+        : countBasis === 'requests'
+          ? 'By request'
+          : 'By transaction'
+      : hasPerGroupSeries
+        ? filterIsSubset
+          ? 'Selected groups'
+          : 'By group'
+        : 'Whole run'
   return (
     <div className="run-report-timeline-lane" data-lane={lane.id}>
       <div className="run-report-lane-label">
         <strong>{lane.title}</strong>
         <span>
-          {lane.unit} · {transactionScoped ? 'Selected transactions' : 'Whole run'}
+          {lane.unit} · {wholeRunScope && !hasPerTxSeries && countBasis && timelineLaneCounts(lane) ? `${countBasisLabel(countBasis)} · ` : ''}{scopeLabel}
         </span>
         <button
           className="btn btn-sm btn-ghost"
@@ -299,13 +561,13 @@ const LaneChart = memo(function LaneChart({
       <div className="run-report-lane-chart" ref={chartRef}>
         {series.length === 0 ? (
           <p className="run-report-timeline-empty">
-            {transactionScoped
+            {showSubsetSla
               ? 'No recorded values for the selected transactions in this window.'
               : 'No recorded values in this window.'}
           </p>
         ) : (
           <>
-            <SeriesChartExport id={`timeline-${lane.id}`} title={lane.title} rows={chartRows} axes={exportAxes} series={series.map(item => ({ key: item.key, label: item.name, unit: lane.unit }))} context={{ time_axis: timeAxisContext, elapsed_from_utc: timeAxisContext ? new Date(origin!).toISOString() : undefined, run_id: runId, baseline_id: showBaseline && !transactionScoped ? baselineId : undefined, scope: transactionScoped ? transactions : "Whole run", baseline_visible: showBaseline && !transactionScoped, sla, breach_windows: transactionScoped ? undefined : breachWindows }}><ResponsiveContainer width="100%" height={138}>
+            <SeriesChartExport id={`timeline-${lane.id}`} title={lane.title} rows={chartRows} axes={exportAxes} series={series.map(item => ({ key: item.key, label: item.name, unit: lane.unit }))} context={{ time_axis: timeAxisContext, elapsed_from_utc: timeAxisContext ? new Date(origin!).toISOString() : undefined, run_id: runId, baseline_id: showBaseline && wholeRunScope ? baselineId : undefined, scope: showSubsetSla ? transactions : "Whole run", baseline_visible: showBaseline && wholeRunScope, sla, breach_windows: wholeRunScope ? breachWindows : undefined }}><ResponsiveContainer width="100%" height={138}>
                <ComposedChart data={chartRows} syncId={syncId} syncMethod={nearestTimelineTick} margin={{ top: 14, right: 24, bottom: 8, left: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                 <XAxis dataKey={timed ? 'timestampMs' : 'time'} type={timed ? 'number' : 'category'} domain={timed ? [data[0].timestampMs!, data[data.length - 1].timestampMs!] : undefined} tickFormatter={timed ? tickLabel : undefined} stroke="var(--text-muted)" fontSize={11} minTickGap={28} />
@@ -322,7 +584,7 @@ const LaneChart = memo(function LaneChart({
                   contentStyle={chartTooltipContentStyle}
                   labelStyle={chartTooltipLabelStyle}
                 />
-                {transactions === undefined &&
+                {(!filterMode ? transactions === undefined : !filterIsSubset) &&
                   breachWindows.map((window) => (
                     <ReferenceArea
                       key={`${window.start}-${window.end}`}
@@ -431,7 +693,7 @@ const LaneChart = memo(function LaneChart({
                       strokeDasharray={item.dash}
                       strokeWidth={2}
                       dot={singlePoints.has(item.key) ? { r: 2.5, fill: item.color, strokeWidth: 0 } : false}
-                      connectNulls
+                      connectNulls={!breaksAtGaps}
                       isAnimationActive={false}
                     />
                   ),
@@ -447,6 +709,7 @@ const LaneChart = memo(function LaneChart({
                 </span>
               ))}
             </div>
+            {unsplitNote && <p className="run-report-muted run-report-timeline-note" data-testid="timeline-unsplit-note">{UNSPLIT_INTERVALS_NOTE}</p>}
           </>
         )}
       </div>
@@ -522,7 +785,26 @@ export default function SynchronizedTimeline({
   onViewStateChange,
   defaultGraphs: defaultGraphsProp,
   syncId = 'metrics',
+  countBasis,
+  breachWindows: serverWindows,
+  hideWindowControls = false,
+  filterTransactions,
+  filterGroups,
+  filterIsSubset = false,
+  timeAxis: controlledTimeAxis,
+  onTimeAxisChange,
 }: Props) {
+  const filterMode = filterTransactions !== undefined || filterGroups !== undefined
+  const cappedFilterTransactions = useMemo(
+    () => (filterTransactions ? filterTransactions.slice(0, MAX_TIMELINE_TRANSACTIONS) : undefined),
+    [filterTransactions],
+  )
+  const cappedFilterGroups = useMemo(
+    () => (filterGroups ? filterGroups.slice(0, MAX_TIMELINE_TRANSACTIONS) : undefined),
+    [filterGroups],
+  )
+  const filterTruncatedCount =
+    (filterTransactions?.length ?? 0) > MAX_TIMELINE_TRANSACTIONS ? filterTransactions!.length : 0
   const controlsId = useId()
   const [zoomState, dispatchZoom] = useReducer(timelineZoomReducer, initialTimelineZoomState)
   // Graphs and transaction scope live in the report's view state when the
@@ -541,7 +823,12 @@ export default function SynchronizedTimeline({
     latest.current.onViewStateChange?.(change)
   }, [])
   const [userRemovedSlaLane, setUserRemovedSlaLane] = useState(false)
-  const [timeAxis, setTimeAxis] = useState<'elapsed' | 'clock'>('elapsed')
+  const [localTimeAxis, setLocalTimeAxis] = useState<'elapsed' | 'clock'>('elapsed')
+  const timeAxis = controlledTimeAxis ?? localTimeAxis
+  const handleTimeAxisChange = (nextAxis: 'elapsed' | 'clock') => {
+    setLocalTimeAxis(nextAxis)
+    onTimeAxisChange?.(nextAxis)
+  }
   const [panel, setPanel] = useState<'graphs' | 'transactions' | null>(null)
   const [graphSearch, setGraphSearch] = useState('')
   const [transactionSearch, setTransactionSearch] = useState('')
@@ -562,10 +849,15 @@ export default function SynchronizedTimeline({
   const clockAxis = timeAxis === 'clock'
   const sampleLabel = (point: MetricsHistoryPoint | undefined) =>
     bounds && point ? reportTime(point.timestampMs, 'axis', { origin, clock: clockAxis }) : point?.time
-  const breachWindows = useMemo(
-    () => buildBreachWindows(visibleData, goalConfig?.p95_latency_ms, goalConfig?.max_error_pct, point => timed ? point.timestampMs! : point.time),
-    [goalConfig?.max_error_pct, goalConfig?.p95_latency_ms, visibleData, timed],
-  )
+  // The server's windows (EX5.3) clipped to the zoom window; the samples'
+  // own only for a report without them, or an untimed history.
+  const breachWindows = useMemo<TimelineBreachWindow<string | number>[]>(() => {
+    if (serverWindows && timed) {
+      const summaries = visibleData.filter(point => point.resourceSampleOnly !== 1 && point.isGapBoundary !== 1 && Number.isFinite(point.timestampMs))
+      return summaries.length ? clipBreachWindows(serverWindows, summaries[0].timestampMs!, summaries[summaries.length - 1].timestampMs!) : []
+    }
+    return buildBreachWindows(visibleData, goalConfig?.p95_latency_ms, goalConfig?.max_error_pct, point => timed ? point.timestampMs! : point.time)
+  }, [goalConfig?.max_error_pct, goalConfig?.p95_latency_ms, serverWindows, visibleData, timed])
   const overlayBands = useMemo(() => timelineOverlayBands(overlays, visibleData, point => timed ? point.timestampMs! : point.time), [overlays, visibleData, timed])
   const transactionNames = useMemo(() => transactionChartSeriesNames(data), [data])
   const slaTransactionNames = useMemo(() => transactionChartSeriesNames(data, 'slaEligible'), [data])
@@ -758,7 +1050,7 @@ export default function SynchronizedTimeline({
         <div className="field-label-with-help">
           <h2>Synchronized timeline</h2>
           <FieldHelpTip label="About synchronized timeline sampling">
-            Compare performance and resource signals on a shared hover and zoom window. Detail adapts to graph width and preserves observed peaks and troughs; lines connect recorded samples across unreported intervals without implying measurements in gaps.
+            Compare performance and resource signals on a shared hover and zoom window. Detail adapts to graph width and preserves observed peaks and troughs. Performance lines break where the run measured nothing: an interval with no completed response has no response time or error rate, and an interval telemetry lost is a gap, not a zero. Resource lines connect the samples the generators reported.{countBasis ? ` Throughput and error rate count ${countBasisLabel(countBasis, 'sentence')}, as the population above.` : ''}
           </FieldHelpTip>
         </div>
         <div ref={toolbarWrapRef} className="run-report-timeline-toolbar-wrap">
@@ -777,20 +1069,22 @@ export default function SynchronizedTimeline({
               </span>{' '}
               <span aria-hidden="true">⌄</span>
             </button>
-            <button
-              ref={transactionsBtnRef}
-              className="btn btn-sm btn-secondary"
-              type="button"
-              aria-expanded={panel === 'transactions'}
-              aria-controls={`${controlsId}-transactions`}
-              onClick={() => setPanel(panel === 'transactions' ? null : 'transactions')}
-            >
-              Transactions{' '}
-              <span className="run-report-timeline-count">
-                {selectedOnly ? `${selectedTransactions.length} selected` : 'Whole run'}
-              </span>{' '}
-              <span aria-hidden="true">⌄</span>
-            </button>
+            {!hideWindowControls && (
+              <button
+                ref={transactionsBtnRef}
+                className="btn btn-sm btn-secondary"
+                type="button"
+                aria-expanded={panel === 'transactions'}
+                aria-controls={`${controlsId}-transactions`}
+                onClick={() => setPanel(panel === 'transactions' ? null : 'transactions')}
+              >
+                Transactions{' '}
+                <span className="run-report-timeline-count">
+                  {selectedOnly ? `${selectedTransactions.length} selected` : 'Whole run'}
+                </span>{' '}
+                <span aria-hidden="true">⌄</span>
+              </button>
+            )}
             {zoomState.window && (
               <button className="btn btn-sm btn-secondary" type="button" onClick={() => setZoomWindow(0, data.length - 1)}>
                 Reset zoom
@@ -800,7 +1094,7 @@ export default function SynchronizedTimeline({
               <SegmentedControl<'elapsed' | 'clock'>
                 ariaLabel="Time axis"
                 value={timeAxis}
-                onChange={setTimeAxis}
+                onChange={handleTimeAxisChange}
                 options={[
                   { value: 'elapsed', label: 'Elapsed time', title: `Time since ${originLabel}` },
                   { value: 'clock', label: `Clock time (${reportTimeZone(origin)})`, title: 'Your local time' },
@@ -857,7 +1151,12 @@ export default function SynchronizedTimeline({
                       const available = graphHasData(
                         graph,
                         metricKeys,
-                        selectedOnly && selectedTransactions.length > 0 ? selectedTransactions : undefined,
+                        filterMode
+                          ? (cappedFilterTransactions ?? [])
+                          : selectedOnly && selectedTransactions.length > 0
+                            ? selectedTransactions
+                            : undefined,
+                        filterMode ? (cappedFilterGroups ?? []) : undefined,
                       )
                       return (
                         <label key={graph.id} className="run-report-timeline-option">
@@ -889,7 +1188,7 @@ export default function SynchronizedTimeline({
           </div>
         </div>
       )}
-      {panel === 'transactions' && (
+      {!hideWindowControls && panel === 'transactions' && (
         <div
           id={`${controlsId}-transactions`}
           className="run-report-timeline-picker"
@@ -978,7 +1277,12 @@ export default function SynchronizedTimeline({
             : 'No transactions selected. Choose transactions in the filter to display their performance.'}
         </p>
       )}
-      {data.length > 1 && (
+      {filterMode && filterTruncatedCount > 0 && (
+        <p className="run-report-timeline-scope" role="status">
+          Showing top {MAX_TIMELINE_TRANSACTIONS} of {filterTruncatedCount} items in filter on timeline.
+        </p>
+      )}
+      {!hideWindowControls && data.length > 1 && (
         <div className="run-report-timeline-window-bar">
           <TimelineWindowSlider
             data={data}
@@ -1007,7 +1311,10 @@ export default function SynchronizedTimeline({
             goalConfig={goalConfig}
             breachWindows={breachWindows}
             showBaseline={showBaseline}
-            transactions={selectedOnly ? selectedTransactions : undefined}
+            transactions={filterMode ? (cappedFilterTransactions ?? []) : (selectedOnly ? selectedTransactions : undefined)}
+            groups={filterMode ? (cappedFilterGroups ?? []) : undefined}
+            filterMode={filterMode}
+            filterIsSubset={filterIsSubset}
             onRemove={toggleGraph}
             runId={runId}
             baselineId={baselineId}
@@ -1017,6 +1324,7 @@ export default function SynchronizedTimeline({
             slaPoliciesByGroup={slaPoliciesByGroup}
             slaResults={slaResults}
             syncId={syncId}
+            countBasis={countBasis}
           />
         ))}
         {visibleLanes.size === 0 && (

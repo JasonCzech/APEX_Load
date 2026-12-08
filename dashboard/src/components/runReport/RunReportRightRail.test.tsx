@@ -248,4 +248,48 @@ describe('RunReportRightRail', () => {
     await act(async () => root.render(<RunReportRightRail {...baseProps()} selection={{ kind: 'metric-sla', result: results[1] }} detailsFocusTrigger={2} />))
     expect(container.querySelector('[data-testid="run-report-rail-metric-sla"]')!.textContent).toContain('SLA status: Missed — warning only')
   })
+
+  it('defaults to the Filters tab when filtersSlot is provided and switches cleanly on triggers', async () => {
+    const onOpen = vi.fn()
+    await act(async () => root.render(
+      <RunReportRightRail
+        {...baseProps()}
+        filtersSlot={<div data-testid="custom-filters-panel">Filters body</div>}
+        filtersActiveCount={2}
+        onOpen={onOpen}
+      />,
+    ))
+    const filtersTab = Array.from(container.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('Filters'))!
+    expect(filtersTab.getAttribute('aria-selected')).toBe('true')
+    expect(filtersTab.textContent).toContain('2')
+    const filtersBody = container.querySelector('[data-testid="run-report-right-rail-filters"]')
+    expect(filtersBody?.classList.contains('settings-right-rail-panel-body')).toBe(true)
+    expect(filtersBody?.querySelector('[data-testid="custom-filters-panel"]')).not.toBeNull()
+
+    await act(async () => root.render(
+      <RunReportRightRail
+        {...baseProps()}
+        filtersSlot={<div data-testid="custom-filters-panel">Filters body</div>}
+        filtersActiveCount={2}
+        detailsFocusTrigger={1}
+        selection={{ kind: 'transaction', name: 'IDWOL_Lookup', population: 'transaction' }}
+        onOpen={onOpen}
+      />,
+    ))
+    const detailsTab = Array.from(container.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('Details'))!
+    expect(detailsTab.getAttribute('aria-selected')).toBe('true')
+
+    await act(async () => root.render(
+      <RunReportRightRail
+        {...baseProps()}
+        filtersSlot={<div data-testid="custom-filters-panel">Filters body</div>}
+        filtersActiveCount={2}
+        detailsFocusTrigger={1}
+        filtersFocusTrigger={1}
+        onOpen={onOpen}
+      />,
+    ))
+    const filtersTabAfter = Array.from(container.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('Filters'))!
+    expect(filtersTabAfter.getAttribute('aria-selected')).toBe('true')
+  })
 })

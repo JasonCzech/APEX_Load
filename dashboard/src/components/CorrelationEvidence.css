@@ -42,9 +42,18 @@
 }
 
 .correlation-table-wrap {
-  overflow-x: auto;
+  overflow: auto;
   max-width: 100%;
+  max-block-size: 320px;
+  overscroll-behavior: contain;
   margin-top: 12px;
+}
+
+.correlation-table-wrap thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-secondary);
+  z-index: 1;
 }
 
 .correlation-evidence table {

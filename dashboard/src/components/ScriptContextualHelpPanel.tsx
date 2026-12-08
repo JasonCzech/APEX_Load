@@ -73,9 +73,162 @@ export interface ScriptContextualHelpPanelProps {
   selectedSourceMapping?: SourceReviewMapping | null
   sourceMappingViewMode?: 'mapping' | 'runtime-archive'
   debugActiveSubTab?: string
+  focusedDebugOption?: string | null
   concurrencySummary?: boolean
   onClearFieldSelection?: () => void
+  onClearDebugOption?: () => void
   onAskAgent?: (promptText: string) => void
+}
+
+const DEBUG_OPTION_HELP: Readonly<Record<string, {
+  title: string
+  badge: string
+  summary: string
+  tips: readonly string[]
+  askPrompt: string
+}>> = {
+  start_paused: {
+    title: 'Step through (start paused)',
+    badge: 'Debug option',
+    summary: 'Starts the debug session paused on the first eligible step so you can inspect requests and step one action at a time.',
+    tips: [
+      'Use Step (F10) to execute one step at a time or Continue (F5) to run until the next breakpoint or failure.',
+      'Only applies to single-VUser debug replay.',
+    ],
+    askPrompt: 'When should I use Step through (start paused) vs breakpoints during debug replay?',
+  },
+  break_on_failure: {
+    title: 'Break on failure',
+    badge: 'Debug option',
+    summary: 'Automatically pauses single-VUser debug execution on the first failed step so you can inspect variables and response evidence immediately.',
+    tips: [
+      'Once paused on the failing step, inspect Response, Headers, and Live variables before resuming.',
+      'Not available during multi-VUser runs.',
+    ],
+    askPrompt: 'Explain how Break on failure interacts with the After a failure setting.',
+  },
+  ignore_think_time: {
+    title: 'Ignore think time',
+    badge: 'Debug option',
+    summary: 'Skips authored think-time waits during debug runs so you can verify functional correlation and assertions without waiting.',
+    tips: [
+      'Disable this option when debugging session timeouts, token expiry, or pacing timing.',
+      'Does not mutate the script; test-run scenarios still use your authored think-time configuration.',
+    ],
+    askPrompt: 'When should I turn off Ignore think time during script debugging?',
+  },
+  after_failure: {
+    title: 'After a failure',
+    badge: 'Debug option',
+    summary: 'Controls whether single-VUser debug replay continues to the next action or stops the iteration when a step fails.',
+    tips: [
+      'Use "As a test run" to match your authored Runtime settings error-handling policy.',
+      'Switch temporarily to "Stop this iteration" to halt at downstream cascade failures.',
+    ],
+    askPrompt: 'How does After a failure in Debug options compare to Runtime settings error handling?',
+  },
+  log_level: {
+    title: 'Debugger log level',
+    badge: 'Debug option',
+    summary: 'Filters what detail level is captured in the debugger Output console for this session without changing the script config.',
+    tips: [
+      'Set Debug or Trace to capture parameter substitution and response header diagnostics.',
+      'Session overrides apply VUser engine log level separately if needed.',
+    ],
+    askPrompt: 'Which debugger log level captures parameter substitution and correlation details?',
+  },
+  capture: {
+    title: 'Evidence capture',
+    badge: 'Debug option',
+    summary: 'Choose whether debug replay captures bounded request/response payloads for every step, failures only, or defers to saved Runtime settings.',
+    tips: [
+      'Diagnostic captures up to 100 messages (64 KiB each, 4 MiB total) and per-action screenshots for browser scripts.',
+      'Switch to Failures only to keep large payloads lightweight.',
+    ],
+    askPrompt: 'How much request/response evidence is retained under Diagnostic vs Failures only capture?',
+  },
+  har_capture: {
+    title: 'HAR trace & payload capture',
+    badge: 'Debug option',
+    summary: 'Controls request/response body capture, redirect hops, and detailed network timings recorded into debug HAR exports.',
+    tips: [
+      'Enable request and/or response bodies when exporting a HAR for offline replay comparison.',
+      'Disable heavy body capture when debugging high-throughput multi-VUser runs.',
+    ],
+    askPrompt: 'When should I enable HAR request and response body capture during debugging?',
+  },
+  session_variables: {
+    title: 'Session variables',
+    badge: 'Debug option',
+    summary: 'Pre-seeds temporary {{var.*}} values at the start of this debug session without editing the saved script.',
+    tips: [
+      'Useful for injecting temporary session tokens or environment overrides during single-step debugging.',
+    ],
+    askPrompt: 'How do Session variables interact with script parameters and extractors?',
+  },
+  live_tables: {
+    title: 'Isolated live tables',
+    badge: 'Debug option',
+    summary: 'Seeds in-memory sandbox data for Shared columns / live-table actions so debug runs never mutate shared test data pools.',
+    tips: [
+      'Supply sandbox seed rows here to keep debug iterations deterministic and isolated.',
+    ],
+    askPrompt: 'How do Isolated live tables prevent debug runs from mutating shared data pools?',
+  },
+  run_identity: {
+    title: 'Run identity & profiles',
+    badge: 'Debug option',
+    summary: 'Customizes the debugger group name and {{run.id}} token value, or applies a debug execution profile for this session.',
+    tips: [
+      'Useful when correlated endpoints partition logs or server state by {{run.id}}.',
+    ],
+    askPrompt: 'When should I override Run identity {{run.id}} in Debug options?',
+  },
+  'inspector_tab.response': {
+    title: 'Response body inspector',
+    badge: 'Trace inspector',
+    summary: 'Inspects status code, response body formatting, matched assertions, and inline parameter/correlation creation directly from the captured payload.',
+    tips: [
+      'Highlight any server-returned dynamic ID in the response body to create a correlation extractor.',
+    ],
+    askPrompt: 'How do I create a correlation extractor from a captured Response body in the debugger?',
+  },
+  'inspector_tab.request': {
+    title: 'Request payload inspector',
+    badge: 'Trace inspector',
+    summary: 'Shows the exact resolved request target, method, and payload body sent on the wire with substituted parameter and variable tokens.',
+    tips: [
+      'Compare resolved template values against unresolved {{var.*}} references when diagnosing 4xx/5xx failures.',
+    ],
+    askPrompt: 'How can I verify that parameters and extracted variables resolved properly in the Request tab?',
+  },
+  'inspector_tab.headers': {
+    title: 'Headers & cookies inspector',
+    badge: 'Trace inspector',
+    summary: 'Compares sent request headers and received response headers (including Set-Cookie and sensitive header masking controls).',
+    tips: [
+      'Check Content-Type, Authorization, and cookie propagation between steps.',
+    ],
+    askPrompt: 'How should I debug missing cookies or authentication headers in the Headers tab?',
+  },
+  'inspector_tab.correlations': {
+    title: 'Correlations & checks inspector',
+    badge: 'Trace inspector',
+    summary: 'Shows every extractor and assertion evaluated for this step, including extracted variable values or boundary mismatch reasons.',
+    tips: [
+      'If an extractor returned empty, verify its Left/Right boundary, JSONPath, or Regex against the Response tab.',
+    ],
+    askPrompt: 'Why did an extractor or assertion fail in the Correlations & checks tab?',
+  },
+  'inspector_tab.timings': {
+    title: 'Step timings breakdown',
+    badge: 'Trace inspector',
+    summary: 'Displays DNS lookup, TCP connect, TLS handshake, TTFB, and content download breakdown for the selected HTTP step.',
+    tips: [
+      'Use high TTFB vs TLS/connect splits to separate backend latency from connection overhead.',
+    ],
+    askPrompt: 'How do I interpret DNS, TLS, and TTFB timings in the debugger?',
+  },
 }
 
 const HTTP_METHOD_FALLBACK_TYPES = new Set([
@@ -928,8 +1081,10 @@ export function ScriptContextualHelpPanel({
   selectedSourceMapping,
   sourceMappingViewMode,
   debugActiveSubTab,
+  focusedDebugOption,
   concurrencySummary = false,
   onClearFieldSelection,
+  onClearDebugOption,
   onAskAgent,
 }: ScriptContextualHelpPanelProps) {
   const { catalog } = useDslActionCatalog()
@@ -992,6 +1147,25 @@ export function ScriptContextualHelpPanel({
   if (surface === 'imported-metadata') {
     const mappingCard = renderSourceMappingHelpCard(selectedSourceMapping, sourceMappingViewMode, onClearFieldSelection, onAskAgent)
     if (mappingCard) return mappingCard
+  }
+
+  if (surface === 'debug-replay' && focusedDebugOption) {
+    const optHelp = DEBUG_OPTION_HELP[focusedDebugOption]
+    if (optHelp) {
+      return (
+        <HelpCard
+          title={optHelp.title}
+          badge={optHelp.badge}
+          focused
+          onClear={onClearDebugOption}
+          askPrompt={optHelp.askPrompt}
+          onAskAgent={onAskAgent}
+        >
+          <p className="runtime-help-copy">{optHelp.summary}</p>
+          <HelpTips tips={optHelp.tips} />
+        </HelpCard>
+      )
+    }
   }
 
   if (surface === 'debug-replay' && debugActiveSubTab === 'saved-runs') {

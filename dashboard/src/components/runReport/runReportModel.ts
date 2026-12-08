@@ -2,8 +2,10 @@ import { MISSING_VALUE, reportAcceptance, reportPopulationOverview, defaultRepor
 import type {
   MetricsHistoryPoint,
   ReportAnnotations,
+  RunArchiveBreachWindow,
   RunArchiveOverview,
   RunArchiveReport,
+  RunArchiveReportKpiSet,
   RunArchiveSLARow,
 } from '../../types'
 
@@ -111,13 +113,77 @@ function buildBaselineDelta(value: number, unit: 'ms' | '%' | 'count', lowerIsBe
   return { label: delta.label, value: delta.label, tone: delta.tone }
 }
 
+/**
+ * The KPI set a page population reads from the report's server-computed
+ * KPIs (EX5.1): script transactions when the page collapses transactions,
+ * else the population's own.
+ */
+export function reportKpiKey(population: MetricPopulation, collapsingTransactions: boolean): string {
+  return population === 'transaction' && collapsingTransactions ? 'script' : population
+}
+
+const SERVER_KPI_IDS: Record<string, ReportKpiID> = {
+  avgResponseTime: 'avgLatency',
+  p95: 'p95',
+  p99: 'p99',
+  errorRate: 'errorRate',
+  throughputPeak: 'peakTps',
+  throughput: 'goalTps',
+  vusersPeak: 'peakVusers',
+}
+
+/**
+ * The tiles of a server KPI set: the server's values and percentile sources,
+ * formatted here, with the page's baseline deltas and sparklines. Nothing is
+ * recomputed from the populations.
+ */
+function serverReportKpis(set: RunArchiveReportKpiSet, report: RunArchiveReport | null, history: MetricsHistoryPoint[], baselineDiff: BaselineOverviewDiff, metricHistory: MetricsHistoryPoint[]): ReportKpi[] {
+  return set.kpis.flatMap((kpi): ReportKpi[] => {
+    const id = SERVER_KPI_IDS[kpi.id]
+    if (!id) return []
+    const value = finite(kpi.value) ? kpi.value : undefined
+    const percentileQuality = kpi.approximate && kpi.percentile_source && kpi.percentile_source !== 'exact' ? kpi.percentile_source : undefined
+    switch (id) {
+      case 'avgLatency':
+        return [{ id, label: kpi.label, value: formatMs(value), tone: 'neutral', delta: baselineDiff.avgLatency?.label, deltaTone: baselineDiff.avgLatency?.tone, sparkline: sparkline(metricHistory, 'avgMs') }]
+      case 'p95':
+        return [{ id, label: kpi.label, value: formatMs(value), tone: value && value > 0 ? 'neutral' : 'warn', delta: baselineDiff.p95?.label, deltaTone: baselineDiff.p95?.tone, sparkline: sparkline(metricHistory, 'p95'), percentileQuality }]
+      case 'p99':
+        return [{ id, label: kpi.label, value: formatMs(value), tone: 'neutral', sparkline: sparkline(metricHistory, 'p99'), percentileQuality }]
+      case 'errorRate':
+        return [{ id, label: kpi.label, value: formatPct(value), tone: value === undefined ? 'neutral' : value ? 'danger' : 'good', delta: baselineDiff.errorRate?.label, deltaTone: baselineDiff.errorRate?.tone, sparkline: sparkline(metricHistory, 'errorPct') }]
+      case 'peakTps':
+        return [{ id, label: kpi.label, value: value === undefined ? MISSING_VALUE : `${formatRate(value)} /s`, tone: 'neutral', delta: baselineDiff.peakTps?.label, deltaTone: baselineDiff.peakTps?.tone, sparkline: sparkline(metricHistory, 'tps') }]
+      case 'goalTps': {
+        // The windows on and off target are the overview's goal attainment.
+        const goal = goalAttainmentKpi(report?.overview?.goal_attainment, history)
+        const target = finite(kpi.target) ? kpi.target : undefined
+        const text = value === undefined || target === undefined ? MISSING_VALUE : `${formatRate(value)} / ${formatRate(target)} /s`
+        return [goal ? { ...goal, label: kpi.label, value: text } : { id, label: kpi.label, value: text, tone: 'neutral', sparkline: sparkline(history, 'tps') }]
+      }
+      case 'peakVusers':
+        return [{ id, label: kpi.label, value: formatNumber(value, 0), tone: 'neutral', delta: baselineDiff.peakVusers?.label, deltaTone: baselineDiff.peakVusers?.tone, sparkline: sparkline(history, 'vusers') }]
+    }
+    return []
+  })
+}
+
+/**
+ * The KPI tiles for a population. The report's server-computed set
+ * (`kpis[kpiKey]`) is read when it is there; an older cached report without
+ * it falls back, for one release, to deriving the tiles here.
+ */
 export function buildReportKpis(
   report: RunArchiveReport | null,
   history: MetricsHistoryPoint[],
   baselineDiff: BaselineOverviewDiff = {},
   population: MetricPopulation = defaultReportPopulation(report),
   metricHistory: MetricsHistoryPoint[] = history,
+  kpiKey: string = population,
 ): ReportKpi[] {
+  const serverSet = report?.kpis?.[kpiKey]
+  if (serverSet) return serverReportKpis(serverSet, report, history, baselineDiff, metricHistory)
+  // Fallback for reports cached before the server computed KPIs (remove after one release).
   const overview = reportPopulationOverview(report, population)
   const peakTps = overview?.peak_tps
 
@@ -210,6 +276,125 @@ export function effectiveReportVerdict(report: RunArchiveReport | null, annotati
   // Analyst sign-off is displayed separately and never changes acceptance.
   void annotations
   return reportAcceptance(report)
+}
+
+function median(values: number[]): number | undefined {
+  if (!values.length) return undefined
+  const sorted = [...values].sort((left, right) => left - right)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+}
+
+/**
+ * The typical length of one interval in a summary history, in milliseconds:
+ * the median recorded window, or the median spacing when the archive does
+ * not record windows. Undefined for an untimed or unordered history.
+ */
+function typicalIntervalMs(summaryHistory: readonly MetricsHistoryPoint[]): number | undefined {
+  if (summaryHistory.length < 2) return undefined
+  const timed = summaryHistory.every((point, index) => finite(point.timestampMs) && (index === 0 || point.timestampMs! >= summaryHistory[index - 1].timestampMs!))
+  if (!timed) return undefined
+  const windows = summaryHistory.flatMap(point => finite(point.sampleWindowSeconds) && point.sampleWindowSeconds > 0 ? [point.sampleWindowSeconds * 1000] : [])
+  const spacings = summaryHistory.slice(1).map((point, index) => point.timestampMs! - summaryHistory[index].timestampMs!).filter(spacing => spacing > 0)
+  const typical = windows.length >= summaryHistory.length / 2 ? median(windows) : median(spacings)
+  return typical && typical > 0 ? typical : undefined
+}
+
+/**
+ * The time telemetry did not observe between two consecutive intervals: the
+ * later one's window start minus the earlier one's end. An interval's counts
+ * cover `sampleWindowSeconds` up to its timestamp (the typical interval when
+ * not recorded).
+ */
+function unobservedMs(previous: MetricsHistoryPoint, point: MetricsHistoryPoint, typical: number): number {
+  const window = finite(point.sampleWindowSeconds) && point.sampleWindowSeconds > 0 ? point.sampleWindowSeconds * 1000 : typical
+  return point.timestampMs! - window - previous.timestampMs!
+}
+
+/** A sampled history's spacing past this many times its 99th-percentile spacing is an outage. */
+export const SAMPLED_OUTAGE_FACTOR = 3
+/** Fewer kept intervals than this give no reliable spacing percentile: nothing is marked. */
+const SAMPLED_OUTAGE_MIN_POINTS = 50
+
+/**
+ * The spacing past which a downsampled history lost time. A normal spacing is
+ * at most about one bucket, and buckets are equal, so the 99th percentile is
+ * about a bucket while one outage (or a few, under 1% of spacings) does not
+ * move it; three times that leaves a wide margin for unevenly placed extremes.
+ */
+export function sampledOutageThresholdMs(summaryHistory: readonly MetricsHistoryPoint[]): number | undefined {
+  if (summaryHistory.length < SAMPLED_OUTAGE_MIN_POINTS) return undefined
+  if (!summaryHistory.every((point, index) => finite(point.timestampMs) && (index === 0 || point.timestampMs! >= summaryHistory[index - 1].timestampMs!))) return undefined
+  const spacings = summaryHistory.slice(1).map((point, index) => point.timestampMs! - summaryHistory[index].timestampMs!).sort((left, right) => left - right)
+  const p99 = spacings[Math.floor(0.99 * (spacings.length - 1))]
+  return p99 > 0 ? p99 * SAMPLED_OUTAGE_FACTOR : undefined
+}
+
+function lostIntervalMarker(at: number): MetricsHistoryPoint {
+  return {
+    time: new Date(at).toLocaleTimeString(),
+    timestampMs: at,
+    vusers: Number.NaN,
+    tps: null,
+    avgMs: null,
+    errorPct: null,
+    p50: null,
+    p90: null,
+    p95: null,
+    p99: null,
+    isGapBoundary: 1,
+  }
+}
+
+function markSampledOutages(summaryHistory: MetricsHistoryPoint[]): MetricsHistoryPoint[] {
+  const threshold = sampledOutageThresholdMs(summaryHistory)
+  if (threshold === undefined) return summaryHistory
+  const result: MetricsHistoryPoint[] = [summaryHistory[0]]
+  for (let index = 1; index < summaryHistory.length; index++) {
+    const previous = summaryHistory[index - 1]
+    const point = summaryHistory[index]
+    if (point.timestampMs! - previous.timestampMs! > threshold) result.push(lostIntervalMarker((previous.timestampMs! + point.timestampMs!) / 2))
+    result.push(point)
+  }
+  return result.length === summaryHistory.length ? summaryHistory : result
+}
+
+/** At least one whole typical interval went unobserved between the two. */
+function intervalLostBetween(previous: MetricsHistoryPoint, point: MetricsHistoryPoint, typical: number | undefined): boolean {
+  return typical !== undefined && finite(previous.timestampMs) && finite(point.timestampMs) && unobservedMs(previous, point, typical) >= typical
+}
+
+/**
+ * The run's interval summaries with a marker where telemetry lost a whole
+ * interval: a row with no measured values (`isGapBoundary`, every performance
+ * value null, VUsers NaN) that every performance lane breaks at.
+ *
+ * A lost interval is unobserved time of at least one typical interval
+ * (typicalIntervalMs); shorter slips between windows are left as they are. A
+ * paused run publishes no intervals while paused, so a pause reads as lost
+ * time too: nothing was measured then either, and a gap says no more than that.
+ *
+ * A downsampled history (`sampled`) is a selection of intervals: the server
+ * splits the run into equal-count buckets and keeps each bucket's first and
+ * last interval and its extremes, so kept intervals are normally up to one
+ * bucket apart and spaced unevenly. There a gap is marked only where the
+ * spacing exceeds SAMPLED_OUTAGE_FACTOR times the 99th-percentile spacing, an
+ * outage far longer than any bucket (sampledOutageThresholdMs).
+ */
+export function markLostIntervals(summaryHistory: MetricsHistoryPoint[], sampled = false): MetricsHistoryPoint[] {
+  if (sampled) return markSampledOutages(summaryHistory)
+  const typical = typicalIntervalMs(summaryHistory)
+  if (typical === undefined) return summaryHistory
+  const result: MetricsHistoryPoint[] = [summaryHistory[0]]
+  for (let index = 1; index < summaryHistory.length; index++) {
+    const previous = summaryHistory[index - 1]
+    const point = summaryHistory[index]
+    if (intervalLostBetween(previous, point, typical)) {
+      result.push(lostIntervalMarker(previous.timestampMs! + unobservedMs(previous, point, typical) / 2))
+    }
+    result.push(point)
+  }
+  return result.length === summaryHistory.length ? summaryHistory : result
 }
 
 export function mergeTimelineHistory(summaryHistory: MetricsHistoryPoint[], resourceHistory: MetricsHistoryPoint[]): MetricsHistoryPoint[] {
@@ -306,8 +491,23 @@ export function buildBreachWindows(history: MetricsHistoryPoint[], p95SlaMs?: nu
   let activeStart: string | number | undefined
   let activeEnd: string | number | undefined
 
+  // A lost interval ends a window: nothing says the breach held through it.
+  // Loss is read from markLostIntervals' markers, not from the spacing here:
+  // a downsampled history is spaced unevenly without losing anything, and is
+  // left unmarked for that reason. An interval that was observed but measured
+  // no response says nothing either way, and a window continues across it.
+  const close = () => {
+    if (activeStart !== undefined && activeEnd !== undefined) windows.push({ start: activeStart, end: activeEnd })
+    activeStart = undefined
+    activeEnd = undefined
+  }
   history.forEach(point => {
     if (point.resourceSampleOnly === 1) return
+    if (point.isGapBoundary === 1) {
+      close()
+      return
+    }
+    if (!finite(point.p95) && !finite(point.errorPct)) return
     const breached = (finite(p95SlaMs) && finite(point.p95) && point.p95 > p95SlaMs) ||
       (finite(maxErrorPct) && finite(point.errorPct) && point.errorPct > maxErrorPct)
     if (breached) {
@@ -323,6 +523,42 @@ export function buildBreachWindows(history: MetricsHistoryPoint[], p95SlaMs?: nu
   })
   if (activeStart !== undefined && activeEnd !== undefined) windows.push({ start: activeStart, end: activeEnd })
   return windows
+}
+
+/**
+ * The report's server-computed breach windows (EX5.3) when they apply to the
+ * page's timeline: always for the P95 limit, which does not depend on what
+ * the population counts; with an error-rate limit, only when the server
+ * counted the error rate the way the timeline does (`basis`). Undefined
+ * otherwise, and for an older report without them: the caller computes the
+ * windows itself.
+ */
+export function serverBreachWindows(report: RunArchiveReport | null | undefined, basis: string): RunArchiveReport['breach_windows'] {
+  const windows = report?.breach_windows
+  if (!windows) return undefined
+  if (finite(windows.max_error_pct) && windows.basis !== basis) return undefined
+  return windows
+}
+
+/**
+ * Server windows (epoch ms) clipped to a zoom window, the timeline's
+ * visible first and last sample: a window that starts before the zoom
+ * starts at it, one that ends after it ends there, and one outside it is
+ * dropped. The same windows the timeline would find among the visible
+ * samples alone.
+ */
+export function clipBreachWindows(windows: readonly RunArchiveBreachWindow[], from: number, to: number): TimelineBreachWindow<number>[] {
+  if (!finite(from) || !finite(to) || to < from) return []
+  return windows.flatMap(window => {
+    const start = Math.max(window.start_ms, from)
+    const end = Math.min(window.end_ms, to)
+    return start <= end ? [{ start, end }] : []
+  })
+}
+
+/** Server windows as the strip and timeline read them: epoch-ms bounds. */
+export function breachWindowsAsTimeline(windows: readonly RunArchiveBreachWindow[]): TimelineBreachWindow<number>[] {
+  return windows.map(window => ({ start: window.start_ms, end: window.end_ms }))
 }
 
 export function slaRowsForReport(report: RunArchiveReport | null): RunArchiveSLARow[] {

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/csv"
+	"io"
 	"strings"
 	"testing"
 )
@@ -38,8 +39,22 @@ func TestRunArchiveAnalysisBundleProvidesRowBasedProfileTables(t *testing.T) {
 					t.Fatal("audit bundle included technical SLA table")
 				}
 			} else {
-				if _, err := zipPart(archive, "transaction_sla.csv"); err != nil {
+				part, err := zipPart(archive, "transaction_sla.csv")
+				if err != nil {
 					t.Fatal(err)
+				}
+				reader, err := part.Open()
+				if err != nil {
+					t.Fatal(err)
+				}
+				sla, err := io.ReadAll(reader)
+				_ = reader.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				// EX5.2: the stable status key beside the label text.
+				if header := strings.SplitN(string(sla), "\n", 2)[0]; !strings.HasSuffix(strings.TrimSpace(header), "result,result_kind,result_status") {
+					t.Fatalf("transaction_sla.csv header = %q", header)
 				}
 				if _, err := zipPart(archive, "findings.csv"); err != nil {
 					t.Fatal(err)

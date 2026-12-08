@@ -114,6 +114,7 @@ var schemaMigrations = []schemaMigration{
 	fleetPoolsAndTargetsExecutionSlotMigration(),
 	capacityIntentsExecutionSlotMigration(),
 	controllerScaleStateMigration(),
+	reportDefinitionsMigration(),
 	scaleoutPhase5HardeningMigration(),
 }
 

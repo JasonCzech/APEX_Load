@@ -16,11 +16,24 @@ import './MonitoringWorkspace.css'
 import LoadingState from './ux/LoadingState'
 import EmptyState from './ux/EmptyState'
 import { formatDateTime } from '../utils/dateTime'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 
 interface Props {
   projectId?: string
   canManage?: boolean
-  onSummaryChange?: (summary: { total: number; online: number; stale: number; offline: number; pending: number; loading: boolean; error: string; noProject?: boolean }) => void
+  currentHash?: string
+  requestedCreatePack?: { pack: string; nonce: number } | null
+  onSummaryChange?: (summary: {
+    total: number
+    online: number
+    stale: number
+    offline: number
+    pending: number
+    loading: boolean
+    error: string
+    noProject?: boolean
+  }) => void
+  onPackBindingsChange?: (allowedPacks: string[]) => void
 }
 
 function healthPillClass(health: string): string {
@@ -80,9 +93,11 @@ function buildCollectorLabelMap(items: MonitoringCollector[]): Map<string, strin
   }))
 }
 
-export default function MonitoringCollectorsCard({ projectId, canManage = false, onSummaryChange }: Props) {
+export default function MonitoringCollectorsCard({ projectId, canManage = false, currentHash, requestedCreatePack, onSummaryChange, onPackBindingsChange }: Props) {
   const onSummaryChangeRef = useRef(onSummaryChange)
   onSummaryChangeRef.current = onSummaryChange
+  const onPackBindingsChangeRef = useRef(onPackBindingsChange)
+  onPackBindingsChangeRef.current = onPackBindingsChange
   const api = useMonitoringCollectorsApi()
   const { runGuarded } = useNavigationGuardRunner()
   const [collectors, setCollectors] = useState<MonitoringCollector[]>([])
@@ -93,7 +108,7 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
   const [createForm, setCreateForm] = useState({ name: '', description: '', packs: '' })
   const [edit, setEdit] = useState<EditState | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<MonitoringCollector | null>(null)
-  const [oneTimeToken, setOneTimeToken] = useState<{ id: string; name: string; token: string } | null>(null)
+  const [oneTimeToken, setOneTimeToken] = useState<{ id: string; name: string; token: string; packs?: string[] } | null>(null)
   const [metrics, setMetrics] = useState<{ id: string; name: string; snapshot: CollectorMetricSnapshot } | null>(null)
   const [lastLoaded, setLastLoaded] = useState<Date | null>(null)
   const listPendingRef = useRef(false)
@@ -269,6 +284,7 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
   const collectorStale = collectors.filter(c => c.health === 'degraded' || c.health === 'stale').length
   const collectorPending = collectors.filter(c => c.health !== 'healthy' && c.health !== 'online' && c.health !== 'degraded' && c.health !== 'stale' && !c.last_seen_at).length
   const collectorOffline = collectorTotal - collectorOnline - collectorStale - collectorPending
+  const allowedPacksKey = collectors.flatMap(collector => collector.allowed_metric_packs ?? []).sort().join('|')
   const noProject = !projectId
   const initialLoading = !noProject && !lastLoaded && !listError
   useEffect(() => {
@@ -283,6 +299,26 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
       noProject,
     })
   }, [collectorOffline, collectorOnline, collectorPending, collectorStale, collectorTotal, initialLoading, listError, noProject])
+  useEffect(() => {
+    const allowedPacks = allowedPacksKey ? Array.from(new Set(allowedPacksKey.split('|'))) : []
+    onPackBindingsChangeRef.current?.(allowedPacks)
+  }, [allowedPacksKey])
+
+  const handledPackNonceRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!requestedCreatePack || requestedCreatePack.nonce === handledPackNonceRef.current) return
+    if (!canManage || !projectId) return
+    handledPackNonceRef.current = requestedCreatePack.nonce
+    runGuarded(() => {
+      discardEdit()
+      setCreateNameDirty(false)
+      setCreateNameTouched(false)
+      setCreateSubmitAttempted(false)
+      setError(null)
+      setCreateForm({ name: '', description: '', packs: requestedCreatePack.pack })
+      setShowCreate(true)
+    })
+  }, [canManage, discardEdit, projectId, requestedCreatePack, runGuarded])
 
   const submitCreate = useCallback(async (): Promise<boolean> => {
     setCreateSubmitAttempted(true)
@@ -301,7 +337,12 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
 			setCollectors(current => [...current.filter(collector => collector.id !== res.collector.id), res.collector])
       setShowCreate(false)
       resetCreate()
-      setOneTimeToken({ id: res.collector.id, name: res.collector.name, token: res.token })
+      setOneTimeToken({
+        id: res.collector.id,
+        name: res.collector.name,
+        token: res.token,
+        packs: res.collector.allowed_metric_packs?.length ? res.collector.allowed_metric_packs : textToPacks(createForm.packs),
+      })
       await load()
 			return true
     } catch (err) {
@@ -353,7 +394,12 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
 				if (res.collector) {
 					setCollectors(current => current.map(candidate => candidate.id === res.collector.id ? res.collector : candidate))
 				}
-        setOneTimeToken({ id: collector.id, name: collector.name, token: res.token })
+        setOneTimeToken({
+          id: collector.id,
+          name: collector.name,
+          token: res.token,
+          packs: (res.collector?.allowed_metric_packs ?? collector.allowed_metric_packs) || [],
+        })
         await load()
       } catch (err) {
         if (isCurrentScope(scope)) setError(err instanceof ApiError ? err.message : 'Failed to rotate token.')
@@ -485,8 +531,20 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
         )}
       </div>
 
-      <div className="monitor-workflow-actions"><button type="button" className="btn btn-secondary btn-sm" disabled={loading || !projectId} onClick={() => void load()}>{loading ? 'Refreshing collectors…' : 'Refresh collectors'}</button><span className="monitor-status-note">{lastLoaded ? `Collectors checked ${lastLoaded.toLocaleTimeString()}. Refreshes every 5 seconds while visible.` : 'Collector status has not been retrieved.'}</span></div>
-      <details><summary>Collector setup and verification</summary><ol><li>Register a collector and select the packs it may submit.</li><li>Install the apexload-collector-agent binary on the monitored host. Set APEXLOAD_CONTROLLER_URL, APEXLOAD_COLLECTOR_ID, APEXLOAD_COLLECTOR_TOKEN, and APEXLOAD_COLLECTOR_PACKS in its service environment. Use the collector ID shown below and the token shown once at registration.</li><li>Start the agent with a reachable HTTPS controller URL. Its default heartbeat interval is 15 seconds.</li><li>Check Last seen, then open Metrics to verify the expected pack and sample values. Registration alone does not confirm collection.</li></ol></details>
+      <div className="monitor-workflow-actions">
+        <button type="button" className="btn btn-secondary btn-sm" disabled={loading || !projectId} onClick={() => void load()}>
+          {loading ? 'Refreshing collectors…' : 'Refresh collectors'}
+        </button>
+        <a
+          className="related-link"
+          href={preserveWorkspaceScopeHref('#/docs?guide=user-guide&article=monitoring-governance', currentHash ?? '')}
+        >
+          Collector setup guide
+        </a>
+        <span className="monitor-status-note">
+          {lastLoaded ? `Collectors checked ${lastLoaded.toLocaleTimeString()}. Refreshes every 5 seconds while visible.` : 'Collector status has not been retrieved.'}
+        </span>
+      </div>
       {(error || listError) && <div className="pp-error" role="alert">{error || listError} {!error && listError && lastLoaded ? 'Previously loaded collector data may be stale.' : ''}</div>}
 
       {!projectId ? (
@@ -496,7 +554,7 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
       ) : collectors.length === 0 ? (
         <EmptyState title="No monitoring collectors yet." hint="Collectors are restricted-network agents that report scoped metric packs." />
       ) : (
-        <div className="pp-list">
+        <div className="pp-list" tabIndex={0} role="region" aria-label="Registered monitoring collectors">
           {collectors.map(collector => {
             const collectorLabel = collectorLabels.get(collector.id) ?? (collector.name.trim() || collector.id)
             return (
@@ -705,6 +763,12 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
                   {copied ? 'Copied' : 'Copy'}
                 </button>
               </div>
+              <pre className="pp-token-env">{[
+                `APEXLOAD_CONTROLLER_URL=${typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://<controller-host>'}`,
+                `APEXLOAD_COLLECTOR_ID=${oneTimeToken.id}`,
+                `APEXLOAD_COLLECTOR_TOKEN=${oneTimeToken.token}`,
+                `APEXLOAD_COLLECTOR_PACKS=${oneTimeToken.packs?.length ? oneTimeToken.packs.join(',') : 'linux-hosts'}`,
+              ].join('\n')}</pre>
               {copyError && <span className="setting-error" role="alert">{copyError}</span>}
               {confirmCloseUncopied && (
                 <div className="pp-error" role="alert">
@@ -759,7 +823,7 @@ export default function MonitoringCollectorsCard({ projectId, canManage = false,
               {metrics.snapshot.packs.length === 0 ? (
                 <EmptyState title="No metrics ingested yet." hint="Run the collector agent to push a heartbeat." />
               ) : (
-                <div className="pp-list">
+                <div className="pp-list" tabIndex={0} role="region" aria-label="Latest captured collector metrics">
                   {metrics.snapshot.packs.map(pack => (
                     <div className="pp-row" key={pack.pack}>
                       <div className="pp-row-main">

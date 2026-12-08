@@ -861,7 +861,8 @@ fieldset.dataset-settings {
 .parameter-data-file-controls input:not([type="checkbox"]):not([type="radio"]):focus {
   border-color: var(--accent);
 }
-.parameter-data-file-controls .parameter-data-header-toggle {
+.parameter-data-file-controls > label.parameter-data-header-toggle {
+  display: inline-flex;
   flex-direction: row;
   align-items: center;
   gap: 8px;
@@ -1005,7 +1006,7 @@ fieldset.dataset-settings {
   gap: 12px;
   padding: 0 14px 14px;
 }
-.parameter-settings-grid label {
+.parameter-settings-grid label:not(.checkbox-label) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
@@ -1015,7 +1016,7 @@ fieldset.dataset-settings {
   font-size: 12px;
   font-weight: 600;
 }
-.parameter-settings-grid input,
+.parameter-settings-grid input:not([type="checkbox"]):not([type="radio"]),
 .parameter-settings-grid select {
   box-sizing: border-box;
   width: 100%;
@@ -1027,14 +1028,15 @@ fieldset.dataset-settings {
   color: var(--text-primary);
   font-size: 12px;
   padding: 8px 10px;
-  outline: none;
 }
 .parameter-settings-grid select {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.parameter-settings-grid input:focus,
-.parameter-settings-grid select:focus {
+.parameter-settings-grid input:focus-visible,
+.parameter-settings-grid select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
   border-color: var(--accent);
 }
 
@@ -1415,7 +1417,7 @@ fieldset.dataset-settings {
 }
 
 .form-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; align-items: start;
 }
 .form-grid label { display: flex; flex-direction: column; gap: 4px; }
 .form-grid label span { font-size: 12px; color: var(--text-muted); font-weight: 500; text-transform: var(--label-case, uppercase); letter-spacing: var(--label-tracking, 0.03em); }
@@ -1423,22 +1425,45 @@ fieldset.dataset-settings {
 .form-grid input:not([type="checkbox"]):not([type="radio"]), .form-grid select, .form-grid textarea,
 .settings-sub-group > label input:not([type="checkbox"]):not([type="radio"]),
 .settings-sub-group > label select,
-.settings-sub-group > label textarea {
+.settings-sub-group > label textarea,
+.settings-sub-group > .settings-input,
+.runtime-run-block-row input:not([type="checkbox"]):not([type="radio"]),
+.runtime-run-block-row select,
+.runtime-rate-stage-row input:not([type="checkbox"]):not([type="radio"]),
+.runtime-rate-stage-row select {
   background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 6px;
-  padding: 8px 12px; color: var(--text-primary); font-size: 13px; outline: none;
+  padding: 8px 12px; color: var(--text-primary); font-size: 13px;
   transition: border-color 0.15s;
   width: 100%;
+  min-width: 0;
+}
+.runtime-run-block-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(110px, 0.9fr) minmax(84px, 0.7fr) minmax(160px, 1.5fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+@container runtime-detail (max-width: 680px) {
+  .runtime-run-block-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
 }
 .form-grid textarea,
-.settings-sub-group > label textarea {
+.settings-sub-group > label textarea,
+.settings-sub-group > textarea.settings-input {
   min-height: 82px;
   resize: vertical;
   line-height: 1.4;
 }
-.form-grid input:not([type="checkbox"]):not([type="radio"]):focus, .form-grid select:focus, .form-grid textarea:focus,
-.settings-sub-group > label input:not([type="checkbox"]):not([type="radio"]):focus,
-.settings-sub-group > label select:focus,
-.settings-sub-group > label textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent); }
+.form-grid input:not([type="checkbox"]):not([type="radio"]):focus-visible, .form-grid select:focus-visible, .form-grid textarea:focus-visible,
+.settings-sub-group > label input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+.settings-sub-group > label select:focus-visible,
+.settings-sub-group > label textarea:focus-visible,
+.settings-sub-group > .settings-input:focus-visible,
+.runtime-run-block-row input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+.runtime-run-block-row select:focus-visible,
+.runtime-rate-stage-row input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+.runtime-rate-stage-row select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-color: var(--accent); }
 .form-grid .checkbox-label {
   flex-direction: row;
   align-items: center;
@@ -3278,9 +3303,9 @@ details.replay-code-block > summary,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg-secondary);
@@ -3303,8 +3328,8 @@ details.replay-code-block > summary,
 }
 .action-breakpoint-spacer {
   display: inline-flex;
-  flex: 0 0 22px;
-  width: 22px;
+  flex: 0 0 24px;
+  width: 24px;
 }
 .action-breakpoint-button span {
   display: block;
@@ -4621,6 +4646,13 @@ details.replay-code-block > summary,
   .runtime-subcategory-layout {
     grid-template-columns: 1fr;
   }
+}
+.runtime-settings select,
+.runtime-settings-detail select {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .settings-section {
@@ -6570,10 +6602,11 @@ button.debugger-problem-row:hover {
 .debugger-statusbar {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 6px 12px;
   flex-wrap: wrap;
   flex-shrink: 0;
-  padding: 8px 12px;
+  min-height: 24px;
+  padding: 3px 10px;
   border-top: 1px solid var(--border);
   background: var(--bg-secondary);
   font-size: 11px;
@@ -6833,7 +6866,7 @@ button.debugger-problem-row:hover {
 .parameter-workspace-layout { display: grid; grid-template-columns: minmax(200px, 250px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; flex: 1; overflow: hidden; }
 .parameter-workspace-nav { padding: 14px; overflow-y: auto; border-right: 1px solid var(--border); }
 .parameter-workspace-nav nav + nav { margin-top: 16px; }
-.parameter-workspace-nav h4 { display: flex; justify-content: space-between; margin: 0 0 8px; font-size: 13px; }
+.parameter-workspace-nav :is(h3, h4) { display: flex; justify-content: space-between; margin: 0 0 8px; font-size: 13px; }
 .data-workspace-count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .parameter-workspace-nav label { display: grid; gap: 8px; margin-bottom: 12px; }
 .parameter-workspace-nav button { display: grid; gap: 5px; width: 100%; text-align: left; padding: 10px 12px; margin-bottom: 6px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--bg-secondary); color: var(--text-primary); }
@@ -6890,7 +6923,7 @@ button.debugger-problem-row:hover {
 .parameter-rename-control p { min-width: 0; max-width: 100%; overflow-wrap: anywhere; color: var(--text-secondary); }
 .parameter-rename-control code { overflow-wrap: anywhere; }
 .parameter-workspace-detail [role="tabpanel"] > ul { overflow-wrap: anywhere; }
-.runtime-settings-detail fieldset { border: 0; padding: 0; min-width: 0; }
+.runtime-settings-detail fieldset:not(.runtime-diagnostic-card):not(.property-analytics-fieldset):not(.http-quic-settings) { border: 0; padding: 0; min-width: 0; }
 .runtime-settings-detail fieldset:disabled { opacity: .55; }
 @media (max-width: 1100px) {
   .parameter-workspace-layout { grid-template-columns: minmax(0, 1fr); overflow: auto; display: block; }
@@ -7084,7 +7117,24 @@ button.debugger-problem-row:hover {
 /* Debugging keeps transport, execution position and evidence in one workbench. */
 .debug-session-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
 .debug-session-tools label { display: flex; align-items: center; gap: 6px; color: var(--text-primary); font-size: 12px; }
-.debug-session-tools input:not([type="checkbox"]), .debug-session-tools select { min-width: 0; max-width: 220px; padding: 6px; }
+.debug-session-tools input:not([type="checkbox"]):not([type="radio"]),
+.debug-session-tools select {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 220px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control, 6px);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.debug-session-tools input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+.debug-session-tools select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
 .debug-session-tools input[type="number"] { width: 82px; }
 .debug-session-tools small { color: var(--text-secondary); }
 .debug-selection-status { flex-shrink: 0; font-size: 12px; padding: 4px 8px; }
@@ -7138,7 +7188,22 @@ button.debugger-problem-row:hover {
   .debug-watch-panel .debug-watch-table tbody td:not(:first-child) { grid-column: 2; padding: 0; border-bottom: 0; }
 }
 .debug-watch-panel .debug-watch-table thead th { overflow-wrap: normal; word-break: normal; }
-.debug-watch-pin-btn { min-width: 28px; width: 28px; min-height: 26px; padding: 2px; display: inline-flex; align-items: center; justify-content: center; }
+.debug-watch-pin-btn {
+  min-width: 28px;
+  width: 28px;
+  min-height: 26px;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control, 6px);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.debug-watch-pin-btn:hover { background: var(--bg-hover); color: var(--text-primary); border-color: var(--accent); }
+.debug-watch-pin-btn[aria-pressed="true"] { color: var(--warning-text, var(--accent-text)); border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); background: rgba(var(--warning-rgb), 0.12); }
 .debug-watch-param-link { font: inherit; font-weight: 600; text-align: left; }
 .debug-watch-unset { color: var(--text-secondary); }
 .debug-watch-table tr.is-changed th, .debug-watch-table tr.is-changed td { background: var(--changed-surface); }
@@ -7457,7 +7522,16 @@ button.debugger-problem-row:hover {
 .debug-run-history summary, .debug-breakpoint-controls summary { min-inline-size: 0; max-inline-size: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @container (max-width: 640px) { .debug-session-row > .debug-selection-status { flex-basis: 100%; flex-wrap: wrap; } .debug-selection-status > span:first-child { flex-basis: 100%; } }
 .debug-session-row > .debug-session-disclosures:has(> details[open]) { flex-basis: 100%; }
-@container (max-width: 1240px) { .debug-session-summary, .debug-session-bar .debugger-live-strip-time { display: none; } }
+@container (max-width: 1440px) { .debug-session-summary, .debug-session-bar .debugger-live-strip-time { display: none; } }
+.debugger-shell select,
+.debug-session-tools select,
+.debug-run-diff select,
+.debug-summary-issues-field select {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 @container (max-width: 1000px) { .debug-options-toolbar.debug-session-bar { flex-wrap: wrap; } }
 .debug-session-bar button { white-space: nowrap; }
 .debug-session-bar > .debugger-live-strip { flex: 1 1 240px; min-width: 180px; overflow: hidden; }
@@ -7514,7 +7588,7 @@ button.debugger-problem-row:hover {
 /* Debug's sidebar is the Author outline: the same find box, tools and tree, with its breakpoint count. */
 .debugger-rail > .script-outline-filter { flex: 0 0 auto; width: auto; min-height: 30px; margin: 8px 8px 4px; }
 .debug-outline-breakpoints { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 6px; min-height: 24px; padding: 0 10px 2px; color: var(--text-secondary); font-size: 11px; }
-.debug-outline-breakpoints .btn { min-height: 22px; padding: 1px 8px; }
+.debug-outline-breakpoints .btn { min-height: 24px; padding: 2px 8px; }
 .debugger-rail > .debug-breakpoint-controls { flex: 0 0 auto; max-height: 35%; overflow-y: auto; margin: 0 6px 4px; padding: 2px 6px; }
 .debugger-rail > .script-action-navigator.script-outline-tree { min-height: 64px; padding-bottom: 4px; }
 .debug-outline-parameters { flex: 0 1 auto; min-height: 32px; max-height: 35%; overflow-y: auto; padding: 2px 6px 6px; border-top: 1px solid var(--border); }
@@ -7528,7 +7602,7 @@ button.debugger-problem-row:hover {
 .debug-outline-parameter:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .debug-outline-parameter-edit { margin: 4px 6px 0 22px; }
 /* Debug: a breakpoint dot in the gutter of each row that takes one, and each row's run status. */
-.script-outline-gutter { display: inline-flex; flex: 0 0 16px; align-items: center; justify-content: center; width: 16px; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.script-outline-gutter { display: inline-flex; flex: 0 0 24px; align-items: center; justify-content: center; width: 24px; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
 span.script-outline-gutter { cursor: inherit; }
 .script-outline-breakpoint-dot { width: 10px; height: 10px; border: 1.5px solid transparent; border-radius: 999px; transition: background 0.12s ease, border-color 0.12s ease; }
 .script-outline-row:hover .script-outline-gutter.none .script-outline-breakpoint-dot,
@@ -7560,7 +7634,7 @@ span.script-outline-gutter { cursor: inherit; }
 .action-context-outputs code { overflow-wrap: anywhere; }
 .action-context-outputs small { color: var(--text-secondary); }
 .action-context-output-actions { display: flex; gap: 4px; }
-.action-context-output-actions .btn { min-height: 22px; padding: 0 6px; }
+.action-context-output-actions .btn { min-height: 24px; padding: 1px 6px; }
 /* Source's own actions sit at the end of the scope bar, after the scope toggle. */
 .script-json-scope-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
 .script-json-scope-bar:has(> .script-json-scope-actions) { justify-content: flex-start; }
@@ -7928,7 +8002,7 @@ span.script-outline-gutter { cursor: inherit; }
 .http-transport-tab-panel[hidden] {
   display: none !important;
 }
-@media (max-width: 760px) {
+@container runtime-detail (max-width: 680px) {
   .runtime-subcategory-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;

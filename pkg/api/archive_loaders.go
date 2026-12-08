@@ -83,6 +83,13 @@ func loadArchiveTransactionsContext(ctx context.Context, record *storage.RunArch
 		return nil, 0, err
 	}
 	defer lease.Release()
+	if (filter.IntervalScopeActive || filter.VUsersMin != nil || filter.VUsersMax != nil) && filter.IntervalMatcher == nil {
+		matcher, err := buildArchiveIntervalMatcher(record, buildArchiveIntervalScopeFromFilter(filter))
+		if err != nil {
+			return nil, 0, err
+		}
+		filter.IntervalMatcher = matcher
+	}
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
 		return nil, 0, err
@@ -185,7 +192,25 @@ func transactionMatchesArchiveFilter(item *TransactionEvent, filter transactionE
 			return false
 		}
 	}
-	if filter.ActionExact != "" && item.ActionName != filter.ActionExact {
+	if len(filter.ActionExactSet) > 0 {
+		if _, ok := filter.ActionExactSet[item.ActionName]; !ok {
+			return false
+		}
+	} else if len(filter.ActionExactNames) > 0 {
+		matched := false
+		for _, name := range filter.ActionExactNames {
+			if item.ActionName == name {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	} else if filter.ActionExact != "" && item.ActionName != filter.ActionExact {
+		return false
+	}
+	if filter.IntervalMatcher != nil && !filter.IntervalMatcher.matchesTimestamp(item.Timestamp) {
 		return false
 	}
 	if filter.TimeToExclusive && filter.TimeTo != nil && !item.Timestamp.Before(*filter.TimeTo) {

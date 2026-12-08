@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { RunArchiveReport } from '../../types'
 import {
   formatMetric, METRIC_IDS, metricLabel, metricSlaStatusKind, metricUnit, SLA_SCOREBOARD_LABEL, SLA_STATUS_KINDS,
-  slaRowStatusKind, slaRowStatusLabel, slaStatusLabel, type MetricId, type MetricLabelForm,
+  slaRowStatusKey, slaRowStatusKind, slaRowStatusLabel, slaStatusLabel, slaStatusText, type MetricId, type MetricLabelForm,
 } from './metricVocabulary'
 import { MISSING_VALUE } from './reportPresentation'
 import { buildReportKpis, formatMs, formatMsValue, formatNumber, formatPct } from './runReportModel'
@@ -16,8 +16,8 @@ const FORMS: MetricLabelForm[] = ['tile', 'column', 'axis', 'sentence']
 const fixed = (value: number, digits: number) => value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })
 
 describe('metric vocabulary', () => {
-  it('is a closed table with no imports', () => {
-    expect(source).not.toMatch(/^\s*import\s/m)
+  it('is a closed table whose one import is the server SLA vocabulary', () => {
+    expect(source.match(/^\s*import\s.*$/gm)).toEqual(["import { REPORT_SLA_STATUS_VOCABULARY } from '../../types/generated/reportBlockCatalog'"])
     expect(METRIC_IDS).toEqual([
       'throughput', 'throughputPeak', 'throughputAverage', 'throughputTarget',
       'avgResponseTime', 'p50', 'p90', 'p95', 'p99',
@@ -152,6 +152,13 @@ describe('SLA status vocabulary', () => {
     // The controller's percentage wins over one worked out from the row.
     expect(slaRowStatusLabel({ result_kind: 'warn', p95_ms: 752, sla_ms: 800, has_sla: true, limit_pct: 91.2 })).toBe('Pass — near limit (91%)')
     expect(slaRowStatusLabel({ result_kind: 'fail', result: 'Fail — error rate' })).toBe('Fail — error rate')
+    // EX5.2: the controller's stable status key decides, not the wording of its label.
+    expect(slaRowStatusLabel({ result_kind: 'fail', result_status: 'fail_error_rate', result: 'Fail' })).toBe('Fail — error rate')
+    expect(slaRowStatusKey({ result_kind: 'fail', result_status: 'fail_error_rate' })).toBe('fail_error_rate')
+    // A key that is not of the row's kind is not believed.
+    expect(slaRowStatusKey({ result_kind: 'pass', result_status: 'fail_error_rate' })).toBe('pass')
+    expect(slaStatusText('no_such_status')).toBe('No SLA')
+    expect(slaStatusText('warn', 94.4)).toBe('Pass — near limit (94%)')
   })
 
   it('reads a metric SLA status in the same words', () => {

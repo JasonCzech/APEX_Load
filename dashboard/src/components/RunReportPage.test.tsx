@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 import type { MetricsHistoryPoint, RunArchiveAnalysisResponse, RunArchiveReport, TestSummary } from '../types'
+import { transactionChartSeriesKey } from './transactionChartSeries'
 import RunReportPage from './RunReportPage'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { useActiveTopbarContribution, type TopbarContribution } from '../hooks/TopbarContributionProvider'
@@ -22,6 +23,8 @@ vi.mock('../hooks/apiClient', async (importOriginal) => ({
 
 const mocks = vi.hoisted(() => ({
   outcomeProps: {} as Record<string, unknown>,
+  /** The Performance timeline's history and count basis, as the page last drew it. */
+  timeline: { data: [] as MetricsHistoryPoint[], countBasis: undefined as string | undefined },
   summaryHistory: [] as MetricsHistoryPoint[],
   api: {
     getTestReportAnnotations: vi.fn(),
@@ -54,6 +57,7 @@ const mocks = vi.hoisted(() => ({
     archiveCheckError: '',
     checkArchiveAgain: vi.fn().mockResolvedValue(undefined),
   },
+  lastArchiveScope: undefined as Record<string, unknown> | undefined,
   archiveModel: {
     hasArchive: false,
     archiveError: '',
@@ -111,7 +115,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../hooks/useApi', () => ({ useApi: () => mocks.api }))
 vi.mock('./useExecutionTestPolling', () => ({ useExecutionTestPolling: () => mocks.polling }))
-vi.mock('./useExecutionArchiveModel', () => ({ useExecutionArchiveModel: () => mocks.archiveModel }))
+vi.mock('./useExecutionArchiveModel', () => ({ useExecutionArchiveModel: (...args: unknown[]) => { mocks.lastArchiveScope = args[4] as Record<string, unknown> | undefined; return mocks.archiveModel } }))
 vi.mock('./useExecutionArchiveSummaryHistory', () => ({
   // The run's own history only: a baseline (another test, or none) has none.
   useExecutionArchiveSummaryHistory: (test: { id?: string } | null) => ({ archiveSummaryHistory: test?.id === 'run-1' ? mocks.summaryHistory : [], archiveSummaryError: '', archiveSummariesLoading: false }),
@@ -166,13 +170,14 @@ vi.mock('./RunOutcomeSummary', () => ({
 vi.mock('./runReport/RunReportKpiScorecard', () => ({ default: () => <section data-testid="kpis" /> }))
 // The timeline shows the view state it was given, and reports a zoom window or a graph choice.
 vi.mock('./runReport/SynchronizedTimeline', () => ({
-  default: ({ viewState, onViewStateChange }: { viewState?: Record<string, unknown>; onViewStateChange?: (change: Record<string, unknown>) => void }) => (
-    <section data-testid="timeline" data-view-state={JSON.stringify(viewState ?? null)}>
+  default: ({ viewState, onViewStateChange, data, countBasis }: { viewState?: Record<string, unknown>; onViewStateChange?: (change: Record<string, unknown>) => void; data?: MetricsHistoryPoint[]; countBasis?: string }) => {
+    mocks.timeline = { data: data ?? [], countBasis }
+    return <section data-testid="timeline" data-view-state={JSON.stringify(viewState ?? null)}>
       <button type="button" onClick={() => onViewStateChange?.({ from: 60000, to: 120000 })}>Zoom timeline</button>
       <button type="button" onClick={() => onViewStateChange?.({ graphs: ['errors'], stage: undefined })}>Choose graphs</button>
       <button type="button" onClick={() => onViewStateChange?.({ txOnly: true, tx: Array.from({ length: 6 }, (_, index) => `Transaction ${index + 1} ${'x'.repeat(300)}`) })}>Select long transactions</button>
     </section>
-  ),
+  },
 }))
 vi.mock('./runReport/TransactionSlaScoreboard', () => ({ default: ({ onSelectAction, reportFocus }: { onSelectAction: (name: string) => void; reportFocus?: string }) => <section data-testid="scoreboard" data-report-focus={reportFocus}><button onClick={() => onSelectAction('Checkout')}>Inspect Checkout SLA</button></section> }))
 vi.mock('./runReport/RunReportDiagnostics', () => ({ default: ({ error, part }: { error?: string; part: string }) => <section data-testid={`diagnostics-${part}`} data-report-focus={part === 'network' ? 'network-diagnostics' : 'load-generators'}>{error || ''}</section> }))
@@ -185,6 +190,28 @@ vi.mock('./runReport/BusinessKeyLookup', () => ({
 }))
 vi.mock('./runReport/RunReportExportActions', () => ({ default: () => <section data-testid="exports" /> }))
 vi.mock('./runReport/BrowserIntelligenceView', () => ({ default: ({ onOpenDiagnostics }: { onOpenDiagnostics: () => void }) => <section data-testid="browser-intelligence"><button onClick={onOpenDiagnostics}>Open root-cause analysis</button></section> }))
+
+const ensureFiltersOpen = async (container: HTMLElement) => {
+  if (container.querySelector('[role="radiogroup"][aria-label="Metric population"]')) return
+  const openBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+    button => button.textContent?.includes('Open filters') || (button.textContent?.includes('Filters') && button.textContent?.includes('details')),
+  )
+  if (openBtn) await act(async () => openBtn.click())
+  const filtersTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+    tab => tab.textContent?.includes('Filters'),
+  )
+  if (filtersTab && filtersTab.getAttribute('aria-selected') !== 'true') {
+    await act(async () => filtersTab.click())
+  }
+}
+const populationRadios = (container: HTMLElement) =>
+  Array.from(container.querySelectorAll<HTMLInputElement>('input[type="radio"][name="run-report-population"]'))
+const selectedPopulationValue = (container: HTMLElement) => populationRadios(container).find(radio => radio.checked)?.value
+const choosePopulationRadio = async (container: HTMLElement, value: string) => {
+  await ensureFiltersOpen(container)
+  const target = populationRadios(container).find(radio => radio.value === value)!
+  await act(async () => { target.click() })
+}
 
 function buildTest(status: TestSummary['status'], archive = true): TestSummary {
   return {
@@ -257,6 +284,7 @@ describe('RunReportPage', () => {
     mocks.archiveModel.archiveReport = null
     mocks.archiveModel.archiveError = ''
     mocks.archiveModel.selectedArchiveGroup = ''
+    mocks.lastArchiveScope = undefined
     // The rail's stored open/collapsed choice must not leak between tests.
     window.localStorage.clear()
     container = document.createElement('div')
@@ -289,10 +317,11 @@ describe('RunReportPage', () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } }, sla_rows: { Checkout: { name: 'Checkout', volume: 5, result_kind: 'na' } } } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    const population = () => Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.startsWith('Metric population'))!
-    expect(population().value).toBe('action')
+    await ensureFiltersOpen(container)
+    expect(selectedPopulationValue(container)).toBe('action')
     await act(async () => buttonByText(container, 'Inspect Checkout SLA')!.click())
-    expect(population().value).toBe('transaction')
+    await ensureFiltersOpen(container)
+    expect(selectedPopulationValue(container)).toBe('transaction')
     expect(mocks.archiveModel.onSelectedArchiveActionChange).toHaveBeenCalledWith('Checkout')
     expect(mocks.archiveModel.onSelectedArchiveGroupChange).toHaveBeenCalledWith('')
   })
@@ -373,10 +402,10 @@ describe('RunReportPage', () => {
       expect(timelineView()).toEqual({ graphs: ['vusers', 'p99'], from: 1000, to: 2000, stage: true })
       onNavigateReport.mockClear()
 
-      // The timeline draws its own zoom window: the page takes a step up with
-      // the address, a moment later, rather than rendering for each one.
+      // The timeline and right-rail filter mirror the zoom window immediately;
+      // the address takes a step later rather than writing on every drag tick.
       await act(async () => buttonByText(container, 'Zoom timeline')!.click())
-      expect(timelineView()).toEqual({ graphs: ['vusers', 'p99'], from: 1000, to: 2000, stage: true })
+      expect(timelineView()).toEqual({ graphs: ['vusers', 'p99'], from: 60000, to: 120000, stage: true })
       expect(onViewQueryChange).not.toHaveBeenCalled()
       await settle()
       expect(timelineView()).toEqual({ graphs: ['vusers', 'p99'], from: 60000, to: 120000, stage: true })
@@ -488,8 +517,8 @@ describe('RunReportPage', () => {
     expect(mocks.archiveModel.onSelectedArchiveActionChange).toHaveBeenCalledWith('Checkout')
     // The route answers with Where time goes: the panel's heading takes the focus.
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    const population = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.startsWith('Metric population'))
-    expect(population?.value).toBe('transaction')
+    await ensureFiltersOpen(container)
+    expect(selectedPopulationValue(container)).toBe('transaction')
     expect(document.activeElement?.textContent).toContain('Where the time goes, per transaction')
   })
 
@@ -653,38 +682,113 @@ describe('RunReportPage', () => {
       time_anatomy: { transactions: [{ name: 'Login', decomposition: { avg_requests_per_instance: 1 }, requests: [{ action_name: auto, presence_pct: 100 }] }], truncation: { truncated: false } },
     } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    const population = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.startsWith('Metric population'))!
-    expect(Array.from(population.options).map(option => option.textContent)).toEqual(['Requests (20)', 'Transactions (20)', 'All recorded rows (40)', 'Unclassified legacy records'])
-    expect(population.value).toBe('transaction')
+    await ensureFiltersOpen(container)
+    const popTexts = () => populationRadios(container).map(radio => radio.closest('label')?.querySelector('.run-filter-population-top')?.textContent?.trim())
+    expect(popTexts()).toEqual(['Requests20', 'Transactions20', 'All recorded rows40', 'Unclassified legacy records'])
+    expect(selectedPopulationValue(container)).toBe('transaction')
     const names = () => Array.from(container.querySelectorAll('[aria-label="Results by group and transaction"] tbody tr')).map(row => row.querySelector('th')?.textContent?.trim())
     // A failing automatic row nothing wraps opens Other requests, so the verdict's worst row is in view.
     expect(names()).toEqual(['Whole run', expect.stringContaining('Shop'), 'Login', '↳ Request: POST …/session_create', expect.stringContaining('Other requests (1)'), 'Pay_GET_z · Shop'])
     expect(container.querySelector(`[title="${auto}"]`)).not.toBeNull()
     expect(container.querySelector(`[aria-label="${auto}"]`)).not.toBeNull()
-    // The group table names the population as the dropdown does.
+    // The group table names the population as the radio selector does.
     expect(container.querySelector('[aria-label="Results by group and transaction"]')?.textContent).toContain('Transactions · whole captured run.')
 
-    await act(async () => { population.value = 'all-recorded-rows'; population.dispatchEvent(new Event('change', { bubbles: true })) })
-    expect(population.value).toBe('all-recorded-rows')
+    await choosePopulationRadio(container, 'all-recorded-rows')
+    expect(selectedPopulationValue(container)).toBe('all-recorded-rows')
     expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ population: 'transaction' }))
     expect(names()).toEqual(['Whole run', expect.stringContaining('Shop'), 'Login', 'POST …/session_create', 'Pay_GET_z'])
     expect(container.querySelector('[aria-label="Results by group and transaction"]')?.textContent).toContain('All recorded rows · whole captured run.')
+  })
+
+  it('draws the timeline throughput the population counts: script transactions, then all recorded rows', async () => {
+    mocks.polling.test = buildTest('COMPLETE')
+    const auto = 'Login_POST_https_example_com_443_api_v1_session_create'
+    mocks.archiveModel.archiveReport = {
+      manifest: {}, overview: {},
+      metric_populations: { action: { transactions: 20 }, transaction: { transactions: 40, script_only: { transactions: 20, peak_tps: 10 } } },
+      by_request: { [auto]: { transactions: 20 } },
+      by_transaction: { Login: { transactions: 20, origin: 'script' }, [auto]: { transactions: 20, origin: 'auto_request' } },
+    } as unknown as RunArchiveReport
+    // Each interval's own rate counts Login twice: as itself and as its automatic request row.
+    mocks.summaryHistory = [1, 2, 3].map(second => ({
+      time: String(second), timestampMs: Date.parse('2026-05-12T20:00:00Z') + second * 1000, vusers: 2,
+      tps: 2 * second * 4, avgMs: 100, errorPct: 0, p50: 90, p90: 100, p95: 110, p99: 120, sampleWindowSeconds: 1, transactionBreakdown: 1,
+      [transactionChartSeriesKey('Login', 'tps')]: second * 4,
+      [transactionChartSeriesKey(auto, 'tps')]: second * 4,
+    }))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    const peak = () => Math.max(...mocks.timeline.data.map(point => point.tps ?? Number.NEGATIVE_INFINITY))
+    expect(mocks.timeline.countBasis).toBe('script')
+    expect(peak()).toBe(12)
+    await choosePopulationRadio(container, 'all-recorded-rows')
+    expect(mocks.timeline.countBasis).toBe('recorded')
+    expect(peak()).toBe(24)
   })
 
   it('offers empty populations with their count, disabled, and keeps a chosen population in the URL', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 }, unknown: { transactions: 0 } } } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    const population = Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.startsWith('Metric population'))!
-    const unknown = Array.from(population.options).find(option => option.value === 'unknown')!
-    expect(unknown.disabled).toBe(true)
-    expect(unknown.textContent).toContain('(0 records)')
-    // A report without transaction origins lists its rows as recorded, by the shared population names: no "All recorded rows" choice.
-    expect(Array.from(population.options).map(option => option.textContent)).toEqual(['Requests / actions (10 records)', 'Named transactions (5 records)', 'Unclassified legacy records (0 records)'])
-    await act(async () => { population.value = 'transaction'; population.dispatchEvent(new Event('change', { bubbles: true })) })
+    await ensureFiltersOpen(container)
+    const unknownRadio = populationRadios(container).find(radio => radio.value === 'unknown')!
+    expect(unknownRadio.disabled).toBe(true)
+    expect(unknownRadio.closest('label')?.textContent).toContain('0')
+    expect(populationRadios(container).map(radio => radio.closest('label')?.querySelector('.run-filter-population-top')?.textContent?.trim())).toEqual(['Requests / actions10', 'Named transactions5', 'Unclassified legacy records0'])
+    await choosePopulationRadio(container, 'action')
+    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'performance', population: 'action' }))
+    await choosePopulationRadio(container, 'transaction')
     expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'performance', population: 'transaction' }))
     // Choosing a population keeps the reader on the section they were reading.
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Performance')
+    expect(container.querySelector('.run-report-areas [role="tab"][aria-selected="true"]')?.textContent).toBe('Performance')
+  })
+
+  it('applies right-rail 1:N item selection and active VUsers filtering across the report', async () => {
+    mocks.polling.test = buildTest('COMPLETE')
+    mocks.archiveModel.archiveReport = {
+      manifest: {}, overview: { transactions: 300, errors: 5, error_pct: 1.67, avg_response_ms: 90, p95_ms: 180, peak_active_vusers: 20 },
+      metric_populations: { transaction: { transactions: 300, errors: 5, error_pct: 1.67, avg_response_ms: 90, p95_ms: 180 } },
+      by_transaction: {
+        InquireCollectionData: { transactions: 100, errors: 5, error_pct: 5, avg_response_ms: 120, p95_ms: 240, peak_tps: 4 },
+        InquireDispatchWorkOrderList: { transactions: 200, errors: 0, error_pct: 0, avg_response_ms: 75, p95_ms: 150, peak_tps: 6 },
+      },
+      group_breakdown: {
+        transaction: {
+          '2611+ICD+T3': { totals: { transactions: 100 }, items: { InquireCollectionData: { transactions: 100 } } },
+          '2611+IDWOL': { totals: { transactions: 200 }, items: { InquireDispatchWorkOrderList: { transactions: 200 } } },
+        },
+      },
+    } as unknown as RunArchiveReport
+    const startMs = Date.parse('2026-05-12T20:00:00Z')
+    mocks.summaryHistory = [
+      {
+        time: '1', timestampMs: startMs + 1000, vusers: 2, tps: 4, avgMs: 60, errorPct: 0, p50: null, p90: null, p95: null, p99: null, transactionBreakdown: 1,
+        '2611+ICD+T3_vusers': 1, '2611+IDWOL_vusers': 1,
+        [transactionChartSeriesKey('InquireCollectionData', 'tps')]: 2,
+        [transactionChartSeriesKey('InquireDispatchWorkOrderList', 'tps')]: 2,
+      },
+      {
+        time: '2', timestampMs: startMs + 2000, vusers: 20, tps: 10, avgMs: 110, errorPct: 5, p50: null, p90: null, p95: null, p99: null, transactionBreakdown: 1,
+        '2611+ICD+T3_vusers': 10, '2611+IDWOL_vusers': 10,
+        [transactionChartSeriesKey('InquireCollectionData', 'tps')]: 4,
+        [transactionChartSeriesKey('InquireDispatchWorkOrderList', 'tps')]: 6,
+      },
+    ]
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await ensureFiltersOpen(container)
+    const openDialogBtn = container.querySelector<HTMLButtonElement>('[data-testid="open-item-scope-dialog"]')!
+    await act(async () => { openDialogBtn.click() })
+    const dialog = document.body.querySelector<HTMLElement>('[data-testid="run-item-scope-dialog"]')!
+    const icdCheckbox = dialog.querySelector<HTMLInputElement>('input[aria-label="Select InquireCollectionData"]')!
+    await act(async () => { icdCheckbox.click() })
+    await act(async () => {
+      dialog.querySelector<HTMLButtonElement>('[data-testid="apply-item-scope-dialog"]')!.click()
+    })
+
+    // Group breakdown & right-rail deduplicated VUsers scope reflect InquireCollectionData's single group (1..10 VUsers)
+    expect(container.textContent).toContain('1 of 2 groups · deduplicated')
+    expect(container.textContent).toContain('Item: InquireCollectionData')
+    expect(container.textContent).toContain('2611+ICD+T3')
   })
 
   it('opens the root cause from the Summary outcome cell', async () => {
@@ -873,6 +977,7 @@ describe('RunReportPage', () => {
     mocks.archiveModel.archiveReport = null
     mocks.archiveModel.archiveError = ''
     mocks.archiveModel.selectedArchiveGroup = ''
+    mocks.lastArchiveScope = undefined
     await act(async () => root.render(<RunReportPage testId="run-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(container.textContent).toContain('Lifecycle elapsed 5m')
     // Without the archive report the fact is unknown: omitted, not "Not recorded".
@@ -1713,11 +1818,11 @@ describe('RunReportPage', () => {
         expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.not.objectContaining({ name: expect.anything() }), expect.anything())
         await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="transaction" viewQuery="tx=Login" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         expect(container.querySelector('[data-testid="distribution-scope"]')?.textContent).toBe('Latency distribution for: Login')
-        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ name: 'Login' }), expect.anything())
-        // Under Requests the transaction scope does not apply: no name is sent, and the line says why.
-        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="action" viewQuery="tx=Login" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-        expect(container.querySelector('[data-testid="distribution-scope"]')?.textContent).toBe("Latency distribution for: All requests (the timeline's transaction scope applies to transactions only)")
-        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.not.objectContaining({ name: expect.anything() }), expect.anything())
+        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ name: 'Login', population: 'transaction' }), expect.anything())
+        // Multi-item 1:N request scope applies under the Requests / actions population as well.
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="action" viewQuery="tx=GET+%2Flogin,POST+%2Fcheckout" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        expect(container.querySelector('[data-testid="distribution-scope"]')?.textContent).toBe('Latency distribution for: 2 selected items')
+        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ names: ['GET /login', 'POST /checkout'], population: 'action' }), expect.anything())
       } finally {
         mocks.archiveModel.selectedArchiveAction = ''
       }
@@ -2084,9 +2189,9 @@ describe('RunReportPage', () => {
       const page = (lens: 'executive' | 'engineer') => <RunReportPage testId="run-1" initialSection="verdict" initialLens={lens} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
       await act(async () => root.render(page('executive')))
       await flush()
+      await ensureFiltersOpen(container)
       const topic = 'Switch KPIs, group tables, and SLA scoreboards between named business transactions'
       await act(async () => { container.querySelector('[data-help-topic="population"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-      await openRail(container)
       const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('aside button[role="tab"]')).find(b => b.textContent?.includes('Contextual help'))
       await act(async () => { helpTab?.click() })
       expect(container.querySelector('aside')?.textContent).toContain(topic)
@@ -2149,7 +2254,7 @@ describe('RunReportPage', () => {
       await flush()
       const findings = container.querySelector<HTMLElement>('[aria-label="Findings"]')!
       expect(findings.querySelector('h2')?.textContent).toBe('Findings')
-      expect(Array.from(findings.querySelectorAll('li'), item => item.getAttribute('data-finding-id'))).toEqual(['sla-breach', 'metric-slas', 'error-patterns'])
+      expect(Array.from(findings.querySelectorAll('tbody tr[data-finding-id]'), item => item.getAttribute('data-finding-id'))).toEqual(['sla-breach', 'metric-slas', 'error-patterns'])
       // The SLA breach is the verdict's explanation, as written.
       expect(findings.querySelector('[data-finding-id="sla-breach"]')?.textContent).toContain('1 of 1 transaction exceeded P95 ≤ 800 ms.')
       expect(findings.querySelector('[data-finding-id="metric-slas"]')?.textContent).toContain('Metric SLAs: 1 failed.')
@@ -2164,7 +2269,7 @@ describe('RunReportPage', () => {
       expect(scoreboard!.contains(document.activeElement)).toBe(true)
     })
 
-    it('folds findings past seven under Show all', async () => {
+    it('lazy-loads findings past seven inside the fixed scrollable table', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport({
         generated_findings: Array.from({ length: 8 }, (_, index) => ({ id: `F-${index + 1}`, title: `Host check ${index + 1}`, severity: 'minor', observed: 'Out of range.' })),
@@ -2172,11 +2277,17 @@ describe('RunReportPage', () => {
       await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       const findings = container.querySelector<HTMLElement>('[aria-label="Findings"]')!
-      expect(findings.querySelectorAll('li')).toHaveLength(7)
-      const showAll = buttonByText(findings, 'Show all 11')!
-      expect(showAll.getAttribute('aria-expanded')).toBe('false')
-      await act(async () => showAll.click())
-      expect(findings.querySelectorAll('li')).toHaveLength(11)
+      expect(findings.querySelectorAll('tbody tr[data-finding-id]')).toHaveLength(7)
+      expect(findings.querySelector('[data-testid="findings-lazy-sentinel"]')?.textContent).toContain('4 remaining')
+      const scrollBox = findings.querySelector<HTMLElement>('[data-testid="run-report-findings-scroll"]')!
+      Object.defineProperty(scrollBox, 'clientHeight', { value: 264, configurable: true })
+      Object.defineProperty(scrollBox, 'scrollHeight', { value: 500, configurable: true })
+      scrollBox.scrollTop = 240
+      await act(async () => {
+        scrollBox.dispatchEvent(new Event('scroll', { bubbles: true }))
+      })
+      expect(findings.querySelectorAll('tbody tr[data-finding-id]')).toHaveLength(11)
+      expect(findings.querySelector('[data-testid="findings-lazy-sentinel"]')).toBeNull()
     })
 
     it('keeps form controls off the Summary; Review & sign-off opens for editors only and asks before dropping unsaved edits', async () => {
@@ -2242,11 +2353,6 @@ describe('RunReportPage', () => {
     it('opens the Events card on archived events when no exemplar was kept, and the timeline window filters them', async () => {
       mocks.polling.test = { ...buildTest('COMPLETE'), started_at: '2026-11-28T15:00:00Z' }
       mocks.archiveModel.archiveReport = failingReport()
-      const local = (iso: string) => {
-        const at = new Date(iso)
-        const pad = (value: number) => String(value).padStart(2, '0')
-        return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
-      }
       await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
       await flush()
       const card = container.querySelector<HTMLElement>('section[aria-label="Events"]')!
@@ -2255,46 +2361,43 @@ describe('RunReportPage', () => {
       // (The exemplar scatter makes its own request, slowest first, for its plot.)
       expect(mocks.api.getTestArchiveExemplars.mock.calls.filter(([, query]) => (query as { limit?: number }).limit !== 1000)).toHaveLength(1)
       expect(card.querySelector('.run-report-events-window')?.textContent).toContain('Timeline time window: 1:00 to 2:00 elapsed.')
-      expect(mocks.archiveModel.onArchiveTransactionFilterChange).toHaveBeenCalledWith('timeFrom', local('2026-11-28T15:01:00Z'))
-      expect(mocks.archiveModel.onArchiveTransactionFilterChange).toHaveBeenCalledWith('timeTo', local('2026-11-28T15:02:00Z'))
+      expect(mocks.lastArchiveScope).toMatchObject({
+        timeFrom: '2026-11-28T15:01:00.000Z',
+        timeTo: '2026-11-28T15:02:00.000Z',
+      })
+      expect(mocks.archiveModel.onArchiveTransactionFilterChange).not.toHaveBeenCalled()
     })
 
-    it('clears the zoom window it applied when the next run opens on the whole run', async () => {
-      // The archive model keeps its filters across runs; this one records what was written.
+    it('clears the zoom window it applied when the next run opens on the whole run without disturbing manual filters', async () => {
       const filters = mocks.archiveModel.archiveTransactionFilters as Record<string, string>
       const original = { ...filters }
-      const onChange = mocks.archiveModel.onArchiveTransactionFilterChange
-      mocks.archiveModel.onArchiveTransactionFilterChange = vi.fn((field: string, value: string) => { filters[field] = value })
       try {
         mocks.polling.test = { ...buildTest('COMPLETE'), started_at: '2026-11-28T15:00:00Z' }
         mocks.archiveModel.archiveReport = failingReport()
         await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         await flush()
-        expect(filters.timeFrom).not.toBe('')
-        expect(filters.timeTo).not.toBe('')
+        expect(mocks.lastArchiveScope).toMatchObject({
+          timeFrom: '2026-11-28T15:01:00.000Z',
+          timeTo: '2026-11-28T15:02:00.000Z',
+        })
         mocks.polling.test = { ...buildTest('COMPLETE'), id: 'run-2', started_at: '2026-11-28T16:00:00Z' }
         await act(async () => root.render(<RunReportPage testId="run-2" initialSection="time" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         await flush()
-        expect(filters.timeFrom).toBe('')
-        expect(filters.timeTo).toBe('')
+        expect(mocks.lastArchiveScope).toBeUndefined()
         expect(container.querySelector('.run-report-events-window')).toBeNull()
 
-        // A time the reader typed is theirs: a later whole-run view leaves it alone.
-        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="time" viewQuery="from=60000&to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-        await flush()
+        // A time the reader typed is theirs: timeline zoom leaves manual filters alone and uses global from/to.
         filters.timeFrom = '2026-11-28T16:00:30'
-        await act(async () => root.render(<RunReportPage testId="run-2" initialSection="time" viewQuery="" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-        await flush()
-        expect(filters.timeFrom).toBe('2026-11-28T16:00:30')
-        expect(filters.timeTo).toBe('')
-        // A one-sided window writes only its side: the typed start stays.
         await act(async () => root.render(<RunReportPage testId="run-2" initialSection="time" viewQuery="to=120000" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
         await flush()
         expect(filters.timeFrom).toBe('2026-11-28T16:00:30')
-        expect(filters.timeTo).not.toBe('')
+        expect(mocks.lastArchiveScope).toMatchObject({
+          timeFrom: undefined,
+          timeTo: '2026-11-28T16:02:00.000Z',
+        })
+        expect(mocks.archiveModel.onArchiveTransactionFilterChange).not.toHaveBeenCalled()
       } finally {
         Object.assign(filters, original)
-        mocks.archiveModel.onArchiveTransactionFilterChange = onChange
       }
     })
 
@@ -2358,6 +2461,88 @@ describe('RunReportPage', () => {
         expect(buttonByText(drawer, 'Delete annotation')).toBeUndefined()
       } finally {
         ;(request as Mock).mockResolvedValue({ revision: 0, annotations: [] })
+      }
+    })
+
+    it('renders setup and infrastructure evidence without crashing when a partial archive report omits manifest', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = { overview: { errors: 0 }, by_action: {} } as unknown as RunArchiveReport
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="setup" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(container.querySelector('[role="tabpanel"]')).toBeTruthy()
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="infrastructure" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      expect(container.querySelector('[role="tabpanel"]')).toBeTruthy()
+    })
+
+    it('does not fabricate peak_active_vusers from coarse VUser buckets on sparse vmin/vmax selections', async () => {
+      const prevHistory = mocks.summaryHistory
+      try {
+        mocks.polling.test = { ...buildTest('COMPLETE'), started_at: '2026-11-28T15:00:00Z' }
+        mocks.archiveModel.archiveReport = {
+          ...failingReport(),
+          overview: { ...failingReport().overview, peak_active_vusers: 30 },
+        }
+        mocks.summaryHistory = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 30].map((vusers, idx) => ({
+          time: `15:00:${String(idx * 10).padStart(2, '0')}`,
+          timestampMs: Date.parse('2026-11-28T15:00:00Z') + idx * 10_000,
+          vusers,
+          tps: 10,
+          avgMs: 50,
+          errorPct: 0,
+          p50: null,
+          p90: null,
+          p95: null,
+          p99: null,
+          cpu: null,
+        }))
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" viewQuery="vmin=28&vmax=29" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        const rendered = mocks.outcomeProps.report as RunArchiveReport
+        expect(rendered.overview.peak_active_vusers).toBe(0)
+      } finally {
+        mocks.summaryHistory = prevHistory
+      }
+    })
+
+    it('restricts archived action picker to scoped items and hides out-of-scope selectedArchiveAction stats', async () => {
+      const prevSelected = mocks.archiveModel.selectedArchiveAction
+      const prevHasArchive = mocks.archiveModel.hasArchive
+      const prevPop = (mocks.archiveModel as { archivePopulation?: string }).archivePopulation
+      try {
+        mocks.polling.test = buildTest('COMPLETE')
+        mocks.archiveModel.hasArchive = true
+        ;(mocks.archiveModel as { archivePopulation?: string }).archivePopulation = 'transaction'
+        const base = failingReport()
+        mocks.archiveModel.archiveReport = {
+          ...base,
+          metric_populations: {
+            action: { transactions: 0, errors: 0, error_pct: 0, avg_response_ms: 0, min_response_ms: 0, max_response_ms: 0 },
+            transaction: { transactions: 18, errors: 1, error_pct: 5.5, avg_response_ms: 30, min_response_ms: 5, max_response_ms: 100 },
+          },
+          by_transaction: {
+            Login: { transactions: 5, errors: 0, error_pct: 0, avg_response_ms: 10, min_response_ms: 5, max_response_ms: 20 },
+            Browse: { transactions: 4, errors: 0, error_pct: 0, avg_response_ms: 20, min_response_ms: 10, max_response_ms: 35 },
+            Checkout: { transactions: 9, errors: 1, error_pct: 11.1, avg_response_ms: 50, min_response_ms: 20, max_response_ms: 100 },
+          },
+        }
+        mocks.archiveModel.selectedArchiveAction = 'Checkout'
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" initialPopulation="transaction" viewQuery="tx=Login,Browse" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        const archivedBtn = buttonByText(container, 'All archived events')
+        if (archivedBtn) {
+          await act(async () => archivedBtn.click())
+          await flush()
+        }
+        const select = container.querySelector<HTMLSelectElement>('select[aria-label="Archived named transaction"], select[aria-label="Archived action"]')!
+        expect(select).not.toBeNull()
+        expect(Array.from(select.querySelectorAll('option')).map(o => o.value)).toEqual(['', 'Login', 'Browse'])
+        expect(select.value).toBe('')
+        expect(container.querySelector('.archive-drilldown-stats')).toBeNull()
+      } finally {
+        mocks.archiveModel.selectedArchiveAction = prevSelected
+        mocks.archiveModel.hasArchive = prevHasArchive
+        ;(mocks.archiveModel as { archivePopulation?: string }).archivePopulation = prevPop
       }
     })
   })

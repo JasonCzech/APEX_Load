@@ -46,13 +46,17 @@ describe('generated report block catalog', () => {
     }
   })
 
-  it('carries the SLA status vocabulary the page uses', () => {
-    expect(REPORT_SLA_STATUS_VOCABULARY.map(status => status.kind)).toEqual([...SLA_STATUS_KINDS])
-    for (const status of REPORT_SLA_STATUS_VOCABULARY) expect(status.label).toBe(slaStatusLabel(status.kind))
-    const warn = REPORT_SLA_STATUS_VOCABULARY.find(status => status.kind === 'warn')
-    expect(warn && 'variants' in warn ? warn.variants.near_limit_pct.replace('{pct}', '94') : '').toBe(slaStatusLabel('warn', { nearLimitPct: 94 }))
-    expect(warn && 'variants' in warn ? warn.variants.warning_only : '').toBe(slaStatusLabel('warn', { warningOnly: true }))
-    const fail = REPORT_SLA_STATUS_VOCABULARY.find(status => status.kind === 'fail')
-    expect(fail && 'variants' in fail ? fail.variants.error_rate : '').toBe(slaStatusLabel('fail', { errorRate: true }))
+  it('carries the SLA status vocabulary the page reads (EX5.2)', () => {
+    // Every kind has a base status named after it, in the scoreboard's worst-first order.
+    expect([...new Set(REPORT_SLA_STATUS_VOCABULARY.map(status => status.kind))]).toEqual([...SLA_STATUS_KINDS])
+    for (const kind of SLA_STATUS_KINDS) {
+      const base = REPORT_SLA_STATUS_VOCABULARY.find(status => status.status === kind)
+      expect(base?.label, kind).toBe(slaStatusLabel(kind))
+    }
+    expect(REPORT_SLA_STATUS_VOCABULARY.map(status => status.status)).toEqual(['fail', 'fail_error_rate', 'warn', 'warn_warning_only', 'pass', 'not_observed', 'no_sla'])
+    const warn = REPORT_SLA_STATUS_VOCABULARY.find(status => status.status === 'warn')
+    expect(warn && 'detail' in warn ? warn.detail.replace('{pct}', '94') : '').toBe(slaStatusLabel('warn', { nearLimitPct: 94 }))
+    expect(REPORT_SLA_STATUS_VOCABULARY.find(status => status.status === 'warn_warning_only')?.label).toBe(slaStatusLabel('warn', { warningOnly: true }))
+    expect(REPORT_SLA_STATUS_VOCABULARY.find(status => status.status === 'fail_error_rate')?.label).toBe(slaStatusLabel('fail', { errorRate: true }))
   })
 })

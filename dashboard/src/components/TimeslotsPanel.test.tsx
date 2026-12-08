@@ -781,6 +781,29 @@ describe('TimeslotsPanel', () => {
 		expect(approveLabels[0]).toContain('(slot-a)')
 		expect(approveLabels[1]).toContain('(slot-b)')
 	})
+
+	it('renders schedule configuration links with related-link styling and no middle-dot separators', async () => {
+		capacityApiMock.listTimeslots.mockResolvedValue({ timeslots: [], count: 0 })
+		await act(async () => {
+			root.render(<TimeslotsPanel projectId="proj-a" canManage />)
+		})
+		await flush()
+		const nav = container.querySelector('nav[aria-label="Schedule configuration"]')
+		expect(nav?.classList.contains('settings-inline-actions')).toBe(true)
+		expect(nav?.textContent).not.toContain('·')
+		const links = Array.from(nav?.querySelectorAll<HTMLAnchorElement>('a') ?? [])
+		expect(links).toHaveLength(2)
+		expect(links.every(link => link.classList.contains('related-link'))).toBe(true)
+	})
+
+	it('renders reservations inside a keyboard-scrollable region', async () => {
+		capacityApiMock.listTimeslots.mockResolvedValue({ timeslots: [slot({ approval_state: 'pending' })], count: 1 })
+		await act(async () => {
+			root.render(<TimeslotsPanel projectId="proj-a" canManage />)
+		})
+		await flush()
+		expect(container.querySelector('.pp-list[role="region"][tabindex="0"][aria-label="Capacity reservations"]')).not.toBeNull()
+	})
 })
 
 async function flushFocus() {

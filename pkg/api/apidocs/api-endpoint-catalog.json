@@ -4816,6 +4816,36 @@
       "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/reports/definitions",
+      "operationId": "handleCreateReportDefinition",
+      "summary": "Create Report Definition",
+      "category": "Results \u0026 Reporting",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/reports/definitions/{id}",
+      "operationId": "handleDeleteReportDefinition",
+      "summary": "Delete Report Definition",
+      "category": "Results \u0026 Reporting",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/reports/definitions/{id}",
+      "operationId": "handleUpdateReportDefinition",
+      "summary": "Update Report Definition",
+      "category": "Results \u0026 Reporting",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/reports/profiles",
       "operationId": "handleListReportProfiles",
@@ -8384,6 +8414,26 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: tests:run"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/report/draft",
+      "operationId": "handleGetReportDraft",
+      "summary": "Get Report Draft",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/tests/{id}/report/draft",
+      "operationId": "handleSaveReportDraft",
+      "summary": "Save Report Draft",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run"
     },
     {
       "method": "POST",

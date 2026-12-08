@@ -7828,6 +7828,53 @@ paths:
                               additionalProperties: true
                           nullable: true
                       nullable: true
+                    breach_windows:
+                      type: object
+                      properties:
+                        basis:
+                          type: string
+                        gap_count:
+                          type: integer
+                          format: int64
+                        interval_count:
+                          type: integer
+                          format: int64
+                        max_error_pct:
+                          type: number
+                          format: double
+                          nullable: true
+                        p95_limit_ms:
+                          type: number
+                          format: double
+                          nullable: true
+                        raw:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              end_ms:
+                                type: integer
+                                format: int64
+                              start_ms:
+                                type: integer
+                                format: int64
+                        sustained:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              end_ms:
+                                type: integer
+                                format: int64
+                              start_ms:
+                                type: integer
+                                format: int64
+                        sustained_metric:
+                          type: string
+                        sustained_window_ms:
+                          type: integer
+                          format: int64
+                      nullable: true
                     browser_authored_pages:
                       type: object
                       properties:
@@ -17137,6 +17184,26 @@ paths:
                           type: string
                           format: date-time
                       nullable: true
+                    interval_scope:
+                      type: object
+                      properties:
+                        from:
+                          type: string
+                        to:
+                          type: string
+                        vuser_groups:
+                          type: array
+                          items:
+                            type: string
+                        vusers_max:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        vusers_min:
+                          type: integer
+                          format: int64
+                          nullable: true
+                      nullable: true
                     iterations:
                       type: object
                       properties:
@@ -17250,6 +17317,28 @@ paths:
                           type: integer
                           format: int64
                       nullable: true
+                    kpi_default:
+                      type: string
+                    kpis:
+                      type: object
+                      additionalProperties:
+                        type: object
+                        properties:
+                          count:
+                            type: integer
+                            format: int64
+                          errors:
+                            type: integer
+                            format: int64
+                          kpis:
+                            type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                          label:
+                            type: string
+                          population:
+                            type: string
                     llm:
                       type: object
                       properties:
@@ -22504,6 +22593,8 @@ paths:
                           result:
                             type: string
                           result_kind:
+                            type: string
+                          result_status:
                             type: string
                           sla_ms:
                             type: number
@@ -201879,9 +201970,80 @@ paths:
                         - name
                         - population
                         - schema_version
+                  template_limit:
+                    type: integer
+                    format: int64
+                  templates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        created_at:
+                          type: string
+                          format: date-time
+                        definition:
+                          type: object
+                          properties:
+                            auto:
+                              type: object
+                              properties:
+                                confluence:
+                                  type: boolean
+                                formats:
+                                  type: array
+                                  items:
+                                    type: string
+                                on_run_end:
+                                  type: boolean
+                              required:
+                                - confluence
+                                - formats
+                                - on_run_end
+                              nullable: true
+                            base_profile:
+                              type: string
+                            blocks:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            id:
+                              type: string
+                            name:
+                              type: string
+                            population:
+                              type: string
+                            schema_version:
+                              type: integer
+                              format: int64
+                          required:
+                            - base_profile
+                            - blocks
+                            - id
+                            - name
+                            - population
+                            - schema_version
+                        owner:
+                          type: string
+                        project_id:
+                          type: string
+                        revision:
+                          type: integer
+                          format: int64
+                        updated_at:
+                          type: string
+                          format: date-time
+                      required:
+                        - created_at
+                        - definition
+                        - project_id
+                        - revision
+                        - updated_at
                 required:
                   - catalog_version
                   - definitions
+                  - template_limit
+                  - templates
         "400":
           description: Bad Request
           content:
@@ -201904,6 +202066,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
@@ -201917,6 +202085,592 @@ paths:
       tags:
         - Reports
       x-handler: handleListReportDefinitions
+    post:
+      summary: Create Report Definition
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      operationId: handleCreateReportDefinition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                auto:
+                  type: object
+                  properties:
+                    confluence:
+                      type: boolean
+                    formats:
+                      type: array
+                      items:
+                        type: string
+                    on_run_end:
+                      type: boolean
+                  nullable: true
+                base_profile:
+                  type: string
+                blocks:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      block:
+                        type: string
+                      hidden:
+                        type: boolean
+                      id:
+                        type: string
+                      note:
+                        type: string
+                      title:
+                        type: string
+                      view:
+                        type: object
+                        properties:
+                          filter:
+                            type: string
+                          graphs:
+                            type: array
+                            items:
+                              type: string
+                          mode:
+                            type: string
+                          sort:
+                            type: object
+                            properties:
+                              dir:
+                                type: string
+                              key:
+                                type: string
+                            nullable: true
+                          transactions:
+                            type: array
+                            items:
+                              type: string
+                          window:
+                            type: object
+                            properties:
+                              from_ms:
+                                type: integer
+                                format: int64
+                              mode:
+                                type: string
+                              to_ms:
+                                type: integer
+                                format: int64
+                            nullable: true
+                        nullable: true
+                id:
+                  type: string
+                name:
+                  type: string
+                population:
+                  type: string
+                schema_version:
+                  type: integer
+                  format: int64
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  created_at:
+                    type: string
+                    format: date-time
+                  definition:
+                    type: object
+                    properties:
+                      auto:
+                        type: object
+                        properties:
+                          confluence:
+                            type: boolean
+                          formats:
+                            type: array
+                            items:
+                              type: string
+                          on_run_end:
+                            type: boolean
+                        required:
+                          - confluence
+                          - formats
+                          - on_run_end
+                        nullable: true
+                      base_profile:
+                        type: string
+                      blocks:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            block:
+                              type: string
+                            hidden:
+                              type: boolean
+                            id:
+                              type: string
+                            note:
+                              type: string
+                            title:
+                              type: string
+                            view:
+                              type: object
+                              properties:
+                                filter:
+                                  type: string
+                                graphs:
+                                  type: array
+                                  items:
+                                    type: string
+                                mode:
+                                  type: string
+                                sort:
+                                  type: object
+                                  description: 'Go type: ReportViewSort'
+                                  additionalProperties: true
+                                  nullable: true
+                                transactions:
+                                  type: array
+                                  items:
+                                    type: string
+                                window:
+                                  type: object
+                                  description: 'Go type: ReportViewWindow'
+                                  additionalProperties: true
+                                  nullable: true
+                              nullable: true
+                          required:
+                            - block
+                            - id
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      population:
+                        type: string
+                      schema_version:
+                        type: integer
+                        format: int64
+                    required:
+                      - base_profile
+                      - blocks
+                      - id
+                      - name
+                      - population
+                      - schema_version
+                  owner:
+                    type: string
+                  project_id:
+                    type: string
+                  revision:
+                    type: integer
+                    format: int64
+                  updated_at:
+                    type: string
+                    format: date-time
+                required:
+                  - created_at
+                  - definition
+                  - project_id
+                  - revision
+                  - updated_at
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      parameters:
+        - name: project_id
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Reports
+      x-handler: handleCreateReportDefinition
+  /api/v1/reports/definitions/{id}:
+    delete:
+      summary: Delete Report Definition
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      operationId: handleDeleteReportDefinition
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: string
+                required:
+                  - deleted
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: revision
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Reports
+      x-handler: handleDeleteReportDefinition
+    put:
+      summary: Update Report Definition
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      operationId: handleUpdateReportDefinition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                definition:
+                  type: object
+                  properties:
+                    auto:
+                      type: object
+                      properties:
+                        confluence:
+                          type: boolean
+                        formats:
+                          type: array
+                          items:
+                            type: string
+                        on_run_end:
+                          type: boolean
+                      nullable: true
+                    base_profile:
+                      type: string
+                    blocks:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          block:
+                            type: string
+                          hidden:
+                            type: boolean
+                          id:
+                            type: string
+                          note:
+                            type: string
+                          title:
+                            type: string
+                          view:
+                            type: object
+                            properties:
+                              filter:
+                                type: string
+                              graphs:
+                                type: array
+                                items:
+                                  type: string
+                              mode:
+                                type: string
+                              sort:
+                                type: object
+                                description: 'Go type: ReportViewSort'
+                                additionalProperties: true
+                                nullable: true
+                              transactions:
+                                type: array
+                                items:
+                                  type: string
+                              window:
+                                type: object
+                                description: 'Go type: ReportViewWindow'
+                                additionalProperties: true
+                                nullable: true
+                            nullable: true
+                    id:
+                      type: string
+                    name:
+                      type: string
+                    population:
+                      type: string
+                    schema_version:
+                      type: integer
+                      format: int64
+                expected_revision:
+                  type: integer
+                  format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  created_at:
+                    type: string
+                    format: date-time
+                  definition:
+                    type: object
+                    properties:
+                      auto:
+                        type: object
+                        properties:
+                          confluence:
+                            type: boolean
+                          formats:
+                            type: array
+                            items:
+                              type: string
+                          on_run_end:
+                            type: boolean
+                        required:
+                          - confluence
+                          - formats
+                          - on_run_end
+                        nullable: true
+                      base_profile:
+                        type: string
+                      blocks:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            block:
+                              type: string
+                            hidden:
+                              type: boolean
+                            id:
+                              type: string
+                            note:
+                              type: string
+                            title:
+                              type: string
+                            view:
+                              type: object
+                              properties:
+                                filter:
+                                  type: string
+                                graphs:
+                                  type: array
+                                  items:
+                                    type: string
+                                mode:
+                                  type: string
+                                sort:
+                                  type: object
+                                  description: 'Go type: ReportViewSort'
+                                  additionalProperties: true
+                                  nullable: true
+                                transactions:
+                                  type: array
+                                  items:
+                                    type: string
+                                window:
+                                  type: object
+                                  description: 'Go type: ReportViewWindow'
+                                  additionalProperties: true
+                                  nullable: true
+                              nullable: true
+                          required:
+                            - block
+                            - id
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      population:
+                        type: string
+                      schema_version:
+                        type: integer
+                        format: int64
+                    required:
+                      - base_profile
+                      - blocks
+                      - id
+                      - name
+                      - population
+                      - schema_version
+                  owner:
+                    type: string
+                  project_id:
+                    type: string
+                  revision:
+                    type: integer
+                    format: int64
+                  updated_at:
+                    type: string
+                    format: date-time
+                required:
+                  - created_at
+                  - definition
+                  - project_id
+                  - revision
+                  - updated_at
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Reports
+      x-handler: handleUpdateReportDefinition
   /api/v1/reports/profiles:
     get:
       summary: List Report Profiles
@@ -533422,7 +534176,9 @@ paths:
           description: Handler-defined query parameter.
           required: false
           schema:
-            type: string
+            type: array
+            items:
+              type: string
         - name: baseline_id
           in: query
           description: Handler-defined query parameter.
@@ -533453,6 +534209,13 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: group
           in: query
           description: Handler-defined query parameter.
@@ -533617,12 +534380,41 @@ paths:
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: trace_id
           in: query
           description: Handler-defined query parameter.
           required: false
           schema:
             type: string
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetRunArchiveAnalysis
@@ -536117,6 +536909,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: group
           in: query
           description: Handler-defined query parameter.
@@ -536135,7 +536934,9 @@ paths:
           description: Handler-defined query parameter.
           required: false
           schema:
-            type: string
+            type: array
+            items:
+              type: string
         - name: offset
           in: query
           description: Handler-defined query parameter.
@@ -536161,6 +536962,35 @@ paths:
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetRunArchiveExemplars
@@ -537181,6 +538011,13 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: group
           in: query
           description: Handler-defined query parameter.
@@ -537192,13 +538029,44 @@ paths:
           description: Handler-defined query parameter.
           required: false
           schema:
-            type: string
+            type: array
+            items:
+              type: string
         - name: population
           in: query
           description: Handler-defined query parameter.
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetRunArchiveLatencyDistribution
@@ -550610,6 +551478,67 @@ paths:
                       - transactions
                       - warnings
                     nullable: true
+                  breach_windows:
+                    type: object
+                    properties:
+                      basis:
+                        type: string
+                      gap_count:
+                        type: integer
+                        format: int64
+                      interval_count:
+                        type: integer
+                        format: int64
+                      max_error_pct:
+                        type: number
+                        format: double
+                        nullable: true
+                      p95_limit_ms:
+                        type: number
+                        format: double
+                        nullable: true
+                      raw:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            end_ms:
+                              type: integer
+                              format: int64
+                            start_ms:
+                              type: integer
+                              format: int64
+                          required:
+                            - end_ms
+                            - start_ms
+                      sustained:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            end_ms:
+                              type: integer
+                              format: int64
+                            start_ms:
+                              type: integer
+                              format: int64
+                          required:
+                            - end_ms
+                            - start_ms
+                      sustained_metric:
+                        type: string
+                      sustained_window_ms:
+                        type: integer
+                        format: int64
+                    required:
+                      - basis
+                      - gap_count
+                      - interval_count
+                      - raw
+                      - sustained
+                      - sustained_metric
+                      - sustained_window_ms
+                    nullable: true
                   browser_authored_pages:
                     type: object
                     properties:
@@ -563873,6 +564802,26 @@ paths:
                       - verified
                       - verified_at
                     nullable: true
+                  interval_scope:
+                    type: object
+                    properties:
+                      from:
+                        type: string
+                      to:
+                        type: string
+                      vuser_groups:
+                        type: array
+                        items:
+                          type: string
+                      vusers_max:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      vusers_min:
+                        type: integer
+                        format: int64
+                        nullable: true
+                    nullable: true
                   iterations:
                     type: object
                     properties:
@@ -564013,6 +564962,57 @@ paths:
                       - span
                       - truncated
                     nullable: true
+                  kpi_default:
+                    type: string
+                  kpis:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      properties:
+                        count:
+                          type: integer
+                          format: int64
+                        errors:
+                          type: integer
+                          format: int64
+                        kpis:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              approximate:
+                                type: boolean
+                              id:
+                                type: string
+                              label:
+                                type: string
+                              percentile_source:
+                                type: string
+                              target:
+                                type: number
+                                format: double
+                                nullable: true
+                              unit:
+                                type: string
+                              value:
+                                type: number
+                                format: double
+                                nullable: true
+                            required:
+                              - id
+                              - label
+                              - unit
+                              - value
+                        label:
+                          type: string
+                        population:
+                          type: string
+                      required:
+                        - count
+                        - errors
+                        - kpis
+                        - label
+                        - population
                   llm:
                     type: object
                     properties:
@@ -575141,6 +576141,8 @@ paths:
                           type: string
                         result_kind:
                           type: string
+                        result_status:
+                          type: string
                         sla_ms:
                           type: number
                           format: double
@@ -576767,12 +577769,6 @@ paths:
           required: false
           schema:
             type: string
-        - name: definition
-          in: query
-          description: Handler-defined query parameter.
-          required: false
-          schema:
-            type: string
         - name: download
           in: query
           description: Handler-defined query parameter.
@@ -576785,6 +577781,13 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: include_release_trend
           in: query
           description: Handler-defined query parameter.
@@ -576803,6 +577806,35 @@ paths:
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetRunArchiveReport
@@ -583233,7 +584265,9 @@ paths:
           description: Handler-defined query parameter.
           required: false
           schema:
-            type: string
+            type: array
+            items:
+              type: string
         - name: correlation_id
           in: query
           description: Handler-defined query parameter.
@@ -583264,6 +584298,13 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: group
           in: query
           description: Handler-defined query parameter.
@@ -583428,12 +584469,41 @@ paths:
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: trace_id
           in: query
           description: Handler-defined query parameter.
           required: false
           schema:
             type: string
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetRunArchiveTransactions
@@ -704274,12 +705344,13 @@ paths:
           required: false
           schema:
             type: string
-        - name: definition
+        - name: from
           in: query
           description: Handler-defined query parameter.
           required: false
           schema:
             type: string
+            format: date-time
         - name: population
           in: query
           description: Handler-defined query parameter.
@@ -704292,6 +705363,35 @@ paths:
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleGetTestHTMLReport
@@ -704338,6 +705438,9 @@ paths:
                             - title
                       narrative_population:
                         type: string
+                      narrative_population_version:
+                        type: integer
+                        format: int64
                       prepared_by:
                         type: string
                       profile:
@@ -704541,6 +705644,9 @@ paths:
                             - title
                       narrative_population:
                         type: string
+                      narrative_population_version:
+                        type: integer
+                        format: int64
                       prepared_by:
                         type: string
                       profile:
@@ -704880,15 +705986,311 @@ paths:
           required: false
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: population
           in: query
           description: Handler-defined query parameter.
           required: false
           schema:
             type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handleComposeTestReport
+  /api/v1/tests/{id}/report/draft:
+    get:
+      summary: Get Report Draft
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read'
+      operationId: handleGetReportDraft
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                description: The run's working report draft, shared by everyone on the run's project; definition is null at revision 0 while the run has none. Drafts are not part of the run dataset export.
+                properties:
+                  definition:
+                    type: object
+                    properties:
+                      base_profile:
+                        type: string
+                      blocks:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            block:
+                              type: string
+                            hidden:
+                              type: boolean
+                            id:
+                              type: string
+                            note:
+                              type: string
+                            title:
+                              type: string
+                            view: {}
+                          required:
+                            - block
+                            - id
+                      name:
+                        type: string
+                    required:
+                      - base_profile
+                      - blocks
+                      - name
+                    nullable: true
+                  revision:
+                    type: integer
+                    format: int64
+                  unreadable:
+                    type: boolean
+                  updated_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  updated_by:
+                    type: string
+                required:
+                  - definition
+                  - revision
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleGetReportDraft
+    put:
+      summary: Save Report Draft
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run'
+      operationId: handleSaveReportDraft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                definition:
+                  type: object
+                  properties:
+                    base_profile:
+                      type: string
+                    blocks:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          block:
+                            type: string
+                          hidden:
+                            type: boolean
+                          id:
+                            type: string
+                          note:
+                            type: string
+                          title:
+                            type: string
+                          view: {}
+                    name:
+                      type: string
+                expected_revision:
+                  type: integer
+                  format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Replaces the run's working report draft when expected_revision is its stored revision (0 when it has none); any other revision is 409. Drafts hold no snapshots and are not part of the run dataset export.
+                properties:
+                  definition:
+                    type: object
+                    properties:
+                      base_profile:
+                        type: string
+                      blocks:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            block:
+                              type: string
+                            hidden:
+                              type: boolean
+                            id:
+                              type: string
+                            note:
+                              type: string
+                            title:
+                              type: string
+                            view: {}
+                          required:
+                            - block
+                            - id
+                      name:
+                        type: string
+                    required:
+                      - base_profile
+                      - blocks
+                      - name
+                    nullable: true
+                  revision:
+                    type: integer
+                    format: int64
+                  unreadable:
+                    type: boolean
+                  updated_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  updated_by:
+                    type: string
+                required:
+                  - definition
+                  - revision
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleSaveReportDraft
   /api/v1/tests/{id}/resume:
     post:
       summary: Resume Test

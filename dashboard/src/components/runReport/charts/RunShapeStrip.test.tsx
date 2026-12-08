@@ -190,6 +190,17 @@ describe('RunShapeStrip', () => {
     expect(bands).toEqual(p95Only.map(window => [window.start, window.end]))
   })
 
+  it('draws the report\'s sustained periods when it has them (EX5.3)', async () => {
+    const data = history()
+    const server = [{ start: RUN_START_MS + 120_000, end: RUN_START_MS + 180_000 }, { start: RUN_START_MS + 400_000, end: RUN_START_MS + 420_000 }]
+    const container = await mount(<RunShapeStrip history={data} slaMs={SLA_MS} stages={[]} sustainedWindows={server} />)
+    const bands = [...container.querySelectorAll('.rr-run-shape-band')].map(band => [Number(band.getAttribute('data-start')), Number(band.getAttribute('data-end'))])
+    expect(bands).toEqual(server.map(window => [window.start, window.end]))
+    // Without a limit there is still nothing to band.
+    const unlimited = await mount(<RunShapeStrip history={data} stages={[]} sustainedWindows={server} />)
+    expect(unlimited.querySelector('.rr-run-shape-band')).toBeNull()
+  })
+
   it('draws no rule and no bands without a limit', async () => {
     const data = history()
     const container = await mount(<RunShapeStrip history={data} stages={[]} />)
@@ -233,3 +244,27 @@ describe('RunShapeStrip', () => {
     expect(container.innerHTML).toContain('2 periods where P95 response time stayed over the 800 ms limit')
   })
 })
+
+describe('run shape across a lost interval', () => {
+  const at = (second: number, p95: number | null, vusers = 4): MetricsHistoryPoint => ({ time: String(second), timestampMs: RUN_START_MS + second * 1000, vusers, tps: 1, avgMs: p95, errorPct: 0, p50: p95, p90: p95, p95, p99: p95 })
+  const lost = (second: number): MetricsHistoryPoint => ({ time: 'lost', timestampMs: RUN_START_MS + second * 1000, vusers: Number.NaN, tps: null, avgMs: null, errorPct: null, p50: null, p90: null, p95: null, p99: null, isGapBoundary: 1 })
+
+  it('keeps the VUser level across the marker and breaks the metric line there', () => {
+    const points = runShapePoints([at(1, 500), at(2, 500), lost(3), at(4, 600, 6)], 'p95')
+    expect(points.map(point => point.vusers)).toEqual([4, 4, 4, 6])
+    expect(points.map(point => point.value)).toEqual([500, 500, null, 600])
+  })
+
+  it('does not take a rolling median, or a sustained period, across a lost interval', () => {
+    const before = Array.from({ length: 10 }, (_, index) => at(index, 900))
+    const after = Array.from({ length: 10 }, (_, index) => at(12 + index, 900))
+    const windows = sustainedBreachWindows([...before, lost(11), ...after], 'p95', 800, 15_000)
+    expect(windows).toEqual([
+      { start: RUN_START_MS, end: RUN_START_MS + 9_000 },
+      { start: RUN_START_MS + 12_000, end: RUN_START_MS + 21_000 },
+    ])
+    // Without the marker it is one period.
+    expect(sustainedBreachWindows([...before, ...after], 'p95', 800, 15_000)).toHaveLength(1)
+  })
+})
+

@@ -373,11 +373,11 @@ func TestEvaluateSLARowKinds(t *testing.T) {
 		{name: "pass", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 400}, hasSLA: true, kind: "pass", label: "Pass", limitPct: 50},
 		{name: "near limit", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 752}, hasSLA: true, kind: "warn", label: "Pass — near limit (94%)", limitPct: 94},
 		{name: "exactly 90%", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 720}, hasSLA: true, kind: "warn", label: "Pass — near limit (90%)", limitPct: 90},
-		{name: "89.96% rounds to the cutoff", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 719.68}, hasSLA: true, kind: "warn", label: "Pass — near limit (90%)", limitPct: 90},
-		{name: "89.94% stays below it", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 719.52}, hasSLA: true, kind: "pass", label: "Pass", limitPct: 89.9},
-		{name: "99.96% passes near the limit", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 799.68}, hasSLA: true, kind: "warn", label: "Pass — near limit (100%)", limitPct: 100},
+		{name: "89.96% is below the cutoff (one unrounded percentage, EX5)", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 719.68}, hasSLA: true, kind: "pass", label: "Pass", limitPct: 89.96},
+		{name: "89.94% stays below it", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 719.52}, hasSLA: true, kind: "pass", label: "Pass", limitPct: 89.94},
+		{name: "99.96% passes near the limit", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 799.68}, hasSLA: true, kind: "warn", label: "Pass — near limit (100%)", limitPct: 99.96},
 		{name: "at the limit", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 800}, hasSLA: true, kind: "warn", label: "Pass — near limit (100%)", limitPct: 100},
-		{name: "latency fail", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 1149}, hasSLA: true, kind: "fail", label: "Fail", limitPct: 143.6},
+		{name: "latency fail", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 1149}, hasSLA: true, kind: "fail", label: "Fail", limitPct: 143.625},
 		{name: "error fail with latency SLA", stats: RunArchiveActionStats{Transactions: 10, P95Ms: 100, ErrorPct: 5}, hasSLA: true, hasErrLimit: true, maxErrPct: 1, kind: "fail", label: "Fail — error rate", limitPct: 12.5},
 		{name: "error fail without latency SLA", stats: RunArchiveActionStats{Transactions: 10, ErrorPct: 5}, hasErrLimit: true, maxErrPct: 1, kind: "fail", label: "Fail — error rate"},
 		{name: "error pass without latency SLA", stats: RunArchiveActionStats{Transactions: 10, ErrorPct: 0.5}, hasErrLimit: true, maxErrPct: 1, kind: "pass", label: "Pass"},
@@ -393,7 +393,7 @@ func TestEvaluateSLARowKinds(t *testing.T) {
 			switch {
 			case tc.limitPct == 0 && got.LimitPct != nil:
 				t.Fatalf("limit pct = %v, want none", *got.LimitPct)
-			case tc.limitPct != 0 && (got.LimitPct == nil || *got.LimitPct != tc.limitPct):
+			case tc.limitPct != 0 && (got.LimitPct == nil || math.Abs(*got.LimitPct-tc.limitPct) > 1e-9):
 				t.Fatalf("limit pct = %v, want %v", got.LimitPct, tc.limitPct)
 			}
 		})

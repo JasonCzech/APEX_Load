@@ -485,7 +485,10 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
 
   return (
     <div className="pp-panel" data-monitor-help="monitoring.timeslots">
-      <nav aria-label="Schedule configuration"><a href={settingsHref('scheduling', currentHash)}>Schedule defaults</a> · <a href={settingsHref('allocations', currentHash)}>Capacity commitments and standing allocations</a></nav>
+      <nav aria-label="Schedule configuration" className="settings-inline-actions timeslot-config-links">
+        <a className="related-link" href={settingsHref('scheduling', currentHash)}>Schedule defaults</a>
+        <a className="related-link" href={settingsHref('allocations', currentHash)}>Capacity commitments and standing allocations</a>
+      </nav>
       <div className="pp-toolbar">
         <span className="pp-toolbar-title">
           {timeslots.length} reservation{timeslots.length === 1 ? '' : 's'} — scheduled capacity windows with approval. Standing allocations are managed separately in Settings.
@@ -510,7 +513,7 @@ export default function TimeslotsPanel({ projectId, canManage = false, currentHa
       ) : timeslots.length === 0 ? (
         <EmptyState title="No capacity reservations yet." hint="Reserve a future window of generator capacity for a planned run." />
       ) : (
-        <div className="pp-list">
+        <div className="pp-list" tabIndex={0} role="region" aria-label="Capacity reservations">
           {timeslots.map(slot => {
             const labels = slotLabels.get(slot.id) ?? {
               windowLabel: `${fmt(slot.start_at, slot.timezone)} → ${fmt(slot.end_at, slot.timezone)}`,

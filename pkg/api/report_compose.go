@@ -145,9 +145,9 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	definition, err := resolveComposeDefinition(request.Definition)
+	definition, status, err := s.resolveComposeDefinitionForRun(r, request.Definition)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, status, err.Error())
 		return
 	}
 	snapshots, err := validateBlockSnapshots(definition, request.Snapshots)
@@ -169,6 +169,11 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	intervalScope, scopeErr := parseArchiveIntervalScopeQuery(r.URL.Query())
+	if scopeErr != "" {
+		writeError(w, http.StatusBadRequest, scopeErr)
+		return
+	}
 
 	record, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
@@ -180,6 +185,13 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to build archive report: "+err.Error())
 		return
 	}
+	if intervalScope.active() {
+		report, err = buildScopedRunArchiveReport(r.Context(), record, report, intervalScope)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to scope archive report: "+err.Error())
+			return
+		}
+	}
 	// The audit integrity check keys on the base profile, as on the GET routes.
 	if definition.BaseProfile == "audit" {
 		report.Integrity = verifyRunArchiveIntegrity(record, report.Manifest)
@@ -188,9 +200,11 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	// so a one-archive budget cannot deadlock on its own baseline/trend read.
 	lease.Release()
 	if selectedPopulation == "" {
-		selectedPopulation = definition.Population
+		selectedPopulation = definition.populationFor(report)
 	}
 	report.SelectedPopulation = selectedPopulation
+	// A composed export states times in the viewer's zone (EX5.4).
+	report.TimeLocation = location
 	if !s.attachSelectedBaselineComparison(w, r, report, r.URL.Query().Get("comparison_id")) {
 		return
 	}
@@ -292,7 +306,8 @@ func decodeComposeRequest(raw []byte, request *ComposeRequest) error {
 // definition has no id and is validated like a saved one (a missing name
 // defaults to the base profile's). A built-in id with no blocks renders that
 // built-in; with blocks, they must be the built-in's. Any other id names a
-// stored template, which this build cannot resolve yet (EX4).
+// stored template, which (*Server).resolveComposeDefinitionForRun resolves in
+// the run's project before this is reached (EX4.3).
 func resolveComposeDefinition(def ReportDefinition) (ReportDefinition, error) {
 	id := strings.TrimSpace(def.ID)
 	if id != "" {

@@ -12596,27 +12596,27 @@ describe("RecordingStudio", () => {
     expect(container.querySelector(".recording-studio-layout.has-recording-right-rail")).not.toBeNull();
     expect(container.querySelector('[data-testid="recording-right-rail"]')).not.toBeNull();
 
-    // Opening a help popover updates selectedHelpField in the rail while keeping focus in the popover dialog.
+    // Focusing a tagged control updates selectedHelpField in the rail without stealing DOM focus.
     const advButton = container.querySelector<HTMLButtonElement>('button[aria-controls="rec-browser-options"]')!;
     expect(advButton).not.toBeNull();
     await act(async () => {
       advButton.click();
     });
 
-    const quicTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="About disable HTTP/3 (QUIC)"]')!;
-    expect(quicTrigger).not.toBeNull();
-    expect(quicTrigger.closest("label")).toBeNull();
+    const quicLabel = container.querySelector<HTMLLabelElement>('[data-help-topic="disable_quic"]')!;
+    const quicInput = quicLabel.querySelector<HTMLInputElement>('input')!;
+    expect(quicLabel).not.toBeNull();
+    expect(container.querySelector('#rec-browser-options button[aria-label^="About "]')).toBeNull();
     await act(async () => {
-      quicTrigger.click();
+      quicInput.focus();
+      quicInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     });
     await flushPromises();
 
     const fieldHelp = container.querySelector('[data-testid="recording-field-help"]');
     expect(fieldHelp).not.toBeNull();
     expect(fieldHelp!.textContent).toContain("Disable HTTP/3 (QUIC)");
-    const popoverDialog = document.body.querySelector<HTMLElement>(".ux-info-popover-panel");
-    expect(popoverDialog).not.toBeNull();
-    expect(document.activeElement).toBe(popoverDialog);
+    expect(document.activeElement).toBe(quicInput);
 
     // Selecting a proxy request updates the Details tab read-only without stealing focus.
     await clickRecordingControl("Select recording session Rail Proxy Session");
