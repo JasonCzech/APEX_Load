@@ -2417,6 +2417,59 @@ describe('RunReportPage', () => {
       expect(mocks.api.getTestReportAnnotations).toHaveBeenCalledTimes(1)
     })
 
+    it('a drawer assessment draft started before a builder save expects its own revision, and the edit button asks before dropping it', async () => {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = failingReport()
+      Object.assign(mocks, { builderProps: null })
+      const executive = {
+        test_id: 'run-1', profile: 'executive', title: '', prepared_by: '', executive_narrative: '', section_comments: {},
+        verdict_override: '', verdict_explanation: '', findings: [], updated_at: 'exec-rev-1', updated_by: '', verdict_updated_at: 'verdict-rev-1',
+      }
+      mocks.api.getTestReportAnnotations.mockResolvedValue({ annotations: executive, sections: [] })
+      mocks.api.saveTestReportAnnotations.mockRejectedValue(Object.assign(new Error('the analyst verdict was changed from another report audience'), { status: 409 }))
+      const { request } = await import('../hooks/apiClient')
+      const baseRequest = (request as Mock).getMockImplementation()!
+      ;(request as Mock).mockImplementation(async (path: string, ...rest: unknown[]) => path.includes('/auth/effective-access')
+        ? { resources: [{ operations: [{ id: 'manage_tests', allowed: true }] }] }
+        : baseRequest(path, ...rest))
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+      onTestFinished(() => { (request as Mock).mockImplementation(baseRequest); confirm.mockRestore() })
+      await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+      await flush()
+      await openReview(container)
+      // An unsaved assessment: the edit button asks first; keeping it stays in the drawer.
+      await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Drawer draft.')
+      await act(async () => buttonByText(document.body.querySelector('[role="dialog"]')!, 'Edit Executive commentary & findings')!.click())
+      await flush()
+      expect(confirm).toHaveBeenLastCalledWith('Discard the unsaved assessment or timeline annotation and open the commentary editor?')
+      expect(mocks.builderProps).toBeNull()
+      // Discarding it opens the builder on a clean draft.
+      await act(async () => buttonByText(document.body.querySelector('[role="dialog"]')!, 'Edit Executive commentary & findings')!.click())
+      await flush()
+      await flush()
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(mocks.builderProps).not.toBeNull()
+      const builder = mocks.builderProps!
+      await act(async () => builder.onClose())
+      await flush()
+      await openReview(container)
+      expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).not.toBe('Drawer draft.')
+      // A save from the builder under another audience lands while a new draft is unsaved.
+      await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Stale drawer draft.')
+      await act(async () => builder.onAnnotationsSaved!({
+        ...executive, profile: 'engineer', updated_at: 'eng-rev-2',
+        verdict_override: 'Fail', verdict_explanation: 'Checkout broke under peak.', verdict_updated_at: 'verdict-rev-2', verdict_updated_by: 'sam',
+      }, 'engineer'))
+      await flush()
+      // The stale draft expects the revision it started from, so the server refuses it instead of overwriting the builder's save.
+      await act(async () => buttonByText(document.body, 'Save verdict')!.click())
+      await vi.waitFor(() => expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('changed from another report audience'))
+      expect(mocks.api.saveTestReportAnnotations.mock.calls[0][2]).toMatchObject({
+        verdict_explanation: 'Stale drawer draft.',
+        expected_verdict_updated_at: 'verdict-rev-1',
+      })
+    })
+
     it('a scoreboard row filters the Events card instead of opening a second pane', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = failingReport({ manifest: { exemplar_count: 4 } })

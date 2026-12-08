@@ -311,7 +311,7 @@ func TestChartLegendIsLaidOutByWidth(t *testing.T) {
 // fall unevenly into seconds, or that do not report a metric, do not make
 // the merged line zigzag or sag toward zero.
 func TestReportResourceMergerUnalignedGenerators(t *testing.T) {
-	merger := newReportResourceMerger(reportSeriesMaxResourceBuckets)
+	merger := newReportResourceMerger(reportSeriesMaxResourceBuckets, reportSeriesMaxResourceEntries)
 	// gen-a samples at .95 s, gen-b at .05 s but drifting: every third
 	// second gen-b lands twice in one bucket and misses the next.
 	for second := range 12 {
@@ -340,7 +340,7 @@ func TestReportResourceMergerUnalignedGenerators(t *testing.T) {
 		}
 	}
 	// A generator gone for longer than the carry stops counting.
-	gone := newReportResourceMerger(reportSeriesMaxResourceBuckets)
+	gone := newReportResourceMerger(reportSeriesMaxResourceBuckets, reportSeriesMaxResourceEntries)
 	gone.add(&ResourceSample{Timestamp: seriesTestStart, Generator: "gen-a", CPUProcessPct: 20})
 	gone.add(&ResourceSample{Timestamp: seriesTestStart, Generator: "gen-b", CPUProcessPct: 80})
 	gone.add(&ResourceSample{Timestamp: seriesTestStart.Add(10 * time.Second), Generator: "gen-a", CPUProcessPct: 20})
@@ -350,38 +350,146 @@ func TestReportResourceMergerUnalignedGenerators(t *testing.T) {
 	}
 }
 
-// TestReportDefinitionRendersTakeComposeSlots: every document rendered
-// from a definition takes a compose slot (it reads the archive series);
-// a profile render other than the deck does not.
+// TestReportResourceMergerCarryIsATime: the carry spans about two seconds
+// whatever the bucket width, at least one bucket, so a coarsened run does
+// not keep a departed generator in the average for two wide buckets.
+func TestReportResourceMergerCarryIsATime(t *testing.T) {
+	for width, want := range map[time.Duration]int64{time.Second: 2, 2 * time.Second: 1, 32 * time.Second: 1, 128 * time.Second: 1, 0: 1} {
+		if got := reportResourceCarryBuckets(width); got != want {
+			t.Errorf("reportResourceCarryBuckets(%v) = %d, want %d", width, got, want)
+		}
+	}
+	// Four buckets for 64 seconds: 16-second buckets. gen-b reports only
+	// in the first; it stands in for the next bucket only.
+	merger := newReportResourceMerger(4, 0)
+	merger.add(&ResourceSample{Timestamp: seriesTestStart, Generator: "gen-b", CPUProcessPct: 80})
+	for second := range 64 {
+		merger.add(&ResourceSample{Timestamp: seriesTestStart.Add(time.Duration(second) * time.Second), Generator: "gen-a", CPUProcessPct: 20})
+	}
+	merged, _, _, width := merger.result()
+	if width != 16*time.Second || len(merged) != 4 {
+		t.Fatalf("coarsened to %d buckets of %v", len(merged), width)
+	}
+	if merged[1].CPUProcessPct != 50 {
+		t.Fatalf("the next bucket does not carry gen-b: %+v", merged)
+	}
+	if merged[2].CPUProcessPct != 20 || merged[3].CPUProcessPct != 20 {
+		t.Fatalf("gen-b is carried past the window: %+v", merged)
+	}
+}
+
+// TestReportResourceMergerPointLimitCountsMergedBuckets: the bucket limit
+// counts merged (time) buckets, not generator-buckets, so a large fleet
+// keeps its points; the separate entry cap still bounds memory.
+func TestReportResourceMergerPointLimitCountsMergedBuckets(t *testing.T) {
+	fill := func(merger *reportResourceMerger, generators, seconds int) {
+		for second := range seconds {
+			at := seriesTestStart.Add(time.Duration(second) * time.Second)
+			for generator := range generators {
+				merger.add(&ResourceSample{Timestamp: at, Generator: "gen-" + strconv.Itoa(generator), CPUProcessPct: 40})
+			}
+		}
+	}
+	// 20 generators over 100 seconds against a 50-bucket limit and no
+	// entry cap: 2-second buckets, 50 points (counting generator-buckets
+	// would have left 2).
+	wide := newReportResourceMerger(50, 0)
+	fill(wide, 20, 100)
+	merged, _, generators, width := wide.result()
+	if generators != 20 || width != 2*time.Second || len(merged) != 50 {
+		t.Fatalf("%d generators: %d buckets of %v", generators, len(merged), width)
+	}
+	// The entry cap widens the bucket only as far as it must.
+	capped := newReportResourceMerger(50, 400)
+	fill(capped, 20, 100)
+	merged, _, _, width = capped.result()
+	if capped.entries > 400 || width != 8*time.Second || len(merged) != 13 {
+		t.Fatalf("capped: %d entries, %d buckets of %v", capped.entries, len(merged), width)
+	}
+	for _, sample := range merged {
+		if sample.CPUProcessPct != 40 {
+			t.Fatalf("merged bucket %+v", sample)
+		}
+	}
+}
+
+// TestReportDefinitionRendersTakeComposeSlots: a document rendered from a
+// definition that places a series section takes a compose slot (it reads
+// the archive series), in the formats the route attaches series for; a
+// builtin:<id> definition, a definition without series sections and a
+// profile render other than the deck do not.
 func TestReportDefinitionRendersTakeComposeSlots(t *testing.T) {
+	series := seriesTestProfile(t, ReportBlockRef{Block: "card.load_impact"})
+	plain := seriesTestProfile(t, ReportBlockRef{Block: "section.verdict"}, ReportBlockRef{Block: "section.errors"}, ReportBlockRef{Block: "card.timeline"})
+	if reportProfileReadsServerSeries(plain) {
+		t.Fatalf("a definition without series sections reads series: %v", plain.IncludedSections)
+	}
+	builtin, ok := lookupBuiltinReportDefinition("builtin:engineer")
+	if !ok {
+		t.Fatal("no builtin:engineer")
+	}
+	builtinProfile, err := reportProfileForDefinition(builtin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := reportArchiveRouteSeriesFormats
 	for _, tc := range []struct {
+		name       string
 		format     string
 		definition bool
+		profile    RunArchiveReportProfile
+		formats    []string
 		want       bool
-	}{{"pptx", false, true}, {"pptx", true, true}, {"pdf", true, true}, {"docx", true, true}, {"html", true, true}, {"csv", true, true}, {"pdf", false, false}, {"", true, false}, {"analysis_zip", true, false}} {
-		if got := reportRenderNeedsComposeSlots(tc.format, tc.definition); got != tc.want {
-			t.Errorf("reportRenderNeedsComposeSlots(%q, %v) = %v", tc.format, tc.definition, got)
+	}{
+		{"deck", "pptx", false, RunArchiveReportProfile{}, archive, true},
+		{"series deck", "pptx", true, series, archive, true},
+		{"series pdf", "pdf", true, series, archive, true},
+		{"series docx", "docx", true, series, archive, true},
+		{"series csv", "csv", true, series, archive, true},
+		{"series html page", "html", true, series, []string{"html"}, true},
+		{"archive route html is json", "html", true, series, archive, false},
+		{"plain pdf", "pdf", true, plain, archive, false},
+		{"builtin pdf", "pdf", true, builtinProfile, archive, false},
+		{"builtin html", "html", true, builtinProfile, []string{"html"}, false},
+		{"profile pdf", "pdf", false, RunArchiveReportProfile{}, archive, false},
+		{"json", "", true, series, archive, false},
+		{"analysis tables", "analysis_zip", true, series, archive, false},
+	} {
+		if got := reportRenderNeedsComposeSlots(tc.format, tc.definition, tc.profile, tc.formats...); got != tc.want {
+			t.Errorf("%s: reportRenderNeedsComposeSlots(%q) = %v", tc.name, tc.format, got)
 		}
 	}
 	pinReportGeneratedAt(t)
 	disableChromiumForTest(t)
 	server, store := baselineTestServer(t)
 	comparisonArchiveFixture(t, server, store, "native", 100, 100)
-	def := url.QueryEscape("builtin:engineer")
+	template := ReportDefinition{Name: "Load impact", BaseProfile: "engineer", Blocks: []ReportBlockRef{{ID: "b1", Block: "card.load_impact"}}}
+	created := timeslotRequest(t, server, http.MethodPost, reportTemplatesRoute, template)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", created.Code, created.Body.String())
+	}
+	seriesID := url.QueryEscape(decodeReportTemplate(t, created).Definition.ID)
+	builtinID := url.QueryEscape("builtin:engineer")
 	for range reportComposeMaxInFlight {
 		reportComposeSlots <- struct{}{}
 	}
-	busyPDF := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format=pdf&definition="+def, nil)
-	busyHTML := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/report?definition="+def, nil)
+	busyPDF := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format=pdf&definition="+seriesID, nil)
+	busyHTML := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/report?definition="+seriesID, nil)
+	freeArchiveHTML := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format=html&definition="+seriesID, nil)
 	freePDF := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format=pdf&profile=engineer", nil)
+	freeBuiltinPDF := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format=pdf&definition="+builtinID, nil)
+	freeBuiltinCSV := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format=csv&definition="+builtinID, nil)
+	freeBuiltinHTML := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/report?definition="+builtinID, nil)
 	for range reportComposeMaxInFlight {
 		<-reportComposeSlots
 	}
 	if busyPDF.Code != http.StatusTooManyRequests || busyHTML.Code != http.StatusTooManyRequests {
-		t.Fatalf("definition renders while busy: pdf %d, html %d", busyPDF.Code, busyHTML.Code)
+		t.Fatalf("series definition renders while busy: pdf %d, html %d", busyPDF.Code, busyHTML.Code)
 	}
-	if freePDF.Code != http.StatusOK {
-		t.Fatalf("a profile pdf was refused: %d", freePDF.Code)
+	for name, reply := range map[string]int{"archive html": freeArchiveHTML.Code, "profile pdf": freePDF.Code, "builtin pdf": freeBuiltinPDF.Code, "builtin csv": freeBuiltinCSV.Code, "builtin html": freeBuiltinHTML.Code} {
+		if reply != http.StatusOK {
+			t.Errorf("%s was refused while the slots were busy: %d", name, reply)
+		}
 	}
 }
 

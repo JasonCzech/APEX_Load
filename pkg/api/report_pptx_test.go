@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pptxParts unzips a deck into its parts.
@@ -220,8 +221,15 @@ func TestPPTXSplitsLongTables(t *testing.T) {
 	}
 	block := pptxBlock{Title: "Actions", Scope: "scope", Notes: []string{"note"}, Tables: []pptxTable{{Columns: []string{"Name", "Count"}, Rows: rows(30)}}}
 	slides := pptxSlidesForBlock(block)
-	if len(slides) != 3 || len(slides[0].Table.Rows) != 12 || len(slides[1].Table.Rows) != 12 || len(slides[2].Table.Rows) != 6 {
+	// A cut table shares its rows evenly: 30 rows read 10 + 10 + 10, and
+	// 15 read 8 + 7 rather than 12 + 3.
+	if len(slides) != 3 || len(slides[0].Table.Rows) != 10 || len(slides[1].Table.Rows) != 10 || len(slides[2].Table.Rows) != 10 {
 		t.Fatalf("split = %d slides", len(slides))
+	}
+	fifteen := block
+	fifteen.Tables = []pptxTable{{Columns: []string{"Name", "Count"}, Rows: rows(15)}}
+	if split := pptxSlidesForBlock(fifteen); len(split) != 2 || len(split[0].Table.Rows) != 8 || len(split[1].Table.Rows) != 7 {
+		t.Fatalf("15 rows split = %d slides", len(split))
 	}
 	if slides[0].Title != "Actions" || slides[1].Title != "Actions (continued)" || len(slides[0].Notes) != 1 || slides[1].Notes != nil {
 		t.Fatalf("titles/notes: %q %q %v %v", slides[0].Title, slides[1].Title, slides[0].Notes, slides[1].Notes)
@@ -377,6 +385,109 @@ func TestPPTXRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// TestPPTXDeterministic: with the generated time pinned, a deck renders to
+// the same bytes every time, composed or server-only.
+func TestPPTXDeterministic(t *testing.T) {
+	pinReportGeneratedAt(t)
+	first := pptxTestDeck(t, pptxTestDefinition(t), pptxTestSnapshots(t))
+	second := pptxTestDeck(t, pptxTestDefinition(t), pptxTestSnapshots(t))
+	if !bytes.Equal(first, second) {
+		t.Fatal("two renders of the composed deck differ")
+	}
+	profile, ok := lookupRunArchiveReportProfile("engineer")
+	if !ok {
+		t.Fatal("no engineer profile")
+	}
+	render := func() []byte {
+		var out bytes.Buffer
+		if err := writeReportPPTX(consistencyMatrixReport(), &out, profile, nil, consistencyMatrixManifest()); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	if !bytes.Equal(render(), render()) {
+		t.Fatal("two renders of the server-only deck differ")
+	}
+	if core := string(pptxParts(t, first)["docProps/core.xml"]); !strings.Contains(core, "2026-12-06T12:00:00Z") {
+		t.Fatalf("core properties do not use the pinned time: %s", core)
+	}
+}
+
+// TestPPTXTimeZone: a composed export states its times in the viewer's
+// zone (cover, footer, time-keyed rows); a server-only export in UTC.
+func TestPPTXTimeZone(t *testing.T) {
+	pinReportGeneratedAt(t)
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Skip(err)
+	}
+	composed := composeProfileForTest(t, pptxTestDefinition(t), pptxTestSnapshots(t), testComposeProvenance())
+	report := consistencyMatrixReport()
+	report.TimeLocation = chicago
+	slides, err := buildPPTXSlides(report, composed, &ReportAnnotations{PreparedBy: "Ada Analyst"}, consistencyMatrixManifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead := strings.Join(slides[0].Lead, "\n")
+	if !strings.Contains(lead, "Generated Dec 6, 2026, 6:00:00 AM CST") || !strings.Contains(lead, "Times are in America/Chicago (CST)") {
+		t.Fatalf("composed cover lead = %q", lead)
+	}
+	for _, slide := range slides {
+		if !strings.Contains(slide.Footer, "| Generated Dec 6, 2026, 6:00:00 AM CST |") {
+			t.Fatalf("composed footer = %q", slide.Footer)
+		}
+	}
+	timeRows := pptxTestRows("summary_timeline", "2026-11-28T21:03:19Z", "tps", "1", "2026-11-28T21:03:24Z", "tps", "2")
+	block := pptxBlock{Server: true}
+	pptxShapeServerRows(&block, timeRows, reportTimeLocation(report))
+	if got := block.Tables[0].Rows[0][0]; got != "Nov 28, 2026, 3:03:19 PM CST" {
+		t.Fatalf("composed time key = %q", got)
+	}
+
+	server, ok := lookupRunArchiveReportProfile("engineer")
+	if !ok {
+		t.Fatal("no engineer profile")
+	}
+	plain := consistencyMatrixReport()
+	slides, err = buildPPTXSlides(plain, server, nil, consistencyMatrixManifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lead := strings.Join(slides[0].Lead, "\n"); !strings.Contains(lead, "Generated Dec 6, 2026, 12:00:00 PM UTC") || strings.Contains(lead, "Times are in") {
+		t.Fatalf("server-only cover lead = %q", lead)
+	}
+	for _, slide := range slides {
+		if !strings.Contains(slide.Footer, "| Generated Dec 6, 2026, 12:00:00 PM UTC |") {
+			t.Fatalf("server-only footer = %q", slide.Footer)
+		}
+		for _, row := range append(slideTableRows(slide.Table), pptxStackRows(slide.Stack)...) {
+			if strings.Contains(strings.Join(row, " "), " CST") {
+				t.Fatalf("a server-only row is in a local zone: %q", row)
+			}
+		}
+	}
+	block = pptxBlock{Server: true}
+	pptxShapeServerRows(&block, timeRows, reportTimeLocation(plain))
+	if got := block.Tables[0].Rows[0][0]; got != "Nov 28, 2026, 9:03:19 PM UTC" {
+		t.Fatalf("server-only time key = %q", got)
+	}
+}
+
+func slideTableRows(table *pptxTable) [][]string {
+	if table == nil {
+		return nil
+	}
+	return table.Rows
+}
+
+func pptxStackRows(stack []*pptxTable) [][]string {
+	var rows [][]string
+	for _, table := range stack {
+		rows = append(rows, table.Rows...)
+	}
+	return rows
 }
 
 // TestPPTXNotCapturedSlidesSplit: a long "Not captured" list continues on

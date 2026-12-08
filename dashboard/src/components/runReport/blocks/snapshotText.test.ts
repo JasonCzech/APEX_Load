@@ -53,4 +53,9 @@ describe('snapshot text', () => {
     ]
     expect(orderNotes(notes)).toEqual([notes[1], notes[2], notes[0]])
   })
+
+  it('puts the zone a block\'s times are in after what it left out, before the rest', () => {
+    const notes = ['Covers the run.', 'Response times in the window are averages.', 'Times in EST.', 'Fault-trend times in UTC.', 'SOAP: Fault-trend times in GMT+5:30.', 'Faults: The first 50 rows are shown; 10 more are on the page.']
+    expect(orderNotes(notes)).toEqual([notes[5], notes[2], notes[3], notes[4], notes[0], notes[1]])
+  })
 })

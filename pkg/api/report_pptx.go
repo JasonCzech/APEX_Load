@@ -67,8 +67,14 @@ type pptxTable struct {
 	// Pack lets a short table share a slide with the block's stat cards or
 	// other short tables.
 	Pack bool
-	// Tones colour cells (row, column) by tone; "" reads the cell's text.
+	// Tones colour cells (row, column) by tone. A table without Tones (a
+	// captured or series table) reads a status cell's text; with Tones, ""
+	// is no tone.
 	Tones [][]string
+	// RowNoun and RowsNoun say what a row is ("time point", "time points")
+	// in the sentence on where a cut table's other rows are; "" reads
+	// "row"/"rows".
+	RowNoun, RowsNoun string
 }
 
 func pptxCount(n int, one, many string) string {
@@ -232,32 +238,30 @@ func buildPPTXSlidesNotCaptured(report *RunArchiveReport, profile RunArchiveRepo
 
 	var index []pptxIndexEntry
 	sections, notCaptured := reportApplicableSections(profile, &data)
-	// Consecutive near-empty server sections share "At a glance" slides,
-	// each keeping its title on its own card.
-	var compact []pptxBlock
-	flush := func() {
-		for start := 0; start < len(compact); start += pptxCompactPerSlide {
-			for _, block := range compact[start:min(start+pptxCompactPerSlide, len(compact))] {
-				index = append(index, pptxIndexEntry{Number: len(slides) + 1, Title: block.Title})
-			}
-			slides = append(slides, pptxCompactSlides(compact[start:min(start+pptxCompactPerSlide, len(compact))])...)
-		}
-		compact = nil
-	}
+	var blocks []pptxBlock
 	for _, section := range sections {
 		block, err := pptxBlockForSection(section, report, profile, &data)
 		if err != nil {
 			return nil, nil, err
 		}
-		if pptxBlockIsCompact(block) {
-			compact = append(compact, block)
+		blocks = append(blocks, block)
+	}
+	for _, group := range pptxGroupCompactBlocks(blocks) {
+		if !group.Compact {
+			index = append(index, pptxIndexEntry{Number: len(slides) + 1, Title: group.Blocks[0].Title})
+			slides = append(slides, pptxSlidesForBlock(group.Blocks[0])...)
 			continue
 		}
-		flush()
-		index = append(index, pptxIndexEntry{Number: len(slides) + 1, Title: block.Title})
-		slides = append(slides, pptxSlidesForBlock(block)...)
+		// Near-empty server sections share "At a glance" slides, each
+		// keeping its title on its own card.
+		for start := 0; start < len(group.Blocks); start += pptxCompactPerSlide {
+			part := group.Blocks[start:min(start+pptxCompactPerSlide, len(group.Blocks))]
+			for _, block := range part {
+				index = append(index, pptxIndexEntry{Number: len(slides) + 1, Title: block.Title})
+			}
+			slides = append(slides, pptxCompactSlides(part)...)
+		}
 	}
-	flush()
 	if len(notCaptured) > 0 {
 		index = append(index, pptxIndexEntry{Number: len(slides) + 1, Title: "Appendix: not captured for this run"})
 	}
@@ -287,6 +291,49 @@ func pptxNotCapturedSlides(labels []string) []pptxSlide {
 		slides = append(slides, slide)
 	}
 	return slides
+}
+
+// pptxBlockGroup is one block laid out on its own slides, or a run of
+// compact blocks laid out as "At a glance" cards.
+type pptxBlockGroup struct {
+	Compact bool
+	Blocks  []pptxBlock
+}
+
+// pptxGroupCompactBlocks groups consecutive compact blocks. A lone compact
+// block, which would fill a slide with one small card, joins the next run
+// of compact blocks when there is one later in the deck.
+func pptxGroupCompactBlocks(blocks []pptxBlock) []pptxBlockGroup {
+	var groups []pptxBlockGroup
+	for _, block := range blocks {
+		compact := pptxBlockIsCompact(block)
+		if compact && len(groups) > 0 && groups[len(groups)-1].Compact {
+			last := &groups[len(groups)-1]
+			last.Blocks = append(last.Blocks, block)
+			continue
+		}
+		groups = append(groups, pptxBlockGroup{Compact: compact, Blocks: []pptxBlock{block}})
+	}
+	var out []pptxBlockGroup
+	var carried []pptxBlock
+	for position, group := range groups {
+		if !group.Compact {
+			out = append(out, group)
+			continue
+		}
+		group.Blocks = append(append([]pptxBlock(nil), carried...), group.Blocks...)
+		carried = nil
+		later := false
+		for _, next := range groups[position+1:] {
+			later = later || next.Compact
+		}
+		if len(group.Blocks) == 1 && later {
+			carried = group.Blocks
+			continue
+		}
+		out = append(out, group)
+	}
+	return out
 }
 
 // pptxBlockForSection is one rendered section as a block: a captured
@@ -320,7 +367,13 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 				return block, nil
 			}
 			if len(view.Rows) > 0 {
-				table := pptxTable{Columns: view.Columns, Numeric: make([]bool, len(view.Columns))}
+				// The CSV export holds a row per measure; a deck row is one
+				// key (a time point, a bucket). A short table may sit under
+				// the section's figure.
+				table := pptxTable{Columns: view.Columns, Numeric: make([]bool, len(view.Columns)), Pack: true}
+				if len(view.Columns) > 0 {
+					table.RowNoun, table.RowsNoun = pptxRowNoun(view.Columns[0])
+				}
 				for index := 1; index < len(table.Numeric); index++ {
 					table.Numeric[index] = true
 				}
@@ -393,7 +446,9 @@ func pptxMeasureLabel(metric string) string {
 		}
 	}
 	label := strings.Join(words, " ")
-	label = strings.ToUpper(label[:1]) + label[1:]
+	if first, size := utf8.DecodeRuneInString(label); first != utf8.RuneError {
+		label = strings.ToUpper(string(first)) + label[size:]
+	}
 	if unit != "" {
 		label += " (" + unit + ")"
 	}
@@ -458,7 +513,11 @@ func pptxCapturedBlock(content pptxCapturedContent) pptxBlock {
 // server section's rows are its CSV rows; a captured snapshot's are in no
 // export, so the sentence only says they are not shown.
 func pptxTableRestSentence(table pptxTable, rest int) string {
-	what := pptxCount(rest, "more row", "more rows")
+	one, many := "row", "rows"
+	if table.RowNoun != "" && table.RowsNoun != "" {
+		one, many = table.RowNoun, table.RowsNoun
+	}
+	what := pptxCount(rest, "more "+one, "more "+many)
 	if table.Captured {
 		label := "this captured table"
 		if caption := strings.TrimSpace(table.Caption); caption != "" {
@@ -469,13 +528,18 @@ func pptxTableRestSentence(table pptxTable, rest int) string {
 	return fmt.Sprintf("%s %s in the CSV export.", what, pptxIsAre(rest))
 }
 
+// pptxMinPackedFigureH is the least height a figure keeps when a short
+// table shares its slide.
+const pptxMinPackedFigureH = 180.0
+
 // pptxSlidesForBlock cuts a block into slides: its stat cards, its figures
 // (a server section's two a slide), its finding cards, then its tables at
-// pptxTableRowsPerSlide rows a slide — a short server table joins the cards
-// or the tables before it when there is room — else its text. Only the
-// first slide carries the speaker notes and the KEY POINTS card; a
-// section's caveats join the card when they fit, and are a slide of their
-// own otherwise.
+// up to pptxTableRowsPerSlide rows a slide, shared evenly — a short server
+// table joins the cards, the tables or the single figure before it when
+// there is room — else its text. Only the first slide carries the speaker
+// notes and the KEY POINTS card; a section's caveats join the card when
+// they fit, and are NOTES slides of their own otherwise, as many as they
+// need.
 func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 	var slides []pptxSlide
 	next := func() pptxSlide {
@@ -486,6 +550,15 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 			slide.Title += " (continued)"
 		}
 		return slide
+	}
+	// notesSlides lays caveats out pptxMaxLines a NOTES slide.
+	notesSlides := func(lines []string) {
+		for start := 0; start < len(lines); start += pptxMaxLines {
+			slide := next()
+			slide.LinesHeading = "NOTES"
+			slide.Lines = lines[start:min(start+pptxMaxLines, len(lines))]
+			slides = append(slides, slide)
+		}
 	}
 	// The first slide has a KEY POINTS card when the block has points or
 	// caveats; its content is laid out narrower.
@@ -511,8 +584,9 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 		slides = append(slides, slide)
 	}
 	start := 0
-	if len(slides) == 1 && len(block.Findings) > 0 {
-		// One row of findings fits under one row of stat cards.
+	if len(slides) == 1 && slides[0].Figure == nil && len(block.Findings) > 0 {
+		// One row of findings fits under one row of stat cards (a figure
+		// slide has no room for them).
 		width := contentWidth()
 		if panel {
 			width = pptxMainW
@@ -537,15 +611,19 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 		}
 		rows := table.Rows
 		// A short server table shares the previous slide when it fits
-		// under that slide's cards or tables.
+		// under that slide's cards, tables or single figure.
 		if table.Pack && len(rows) <= pptxTableRowsPerSlide && len(slides) > 0 {
 			last := &slides[len(slides)-1]
 			width := pptxFullW
 			if len(slides) == 1 && panel {
 				width = pptxMainW
 			}
-			if last.Figure == nil && len(last.Findings) == 0 && len(last.Lines) == 0 && (last.Table != nil || len(last.Facts) > 0) &&
-				pptxSlideStackHeight(*last, width)+pptxPackedTableHeight(&table) <= pptxContentBotPt-pptxContentTopPt {
+			plain := len(last.Findings) == 0 && len(last.Lines) == 0
+			underCards := plain && last.Figure == nil && (last.Table != nil || len(last.Facts) > 0) &&
+				pptxSlideStackHeight(*last, width)+pptxPackedTableHeight(&table) <= pptxContentBotPt-pptxContentTopPt
+			underFigure := plain && last.Figure != nil && last.Figure2 == nil && last.Table == nil && len(last.Stack) == 0 && len(last.Facts) == 0 &&
+				pptxPackedTableHeight(&table)+pptxMinPackedFigureH <= pptxContentBotPt-pptxContentTopPt
+			if underCards || underFigure {
 				packed := table
 				if last.Table == nil && len(last.Facts) == 0 {
 					last.Table = &packed
@@ -558,8 +636,14 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 				continue
 			}
 		}
+		// A table cut over several slides shares its rows evenly (15 rows
+		// read 8 + 7, not 12 + 3), up to the slide cap.
+		perSlide := pptxTableRowsPerSlide
+		if needed := (len(rows) + perSlide - 1) / perSlide; needed > 1 && needed <= pptxMaxTableSlidesPerTable {
+			perSlide = (len(rows) + needed - 1) / needed
+		}
 		tableSlides := 0
-		for start := 0; start < len(rows) || start == 0; start += pptxTableRowsPerSlide {
+		for start := 0; start < len(rows) || start == 0; start += perSlide {
 			if tableSlides == pptxMaxTableSlidesPerTable {
 				// start > 0 here: the cap is per table, so a table that is
 				// cut always has rows left.
@@ -567,7 +651,7 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 				last.Scope = strings.TrimSpace(last.Scope + " " + pptxTableRestSentence(table, len(rows)-start))
 				break
 			}
-			end := min(start+pptxTableRowsPerSlide, len(rows))
+			end := min(start+perSlide, len(rows))
 			part := table
 			part.Rows = rows[start:end]
 			if table.Tones != nil {
@@ -586,38 +670,44 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 		}
 	}
 	if len(slides) == 0 {
-		slide := next()
 		switch {
 		case len(block.Lines) > 0 && len(block.Points) == 0:
-			slide.LinesHeading = "NOTES"
-			slide.Lines = block.Lines[:min(len(block.Lines), pptxMaxLines)]
-			slides = append(slides, slide)
+			notesSlides(block.Lines)
 			return slides
 		case len(block.Lines)+len(block.Points) == 0:
+			slide := next()
 			slide.Lines = []string{"This block has nothing to show for the run."}
-			slides = append(slides, slide)
-			return slides
+			return append(slides, slide)
 		}
-		// Only KEY POINTS and caveats: a card of them.
+		// Only KEY POINTS and caveats: a card of them when they fit, else
+		// a card of the points (those past the card in the speaker notes,
+		// counted) and the caveats on NOTES slides.
+		slide := next()
 		slide.LinesHeading = "KEY POINTS"
+		var points []string
 		for _, point := range block.Points {
-			slide.Lines = append(slide.Lines, pptxPointText(point))
+			points = append(points, pptxPointText(point))
 		}
-		slide.Lines = append(slide.Lines, block.Lines...)
-		if len(slide.Lines) > pptxMaxLines {
-			for _, line := range slide.Lines[pptxMaxLines:] {
-				slide.Notes = append(slide.Notes, line)
-			}
-			slide.Lines = slide.Lines[:pptxMaxLines]
+		if len(points)+len(block.Lines) <= pptxMaxLines {
+			slide.Lines = append(points, block.Lines...)
+			return append(slides, slide)
 		}
-		return append(slides, slide)
+		slide.Lines = points
+		if len(points) > pptxMaxLines {
+			keep := pptxMaxLines - 1
+			slide.Notes = append(slide.Notes, points[keep:]...)
+			slide.Lines = append(points[:keep:keep], pptxCount(len(points)-keep, "more key point is", "more key points are")+" in the speaker notes.")
+		}
+		slides = append(slides, slide)
+		notesSlides(block.Lines)
+		return slides
 	}
 	// A section's notes are its caveats (selection not applied, a sample
 	// read, a read failure): they join the first slide's KEY POINTS when
 	// everything fits there, and otherwise follow its figures and tables on
-	// a slide of their own rather than being dropped.
+	// NOTES slides of their own rather than being dropped.
 	var caveats []pptxPoint
-	for _, line := range block.Lines[:min(len(block.Lines), pptxMaxLines)] {
+	for _, line := range block.Lines {
 		caveats = append(caveats, pptxPoint{Text: line})
 	}
 	combined := append(append([]pptxPoint(nil), block.Points...), caveats...)
@@ -633,12 +723,7 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 			slides[0].Notes = append(slides[0].Notes, pptxPointText(point))
 		}
 	}
-	if len(caveats) > 0 {
-		slide := next()
-		slide.LinesHeading = "NOTES"
-		slide.Lines = block.Lines[:min(len(block.Lines), pptxMaxLines)]
-		slides = append(slides, slide)
-	}
+	notesSlides(block.Lines)
 	return slides
 }
 

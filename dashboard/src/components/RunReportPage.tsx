@@ -244,6 +244,9 @@ function sharedVerdictFrom(current: ReportAnnotations, saved: ReportAnnotations)
   }
 }
 
+/** The verdict revision a draft started before any verdict was saved expects. */
+const ZERO_VERDICT_REVISION = '0001-01-01T00:00:00Z'
+
 function reviewDrawerLabel(canEdit: boolean): string {
   return canEdit ? 'Review & sign-off' : 'Commentary & notes'
 }
@@ -458,6 +461,11 @@ export default function RunReportPage({
   const verdictBaselineRef = useRef(verdictBaseline)
   const verdictDirtyRef = useRef(false)
   const verdictRevisionRef = useRef(0)
+  // The verdict revision (verdict_updated_at) the drawer's draft started from;
+  // a save expects it, so a draft made stale by a save elsewhere (the builder,
+  // another audience) conflicts instead of overwriting that save.
+  const verdictDraftOriginRef = useRef<string | undefined>(undefined)
+  const annotationsRef = useRef<ReportAnnotations | null>(null)
   const annotationRequestGenerationRef = useRef(0)
   const annotationSaveGenerationRef = useRef(0)
   const verdictSaveTailRef = useRef<Promise<void>>(Promise.resolve())
@@ -470,6 +478,7 @@ export default function RunReportPage({
   archiveReportRef.current = archiveModel.archiveReport
   verdictDraftRef.current = verdictDraft
   verdictBaselineRef.current = verdictBaseline
+  annotationsRef.current = annotations
   const verdictDirty = verdictDraft.status !== verdictBaseline.status || verdictDraft.explanation !== verdictBaseline.explanation
   verdictDirtyRef.current = verdictDirty
   const [baselineTest, setBaselineTest] = useState<TestSummary | null>(null)
@@ -513,12 +522,14 @@ export default function RunReportPage({
     setAnnotations(null)
     setVerdictBaseline(next)
     setVerdictDraft(next)
+    verdictDraftOriginRef.current = undefined
   }, [activeLens, testId])
 
   useEffect(() => {
     const next = verdictDraftFrom(archiveModel.archiveReport, annotations)
     setVerdictBaseline(current => current.status === next.status && current.explanation === next.explanation ? current : next)
     if (!verdictDirtyRef.current) {
+      verdictDraftOriginRef.current = annotations?.verdict_updated_at
       setVerdictDraft(current => current.status === next.status && current.explanation === next.explanation ? current : next)
     }
   }, [annotations, archiveModel.archiveReport])
@@ -1260,6 +1271,10 @@ export default function RunReportPage({
     const requestLens = activeLens
     const requestTestID = testId
     const requestRevision = verdictRevisionRef.current
+    // A draft started before any verdict was saved expects none: the zero
+    // time conflicts with a verdict saved since (the server skips the check
+    // only when none exists).
+    const expectedVerdictRevision = verdictDraftOriginRef.current || ZERO_VERDICT_REVISION
     const saveKey = JSON.stringify([requestTestID, requestLens, status, explanation, current.updated_at || ''])
     if (activeVerdictSaveRef.current?.key === saveKey) {
       return activeVerdictSaveRef.current.promise
@@ -1286,7 +1301,7 @@ export default function RunReportPage({
               verdict_explanation: explanation,
               // The verdict is shared by every audience; a change made from
               // another audience since this one loaded must not be reverted.
-              expected_verdict_updated_at: current.verdict_updated_at,
+              expected_verdict_updated_at: expectedVerdictRevision,
               findings: latest.findings || [],
               // Resent as loaded: the narrative keeps the population it was written for.
               narrative_population: latest.narrative_population,
@@ -1302,6 +1317,8 @@ export default function RunReportPage({
           const savedDraft = verdictDraftFrom(archiveModel.archiveReport, response.annotations)
           setAnnotations(response.annotations)
           setVerdictBaseline(savedDraft)
+          // Edits typed during the save continue from the revision just saved.
+          verdictDraftOriginRef.current = response.annotations.verdict_updated_at
           if (verdictRevisionRef.current === requestRevision) setVerdictDraft(savedDraft)
         }
         return true
@@ -1322,18 +1339,26 @@ export default function RunReportPage({
     return savePromise
   }, [activeLens, annotationPopulation, annotations, api, archiveModel.archiveReport, testId])
 
-  const updateVerdictStatus = useCallback((status: string) => {
-    verdictRevisionRef.current += 1
-    setVerdictDraft(current => ({ ...current, status }))
+  // The first edit of a clean draft starts it from the verdict revision on the page.
+  const startVerdictDraft = useCallback(() => {
+    if (!verdictDirtyRef.current) verdictDraftOriginRef.current = annotationsRef.current?.verdict_updated_at
   }, [])
 
+  const updateVerdictStatus = useCallback((status: string) => {
+    startVerdictDraft()
+    verdictRevisionRef.current += 1
+    setVerdictDraft(current => ({ ...current, status }))
+  }, [startVerdictDraft])
+
   const updateVerdictExplanation = useCallback((explanation: string) => {
+    startVerdictDraft()
     verdictRevisionRef.current += 1
     setVerdictDraft(current => ({ ...current, explanation }))
-  }, [])
+  }, [startVerdictDraft])
 
   const discardVerdictDraft = useCallback(() => {
     verdictRevisionRef.current += 1
+    verdictDraftOriginRef.current = annotationsRef.current?.verdict_updated_at
     setVerdictDraft(verdictBaselineRef.current)
   }, [])
 
@@ -3060,12 +3085,13 @@ export default function RunReportPage({
                 <p className="run-report-muted">No commentary yet.</p>
               )}
               {canSaveReport && <div className="run-report-commentary-actions">
-                {/* The builder opens over the page on this audience's commentary; an unsaved assessment stays in this drawer's draft. */}
+                {/* The builder opens over the page on this audience's commentary; an unsaved assessment or annotation is discarded first (after the prompt). */}
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={async () => {
-                    if (annotationDraftDirty && !(await confirmAction('Discard the unsaved timeline annotation and open the commentary editor?', { title: 'Discard changes', confirmLabel: 'Discard', destructive: true }))) return
+                    if ((annotationDraftDirty || verdictDirty) && !(await confirmAction('Discard the unsaved assessment or timeline annotation and open the commentary editor?', { title: 'Discard changes', confirmLabel: 'Discard', destructive: true }))) return
+                    if (verdictDirty) discardVerdictDraft()
                     setAnnotationDraftDirty(false)
                     setAnnotationsBusy(false)
                     setShowReview(false)
@@ -3105,6 +3131,7 @@ export default function RunReportPage({
             liveBlocks={builderLiveBlocks}
             getContext={blockContext}
             canSave={canSaveReport}
+            canEditAssessment={canPublishConfluence}
             onAnnotationsSaved={(saved, profile) => {
               if (activeLensRef.current !== activeLens || testIDRef.current !== testId) return
               // The page shows its own audience's commentary.

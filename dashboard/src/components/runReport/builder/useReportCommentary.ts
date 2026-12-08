@@ -156,9 +156,14 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     // Another audience's (or run's) save is waited for, then this one is sent.
     if (inflight.current) return inflight.current.key === key ? inflight.current.promise : inflight.current.promise.then(() => saveRef.current(), () => saveRef.current())
     const loaded = loadedRef.current
-    if (!canSave || !loaded || !profile) return Promise.resolve(false)
-    // Never send one audience's commentary as another's.
-    if (loadedKeyRef.current !== key) return Promise.resolve(false)
+    if (!canSave || !profile) return Promise.resolve(false)
+    // Never send one audience's commentary as another's. A save chained
+    // behind another audience's can run before this audience has loaded:
+    // say it was not sent rather than fail silently.
+    if (!loaded || loadedKeyRef.current !== key) {
+      setError('The commentary was not saved: this audience\'s commentary has not loaded yet. Save again once it has loaded.')
+      return Promise.resolve(false)
+    }
     const requestProfile = profile
     const request = generation.current
     setSaving(true)

@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -302,7 +303,7 @@ func exerciseReportAutoOutputDeferAndRefresh(t *testing.T, s *SQLiteStore) {
 	if got := first(); got != "defer-a" {
 		t.Fatalf("head of the queue = %s, want defer-a", got)
 	}
-	if err := s.DeferReportAutoOutputs("defer-a", 0); err != nil {
+	if err := s.DeferReportAutoOutputs("defer-a", 0, 24*time.Hour, "manifest unreadable"); err != nil {
 		t.Fatal(err)
 	}
 	if got := first(); got != "defer-b" {
@@ -320,7 +321,7 @@ func exerciseReportAutoOutputDeferAndRefresh(t *testing.T, s *SQLiteStore) {
 	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET updated_at = ? WHERE test_id = ?`, heldAt, "defer-b"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeferReportAutoOutputs("defer-b", 0); err != nil {
+	if err := s.DeferReportAutoOutputs("defer-b", 0, 24*time.Hour, "manifest unreadable"); err != nil {
 		t.Fatal(err)
 	}
 	if row := reportAutoOutputKeys(t, s, "defer-b")["t-doc/docx"]; row.UpdatedAt.After(heldAt.Add(time.Second)) {
@@ -354,6 +355,106 @@ func exerciseReportAutoOutputDeferAndRefresh(t *testing.T, s *SQLiteStore) {
 	}
 }
 
+// exerciseReportAutoOutputDeferralIsBounded (round 3 #1): a deferred run is
+// not listed (or claimed) again before its delay; a deferral queues a failed
+// row and a stale claim with attempts left again, with the reason, without
+// counting an attempt, and leaves a stale last claim to the sweep; once the
+// rows were queued maxAge ago a deferral ends every row that is not held
+// (the stale last claim included) failed with no attempt left, and a live
+// claim is never touched.
+func exerciseReportAutoOutputDeferralIsBounded(t *testing.T, s *SQLiteStore) {
+	t.Helper()
+	seedReportAutoOutputRun(t, s, "auto-bound", "bound-run", map[string]string{"t-on": reportAutoTemplateOn, "t-doc": reportAutoTemplateDocOnly})
+	if err := s.SaveRunArchive(sampleReportAutoOutputArchive("bound-run")); err != nil {
+		t.Fatal(err)
+	}
+	listed := func() []ReportAutoOutput {
+		t.Helper()
+		pending, err := s.ListPendingReportAutoOutputs(100, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pending
+	}
+	before := time.Now().UTC()
+	if err := s.DeferReportAutoOutputs("bound-run", time.Hour, 24*time.Hour, "manifest unreadable"); err != nil {
+		t.Fatal(err)
+	}
+	if pending := listed(); len(pending) != 0 {
+		t.Fatalf("a deferred run was listed again before its delay: %+v", pending)
+	}
+	if _, claimed, err := s.ClaimReportAutoOutput("bound-run", "t-doc", "docx", 0); err != nil || claimed {
+		t.Fatalf("a deferred row was claimed before its delay (%v, %v)", claimed, err)
+	}
+	for key, row := range reportAutoOutputKeys(t, s, "bound-run") {
+		if row.Status != ReportAutoOutputQueued || row.Attempts != 0 || !strings.Contains(row.Error, "manifest unreadable") || row.UpdatedAt.Before(before.Add(59*time.Minute)) {
+			t.Fatalf("deferred row %s = %+v", key, row)
+		}
+	}
+	// Due again: html fails once, pdf goes stale on its last attempt, the
+	// confluence claim goes stale on its first.
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET updated_at = ? WHERE test_id = ?`, time.Now().UTC().Add(-time.Minute), "bound-run"); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed, err := s.ClaimReportAutoOutput("bound-run", "t-on", "html", 0); err != nil || !claimed {
+		t.Fatalf("claim html = %v, %v", claimed, err)
+	}
+	if err := s.FinishReportAutoOutput("bound-run", "t-on", "html", 1, ReportAutoOutputFailed, "", "transient"); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"pdf", "confluence"} {
+		if _, claimed, err := s.ClaimReportAutoOutput("bound-run", "t-on", format, 0); err != nil || !claimed {
+			t.Fatalf("claim %s = %v, %v", format, claimed, err)
+		}
+	}
+	staleAt := time.Now().UTC().Add(-time.Hour)
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET attempts = ?, updated_at = ? WHERE test_id = ? AND format = 'pdf'`, ReportAutoOutputMaxAttempts, staleAt, "bound-run"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET updated_at = ? WHERE test_id = ? AND format = 'confluence'`, staleAt, "bound-run"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeferReportAutoOutputs("bound-run", 0, 24*time.Hour, "manifest unreadable"); err != nil {
+		t.Fatal(err)
+	}
+	rows := reportAutoOutputKeys(t, s, "bound-run")
+	if row := rows["t-on/html"]; row.Status != ReportAutoOutputQueued || row.Attempts != 1 {
+		t.Fatalf("a failed row was not queued again: %+v", row)
+	}
+	if row := rows["t-on/confluence"]; row.Status != ReportAutoOutputQueued || row.Attempts != 1 {
+		t.Fatalf("a stale claim with attempts left was not queued again: %+v", row)
+	}
+	if row := rows["t-on/pdf"]; row.Status != ReportAutoOutputGenerating || row.Attempts != ReportAutoOutputMaxAttempts || row.UpdatedAt.After(staleAt.Add(time.Second)) {
+		t.Fatalf("a deferral touched a stale last claim: %+v", row)
+	}
+	// docx is held by a live claim from here on.
+	if _, claimed, err := s.ClaimReportAutoOutput("bound-run", "t-doc", "docx", 0); err != nil || !claimed {
+		t.Fatalf("claim docx = %v, %v", claimed, err)
+	}
+	// The bound: rows queued more than maxAge ago end.
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET created_at = ? WHERE test_id = ?`, time.Now().UTC().Add(-25*time.Hour), "bound-run"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeferReportAutoOutputs("bound-run", time.Hour, 24*time.Hour, "manifest unreadable"); err != nil {
+		t.Fatal(err)
+	}
+	rows = reportAutoOutputKeys(t, s, "bound-run")
+	for _, key := range []string{"t-on/html", "t-on/pdf", "t-on/confluence"} {
+		row := rows[key]
+		if row.Status != ReportAutoOutputFailed || row.Attempts != ReportAutoOutputMaxAttempts || !strings.Contains(row.Error, "gave up") || !strings.Contains(row.Error, "24 hours") || !strings.Contains(row.Error, "manifest unreadable") {
+			t.Fatalf("row %s did not end at the bound: %+v", key, row)
+		}
+	}
+	if row := rows["t-doc/docx"]; row.Status != ReportAutoOutputGenerating || row.Attempts != 1 {
+		t.Fatalf("the bound ended a live claim: %+v", row)
+	}
+	for _, row := range listed() {
+		if row.TestID == "bound-run" {
+			t.Fatalf("an ended row is still listed: %+v", row)
+		}
+	}
+}
+
 // exerciseReportAutoOutputsDeletedWithRun: rows go with their run.
 func exerciseReportAutoOutputsDeletedWithRun(t *testing.T, s *SQLiteStore) {
 	t.Helper()
@@ -384,6 +485,10 @@ func TestReportAutoOutputRetriesAreBounded(t *testing.T) {
 
 func TestReportAutoOutputDeferAndRefresh(t *testing.T) {
 	exerciseReportAutoOutputDeferAndRefresh(t, openReportDefinitionStore(t))
+}
+
+func TestReportAutoOutputDeferralIsBounded(t *testing.T) {
+	exerciseReportAutoOutputDeferralIsBounded(t, openReportDefinitionStore(t))
 }
 
 func TestReportAutoOutputsDeletedWithRun(t *testing.T) {

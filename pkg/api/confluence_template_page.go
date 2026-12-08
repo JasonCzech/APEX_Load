@@ -2,12 +2,16 @@ package api
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"html"
+	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jasonczech/apexload/pkg/storage"
 	xhtml "golang.org/x/net/html"
 )
 
@@ -157,4 +161,53 @@ func confluenceStorageCellSpans(n *xhtml.Node, tag string) string {
 		}
 	}
 	return out
+}
+
+// reportAutoConfluencePageLookup finds a template page by its title on one
+// connection: its link, or found false when no page of that title is under
+// the connection's parent. A variable so tests can stand in for Confluence.
+var reportAutoConfluencePageLookup = func(ctx context.Context, s *Server, c *storage.ConfluenceConnection, title string) (string, bool, error) {
+	client, err := s.confluenceHTTPClient(c)
+	if err != nil {
+		return "", false, err
+	}
+	token, err := s.confluenceToken(ctx, c)
+	if err != nil {
+		return "", false, err
+	}
+	page, err := findConfluenceRunPage(ctx, client, c, token, title)
+	if err != nil || page == nil || page.ID == "" {
+		return "", false, err
+	}
+	return c.SiteURL + "/wiki/spaces/" + url.PathEscape(c.SpaceID) + "/pages/" + url.PathEscape(page.ID), true, nil
+}
+
+// findReportAutoConfluencePages looks a template's run-end page up by the
+// title a row kept, on every destination of the run's project (a claim that
+// went stale on its last attempt may have published it). found says the page
+// is on every destination; an error is a lookup that failed, so whether the
+// page was published is unknown.
+func (s *Server) findReportAutoConfluencePages(ctx context.Context, projectID, title string) ([]string, bool, error) {
+	destinations, err := s.reportAutoConfluenceDestinations(projectID)
+	if err != nil || len(destinations) == 0 {
+		return nil, false, err
+	}
+	links := make([]string, 0, len(destinations))
+	found := true
+	var failures []error
+	for _, c := range destinations {
+		link, ok, err := reportAutoConfluencePageLookup(ctx, s, c, title)
+		switch {
+		case err != nil:
+			failures = append(failures, fmt.Errorf("%s: %w", c.Name, err))
+		case ok:
+			links = append(links, link)
+		default:
+			found = false
+		}
+	}
+	if len(failures) > 0 {
+		return links, false, errors.Join(failures...)
+	}
+	return links, found, nil
 }

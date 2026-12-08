@@ -143,6 +143,8 @@ summary or root cause, and each section comment beside the section that holds
 it. When **Commentary for** names another audience than the report's base, its
 fields are listed together, since this report does not print them; **Build this
 report for** that audience switches the base and keeps the blocks.
+Only someone who may sign off the run changes the assessment; other editors see
+it read-only in the builder, as in the review drawer.
 Commentary that no block in the outline prints is listed under **Commentary no
 shown block prints**; it is still saved with the audience's commentary and
 printed by the standard export of that audience. Commentary is saved through
@@ -335,10 +337,15 @@ error is recorded on the row. Rendering a file or publishing a page is limited
 to five minutes, and storing the rendered files in the archive (a new archive
 version) has its own, longer limit. A controller keeps its claim on a row while
 it works; if it stops mid-attempt, another controller takes the row over after
-15 minutes, and a last attempt whose file already reached the archive completes
-instead of failing. A run whose reports cannot be processed at all (for
-example, its archive cannot be read) is retried later without using an
-attempt and does not hold up other runs. A row is abandoned,
+15 minutes, and a last attempt whose file already reached the archive (or whose
+Confluence page is found under the title the row kept) completes instead of
+failing; when that cannot be checked, the row fails with the reason. A run
+whose reports cannot be processed at all (for example, its archive manifest
+cannot be read) does not hold up other runs and uses no attempt: its rows stay
+queued, with the error `waiting to retry: <reason>`, and are tried again after
+a minute, then after as long as they have been queued, at most an hour apart.
+Rows queued more than 24 hours ago that still cannot be processed fail with
+the reason (`gave up: ...`) and are not retried. A row is abandoned,
 with the reason recorded, when its template was deleted or belongs to another
 project, can no longer be read, or no longer generates that format (or
 Confluence) at run end, or when retention has removed the run's archive.
@@ -380,9 +387,13 @@ The dashboard captures within the same limits (`REPORT_LIMITS` in
 chart too large to capture is refused with a message saying how to narrow it.
 
 Each controller composes at most two reports at once, and each user one at a
-time; the GET report routes take the same slots for a PowerPoint and for any
-document rendered from a definition (HTML, PDF, Word or CSV, since those read
-the archived series), and a run-end PowerPoint takes them too. A request beyond that is refused with 429 and `Retry-After: 5`, and
+time; the GET report routes take the same slots for a PowerPoint and for a
+document rendered from a definition that places a card reading the archived
+series (network phases, infrastructure over time, load impact or the latency
+distribution; HTML, PDF, Word or CSV), and a run-end PowerPoint takes them too.
+A built-in definition renders as its profile and takes no slot.
+`apexctl report export` waits out a 429 and retries (honouring `Retry-After`)
+within its five-minute limit. A request beyond that is refused with 429 and `Retry-After: 5`, and
 the builder offers **Try again** once the wait is over. Chromium gets 60 seconds
 to print a PDF (loading has its own 30 seconds); after that the print is
 abandoned.

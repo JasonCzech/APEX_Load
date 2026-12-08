@@ -9,6 +9,10 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/opentype"
 )
 
 // pptxStressSlides is a deck of the layout's hard cases: a long report and
@@ -158,7 +162,8 @@ func TestPPTXStressDeckFits(t *testing.T) {
 	}
 	// Every table cell fits its column at its size and line budget.
 	table := byTitle["A very long block title that keeps going well past what fits on one line of the slide header at full size"].Table
-	if table == nil || len(table.Rows) != pptxTableRowsPerSlide || len(table.Columns) != pptxMaxTableColumns {
+	// 30 rows share three slides evenly.
+	if table == nil || len(table.Rows) != 10 || len(table.Columns) != pptxMaxTableColumns {
 		t.Fatalf("table = %+v", table)
 	}
 	widths := pptxColumnWidths(table, len(table.Columns), pptxFullW, 7.5)
@@ -311,5 +316,171 @@ func TestPPTXTableStyle(t *testing.T) {
 	long := regexp.MustCompile(`<a:t>(long-name-[^<]*)</a:t>`).FindStringSubmatch(body)
 	if long == nil || !strings.HasSuffix(long[1], "…") || utf8.RuneCountInString(long[1]) >= 400 {
 		t.Fatalf("long cell = %v", long)
+	}
+}
+
+// TestPPTXWideGlyphWidths: CJK and emoji are measured a full em wide, so a
+// CJK title that looks short by its rune count still shrinks and is cut
+// to its box; Latin text measures as before.
+func TestPPTXWideGlyphWidths(t *testing.T) {
+	latin := strings.Repeat("abcdefghij", 4)
+	if got := pptxTextUnits(latin, pptxBoldCharEm); got != 40 {
+		t.Fatalf("Latin units = %v", got)
+	}
+	if lines := pptxLines(strings.Repeat("性能測試報告結果分析", 4), pptxFullW, 27, pptxBoldCharEm); lines < 2 {
+		t.Fatalf("40 CJK characters at 27 pt fit %d line", lines)
+	}
+	cjk := strings.Repeat("性能測試報告結果分析", 6)
+	title, size := pptxFitText(cjk, pptxFullW, 1, pptxBoldCharEm, 27, 24, 21, 18)
+	if float64(utf8.RuneCountInString(title))*size > pptxFullW {
+		t.Fatalf("CJK title %q at %v pt runs past its box", title, size)
+	}
+	if !strings.HasSuffix(title, "…") || size != 18 {
+		t.Fatalf("CJK title = %q at %v pt", title, size)
+	}
+	// Joiners, variation selectors and combining marks take no width.
+	if got := pptxTextUnits("👩‍💻️", pptxCharEm); got != 2/pptxCharEm {
+		t.Fatalf("emoji sequence units = %v", got)
+	}
+	if got := pptxTruncateUnits("表表表表表", 4, pptxCharEm); got != "表…" {
+		t.Fatalf("CJK cut = %q", got)
+	}
+	// A CJK column is wider than a Latin column of the same rune count.
+	table := pptxTable{Columns: []string{"Name", "Other"}, Rows: [][]string{{"性能測試報告", "abcdef"}}}
+	widths := pptxColumnWidths(&table, 2, pptxFullW, 9.5)
+	if widths[0] <= widths[1] {
+		t.Fatalf("widths = %v", widths)
+	}
+}
+
+// TestPPTXCaveatsAreNeverDropped: caveats past a slide's fourteen continue
+// on further NOTES slides, whether the block has figures, only caveats, or
+// KEY POINTS as well.
+func TestPPTXCaveatsAreNeverDropped(t *testing.T) {
+	var lines []string
+	for index := range 20 {
+		lines = append(lines, "Caveat "+strconv.Itoa(index)+": the selection is not applied to this section's archived intervals.")
+	}
+	collect := func(slides []pptxSlide) string {
+		var shown []string
+		for _, slide := range slides {
+			if slide.LinesHeading == "NOTES" {
+				shown = append(shown, slide.Lines...)
+			}
+			for _, point := range slide.Points {
+				shown = append(shown, point.Text)
+			}
+		}
+		return strings.Join(shown, "|")
+	}
+	want := strings.Join(lines, "|")
+	figure := reportDocumentChart{ID: "a", Width: 10, Height: 5, PNG: []byte("x")}
+	withFigure := pptxSlidesForBlock(pptxBlock{Title: "Graphs", Server: true, Figures: []reportDocumentChart{figure}, Lines: lines})
+	if got := collect(withFigure); got != want || len(withFigure) != 3 || withFigure[2].Title != "Graphs (continued)" {
+		t.Fatalf("with a figure: %d slides, caveats %q", len(withFigure), got)
+	}
+	only := pptxSlidesForBlock(pptxBlock{Title: "Notes", Server: true, Lines: lines})
+	if got := collect(only); got != want || len(only) != 2 || len(only[0].Lines) != pptxMaxLines {
+		t.Fatalf("only caveats: %d slides, caveats %q", len(only), got)
+	}
+	mixed := pptxSlidesForBlock(pptxBlock{Title: "Mixed", Server: true, Points: []pptxPoint{{Label: "A", Text: "1"}}, Lines: lines})
+	if got := collect(mixed); got != want || mixed[0].LinesHeading != "KEY POINTS" || mixed[0].Lines[0] != "A — 1" {
+		t.Fatalf("points and caveats: %+v", mixed)
+	}
+	// More than fourteen points: the card says how many are in the notes.
+	var points []pptxPoint
+	for index := range 20 {
+		points = append(points, pptxPoint{Text: "Point " + strconv.Itoa(index)})
+	}
+	many := pptxSlidesForBlock(pptxBlock{Title: "Points", Server: true, Points: points, Lines: lines[:1]})
+	if len(many[0].Lines) != pptxMaxLines || many[0].Lines[pptxMaxLines-1] != "7 more key points are in the speaker notes." || !strings.Contains(strings.Join(many[0].Notes, "|"), "Point 19") {
+		t.Fatalf("many points: %+v", many[0])
+	}
+}
+
+// TestPPTXFigureSlideLayouts: findings never ride on a figure slide (the
+// figure would hide them); a short table shares a single figure's slide,
+// drawn under it.
+func TestPPTXFigureSlideLayouts(t *testing.T) {
+	figure := reportDocumentChart{ID: "a", Width: 1200, Height: 480, PNG: []byte("x")}
+	finding := pptxFinding{Key: "F-1", Title: "Slow", Severity: "major", Tone: "bad"}
+	slides := pptxSlidesForBlock(pptxBlock{Title: "Anatomy", Server: true, Figures: []reportDocumentChart{figure}, Findings: []pptxFinding{finding}})
+	if len(slides) != 2 || len(slides[0].Findings) != 0 || len(slides[1].Findings) != 1 {
+		t.Fatalf("findings with a figure: %+v", slides)
+	}
+	rows := make([][]string, 6)
+	for index := range rows {
+		rows[index] = []string{"p" + strconv.Itoa(index), "1"}
+	}
+	table := pptxTable{Columns: []string{"Percentile", "Latency (ms)"}, Numeric: []bool{false, true}, Rows: rows, Pack: true}
+	slides = pptxSlidesForBlock(pptxBlock{Title: "Latency", Server: true, Figures: []reportDocumentChart{figure}, Tables: []pptxTable{table}})
+	if len(slides) != 1 || slides[0].Figure == nil || slides[0].Table == nil {
+		t.Fatalf("figure and short table: %d slides", len(slides))
+	}
+	body := pptxSlideXML(slides[0], "rId2", 3)
+	picture := regexp.MustCompile(`<p:pic>.*?<a:off x="\d+" y="(\d+)"/><a:ext cx="\d+" cy="(\d+)"/>`).FindStringSubmatch(body)
+	frame := regexp.MustCompile(`<p:graphicFrame>.*?<a:off x="\d+" y="(\d+)"/>`).FindStringSubmatch(body)
+	if picture == nil || frame == nil {
+		t.Fatal("the slide lacks its figure or table")
+	}
+	top, _ := strconv.Atoi(picture[1])
+	height, _ := strconv.Atoi(picture[2])
+	tableTop, _ := strconv.Atoi(frame[1])
+	if tableTop < top+height || tableTop+pptxEMU(pptxPackedTableHeight(&table)) > pptxEMU(pptxContentBotPt+pptxStackGap) {
+		t.Fatalf("table at %d overlaps the figure (%d + %d) or runs off", tableTop, top, height)
+	}
+	// A long table still gets its own slides.
+	long := table
+	long.Rows = append(append([][]string(nil), rows...), rows...)
+	if slides := pptxSlidesForBlock(pptxBlock{Title: "Latency", Server: true, Figures: []reportDocumentChart{figure}, Tables: []pptxTable{long}}); len(slides) != 2 {
+		t.Fatalf("figure and long table: %d slides", len(slides))
+	}
+}
+
+// TestChartLegendStaysClearOfTheTitle: many or long series labels are
+// shortened, then give way to "+N more", never running left of the bound.
+func TestChartLegendStaysClearOfTheTitle(t *testing.T) {
+	parsed, err := opentype.Parse(goregular.TTF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	face, err := opentype.NewFace(parsed, &opentype.FaceOptions{Size: 12, DPI: 144, Hinting: font.HintingFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer face.Close()
+	right := (reportChartWidth - 24) * 2
+	left := right / 2
+	var series []reportChartSeries
+	for index := range 9 {
+		series = append(series, reportChartSeries{Label: "Generator pod number " + strconv.Itoa(index) + " memory"})
+	}
+	entries := reportChartLegendLayoutWithin(series, left, right, face)
+	shown, more := 0, ""
+	for _, entry := range entries {
+		if entry.Hidden {
+			continue
+		}
+		if entry.LabelX < left || (entry.SwatchX >= 0 && entry.SwatchX < left) {
+			t.Fatalf("entry runs past the left bound: %+v", entry)
+		}
+		if entry.SwatchX < 0 {
+			more = entry.Label
+		} else {
+			shown++
+		}
+	}
+	if shown == 0 || shown == len(series) || more != "+"+strconv.Itoa(len(series)-shown)+" more" {
+		t.Fatalf("shown %d, more %q: %+v", shown, more, entries)
+	}
+	// Two long labels are shortened rather than dropped.
+	two := []reportChartSeries{{Label: strings.Repeat("Process memory ", 4)}, {Label: strings.Repeat("Free memory ", 4)}}
+	for _, entry := range reportChartLegendLayoutWithin(two, right-500, right, face) {
+		if entry.Hidden || entry.SwatchX < right-500 || !strings.HasSuffix(entry.Label, "…") {
+			t.Fatalf("two long labels: %+v", entry)
+		}
+	}
+	if _, err := rasterizeReportCharts([]reportDocumentChartSpec{{ID: "c", Title: "A long chart title that takes room", Unit: "MB", Height: reportChartHeight, Series: series}}); err != nil {
+		t.Fatal(err)
 	}
 }

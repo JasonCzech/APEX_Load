@@ -531,11 +531,12 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, scopeErr)
 		return
 	}
-	// A deck, and any document rendered from a definition (which reads the
-	// archive series and draws charts), takes its compose slots before any
-	// expensive work (reading, scoping, series, enrichment), so a refused
-	// request does none of it.
-	if reportRenderNeedsComposeSlots(queryFormat(r), hasDefinition) {
+	// A deck, and a document rendered from a definition that places a
+	// section reading the archive series, takes its compose slots before
+	// any expensive work (reading, scoping, series, enrichment), so a
+	// refused request does none of it. This route answers html with the
+	// JSON report, so only the formats it attaches series for count.
+	if reportRenderNeedsComposeSlots(queryFormat(r), hasDefinition, definitionProfile, reportArchiveRouteSeriesFormats...) {
 		releaseSlots, ok := s.acquireReportRenderSlots(w, r)
 		if !ok {
 			return
@@ -581,7 +582,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 	format := queryFormat(r)
 	// A definition's dashboard-only cards render from archive series the
 	// report does not carry (EX6); only document formats read them.
-	if hasDefinition && (format == "csv" || format == "pdf" || format == "docx" || format == "pptx") {
+	if hasDefinition && reportFormatIn(format, reportArchiveRouteSeriesFormats) {
 		s.attachReportServerSeries(r.Context(), record, report, definitionProfile)
 	}
 	switch format {
@@ -1197,9 +1198,10 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, scopeErr)
 		return
 	}
-	// A definition render reads the archive series: it takes the compose
-	// slots before any of that work, as the archive report route does.
-	if reportRenderNeedsComposeSlots("html", hasDefinition) {
+	// A definition render that places a series section reads the archive
+	// series: it takes the compose slots before any of that work, as the
+	// archive report route does.
+	if reportRenderNeedsComposeSlots("html", hasDefinition, definitionProfile, "html") {
 		releaseSlots, ok := s.acquireReportRenderSlots(w, r)
 		if !ok {
 			return

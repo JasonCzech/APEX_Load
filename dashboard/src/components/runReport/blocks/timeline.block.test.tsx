@@ -172,6 +172,20 @@ describe('timeline block', () => {
     expect(section.scope).not.toContain('Clock time')
   })
 
+  it('names the clock axis zone at the run\'s origin, not at capture time', async () => {
+    // No run start: the page's control names the zone at the scope origin (winter, EST) even when captured in summer.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-07-01T12:00:00Z') })
+    try {
+      const ctx = context({ timeAxis: 'clock', timeZone: 'America/New_York', runStartMs: undefined, scopeOriginMs: Date.parse('2026-01-12T20:00:00Z') })
+      const view: TimelineBlockView = { graphs: ['p95'] }
+      await stage(ctx, view)
+      const snapshot = await snapshotTimeline(ctx, view, container, { capture: fakeCapture, pageTimeAxis: true })
+      expect(snapshot.scope).toMatch(/Clock time \(EST\)$/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('drops a lane this version does not have, with a note', async () => {
     const ctx = context()
     const view: TimelineBlockView = { graphs: ['vusers', 'retired-lane'] }

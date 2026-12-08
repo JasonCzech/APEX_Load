@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -78,13 +79,77 @@ func pptxCharsPerLine(width, size, em float64) int {
 	return max(1, int(width/(size*em)))
 }
 
+// pptxWideRune says a rune is set about a full em wide: East Asian wide
+// and fullwidth characters and emoji.
+func pptxWideRune(r rune) bool {
+	switch {
+	case r < 0x1100:
+		return false
+	case r <= 0x115F, r == 0x2329, r == 0x232A:
+		return true
+	case r >= 0x2600 && r <= 0x27BF:
+		// Miscellaneous symbols and dingbats: emoji presentation.
+		return true
+	case r >= 0x2E80 && r <= 0xA4CF && r != 0x303F:
+		return true
+	case r >= 0xAC00 && r <= 0xD7A3, r >= 0xF900 && r <= 0xFAFF, r >= 0xFE30 && r <= 0xFE4F:
+		return true
+	case r >= 0xFF00 && r <= 0xFF60, r >= 0xFFE0 && r <= 0xFFE6:
+		return true
+	case r >= 0x1F000 && r <= 0x1FAFF, r >= 0x20000 && r <= 0x3FFFD:
+		return true
+	}
+	return false
+}
+
+// pptxRuneUnits is a rune's width in average characters of em: a wide rune
+// is a full em, a joiner, variation selector or combining mark nothing.
+func pptxRuneUnits(r rune, em float64) float64 {
+	switch {
+	case r == 0x200B || r == 0x200C || r == 0x200D || r == 0x2060 || (r >= 0xFE00 && r <= 0xFE0F) || unicode.Is(unicode.Mn, r):
+		return 0
+	case pptxWideRune(r):
+		return 1 / em
+	}
+	return 1
+}
+
+// pptxTextUnits is text's width in average characters of em (its rune count
+// for Latin text).
+func pptxTextUnits(text string, em float64) float64 {
+	units := 0.0
+	for _, r := range text {
+		units += pptxRuneUnits(r, em)
+	}
+	return units
+}
+
 // pptxLines estimates how many lines text wraps to.
 func pptxLines(text string, width, size, em float64) int {
-	runes := utf8.RuneCountInString(text)
-	if runes == 0 {
+	units := pptxTextUnits(text, em)
+	if units == 0 {
 		return 1
 	}
-	return (runes + pptxCharsPerLine(width, size, em) - 1) / pptxCharsPerLine(width, size, em)
+	return max(1, int(math.Ceil(units/float64(pptxCharsPerLine(width, size, em))-1e-9)))
+}
+
+// pptxTruncateUnits cuts text to limit average characters of em, ending it
+// with an ellipsis (pptxTruncate weighted by rune width).
+func pptxTruncateUnits(text string, limit, em float64) string {
+	if pptxTextUnits(text, em) <= limit {
+		return text
+	}
+	var out strings.Builder
+	used := 0.0
+	for _, r := range text {
+		units := pptxRuneUnits(r, em)
+		if used+units > limit-1 {
+			break
+		}
+		used += units
+		out.WriteRune(r)
+	}
+	return out.String() + "…"
 }
 
 // pptxFitText picks the largest size (of sizes, largest first) at which text
@@ -97,7 +162,7 @@ func pptxFitText(text string, width float64, lines int, em float64, sizes ...flo
 		}
 	}
 	size := sizes[len(sizes)-1]
-	return pptxTruncate(text, max(2, lines*pptxCharsPerLine(width, size, em)-1)), size
+	return pptxTruncateUnits(text, float64(max(2, lines*pptxCharsPerLine(width, size, em)-1)), em), size
 }
 
 // pptxPointText is a point as one string, for measuring.
@@ -302,7 +367,7 @@ func pptxAgenda(titles []string, width, size float64) string {
 		if joined != "" {
 			next = joined + "  ·  " + title
 		}
-		if utf8.RuneCountInString(next) > budget {
+		if pptxTextUnits(next, pptxCharEm) > float64(budget) {
 			return joined + "  ·  +" + strconv.Itoa(len(titles)-index) + " more"
 		}
 		joined = next
@@ -388,6 +453,12 @@ func (s *pptxShapes) content(slide pptxSlide, imageRel string) {
 		half := (height - 12) / 2
 		s.picture(slide.Figure, imageRel, pptxMarginPt, top, mainW, half)
 		s.picture(slide.Figure2, "rId4", pptxMarginPt, top+half+12, mainW, half)
+	case slide.Figure != nil && slide.Table != nil:
+		// A figure over a short table: the table at its packed height, the
+		// figure in what is left.
+		tableH := pptxPackedTableHeight(slide.Table) - pptxStackGap
+		figureH := s.picture(slide.Figure, imageRel, pptxMarginPt, top, mainW, height-tableH-pptxStackGap)
+		s.table(slide.Table, pptxMarginPt, top+figureH+pptxStackGap, mainW, tableH)
 	case slide.Figure != nil:
 		s.picture(slide.Figure, imageRel, pptxMarginPt, top, mainW, height)
 	case len(slide.Facts) > 0 && len(slide.Findings) > 0:
@@ -455,8 +526,8 @@ func (s *pptxShapes) keyPoints(points []pptxPoint, more int) {
 }
 
 // picture places a figure in the box, keeping its aspect ratio, centred
-// across and top-aligned.
-func (s *pptxShapes) picture(chart *reportDocumentChart, relID string, x, y, w, h float64) {
+// across and top-aligned, and returns the height it takes.
+func (s *pptxShapes) picture(chart *reportDocumentChart, relID string, x, y, w, h float64) float64 {
 	width, height := w, h
 	if chart.Width > 0 && chart.Height > 0 {
 		if scaled := w * float64(chart.Height) / float64(chart.Width); scaled <= h {
@@ -467,6 +538,7 @@ func (s *pptxShapes) picture(chart *reportDocumentChart, relID string, x, y, w, 
 	}
 	fmt.Fprintf(&s.body, `<p:pic><p:nvPicPr><p:cNvPr id="%d" name="Figure" descr="%s"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="%s"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:ln w="9525"><a:solidFill><a:srgbClr val="%s"/></a:solidFill></a:ln></p:spPr></p:pic>`,
 		s.nextID(), pptxText(chart.Title), relID, pptxEMU(x+(w-width)/2), pptxEMU(y), pptxEMU(width), pptxEMU(height), pptxBorder)
+	return height
 }
 
 // pptxCellTone reads a status cell's tone from its text.
@@ -500,17 +572,17 @@ func pptxColumnWidths(table *pptxTable, columns int, width, size float64) []floa
 	weights := make([]float64, columns)
 	total := 0.0
 	for index := range weights {
-		longest := 0
+		longest := 0.0
 		if index < len(table.Columns) {
 			// A header may wrap to two lines.
-			longest = (utf8.RuneCountInString(table.Columns[index]) + 1) / 2
+			longest = math.Ceil(pptxTextUnits(table.Columns[index], pptxCharEm) / 2)
 		}
 		for _, row := range table.Rows {
 			if index < len(row) {
-				longest = max(longest, utf8.RuneCountInString(row[index]))
+				longest = math.Max(longest, pptxTextUnits(row[index], pptxCharEm))
 			}
 		}
-		weights[index] = math.Min(32, math.Max(4, float64(longest)))
+		weights[index] = math.Min(32, math.Max(4, longest))
 		total += weights[index]
 	}
 	minimum := math.Min(width/float64(columns), 4*size*pptxCharEm+10)
@@ -591,7 +663,9 @@ func (s *pptxShapes) table(table *pptxTable, x, y, w, h float64) {
 			if rowIndex < len(table.Tones) && index < len(table.Tones[rowIndex]) {
 				tone = table.Tones[rowIndex][index]
 			}
-			if tone == "" {
+			if tone == "" && rowIndex >= len(table.Tones) && index > 0 {
+				// A row without explicit tones (a captured or series
+				// table's) reads a status cell's text; the item column never.
 				tone = pptxCellTone(text)
 			}
 			if tone != "" {
@@ -669,9 +743,9 @@ func (s *pptxShapes) linesCard(heading string, lines []string, x, y, w, h float6
 		textTop = y + 40
 	}
 	textH := y + h - 14 - textTop
-	longest := 0
+	longest := 0.0
 	for _, line := range lines {
-		longest = max(longest, utf8.RuneCountInString(line))
+		longest = math.Max(longest, pptxTextUnits(line, pptxProseEm))
 	}
 	columns := 1
 	if len(lines) > 7 && longest <= 60 {

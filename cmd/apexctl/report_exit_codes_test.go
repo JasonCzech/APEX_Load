@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestReportExportExitCodesWithoutProject: when the controller does not say
@@ -97,5 +98,69 @@ func TestReportExportRefusesBinaryToTerminal(t *testing.T) {
 		if previous(null) {
 			t.Fatal("the null device counts as a terminal")
 		}
+	}
+}
+
+// TestReportExportRetriesBusyController: a 429 (the controller's compose
+// slots are busy, e.g. this caller's other export) is retried after its
+// Retry-After, bounded; the export then succeeds. A controller that stays
+// busy past the attempt cap, or past the caller's deadline, is an error.
+func TestReportExportRetriesBusyController(t *testing.T) {
+	var waits []time.Duration
+	previous := reportExportWait
+	reportExportWait = func(_ context.Context, delay time.Duration) error {
+		waits = append(waits, delay)
+		return nil
+	}
+	t.Cleanup(func() { reportExportWait = previous })
+	busy := 2
+	retryAfter := []string{"3", ""}
+	alwaysBusy := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if alwaysBusy {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, `{"error":"busy"}`, http.StatusTooManyRequests)
+			return
+		}
+		if busy > 0 {
+			if value := retryAfter[len(retryAfter)-busy]; value != "" {
+				w.Header().Set("Retry-After", value)
+			}
+			busy--
+			http.Error(w, `{"error":"you already have a report being composed; retry when it finishes"}`, http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte("REPORT"))
+	}))
+	t.Cleanup(server.Close)
+	var out, errOut bytes.Buffer
+	code := executeReportCommand(context.Background(), []string{"export", "run-1", "--api", server.URL, "--profile", "engineer", "--format", "pdf", "-o", "-"}, &out, &errOut)
+	if code != exitCodeSuccess || out.String() != "REPORT" {
+		t.Fatalf("exit %d, out %q, stderr %q", code, out.String(), errOut.String())
+	}
+	if len(waits) != 2 || waits[0] != 3*time.Second || waits[1] != reportExportDefaultBusyDelay {
+		t.Fatalf("waits %v", waits)
+	}
+	if got := reportExportRetryDelay("3600", time.Now()); got != reportExportBusyDelay {
+		t.Fatalf("a long Retry-After is not bounded: %v", got)
+	}
+
+	// Always busy: the attempts are capped and the 429 is reported.
+	waits = nil
+	alwaysBusy = true
+	out.Reset()
+	errOut.Reset()
+	code = executeReportCommand(context.Background(), []string{"export", "run-1", "--api", server.URL, "--profile", "engineer", "--format", "pdf", "-o", "-"}, &out, &errOut)
+	if code != exitCodeControllerOrTransport || !strings.Contains(errOut.String(), "429") || len(waits) != reportExportMaxAttempts-1 {
+		t.Fatalf("always busy: exit %d, stderr %q, %d waits", code, errOut.String(), len(waits))
+	}
+
+	// A deadline too close for the wait: no wait, the 429 is reported.
+	waits = nil
+	client := NewApiClientWithAuth(server.URL, "", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := client.ExportReport(ctx, "/api/v1/tests/run-1/archive/report?format=pdf"); err == nil || !strings.Contains(err.Error(), "429") || len(waits) != 0 {
+		t.Fatalf("near deadline: err %v, %d waits", err, len(waits))
 	}
 }

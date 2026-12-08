@@ -27,6 +27,11 @@ func TestPostgresReportAutoOutputDeferAndRefresh(t *testing.T) {
 	exerciseReportAutoOutputDeferAndRefresh(t, store.SQLiteStore)
 }
 
+func TestPostgresReportAutoOutputDeferralIsBounded(t *testing.T) {
+	store, _ := newPostgresTestStore(t, "report_auto_outputs_bounded")
+	exerciseReportAutoOutputDeferralIsBounded(t, store.SQLiteStore)
+}
+
 func TestPostgresReportAutoOutputsDeletedWithRun(t *testing.T) {
 	store, _ := newPostgresTestStore(t, "report_auto_outputs_run_delete")
 	exerciseReportAutoOutputsDeletedWithRun(t, store.SQLiteStore)

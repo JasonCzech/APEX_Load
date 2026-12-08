@@ -1470,12 +1470,56 @@ type reportExportResult struct {
 	NotCapturedKnown bool
 }
 
+// reportExportMaxAttempts bounds the requests one export makes while the
+// controller answers 429 (its compose slots are busy); the caller's
+// deadline bounds the time.
+const reportExportMaxAttempts = 30
+
+// reportExportBusyDelay bounds one wait between them: the Retry-After the
+// controller sent (reportExportDefaultBusyDelay when it sent none), at most
+// this.
+const (
+	reportExportBusyDelay        = 30 * time.Second
+	reportExportDefaultBusyDelay = 2 * time.Second
+)
+
+// reportExportWait waits between export attempts; tests replace it.
+var reportExportWait = waitForContext
+
+// reportExportRetryDelay is the wait before retrying a 429: the controller's
+// Retry-After (seconds or an HTTP date), bounded by reportExportBusyDelay.
+func reportExportRetryDelay(header string, now time.Time) time.Duration {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return reportExportDefaultBusyDelay
+	}
+	return min(parseCIRetryAfter(header, now), reportExportBusyDelay)
+}
+
 // ExportReport downloads a rendered report from path (a GET report route
-// with its query).
+// with its query). A 429 (the controller is composing other reports, or
+// this caller's other export) is retried after its Retry-After, up to
+// reportExportMaxAttempts and while ctx's deadline leaves room for the wait.
 func (c *ApiClient) ExportReport(ctx context.Context, path string) (*reportExportResult, error) {
-	resp, err := c.doStreamContext(ctx, http.MethodGet, path, nil, "")
-	if err != nil {
-		return nil, err
+	var resp *http.Response
+	for attempt := 1; ; attempt++ {
+		var err error
+		resp, err = c.doStreamContext(ctx, http.MethodGet, path, nil, "")
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusTooManyRequests || attempt >= reportExportMaxAttempts {
+			break
+		}
+		delay := reportExportRetryDelay(resp.Header.Get("Retry-After"), c.now())
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < delay {
+			break
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if err := reportExportWait(ctx, delay); err != nil {
+			return nil, err
+		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

@@ -229,6 +229,8 @@ function identity(value: object | null | undefined): number {
  * replaced). Data that arrives after the report (the manifest, the findings,
  * the root-cause analysis) and the page's time axis and timeline marks are
  * part of it, so a block captured before they loaded is captured again.
+ * The findings are keyed by what they say, not by object: the page ranks them
+ * anew on every render.
  */
 export function snapshotCacheKey(
   block: DraftBlock,
@@ -237,7 +239,8 @@ export function snapshotCacheKey(
   const rootCause = ctx.rootCause
   return JSON.stringify([
     ctx.testId, ctx.population, ctx.history.length, ctx.kpis.map(kpi => kpi.value), block.block, block.view ?? null,
-    identity(ctx.manifest), identity(ctx.findings),
+    identity(ctx.manifest),
+    ctx.findings ? ctx.findings.map(finding => [finding.id, finding.severity, finding.sentence, finding.curated ?? false, finding.jump?.section ?? null, finding.jump?.focus ?? null, finding.jump?.transaction ?? null]) : null,
     rootCause ? [rootCause.loading, rootCause.error, rootCause.response?.state ?? null, rootCause.response?.revision ?? null, rootCause.response?.completed_at ?? null] : null,
     ctx.timeAxis ?? null, ctx.timelineAnnotations?.length ?? 0,
   ])

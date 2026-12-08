@@ -6,7 +6,7 @@ import { graphSupportsTransactions, MAX_TIMELINE_TRANSACTIONS, TIMELINE_GRAPHS, 
 import { resolveLaneSeries, type ResolvedLaneSeries } from '../timelineLaneSeries'
 import { historyHasUnsplitIntervals, scopedTransactionValue, UNSPLIT_INTERVALS_NOTE } from '../timelinePopulationModel'
 import { captureFigure, FigureCaptureError, figureFrameLayout, type CaptureFigureOptions, type FigureLegendItem } from './captureFigure'
-import { historyScope, selectionPhrase, timelineFilterProps, windowLead, type TimelineFilterProps } from './filterScope'
+import { historyScope, scopeOrigin, selectionPhrase, timelineFilterProps, windowLead, type TimelineFilterProps } from './filterScope'
 import { throwIfAborted, waitForStableStage } from './stageWait'
 import {
   pickTimelineView,
@@ -183,8 +183,9 @@ export async function snapshotTimeline(ctx: BlockContext, view: TimelineBlockVie
   }
   // The VUsers range always narrows the page's history.
   const filterParts = historyScope(ctx, { items: false })
-  // A clock axis is the viewer's zone: the scope says which.
-  const axis = options.pageTimeAxis && ctx.timeAxis === 'clock' ? `Clock time (${reportTimeZone(ctx.runStartMs ?? Date.now(), ctx.timeZone)})` : ''
+  // A clock axis is the viewer's zone: the scope says which, named at the
+  // instant the page's control names it (the run start, else the first sample).
+  const axis = options.pageTimeAxis && ctx.timeAxis === 'clock' ? `Clock time (${reportTimeZone(scopeOrigin(ctx) ?? Date.now(), ctx.timeZone)})` : ''
   const lanes = [...host.querySelectorAll<HTMLElement>('[data-lane]')]
   const capture = options.capture ?? captureFigure
   const figures: SnapshotFigure[] = []

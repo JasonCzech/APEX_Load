@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -57,16 +58,22 @@ type ReportAutoOutputStore interface {
 	// ListReportAutoOutputs lists a run's rows by template and format.
 	ListReportAutoOutputs(testID string) ([]ReportAutoOutput, error)
 	// ListPendingReportAutoOutputs lists rows a sweep must look at, oldest
-	// update first: those it may claim (queued, a failed row last tried at
-	// least retryAfter ago, or a generating row whose claim went stale, each
-	// with attempts left) and a stale claim with no attempt left, which the
-	// sweep ends (complete when its file reached the archive, else failed).
+	// update first: those it may claim (queued, a deferred row once its wait
+	// is over; a failed row last tried at least retryAfter ago; or a
+	// generating row whose claim went stale; each with attempts left) and a
+	// stale claim with no attempt left, which the sweep ends (complete when
+	// its file or page was published, else failed).
 	ListPendingReportAutoOutputs(limit int, retryAfter time.Duration) ([]ReportAutoOutput, error)
-	// DeferReportAutoOutputs moves a run's listed rows to the back of the
-	// queue (their update time becomes now) without counting an attempt, so
-	// a run whose processing keeps failing does not hold the head of the
-	// queue.
-	DeferReportAutoOutputs(testID string, retryAfter time.Duration) error
+	// DeferReportAutoOutputs passes over a run whose processing failed
+	// without progress, without counting an attempt. Each of its rows that is
+	// not held by a live claim and not finished is either ended or put back:
+	// a row queued at least maxAge ago fails with no attempt left (the reason
+	// recorded), so a run that can never be processed ends; any other row
+	// with attempts left (queued, failed, or a stale claim) becomes queued
+	// with the reason as its error and is not listed again for delay (its
+	// update time is the time it may next run). A stale claim on its last
+	// attempt younger than maxAge is left as it is: the sweep ends it.
+	DeferReportAutoOutputs(testID string, delay, maxAge time.Duration, reason string) error
 	// RefreshReportAutoOutputClaim keeps the claim attempt holds on a row
 	// from going stale and, when artifact is not empty, records it on the
 	// row (a Confluence row's page title, kept across attempts). A row that
@@ -118,8 +125,10 @@ func (s *SQLiteStore) ListReportAutoOutputs(testID string) ([]ReportAutoOutput, 
 }
 
 // reportAutoOutputPendingCondition is the claimable rows: attempts left and
-// queued, a failed row past its retry delay, or a stale generating claim.
-const reportAutoOutputPendingCondition = `attempts < ? AND (status = 'queued' OR (status = 'failed' AND updated_at <= ?) OR (status = 'generating' AND updated_at < ?))`
+// queued (once its update time, the time a deferred row may next run, has
+// come), a failed row past its retry delay, or a stale generating claim.
+// Parameters: max attempts, now, retry cutoff, stale cutoff.
+const reportAutoOutputPendingCondition = `attempts < ? AND ((status = 'queued' AND updated_at <= ?) OR (status = 'failed' AND updated_at <= ?) OR (status = 'generating' AND updated_at < ?))`
 
 // reportAutoOutputListedCondition is the rows a sweep looks at: the
 // claimable rows and a stale claim with no attempt left (which the sweep
@@ -133,15 +142,43 @@ func (s *SQLiteStore) ListPendingReportAutoOutputs(limit int, retryAfter time.Du
 	now := time.Now().UTC()
 	stale := now.Add(-reportAutoOutputStaleClaim)
 	return collectReportAutoOutputs(s.db.Query(`SELECT `+reportAutoOutputColumns+` FROM report_auto_outputs WHERE `+reportAutoOutputListedCondition+` ORDER BY updated_at, test_id, definition_id, format LIMIT ?`,
-		ReportAutoOutputMaxAttempts, now.Add(-retryAfter), stale, stale, limit))
+		ReportAutoOutputMaxAttempts, now, now.Add(-retryAfter), stale, stale, limit))
 }
 
-func (s *SQLiteStore) DeferReportAutoOutputs(testID string, retryAfter time.Duration) error {
+// reportAutoOutputOpenCondition is the rows a deferral may touch: not
+// finished and not held by a live claim. Parameters: max attempts, stale
+// cutoff.
+const reportAutoOutputOpenCondition = `(status = 'queued' OR (status = 'failed' AND attempts < ?) OR (status = 'generating' AND updated_at < ?))`
+
+func (s *SQLiteStore) DeferReportAutoOutputs(testID string, delay, maxAge time.Duration, reason string) error {
+	testID = strings.TrimSpace(testID)
 	now := time.Now().UTC()
 	stale := now.Add(-reportAutoOutputStaleClaim)
-	_, err := s.db.Exec(`UPDATE report_auto_outputs SET updated_at = ? WHERE test_id = ? AND `+reportAutoOutputListedCondition,
-		now, strings.TrimSpace(testID), ReportAutoOutputMaxAttempts, now.Add(-retryAfter), stale, stale)
-	return err
+	if delay < 0 {
+		delay = 0
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "the run's reports could not be processed"
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The bound: a run that could not be processed for maxAge ends.
+	if _, err := tx.Exec(`UPDATE report_auto_outputs SET status = 'failed', attempts = CASE WHEN attempts < ? THEN ? ELSE attempts END, error = ?, updated_at = ? WHERE test_id = ? AND created_at <= ? AND `+reportAutoOutputOpenCondition,
+		ReportAutoOutputMaxAttempts, ReportAutoOutputMaxAttempts,
+		truncateReportAutoOutputText("gave up: the run's reports could not be processed for "+reportAutoOutputDurationText(maxAge)+": "+reason, reportAutoOutputMaxErrorBytes),
+		now, testID, now.Add(-maxAge), ReportAutoOutputMaxAttempts, stale); err != nil {
+		return err
+	}
+	// The rest waits: queued again, not listed before now+delay.
+	if _, err := tx.Exec(`UPDATE report_auto_outputs SET status = 'queued', error = ?, updated_at = ? WHERE test_id = ? AND attempts < ? AND `+reportAutoOutputOpenCondition,
+		truncateReportAutoOutputText("waiting to retry: "+reason, reportAutoOutputMaxErrorBytes), now.Add(delay), testID, ReportAutoOutputMaxAttempts, ReportAutoOutputMaxAttempts, stale); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *SQLiteStore) RefreshReportAutoOutputClaim(testID, definitionID, format string, attempt int, artifact string) error {
@@ -169,7 +206,7 @@ func (s *SQLiteStore) RefreshReportAutoOutputClaim(testID, definitionID, format 
 func (s *SQLiteStore) ClaimReportAutoOutput(testID, definitionID, format string, retryAfter time.Duration) (*ReportAutoOutput, bool, error) {
 	now := time.Now().UTC()
 	claimed, err := execAffectedOne(s.db.Exec(`UPDATE report_auto_outputs SET status = 'generating', attempts = attempts + 1, error = '', updated_at = ? WHERE test_id = ? AND definition_id = ? AND format = ? AND `+reportAutoOutputPendingCondition,
-		now, testID, definitionID, format, ReportAutoOutputMaxAttempts, now.Add(-retryAfter), now.Add(-reportAutoOutputStaleClaim)))
+		now, testID, definitionID, format, ReportAutoOutputMaxAttempts, now, now.Add(-retryAfter), now.Add(-reportAutoOutputStaleClaim)))
 	if err != nil {
 		return nil, false, err
 	}
@@ -215,6 +252,24 @@ func (s *SQLiteStore) GiveUpReportAutoOutput(testID, definitionID, format, statu
 	_, err := s.db.Exec(`UPDATE report_auto_outputs SET status = ?, error = ?, attempts = CASE WHEN attempts < ? THEN ? ELSE attempts END, updated_at = ? WHERE test_id = ? AND definition_id = ? AND format = ? AND status <> 'complete'`,
 		status, truncateReportAutoOutputText(message, reportAutoOutputMaxErrorBytes), ReportAutoOutputMaxAttempts, ReportAutoOutputMaxAttempts, time.Now().UTC(), testID, definitionID, format)
 	return err
+}
+
+// reportAutoOutputDurationText is a deferral bound in words ("24 hours").
+func reportAutoOutputDurationText(d time.Duration) string {
+	switch {
+	case d >= time.Hour && d%time.Hour == 0:
+		if d == time.Hour {
+			return "1 hour"
+		}
+		return strconv.FormatInt(int64(d/time.Hour), 10) + " hours"
+	case d >= time.Minute && d%time.Minute == 0:
+		if d == time.Minute {
+			return "1 minute"
+		}
+		return strconv.FormatInt(int64(d/time.Minute), 10) + " minutes"
+	default:
+		return d.String()
+	}
 }
 
 func truncateReportAutoOutputText(value string, limit int) string {

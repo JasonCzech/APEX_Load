@@ -157,22 +157,15 @@ func reportBuiltinProfileKnown(id string) bool {
 // reportBinaryFormats are the export formats that are not text.
 var reportBinaryFormats = map[string]bool{"pdf": true, "docx": true, "pptx": true}
 
-// reportOutputIsTerminal says the writer is an interactive terminal (a
-// character device other than the null device). A variable so tests can
-// stand in for a terminal.
+// reportOutputIsTerminal says the writer is an interactive terminal (it
+// asks the platform: terminal attributes, or a Windows console mode; the
+// null device is neither). A variable so tests can stand in for a terminal.
 var reportOutputIsTerminal = func(out io.Writer) bool {
 	file, ok := out.(*os.File)
 	if !ok {
 		return false
 	}
-	info, err := file.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(info, null) {
-		return false
-	}
-	return true
+	return reportFileIsTerminal(file.Fd())
 }
 
 // reportExportPath is the GET report route for the request, with the

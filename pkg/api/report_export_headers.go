@@ -90,15 +90,45 @@ func setReportNotCaptured(w http.ResponseWriter, labels []string) {
 }
 
 // reportRenderNeedsComposeSlots says a GET report render takes the compose
-// slots: a deck (it rasterizes charts) and every document rendered from a
-// definition (it reads the archive series and draws their charts). The
-// JSON report and the analysis tables never read the series.
-func reportRenderNeedsComposeSlots(format string, hasDefinition bool) bool {
-	switch format {
-	case "pptx":
+// slots: a deck (it rasterizes charts), and a render in one of the route's
+// seriesFormats (the formats it attaches the archive series for) from a
+// definition that places a section reading them
+// (reportProfileReadsServerSeries: the windowed timelines, load impact, the
+// latency distribution, infrastructure). Any other render reads no series
+// and draws what its profile would; a builtin:<id> definition renders as
+// profile=<id>, so it takes no slot either (one slot per actor would refuse
+// an actor's concurrent exports).
+func reportRenderNeedsComposeSlots(format string, hasDefinition bool, profile RunArchiveReportProfile, seriesFormats ...string) bool {
+	if format == "pptx" {
 		return true
-	case "html", "pdf", "docx", "csv":
-		return hasDefinition
+	}
+	if !hasDefinition || !reportProfileReadsServerSeries(profile) {
+		return false
+	}
+	return reportFormatIn(format, seriesFormats)
+}
+
+// reportProfileReadsServerSeries says the profile places one of the
+// sections attachReportServerSeries reads archive series for.
+func reportProfileReadsServerSeries(profile RunArchiveReportProfile) bool {
+	included := reportSectionSet(profile.IncludedSections)
+	for _, id := range reportSeriesSectionIDs {
+		if _, ok := included[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// reportArchiveRouteSeriesFormats are the formats the archive report route
+// attaches the archive series for; it answers html with the JSON report.
+var reportArchiveRouteSeriesFormats = []string{"csv", "pdf", "docx", "pptx"}
+
+func reportFormatIn(format string, formats []string) bool {
+	for _, candidate := range formats {
+		if format == candidate {
+			return true
+		}
 	}
 	return false
 }

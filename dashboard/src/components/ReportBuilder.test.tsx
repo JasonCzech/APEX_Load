@@ -543,10 +543,10 @@ describe('ReportBuilder commentary', () => {
 
   const onSaved = vi.fn()
   const onClose = vi.fn()
-  const open = async (options: { canSave?: boolean; commentaryLens?: 'executive' | 'engineer' | 'audit' } = {}) => {
+  const open = async (options: { canSave?: boolean; canEditAssessment?: boolean; commentaryLens?: 'executive' | 'engineer' | 'audit' } = {}) => {
     await act(async () => root.render(
       <NavigationGuardProvider>
-        <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" commentaryLens={options.commentaryLens} sectionLabel="Performance" liveBlocks={liveBlocks} getContext={context} canSave={options.canSave ?? true} onAnnotationsSaved={onSaved} onClose={onClose} />
+        <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" commentaryLens={options.commentaryLens} sectionLabel="Performance" liveBlocks={liveBlocks} getContext={context} canSave={options.canSave ?? true} canEditAssessment={options.canEditAssessment ?? true} onAnnotationsSaved={onSaved} onClose={onClose} />
       </NavigationGuardProvider>,
     ))
     await tick()
@@ -643,6 +643,17 @@ describe('ReportBuilder commentary', () => {
     const alerts = [...dialog().querySelectorAll('[role="alert"]')].map(node => node.textContent)
     expect(alerts).toContain('The commentary was not saved: report commentary is too large.')
     expect(alerts).toContain('The commentary could not be saved, so nothing was composed. See the commentary above the outline.')
+  })
+
+  it('shows the analyst assessment read-only to an editor who cannot sign off', async () => {
+    annotationsApi.getTestReportAnnotations.mockResolvedValue(storedAnnotations('executive', { verdict_override: 'Conditional Pass', verdict_explanation: 'One retry storm to watch.' }))
+    await open({ canEditAssessment: false })
+    const assessment = block('b2').querySelector<HTMLElement>('[data-testid="report-commentary-assessment"]')
+    expect(assessment?.textContent).toContain('Conditional pass')
+    expect(assessment?.textContent).toContain('One retry storm to watch.')
+    expect(assessment?.textContent).toContain('Review & sign-off')
+    expect(block('b2').querySelector('select')).toBeNull()
+    expect([...block('b2').querySelectorAll('label')].some(label => label.textContent?.startsWith('Verdict explanation'))).toBe(false)
   })
 
   it('reports a commentary changed elsewhere and reloads it on request', async () => {

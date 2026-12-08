@@ -3,7 +3,6 @@ package api
 import (
 	"math"
 	"strings"
-	"unicode/utf8"
 )
 
 // Stacked cards and tables, finding cards and compact "At a glance" cards
@@ -108,7 +107,7 @@ func (s *pptxShapes) findingCards(findings []pptxFinding, x, y, w, h float64) {
 		s.shape("Finding tone", "rect", cx, cy, 5, cardH, tone, 0, "")
 		innerX, innerW := cx+16, cardW-28
 		chip := strings.ToUpper(pptxTruncate(firstNonEmptyReportText(finding.Severity, "Finding"), 16))
-		chipW := float64(utf8.RuneCountInString(chip))*8*0.62 + 14
+		chipW := pptxTextUnits(chip, 0.62)*8*0.62 + 14
 		s.shape("Severity chip", "roundRect", innerX, cy+14, chipW, 16, pptxToneTintColor(finding.Tone), 0, "")
 		s.text("Severity", innerX, cy+14, chipW, 16, "ctr", pptxPara("ctr", false, 0, pptxRun(chip, pptxRunStyle{Size: 8, Bold: true, Color: tone, Spacing: 50})))
 		if key := strings.TrimSpace(finding.Key); key != "" {
@@ -130,23 +129,40 @@ func (s *pptxShapes) findingCards(findings []pptxFinding, x, y, w, h float64) {
 	}
 }
 
+// Compact card type and bounds.
+const (
+	pptxCompactSize = 10.5
+	// pptxCompactMaxH is the tallest compact card; a block whose items need
+	// more is not compact (pptxBlockIsCompact).
+	pptxCompactMaxH = 180.0
+	// pptxCompactNarrowW is a compact card's width three a row across the
+	// full width, the narrowest it is laid out at.
+	pptxCompactNarrowW = (pptxFullW - 2*pptxStackGap) / 3
+)
+
+// pptxCompactCardHeight is the height a compact card's title and items
+// need at a card width.
+func pptxCompactCardHeight(card pptxCompactCard, cardW float64) float64 {
+	height := 52.0
+	for _, item := range card.Items {
+		height += float64(pptxLines(pptxPointText(item), cardW-32-pptxPointsIndent, pptxCompactSize, pptxProseEm))*(pptxCompactSize*pptxLineHeight+1) + 4
+	}
+	return height
+}
+
 // compactCards lays near-empty sections out as small cards, each under its
 // own title, two or three a row.
 func (s *pptxShapes) compactCards(cards []pptxCompactCard, x, y, w, h float64) {
 	columns := min(len(cards), pptxFindingColumns(w))
 	rows := (len(cards) + columns - 1) / columns
 	cardW := (w - float64(columns-1)*pptxStackGap) / float64(columns)
-	const size = 10.5
+	const size = pptxCompactSize
 	// Cards are as tall as their longest content needs, within bounds.
 	needed := 0.0
 	for _, card := range cards {
-		height := 52.0
-		for _, item := range card.Items {
-			height += float64(pptxLines(pptxPointText(item), cardW-32-pptxPointsIndent, size, pptxProseEm))*(size*pptxLineHeight+1) + 4
-		}
-		needed = math.Max(needed, height)
+		needed = math.Max(needed, pptxCompactCardHeight(card, cardW))
 	}
-	cardH := math.Min(math.Max(84, math.Min(180, needed)), (h-float64(rows-1)*pptxStackGap)/float64(rows))
+	cardH := math.Min(math.Max(84, math.Min(pptxCompactMaxH, needed)), (h-float64(rows-1)*pptxStackGap)/float64(rows))
 	for index, card := range cards {
 		cx := x + float64(index%columns)*(cardW+pptxStackGap)
 		cy := y + float64(index/columns)*(cardH+pptxStackGap)

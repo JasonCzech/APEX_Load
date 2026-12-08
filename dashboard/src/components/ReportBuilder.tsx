@@ -58,6 +58,11 @@ interface Props {
   getContext: () => BlockContext
   /** An editor of the run's project: saves the draft, templates and commentary. A viewer builds and exports only. */
   canSave: boolean
+  /**
+   * May change the analyst assessment (the reviewer's sign-off permission);
+   * without it the builder shows the assessment read-only.
+   */
+  canEditAssessment?: boolean
   /** The commentary of an audience was saved here (the page shows the saved text). */
   onAnnotationsSaved?: (annotations: ReportAnnotations, profile: ReportLens) => void
   onClose: () => void
@@ -115,7 +120,7 @@ function isCancel(error: unknown): boolean {
  * captured block by block on an off-screen stage, then the definition and
  * snapshots go to the compose route; the downloads send the same request.
  */
-export default function ReportBuilder({ testId, testName, projectId, lens, commentaryLens, sectionLabel, liveBlocks, getContext, canSave, onAnnotationsSaved, onClose }: Props) {
+export default function ReportBuilder({ testId, testName, projectId, lens, commentaryLens, sectionLabel, liveBlocks, getContext, canSave, canEditAssessment = false, onAnnotationsSaved, onClose }: Props) {
   useReportDraftPersistence(testId, canSave)
   const draft = useReportDraft(testId, lens)
   const viewerReasonId = useId()
@@ -125,7 +130,8 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
   const frameRef = useRef<HTMLIFrameElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const stageKey = useRef(0)
-  const cache = useRef<{ report: unknown; entries: Map<string, BlockSnapshot> }>({ report: undefined, entries: new Map() })
+  // One capture per block id, reused while its key (snapshotCacheKey) holds.
+  const cache = useRef<{ report: unknown; entries: Map<string, { key: string; snapshot: BlockSnapshot }> }>({ report: undefined, entries: new Map() })
   const [templates, setTemplates] = useState<ReportDefinition[] | null>(null)
   const [projectTemplates, setProjectTemplates] = useState<ReportTemplate[]>([])
   const [templateLimit, setTemplateLimit] = useState<number | null>(null)
@@ -358,7 +364,8 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
       setProgress({ index: index + 1, total: cards.length, label: draftBlockName(block) })
       const registered = registeredBlock(block.block)!
       const key = snapshotCacheKey(block, ctx)
-      let snapshot = cache.current.entries.get(key)
+      const cached = cache.current.entries.get(block.id)
+      let snapshot = cached?.key === key ? cached.snapshot : undefined
       if (!snapshot) {
         const view = registered.pickView(block.view)
         if (!registered.available(ctx)) {
@@ -369,7 +376,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
           const options: SnapshotOptions = { signal, pixelBudget: REPORT_LIMITS.figurePixelsPerRequest - pixelsUsed }
           const taken = registered.loadStage ? await runOnStage(registered, view, ctx, options) : await registered.snapshot(ctx, view, null, options)
           snapshot = cleanSnapshotText({ ref: block.id, ...taken })
-          cache.current.entries.set(key, snapshot)
+          cache.current.entries.set(block.id, { key, snapshot })
         } catch (reason) {
           if (isCancel(reason) || signal.aborted) throw new CaptureCancelledError()
           nextFlags.set(block.id, getErrorMessage(reason, 'the card could not be captured').replace(/\.$/, ''))
@@ -642,6 +649,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
               commentary={commentary}
               unplaced={placement.unplaced}
               canSave={canSave}
+              canEditAssessment={canEditAssessment}
               reportBase={base}
               reasonId={commentaryReasonId}
               audienceDisabled={Boolean(busy)}
@@ -680,7 +688,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
               onMove={draft.move}
               onUpdate={draft.update}
               onRemove={draft.remove}
-              renderBlockExtra={block => <BlockCommentary fields={placement.byBlock.get(block.id) ?? []} commentary={commentary} canSave={canSave} reasonId={commentaryReasonId} />}
+              renderBlockExtra={block => <BlockCommentary fields={placement.byBlock.get(block.id) ?? []} commentary={commentary} canSave={canSave} canEditAssessment={canEditAssessment} reasonId={commentaryReasonId} />}
             />
           </aside>
           <section className="rb-preview" aria-label="Report preview">

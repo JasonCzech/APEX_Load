@@ -106,4 +106,28 @@ describe('useReportCommentary', () => {
     expect(api.saveTestReportAnnotations.mock.calls[1][2]).toMatchObject({ title: 'Engineer edits', expected_updated_at: 'engineer-rev-1' })
     expect(state.dirty).toBe(false)
   })
+
+  it('says so when a save held behind another audience\'s runs before this audience has loaded', async () => {
+    let finish: () => void = () => undefined
+    api.saveTestReportAnnotations.mockImplementationOnce((_id: string, profile: string, input: { title: string }) => new Promise(resolve => { finish = () => resolve(stored(profile, input.title)) }))
+    let engineerLoaded: () => void = () => undefined
+    await render('executive')
+    api.getTestReportAnnotations.mockImplementationOnce((_id: string, profile: string) => new Promise(resolve => { engineerLoaded = () => resolve(stored(profile, `${profile} title`)) }))
+    await act(async () => state.update({ title: 'Executive edits' }))
+    let first!: Promise<boolean>
+    await act(async () => { first = state.save() })
+    await render('engineer')
+    expect(state.loaded).toBe(false)
+    let second!: Promise<boolean>
+    await act(async () => { second = state.save() })
+    await act(async () => finish())
+    await tick()
+    await expect(first).resolves.toBe(true)
+    await expect(second).resolves.toBe(false)
+    expect(api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+    expect(state.error).toContain('has not loaded yet')
+    await act(async () => engineerLoaded())
+    await tick()
+    expect(state.value.title).toBe('engineer title')
+  })
 })

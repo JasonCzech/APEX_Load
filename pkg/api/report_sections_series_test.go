@@ -248,7 +248,7 @@ func TestReportAbsoluteWindowCountsFromRunStart(t *testing.T) {
 // differently do not zigzag: each second is their average, and a long run
 // widens the bucket instead of growing without bound.
 func TestReportResourceMergerAveragesAcrossGenerators(t *testing.T) {
-	merger := newReportResourceMerger(reportSeriesMaxResourceBuckets)
+	merger := newReportResourceMerger(reportSeriesMaxResourceBuckets, reportSeriesMaxResourceEntries)
 	for second := range 10 {
 		at := seriesTestStart.Add(time.Duration(second) * time.Second)
 		merger.add(&ResourceSample{Timestamp: at.Add(100 * time.Millisecond), Generator: "gen-a", CPUProcessPct: 20, ActiveVUsers: 8})
@@ -270,7 +270,7 @@ func TestReportResourceMergerAveragesAcrossGenerators(t *testing.T) {
 		t.Fatalf("infrastructure: %s %v", html, rows)
 	}
 	// A bound of 4 buckets doubles the width until 10 seconds fit.
-	small := newReportResourceMerger(4)
+	small := newReportResourceMerger(4, 0)
 	for second := range 10 {
 		small.add(&ResourceSample{Timestamp: seriesTestStart.Add(time.Duration(second) * time.Second), Generator: "gen-a", CPUProcessPct: float64(second)})
 	}

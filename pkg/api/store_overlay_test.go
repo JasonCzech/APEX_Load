@@ -2178,13 +2178,13 @@ func (o *sqliteStoreOverlay) DeferAnalysisCleanupJob(a0 storage.AnalysisCleanupJ
 	return o.base().DeferAnalysisCleanupJob(a0, a1)
 }
 
-func (o *sqliteStoreOverlay) DeferReportAutoOutputs(a0 string, a1 time.Duration) error {
+func (o *sqliteStoreOverlay) DeferReportAutoOutputs(a0 string, a1 time.Duration, a2 time.Duration, a3 string) error {
 	if fake, ok := o.fake.(interface {
-		DeferReportAutoOutputs(string, time.Duration) error
+		DeferReportAutoOutputs(string, time.Duration, time.Duration, string) error
 	}); ok {
-		return fake.DeferReportAutoOutputs(a0, a1)
+		return fake.DeferReportAutoOutputs(a0, a1, a2, a3)
 	}
-	return o.base().DeferReportAutoOutputs(a0, a1)
+	return o.base().DeferReportAutoOutputs(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) DeleteApplication(a0 string) error {

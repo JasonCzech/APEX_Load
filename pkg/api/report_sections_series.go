@@ -37,10 +37,15 @@ const (
 	// reportSeriesMaxIntervals bounds the interval summaries one export
 	// holds; a longer run keeps an even sample (reportIntervalCollector).
 	reportSeriesMaxIntervals = 50_000
-	// reportSeriesMaxResourceBuckets bounds the per-generator resource
-	// buckets one export holds; a longer run (or a larger fleet) widens the
-	// bucket (reportResourceMerger).
+	// reportSeriesMaxResourceBuckets bounds the merged (time) resource
+	// buckets one export holds, the points the infrastructure series has; a
+	// longer run widens the bucket (reportResourceMerger).
 	reportSeriesMaxResourceBuckets = 50_000
+	// reportSeriesMaxResourceEntries bounds the per-generator sums those
+	// buckets hold (about 200 bytes each), so a large fleet widens the
+	// bucket too, but only once it holds this many: 1000 generators over an
+	// hour keep 8-second buckets (450 points), not a few dozen.
+	reportSeriesMaxResourceEntries = 500_000
 	// reportLoadImpactMaxBuckets is the dashboard's default bucket count.
 	reportLoadImpactMaxBuckets = 8
 )
@@ -189,7 +194,7 @@ func (s *Server) attachReportServerSeries(ctx context.Context, record *storage.R
 	if infrastructure || impact {
 		series.ResourcesRead = true
 		if record.ResourceSampleCount > 0 {
-			merger := newReportResourceMerger(reportSeriesMaxResourceBuckets)
+			merger := newReportResourceMerger(reportSeriesMaxResourceBuckets, reportSeriesMaxResourceEntries)
 			err := forEachArchiveRecordContext(ctx, record, func(m *RunArchiveManifest) string { return m.ResourceSamplesFile }, func(sample *ResourceSample) error {
 				if matcher == nil || matcher.matchesTimestamp(sample.Timestamp) {
 					merger.add(sample)
@@ -840,27 +845,38 @@ var reportResourceMetrics = func() []reportInfrastructureSeries {
 	return metrics
 }()
 
-// reportResourceCarryBuckets is how many buckets a load generator's last
-// sample stands in for it when it has none: its samples (one per metrics
-// batch, about a second apart) are not aligned with another generator's,
-// so a one-second bucket can miss one of them now and then.
-const reportResourceCarryBuckets = 2
+// reportResourceCarryWindow is how long a load generator's last sample
+// stands in for it when it has none: its samples (one per metrics batch,
+// about a second apart) are not aligned with another generator's, so a
+// one-second bucket can miss one of them now and then. It is a time, not a
+// bucket count, so a coarsened (wider) bucket does not stretch it to
+// minutes; a bucket wider than it still carries one bucket.
+const reportResourceCarryWindow = 2 * time.Second
+
+// reportResourceCarryBuckets is how many buckets of the width the carry
+// window spans: at least one.
+func reportResourceCarryBuckets(width time.Duration) int64 {
+	if width <= 0 {
+		return 1
+	}
+	return max(1, int64(reportResourceCarryWindow/width))
+}
 
 // reportResourceMerger merges the load generators' resource samples by
-// time: each bucket (a second, doubled whenever more than limit
-// generator-buckets are held) first averages each generator's own samples
+// time: each bucket (a second, doubled whenever more than limit buckets,
+// or more than entryLimit generator-buckets, are held) first averages each generator's own samples
 // in it, then averages the generators, per metric, so a distributed run
 // draws one steady line per series instead of zigzagging between
 // generators. A generator missing from a bucket counts with its last
-// sample for up to reportResourceCarryBuckets buckets, and a generator
+// sample for up to reportResourceCarryWindow, and a generator
 // counts for a metric only once it has reported that metric (a non-zero
 // value), so a generator that does not report it adds no zeros. The
 // bucket's active VUsers are the most any sample in it reported (each
 // generator reports the run's count).
 type reportResourceMerger struct {
-	limit, total, entries int
-	width                 time.Duration
-	generators            map[string]int
+	limit, entryLimit, total, entries int
+	width                             time.Duration
+	generators                        map[string]int
 	// reports marks, per generator, the metrics it reported.
 	reports [][]bool
 	buckets map[int64]*reportResourceBucket
@@ -877,8 +893,8 @@ type reportResourceGeneratorSums struct {
 	count float64
 }
 
-func newReportResourceMerger(limit int) *reportResourceMerger {
-	return &reportResourceMerger{limit: limit, width: time.Second, generators: map[string]int{}, buckets: map[int64]*reportResourceBucket{}}
+func newReportResourceMerger(limit, entryLimit int) *reportResourceMerger {
+	return &reportResourceMerger{limit: limit, entryLimit: entryLimit, width: time.Second, generators: map[string]int{}, buckets: map[int64]*reportResourceBucket{}}
 }
 
 func reportResourceBucketKey(at time.Time, width time.Duration) int64 {
@@ -925,7 +941,7 @@ func (m *reportResourceMerger) add(sample *ResourceSample) {
 			m.reports[generator][index] = true
 		}
 	}
-	for m.limit > 0 && m.entries > m.limit && len(m.buckets) > 1 {
+	for len(m.buckets) > 1 && ((m.limit > 0 && len(m.buckets) > m.limit) || (m.entryLimit > 0 && m.entries > m.entryLimit)) {
 		m.coarsen()
 	}
 }
@@ -977,6 +993,7 @@ func (m *reportResourceMerger) result() ([]ResourceSample, int, int, time.Durati
 	last := make([][]float64, generators)
 	lastKey := make([]int64, generators)
 	merged := make([]ResourceSample, 0, len(keys))
+	carry := reportResourceCarryBuckets(m.width)
 	for _, key := range keys {
 		entry := m.buckets[key]
 		for generator, sums := range entry.generators {
@@ -990,7 +1007,7 @@ func (m *reportResourceMerger) result() ([]ResourceSample, int, int, time.Durati
 		for index, metric := range reportResourceMetrics {
 			sum, count := 0.0, 0
 			for generator := range generators {
-				if last[generator] == nil || key-lastKey[generator] > reportResourceCarryBuckets || !m.reports[generator][index] {
+				if last[generator] == nil || key-lastKey[generator] > carry || !m.reports[generator][index] {
 					continue
 				}
 				sum, count = sum+last[generator][index], count+1

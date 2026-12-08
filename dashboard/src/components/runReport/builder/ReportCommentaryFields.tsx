@@ -21,6 +21,8 @@ const FINDING_TEXT: ReadonlyArray<{ key: 'observed' | 'evidence' | 'root_cause' 
 
 const VIEWER_COMMENTARY_REASON = 'Only editors of this project change the commentary. It prints as saved.'
 
+const ASSESSMENT_READONLY_REASON = 'Only reviewers who sign off the run change the analyst assessment, in Review & sign-off.'
+
 const AUDIENCES: readonly DraftBaseProfile[] = ['executive', 'engineer', 'audit']
 
 /** The curated findings (F-0n): empty keeps the findings derived from the run. */
@@ -73,8 +75,11 @@ function FindingsEditor({ commentary }: { commentary: ReportCommentaryState }) {
   )
 }
 
-/** One commentary field's editor. */
-function FieldEditor({ field, commentary }: { field: CommentaryField; commentary: ReportCommentaryState }) {
+/**
+ * One commentary field's editor. The analyst assessment is shown read-only
+ * unless `canEditAssessment` (the reviewer's sign-off permission).
+ */
+function FieldEditor({ field, commentary, canEditAssessment }: { field: CommentaryField; commentary: ReportCommentaryState; canEditAssessment: boolean }) {
   const { value } = commentary
   if (field === 'findings') return <FindingsEditor commentary={commentary} />
   if (field === 'narrative') {
@@ -83,6 +88,17 @@ function FieldEditor({ field, commentary }: { field: CommentaryField; commentary
         {summaryLabel(commentary.profile ?? 'executive')}
         <textarea rows={4} value={value.executive_narrative} placeholder="Summarize the outcome of this run for the readers of this report." onChange={event => commentary.update({ executive_narrative: event.currentTarget.value })} />
       </label>
+    )
+  }
+  if (field === 'verdict' && !canEditAssessment) {
+    const assessment = VERDICT_OPTIONS.find(option => option.value === value.verdict_override)?.label ?? value.verdict_override
+    return (
+      <div className="rb-commentary-assessment" data-testid="report-commentary-assessment">
+        <span className="rb-commentary-label">Analyst assessment</span>
+        <p>{assessment}</p>
+        {value.verdict_explanation && <p>{value.verdict_explanation}</p>}
+        <p className="rb-muted">{ASSESSMENT_READONLY_REASON}</p>
+      </div>
     )
   }
   if (field === 'verdict') {
@@ -116,12 +132,12 @@ function FieldEditor({ field, commentary }: { field: CommentaryField; commentary
  * The commentary a block's server section prints, edited beside the block in
  * the tray. `reasonId` names the text saying why a viewer cannot edit it.
  */
-export function BlockCommentary({ fields, commentary, canSave, reasonId }: { fields: readonly CommentaryField[]; commentary: ReportCommentaryState; canSave: boolean; reasonId?: string }) {
+export function BlockCommentary({ fields, commentary, canSave, canEditAssessment = false, reasonId }: { fields: readonly CommentaryField[]; commentary: ReportCommentaryState; canSave: boolean; canEditAssessment?: boolean; reasonId?: string }) {
   if (!fields.length || !commentary.loaded) return null
   return (
     <fieldset className="rb-commentary" disabled={!canSave || commentary.saving} aria-describedby={canSave ? undefined : reasonId} data-testid="report-block-commentary">
       <legend>Commentary printed in this block</legend>
-      {fields.map(field => <FieldEditor key={field} field={field} commentary={commentary} />)}
+      {fields.map(field => <FieldEditor key={field} field={field} commentary={commentary} canEditAssessment={canEditAssessment} />)}
     </fieldset>
   )
 }
@@ -166,10 +182,12 @@ function NotesSource({ commentary }: { commentary: ReportCommentaryState }) {
  * audience than the report's base is edited here whole: this report does not
  * print it.
  */
-export function CommentaryHeader({ commentary, unplaced, canSave, reportBase, reasonId, audienceDisabled, onAudienceChange, onUseAsBase }: {
+export function CommentaryHeader({ commentary, unplaced, canSave, canEditAssessment = false, reportBase, reasonId, audienceDisabled, onAudienceChange, onUseAsBase }: {
   commentary: ReportCommentaryState
   unplaced: readonly CommentaryField[]
   canSave: boolean
+  /** May change the analyst assessment (sign off the run); otherwise it is shown read-only. */
+  canEditAssessment?: boolean
   /** The draft's base profile: the audience whose commentary the report prints. */
   reportBase: DraftBaseProfile
   /** The id of the viewer reason, shared with the blocks' commentary. */
@@ -228,12 +246,12 @@ export function CommentaryHeader({ commentary, unplaced, canSave, reportBase, re
             <input type="text" value={commentary.value.prepared_by} placeholder="Analyst name" onChange={event => commentary.update({ prepared_by: event.currentTarget.value })} />
           </label>
           {otherAudience
-            ? unplaced.map(field => <FieldEditor key={field} field={field} commentary={commentary} />)
+            ? unplaced.map(field => <FieldEditor key={field} field={field} commentary={commentary} canEditAssessment={canEditAssessment} />)
             : unplaced.length > 0 && (
               <details className="rb-commentary-unplaced">
                 <summary>Commentary no shown block prints ({unplaced.length})</summary>
                 <p className="rb-muted">Saved with the {audience} commentary and printed by the standard {audience} export; this report prints it only if you add the block that holds it.</p>
-                {unplaced.map(field => <FieldEditor key={field} field={field} commentary={commentary} />)}
+                {unplaced.map(field => <FieldEditor key={field} field={field} commentary={commentary} canEditAssessment={canEditAssessment} />)}
               </details>
             )}
           {canSave && (

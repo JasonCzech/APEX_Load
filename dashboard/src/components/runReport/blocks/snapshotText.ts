@@ -76,9 +76,11 @@ export function clipNote(text: string, maxBytes: number): string {
  * applied): a block keeps only its first few notes, so these go first.
  */
 const PRIORITY_NOTE = /The first [\d,]+ rows are shown|cannot be saved|left out\.$|at most \d|draws the first|Filters rail|first [\d,]+ of [\d,]+/
+/** The zone a block's clock times are in ("Times in EST."): next after those. */
+const ZONE_NOTE = /(?:^|: )(?:Fault-trend )?[Tt]imes in [^.]*\.$/
 
-/** Notes with the priority ones (PRIORITY_NOTE) first, each group in its own order. */
+/** Notes with the priority ones (PRIORITY_NOTE), then the zone notes, first; each group in its own order. */
 export function orderNotes(notes: readonly string[]): string[] {
-  const priority = notes.filter(note => PRIORITY_NOTE.test(note))
-  return [...priority, ...notes.filter(note => !PRIORITY_NOTE.test(note))]
+  const rank = (note: string) => (PRIORITY_NOTE.test(note) ? 0 : ZONE_NOTE.test(note) ? 1 : 2)
+  return [0, 1, 2].flatMap(tier => notes.filter(note => rank(note) === tier))
 }

@@ -109,6 +109,10 @@ describe('report builder model', () => {
     expect(withManifest).not.toBe(key)
     expect(snapshotCacheKey(block, { ...base, manifest })).toBe(withManifest)
     expect(snapshotCacheKey(block, { ...base, findings: [] })).not.toBe(key)
+    // Findings ranked anew with the same content reuse the capture; a changed finding does not.
+    const ranked = (severity: 'major' | 'minor') => [{ id: 'F-01', severity, sentence: 'Checkout breached its SLA.' }] as unknown as BlockContext['findings']
+    expect(snapshotCacheKey(block, { ...base, findings: ranked('major') })).toBe(snapshotCacheKey(block, { ...base, findings: ranked('major') }))
+    expect(snapshotCacheKey(block, { ...base, findings: ranked('major') })).not.toBe(snapshotCacheKey(block, { ...base, findings: ranked('minor') }))
     const rootCause = (revision: number) => ({ loading: false, error: '', response: { state: 'completed', revision, presented: true } }) as unknown as BlockContext['rootCause']
     expect(snapshotCacheKey(block, { ...base, rootCause: rootCause(1) })).not.toBe(snapshotCacheKey(block, { ...base, rootCause: rootCause(2) }))
     expect(snapshotCacheKey(block, { ...base, timeAxis: 'clock' })).not.toBe(key)
