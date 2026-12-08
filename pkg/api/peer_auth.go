@@ -602,7 +602,7 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 			verified = verifyPeerSignatureWithRing(ring, keyID, canonical, sig)
 		}
 	}
-	if !verified && !isCommand && s != nil && s.runner != nil {
+	if !verified && !isCommand && s.runner != nil {
 		s.runner.refreshSystemSettingsFromStore(true)
 		refreshedHeaders := s.effectivePeerForwardedSignedHeaders()
 		refreshedDigest := peerForwardedHeadersDigestForHeaders(r.Header, refreshedHeaders)

@@ -1856,7 +1856,7 @@ func isWorkerSlotLeaseLiveInTransaction(tx *storeTx, dialect storeDialect, worke
 	}
 	leaseName, err := ExecutionLeaseNameForSlot(workerSlot)
 	if err != nil || leaseName == "" {
-		return false, nil
+		return false, nil //nolint:nilerr // non-worker slot has no lease name
 	}
 	if dialect == storeDialectPostgres {
 		// Lock Rank 1 (scheduler_leases FOR SHARE) before Rank 2/5/7 and compute

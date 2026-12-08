@@ -588,7 +588,7 @@ func (tr *TestRunner) remoteWorkerInWindowLeaseActiveState(ctx context.Context, 
 	}
 	leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
 	if err != nil || leaseName == "" {
-		return false, nil
+		return false, nil //nolint:nilerr // non-worker slot has no lease name
 	}
 	type leaseReader interface {
 		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)

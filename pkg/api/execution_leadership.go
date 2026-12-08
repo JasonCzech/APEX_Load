@@ -810,7 +810,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 				return false
 			}
 		}
-		_, _, retry := l.tickSlot(currentSlot, wasLeader, requestStartedAt)
+		_, _, retry := l.tickSlot(currentSlot, requestStartedAt)
 		return retry
 	}
 	l.mu.Lock()
@@ -820,7 +820,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		if allowedFn != nil && !allowedFn(candidateSlot) {
 			continue
 		}
-		acquired, stopScan, retry := l.tickSlot(candidateSlot, false, requestStartedAt)
+		acquired, stopScan, retry := l.tickSlot(candidateSlot, requestStartedAt)
 		if acquired || stopScan {
 			return retry
 		}
@@ -852,7 +852,7 @@ func (l *executionLeadership) mayContinueContendScan(now time.Time) bool {
 	return true
 }
 
-func (l *executionLeadership) tickSlot(targetSlot int, wasLeader bool, requestStartedAt time.Time) (termAcquired, stopScan, retrySoon bool) {
+func (l *executionLeadership) tickSlot(targetSlot int, requestStartedAt time.Time) (termAcquired, stopScan, retrySoon bool) {
 	l.mu.Lock()
 	// bootstrapToken: a token minted while leading, which continues no term
 	// of its own (renewalFollowsAnotherTermLocked does not apply).
@@ -865,7 +865,7 @@ func (l *executionLeadership) tickSlot(targetSlot int, wasLeader bool, requestSt
 		l.nextLeaseOwnerIDLocked()
 		bootstrapToken = true
 	}
-	wasLeader = l.leader.Load()
+	wasLeader := l.leader.Load()
 	leaseName := l.effectiveLeaseNameLocked()
 	if !wasLeader {
 		var err error

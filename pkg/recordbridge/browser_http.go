@@ -896,7 +896,6 @@ func (s *Service) HandleExportBrowserRecordingStorageState(w http.ResponseWriter
 			if repOK, repErr := s.ReplicateBrowserStorageState(r.Context(), browserStorageStateProjectDir(info.ProjectID), stateFile, artifact.StorageState, savedAt); repErr != nil {
 				if confinedPath != "" {
 					_ = os.Remove(confinedPath)
-					confinedPath = ""
 				}
 				if persisted {
 					s.logServerError(w, http.StatusInternalServerError, repErr, "action", "replicate_browser_storage_state", "recording_id", info.ID)

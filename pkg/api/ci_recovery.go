@@ -143,8 +143,6 @@ func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity 
 	hasPendingShakeoutOutcome := test.pendingScriptShakeoutOutcome != nil
 	shakeoutReview := strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW")
 	shakeoutReviewSummary := strings.TrimSpace(test.Error)
-	execSlot := test.executionSlot
-	execGen := effectiveRemoteWorkerExecutionGeneration(test)
 	remoteShakeout := tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 	tr.mu.RUnlock()
 	if err != nil {
@@ -161,8 +159,8 @@ func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity 
 		hasPendingShakeoutOutcome = test.pendingScriptShakeoutOutcome != nil
 		shakeoutReview = strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW")
 		shakeoutReviewSummary = strings.TrimSpace(test.Error)
-		execSlot = test.executionSlot
-		execGen = effectiveRemoteWorkerExecutionGeneration(test)
+		execSlot := test.executionSlot
+		execGen := effectiveRemoteWorkerExecutionGeneration(test)
 		remoteShakeout = tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 		tr.mu.RUnlock()
 		if remoteShakeout && !hasPendingShakeoutOutcome {
@@ -540,8 +538,6 @@ func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity 
 	_, ciMetadataErr := decodeCIRunMetadata(test.MaterializationKey)
 	hasPendingShakeoutOutcome := test.pendingScriptShakeoutOutcome != nil
 	shakeoutReviewSummary := test.Error
-	execSlot := test.executionSlot
-	execGen := effectiveRemoteWorkerExecutionGeneration(test)
 	remoteShakeout := tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 	tr.mu.RUnlock()
 	if ciMetadataErr == nil {
@@ -558,8 +554,8 @@ func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity 
 		}
 		hasPendingShakeoutOutcome = test.pendingScriptShakeoutOutcome != nil
 		shakeoutReviewSummary = test.Error
-		execSlot = test.executionSlot
-		execGen = effectiveRemoteWorkerExecutionGeneration(test)
+		execSlot := test.executionSlot
+		execGen := effectiveRemoteWorkerExecutionGeneration(test)
 		remoteShakeout = tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && remoteWorkerInWindowShakeout(test)
 		tr.mu.RUnlock()
 		if remoteShakeout && !hasPendingShakeoutOutcome {

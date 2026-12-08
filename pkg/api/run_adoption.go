@@ -2178,7 +2178,7 @@ func (tr *TestRunner) failResumedAdoptedRunWithStopProof(b *distributedExecution
 		if tr.durableExecutionFence {
 			gen, owner, _, claimErr := tr.generatorExecutionClaim()
 			if claimErr != nil || gen != resume.generation || owner != resume.ownerID {
-				return nil
+				return nil //nolint:nilerr // lost execution lease claim; stop retrying adoption proof
 			}
 		}
 		tr.mu.RLock()

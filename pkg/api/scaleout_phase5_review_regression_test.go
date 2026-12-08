@@ -3092,7 +3092,7 @@ func TestPhase5Round5ReviewRegressions(t *testing.T) {
 		// Out-of-order window rollback must not clobber newer committed tests.capacity_window_end_at.
 		winEnd30 := now.Add(30 * time.Minute)
 		held, _, rErr := store.ResizeTestQuotaReservationForWorkerTermIfLeaseHeld(ctx, pTerm.ownerID, pTerm.generation, "r5-quota-test", 1, wTerm.generation, 8, &winEnd30)
-		if err != nil || !held {
+		if rErr != nil || !held {
 			t.Fatalf("ResizeTestQuotaReservationForWorkerTermIfLeaseHeld: held=%v err=%v", held, rErr)
 		}
 		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
@@ -3104,7 +3104,7 @@ func TestPhase5Round5ReviewRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 		held, resAfter, rErr := store.ReleaseTestQuotaReservationFloorForWorkerTermIfLeaseHeld(ctx, pTerm.ownerID, pTerm.generation, "r5-quota-test", 1, wTerm.generation, 5, 5, &winEnd10, true)
-		if err != nil || !held || resAfter == nil || resAfter.WindowEndAt == nil || !resAfter.WindowEndAt.Equal(winEnd30) {
+		if rErr != nil || !held || resAfter == nil || resAfter.WindowEndAt == nil || !resAfter.WindowEndAt.Equal(winEnd30) {
 			t.Fatalf("expected window_end_at clamped at winEnd30 (%v), got res=%+v err=%v", winEnd30, resAfter, rErr)
 		}
 	})
@@ -8146,8 +8146,7 @@ func TestPhase5Round21ReviewRegressions(t *testing.T) {
 				},
 			},
 		}
-		draftB := canonicalizeAuthoringDraftForHash(draftA)
-		draftB = &dsl.Script{
+		draftB := &dsl.Script{
 			Name:      "Java Script",
 			Protocol:  "java_vuser",
 			ProjectID: storage.DefaultProjectID,
