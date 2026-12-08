@@ -375,6 +375,8 @@ func cloneQueuedStartAuthorization(authorization *QueuedStartAuthorization) *Que
 	}
 	if authorization.LastGrantOutcome != nil {
 		lastOutcome := *authorization.LastGrantOutcome
+		lastOutcome.BlockingConflicts = append([]LaunchConflict(nil), authorization.LastGrantOutcome.BlockingConflicts...)
+		lastOutcome.CapacityAdvisory = cloneCapacityAdvisory(authorization.LastGrantOutcome.CapacityAdvisory)
 		cloned.LastGrantOutcome = &lastOutcome
 	}
 	return &cloned

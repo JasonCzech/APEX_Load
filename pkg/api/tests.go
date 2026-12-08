@@ -268,6 +268,12 @@ func terminalOwnSlotMetadataStale(current *ManagedTest, record *storage.TestReco
 }
 
 func ownSlotNonRunningPlacementStale(current *ManagedTest, record *storage.TestRecord) bool {
+	if current != nil && record != nil &&
+		current.pendingScriptShakeoutOutcome != nil &&
+		strings.EqualFold(strings.TrimSpace(current.Status), "SHAKEOUT") &&
+		strings.EqualFold(strings.TrimSpace(record.Status), "SHAKEOUT") {
+		return false
+	}
 	return current != nil && record != nil &&
 		current.cancel == nil && current.executionCtx == nil &&
 		current.passiveOperationToken == "" && strings.TrimSpace(current.inFlightGrantToken) == "" &&

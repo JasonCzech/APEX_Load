@@ -19,6 +19,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -2354,6 +2355,8 @@ func (tr *TestRunner) markScriptShakeoutVerificationPendingWithOutcome(
 	var outcomeSnap *LastGrantOutcomeSnapshot
 	if lastGrantOutcome != nil {
 		copied := *lastGrantOutcome
+		copied.BlockingConflicts = append([]LaunchConflict(nil), lastGrantOutcome.BlockingConflicts...)
+		copied.CapacityAdvisory = cloneCapacityAdvisory(lastGrantOutcome.CapacityAdvisory)
 		outcomeSnap = &copied
 	}
 	outcome := pendingScriptShakeoutOutcome{
@@ -3154,7 +3157,8 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 	if err != nil {
 		return err
 	}
-	defer unlockControl()
+	releaseControlOnce := sync.OnceFunc(unlockControl)
+	defer releaseControlOnce()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -3341,6 +3345,34 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.peerCommandCaller != nil {
 				if relayed, relayErr := tr.tryRelayRemoteStopFromPrimary(ctx, id, abortReason, actor, forceAbort); relayed {
 					return relayErr
+				}
+				tr.mu.RLock()
+				refreshed := tr.tests[id]
+				terminalConverged := refreshed != nil &&
+					isTerminalTestStatus(refreshed.Status) &&
+					refreshed.passiveOperationToken == "" &&
+					refreshed.inFlightGrantToken == "" &&
+					!refreshed.remoteFinalizing &&
+					!interruptedDistributedRunLocked(refreshed) &&
+					!interruptedEvacuationAwaitingProofLocked(refreshed)
+				revertedToPrimaryPreExec := !retryAttempt &&
+					(errors.Is(err, errNotExecutionLeader) ||
+						isStoredTestTransitionCancelled(err) ||
+						previousPlacementState == "granted" ||
+						previousPlacementState == "in_window" ||
+						previousGrantSlot >= 1) &&
+					refreshed != nil &&
+					managedTestEffectiveOwnerSlot(refreshed) == 0 &&
+					(isPreExecutionTestStatus(refreshed.Status) ||
+						strings.EqualFold(strings.TrimSpace(refreshed.Status), "RESERVED") ||
+						strings.EqualFold(strings.TrimSpace(refreshed.Status), "SCHEDULED"))
+				tr.mu.RUnlock()
+				if terminalConverged {
+					return nil
+				}
+				if revertedToPrimaryPreExec {
+					releaseControlOnce()
+					return tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, id, requireLeadership, abortReason, actor, forceAbort, true)
 				}
 			}
 			return fmt.Errorf("persist aborted test state: %w", err)
@@ -7738,6 +7770,8 @@ func setQueuedStartAuthorizationLastGrantOutcome(test *ManagedTest, snap *LastGr
 	}
 	copied := *snap
 	copied.GrantID = strings.TrimSpace(copied.GrantID)
+	copied.BlockingConflicts = append([]LaunchConflict(nil), snap.BlockingConflicts...)
+	copied.CapacityAdvisory = cloneCapacityAdvisory(snap.CapacityAdvisory)
 	test.StartAuthorization.LastGrantOutcome = &copied
 }
 

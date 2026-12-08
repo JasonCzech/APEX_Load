@@ -51244,7 +51244,9 @@ export interface operations {
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "last_grant_outcome"?: ({
+                  "blocking_conflicts"?: Array<Record<string, unknown>>;
                   "cancel_available"?: boolean;
+                  "capacity_advisory"?: (Record<string, unknown>) | null;
                   "defer_to_pending_reason"?: string;
                   "error_code"?: string;
                   "error_message"?: string;
@@ -65701,7 +65703,54 @@ export interface operations {
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
               "last_grant_outcome"?: ({
+                "blocking_conflicts"?: Array<{
+                  "available_generators"?: number;
+                  "code": string;
+                  "ends_at"?: (string) | null;
+                  "message": string;
+                  "required_generators"?: number;
+                  "resource_id"?: string;
+                  "severity": string;
+                  "source"?: string;
+                  "starts_at"?: (string) | null;
+                }>;
                 "cancel_available"?: boolean;
+                "capacity_advisory"?: ({
+                  "availability_source"?: string;
+                  "available_generators": number;
+                  "baseline_window_enabled": boolean;
+                  "bottleneck": string;
+                  "browser_benchmark_evidence"?: string;
+                  "browser_benchmark_evidence_attached"?: boolean;
+                  "browser_benchmark_evidence_required"?: boolean;
+                  "browser_claim_policy"?: string;
+                  "browser_density_override_requested"?: boolean;
+                  "browser_density_override_required"?: boolean;
+                  "browser_density_release_gate"?: string;
+                  "browser_density_tier"?: string;
+                  "browser_vusers"?: number;
+                  "complexity_score": number;
+                  "configured_available_generators"?: number;
+                  "dimension_recommendations": Record<string, unknown>;
+                  "duration_seconds": number;
+                  "estimated_per_vuser": Record<string, unknown>;
+                  "estimated_total": Record<string, unknown>;
+                  "headroom_pct": number;
+                  "live_available_generators"?: (number) | null;
+                  "max_browser_canary_vusers_per_generator"?: number;
+                  "max_browser_vusers_per_generator"?: number;
+                  "protocol_densities"?: Array<Record<string, unknown>>;
+                  "recommended_generators": number;
+                  "requires_override"?: boolean;
+                  "reservation_project_id"?: string;
+                  "reserved_generators"?: number;
+                  "shared_available_generators"?: number;
+                  "shortfall_generators"?: number;
+                  "total_vusers": number;
+                  "usable_per_generator": Record<string, unknown>;
+                  "warnings"?: Array<string>;
+                  "workload_class"?: string;
+                }) | null;
                 "defer_to_pending_reason"?: string;
                 "error_code"?: string;
                 "error_message"?: string;
@@ -97599,7 +97648,9 @@ export interface operations {
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "last_grant_outcome"?: ({
+                  "blocking_conflicts"?: Array<Record<string, unknown>>;
                   "cancel_available"?: boolean;
+                  "capacity_advisory"?: (Record<string, unknown>) | null;
                   "defer_to_pending_reason"?: string;
                   "error_code"?: string;
                   "error_message"?: string;
@@ -125887,7 +125938,54 @@ export interface operations {
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
               "last_grant_outcome"?: ({
+                "blocking_conflicts"?: Array<{
+                  "available_generators"?: number;
+                  "code": string;
+                  "ends_at"?: (string) | null;
+                  "message": string;
+                  "required_generators"?: number;
+                  "resource_id"?: string;
+                  "severity": string;
+                  "source"?: string;
+                  "starts_at"?: (string) | null;
+                }>;
                 "cancel_available"?: boolean;
+                "capacity_advisory"?: ({
+                  "availability_source"?: string;
+                  "available_generators": number;
+                  "baseline_window_enabled": boolean;
+                  "bottleneck": string;
+                  "browser_benchmark_evidence"?: string;
+                  "browser_benchmark_evidence_attached"?: boolean;
+                  "browser_benchmark_evidence_required"?: boolean;
+                  "browser_claim_policy"?: string;
+                  "browser_density_override_requested"?: boolean;
+                  "browser_density_override_required"?: boolean;
+                  "browser_density_release_gate"?: string;
+                  "browser_density_tier"?: string;
+                  "browser_vusers"?: number;
+                  "complexity_score": number;
+                  "configured_available_generators"?: number;
+                  "dimension_recommendations": Record<string, unknown>;
+                  "duration_seconds": number;
+                  "estimated_per_vuser": Record<string, unknown>;
+                  "estimated_total": Record<string, unknown>;
+                  "headroom_pct": number;
+                  "live_available_generators"?: (number) | null;
+                  "max_browser_canary_vusers_per_generator"?: number;
+                  "max_browser_vusers_per_generator"?: number;
+                  "protocol_densities"?: Array<Record<string, unknown>>;
+                  "recommended_generators": number;
+                  "requires_override"?: boolean;
+                  "reservation_project_id"?: string;
+                  "reserved_generators"?: number;
+                  "shared_available_generators"?: number;
+                  "shortfall_generators"?: number;
+                  "total_vusers": number;
+                  "usable_per_generator": Record<string, unknown>;
+                  "warnings"?: Array<string>;
+                  "workload_class"?: string;
+                }) | null;
                 "defer_to_pending_reason"?: string;
                 "error_code"?: string;
                 "error_message"?: string;
@@ -135897,7 +135995,9 @@ export interface operations {
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "last_grant_outcome"?: ({
+                  "blocking_conflicts"?: Array<Record<string, unknown>>;
                   "cancel_available"?: boolean;
+                  "capacity_advisory"?: (Record<string, unknown>) | null;
                   "defer_to_pending_reason"?: string;
                   "error_code"?: string;
                   "error_message"?: string;
@@ -159221,7 +159321,54 @@ export interface operations {
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
               "last_grant_outcome"?: ({
+                "blocking_conflicts"?: Array<{
+                  "available_generators"?: number;
+                  "code": string;
+                  "ends_at"?: (string) | null;
+                  "message": string;
+                  "required_generators"?: number;
+                  "resource_id"?: string;
+                  "severity": string;
+                  "source"?: string;
+                  "starts_at"?: (string) | null;
+                }>;
                 "cancel_available"?: boolean;
+                "capacity_advisory"?: ({
+                  "availability_source"?: string;
+                  "available_generators": number;
+                  "baseline_window_enabled": boolean;
+                  "bottleneck": string;
+                  "browser_benchmark_evidence"?: string;
+                  "browser_benchmark_evidence_attached"?: boolean;
+                  "browser_benchmark_evidence_required"?: boolean;
+                  "browser_claim_policy"?: string;
+                  "browser_density_override_requested"?: boolean;
+                  "browser_density_override_required"?: boolean;
+                  "browser_density_release_gate"?: string;
+                  "browser_density_tier"?: string;
+                  "browser_vusers"?: number;
+                  "complexity_score": number;
+                  "configured_available_generators"?: number;
+                  "dimension_recommendations": Record<string, unknown>;
+                  "duration_seconds": number;
+                  "estimated_per_vuser": Record<string, unknown>;
+                  "estimated_total": Record<string, unknown>;
+                  "headroom_pct": number;
+                  "live_available_generators"?: (number) | null;
+                  "max_browser_canary_vusers_per_generator"?: number;
+                  "max_browser_vusers_per_generator"?: number;
+                  "protocol_densities"?: Array<Record<string, unknown>>;
+                  "recommended_generators": number;
+                  "requires_override"?: boolean;
+                  "reservation_project_id"?: string;
+                  "reserved_generators"?: number;
+                  "shared_available_generators"?: number;
+                  "shortfall_generators"?: number;
+                  "total_vusers": number;
+                  "usable_per_generator": Record<string, unknown>;
+                  "warnings"?: Array<string>;
+                  "workload_class"?: string;
+                }) | null;
                 "defer_to_pending_reason"?: string;
                 "error_code"?: string;
                 "error_message"?: string;
@@ -178296,7 +178443,9 @@ export interface operations {
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "last_grant_outcome"?: ({
+                  "blocking_conflicts"?: Array<Record<string, unknown>>;
                   "cancel_available"?: boolean;
+                  "capacity_advisory"?: (Record<string, unknown>) | null;
                   "defer_to_pending_reason"?: string;
                   "error_code"?: string;
                   "error_message"?: string;
@@ -181269,7 +181418,9 @@ export interface operations {
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "last_grant_outcome"?: ({
+                  "blocking_conflicts"?: Array<Record<string, unknown>>;
                   "cancel_available"?: boolean;
+                  "capacity_advisory"?: (Record<string, unknown>) | null;
                   "defer_to_pending_reason"?: string;
                   "error_code"?: string;
                   "error_message"?: string;
@@ -184242,7 +184393,9 @@ export interface operations {
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "last_grant_outcome"?: ({
+                  "blocking_conflicts"?: Array<Record<string, unknown>>;
                   "cancel_available"?: boolean;
+                  "capacity_advisory"?: (Record<string, unknown>) | null;
                   "defer_to_pending_reason"?: string;
                   "error_code"?: string;
                   "error_message"?: string;
@@ -187215,7 +187368,9 @@ export interface operations {
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "last_grant_outcome"?: ({
+                  "blocking_conflicts"?: Array<Record<string, unknown>>;
                   "cancel_available"?: boolean;
+                  "capacity_advisory"?: (Record<string, unknown>) | null;
                   "defer_to_pending_reason"?: string;
                   "error_code"?: string;
                   "error_message"?: string;
@@ -190188,7 +190343,9 @@ export interface operations {
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "last_grant_outcome"?: ({
+                  "blocking_conflicts"?: Array<Record<string, unknown>>;
                   "cancel_available"?: boolean;
+                  "capacity_advisory"?: (Record<string, unknown>) | null;
                   "defer_to_pending_reason"?: string;
                   "error_code"?: string;
                   "error_message"?: string;
@@ -200615,7 +200772,54 @@ export interface operations {
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
               "last_grant_outcome"?: ({
+                "blocking_conflicts"?: Array<{
+                  "available_generators"?: number;
+                  "code": string;
+                  "ends_at"?: (string) | null;
+                  "message": string;
+                  "required_generators"?: number;
+                  "resource_id"?: string;
+                  "severity": string;
+                  "source"?: string;
+                  "starts_at"?: (string) | null;
+                }>;
                 "cancel_available"?: boolean;
+                "capacity_advisory"?: ({
+                  "availability_source"?: string;
+                  "available_generators": number;
+                  "baseline_window_enabled": boolean;
+                  "bottleneck": string;
+                  "browser_benchmark_evidence"?: string;
+                  "browser_benchmark_evidence_attached"?: boolean;
+                  "browser_benchmark_evidence_required"?: boolean;
+                  "browser_claim_policy"?: string;
+                  "browser_density_override_requested"?: boolean;
+                  "browser_density_override_required"?: boolean;
+                  "browser_density_release_gate"?: string;
+                  "browser_density_tier"?: string;
+                  "browser_vusers"?: number;
+                  "complexity_score": number;
+                  "configured_available_generators"?: number;
+                  "dimension_recommendations": Record<string, unknown>;
+                  "duration_seconds": number;
+                  "estimated_per_vuser": Record<string, unknown>;
+                  "estimated_total": Record<string, unknown>;
+                  "headroom_pct": number;
+                  "live_available_generators"?: (number) | null;
+                  "max_browser_canary_vusers_per_generator"?: number;
+                  "max_browser_vusers_per_generator"?: number;
+                  "protocol_densities"?: Array<Record<string, unknown>>;
+                  "recommended_generators": number;
+                  "requires_override"?: boolean;
+                  "reservation_project_id"?: string;
+                  "reserved_generators"?: number;
+                  "shared_available_generators"?: number;
+                  "shortfall_generators"?: number;
+                  "total_vusers": number;
+                  "usable_per_generator": Record<string, unknown>;
+                  "warnings"?: Array<string>;
+                  "workload_class"?: string;
+                }) | null;
                 "defer_to_pending_reason"?: string;
                 "error_code"?: string;
                 "error_message"?: string;
@@ -242253,7 +242457,54 @@ export interface operations {
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
               "last_grant_outcome"?: ({
+                "blocking_conflicts"?: Array<{
+                  "available_generators"?: number;
+                  "code": string;
+                  "ends_at"?: (string) | null;
+                  "message": string;
+                  "required_generators"?: number;
+                  "resource_id"?: string;
+                  "severity": string;
+                  "source"?: string;
+                  "starts_at"?: (string) | null;
+                }>;
                 "cancel_available"?: boolean;
+                "capacity_advisory"?: ({
+                  "availability_source"?: string;
+                  "available_generators": number;
+                  "baseline_window_enabled": boolean;
+                  "bottleneck": string;
+                  "browser_benchmark_evidence"?: string;
+                  "browser_benchmark_evidence_attached"?: boolean;
+                  "browser_benchmark_evidence_required"?: boolean;
+                  "browser_claim_policy"?: string;
+                  "browser_density_override_requested"?: boolean;
+                  "browser_density_override_required"?: boolean;
+                  "browser_density_release_gate"?: string;
+                  "browser_density_tier"?: string;
+                  "browser_vusers"?: number;
+                  "complexity_score": number;
+                  "configured_available_generators"?: number;
+                  "dimension_recommendations": Record<string, unknown>;
+                  "duration_seconds": number;
+                  "estimated_per_vuser": Record<string, unknown>;
+                  "estimated_total": Record<string, unknown>;
+                  "headroom_pct": number;
+                  "live_available_generators"?: (number) | null;
+                  "max_browser_canary_vusers_per_generator"?: number;
+                  "max_browser_vusers_per_generator"?: number;
+                  "protocol_densities"?: Array<Record<string, unknown>>;
+                  "recommended_generators": number;
+                  "requires_override"?: boolean;
+                  "reservation_project_id"?: string;
+                  "reserved_generators"?: number;
+                  "shared_available_generators"?: number;
+                  "shortfall_generators"?: number;
+                  "total_vusers": number;
+                  "usable_per_generator": Record<string, unknown>;
+                  "warnings"?: Array<string>;
+                  "workload_class"?: string;
+                }) | null;
                 "defer_to_pending_reason"?: string;
                 "error_code"?: string;
                 "error_message"?: string;

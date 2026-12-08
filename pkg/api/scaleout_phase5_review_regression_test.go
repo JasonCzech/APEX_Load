@@ -38,7 +38,9 @@ import (
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/fileasset"
 	"github.com/jasonczech/apexload/pkg/keywrap"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	recbrowser "github.com/jasonczech/apexload/pkg/recorder/browser"
+	"github.com/jasonczech/apexload/pkg/secretstore"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -14413,6 +14415,404 @@ func TestPhase5Round36ReviewRegressions(t *testing.T) {
 		}
 		if err := primary.srv.runner.AbortTestAsActor(testID, testCreationActor{Type: "user", Subject: "ops"}); err != nil {
 			t.Fatalf("expected idempotent AbortTestAsActor on terminal in_window run on Primary fallback, got %v", err)
+		}
+	})
+}
+
+type r37ScriptedSaveErrStore struct {
+	*wp32LaunchSlotStore
+	mu                 sync.Mutex
+	failErr            error
+	failCallsRemaining int
+	afterFailHook      func()
+}
+
+func (s *r37ScriptedSaveErrStore) SaveTestIfLeaseHeld(test *storage.TestRecord, leaseName, leaseOwnerID string) (bool, error) {
+	s.mu.Lock()
+	if s.failCallsRemaining > 0 {
+		s.failCallsRemaining--
+		err := s.failErr
+		hook := s.afterFailHook
+		s.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+		return false, err
+	}
+	s.mu.Unlock()
+	return s.wp32LaunchSlotStore.SaveTestIfLeaseHeld(test, leaseName, leaseOwnerID)
+}
+
+func TestPhase5Round37ReviewRegressions(t *testing.T) {
+	t.Run("stop_second_relay_fallback_converges_on_terminal_or_primary_preexec_without_503", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// Wrap store to fail the first local SaveTestIfLeaseHeld during abort (as if worker transitioned concurrently).
+		raceStore := &r37ScriptedSaveErrStore{
+			wp32LaunchSlotStore: store,
+			failErr:             errNotExecutionLeader,
+			failCallsRemaining:  1,
+		}
+		// Case A: While local save fails, worker completes the test cleanly -> second relay converges to nil (no 503).
+		testTerm := "t-r37-stop-race-term"
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: testTerm, RefKey: "ref-r37-stop-race-term", ProjectID: storage.DefaultProjectID,
+			Name: "R37 Stop Race Term", Status: "QUEUED", PlacementState: "unbound",
+			TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[testTerm] = &ManagedTest{
+			ID: testTerm, RefKey: "ref-r37-stop-race-term", ProjectID: storage.DefaultProjectID,
+			Name: "R37 Stop Race Term", Status: "QUEUED", CreatedAt: now, placementState: "unbound",
+			executionFence: pTerm.ownerID, executionGeneration: pTerm.generation,
+		}
+		primary.srv.runner.mu.Unlock()
+		raceStore.afterFailHook = func() {
+			_ = store.SQLiteStore.SaveTest(&storage.TestRecord{
+				ID: testTerm, RefKey: "ref-r37-stop-race-term", ProjectID: storage.DefaultProjectID,
+				Name: "R37 Stop Race Term", Status: "COMPLETE", ExecutionSlot: 1, PlacementState: "in_window",
+				ExecutionGeneration: wTerm.generation, TotalVUsers: 2, Duration: 60, StartTime: now, EndTime: &now,
+			})
+		}
+		raceStore.failCallsRemaining = 1
+		primary.srv.runner.testStore = raceStore
+		if err := primary.srv.runner.AbortTestAsActor(testTerm, testCreationActor{Type: "user", Subject: "ops"}); err != nil {
+			t.Fatalf("expected second relay convergence to nil on terminal race, got %v", err)
+		}
+
+		// Case B: While local save fails, worker bounces grant back to slot-0 QUEUED & returns 409 owner_slot_mismatch -> Primary retries & aborts!
+		testBounce := "t-r37-stop-race-bounce"
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: testBounce, RefKey: "ref-r37-stop-race-bounce", ProjectID: storage.DefaultProjectID,
+			Name: "R37 Stop Race Bounce", Status: "QUEUED", PlacementState: "unbound",
+			TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[testBounce] = &ManagedTest{
+			ID: testBounce, RefKey: "ref-r37-stop-race-bounce", ProjectID: storage.DefaultProjectID,
+			Name: "R37 Stop Race Bounce", Status: "QUEUED", CreatedAt: now, placementState: "unbound",
+			executionFence: pTerm.ownerID, executionGeneration: pTerm.generation,
+		}
+		primary.srv.runner.mu.Unlock()
+		raceStore2 := &r37ScriptedSaveErrStore{
+			wp32LaunchSlotStore: store,
+			failErr:             errNotExecutionLeader,
+			failCallsRemaining:  1,
+			afterFailHook: func() {
+				_ = store.SQLiteStore.SaveTest(&storage.TestRecord{
+					ID: testBounce, RefKey: "ref-r37-stop-race-bounce", ProjectID: storage.DefaultProjectID,
+					Name: "R37 Stop Race Bounce", Status: "SHAKEOUT", ExecutionSlot: 1, PlacementState: "in_window",
+					ExecutionGeneration: wTerm.generation, TotalVUsers: 2, Duration: 60, StartTime: now,
+				})
+			},
+		}
+		primary.srv.runner.testStore = raceStore2
+		primary.srv.runner.peerCommandCaller = func(_ context.Context, _ int, _ string, _ any, respOut any, _ int64) (int, error) {
+			_ = store.SQLiteStore.SaveTest(&storage.TestRecord{
+				ID: testBounce, RefKey: "ref-r37-stop-race-bounce", ProjectID: storage.DefaultProjectID,
+				Name: "R37 Stop Race Bounce", Status: "QUEUED", PlacementState: "unbound",
+				TotalVUsers: 2, Duration: 60, StartTime: now,
+			})
+			_ = json.Unmarshal([]byte(`{"error":"wrong slot","code":"owner_slot_mismatch"}`), respOut)
+			return http.StatusConflict, nil
+		}
+		if err := primary.srv.runner.AbortTestAsActor(testBounce, testCreationActor{Type: "user", Subject: "ops"}); err != nil {
+			t.Fatalf("expected Primary retry abort after owner_slot_mismatch convergence, got %v", err)
+		}
+		gotRec, err := store.GetTest(testBounce)
+		if err != nil || gotRec == nil || gotRec.Status != "ABORTED" {
+			t.Fatalf("expected bounced test to abort on Primary retry, got (%+v, %v)", gotRec, err)
+		}
+	})
+
+	t.Run("pending_replay_covers_shakeout_review_and_unknown_reasons_and_preserves_blocking_conflicts_and_advisory", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// M3: manual review, retryable shakeout evidence, and unmatched deferrals never return empty ErrorCode+DeferToPendingReason.
+		cases := []struct {
+			id       string
+			grantID  string
+			reason   string
+			wantCode string
+		}{
+			{
+				id:       "t-r37-manual-review-pending",
+				grantID:  "g-r37-manual",
+				reason:   pendingScriptShakeoutManualReviewReasonPrefix + " handshake rejected",
+				wantCode: "script_shakeout_failed",
+			},
+			{
+				id:       "t-r37-retry-evidence-pending",
+				grantID:  "g-r37-ev",
+				reason:   pendingRetryableShakeoutEvidenceReasonPrefix + " kms timeout",
+				wantCode: "retryable_secret_requirement",
+			},
+			{
+				id:       "t-r37-generic-pending",
+				grantID:  "g-r37-gen",
+				reason:   "pending test promotion deferred: temporary backoff",
+				wantCode: "start_admission_temporarily_unavailable",
+			},
+		}
+		for _, tc := range cases {
+			if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+				ID: tc.id, RefKey: "ref-" + tc.id, ProjectID: storage.DefaultProjectID, Name: tc.id,
+				Status: "PENDING", ExecutionSlot: 1, PlacementState: "bound_idle",
+				ExecutionGeneration: wTerm.generation, PendingSince: &now, TotalVUsers: 1, Duration: 30, StartTime: now,
+				StartAuthorization: &QueuedStartAuthorization{PendingReason: tc.reason},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			worker.srv.runner.mu.Lock()
+			worker.srv.runner.tests[tc.id] = &ManagedTest{
+				ID: tc.id, RefKey: "ref-" + tc.id, ProjectID: storage.DefaultProjectID, Name: tc.id,
+				Status: "PENDING", CreatedAt: now, PendingSince: &now, PendingReason: tc.reason,
+				executionSlot: 1, placementState: "bound_idle", durableExecutionGeneration: wTerm.generation,
+				lastGrantID:        tc.grantID,
+				StartAuthorization: &QueuedStartAuthorization{PendingReason: tc.reason},
+			}
+			worker.srv.runner.mu.Unlock()
+			resp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+				TestID: tc.id, GrantID: tc.grantID, GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			})
+			if resp.ErrorCode != tc.wantCode || resp.DeferToPendingReason != "" {
+				t.Fatalf("%s: expected ErrorCode=%q & empty DeferToPendingReason, got code=%q defer=%q (%+v)",
+					tc.id, tc.wantCode, resp.ErrorCode, resp.DeferToPendingReason, resp)
+			}
+		}
+
+		// L1: LastGrantOutcomeSnapshot retains BlockingConflicts and CapacityAdvisory across durable serialization and replay.
+		winErr := &LaunchWindowConflictError{Conflicts: []LaunchConflict{{Code: "window_conflict", Severity: "error", ResourceID: "other-1", Message: "overlaps reserved window"}}}
+		winSnap := buildLastGrantOutcomeSnapshot("g-r37-win", "QUEUED", winErr, "")
+		if winSnap == nil || len(winSnap.BlockingConflicts) != 1 || winSnap.BlockingConflicts[0].ResourceID != "other-1" {
+			t.Fatalf("expected BlockingConflicts in snapshot, got %+v", winSnap)
+		}
+		capErr := &CapacityShortfallError{
+			TestID:   "t-r37-cap-adv",
+			Message:  "shortfall",
+			Advisory: &CapacityAdvisory{RequiresOverride: true, TotalVUsers: 500, RecommendedGenerators: 5},
+		}
+		capSnap := buildLastGrantOutcomeSnapshot("g-r37-cap", "QUEUED", capErr, "")
+		recCap := &storage.TestRecord{
+			ID: "t-r37-cap-adv", RefKey: "ref-r37-cap-adv", ProjectID: storage.DefaultProjectID,
+			Name: "R37 Cap Advisory", Status: "QUEUED", ExecutionSlot: 1, PlacementState: "bound_idle",
+			ExecutionGeneration: wTerm.generation, TotalVUsers: 500, Duration: 60, StartTime: now,
+			StartAuthorization: &QueuedStartAuthorization{LastGrantOutcome: capSnap},
+		}
+		if err := store.SQLiteStore.SaveTest(recCap); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.srv.ensureManagedTestHydratedForCommand(recCap.ID); err != nil {
+			t.Fatalf("worker hydrate: %v", err)
+		}
+		capResp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: recCap.ID, GrantID: "g-r37-cap", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+		})
+		if capResp.ErrorCode != "capacity_shortfall" || capResp.CapacityAdvisory == nil || capResp.CapacityAdvisory.TotalVUsers != 500 {
+			t.Fatalf("expected replayed CapacityAdvisory with TotalVUsers=500, got %+v", capResp)
+		}
+		decodedCap := decodeGrantResponseError(recCap.ID, &capResp)
+		var capOut *CapacityShortfallError
+		if !errors.As(decodedCap, &capOut) || capOut.Advisory == nil || capOut.Advisory.TotalVUsers != 500 {
+			t.Fatalf("expected decoded CapacityShortfallError with Advisory, got %v", decodedCap)
+		}
+
+		// Also persist BlockingConflicts via testStore round-trip to verify storage JSON preservation.
+		recWin := &storage.TestRecord{
+			ID: "t-r37-win-conflict", RefKey: "ref-r37-win-conflict", ProjectID: storage.DefaultProjectID,
+			Name: "R37 Window Conflict", Status: "QUEUED", ExecutionSlot: 1, PlacementState: "bound_idle",
+			ExecutionGeneration: wTerm.generation, TotalVUsers: 10, Duration: 60, StartTime: now,
+			StartAuthorization: &QueuedStartAuthorization{LastGrantOutcome: winSnap},
+		}
+		if err := store.SQLiteStore.SaveTest(recWin); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.srv.ensureManagedTestHydratedForCommand(recWin.ID); err != nil {
+			t.Fatalf("worker hydrate win: %v", err)
+		}
+		winResp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: recWin.ID, GrantID: "g-r37-win", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+		})
+		if winResp.ErrorCode != "launch_window_conflict" || len(winResp.BlockingConflicts) != 1 || winResp.BlockingConflicts[0].ResourceID != "other-1" {
+			t.Fatalf("expected replayed BlockingConflicts, got %+v", winResp)
+		}
+	})
+
+	t.Run("verification_retry_for_wasPending_resolving_to_shakeout_review_emits_post_shakeout_outcome", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		secretStore := &versionedShakeoutSecretStore{
+			value: "v1",
+			metadata: secretstore.Metadata{
+				ProjectID: storage.DefaultProjectID,
+				Name:      "SESSION_TOKEN",
+				Provider:  "versioned-test",
+				UpdatedAt: now,
+			},
+		}
+		primary.srv.runner.projectSecretStore = secretStore
+		worker.srv.runner.projectSecretStore = secretStore
+
+		var shakeoutExecs atomic.Int32
+		protocolName := registerRunnerTestProtocol(t, "r37-m2-secret", func() protocol.Protocol {
+			return &shakeoutActionProtocol{
+				name: "r37-m2-secret",
+				execute: func(context.Context) error {
+					shakeoutExecs.Add(1)
+					secretStore.mu.Lock()
+					secretStore.err = errors.New("vault temporarily unavailable")
+					secretStore.mu.Unlock()
+					return nil
+				},
+			}
+		})
+
+		wakeCh := make(chan promotionWakeRequest, 8)
+		worker.srv.runner.peerCommandCaller = func(_ context.Context, targetSlot int, cmd string, reqBody any, _ any, _ int64) (int, error) {
+			if targetSlot == 0 && cmd == "promotion-wake" {
+				raw, _ := json.Marshal(reqBody)
+				var req promotionWakeRequest
+				if err := json.Unmarshal(raw, &req); err == nil {
+					select {
+					case wakeCh <- req:
+					default:
+					}
+				}
+			}
+			return http.StatusOK, nil
+		}
+
+		secScript := &dsl.Script{
+			ID: "script-r37-m2-sec", Name: "R37 M2 Script", Version: "1", Protocol: protocolName,
+			ProjectID: storage.DefaultProjectID,
+			Config:    dsl.ScriptConfig{BaseURL: "http://127.0.0.1:1"},
+			Actions: []dsl.Action{{
+				Name:    "hit",
+				Type:    "request",
+				Method:  http.MethodGet,
+				Target:  "/health",
+				Headers: map[string]string{"Authorization": "Bearer {{secret.SESSION_TOKEN}}"},
+			}},
+		}
+		if _, err := primary.srv.runner.StoreScriptDurable(secScript); err != nil {
+			t.Fatal(err)
+		}
+		created, err := primary.srv.runner.CreateTest(CreateTestRequest{
+			Name: "R37 M2 E2E", ScriptID: secScript.ID, VUsers: 1, Duration: "30s", ScriptShakeout: true,
+		})
+		if err != nil {
+			t.Fatalf("CreateTest: %v", err)
+		}
+		// Mark PENDING on Primary before issuing a real grant to Worker 1 (wasPending=true).
+		rec, err := store.GetTest(created.ID)
+		if err != nil || rec == nil {
+			t.Fatalf("GetTest: rec=%v err=%v", rec, err)
+		}
+		rec.Status = "PENDING"
+		rec.PendingSince = &now
+		if err := store.SQLiteStore.SaveTest(rec); err != nil {
+			t.Fatalf("SaveTest(PENDING): %v", err)
+		}
+		grantID := "g-r37-m2-e2e"
+		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: rec.ID, RefKey: rec.RefKey, ProjectID: storage.DefaultProjectID, StartTime: rec.StartTime,
+			TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			GrantID: grantID, ReservedVUsers: 1, WindowStartAt: now,
+		}); gErr != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+		}
+
+		backend := newWP32BlockingBackend()
+		t.Cleanup(func() {
+			select {
+			case <-backend.release:
+			default:
+				close(backend.release)
+			}
+		})
+		worker.srv.runner.setExecutionBackend(backend)
+
+		resp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: rec.ID, GrantID: grantID, GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, AsyncDispatch: true,
+		})
+		if !resp.CommittedInWindow || resp.OutcomeStatus != "SHAKEOUT" || shakeoutExecs.Load() != 1 {
+			t.Fatalf("expected Exit Path 1 SHAKEOUT after 1 execution, got resp=%+v execs=%d", resp, shakeoutExecs.Load())
+		}
+		// M3: Exit Path 1 for wasPending=true must prefix PendingReason with pendingSecretRequirementsReasonPrefix.
+		worker.srv.runner.mu.RLock()
+		mtWorker := worker.srv.runner.tests[rec.ID]
+		var pendingOutcomeCopy *pendingScriptShakeoutOutcome
+		mtStatus := ""
+		if mtWorker != nil {
+			mtStatus = mtWorker.Status
+			if mtWorker.pendingScriptShakeoutOutcome != nil {
+				cp := *mtWorker.pendingScriptShakeoutOutcome
+				pendingOutcomeCopy = &cp
+			}
+		}
+		worker.srv.runner.mu.RUnlock()
+		if pendingOutcomeCopy == nil || !strings.HasPrefix(pendingOutcomeCopy.PendingReason, pendingSecretRequirementsReasonPrefix) {
+			t.Fatalf("expected Exit Path 1 PendingReason prefix %q, got outcome=%+v status=%q resp=%+v", pendingSecretRequirementsReasonPrefix, pendingOutcomeCopy, mtStatus, resp)
+		}
+
+		// Clear transient secret error and rotate secret value so retry verification detects fingerprint change -> SHAKEOUT_REVIEW!
+		secretStore.mu.Lock()
+		secretStore.err = nil
+		secretStore.value = "v2"
+		secretStore.metadata.UpdatedAt = now.Add(time.Minute)
+		secretStore.mu.Unlock()
+
+		var gotWake *promotionWakeRequest
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			select {
+			case w := <-wakeCh:
+				gotWake = &w
+			case <-time.After(25 * time.Millisecond):
+			}
+			if gotWake != nil {
+				break
+			}
+		}
+		if gotWake == nil || gotWake.Reason != "post_shakeout_outcome" || gotWake.TerminalError != "" {
+			t.Fatalf("expected real Exit Path 1 SHAKEOUT_REVIEW wake with Reason=post_shakeout_outcome & empty TerminalError, got %+v", gotWake)
+		}
+		afterRec, err := store.GetTest(rec.ID)
+		if err != nil || afterRec == nil || afterRec.Status != "SHAKEOUT_REVIEW" {
+			t.Fatalf("expected durable status SHAKEOUT_REVIEW, got (%+v, %v)", afterRec, err)
 		}
 	})
 }

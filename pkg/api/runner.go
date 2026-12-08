@@ -3622,13 +3622,15 @@ type GrantStartOptionsSnapshot struct {
 }
 
 type LastGrantOutcomeSnapshot struct {
-	GrantID              string `json:"grant_id,omitempty"`
-	OutcomeStatus        string `json:"outcome_status,omitempty"`
-	ErrorCode            string `json:"error_code,omitempty"`
-	ErrorMessage         string `json:"error_message,omitempty"`
-	DeferToPendingReason string `json:"defer_to_pending_reason,omitempty"`
-	OverrideAvailable    bool   `json:"override_available,omitempty"`
-	CancelAvailable      bool   `json:"cancel_available,omitempty"`
+	GrantID              string            `json:"grant_id,omitempty"`
+	OutcomeStatus        string            `json:"outcome_status,omitempty"`
+	ErrorCode            string            `json:"error_code,omitempty"`
+	ErrorMessage         string            `json:"error_message,omitempty"`
+	DeferToPendingReason string            `json:"defer_to_pending_reason,omitempty"`
+	BlockingConflicts    []LaunchConflict  `json:"blocking_conflicts,omitempty"`
+	CapacityAdvisory     *CapacityAdvisory `json:"capacity_advisory,omitempty"`
+	OverrideAvailable    bool              `json:"override_available,omitempty"`
+	CancelAvailable      bool              `json:"cancel_available,omitempty"`
 }
 
 type QueuedStartAuthorization struct {

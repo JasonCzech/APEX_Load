@@ -1886,6 +1886,8 @@ func buildLastGrantOutcomeSnapshot(grantID, outcomeStatus string, err error, def
 		encodeStartErrorForGrantResponse(err, &tmp)
 		snap.ErrorCode = tmp.ErrorCode
 		snap.ErrorMessage = tmp.ErrorMessage
+		snap.BlockingConflicts = append([]LaunchConflict(nil), tmp.BlockingConflicts...)
+		snap.CapacityAdvisory = cloneCapacityAdvisory(tmp.CapacityAdvisory)
 		snap.OverrideAvailable = tmp.OverrideAvailable
 		snap.CancelAvailable = tmp.CancelAvailable
 	}
@@ -2042,6 +2044,8 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			resp.ErrorCode = durableOutcome.ErrorCode
 			resp.ErrorMessage = durableOutcome.ErrorMessage
 			resp.DeferToPendingReason = durableOutcome.DeferToPendingReason
+			resp.BlockingConflicts = append([]LaunchConflict(nil), durableOutcome.BlockingConflicts...)
+			resp.CapacityAdvisory = cloneCapacityAdvisory(durableOutcome.CapacityAdvisory)
 			resp.OverrideAvailable = durableOutcome.OverrideAvailable
 			resp.CancelAvailable = durableOutcome.CancelAvailable
 			if resp.ErrorCode == "script_shakeout_failed" {
@@ -2081,22 +2085,30 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				strings.HasPrefix(lowerReason, "waiting for controller capacity:") ||
 				strings.HasPrefix(lowerReason, "waiting for peak pod capacity:"):
 				resp.DeferToPendingReason = trimmedReason
+			case strings.HasPrefix(trimmedReason, pendingScriptShakeoutManualReviewReasonPrefix):
+				summary := firstNonEmpty(strings.TrimSpace(strings.TrimPrefix(trimmedReason, pendingScriptShakeoutManualReviewReasonPrefix)), trimmedReason)
+				resp.ErrorCode = "script_shakeout_failed"
+				resp.ErrorMessage = summary
+				resp.ScriptShakeout = &ScriptShakeoutReport{Passed: false, Summary: summary}
+				resp.OverrideAvailable = true
+				resp.CancelAvailable = true
+			case strings.HasPrefix(trimmedReason, pendingRetryableShakeoutEvidenceReasonPrefix):
+				resp.ErrorCode = "retryable_secret_requirement"
+				resp.ErrorMessage = firstNonEmpty(strings.TrimSpace(strings.TrimPrefix(trimmedReason, pendingRetryableShakeoutEvidenceReasonPrefix)), trimmedReason)
 			case strings.HasPrefix(trimmedReason, pendingCapacityAuthorizationReasonPrefix):
 				resp.ErrorCode = "capacity_shortfall"
 				resp.OverrideAvailable = true
-				resp.ErrorMessage = strings.TrimSpace(strings.TrimPrefix(trimmedReason, pendingCapacityAuthorizationReasonPrefix))
-				if resp.ErrorMessage == "" {
-					resp.ErrorMessage = trimmedReason
-				}
+				resp.ErrorMessage = firstNonEmpty(strings.TrimSpace(strings.TrimPrefix(trimmedReason, pendingCapacityAuthorizationReasonPrefix)), trimmedReason)
 			case strings.HasPrefix(trimmedReason, pendingSecretRequirementsReasonPrefix):
 				resp.ErrorCode = "retryable_secret_requirement"
-				resp.ErrorMessage = strings.TrimSpace(strings.TrimPrefix(trimmedReason, pendingSecretRequirementsReasonPrefix))
-				if resp.ErrorMessage == "" {
-					resp.ErrorMessage = trimmedReason
-				}
+				resp.ErrorMessage = firstNonEmpty(strings.TrimSpace(strings.TrimPrefix(trimmedReason, pendingSecretRequirementsReasonPrefix)), trimmedReason)
 			case strings.Contains(lowerReason, errNoUsableGenerator.Error()):
 				resp.ErrorCode = "no_usable_generator"
 				resp.ErrorMessage = trimmedReason
+			default:
+				resp.ErrorCode = "start_admission_temporarily_unavailable"
+				resp.ErrorMessage = trimmedReason
+				resp.RetryAfterSeconds = 1
 			}
 			if latest, ok := tr.GetTest(req.TestID); ok {
 				resp.Test = maskManagedTest(latest)
@@ -2371,6 +2383,11 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			}
 			releasePassiveOperationTokenLocked(test)
 			recordObservedGrantIDLocked(test, req.GrantID)
+			test.grantSlot = 0
+			test.grantOwnerID = ""
+			test.grantGeneration = 0
+			test.grantID = ""
+			test.reservedVUsers = 0
 			test.grantStateSeq = tr.grantStateSeq.Add(1)
 			tr.broadcastEvent("script_shakeout_started", cloneManagedTestLifecycleEvent(test))
 			shakeoutTest = test
@@ -2578,6 +2595,17 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			}
 			tr.recordCompletedWorkerGrantOutcome(grantIDCopy, testID, observedTestCreatedAt, finalResp)
 		}
+		emitPostShakeoutWake := func(status string) {
+			if status == "SHAKEOUT_REVIEW" {
+				tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_outcome", "")
+				return
+			}
+			if promoteOnSuccess {
+				tr.notifyPrimaryPromotionWakeWithGrantDetails(testID, grantIDCopy, "post_shakeout_pending", waitKind, pendingReason, terminalError)
+				return
+			}
+			tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_outcome", terminalError)
+		}
 		s.launchBackground(func() {
 			delay := 50 * time.Millisecond
 			for tr.executionSlotRetryAllowed(termCopy) {
@@ -2600,11 +2628,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 						if fanoutDirty {
 							tr.notifyFanoutStateChanged()
 						}
-						if promoteOnSuccess {
-							tr.notifyPrimaryPromotionWakeWithGrantDetails(testID, grantIDCopy, "post_shakeout_pending", waitKind, pendingReason, terminalError)
-						} else {
-							tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_outcome", terminalError)
-						}
+						emitPostShakeoutWake(curStatus)
 						return
 					}
 					tr.mu.Unlock()
@@ -2658,11 +2682,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 							if fanoutDirty {
 								tr.notifyFanoutStateChanged()
 							}
-							if promoteOnSuccess {
-								tr.notifyPrimaryPromotionWakeWithGrantDetails(testID, grantIDCopy, "post_shakeout_pending", waitKind, pendingReason, terminalError)
-							} else {
-								tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_outcome", terminalError)
-							}
+							emitPostShakeoutWake(curStatus)
 							return
 						}
 					} else if !shakeoutOutcomePersistRetryable(retryErr) {
@@ -2697,11 +2717,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 							tr.mu.RUnlock()
 							if curStatus == "PENDING" || curStatus == "QUEUED" || curStatus == "SHAKEOUT_REVIEW" {
 								cacheCompletedOutcome(curStatus, curErrMsg, nil)
-								if promoteOnSuccess {
-									tr.notifyPrimaryPromotionWakeWithGrantDetails(testID, grantIDCopy, "post_shakeout_pending", waitKind, pendingReason, terminalError)
-								} else {
-									tr.notifyPrimaryPromotionWakeWithGrantTerminalError(testID, grantIDCopy, "post_shakeout_outcome", terminalError)
-								}
+								emitPostShakeoutWake(curStatus)
 							}
 						}
 						return
@@ -2734,7 +2750,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 						ts := time.Now().UTC()
 						verifyPendingSince = &ts
 					}
-					verifyPendingReason = fingerprintErr.Error()
+					verifyPendingReason = pendingSecretRequirementsReasonPrefix + " " + fingerprintErr.Error()
 				}
 				verifyLastGrant := buildLastGrantOutcomeSnapshot(req.GrantID, verifyPassStatus, fingerprintErr, "")
 				err := tr.markScriptShakeoutVerificationPendingWithOutcome(
