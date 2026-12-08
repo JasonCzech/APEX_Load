@@ -193,7 +193,7 @@ func (s *Server) metricSLASourceSummaries(project string) ([]MetricSLASourceSumm
 
 func (s *Server) handleProjectMetricSLAs(w http.ResponseWriter, r *http.Request) {
 	project := normalizeProjectID(r.PathValue("id"))
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	sources, enabled, err := s.metricSLASourceSummaries(project)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot load monitor sources")
@@ -240,7 +240,7 @@ func (s *Server) handleScenarioMetricSLAs(w http.ResponseWriter, r *http.Request
 	if goals != nil {
 		layer = goals.MetricSLAs
 	}
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	resolution := analysis.ResolveMetricSLAs(settings.MetricSLAs.Defaults, layer)
 	sources, enabled, err := s.metricSLASourceSummaries(project)
 	if err != nil {

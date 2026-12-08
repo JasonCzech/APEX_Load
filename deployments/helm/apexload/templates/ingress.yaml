@@ -10,8 +10,21 @@ metadata:
     app.kubernetes.io/name: apexload-controller
     app.kubernetes.io/component: ingress
 {{ include "apexload.labels" . | indent 4 }}
+{{- $annotations := deepCopy (.Values.ingress.annotations | default dict) }}
+{{- $peerTLS := trim (default "" $scaleOut.peerTLSSecretName) }}
+{{- if and $scaleOut.enabled (ne $peerTLS "") }}
+{{- $className := lower (trim (default "" .Values.ingress.className)) }}
+{{- $backendProtoKey := "nginx.ingress.kubernetes.io/backend-protocol" }}
+{{- if hasKey $annotations $backendProtoKey }}
+{{- if ne (upper (trim (toString (index $annotations $backendProtoKey)))) "HTTPS" }}
+{{- fail "ingress.annotations[\"nginx.ingress.kubernetes.io/backend-protocol\"] must be HTTPS when controller.scaleOut.peerTLSSecretName is set" }}
+{{- end }}
+{{- else if or (contains "nginx" $className) (eq $className "webapprouting.kubernetes.azure.com") }}
+{{- $_ := set $annotations $backendProtoKey "HTTPS" }}
+{{- end }}
+{{- end }}
   annotations:
-{{ toYaml .Values.ingress.annotations | indent 4 }}
+{{ toYaml $annotations | indent 4 }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
 {{- if .Values.ingress.tls.enabled }}

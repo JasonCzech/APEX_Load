@@ -460,6 +460,16 @@ at `INFO` (`http request` with `status=503` and `code=not_execution_leader`),
 never at `ERROR` or as an internal server error; every other `5xx` is still
 logged at `ERROR`. Reads are served by every replica.
 
+#### Multi-controller horizontal scale-out
+
+When `APEXLOAD_CONTROLLER_SCALE_OUT=true` is enabled on top of HA (`APEXLOAD_CONTROLLER_HA=true`), PostgreSQL, and Redis/Valkey, controller execution scales horizontally across numbered execution slots (`0` through `APEXLOAD_CONTROLLER_MAX_SLOTS - 1`) plus warm standbys (`APEXLOAD_CONTROLLER_STANDBYS`, or dynamic slot opening/scale-in up to `max_slots` when `APEXLOAD_CONTROLLER_AUTOSCALING=true`):
+
+- **Primary (slot `0`)** owns system settings, scenarios, scripts, projects, quota admissions (`max_vusers` / `max_concurrent_tests`), pool/target mutations, and autoscaling state (`controller_scale_state`). Only the slot `0` primary answers `200` on `/api/v1/system/execution-readiness` (workers and standbys answer `503`), so Kubernetes active-leader Services route primary traffic to slot `0`.
+- **Workers (slots `1..N-1`)** hold independent per-slot leases (`controller-execution-slot-<slot>`) with disjoint generator fleets and execute runs and interactive replay/recorder sessions placed on their slot.
+- **1-hop peer forwarding and authentication:** Non-owner controllers forward slot-scoped mutations 1 hop to the slot holder's `APEXLOAD_CONTROLLER_INTERNAL_ADDR` using HMAC-signed internal headers backed by `APEXLOAD_CONTROLLER_PEER_KEY_FILE` (and optional `APEXLOAD_CONTROLLER_PEER_SCHEME`, default `http`). Client requests still answer retryable `503` when no admitted owner exists or an in-flight handoff is underway.
+- **Peer-signing upgrades (`apexload-peer-v2`):** Replicas require replay-protected `apexload-peer-v2` envelopes (request nonce, body SHA-256 on internal commands, and host/header digests) and reject legacy `apexload-peer-v1` requests with `401`. During upgrades across peer-auth revisions or Phase 5 hardening (`v112 -> v113`, including worker-term-fenced quota RPCs requiring `worker_slot` + `execution_generation` and migration `113`'s `live_tables` worker-slot trigger guard), drain active worker slots (`POST /api/v1/system/controllers/slots/{slot}/drain` or set `max_slots = 1`) before rolling controllers, or deploy all controller replicas together before opening worker slots.
+- **Operator inspection and manual slot drain/resume:** Query live slot holders, load scores, and `scale_state` via `GET /api/v1/system/controllers`. Drain a worker slot (`slot >= 1`) with `POST /api/v1/system/controllers/slots/{slot}/drain` (new placements stop immediately while in-flight runs finish to durable archive cleanup before retirement) and re-open it with `POST /api/v1/system/controllers/slots/{slot}/resume`.
+
 #### Execution-plan runs that lose their lease part-way
 
 Running an execution plan (`POST /api/v1/execution-plans/{id}/runs`, or a plan
@@ -1841,6 +1851,15 @@ lost: the reports stay in the artifact store and read normally again once every
 controller runs this release, and reports written before it read normally on
 it. Upgrade every replica before relying on retained replay results, as for
 partial runtime override rows above.
+
+#### Rolling upgrades and disabling scale-out
+
+When rolling multi-controller scale-out replicas (`APEXLOAD_CONTROLLER_SCALE_OUT=true`):
+
+- **Replica headroom & graceful termination:** Run `desired_slots + APEXLOAD_CONTROLLER_STANDBYS` controller replicas so at least one warm standby is ready to adopt each worker or primary slot while pods rotate. Keep `terminationGracePeriodSeconds: 90` on controller pods so a terminating slot holder releases its lease and detaches armed `continue`-policy runs cleanly for standby adoption.
+- **Mixed-version DB trigger guard:** While worker execution slots `>= 1` or non-zero-slot runtime state are active, PostgreSQL triggers refuse `controller-execution-leader` (slot `0`) acquisition by legacy non-slot-aware builds, preventing an older replica from taking slot `0` and corrupting multi-slot ownership during a mixed-version rollout.
+- **Standby retirement (`Q2`):** Excess idle standbys targeted for scale-in enter `retiring` state—answering `503` (`reason: "retiring"`) on `/api/v1/system/readiness` and receiving `controller.kubernetes.io/pod-deletion-cost: "-2147483647"`—before desired replica count drops.
+- **Disabling scale-out cleanly:** Before rolling controllers with `APEXLOAD_CONTROLLER_SCALE_OUT=false`, set `controller_scaling.max_slots = 1` (`PUT /api/v1/system/settings` or **Settings → Controllers**) and manually drain all worker slots (`POST /api/v1/system/controllers/slots/{slot}/drain` for `slot >= 1`), confirm via `GET /api/v1/system/controllers` that `scale_state.desired_slots == 1` with empty `draining_slots`, `manual_drain_slots`, and `retired_slots`, and zero active worker instances/leases/runs/sessions/targets, and then disable scale-out. Controller startup refuses `APEXLOAD_CONTROLLER_SCALE_OUT=false` while worker-slot state remains active in PostgreSQL.
 
 Rollback expectations:
 

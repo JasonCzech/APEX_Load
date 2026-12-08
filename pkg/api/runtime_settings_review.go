@@ -501,6 +501,9 @@ func hasRuntimeSettingsWarning(findings []RuntimeSettingsFinding) bool {
 
 func (s *Server) handleGetScriptRuntimeSettingsReport(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -515,6 +518,10 @@ func (s *Server) handleGetScriptRuntimeSettingsReport(w http.ResponseWriter, r *
 
 func (s *Server) handleGetScenarioRuntimeSettingsReport(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScenariosForHARead(true)
+		s.runner.refreshScriptsForHARead(true)
+	}
 	scenario, ok := s.runner.GetScenario(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "scenario not found")

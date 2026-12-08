@@ -74,7 +74,13 @@ func (tr *TestRunner) liveTablesReleased(run *runLiveTables) bool {
 // does nothing. registered is the run's in-memory tables, if any.
 func (tr *TestRunner) finishUnrestoredLiveTables(test *ManagedTest, registered *runLiveTables, finalStatus string) {
 	// Only an HA controller changes terms; a run without live pools has none.
-	if !tr.durableExecutionFence || !hasLiveDataPools(test.DataPools) {
+	if !tr.durableExecutionFence || test == nil {
+		return
+	}
+	tr.mu.RLock()
+	hasPools := hasLiveDataPools(test.DataPools)
+	tr.mu.RUnlock()
+	if !hasPools {
 		return
 	}
 	term, err := tr.captureExecutionLeaseTerm()
@@ -83,8 +89,12 @@ func (tr *TestRunner) finishUnrestoredLiveTables(test *ManagedTest, registered *
 	}
 	tr.mu.RLock()
 	writer := tr.tests[test.ID] == test && test.executionFence != "" && test.executionFence == term.ownerID
+	var snap *ManagedTest
+	if writer {
+		snap = cloneManagedTestFieldsLocked(test)
+	}
 	tr.mu.RUnlock()
-	if !writer {
+	if !writer || snap == nil {
 		return
 	}
 	if registered != nil {
@@ -95,9 +105,9 @@ func (tr *TestRunner) finishUnrestoredLiveTables(test *ManagedTest, registered *
 		// of an ended term.
 		tr.releaseLostTermLiveTables(term)
 	}
-	finish := tr.unrestoredLiveTableFinalizer(test, term, finalStatus)
+	finish := tr.unrestoredLiveTableFinalizer(snap, term, finalStatus)
 	if err := finish(); err != nil {
-		tr.enqueueTerminalRetry(liveTableTermRetryKey(test.ID, term), "live table finalization", finish)
+		tr.enqueueTerminalRetry(liveTableTermRetryKey(snap.ID, term), "live table finalization", finish)
 	}
 }
 

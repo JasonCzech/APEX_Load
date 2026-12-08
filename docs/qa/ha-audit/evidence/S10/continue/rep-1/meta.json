@@ -1,0 +1,87 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "dual_loss": true,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": false,
+  "load": "any",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-06T23:36:09.391+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T23:20:18.635749419Z",
+   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
+   "tag": "apexload-halab-controller:1743cd489"
+  },
+  "generator": {
+   "created": "2026-12-06T23:20:59.405494341Z",
+   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
+   "tag": "apexload-halab-generator:1743cd489"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 65,
+  "fault_at": 10,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "created_sessions": [
+   [
+    "replay",
+    "1808aa08-a330-47c7-b655-9abe8c80ed07",
+    1
+   ],
+   [
+    "replay",
+    "ae6d88d9-99ee-40fa-8304-60a1f5e13da2",
+    1
+   ],
+   [
+    "debug",
+    "52e8109b-8e31-4558-9a91-2f881a0b3c67",
+    1
+   ],
+   [
+    "debug",
+    "5a2fc7b8-a2ef-4f1a-b2e6-812b255d5c3c",
+    1
+   ]
+  ],
+  "replay_session_leases_after": "0",
+  "s10_debug_after_primary_failover": {
+   "get": 200,
+   "step": 200
+  },
+  "s10_debug_after_worker_kill": {
+   "body": "{'error': 'script debug session not found'}",
+   "http": 404
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S10",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T23:34:27.478+00:00",
+ "t0": 1796600092.676938,
+ "test_id": "edff8889-04fc-44af-8fd6-b2d27692f380",
+ "title": "Kill worker hosting replay/debug sessions: leases swept and freed cleanly",
+ "tooling_commit": "1743cd489",
+ "tooling_dirty": false,
+ "tooling_sha256": "34a1c61c7badb243"
+}

@@ -29,6 +29,9 @@ func (s *Server) handleLibraryAssignment(w http.ResponseWriter, r *http.Request,
 	}
 	id, projectID := r.PathValue("id"), ""
 	if kind == "script" {
+		if s.runner != nil {
+			s.runner.refreshScriptsForHARead(true)
+		}
 		item, ok := s.runner.GetScript(id)
 		if !ok {
 			writeError(w, http.StatusNotFound, "script not found")
@@ -40,6 +43,9 @@ func (s *Server) handleLibraryAssignment(w http.ResponseWriter, r *http.Request,
 		}
 		id, projectID = item.ID, item.ProjectID
 	} else {
+		if s.runner != nil {
+			s.runner.refreshScenariosForHARead(true)
+		}
 		item, ok := s.runner.GetScenario(id)
 		if !ok {
 			writeError(w, http.StatusNotFound, "scenario not found")

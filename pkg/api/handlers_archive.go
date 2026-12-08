@@ -320,7 +320,11 @@ func (s *Server) handleDownloadRunArchiveBrowserDiagnostics(w http.ResponseWrite
 // materialization timeout, so its timeout response must still be writable.
 func extendArtifactWriteDeadline(w http.ResponseWriter) {
 	const archiveErrorWriteGrace = 5 * time.Second
-	deadline := time.Now().Add(configuredArchiveMaterializationTimeout() + archiveErrorWriteGrace)
+	window := configuredArchiveMaterializationTimeout() + archiveErrorWriteGrace
+	if uploadWindow := largeUploadReadWindow + largeUploadWriteGrace; uploadWindow > window {
+		window = uploadWindow
+	}
+	deadline := time.Now().Add(window)
 	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
 }
 

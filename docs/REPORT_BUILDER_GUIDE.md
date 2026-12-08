@@ -337,7 +337,7 @@ generate; built-ins never do.
 
 When the run's archive is first committed, the same transaction queues one row
 per generating template and format in `report_auto_outputs` (schema migration
-114); a template saved after that does not generate for that run. The execution
+115); a template saved after that does not generate for that run. The execution
 leader drains the queue, on its primary execution slot only, like Confluence
 auto-publish. Each row gets three attempts, at least a minute apart; the last
 error is recorded on the row. Rendering a file or publishing a page is limited

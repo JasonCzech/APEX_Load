@@ -628,6 +628,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		return nil, err
 	}
 
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
@@ -1006,6 +1007,7 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 		return nil, fmt.Errorf("a group supports at most %d parameters (got %d)", maxTestGroupParameters, len(parameters))
 	}
 
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
@@ -2480,6 +2482,7 @@ func (s *Server) handleUpdateTestGroupRuntimeSettings(w http.ResponseWriter, r *
 		return
 	}
 	req.Fields = normalizedFields
+	_ = s.runner.refreshForeignSlotProjectionIfNeeded(r.PathValue("id"))
 	auditView, err := s.runner.GetTestGroupRuntimeSettingsView(r.PathValue("id"), r.PathValue("group"))
 	if err != nil {
 		writeTestGroupSettingsError(w, err)
@@ -2578,6 +2581,7 @@ func (s *Server) handleUpdateTestGroupParameters(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, errTestGroupSettingsRevisionRequired.Error())
 		return
 	}
+	_ = s.runner.refreshForeignSlotProjectionIfNeeded(r.PathValue("id"))
 	auditView, err := s.runner.GetTestGroupParametersView(r.PathValue("id"), r.PathValue("group"))
 	if err != nil {
 		writeTestGroupSettingsError(w, err)

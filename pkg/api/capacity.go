@@ -243,7 +243,11 @@ func (tr *TestRunner) evaluateLocalPodPlacementBlockLocked(test *ManagedTest) (b
 }
 
 func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test *ManagedTest, excludeTestID string, now time.Time, activeSlots []*storage.CapacityReservation, reservationErr error, quota projectQuotaSnapshot) (bool, string) {
-	includeLocalPodPlacement := !tr.scaleOutEnabled || managedTestEffectiveOwnerSlot(test) == tr.runnerExecutionSlot()
+	ownSlot := tr.runnerExecutionSlot()
+	ps := managedTestEffectivePlacementState(test)
+	includeLocalPodPlacement := !tr.scaleOutEnabled ||
+		(ownSlot > 0 && managedTestEffectiveOwnerSlot(test) == ownSlot) ||
+		(ownSlot == 0 && ps == "in_window" && managedTestEffectiveOwnerSlot(test) == 0)
 	return tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacementLocked(test, excludeTestID, now, activeSlots, reservationErr, quota, includeLocalPodPlacement)
 }
 
@@ -294,11 +298,18 @@ func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacement
 }
 
 func (tr *TestRunner) evaluateQuotaBlockWithLaunchEvidenceLocked(test *ManagedTest, excludeTestID string, now time.Time, evidence launchWindowEvidence) (bool, string) {
+	return tr.evaluateQuotaBlockWithLaunchEvidenceForPlacementLocked(test, excludeTestID, now, evidence, !tr.scaleOutEnabled || tr.runnerExecutionSlot() == 0)
+}
+
+func (tr *TestRunner) evaluateQuotaBlockWithLaunchEvidenceForPlacementLocked(test *ManagedTest, excludeTestID string, now time.Time, evidence launchWindowEvidence, includeLocalPodPlacement bool) (bool, string) {
 	quota, ok := evidence.projectQuota.quotaFor(test)
 	if !ok {
 		return true, "waiting for project quota evidence to be refreshed"
 	}
 	activeSlots, reservationErr := boundTimeslotsActiveAtFromEvidence(evidence, now)
+	if includeLocalPodPlacement {
+		return tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacementLocked(test, excludeTestID, now, activeSlots, reservationErr, quota, true)
+	}
 	return tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test, excludeTestID, now, activeSlots, reservationErr, quota)
 }
 
@@ -916,10 +927,12 @@ func (tr *TestRunner) refreshPendingQueueMetadataWithTimeslotsLocked(now time.Ti
 		if quotaOK {
 			blocked, reason = tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test, "", now, activeSlots, reservationErr, projectQuota)
 		}
-		if blocked {
-			test.PendingReason = reason
-		} else if !pendingPromotionReasonMustRemainVisible(test.PendingReason) {
-			test.PendingReason = "ready to start when the queue advances"
+		if !pendingPromotionReasonMustRemainVisible(test.PendingReason) {
+			if blocked {
+				test.PendingReason = reason
+			} else {
+				test.PendingReason = "ready to start when the queue advances"
+			}
 		}
 	}
 }
@@ -933,7 +946,15 @@ func pendingPromotionReasonMustRemainVisible(reason string) bool {
 	reason = strings.TrimSpace(reason)
 	return strings.HasPrefix(reason, "pending test promotion ") ||
 		strings.HasPrefix(reason, "waiting for peak pod capacity:") ||
-		reason == "waiting for controller capacity"
+		strings.HasPrefix(reason, "waiting for controller capacity")
+}
+
+func formatPendingPromotionDeferralReason(reason string) string {
+	trimmed := strings.TrimSpace(reason)
+	if trimmed == "" || pendingPromotionReasonMustRemainVisible(trimmed) {
+		return trimmed
+	}
+	return "pending test promotion deferred: " + trimmed
 }
 
 func buildCapacityShortfallStartError(id string, advisory *CapacityAdvisory, opts StartTestOptions) error {

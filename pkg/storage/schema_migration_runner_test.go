@@ -333,8 +333,12 @@ var pinnedSchemaMigrationFingerprints = map[int][2]string{
 		"f4d0319dbba25d6a4f4906acf9a5cd23366eda9f7c1bf008e14a1e260cb4de08",
 	},
 	114: {
-		"9915d6094046c739595ccdb0c1af081dd5677085b4fbdcccd13aa38a20b4340b",
-		"71e649a1a2b62dc2a15707aea3cfd05e681b575e0de6a33b4361e81d8eb34996",
+		"c9122b9d18dca6c32364e0749a8bfd0328285a7e69e8cbb29bd2da059282c4ef",
+		"0b9f08abbce58a787f9f2b000340c2dc3e2b3ab230c46cd704fdad3bb12d4f82",
+	},
+	115: {
+		"dc3ceb8321c88a6deb94a90197fb5215bdcf5e0bc2d6cffe31c171ff8ad38096",
+		"4df4dd2cfa518e7186c018646a5c16586c372af642e3f07fd411d407abedefe7",
 	},
 }
 

@@ -28,7 +28,13 @@ func (tr *TestRunner) loadCapacityTimeslotEvidence(timeslotID string) (*storage.
 		return nil, fmt.Errorf("capacity timeslots are not available")
 	}
 	reservation, err := tr.reservationStore.GetCapacityReservation(timeslotID)
-	if err != nil || reservation == nil {
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("timeslot %s not found", timeslotID)
+		}
+		return nil, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load capacity timeslot %s: %w", timeslotID, err))
+	}
+	if reservation == nil {
 		return nil, fmt.Errorf("timeslot %s not found", timeslotID)
 	}
 	return reservation, nil
@@ -64,6 +70,8 @@ func validateAndApplyTimeslotEvidenceLocked(reservation *storage.CapacityReserva
 	return nil
 }
 
+var errCapacityBindingRejected = errors.New("capacity timeslot binding rejected")
+
 func capacityBindingResultError(result storage.CapacityBindingResult) error {
 	switch result {
 	case storage.CapacityBindingBound:
@@ -71,27 +79,27 @@ func capacityBindingResultError(result storage.CapacityBindingResult) error {
 	case storage.CapacityBindingFenced:
 		return errNotExecutionLeader
 	case storage.CapacityBindingReservationMissing:
-		return fmt.Errorf("timeslot not found")
+		return fmt.Errorf("%w: timeslot not found", errCapacityBindingRejected)
 	case storage.CapacityBindingTestMissing:
-		return fmt.Errorf("test not found")
+		return fmt.Errorf("%w: test not found", errCapacityBindingRejected)
 	case storage.CapacityBindingReservationUnapproved:
-		return fmt.Errorf("timeslot must be approved before it can be bound")
+		return fmt.Errorf("%w: timeslot must be approved before it can be bound", errCapacityBindingRejected)
 	case storage.CapacityBindingReservationBound:
-		return fmt.Errorf("timeslot is no longer bindable (already bound or not approved)")
+		return fmt.Errorf("%w: timeslot is no longer bindable (already bound or not approved)", errCapacityBindingRejected)
 	case storage.CapacityBindingTestBound:
-		return fmt.Errorf("test is already bound to a capacity timeslot")
+		return fmt.Errorf("%w: test is already bound to a capacity timeslot", errCapacityBindingRejected)
 	case storage.CapacityBindingProjectMismatch:
-		return fmt.Errorf("test belongs to a different project than the timeslot")
+		return fmt.Errorf("%w: test belongs to a different project than the timeslot", errCapacityBindingRejected)
 	case storage.CapacityBindingWindowMismatch:
-		return fmt.Errorf("the run window does not fit within the reserved timeslot")
+		return fmt.Errorf("%w: the run window does not fit within the reserved timeslot", errCapacityBindingRejected)
 	case storage.CapacityBindingCapacityExceeded:
-		return fmt.Errorf("the run requests more VUsers than the timeslot allows (the slot reserves only its approved VUser capacity)")
+		return fmt.Errorf("%w: the run requests more VUsers than the timeslot allows (the slot reserves only its approved VUser capacity)", errCapacityBindingRejected)
 	case storage.CapacityBindingTestNotBindable:
-		return fmt.Errorf("test status cannot be bound to a capacity timeslot")
+		return fmt.Errorf("%w: test status cannot be bound to a capacity timeslot", errCapacityBindingRejected)
 	case storage.CapacityBindingTestExists:
-		return fmt.Errorf("test already exists")
+		return fmt.Errorf("%w: test already exists", errCapacityBindingRejected)
 	default:
-		return fmt.Errorf("capacity timeslot binding failed (%s)", result)
+		return fmt.Errorf("%w: capacity timeslot binding failed (%s)", errCapacityBindingRejected, result)
 	}
 }
 
@@ -167,8 +175,8 @@ func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseT
 	if test == nil {
 		return fmt.Errorf("test is required")
 	}
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(leaseTerm); err != nil {
+		return err
 	}
 	if test.TimeslotID == nil || strings.TrimSpace(*test.TimeslotID) == "" {
 		if tr.testStore == nil {
@@ -199,8 +207,10 @@ func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseT
 				if lookupErr == nil && stored != nil {
 					return fmt.Errorf("%w: test %s", errTestIdentityCollision, test.ID)
 				}
-				if lastErr == nil && errors.Is(lookupErr, sql.ErrNoRows) && !tr.executionLeaseTermCurrent(leaseTerm) {
-					return errNotExecutionLeader
+				if lastErr == nil && errors.Is(lookupErr, sql.ErrNoRows) {
+					if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+						return termErr
+					}
 				}
 				if lastErr == nil {
 					lastErr = lookupErr
@@ -208,6 +218,12 @@ func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseT
 				if attempt+1 < durableTransitionAttempts {
 					time.Sleep(durableTransitionRetryDelay)
 				}
+			}
+			if lastErr == nil {
+				if termErr := tr.requireExecutionLeaseTermCurrent(leaseTerm); termErr != nil {
+					return termErr
+				}
+				return errNotExecutionLeader
 			}
 			return lastErr
 		}
@@ -742,6 +758,8 @@ func (tr *TestRunner) reconcileCapacityBindingsForHAListRead(reader testCapacity
 	return nil
 }
 
+var errLaunchTimeslotInvalid = errors.New("bound capacity timeslot invalid for launch")
+
 func (tr *TestRunner) launchTimeslotRevalidationErrorWithEvidenceLocked(test *ManagedTest, now time.Time, evidence launchWindowEvidence) error {
 	if test == nil || test.TimeslotID == nil || tr.reservationStore == nil {
 		return nil
@@ -763,13 +781,13 @@ func (tr *TestRunner) launchTimeslotRevalidationErrorWithEvidenceLocked(test *Ma
 		}
 	}
 	if reservation == nil {
-		return fmt.Errorf("bound capacity timeslot %q is no longer available", slotID)
+		return fmt.Errorf("%w: bound capacity timeslot %q is no longer available", errLaunchTimeslotInvalid, slotID)
 	}
 	if reservation.ApprovalState != "approved" {
-		return fmt.Errorf("bound capacity timeslot %q is no longer approved (state %q)", slotID, reservation.ApprovalState)
+		return fmt.Errorf("%w: bound capacity timeslot %q is no longer approved (state %q)", errLaunchTimeslotInvalid, slotID, reservation.ApprovalState)
 	}
 	if reservation.BoundTestID == nil || *reservation.BoundTestID != test.ID {
-		return fmt.Errorf("bound capacity timeslot %q is no longer bound to this run", slotID)
+		return fmt.Errorf("%w: bound capacity timeslot %q is no longer bound to this run", errLaunchTimeslotInvalid, slotID)
 	}
 	launchStart := now.UTC()
 	if test.StartedAt != nil && !test.StartedAt.IsZero() && (test.Status == "RUNNING" || test.Status == "PAUSED" || test.Status == "STOPPING") {
@@ -784,7 +802,7 @@ func (tr *TestRunner) launchTimeslotRevalidationErrorWithEvidenceLocked(test *Ma
 		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("bound capacity timeslot evidence is stale because the run window changed"))
 	}
 	if err := reservationFitError(reservation, window.StartAt, window.EndAt, test.TotalVUsers); err != nil {
-		return fmt.Errorf("bound capacity timeslot %q no longer fits this run: %w", slotID, err)
+		return fmt.Errorf("%w: bound capacity timeslot %q no longer fits this run: %w", errLaunchTimeslotInvalid, slotID, err)
 	}
 	return nil
 }
@@ -872,6 +890,10 @@ func (tr *TestRunner) enqueueCapacityReservationReleaseRetry(testID, slotID stri
 	if tr == nil || tr.reservationStore == nil || testID == "" || slotID == "" {
 		return
 	}
+	leaseTerms, ok := tr.optionalCurrentLeaseTerms()
+	if !ok {
+		return
+	}
 	key := "capacity-release:" + testID
 	if !tr.beginExecutionPlanRetry(key) {
 		return
@@ -879,8 +901,8 @@ func (tr *TestRunner) enqueueCapacityReservationReleaseRetry(testID, slotID stri
 	go func() {
 		defer tr.endExecutionPlanRetry(key)
 		delay := executionPlanRetryInitialDelay
-		for tr.executionPlanRetryAllowed() {
-			if !tr.waitExecutionPlanRetry(delay) {
+		for tr.executionSlotRetryAllowed(leaseTerms...) {
+			if !tr.waitExecutionSlotRetry(delay, leaseTerms...) {
 				return
 			}
 			err := tr.releaseCapacityReservationBinding(testID, slotID)

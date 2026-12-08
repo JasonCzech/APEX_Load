@@ -193,7 +193,7 @@ func (r *ReverseRegistry) Disconnect(generatorID string, generation uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry := r.sessions[generatorID]
-	if entry == nil || entry.generation != generation {
+	if entry == nil || (generation != 0 && entry.generation != generation) {
 		return
 	}
 	if entry.available != nil {
@@ -211,6 +211,38 @@ func (r *ReverseRegistry) Connected(generatorID string) bool {
 	defer r.mu.Unlock()
 	entry := r.sessions[strings.TrimSpace(strings.TrimPrefix(generatorID, ReverseTargetPrefix))]
 	return entry != nil && (entry.available != nil || entry.active != nil)
+}
+
+// DisconnectAll closes all registered reverse generator transports and clears
+// active session tracking so generators reconnect to the owning controller slot.
+func (r *ReverseRegistry) DisconnectAll() int {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	entries := make([]*reverseRegistryEntry, 0, len(r.sessions))
+	for id, entry := range r.sessions {
+		if entry != nil {
+			entries = append(entries, entry)
+		}
+		delete(r.sessions, id)
+	}
+	r.mu.Unlock()
+	closed := 0
+	for _, entry := range entries {
+		if entry.available != nil {
+			_ = entry.available.Close()
+			closed++
+		}
+		if entry.active != nil {
+			_ = entry.active.Close()
+			closed++
+		}
+		if entry.notify != nil {
+			close(entry.notify)
+		}
+	}
+	return closed
 }
 
 func ReverseGeneratorID(target string) (string, bool) {

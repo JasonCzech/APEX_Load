@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/tls"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
@@ -141,6 +142,7 @@ type Server struct {
 	controllerHeartbeatMu     sync.Mutex
 	controllerHeartbeatCancel context.CancelFunc
 	controllerHeartbeatDone   chan struct{}
+	controllerHeartbeatWake   chan struct{}
 	haExecution               bool
 	slotTopologyMu            sync.Mutex
 	authoringMu               sync.Mutex
@@ -224,6 +226,7 @@ type Server struct {
 	capacityHeartbeatProbe            func(string) bool
 	reverseGenerators                 *generatorrpc.ReverseRegistry
 	reverseLifecycleMu                sync.Mutex
+	slotTargetBindMu                  sync.Mutex
 	reverseTargetMu                   sync.RWMutex
 	reverseTargetSessions             map[string]map[string]struct{}
 	reverseEnrollmentMu               sync.Mutex
@@ -431,35 +434,50 @@ type Server struct {
 	// wrapping key against the installation (wrapping_key_check.go).
 	wrappingKey wrappingKeyCheck
 
-	scaleOutEnabled          bool
-	scaleOutAutoscaling      bool
-	scaleOutMaxSlots         int
-	scaleOutStandbys         int
-	scaleOutPeerKeyFile      string
-	scaleOutPeerScheme       string
-	scaleOutPeerCAFile       string
-	peerKeyRing              *peerKeyRingStore
-	executionLeaseViewsMu    sync.Mutex
-	executionLeaseViews      map[int]*executionLeaseObserver
-	slotPeerCacheMu          sync.Mutex
-	slotPeerCache            map[int]slotPeerCacheEntry
-	fanoutSubscribed         atomic.Bool
-	peerTransportOnce        sync.Once
-	peerTransport            *http.Transport
-	peerTransportErr         error
-	scaleOutStateMu          sync.RWMutex
-	scaleOutState            storage.ControllerScaleState
-	scaleOutStateLoaded      bool
-	maxObservedScaleOutSlots int
-	scaleOutAutoscalerCancel context.CancelFunc
-	scaleOutDemandMu         sync.Mutex
-	scaleOutSessionRefusalAt time.Time
-	scaleOutPlacementDemand  time.Time
-	scaleOutHighLoadTicks    int
-	scaleOutEmptyTicks       map[int]int
-	retiringPodCostMu        sync.Mutex
-	retiringPodCostPatched   bool
-	retiringPodCostName      string
+	scaleOutEnabled           bool
+	scaleOutAutoscaling       bool
+	scaleOutMaxSlots          int
+	scaleOutStandbys          int
+	scaleOutPeerKeyFile       string
+	scaleOutPeerScheme        string
+	scaleOutPeerCAFile        string
+	scaleOutPeerTLSServerName string
+	tlsCertFile               string
+	tlsKeyFile                string
+	peerKeyRing               *peerKeyRingStore
+	executionLeaseViewsMu     sync.Mutex
+	executionLeaseViews       map[int]*executionLeaseObserver
+	slotPeerCacheMu           sync.Mutex
+	slotPeerCache             map[int]slotPeerCacheEntry
+	peerUnreachableMu         sync.RWMutex
+	peerUnreachableUntil      map[string]time.Time
+	fanoutSubscribed          atomic.Bool
+	peerTransportOnce         sync.Once
+	peerTransport             *http.Transport
+	peerTransportErr          error
+	peerWSTransportOnce       sync.Once
+	peerWSTransport           *http.Transport
+	peerWSTransportErr        error
+	peerLongTransportOnce     sync.Once
+	peerLongTransport         *http.Transport
+	peerLongTransportErr      error
+	peerNonceMu               sync.Mutex
+	peerSeenNonces            map[string]time.Time
+	scaleOutStateMu           sync.RWMutex
+	scaleOutState             storage.ControllerScaleState
+	scaleOutStateLoaded       bool
+	maxObservedScaleOutSlots  int
+	scaleOutAutoscalerCancel  context.CancelFunc
+	scaleOutDemandMu          sync.Mutex
+	scaleOutSessionRefusalAt  time.Time
+	scaleOutPlacementDemand   time.Time
+	scaleOutHighLoadTicks     int
+	scaleOutEmptyTicks        map[int]int
+	orphanRecoveryCacheMu     sync.Mutex
+	orphanRecoveryCache       map[int]orphanRecoveryCacheEntry
+	retiringPodCostMu         sync.Mutex
+	retiringPodCostPatched    bool
+	retiringPodCostName       string
 
 	// dataPoolRowQuerySlots admits data pool row searches and sorts, which
 	// read the whole pool (data_pool_row_query.go).
@@ -662,13 +680,16 @@ type ServerConfig struct {
 	// ScaleOutEnabled enables multi-controller execution slots, request
 	// forwarding, and worker session hosting when HA + PostgreSQL + Redis/Valkey
 	// + peer authentication key are configured.
-	ScaleOutEnabled     bool
-	ScaleOutAutoscaling bool
-	ScaleOutMaxSlots    int
-	ScaleOutStandbys    int
-	ScaleOutPeerKeyFile string
-	ScaleOutPeerScheme  string
-	ScaleOutPeerCAFile  string
+	ScaleOutEnabled           bool
+	ScaleOutAutoscaling       bool
+	ScaleOutMaxSlots          int
+	ScaleOutStandbys          int
+	ScaleOutPeerKeyFile       string
+	ScaleOutPeerScheme        string
+	ScaleOutPeerCAFile        string
+	ScaleOutPeerTLSServerName string
+	TLSCertFile               string
+	TLSKeyFile                string
 	// ActiveEndpointPublisher maintains the selectorless Kubernetes Service used
 	// for leader-only execution/CI traffic. It is configured only for HA
 	// Kubernetes deployments; ordinary read traffic continues to use the
@@ -730,6 +751,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	controllerID := controllerInstanceID()
 	if cacheBackendIsRemote(cache.Info().Backend) {
+		hub.ConfigureRemoteFanout(true)
 		hub.SetFanout(cache, controllerID, cache.Info().FanoutChannel)
 	}
 	// Under HA leader election, build the coordinator BEFORE the runner so its
@@ -748,6 +770,7 @@ func NewServer(cfg ServerConfig) *Server {
 				}
 			}
 			leadership = newMultiSlotExecutionLeadership(leaseStore, controllerID, maxSlots)
+			leadership.scaleOutEnabled = cfg.ScaleOutEnabled
 			runnerOpts = append(runnerOpts, WithExecutionLeadership(leadership))
 		} else {
 			slog.Warn("HA execution leadership requested but the store does not support scheduler leases; running single-active")
@@ -851,7 +874,7 @@ func NewServer(cfg ServerConfig) *Server {
 		RequireLoopback:  cfg.DesktopMode,
 	})
 	browserRecording := NewBrowserRecordingManager(hub)
-	browserRecording.SetHARArtifactDir(runner.GetSystemSettings().ArchiveRetention.HARArtifactDir)
+	browserRecording.SetHARArtifactDir(runner.GetSystemSettingsDurable().ArchiveRetention.HARArtifactDir)
 
 	scheduler := newScenarioScheduler(runner)
 	startupCtx, startupCancel := context.WithCancel(context.Background())
@@ -891,6 +914,9 @@ func NewServer(cfg ServerConfig) *Server {
 		scaleOutPeerKeyFile:            strings.TrimSpace(cfg.ScaleOutPeerKeyFile),
 		scaleOutPeerScheme:             strings.ToLower(strings.TrimSpace(cfg.ScaleOutPeerScheme)),
 		scaleOutPeerCAFile:             strings.TrimSpace(cfg.ScaleOutPeerCAFile),
+		scaleOutPeerTLSServerName:      strings.TrimSpace(cfg.ScaleOutPeerTLSServerName),
+		tlsCertFile:                    strings.TrimSpace(cfg.TLSCertFile),
+		tlsKeyFile:                     strings.TrimSpace(cfg.TLSKeyFile),
 		peerKeyRing:                    newPeerKeyRingStore(cfg.ScaleOutPeerKeyFile),
 		executionLeaseViews:            make(map[int]*executionLeaseObserver),
 		slotPeerCache:                  make(map[int]slotPeerCacheEntry),
@@ -956,8 +982,17 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.scaleOutEnabled = cfg.ScaleOutEnabled
 	runner.scaleOutMaxSlots = cfg.ScaleOutMaxSlots
 	runner.slotCandidateProvider = s.listSlotPlacementCandidates
+	runner.boundSlotCandidateProvider = s.listSlotPlacementCandidatesForBoundSlot
 	runner.scaleOutDemandHook = s.noteScaleOutDemand
+	runner.rawGeneratorTargetsFn = func() []string { return append([]string(nil), s.rawGeneratorTargets...) }
 	runner.peerCommandCaller = s.postInternalPeerCommand
+	if hub != nil {
+		runner.fanoutStateChanged = func() {
+			s.launchBackground(func() {
+				hub.ReconcileFanoutBackedClients()
+			})
+		}
+	}
 	s.wrappingKey.configErr = wrappingConfigErr
 	s.configureReplaySessionReservations()
 	s.configureSavedScriptDebugRunPruner(cfg.Store)
@@ -969,6 +1004,12 @@ func NewServer(cfg ServerConfig) *Server {
 		leadership.setOnTermLoss(func(lostGeneration uint64) {
 			s.clearActiveExecutionEndpoint()
 			s.clearBoundSlotGeneratorTargets()
+			s.triggerControllerInstanceHeartbeat()
+			if s.hub != nil {
+				s.launchBackground(func() {
+					s.hub.ReconcileFanoutBackedClients()
+				})
+			}
 			// The epoch cancellation stops the scan; closing a slow directory
 			// stream must not delay generator teardown on lease loss.
 			go runner.closeOrphanArchiveScanner()
@@ -986,11 +1027,14 @@ func NewServer(cfg ServerConfig) *Server {
 			runner.resumeAdoptedRuns()
 			isPrimary := runner.runnerExecutionSlot() == 0
 			s.publishActiveExecutionEndpoint()
+			s.triggerControllerInstanceHeartbeat()
 			s.generatorDiscovery.trigger()
 			_, generation := leadership.executionLeaseTerm()
 			s.launchBackground(func() {
 				if isPrimary {
 					runner.ReconcilePendingTests()
+				} else if s.scaleOutEnabled {
+					runner.notifyPrimaryPromotionWake("", "worker_slot_admitted")
 				}
 				s.wakeArchiveFinalizationRetry()
 			})
@@ -1010,7 +1054,7 @@ func NewServer(cfg ServerConfig) *Server {
 		}
 	}
 	if s.generatorDiscovery != nil && cfg.ScaleOutEnabled {
-		s.generatorDiscovery.shouldRun = s.isExecutionLeader
+		s.generatorDiscovery.shouldRun = runner.holdsExecutionLeadership
 	}
 	if err := fileasset.RegisterProjectRoot(s.importAssetDir); err != nil {
 		slog.Warn("invalid import asset store; file assets will be unavailable", "dir", s.importAssetDir, "error", err)
@@ -1140,6 +1184,24 @@ func (s *Server) authSettingsForRequest() AuthSettings {
 		return normalizeAuthSettings(AuthSettings{})
 	}
 	current := s.authSettingsForRuntime(s.runner.GetSystemSettings().Auth)
+	if productionMode() && isAuthBypassMode(current.Mode) {
+		durable, _, err := resolveEntraAuthority(context.Background(), current, s.store)
+		if err != nil {
+			return normalizeAuthSettings(AuthSettings{Mode: authModeTrustedHeaders})
+		}
+		return durable
+	}
+	return current
+}
+
+// authSettingsForPeerSigning resolves authentication settings from the durable
+// store so forwarded-header HMAC canonicalization stays consistent across
+// replicas immediately after an admin updates custom auth.*_header names.
+func (s *Server) authSettingsForPeerSigning() AuthSettings {
+	if s == nil || s.runner == nil {
+		return normalizeAuthSettings(AuthSettings{})
+	}
+	current := s.authSettingsForRuntime(s.runner.GetSystemSettingsDurable().Auth)
 	if productionMode() && isAuthBypassMode(current.Mode) {
 		durable, _, err := resolveEntraAuthority(context.Background(), current, s.store)
 		if err != nil {
@@ -1974,6 +2036,9 @@ func (s *Server) enforceAuthPosture() error {
 		}
 	}
 	mode := settings.Mode
+	if mode == authModeLocal && (s.haExecution || s.scaleOutEnabled) {
+		return fmt.Errorf("refusing to start: auth mode %q uses single-controller test sessions and cannot run with multi-controller HA or scale-out; configure %q, %q, or %q auth", authModeLocal, authModeDev, authModeTrustedHeaders, authModeOIDC)
+	}
 	if mode == authModeLocal && productionMode() {
 		return fmt.Errorf("refusing to start: auth mode %q uses fixed non-production credentials and cannot run with production authentication posture", authModeLocal)
 	}
@@ -2130,6 +2195,15 @@ func (s *Server) Start() (startErr error) {
 		return err
 	}
 
+	if (s.tlsCertFile == "") != (s.tlsKeyFile == "") {
+		return errors.New("TLSCertFile and TLSKeyFile must both be set when enabling controller HTTPS listener")
+	}
+	if s.tlsCertFile != "" {
+		if _, err := tls.LoadX509KeyPair(s.tlsCertFile, s.tlsKeyFile); err != nil {
+			return fmt.Errorf("load controller TLS keypair: %w", err)
+		}
+	}
+
 	listener, err := net.Listen("tcp", s.httpServer.Addr)
 	if err != nil {
 		return err
@@ -2140,7 +2214,13 @@ func (s *Server) Start() (startErr error) {
 	}
 	gate := newStartupGateListener(listener)
 	serveDone := make(chan error, 1)
-	go func() { serveDone <- s.httpServer.Serve(gate) }()
+	go func() {
+		if s.tlsCertFile != "" {
+			serveDone <- s.httpServer.ServeTLS(gate, s.tlsCertFile, s.tlsKeyFile)
+			return
+		}
+		serveDone <- s.httpServer.Serve(gate)
+	}()
 	select {
 	case <-gate.ready:
 	case err := <-serveDone:
@@ -2516,7 +2596,11 @@ func (s *Server) BrowserURL() string {
 	if strings.HasPrefix(addr, "0.0.0.0:") {
 		addr = "127.0.0.1:" + strings.TrimPrefix(addr, "0.0.0.0:")
 	}
-	return "http://" + addr
+	scheme := "http"
+	if s != nil && strings.TrimSpace(s.tlsCertFile) != "" {
+		scheme = "https"
+	}
+	return scheme + "://" + addr
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
@@ -3061,6 +3145,16 @@ func cacheFanoutRetryDelay(policy cacheFanoutRetryPolicy, attempt int) time.Dura
 	return half + mathrand.N(step-half+1)
 }
 
+func (s *Server) setFanoutSubscribed(active bool) {
+	if s == nil {
+		return
+	}
+	s.fanoutSubscribed.Store(active)
+	if s.hub != nil {
+		s.hub.SetFanoutActive(active)
+	}
+}
+
 // runCacheFanout relays the other controllers' WebSocket events from the
 // shared cache to this controller's clients until ctx ends (HA-10). A
 // controller that starts while Redis/Valkey is unreachable keeps trying to
@@ -3083,27 +3177,27 @@ func (s *Server) runCacheFanout(ctx context.Context, channel string, policy cach
 		sub, err := s.cache.Subscribe(attemptCtx, channel)
 		cancelAttempt()
 		if ctx.Err() != nil {
-			s.fanoutSubscribed.Store(false)
+			s.setFanoutSubscribed(false)
 			if err == nil {
 				_ = sub.Close()
 			}
 			return
 		}
 		if err != nil {
-			s.fanoutSubscribed.Store(false)
+			s.setFanoutSubscribed(false)
 			failures++
 			warn("redis fanout subscription unavailable; retrying", "attempt", failures, "err", err)
 		} else {
 			// This controller has reached the cache with its settings: a
 			// later refusal degrades readiness instead of failing it.
 			s.cacheProbeSucceeded.Store(true)
-			s.fanoutSubscribed.Store(true)
+			s.setFanoutSubscribed(true)
 			if failures > 0 {
 				slog.Info("redis fanout subscription established", "failed_attempts", failures)
 			}
 			started := time.Now()
 			continued := s.relayCacheFanout(ctx, sub)
-			s.fanoutSubscribed.Store(false)
+			s.setFanoutSubscribed(false)
 			if !continued {
 				return
 			}
@@ -3172,6 +3266,9 @@ func (s *Server) relayCacheFanoutPayload(payload []byte) {
 		broadcast.broadcastAll = envelope.BroadcastAll && envelope.TestID == "" && envelope.ProjectID == ""
 	}
 	if envelope.TestID != "" || envelope.BroadcastAll {
+		if s.runner != nil {
+			s.runner.haTestRefresh.expire()
+		}
 		s.wakeTestMirror()
 	}
 	s.hub.broadcastLocal(broadcast)
@@ -3386,8 +3483,10 @@ func (s *Server) refreshGeneratorInventory(ctx context.Context) {
 	probeCtx, cancel := context.WithTimeout(ctx, generatorInventoryRefreshTimeout)
 	defer cancel()
 	inventory := s.systemInventory(probeCtx)
-	if s.runner.isPrimaryExecutionLeader() {
+	if s.runner.isExecutionLeader() {
 		s.runner.reconcilePodCapacity(probeCtx, inventory.Generators)
+	}
+	if s.runner.isPrimaryExecutionLeader() {
 		// A cold fleet can gain capacity without another test completing or an
 		// operator touching the queue. Wake the coalesced, term-bound promotion
 		// worker after refreshing its evidence; it rechecks every admission gate

@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/recordbridge"
@@ -11,7 +12,19 @@ import (
 // and durable adapters. Managers and install state outlive this request view.
 func (s *Server) recordingHTTPService() *recordbridge.Service {
 	service := &recordbridge.Service{
-		Recording:           s.browserRecording,
+		Recording:                       s.browserRecording,
+		ListPeerBrowserRecordings:       s.listPeerBrowserRecordings,
+		ReplicateBrowserStorageState:    s.replicateBrowserStorageState,
+		ListSharedBrowserStorageStates:  s.listSharedBrowserStorageStates,
+		MaterializeBrowserStorageState:  s.materializeBrowserStorageState,
+		StartPeerBrowserRecorderInstall: s.startPeerBrowserRecorderInstall,
+		AggregateBrowserRecorderInstall: s.aggregateBrowserRecorderInstall,
+		BrowserHARArtifactDir: func() string {
+			if s == nil || s.runner == nil {
+				return ""
+			}
+			return strings.TrimSpace(s.runner.GetSystemSettingsDurable().ArchiveRetention.HARArtifactDir)
+		},
 		Recorder:            s.recorder,
 		Retention:           defaultBrowserRecordingRetention,
 		Availability:        s.browserRecordingAvailability,

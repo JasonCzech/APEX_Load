@@ -12,6 +12,7 @@ J control-plane features, K configuration, L scale and soak).
 from __future__ import annotations
 
 import base64
+import json
 import os
 import time
 from dataclasses import dataclass, field
@@ -22,7 +23,14 @@ import halab
 import lab
 from halab import LabError
 
-OVERRIDES = ("HALAB_WRAPPING_KEY_1", "HALAB_WRAPPING_KEY_2", "HALAB_WRAPPING_KEY_3", "HALAB_CONTROLLER_ID", "HALAB_GENERATOR_IMAGE_4")
+OVERRIDES = (
+    "HALAB_WRAPPING_KEY_1", "HALAB_WRAPPING_KEY_2", "HALAB_WRAPPING_KEY_3", "HALAB_WRAPPING_KEY_4",
+    "HALAB_CONTROLLER_ID", "HALAB_GENERATOR_IMAGE_4",
+    "HALAB_CONTROLLER_IMAGE_1", "HALAB_CONTROLLER_IMAGE_2", "HALAB_CONTROLLER_IMAGE_3", "HALAB_CONTROLLER_IMAGE_4",
+    "HALAB_SCALE_OUT", "HALAB_AUTOSCALING", "HALAB_MAX_SLOTS", "HALAB_STANDBYS",
+    "HALAB_GENERATORS", "HALAB_PEER_HEADER_TIMEOUT", "HALAB_CONTROLLERS", "HALAB_CONTROLLER_ENV",
+    "HALAB_ALLOW_BOOTSTRAP_ADMIN", "HALAB_BOOTSTRAP_SUBJECT", "HALAB_PROXY_SECRET",
+)
 SURVIVES = {"terminal": ["COMPLETE", "COMPLETED"], "load": "continuous"}
 FAILS = {"terminal": ["FAILED"], "load": "stops"}
 ORPHAN_GRACE = 45
@@ -40,6 +48,7 @@ class Scenario:
     needs_run: bool = True
     skip_wait: bool = False
     custom_stack: bool = False
+    custom_up: Callable | None = None
     settle: float = 5
     converge_bound: float = 90
     wait_archive: float = 75
@@ -1487,3 +1496,1629 @@ register(Scenario("L2", "Soak: back-to-back continue-policy runs with one seeded
                   needs_run=False, reps=1, load={"soak_seconds": 7200},
                   expect={"runs_must_end": True, "tolerate_stalls": True},
                   converge_bound=180))
+
+
+# --- S. multi-controller scale-out qualification (Section 12, Scenarios 1..24) -------------
+
+SCALEOUT_DEFAULT_GENS = "slot-{slot}-a:190{slot}1,slot-{slot}-b:190{slot}2"
+SCALEOUT_3SLOT_GENS = "slot-{slot}-only:1910{slot}"
+SCALEOUT_DEFAULT_GEN_SLOTS = {
+    "generator-1": 0, "generator-2": 0,
+    "generator-3": 1, "generator-4": 1,
+}
+SCALEOUT_3SLOT_GEN_SLOTS = {
+    "generator-1": 0, "generator-2": 1, "generator-3": 2,
+}
+
+
+def prepare_scaleout(*, max_slots: int = 2, autoscaling: bool = False, standbys: int = 1,
+                     controllers: int = 3, generators: str = SCALEOUT_DEFAULT_GENS, **extra: str) -> Callable:
+    def _prepare(_run) -> None:
+        os.environ["HALAB_SCALE_OUT"] = "true"
+        os.environ["HALAB_AUTOSCALING"] = "true" if autoscaling else "false"
+        os.environ["HALAB_MAX_SLOTS"] = str(max_slots)
+        os.environ["HALAB_STANDBYS"] = str(standbys)
+        os.environ["HALAB_CONTROLLERS"] = str(controllers)
+        os.environ["HALAB_GENERATORS"] = generators
+        for k, v in extra.items():
+            os.environ[k] = v
+    return _prepare
+
+
+def _wait_slot_holders(run, slots: tuple[int, ...], timeout: float = 90) -> dict[int, str]:
+    deadline = time.time() + timeout
+    found: dict[int, str] = {}
+    while time.time() < deadline:
+        rows = {r["slot"]: r for r in lab.slot_leases() if r.get("expires_in", 0) > 0 and r.get("holder")}
+        if all(s in rows for s in slots):
+            return {s: rows[s]["holder"] for s in slots}
+        found = {s: rows[s]["holder"] for s in slots if s in rows}
+        time.sleep(0.5)
+    raise LabError(f"timed out waiting for slot holders {slots}; got {found}")
+
+
+def _update_settings(run, mutate: Callable[[dict], None], headers: dict | None = None) -> dict:
+    url = f"http://127.0.0.1:{halab.port('edge')}/api/v1/system/settings"
+    status, resp_headers, raw = halab.http("GET", url, timeout=10, headers=headers)
+    try:
+        body = json.loads(raw) if raw else None
+    except ValueError:
+        body = raw.decode("utf-8", "replace")
+    if status != 200 or not isinstance(body, dict):
+        raise LabError(f"GET /api/v1/system/settings failed: HTTP {status} {str(body)[:200]}")
+    settings = body.get("settings") if isinstance(body.get("settings"), dict) else dict(body)
+    etag = next((str(v).strip() for k, v in (resp_headers or {}).items() if k.lower() == "etag"), "")
+    revision = body.get("revision") or settings.get("revision") or etag.strip('"')
+    payload = dict(settings)
+    mutate(payload)
+    if revision:
+        payload["expected_revision"] = revision
+    put_headers = dict(headers or {})
+    if etag:
+        put_headers["If-Match"] = etag
+    elif revision:
+        put_headers["If-Match"] = f'"{revision}"'
+    status, updated = run.api("PUT", "/api/v1/system/settings", payload, timeout=10, headers=put_headers)
+    if status != 200 or not isinstance(updated, dict):
+        raise LabError(f"PUT /api/v1/system/settings failed: HTTP {status} {str(updated)[:300]}")
+    return updated
+
+
+def _create_slot_pool(run, name: str, slot: int, members: list[tuple[str, str]]) -> str:
+    payload = {
+        "name": name,
+        "cloud_provider": "onprem",
+        "execution_slot": slot,
+        "min_size": 0,
+        "max_size": max(2, len(members)),
+        "desired_size": len(members),
+        "members": [{"generator_id": gid, "target": tgt, "status": "ready"} for gid, tgt in members],
+    }
+    status, body = run.api("POST", "/api/v1/fleet/pools", payload, timeout=10)
+    if status not in (200, 201) or not isinstance(body, dict) or not body.get("id"):
+        raise LabError(f"POST /api/v1/fleet/pools ({name}, slot {slot}) failed: HTTP {status} {str(body)[:250]}")
+    return body["id"]
+
+
+def _start_pinned_run(run, name: str, slot: int, pool_id: str | None = None,
+                      duration: int = 45, vusers: int = 4, policy: str = "continue",
+                      groups: int = 2, set_watched: bool = False, ramp_up: str | None = None) -> str:
+    assignment: dict = {"failover_policy": policy}
+    if pool_id:
+        assignment["mode"] = "pool"
+        assignment["pool_id"] = pool_id
+    create_kwargs: dict = {"duration": duration, "vusers": vusers, "groups": groups, "assignment": assignment}
+    if ramp_up is not None:
+        create_kwargs["ramp_up"] = ramp_up
+    test_id = run.create_test(name, **create_kwargs)
+    if set_watched:
+        run.test_id = test_id
+        (run.raw / "test_id").write_text(test_id, encoding="utf-8")
+    else:
+        run.extra_tests.append(test_id)
+    status, body = run.start_test(test_id)
+    if status not in (200, 202):
+        raise LabError(f"start {name} ({test_id}) failed: HTTP {status} {str(body)[:250]}")
+    deadline = time.time() + 30
+    rec = run.test(test_id)
+    while time.time() < deadline and (rec.get("status") != "RUNNING" or rec.get("execution_slot") != slot):
+        time.sleep(0.3)
+        rec = run.test(test_id)
+    if rec.get("status") != "RUNNING" or rec.get("execution_slot") != slot:
+        raise LabError(f"{name} ({test_id}) did not reach RUNNING on slot {slot} within 30s: status={rec.get('status')} slot={rec.get('execution_slot')} reason={rec.get('pending_reason')}")
+    if set_watched and not run.t0:
+        run.t0 = time.time()
+    return test_id
+
+
+def _wait_archive_csv(run, test_id: str, timeout: float = 45.0) -> tuple[int, bytes]:
+    deadline = time.time() + timeout
+    last_status, last_body = 0, b""
+    url = f"http://127.0.0.1:{halab.port('edge')}/api/v1/tests/{test_id}/archive/report?profile=engineer&format=csv"
+    while time.time() < deadline:
+        last_status, _, last_body = halab.http("GET", url, timeout=15)
+        if last_status == 200 and last_body:
+            return last_status, last_body
+        time.sleep(0.5)
+    return last_status, last_body
+
+
+def _read_ws_test_frame(base_url: str, test_id: str, timeout: float = 10.0) -> bytes:
+    import base64 as _b64
+    import socket as _sock
+    import urllib.parse as _up
+    parsed = _up.urlparse(base_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    key = _b64.b64encode(os.urandom(16)).decode("ascii")
+    path = f"/api/v1/tests/{test_id}/stream"
+    req = (
+        f"GET {path} HTTP/1.1\r\n"
+        f"Host: {host}:{port}\r\n"
+        f"Upgrade: websocket\r\n"
+        f"Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {key}\r\n"
+        f"Sec-WebSocket-Version: 13\r\n\r\n"
+    ).encode("ascii")
+    with _sock.create_connection((host, port), timeout=timeout) as sock:
+        sock.settimeout(timeout)
+        sock.sendall(req)
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+        head, rest = (buf.split(b"\r\n\r\n", 1) + [b""])[:2]
+        if b"101 " not in head.split(b"\r\n", 1)[0]:
+            raise LabError(f"WS {path} on {base_url} did not return 101: {head[:200]!r}")
+        data = rest
+        deadline = time.time() + timeout
+        while len(data) < 2 and time.time() < deadline:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        if len(data) < 2:
+            return b""
+        length = data[1] & 0x7F
+        offset = 2
+        if length == 126 and len(data) >= 4:
+            length = int.from_bytes(data[2:4], "big")
+            offset = 4
+        elif length == 127 and len(data) >= 10:
+            length = int.from_bytes(data[2:10], "big")
+            offset = 10
+        while len(data) < offset + length and time.time() < deadline:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        return data[offset:offset + length]
+
+
+def _assert_combined_archives(run, test_ids: list[str]) -> None:
+    import csv as _csv
+    import io as _io
+    total_archived = 0
+    for tid in test_ids:
+        status, body = _wait_archive_csv(run, tid, timeout=45.0)
+        if status != 200:
+            run.failures.append(f"archive/report for {tid[:8]} returned HTTP {status}")
+            return
+        rows = {(r[0], r[1], r[2]): r[3] for r in _csv.reader(_io.StringIO(body.decode("utf-8", "replace"))) if len(r) >= 4}
+        completeness = rows.get(("overview", "", "completeness_status"), "")
+        if completeness not in ("complete", "needs_review"):
+            run.failures.append(f"archive/report for {tid[:8]} unexpected completeness_status={completeness!r}")
+            return
+        try:
+            total_archived += int(float(rows.get(("metric_populations", "action", "count"), "nan")))
+        except ValueError:
+            run.failures.append(f"archive/report for {tid[:8]} missing action count")
+            return
+    status, stats = halab.http_json("GET", f"http://127.0.0.1:{halab.port('target')}/__stats?since={int(run.t0 or time.time()) - 30}", timeout=10)
+    if status != 200 or not isinstance(stats, dict):
+        run.failures.append(f"target __stats returned HTTP {status}")
+        return
+    received = sum(sum(sec.values()) for sec in (stats.get("seconds") or {}).values())
+    run.notes["combined_archive_fidelity"] = {"archived": total_archived, "received": received}
+    if received > 0 and abs(total_archived - received) / received > 0.01:
+        run.failures.append(f"combined archive fidelity delta too large: archived={total_archived} received={received}")
+
+
+def _set_watched(run, test_id: str) -> None:
+    if test_id in run.extra_tests:
+        run.extra_tests.remove(test_id)
+    run.test_id = test_id
+    (run.raw / "test_id").write_text(test_id, encoding="utf-8")
+
+
+# S01: Two slots running; kill worker. Standby adopts only worker's run.
+def s01_worker_kill(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    run.script_id = run.seed_script()
+    p0 = _create_slot_pool(run, "s01-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
+    p1 = _create_slot_pool(run, "s01-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t0_id = _start_pinned_run(run, "s01-primary-run", 0, p0, duration=45)
+    t1_id = _start_pinned_run(run, "s01-worker-run", 1, p1, duration=45, set_watched=True)
+    run.t0 = time.time()
+    run.mark("run_started", slot0=t0_id, slot1=t1_id, holders=holders)
+    run.at(12)
+    worker = holders[1]
+    run.mark("leader_loss", controller=worker, slot=1)
+    faults.kill(worker)
+    new_worker = run.wait_new_slot_holder(1, worker, timeout=90)
+    if not new_worker:
+        run.failures.append("standby did not take slot 1 after worker SIGKILL")
+    final0 = run.wait_terminal(120, t0_id)
+    final1 = run.wait_terminal(120, t1_id)
+    if final0 not in ("COMPLETE", "COMPLETED") or final1 not in ("COMPLETE", "COMPLETED"):
+        run.failures.append(f"runs did not complete cleanly: slot0={final0} slot1={final1}")
+    # Verify slot 0's run had 0 failovers (was never disturbed) while slot 1 had >= 1 failover
+    r0 = run.test(t0_id)
+    if len(((r0.get("continuity") or {}).get("failovers")) or []) != 0:
+        run.failures.append(f"primary run {t0_id[:8]} recorded spurious failover during worker kill: {r0.get('continuity')}")
+    _assert_combined_archives(run, [t0_id, t1_id])
+
+
+register(Scenario(
+    "S01", "Scale-out 2 slots: SIGKILL worker; standby adopts only worker's run",
+    s01_worker_kill, policies=("continue",), reps=1, needs_run=False,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 45, "fault_at": 12, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": True,
+            "watched_slot": 1},
+))
+
+
+# S02: Two slots running; SIGKILL primary. Worker finishes with archive; new primary mirrors & enforces quota.
+def s02_primary_kill_worker_survives(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    _update_settings(run, lambda s: s.setdefault("general", {}).update({"max_concurrent_tests": 2}))
+    run.script_id = run.seed_script()
+    p0 = _create_slot_pool(run, "s02-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
+    p1 = _create_slot_pool(run, "s02-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t0_id = _start_pinned_run(run, "s02-primary-run", 0, p0, duration=80, set_watched=True)
+    t1_id = _start_pinned_run(run, "s02-worker-run", 1, p1, duration=80)
+    run.t0 = time.time()
+    run.at(12)
+    primary = holders[0]
+    run.mark("leader_loss", controller=primary, slot=0)
+    faults.kill(primary)
+    new_primary, _ = run.wait_new_leader(primary, timeout=90)
+    if not new_primary:
+        run.failures.append("no standby promoted to slot 0 after primary SIGKILL")
+    run.wait_edge(20)
+    # New primary must count worker run on slot 1 + adopted slot 0 run against max_concurrent_tests=2.
+    t3_id = run.create_test("s02-quota-probe", duration=10, vusers=2, groups=2)
+    run.extra_tests.append(t3_id)
+    st3, b3 = run.start_test(t3_id)
+    b3_status = str((b3.get("status") if isinstance(b3, dict) else "") or "").lower()
+    b3_test_status = str((((b3.get("test") or {}).get("status")) if isinstance(b3, dict) else "") or "").upper()
+    run.notes["quota_during_concurrent"] = {"http": st3, "status": b3_status, "test_status": b3_test_status, "body": str(b3)[:200]}
+    deferred = (st3 in (409, 429)) or (st3 in (200, 202) and (b3_status == "pending" or b3_test_status == "PENDING"))
+    if not deferred:
+        run.failures.append(f"new primary failed to enforce global max_concurrent_tests=2 with worker running: HTTP {st3} {str(b3)[:200]}")
+    # Remove the probe so it does not auto-promote after t0/t1 finish and affect target request stats.
+    run.api("POST", f"/api/v1/tests/{t3_id}/stop", {}, timeout=10)
+    run.api("DELETE", f"/api/v1/tests/{t3_id}", timeout=10)
+    if t3_id in run.extra_tests:
+        run.extra_tests.remove(t3_id)
+    final0 = run.wait_terminal(150, t0_id)
+    final1 = run.wait_terminal(150, t1_id)
+    r1 = run.test(t1_id)
+    if final0 not in ("COMPLETE", "COMPLETED") or final1 not in ("COMPLETE", "COMPLETED"):
+        run.failures.append(f"runs did not complete cleanly: slot0={final0} slot1={final1}")
+    if len(((r1.get("continuity") or {}).get("failovers")) or []) != 0:
+        run.failures.append(f"worker run {t1_id[:8]} recorded spurious failover during primary kill: {r1.get('continuity')}")
+    _assert_combined_archives(run, [t0_id, t1_id])
+
+
+register(Scenario(
+    "S02", "Scale-out 2 slots: SIGKILL primary; worker finishes & new primary mirrors/counts quota",
+    s02_primary_kill_worker_survives, policies=("continue",), reps=1, needs_run=False,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 80, "fault_at": 12, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": True,
+            "watched_slot": 0},
+))
+
+
+# S03: Primary and worker die together with 1 standby -> slot 0 taken first; replacement takes slot 1.
+def s03_dual_death_slot0_priority(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    standby = next(c for c in halab.active_controllers() if c not in holders.values())
+    run.script_id = run.seed_script()
+    p0 = _create_slot_pool(run, "s03-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
+    p1 = _create_slot_pool(run, "s03-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t0_id = _start_pinned_run(run, "s03-slot0-run", 0, p0, duration=75, set_watched=True)
+    t1_id = _start_pinned_run(run, "s03-slot1-run", 1, p1, duration=75)
+    run.t0 = time.time()
+    run.at(12)
+    slot1_gen_before = next((r["generation"] for r in lab.slot_leases() if r["slot"] == 1), 0)
+    run.mark("leader_loss", controller=holders[0], both=[holders[0], holders[1]])
+    faults.kill(holders[0])
+    faults.kill(holders[1])
+    new_primary, _ = run.wait_new_leader(holders[0], timeout=90)
+    if new_primary != standby:
+        run.failures.append(f"sole standby {standby} did not take slot 0 first; got {new_primary}")
+    # Start killed worker so it re-acquires slot 1 at a strictly newer generation and adopts slot 1's run.
+    faults.start(holders[1])
+    deadline = time.time() + 90
+    new_worker = ""
+    while time.time() < deadline:
+        row1 = next((r for r in lab.slot_leases() if r["slot"] == 1 and r.get("expires_in", 0) > 0 and r.get("holder")), None)
+        if row1 and row1.get("generation", 0) > slot1_gen_before:
+            new_worker = row1["holder"]
+            break
+        time.sleep(0.5)
+    if not new_worker:
+        run.failures.append("replacement controller did not recover slot 1")
+    final0 = run.wait_terminal(150, t0_id)
+    final1 = run.wait_terminal(150, t1_id)
+    if final0 not in ("COMPLETE", "COMPLETED") or final1 not in ("COMPLETE", "COMPLETED"):
+        run.failures.append(f"dual death runs did not complete: slot0={final0} slot1={final1}")
+    _assert_combined_archives(run, [t0_id, t1_id])
+
+
+register(Scenario(
+    "S03", "Primary and worker killed with 1 standby: slot 0 first, replacement recovers slot 1",
+    s03_dual_death_slot0_priority, policies=("continue",), reps=1, needs_run=False,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 75, "fault_at": 12, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": True,
+            "watched_slot": 0, "dual_loss": True},
+))
+
+
+# S04: Cut worker from PostgreSQL -> steps down, epoch lapses, standby adopts slot 1 run.
+def s04_worker_pg_partition(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    run.script_id = run.seed_script()
+    p1 = _create_slot_pool(run, "s04-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t1_id = _start_pinned_run(run, "s04-worker-pg-cut", 1, p1, duration=70, set_watched=True)
+    run.t0 = time.time()
+    run.at(12)
+    worker = holders[1]
+    run.mark("leader_loss", controller=worker, slot=1, link=f"{worker}:pg")
+    cut(f"{worker}:pg")
+    new_worker = run.wait_new_slot_holder(1, worker, timeout=90)
+    if not new_worker:
+        run.failures.append("standby did not adopt slot 1 after worker PG cut")
+    final1 = run.wait_terminal(150, t1_id)
+    if final1 not in ("COMPLETE", "COMPLETED"):
+        run.failures.append(f"slot 1 run ended {final1} after worker PG partition")
+    else:
+        _wait_archive_csv(run, t1_id, timeout=45.0)
+
+
+register(Scenario(
+    "S04", "Cut worker from PostgreSQL: worker steps down, successor adopts slot 1 run",
+    s04_worker_pg_partition, policies=("continue",), reps=1, needs_run=False,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 70, "fault_at": 12, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": True,
+            "watched_slot": 1, "healthy_keeps_lease": True},
+))
+
+
+# S05: Cut peer link between primary and worker -> forwarded requests fail retryably; runs continue; placement avoids unreachable worker.
+def s05_peer_link_partition(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    primary, worker = holders[0], holders[1]
+    w_idx = halab.controller_index(worker)
+    p_idx = halab.controller_index(primary)
+    run.script_id = run.seed_script()
+    p0 = _create_slot_pool(run, "s05-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
+    p1 = _create_slot_pool(run, "s05-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t0_id = _start_pinned_run(run, "s05-slot0-run", 0, p0, duration=45)
+    t1_id = _start_pinned_run(run, "s05-slot1-run", 1, p1, duration=45, set_watched=True)
+    run.t0 = time.time()
+    run.at(10)
+    cut(f"{primary}:peer-{w_idx}")
+    cut(f"{worker}:peer-{p_idx}")
+    # Forwarded owner write to worker through primary must return retryable 503 promptly (< 10s thanks to ResponseHeaderTimeout).
+    st_fwd, b_fwd = run.api("PATCH", f"/api/v1/tests/{t1_id}/vusers", {"group": "g1", "target_vusers": 5}, via=primary, timeout=12)
+    run.notes["forwarded_during_peer_cut"] = {"http": st_fwd, "body": str(b_fwd)[:200]}
+    if st_fwd != 503:
+        run.failures.append(f"forwarded write through {primary} while peer-{w_idx} cut returned HTTP {st_fwd}, want 503")
+    # Also place a new unbound interactive session via primary -> should avoid blackholed worker slot 1 and land on slot 0.
+    draft_req = {
+        "script": {"name": "s05-sess", "version": "1.0.0", "protocol": "http",
+                   "config": {"base_url": "http://target:8090"},
+                   "actions": [{"name": "ping", "type": "request", "method": "GET", "target": "/"}]},
+        "start_paused": True,
+    }
+    st_sess, b_sess = run.api("POST", "/api/v1/scripts/replay/sessions", draft_req, via=primary, timeout=12)
+    sess_id = ((b_sess.get("session") or {}).get("id")) if isinstance(b_sess, dict) else ""
+    run.notes["session_during_peer_cut"] = {"http": st_sess, "session_id": sess_id}
+    if st_sess not in (200, 201) or not sess_id:
+        run.failures.append(f"session create via {primary} while peer-{w_idx} blackholed failed: HTTP {st_sess} {str(b_sess)[:200]}")
+    else:
+        run.api("POST", f"/api/v1/replay/sessions/{sess_id}/stop", {}, via=primary, timeout=10)
+    time.sleep(3)
+    faults.heal(primary)
+    faults.heal(worker)
+    if run.wait_terminal(120, t0_id) not in ("COMPLETE", "COMPLETED") or run.wait_terminal(120, t1_id) not in ("COMPLETE", "COMPLETED"):
+        run.failures.append("runs did not complete cleanly after peer partition healed")
+    _assert_combined_archives(run, [t0_id, t1_id])
+
+
+register(Scenario(
+    "S05", "Cut peer link between primary and worker: forwarding returns 503, runs continue, placement avoids unreachable worker",
+    s05_peer_link_partition, policies=("continue",), reps=1, needs_run=False,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 45, "fault_at": 10, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False,
+            "leader_stable": True},
+))
+
+
+# S06: Overlapping static generator across 2 slots + reverse gateway wrong slot rejection.
+def s06_generator_exclusivity(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    # 1. Start a reverse execution target bound to slot 0 and verify slot-1 worker rejects wrong listener slot (503) and wrong target slot (409).
+    rev_token = "r" * 32
+    et_status, et_body = run.api("POST", "/api/v1/system/execution-targets", {
+        "name": "s06-rev-target",
+        "kind": "static",
+        "connectivity_mode": "reverse",
+        "standing_owner": "external",
+        "burst_owner": "disabled",
+        "archive_mode": "controller_pull",
+        "execution_slot": 0,
+        "status": "active",
+        "enrollment_token": rev_token,
+        "static": {"targets": ["rev-gen-0:19099"]},
+    }, timeout=10)
+    if et_status not in (200, 201) or not isinstance(et_body, dict) or not et_body.get("id"):
+        raise LabError(f"create reverse execution target failed: HTTP {et_status} {str(et_body)[:200]}")
+    worker = holders[1]
+    gw_listener_status, _, _ = halab.http("GET", f"{halab.controller_url(worker)}/api/v1/generator-gateway/slots/0/connect", timeout=5)
+    target_headers = {
+        "Authorization": f"Bearer {rev_token}",
+        "X-Apexload-Generator-ID": "gen-rev-s06",
+        "X-Apexload-Execution-Target-ID": et_body["id"],
+        "X-Apexload-Session-Nonce": "a" * 32,
+        "X-Apexload-Session-Timestamp": str(int(time.time())),
+    }
+    gw_target_status, _, gw_target_raw = halab.http(
+        "GET",
+        f"{halab.controller_url(worker)}/api/v1/generator-gateway/slots/1/connect",
+        timeout=5,
+        headers=target_headers,
+    )
+    gw_edge_status, _, gw_edge_raw = halab.http(
+        "GET",
+        f"http://127.0.0.1:{halab.port('edge')}/api/v1/generator-gateway/slots/1/connect",
+        timeout=5,
+        headers={**target_headers, "X-Apexload-Session-Nonce": "b" * 32},
+    )
+    run.notes["reverse_gateway_wrong_slot_http"] = {
+        "wrong_listener": gw_listener_status,
+        "wrong_target": gw_target_status,
+        "edge_slot1_wrong_target": gw_edge_status,
+    }
+    if (gw_listener_status != 503 or gw_target_status != 409 or b"wrong_execution_slot" not in gw_target_raw
+            or gw_edge_status != 409 or b"wrong_execution_slot" not in gw_edge_raw):
+        run.failures.append(
+            f"reverse gateway slot checks failed: listener={gw_listener_status} (want 503), "
+            f"worker={gw_target_status} edge={gw_edge_status} body={gw_edge_raw[:160]!r} (want 409 wrong_execution_slot)"
+        )
+    # 2. Fleet pool disjointness rejection when two pools try to share the same static generator target across slots.
+    p0_status, p0_body = run.api("POST", "/api/v1/fleet/pools", {
+        "name": "s06-p0", "cloud_provider": "onprem", "execution_slot": 0,
+        "members": [
+            {"generator_id": "halab-generator-1", "target": "slot-0-a:19001", "status": "ready"},
+            {"generator_id": "halab-generator-2", "target": "slot-0-b:19002", "status": "ready"},
+        ],
+    }, timeout=10)
+    p1_status, p1_body = run.api("POST", "/api/v1/fleet/pools", {
+        "name": "s06-p1-dup", "cloud_provider": "onprem", "execution_slot": 1,
+        "members": [{"generator_id": "halab-generator-dup", "target": "slot-0-a:19001", "status": "ready"}],
+    }, timeout=10)
+    run.notes["pool_overlap"] = {"p0": p0_status, "p1_dup": p1_status, "body": str(p1_body)[:200]}
+    p0_id = p0_body.get("id") if isinstance(p0_body, dict) else ""
+    if p0_status not in (200, 201) or not p0_id or p1_status != 409:
+        run.failures.append(f"expected overlapping cross-slot pool target to return 409 Conflict, got p0={p0_status} p1={p1_status}")
+    # 3. Run concurrent live load on both slot 0 and slot 1 -> per-slot generator lineage & archives hold cleanly.
+    p1_id = _create_slot_pool(run, "s06-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    run.script_id = run.seed_script()
+    t0_id = _start_pinned_run(run, "s06-slot0-run", 0, p0_id, duration=25, vusers=2, groups=2)
+    t1_id = _start_pinned_run(run, "s06-slot1-run", 1, p1_id, duration=25, vusers=2, groups=2, set_watched=True)
+    run.t0 = time.time()
+    final0 = run.wait_terminal(90, t0_id)
+    final1 = run.wait_terminal(90, t1_id)
+    if final0 not in ("COMPLETE", "COMPLETED") or final1 not in ("COMPLETE", "COMPLETED"):
+        run.failures.append(f"s06 concurrent slot runs failed: slot0={final0} slot1={final1}")
+    else:
+        _assert_combined_archives(run, [t0_id, t1_id])
+
+
+register(Scenario(
+    "S06", "Overlapping generator across slots & wrong reverse gateway slot: one owner, conflict refused",
+    s06_generator_exclusivity, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, controllers=3, generators=SCALEOUT_DEFAULT_GENS),
+    load={"duration": 25, "fault_at": 10, "quiet": 5},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS, "leader_loss": False,
+            "load": "continuous", "terminal": ["COMPLETE", "COMPLETED"], "watched_slot": 1},
+))
+
+
+# S07: Saturate slot 0 -> standby takes slot 1, waiting test starts there, new standby arrives.
+def _s07_up(run) -> None:
+    lab.up(["postgres", "redis", "target", "sinks", "edge",
+            "generator-1", "generator-2", "generator-3", "generator-4",
+            "toxiproxy-1", "toxiproxy-2", "controller-1", "controller-2"], wait=False)
+    lab.wait_for_leader(90)
+
+
+def s07_autoscaler_scale_out(run) -> None:
+    # Wait until slot 0 + 1 standby exist cleanly (DesiredSlots=1 -> requiredReplicas=2).
+    _wait_slot_holders(run, (0,))
+    # Configure valid bounds so 1 running stream saturates slot 0 deterministically.
+    _update_settings(run, lambda s: s.setdefault("controller_scaling", {}).update({
+        "placement_threshold": 0.25, "scale_out_threshold": 0.30, "release_hysteresis": 0.05,
+        "max_active_metric_streams_per_slot": 1, "scale_out_cooldown_seconds": 0, "scale_in_cooldown_seconds": 60,
+    }))
+    run.script_id = run.seed_script()
+    p0 = _create_slot_pool(run, "s07-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
+    t0_id = _start_pinned_run(run, "s07-slot0-saturate", 0, p0, duration=30, groups=2, vusers=4)
+    # Wait for slot 0 heartbeat so metric_streams drives slot 0 load score to 1.0 before queued slot-1 wait.
+    time.sleep(6)
+    p1 = _create_slot_pool(run, "s07-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t1_id = run.create_test("s07-waiting-slot1", duration=25, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1})
+    _set_watched(run, t1_id)
+    st1, _ = run.start_test(t1_id)
+    run.t0 = time.time()
+    # Start controller-3 (warm standby arrival) as DesiredSlots reaches 2.
+    halab.compose("up", "-d", "--no-build", "toxiproxy-3", "controller-3", timeout=120)
+    # Wait for slot 1 lease and waiting test to start and complete on slot 1.
+    holder1 = run.slot_holder(1, timeout=90)
+    if not holder1:
+        run.failures.append("standby did not acquire slot 1 after slot 0 saturation")
+    final1 = run.wait_terminal(120, t1_id)
+    run.wait_terminal(120, t0_id)
+    _assert_combined_archives(run, [t0_id, t1_id])
+    r1 = run.test(t1_id)
+    if st1 not in (200, 202) or final1 not in ("COMPLETE", "COMPLETED") or r1.get("execution_slot") != 1:
+        run.failures.append(f"waiting test did not run/complete on slot 1: start={st1} status={final1} slot={r1.get('execution_slot')}")
+
+
+register(Scenario(
+    "S07", "Saturate slot 0: autoscaler opens slot 1, waiting run starts there, standby arrives",
+    s07_autoscaler_scale_out, policies=("continue",), reps=1, needs_run=False, custom_up=_s07_up, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, autoscaling=True, standbys=1, controllers=3),
+    load={"duration": 30, "fault_at": 10, "quiet": 5},
+    expect={"scaleout": True, "leader_loss": False, "load": "any", "watched_slot": 1, "docker_heavy": True,
+            "terminal": ["COMPLETE", "COMPLETED"]},
+))
+
+
+# S08: Drain highest slot while busy; retired only after empty, no retake, retiring standby hits 503 readiness.
+def s08_drain_and_q2_retiring(run) -> None:
+    holders = _wait_slot_holders(run, (0,))
+    primary = holders[0]
+    _update_settings(run, lambda s: s.setdefault("controller_scaling", {}).update({
+        "placement_threshold": 0.25, "scale_out_threshold": 0.30, "release_hysteresis": 0.05,
+        "max_active_metric_streams_per_slot": 1, "scale_out_cooldown_seconds": 0, "scale_in_cooldown_seconds": 120,
+    }))
+    run.script_id = run.seed_script()
+    p0 = _create_slot_pool(run, "s08-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
+    p1 = _create_slot_pool(run, "s08-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    # Saturate slot 0 briefly so autoscaler opens DesiredSlots=2 and assigns slot 1.
+    t0_id = _start_pinned_run(run, "s08-slot0-busy", 0, p0, duration=45, groups=1, vusers=2)
+    _wait_slot_holders(run, (0, 1), timeout=60)
+    t1_id = _start_pinned_run(run, "s08-drain-slot1-run", 1, p1, duration=25, set_watched=True)
+    run.t0 = time.time()
+    # Manual drain slot 1 while test runs; verify slot 1 lease stays held while RUNNING!
+    st_drain, b_drain = run.api("POST", "/api/v1/system/controllers/slots/1/drain", {}, timeout=10)
+    run.notes["drain_http"] = st_drain
+    if st_drain != 200:
+        run.failures.append(f"drain slot 1 returned HTTP {st_drain}: {str(b_drain)[:200]}")
+    time.sleep(3)
+    if not run.slot_holder(1, timeout=5):
+        run.failures.append("slot 1 lease was released while run was still RUNNING")
+    # Wait for slot 1 run to finish -> slot 1 drains -> retires -> releases and picks retiring standby (readiness 503).
+    final1 = run.wait_terminal(90, t1_id)
+    if final1 not in ("COMPLETE", "COMPLETED"):
+        run.failures.append(f"slot 1 run did not complete: {final1}")
+    _wait_archive_csv(run, t1_id, timeout=45.0)
+    deadline = time.time() + 45
+    retiring_id = ""
+    released = False
+    while time.time() < deadline:
+        slot1_active = any(r["slot"] == 1 and r["expires_in"] > 0 for r in lab.slot_leases())
+        st_ctrl, b_ctrl = run.api("GET", "/api/v1/system/controllers", timeout=5)
+        if isinstance(b_ctrl, dict):
+            scale_st = b_ctrl.get("scale_state") or {}
+            retiring_id = str(scale_st.get("retiring_instance_id") or "")
+        if not slot1_active and retiring_id:
+            released = True
+            break
+        time.sleep(1)
+    ret_svc = retiring_id.split("/", 1)[0] if retiring_id else ""
+    run.notes["s08_released_and_retiring"] = {"released": released, "retiring_instance_id": retiring_id, "primary": primary}
+    if not released or not retiring_id or ret_svc == primary:
+        run.failures.append(f"slot 1 did not drain cleanly & set Q2 retiring standby: released={released} retiring={retiring_id} primary={primary}")
+    else:
+        # Probe retiring pod readiness -> must answer 503 with reason retiring!
+        if ret_svc in halab.ALL_CONTROLLERS:
+            r_code, r_body = halab.http_json("GET", halab.controller_url(ret_svc) + "/api/v1/system/readiness", timeout=5)
+            run.notes["retiring_readiness"] = {"service": ret_svc, "http": r_code, "body": str(r_body)[:250]}
+            if r_code != 503 or "retiring" not in str(r_body).lower():
+                run.failures.append(f"retiring controller {ret_svc} readiness returned HTTP {r_code} {str(r_body)[:200]}, want 503 retiring")
+            ret_slot = halab.psql(
+                f"SELECT COALESCE(execution_slot::text, 'null') FROM controller_instances WHERE id = '{retiring_id.replace(chr(39), chr(39)*2)}' AND expires_at > clock_timestamp()"
+            ).strip()
+            run.notes["retiring_slot_in_db"] = ret_slot
+            if ret_slot not in ("", "null"):
+                run.failures.append(f"retiring controller {retiring_id} still has execution_slot={ret_slot!r} in controller_instances")
+            faults.term(ret_svc, grace=5)
+        # Hold briefly after terminating retiring standby and prove no standby re-acquires retired slot 1 and retiring controller never holds any slot lease.
+        time.sleep(5)
+        post_leases = [r for r in lab.slot_leases() if r.get("expires_in", 0) > 0]
+        if any(r["slot"] == 1 for r in post_leases):
+            run.failures.append(f"standby re-acquired drained/retired slot 1 while retiring: {post_leases}")
+        if any(r.get("owner") == retiring_id or r.get("holder") == ret_svc for r in post_leases):
+            run.failures.append(f"retiring controller {retiring_id} acquired/held slot lease: {post_leases}")
+    if run.wait_terminal(90, t0_id) in ("COMPLETE", "COMPLETED"):
+        _assert_combined_archives(run, [t0_id, t1_id])
+
+
+register(Scenario(
+    "S08", "Drain slot 1 while active: stays held until empty, releases, sets retiring 503",
+    s08_drain_and_q2_retiring, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, autoscaling=True, standbys=1, controllers=3),
+    load={"duration": 25, "fault_at": 8, "quiet": 5},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False,
+            "watched_slot": 1},
+))
+
+
+# S09: Rolling upgrade across three slots (0, 1, 2) with 4 controllers (3 active + 1 standby).
+def s09_three_slot_rolling_upgrade(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1, 2), timeout=120)
+    run.script_id = run.seed_script()
+    pools = {}
+    for s, gen_id, target in ((0, "halab-generator-1", "slot-0-only:19100"),
+                              (1, "halab-generator-2", "slot-1-only:19101"),
+                              (2, "halab-generator-3", "slot-2-only:19102")):
+        pools[s] = _create_slot_pool(run, f"s09-slot{s}", s, [(gen_id, target)])
+    t0_id = _start_pinned_run(run, "s09-slot0", 0, pools[0], duration=85, groups=1, vusers=4, set_watched=True)
+    t1_id = _start_pinned_run(run, "s09-slot1", 1, pools[1], duration=85, groups=1, vusers=4)
+    t2_id = _start_pinned_run(run, "s09-slot2", 2, pools[2], duration=85, groups=1, vusers=4)
+    run.notes["s09_slot_tests"] = {"0": t0_id, "1": t1_id, "2": t2_id}
+    run.t0 = time.time()
+    for s in (2, 1, 0):
+        cur_holders = _wait_slot_holders(run, (0, 1, 2), timeout=90)
+        victim = cur_holders[s]
+        if s == 0:
+            run.mark("leader_loss", controller=victim, slot=0)
+        faults.term(victim, grace=35)
+        new_h = run.wait_new_slot_holder(s, victim, timeout=90)
+        if not new_h:
+            run.failures.append(f"slot {s} lost holder {victim} and got no successor during rolling upgrade")
+        faults.start(victim)
+        # Wait briefly for restarted replica to rejoin as standby before next rolling step.
+        time.sleep(5)
+    for tid in (t0_id, t1_id, t2_id):
+        if run.wait_terminal(120, tid) not in ("COMPLETE", "COMPLETED"):
+            run.failures.append(f"s09 run {tid[:8]} failed to complete after 3-slot rolling upgrade")
+    _assert_combined_archives(run, [t0_id, t1_id, t2_id])
+
+
+register(Scenario(
+    "S09", "Rolling restart across 3 active slots + 1 standby with continue-policy runs",
+    s09_three_slot_rolling_upgrade, policies=("continue",), reps=1, needs_run=False,
+    prepare=prepare_scaleout(max_slots=3, standbys=1, controllers=4, generators=SCALEOUT_3SLOT_GENS),
+    load={"duration": 85, "fault_at": 15, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_3SLOT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": True,
+            "watched_slot": 0, "failover_slots": [0, 1, 2], "dual_loss": True},
+))
+
+
+# S10: Kill a worker hosting replay/debug sessions -> sessions end cleanly and leases are freed.
+def s10_worker_session_loss(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    primary, worker = holders[0], holders[1]
+    # Drive slot 0 load score to 1.0 via a brief pinned slot-0 run so pickSessionCreateTarget
+    # deterministically places all interactive sessions onto worker slot 1.
+    _update_settings(run, lambda s: s.setdefault("controller_scaling", {}).update({
+        "placement_threshold": 0.25, "scale_out_threshold": 0.30, "release_hysteresis": 0.05,
+        "max_active_metric_streams_per_slot": 1, "scale_out_cooldown_seconds": 0, "scale_in_cooldown_seconds": 60,
+    }))
+    run.script_id = run.seed_script()
+    p0 = _create_slot_pool(run, "s10-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
+    t0_id = _start_pinned_run(run, "s10-slot0-busy", 0, p0, duration=65, groups=1, vusers=2, set_watched=True)
+    run.t0 = time.time()
+    deadline_sat = time.time() + 15
+    while time.time() < deadline_sat:
+        slot0_score = halab.psql("SELECT COALESCE(max(load_score_milli),0) FROM controller_instances WHERE execution_slot = 0 AND expires_at > clock_timestamp()")
+        if slot0_score.isdigit() and int(slot0_score) >= 250:
+            break
+        time.sleep(0.5)
+    sess_ids = []
+    debug_ids = []
+    demo_script = {
+        "name": "s10-sess", "version": "1.0.0", "protocol": "http",
+        "config": {"base_url": "http://target:8090"},
+        "actions": [
+            {"name": "step1", "type": "request", "method": "GET", "target": "/"},
+            {"name": "step2", "type": "request", "method": "GET", "target": "/"},
+        ],
+    }
+    for i in range(2):
+        st, body = run.api("POST", "/api/v1/scripts/replay/sessions", {
+            "script": {**demo_script, "name": f"s10-replay-{i}"},
+            "start_paused": True,
+        }, via=primary, timeout=10)
+        sid = ((body.get("session") or {}).get("id")) if isinstance(body, dict) else ""
+        if st not in (200, 201) or not sid:
+            raise LabError(f"start replay session {i} via {primary} failed: HTTP {st} {str(body)[:200]}")
+        slot_row = halab.psql(f"SELECT execution_slot FROM replay_session_leases WHERE session_id = '{sid}'")
+        sess_ids.append(("replay", sid, int(slot_row) if slot_row.isdigit() else None))
+    for i in range(2):
+        st, body = run.api("POST", "/api/v1/scripts/debug/sessions", {
+            "script": {**demo_script, "name": f"s10-debug-{i}"},
+            "start_paused": True,
+        }, via=primary, timeout=10)
+        sid = (body.get("debug_session_id") or "") if isinstance(body, dict) else ""
+        if st not in (200, 201) or not sid:
+            raise LabError(f"start script-debug session {i} via {primary} failed: HTTP {st} {str(body)[:200]}")
+        slot_row = halab.psql(f"SELECT execution_slot FROM replay_session_leases WHERE session_id = '{sid}'")
+        sess_ids.append(("debug", sid, int(slot_row) if slot_row.isdigit() else None))
+        debug_ids.append(sid)
+    run.notes["created_sessions"] = sess_ids
+    on_slot1 = halab.psql("SELECT count(*) FROM replay_session_leases WHERE execution_slot = 1 AND state = 'active'")
+    if on_slot1 != "4":
+        run.failures.append(f"expected all 4 replay+debug sessions placed on slot 1 before faults, got {on_slot1}: {sess_ids}")
+    # Fail over slot 0 primary while slot 1 worker stays alive: forwarded debug GET+step must keep working!
+    faults.term(primary, grace=5)
+    new_primary, _ = run.wait_new_leader(primary, timeout=90)
+    if not new_primary:
+        run.failures.append("slot 0 did not fail over to standby during S10")
+    else:
+        faults.start(primary)
+        st_get, b_get = run.api("GET", f"/api/v1/script-debug/sessions/{debug_ids[0]}", via=new_primary, timeout=10)
+        st_step, b_step = run.api("POST", f"/api/v1/script-debug/sessions/{debug_ids[0]}/step", {}, via=new_primary, timeout=10)
+        run.notes["s10_debug_after_primary_failover"] = {"get": st_get, "step": st_step}
+        if st_get != 200 or st_step != 200:
+            run.failures.append(f"slot 1 script-debug session lost after primary failover: get={st_get}({str(b_get)[:120]}) step={st_step}({str(b_step)[:120]})")
+    # Now kill worker holding slot 1 -> before sweep (<=5s) controller returns 410 session_host_lost; once swept, DB has 0 active rows (404).
+    faults.kill(worker)
+    new_worker = run.wait_new_slot_holder(1, worker, timeout=90)
+    if not new_worker:
+        run.failures.append("slot 1 did not recover after worker kill")
+    check_via = new_primary or halab.active_controllers()[0]
+    st_gone, b_gone = run.api("GET", f"/api/v1/script-debug/sessions/{debug_ids[0]}", via=check_via, timeout=10)
+    deadline = time.time() + 35
+    remaining = "-1"
+    while time.time() < deadline:
+        remaining = halab.psql("SELECT count(*) FROM replay_session_leases WHERE state = 'active'")
+        if remaining == "0":
+            break
+        time.sleep(1)
+    run.notes["replay_session_leases_after"] = remaining
+    run.notes["s10_debug_after_worker_kill"] = {"http": st_gone, "body": str(b_gone)[:160]}
+    if remaining != "0":
+        run.failures.append(f"replay_session_leases still has {remaining} rows after worker crash + sweep")
+    if st_gone != 410 and not (st_gone == 404 and remaining == "0"):
+        run.failures.append(f"GET script-debug session after worker kill returned HTTP {st_gone} {str(b_gone)[:160]}, want 410 session_host_lost (or 404 post-sweep)")
+    if run.wait_terminal(90, t0_id) not in ("COMPLETE", "COMPLETED"):
+        run.failures.append("s10 slot 0 helper run did not complete cleanly")
+    else:
+        _wait_archive_csv(run, t0_id, timeout=45.0)
+
+
+register(Scenario(
+    "S10", "Kill worker hosting replay/debug sessions: leases swept and freed cleanly",
+    s10_worker_session_loss, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 65, "fault_at": 10, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "any", "leader_loss": False, "dual_loss": True},
+))
+
+
+# S11: Owner changes while forwarded request is in flight -> retryable answer, zero forwarding loops.
+def s11_inflight_owner_change(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    primary, worker = holders[0], holders[1]
+    w_idx = halab.controller_index(worker)
+    run.script_id = run.seed_script()
+    p1 = _create_slot_pool(run, "s11-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t1_id = _start_pinned_run(run, "s11-inflight", 1, p1, duration=45, set_watched=True)
+    run.t0 = time.time()
+    faults.latency(f"{primary}:peer-{w_idx}", 1500, 100)
+    # Trigger graceful termination of worker while sending an owner-routed PATCH via primary.
+    import threading
+    resp: dict = {}
+    th = threading.Thread(target=lambda: resp.update(
+        out=run.api("PATCH", f"/api/v1/tests/{t1_id}/vusers", {"group": "g1", "target_vusers": 5}, via=primary, timeout=12)
+    ))
+    th.start()
+    time.sleep(0.3)
+    faults.term(worker, grace=2)
+    th.join(15)
+    faults.heal(primary)
+    faults.start(worker)
+    final1 = run.wait_terminal(90, t1_id)
+    if final1 in ("COMPLETE", "COMPLETED"):
+        _wait_archive_csv(run, t1_id, timeout=45.0)
+    st_code = (resp.get("out") or (0, None))[0]
+    run.notes["inflight_response_http"] = st_code
+    if st_code not in (200, 503, 409):
+        run.failures.append(f"in-flight owner change returned unexpected HTTP {resp}")
+
+
+register(Scenario(
+    "S11", "Owner changes while forwarded request is in flight: retryable status, no forwarding loop",
+    s11_inflight_owner_change, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 45, "fault_at": 12, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False, "watched_slot": 1},
+))
+
+
+# S12: Mixed-version rolling upgrade (legacy 68daa63d6 left running + upgraded controllers on 103..112).
+def _s12_up(run) -> None:
+    legacy_image = "apexload-halab-controller:68daa63d6"
+    if not halab.run(["docker", "image", "inspect", legacy_image], check=False).stdout.strip():
+        raise LabError(f"S12 requires local legacy image {legacy_image}")
+    os.environ["HALAB_CONTROLLER_IMAGE_3"] = legacy_image
+    # Phase A: Boot postgres, redis, generators, target, sinks, edge + ONLY legacy controller-3 with scale_out=false.
+    os.environ["HALAB_SCALE_OUT"] = "false"
+    halab.compose("up", "-d", "--no-build", "--quiet-pull",
+                  "postgres", "redis", "target", "sinks", "edge",
+                  "generator-1", "generator-2", "generator-3", "generator-4",
+                  "toxiproxy-3", "controller-3", timeout=300)
+    # Wait for legacy controller-3 to acquire slot 0 on baseline schema 100.
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        st, _, _ = halab.http("GET", halab.controller_url("controller-3") + "/api/v1/system/execution-readiness", timeout=2)
+        if st == 200:
+            break
+        time.sleep(1)
+    # Keep HALAB_SCALE_OUT=true in process env so observer.py starts with scaleout_enabled=True.
+    os.environ["HALAB_SCALE_OUT"] = "true"
+
+
+def s12_mixed_version_trigger_guard(run) -> None:
+    # Phase B: Partition controller-3 from PG so its slot 0 lease expires without stopping controller-3!
+    cut("controller-3:pg")
+    time.sleep(33)
+    # Phase C: Start upgraded controller-1 and controller-2 with scale_out=true (applies migrations 103..112!).
+    os.environ["HALAB_SCALE_OUT"] = "true"
+    os.environ["HALAB_MAX_SLOTS"] = "2"
+    os.environ["HALAB_GENERATORS"] = SCALEOUT_DEFAULT_GENS
+    halab.compose("up", "-d", "--no-build", "--quiet-pull",
+                  "toxiproxy-1", "toxiproxy-2", "controller-1", "controller-2", timeout=300)
+    holders = _wait_slot_holders(run, (0, 1), timeout=90)
+    if not run.wait_edge(30):
+        raise LabError("edge did not become ready after Phase C controller-1/2 start")
+    # Heal controller-3's PG link so the live old build starts trying to contend for slot 0 again!
+    faults.heal("controller-3")
+    # Phase D: Run a worker test on slot 1, then kill upgraded primary slot 0 holder -> slot 1 keeps running, old build controller-3 MUST be blocked from taking slot 0!
+    run.script_id = run.seed_script()
+    p1 = _create_slot_pool(run, "s12-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t1_id = _start_pinned_run(run, "s12-worker-under-mixed", 1, p1, duration=70, set_watched=True)
+    run.t0 = time.time()
+    dead_primary = holders[0]
+    run.mark("leader_loss", controller=dead_primary, slot=0)
+    faults.kill(dead_primary)
+    # Wait past full 30s LEASE_TTL until slot 0's DB lease actually expires while legacy controller-3 contends!
+    deadline = time.time() + 45
+    row0 = lab.lease_row()
+    while time.time() < deadline:
+        row0 = lab.lease_row()
+        if not row0 or float(row0.get("expires_in", 1)) <= 0:
+            break
+        time.sleep(1)
+    # Hold briefly past expiry so legacy controller-3 executes acquire against the expired slot 0 lease.
+    time.sleep(4)
+    row0 = lab.lease_row()
+    run.notes["slot0_lease_with_legacy_running"] = row0
+    holder0 = (str(row0.get("owner") or "").split("/", 1)[0]) if isinstance(row0, dict) else ""
+    if not row0 or float(row0.get("expires_in", 1)) > 0 or holder0 == "controller-3":
+        run.failures.append(f"Invariant 10 violated or slot-0 lease did not expire with legacy controller-3 contending: {row0}")
+    # Restart upgraded primary controller so slot 0 recovers and run finishes cleanly!
+    faults.start(dead_primary)
+    lab.wait_for_leader(90)
+    if run.wait_terminal(120, t1_id) not in ("COMPLETE", "COMPLETED"):
+        run.failures.append("s12 worker run did not complete under mixed-version guard")
+    else:
+        _wait_archive_csv(run, t1_id, timeout=45.0)
+
+
+register(Scenario(
+    "S12", "Mixed-version upgrade (68daa63d6 left running + upgraded controllers): Invariant 10 DB guard blocks legacy slot-0 takeover",
+    s12_mixed_version_trigger_guard, policies=("continue",), reps=1, needs_run=False, custom_up=_s12_up, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 70, "fault_at": 12, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS, "docker_heavy": True,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False,
+            "watched_slot": 1, "forbidden_slot0_controller": "controller-3"},
+))
+
+
+# S13: Redis outage with multiple slots -> runs continue, forwarding unaffected.
+def s13_multi_slot_redis_outage(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    run.script_id = run.seed_script()
+    p0 = _create_slot_pool(run, "s13-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
+    p1 = _create_slot_pool(run, "s13-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t0_id = _start_pinned_run(run, "s13-slot0", 0, p0, duration=45)
+    t1_id = _start_pinned_run(run, "s13-slot1", 1, p1, duration=45, set_watched=True)
+    run.t0 = time.time()
+    run.at(10)
+    faults.redis_stop()
+    # Owner-routed mutation from non-owner standby during Redis outage must still forward & succeed!
+    standby = next(c for c in halab.active_controllers() if c not in holders.values())
+    st_fwd, _ = run.api("PATCH", f"/api/v1/tests/{t1_id}/vusers", {"group": "g1", "target_vusers": 5}, via=standby, timeout=10)
+    run.notes["forward_during_redis_outage"] = st_fwd
+    if st_fwd != 200:
+        run.failures.append(f"1-hop owner forward during Redis outage returned HTTP {st_fwd}, want 200")
+    # Non-owner WebSocket/stream endpoint must detect mid-run Redis outage via heartbeat and flip to 503.
+    ws_deadline = time.time() + 8.0
+    ws_503_seen = False
+    last_ws_status = None
+    while time.time() < ws_deadline:
+        last_ws_status, _ = run.api("GET", "/api/v1/ws", via=standby, timeout=5)
+        if last_ws_status == 503:
+            ws_503_seen = True
+            break
+        time.sleep(0.5)
+    run.notes["ws_during_redis_outage"] = {"seen_503": ws_503_seen, "last_status": last_ws_status}
+    if not ws_503_seen:
+        run.failures.append(f"non-owner GET /api/v1/ws did not return 503 within 8s of Redis stop (last={last_ws_status})")
+    time.sleep(10)
+    faults.redis_start()
+    if run.wait_terminal(120, t0_id) not in ("COMPLETE", "COMPLETED") or run.wait_terminal(120, t1_id) not in ("COMPLETE", "COMPLETED"):
+        run.failures.append("runs did not complete cleanly across Redis outage")
+    _assert_combined_archives(run, [t0_id, t1_id])
+
+
+register(Scenario(
+    "S13", "Redis outage across multiple slots: runs continue and 1-hop forwarding works",
+    s13_multi_slot_redis_outage, policies=("continue",), reps=1, needs_run=False,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 45, "fault_at": 10, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False,
+            "leader_stable": True, "ready_without_redis": True},
+))
+
+
+# S14: PostgreSQL outage spanning lease renewal across multiple slots -> behave as single leader does.
+def s14_multi_slot_pg_outage(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    run.script_id = run.seed_script()
+    p0 = _create_slot_pool(run, "s14-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
+    p1 = _create_slot_pool(run, "s14-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t0_id = _start_pinned_run(run, "s14-slot0", 0, p0, duration=85)
+    t1_id = _start_pinned_run(run, "s14-slot1", 1, p1, duration=85, set_watched=True)
+    run.t0 = time.time()
+    run.at(12)
+    run.mark("leader_loss", controller=holders[1], slot=1, at="pg_stop")
+    run.mark("fault_begin", service="postgres")
+    faults.pg_stop()
+    time.sleep(36)
+    faults.pg_start()
+    _wait_slot_holders(run, (0, 1), timeout=90)
+    if run.wait_terminal(120, t0_id) not in ("COMPLETE", "COMPLETED") or run.wait_terminal(120, t1_id) not in ("COMPLETE", "COMPLETED"):
+        run.failures.append("runs did not survive 36s PG outage across 2 slots")
+    _assert_combined_archives(run, [t0_id, t1_id])
+
+
+register(Scenario(
+    "S14", "PostgreSQL 36s outage across 2 slots: slots step down and adopt cleanly",
+    s14_multi_slot_pg_outage, policies=("continue",), reps=1, needs_run=False,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 85, "fault_at": 12, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": True,
+            "watched_slot": 1, "dual_loss": True},
+))
+
+
+# S15: Disabling scale-out refused while worker slot is held; accepted once worker slot drained cleanly.
+def s15_disable_gate(run) -> None:
+    _wait_slot_holders(run, (0, 1))
+    # Phase A: Spawn a one-shot controller container with APEXLOAD_CONTROLLER_SCALE_OUT=false while slot 1 is held -> MUST exit non-zero with refusal!
+    env = halab.load_env()
+    res = halab.run([
+        "docker", "run", "--rm",
+        "--network", halab.network("backend"),
+        "-e", "APEXLOAD_ENV=development",
+        "-e", "APEXLOAD_STORE=postgres",
+        "-e", f"APEXLOAD_DATABASE_URL=postgres://apexload:{env['HALAB_POSTGRES_PASSWORD']}@postgres:5432/apexload?sslmode=disable",
+        "-e", "APEXLOAD_CONTROLLER_HA=true",
+        "-e", "APEXLOAD_CONTROLLER_SCALE_OUT=false",
+        "-e", f"APEXLOAD_WRAPPING_MASTER_KEY={env['HALAB_WRAPPING_KEY']}",
+        "--label", f"com.docker.compose.project={halab.PROJECT}",
+        env["HALAB_CONTROLLER_IMAGE"],
+    ], check=False, timeout=25)
+    combined_out = (res.stdout + res.stderr).lower()
+    run.notes["disable_while_active"] = {"rc": res.returncode, "out": combined_out[-300:]}
+    if res.returncode == 0 or "apexload_controller_scale_out" not in combined_out:
+        run.failures.append(f"disabling scale-out while slot 1 held should fail startup: rc={res.returncode} out={combined_out[-250:]}")
+    # Phase B: Lower max_slots=1 and cleanly drain slot 1 until manual/retired lists clear & desired_slots == 1,
+    # then restart all 3 controllers with SCALE_OUT=false and run a baseline test cleanly!
+    _update_settings(run, lambda s: s.setdefault("controller_scaling", {}).update({"max_slots": 1}))
+    st_drain, b_drain = run.api("POST", "/api/v1/system/controllers/slots/1/drain", {}, timeout=10)
+    if st_drain != 200:
+        raise LabError(f"S15 drain slot 1 failed: HTTP {st_drain} {str(b_drain)[:200]}")
+    deadline = time.time() + 45
+    post_desired = 0
+    while time.time() < deadline:
+        slot1_active = any(r["slot"] == 1 and r.get("expires_in", 0) > 0 for r in lab.slot_leases())
+        st_c, b_c = run.api("GET", "/api/v1/system/controllers", timeout=5)
+        scale_st = (b_c.get("scale_state") or {}) if isinstance(b_c, dict) else {}
+        ctrls = (b_c.get("controllers") or []) if isinstance(b_c, dict) else []
+        worker_insts = [c for c in ctrls if isinstance(c, dict) and (c.get("execution_slot") or 0) >= 1]
+        post_desired = int(scale_st.get("desired_slots") or 0)
+        if (not slot1_active and post_desired == 1 and not worker_insts
+                and not scale_st.get("draining_slots") and not scale_st.get("manual_drain_slots")
+                and not scale_st.get("retired_slots")):
+            break
+        time.sleep(0.5)
+    if post_desired != 1 or any(r["slot"] == 1 and r.get("expires_in", 0) > 0 for r in lab.slot_leases()):
+        run.failures.append(f"slot 1 did not drain cleanly before scale-out disable: desired_slots={post_desired}")
+    halab.compose("stop", "controller-1", "controller-2", "controller-3", timeout=60)
+    os.environ["HALAB_SCALE_OUT"] = "false"
+    os.environ["HALAB_MAX_SLOTS"] = "1"
+    os.environ["HALAB_CONTROLLERS"] = "3"
+    os.environ["HALAB_GENERATORS"] = "gen-1:9091,gen-2:9092,gen-3:9093,gen-4:9094"
+    halab.compose("up", "-d", "--no-build", "--force-recreate",
+                  "edge", "controller-1", "controller-2", "controller-3", timeout=120)
+    lab.wait_for_leader(90)
+    if not run.wait_edge(30):
+        raise LabError("edge did not recover after restarting with APEXLOAD_CONTROLLER_SCALE_OUT=false")
+    run.script_id = run.seed_script()
+    baseline_id = run.create_test("s15-disabled-baseline", duration=15, vusers=2, groups=2)
+    _set_watched(run, baseline_id)
+    st_b, b_b = run.start_test(baseline_id)
+    run.t0 = time.time()
+    final_b = run.wait_terminal(90, baseline_id) if st_b in (200, 202) else f"START_{st_b}"
+    if final_b in ("COMPLETE", "COMPLETED"):
+        _wait_archive_csv(run, baseline_id, timeout=45.0)
+    else:
+        run.failures.append(f"baseline test after clean scale-out disable failed: start={st_b}({str(b_b)[:120]}) final={final_b}")
+    run.notes["s15_disable_cycle"] = {
+        "refused_rc": res.returncode,
+        "post_drain_desired_slots": post_desired,
+        "baseline_final": final_b,
+    }
+
+
+register(Scenario(
+    "S15", "Scale-out disable refusal while worker slot active; accepted once drained",
+    s15_disable_gate, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 15, "fault_at": 5, "quiet": 5},
+    expect={"scaleout": True, "leader_loss": False, "load": "any", "terminal": ["COMPLETE", "COMPLETED"],
+            "s9_baseline_verified": True, "docker_heavy": True, "allow_scaleout_disable": True},
+))
+
+
+# S16: Worker killed right around start grant -> never runs twice, returns cleanly / recovers on successor.
+def s16_kill_at_grant_boundary(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    primary, worker1 = holders[0], holders[1]
+    w1_idx = halab.controller_index(worker1)
+    run.script_id = run.seed_script()
+    p1 = _create_slot_pool(run, "s16-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    import threading
+
+    # Phase 1: Kill worker between Primary grant write ('granted') and worker's first DB commit.
+    t1_id = run.create_test("s16-grant-before-commit", duration=30, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1, "failover_policy": "continue"})
+    _set_watched(run, t1_id)
+    faults.latency(f"{primary}:peer-{w1_idx}", 1500, 0)
+    res1: dict = {}
+    th1 = threading.Thread(target=lambda: res1.update(start=run.start_test(t1_id)))
+    run.t0 = time.time()
+    th1.start()
+    kill1_state = ""
+    poll_deadline1 = time.time() + 10
+    while time.time() < poll_deadline1:
+        row_state = halab.psql(f"SELECT status || ':' || COALESCE(placement_state,'') FROM tests WHERE id = '{t1_id}'").strip()
+        if row_state.endswith(":granted"):
+            kill1_state = row_state
+            break
+        time.sleep(0.015)
+    run.mark("leader_loss", controller=worker1, slot=1, at=f"phase1_granted:{kill1_state or 'timeout'}")
+    faults.kill(worker1)
+    faults.heal(primary)
+    th1.join(25)
+    if not kill1_state.endswith(":granted"):
+        run.failures.append(f"s16 phase1 did not catch :granted state before kill: got {kill1_state!r}")
+    worker2 = run.wait_new_slot_holder(1, worker1, timeout=90)
+    faults.start(worker1)
+    if not worker2:
+        run.failures.append("no replacement worker took slot 1 after phase1 grant kill")
+    if run.test(t1_id).get("status") in ("QUEUED", "PENDING"):
+        run.start_test(t1_id)
+    final1 = run.wait_terminal(120, t1_id)
+    if final1 not in ("COMPLETE", "COMPLETED"):
+        run.failures.append(f"s16 phase1 run did not complete cleanly: {final1} (res={res1})")
+    else:
+        _wait_archive_csv(run, t1_id, timeout=45.0)
+
+    # Phase 2: Wait for a warm standby (worker1 restarted) and accepting slot 1 worker, then kill worker2
+    # between first 'in_window' commit (INITIALIZING:in_window) and generator dispatch completion (RUNNING).
+    sb_deadline = time.time() + 45
+    while time.time() < sb_deadline:
+        st_c, body_c = run.api("GET", "/api/v1/system/controllers", timeout=5)
+        ctrls = (body_c.get("controllers") or []) if st_c == 200 and isinstance(body_c, dict) else []
+        has_standby = any(isinstance(c, dict) and c.get("execution_slot") is None and c.get("state") == "standby" for c in ctrls)
+        has_accepting_worker = any(isinstance(c, dict) and c.get("execution_slot") == 1 and c.get("state") == "accepting" for c in ctrls)
+        if has_standby and has_accepting_worker:
+            break
+        time.sleep(0.5)
+    t2_id = run.create_test("s16-commit-before-dispatch", duration=25, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1, "failover_policy": "continue"})
+    faults.latency(f"{worker2}:all-slot-gen", 450, 0)
+    res2: dict = {}
+    th2 = threading.Thread(target=lambda: res2.update(start=run.start_test(t2_id)))
+    th2.start()
+    kill2_state = ""
+    poll_deadline2 = time.time() + 20
+    while time.time() < poll_deadline2:
+        row_state = halab.psql(f"SELECT status || ':' || COALESCE(placement_state,'') FROM tests WHERE id = '{t2_id}'").strip()
+        if row_state.endswith(":in_window") and not row_state.startswith("RUNNING:"):
+            kill2_state = row_state
+            break
+        if row_state.startswith("RUNNING:"):
+            kill2_state = row_state
+            break
+        time.sleep(0.01)
+    run.mark("fault_begin", service=worker2, slot=1, at=f"phase2_in_window:{kill2_state or 'timeout'}")
+    faults.kill(worker2)
+    faults.heal(worker2)
+    th2.join(25)
+    if not (kill2_state.endswith(":in_window") and not kill2_state.startswith("RUNNING:")):
+        run.failures.append(f"s16 phase2 did not catch pre-RUNNING :in_window state before kill: got {kill2_state!r}")
+    worker3 = run.wait_new_slot_holder(1, worker2, timeout=90)
+    faults.start(worker2)
+    if not worker3:
+        run.failures.append("no replacement worker took slot 1 after phase2 commit-to-dispatch kill")
+    if run.test(t2_id).get("status") in ("QUEUED", "PENDING"):
+        run.start_test(t2_id)
+    final2 = run.wait_terminal(120, t2_id)
+    if final2 in ("COMPLETE", "COMPLETED"):
+        _wait_archive_csv(run, t2_id, timeout=45.0)
+        run.extra_tests.append(t2_id)
+    t2_row = run.test(t2_id)
+    leaked_res = halab.psql("SELECT COUNT(*) FROM test_quota_reservations").strip()
+    run.notes["s16_phase1_res"] = str(res1)[:200]
+    run.notes["s16_kill1_state"] = kill1_state
+    run.notes["s16_phase1_final"] = final1
+    run.notes["s16_phase2_res"] = str(res2)[:200]
+    run.notes["s16_kill2_state"] = kill2_state
+    run.notes["s16_phase2_final"] = final2
+    run.notes["s16_phase2_slot"] = t2_row.get("execution_slot")
+    run.notes["s16_leaked_quota_reservations"] = leaked_res
+    if t2_row.get("execution_slot") != 1:
+        run.failures.append(f"s16 phase2 run lost slot stamp: slot={t2_row.get('execution_slot')}, want 1")
+    if final2 not in ("FAILED", "COMPLETE", "COMPLETED"):
+        run.failures.append(f"s16 phase2 run ended in unexpected status after commit-to-dispatch kill: {final2} (res={res2})")
+    if leaked_res != "0":
+        run.failures.append(f"s16 leaked test_quota_reservations: {leaked_res}")
+
+
+register(Scenario(
+    "S16", "Worker SIGKILL around start grant: single start execution, no duplicate run",
+    s16_kill_at_grant_boundary, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 45, "fault_at": 1, "quiet": 5},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"],
+            "load": "any", "leader_loss": True, "watched_slot": 1},
+))
+
+
+# S17: Trusted-header sign-in forwarded via non-owner instance preserves identity; forged internal identity refused.
+def s17_trusted_header_forwarding(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    primary, worker = holders[0], holders[1]
+    standby = next(c for c in halab.active_controllers() if c not in holders.values())
+    secret = os.environ.get("HALAB_PROXY_SECRET", "halab-s17-proxy-secret")
+    # 1. Onboard alice while still in dev auth mode, then switch auth.mode -> trusted_headers gated by HALAB_PROXY_SECRET.
+    st_on, b_on = run.api("POST", "/api/v1/auth/users/onboard", {
+        "subject": "alice@halab.local", "display_name": "Alice", "email": "alice@halab.local",
+        "bindings": [{"scope_type": "global", "role": "system_admin"}],
+    }, timeout=10)
+    if st_on not in (200, 201):
+        raise LabError(f"onboard alice failed: HTTP {st_on} {str(b_on)[:200]}")
+    _update_settings(run, lambda s: s.setdefault("auth", {}).update({
+        "mode": "trusted_headers",
+        "trusted_proxy_secret_env_var": "HALAB_PROXY_SECRET",
+        "trusted_proxy_cidrs": [],
+        "user_header": "X-Auth-Request-User",
+        "roles_header": "X-APEXLoad-Roles",
+    }))
+    time.sleep(2)
+    proxy_headers = {"X-APEXLoad-Proxy-Secret": secret, "X-Auth-Request-User": "alice@halab.local"}
+    # 2. Create and stop session via non-owner standby WITH valid trusted proxy secret -> forwards across peer HMAC envelope!
+    st_ok, b_ok = run.api("POST", "/api/v1/scripts/replay/sessions", {
+        "script": {"name": "s17-alice", "version": "1.0.0", "protocol": "http",
+                   "config": {"base_url": "http://target:8090"},
+                   "actions": [{"name": "a", "type": "request", "method": "GET", "target": "/"}]},
+        "start_paused": True,
+    }, via=standby, headers=proxy_headers, timeout=10)
+    sid = ((b_ok.get("session") or {}).get("id")) if isinstance(b_ok, dict) else ""
+    run.notes["trusted_forward_create"] = {"http": st_ok, "id": sid, "via": standby}
+    if st_ok not in (200, 201) or not sid:
+        run.failures.append(f"trusted-header forwarded session create failed: HTTP {st_ok} {str(b_ok)[:200]}")
+    else:
+        run.api("POST", f"/api/v1/replay/sessions/{sid}/stop", {}, via=standby, headers=proxy_headers, timeout=10)
+    # 3. Direct request carrying forged X-Apexload-Authenticated-Principal / X-Auth-Request-User WITHOUT proxy secret or HMAC envelope -> MUST reject (401/403)!
+    st_forged, _ = run.api("POST", "/api/v1/scripts/replay/sessions", {
+        "script": {"name": "s17-forged", "version": "1.0.0", "protocol": "http",
+                   "config": {"base_url": "http://target:8090"},
+                   "actions": [{"name": "a", "type": "request", "method": "GET", "target": "/"}]},
+        "start_paused": True,
+    }, via=worker, headers={"X-Auth-Request-User": "alice@halab.local", "X-Apexload-Authenticated-Principal": "eyJzdWIiOiJhbGljZSJ9"}, timeout=10)
+    run.notes["forged_direct_http"] = st_forged
+    if st_forged not in (401, 403):
+        run.failures.append(f"forged trusted/principal headers accepted on {worker}: HTTP {st_forged}")
+    # Switch auth mode back to dev before observer/cleanup reads
+    _update_settings(run, lambda s: s.setdefault("auth", {}).update({"mode": "dev"}), headers=proxy_headers)
+
+
+register(Scenario(
+    "S17", "Trusted-header identity forwarded across instances; unsigned principal header refused",
+    s17_trusted_header_forwarding, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, controllers=3, HALAB_PROXY_SECRET="halab-s17-proxy-secret"),
+    expect={"scaleout": True, "leader_loss": False, "skip": ["I2"]},
+))
+
+
+# S18: Create with Idempotency-Key through non-owner + retry across another controller -> 1 test, 1 reservation.
+def s18_non_owner_idempotent_create(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    worker = holders[1]
+    standby = next(c for c in halab.active_controllers() if c not in holders.values())
+    run.script_id = run.seed_script()
+    key = f"s18-idemp-{run.seed}-{run.rep}"
+    payload = run.test_payload("s18-keyed-run", duration=15, vusers=2, groups=1)
+    st1, b1 = run.api("POST", "/api/v1/tests", payload, via=worker, headers={"Idempotency-Key": key}, timeout=10)
+    st2, b2 = run.api("POST", "/api/v1/tests", payload, via=standby, headers={"Idempotency-Key": key}, timeout=10)
+    id1 = b1.get("id") if isinstance(b1, dict) else ""
+    id2 = b2.get("id") if isinstance(b2, dict) else ""
+    rows = halab.psql("SELECT count(*) FROM tests WHERE name = 's18-keyed-run'")
+    run.notes["s18_idempotency"] = {"st1": st1, "st2": st2, "id1": id1, "id2": id2, "db_rows": rows}
+    if not id1 or id1 != id2 or rows != "1":
+        run.failures.append(f"cross-controller Idempotency-Key failed: st1={st1} st2={st2} id1={id1} id2={id2} rows={rows}")
+    if id1:
+        _set_watched(run, id1)
+        run.start_test(id1)
+        run.t0 = time.time()
+        if run.wait_terminal(60, id1) in ("COMPLETE", "COMPLETED"):
+            _wait_archive_csv(run, id1, timeout=45.0)
+
+
+register(Scenario(
+    "S18", "Create request with Idempotency-Key via non-owner + retry: exactly one resource",
+    s18_non_owner_idempotent_create, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 15, "fault_at": 5, "quiet": 5},
+    expect={"scaleout": True, "leader_loss": False, "load": "any", "terminal": ["COMPLETE", "COMPLETED"], "skip": ["I2"]},
+))
+
+
+# S19: Kill a controller relaying live test streams -> stream reconnects via edge, worker load generator tunnel/run continues.
+def s19_stream_relay_failover(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    standby = next(c for c in halab.active_controllers() if c not in holders.values())
+    run.script_id = run.seed_script()
+    p1 = _create_slot_pool(run, "s19-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t1_id = _start_pinned_run(run, "s19-stream-run", 1, p1, duration=40, set_watched=True)
+    run.t0 = time.time()
+    # Read WebSocket frame from standby relay first, then kill standby relay mid-stream.
+    chunk1 = _read_ws_test_frame(halab.controller_url(standby), t1_id, timeout=10.0)
+    run.notes["stream_before_relay_kill_bytes"] = len(chunk1)
+    faults.kill(standby)
+    # Reconnect stream via primary/edge immediately -> must succeed and stream while worker run finishes!
+    chunk2 = _read_ws_test_frame(halab.controller_url(holders[0]), t1_id, timeout=10.0)
+    run.notes["stream_after_relay_kill_bytes"] = len(chunk2)
+    if len(chunk1) == 0 or len(chunk2) == 0:
+        run.failures.append(f"live stream failed across relay kill: before={len(chunk1)} after={len(chunk2)}")
+    if run.wait_terminal(90, t1_id) not in ("COMPLETE", "COMPLETED"):
+        run.failures.append("worker run failed when stream relay controller died")
+    else:
+        _wait_archive_csv(run, t1_id, timeout=45.0)
+
+
+register(Scenario(
+    "S19", "Kill instance relaying live streams: stream reconnects and worker generator run completes",
+    s19_stream_relay_failover, policies=("continue",), reps=1, needs_run=False,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 40, "fault_at": 10, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False, "watched_slot": 1},
+))
+
+
+# S20: Worker lease generation exceeds primary generation -> active Service stays slot 0, generators stay isolated.
+def s20_worker_generation_ahead(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    # Rotate worker slot 1 several times until slot 1 generation exceeds slot 0 generation.
+    cur_worker = holders[1]
+    for _ in range(3):
+        faults.term(cur_worker, grace=2)
+        nxt = run.wait_new_slot_holder(1, cur_worker, timeout=60)
+        if not nxt:
+            raise LabError("failed rotating slot 1 holder during S20")
+        faults.start(cur_worker)
+        cur_worker = nxt
+    rows = {r["slot"]: r for r in lab.slot_leases()}
+    g0, g1 = rows[0]["generation"], rows[1]["generation"]
+    run.notes["s20_generations"] = {"slot0": g0, "slot1": g1}
+    if g1 <= g0:
+        raise LabError(f"expected slot 1 generation > slot 0 generation in S20, got slot0={g0} slot1={g1}")
+    # Only primary slot 0 holder must answer 200 on execution-readiness!
+    admitted = lab.admitted_leaders()
+    if admitted != [holders[0]]:
+        run.failures.append(f"expected only {holders[0]} on execution-readiness with slot 1 gen ahead, got {admitted}")
+    # Also run on slot 0 to verify slot 0's generators work and never accept claims from higher-gen slot 1.
+    run.script_id = run.seed_script()
+    p0 = _create_slot_pool(run, "s20-slot0", 0, [("halab-generator-1", "slot-0-a:19001"), ("halab-generator-2", "slot-0-b:19002")])
+    t0_id = _start_pinned_run(run, "s20-primary-run", 0, p0, duration=30, set_watched=True)
+    run.t0 = time.time()
+    if run.wait_terminal(90, t0_id) not in ("COMPLETE", "COMPLETED"):
+        run.failures.append("slot 0 run failed while slot 1 held higher generation")
+    else:
+        _wait_archive_csv(run, t0_id, timeout=45.0)
+
+
+register(Scenario(
+    "S20", "Worker lease generation exceeds primary: slot 0 Service and generators remain isolated",
+    s20_worker_generation_ahead, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 30, "fault_at": 10, "quiet": 5},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False, "watched_slot": 0},
+))
+
+
+# S21: Worker acquires slot 1 while primary runs -> primary test is never reconciled/adopted/fenced.
+def s21_worker_joins_mid_primary_run(run) -> None:
+    _wait_slot_holders(run, (0, 1))
+    # Drain slot 1 first so only slot 0 holds a lease when the test starts.
+    run.api("POST", "/api/v1/system/controllers/slots/1/drain", {}, timeout=10)
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if not any(r["slot"] == 1 and r["expires_in"] > 0 for r in lab.slot_leases()):
+            break
+        time.sleep(0.5)
+    run.script_id = run.seed_script()
+    t0_id = _start_pinned_run(run, "s21-primary-run", 0, None, duration=40, set_watched=True)
+    run.t0 = time.time()
+    run.at(10)
+    # Resume slot 1 mid-run -> standby acquires slot 1 while slot 0 runs.
+    run.api("POST", "/api/v1/system/controllers/slots/1/resume", {}, timeout=10)
+    new_w = run.slot_holder(1, timeout=45)
+    if not new_w:
+        run.failures.append("standby did not acquire slot 1 after resume")
+    if run.wait_terminal(90, t0_id) not in ("COMPLETE", "COMPLETED"):
+        run.failures.append("slot 0 run failed after slot 1 joined mid-run")
+    else:
+        _wait_archive_csv(run, t0_id, timeout=45.0)
+    r0 = run.test(t0_id)
+    if len(((r0.get("continuity") or {}).get("failovers")) or []) != 0:
+        run.failures.append(f"slot 0 run saw spurious failover after worker joined: {r0.get('continuity')}")
+
+
+register(Scenario(
+    "S21", "Worker acquires slot 1 mid-primary run: primary run untouched",
+    s21_worker_joins_mid_primary_run, policies=("continue",), reps=1, needs_run=False,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 40, "fault_at": 10, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False, "watched_slot": 0},
+))
+
+
+# S22: Worker rotates its term while holding a grant -> stale grant refused/voided, re-granted, starts once.
+def s22_grant_term_rotation(run) -> None:
+    holders = _wait_slot_holders(run, (0, 1))
+    worker = holders[1]
+    w_idx = halab.controller_index(worker)
+    primary = holders[0]
+    run.script_id = run.seed_script()
+    p1 = _create_slot_pool(run, "s22-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t1_id = run.create_test("s22-term-rotate", duration=30, vusers=4, groups=2, assignment={"mode": "pool", "pool_id": p1})
+    _set_watched(run, t1_id)
+    gen_before_raw = halab.psql("SELECT COALESCE(generation, 0) FROM scheduler_leases WHERE name = 'controller-execution-slot-1'").strip()
+    gen_before = int(gen_before_raw or "0")
+    # Slow peer link so worker term rotates while the test holds a durable grant.
+    faults.latency(f"{primary}:peer-{w_idx}", 1500, 50)
+    import threading
+    res: dict = {}
+    th = threading.Thread(target=lambda: res.update(start=run.start_test(t1_id)))
+    run.t0 = time.time()
+    th.start()
+    saw_granted = False
+    grant_deadline = time.time() + 10
+    while time.time() < grant_deadline:
+        ps = halab.psql(f"SELECT COALESCE(placement_state,'') FROM tests WHERE id = '{t1_id}'").strip()
+        if ps == "granted":
+            saw_granted = True
+            break
+        time.sleep(0.015)
+    run.mark("fault_begin", service=worker, slot=1, at=f"grant_term_rotate:granted={saw_granted}")
+    faults.term(worker, grace=2)
+    th.join(25)
+    faults.heal(primary)
+    new_w = run.wait_new_slot_holder(1, worker, timeout=90)
+    faults.start(worker)
+    gen_after_raw = halab.psql("SELECT COALESCE(generation, 0) FROM scheduler_leases WHERE name = 'controller-execution-slot-1'").strip()
+    gen_after = int(gen_after_raw or "0")
+    if not saw_granted:
+        run.failures.append("s22 did not observe durable 'granted' placement state before term rotation")
+    if not new_w or gen_after <= gen_before:
+        run.failures.append(f"slot 1 did not rotate generation on grant term rotation: new_w={new_w} gen_before={gen_before} gen_after={gen_after}")
+    if run.test(t1_id).get("status") in ("QUEUED", "PENDING"):
+        run.start_test(t1_id)
+    final1 = run.wait_terminal(90, t1_id)
+    leaked_res = halab.psql("SELECT COUNT(*) FROM test_quota_reservations").strip()
+    run.notes["s22_saw_granted"] = saw_granted
+    run.notes["s22_gen_before"] = gen_before
+    run.notes["s22_gen_after"] = gen_after
+    run.notes["s22_start_res"] = str(res)[:200]
+    run.notes["s22_leaked_quota_reservations"] = leaked_res
+    if final1 not in ("COMPLETE", "COMPLETED"):
+        run.failures.append(f"s22 run did not complete: {final1} (res={res})")
+    else:
+        _wait_archive_csv(run, t1_id, timeout=45.0)
+    if leaked_res != "0":
+        run.failures.append(f"s22 leaked test_quota_reservations: {leaked_res}")
+
+
+register(Scenario(
+    "S22", "Worker rotates term during start grant: stale grant refused/voided, test runs once",
+    s22_grant_term_rotation, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    load={"duration": 30, "fault_at": 1, "quiet": 5},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_DEFAULT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "any", "leader_loss": False,
+            "watched_slot": 1},
+))
+
+
+# S23: Two workers scale runs of one project up at the same moment while a third start is admitted -> project & pool limits hold strictly.
+def s23_concurrent_quota_race(run) -> None:
+    _wait_slot_holders(run, (0, 1, 2), timeout=120)
+    p0 = _create_slot_pool(run, "s23-slot0", 0, [("halab-generator-1", "slot-0-only:19100")])
+    p1 = _create_slot_pool(run, "s23-slot1", 1, [("halab-generator-2", "slot-1-only:19101")])
+    p2 = _create_slot_pool(run, "s23-slot2", 2, [("halab-generator-3", "slot-2-only:19102")])
+    # Set unassigned default project max_vusers = 30 and explicit pool_quotas caps.
+    st_p, b_p = run.api("GET", "/api/v1/projects/unassigned", timeout=10)
+    if st_p != 200 or not isinstance(b_p, dict):
+        raise LabError(f"GET /api/v1/projects/unassigned failed: HTTP {st_p}")
+    proj = dict(b_p)
+    proj.setdefault("settings", {})["max_vusers"] = 30
+    proj["settings"]["pool_quotas"] = {
+        p0: {"max_concurrent_tests": 1, "max_vusers": 15},
+        p1: {"max_concurrent_tests": 1, "max_vusers": 20},
+        p2: {"max_concurrent_tests": 1, "max_vusers": 20},
+    }
+    st_put, _ = run.api("PUT", "/api/v1/projects/unassigned", proj, timeout=10)
+    if st_put != 200:
+        raise LabError(f"PUT /api/v1/projects/unassigned max_vusers=30/pool_quotas failed: HTTP {st_put}")
+    run.script_id = run.seed_script()
+    t1_id = _start_pinned_run(run, "s23-worker1", 1, p1, duration=45, groups=1, vusers=10, set_watched=True, ramp_up="0s")
+    t2_id = _start_pinned_run(run, "s23-worker2", 2, p2, duration=45, groups=1, vusers=10, ramp_up="0s")
+    # Wait past distributed StartedAt barrier (testLoadReadyLocked) on both worker runs before concurrent scaling.
+    ready_deadline = time.time() + 25
+    for tid in (t1_id, t2_id):
+        ready = False
+        st_r, b_r = 0, None
+        while time.time() < ready_deadline:
+            st_r, b_r = run.api("PATCH", f"/api/v1/tests/{tid}/vusers", {"group": "g1", "target_vusers": 10}, timeout=10)
+            if st_r == 200:
+                ready = True
+                break
+            time.sleep(0.4)
+        if not ready:
+            raise LabError(f"{tid} did not clear load-ready barrier within 25s (last HTTP {st_r} {str(b_r)[:200]})")
+    t3_id = run.create_test("s23-start-race", duration=25, groups=1, vusers=10, ramp_up="0s", assignment={"mode": "pool", "pool_id": p0})
+    run.extra_tests.append(t3_id)
+    t4_id = run.create_test("s23-pool-cap", duration=20, groups=1, vusers=5, ramp_up="0s", assignment={"mode": "pool", "pool_id": p1})
+    run.extra_tests.append(t4_id)
+    run.t0 = time.time()
+    import threading
+    results: dict = {}
+    threads = [
+        threading.Thread(target=lambda: results.update(scale1=run.api("PATCH", f"/api/v1/tests/{t1_id}/vusers", {"group": "g1", "target_vusers": 20}, timeout=10))),
+        threading.Thread(target=lambda: results.update(scale2=run.api("PATCH", f"/api/v1/tests/{t2_id}/vusers", {"group": "g1", "target_vusers": 20}, timeout=10))),
+        threading.Thread(target=lambda: results.update(start3=run.start_test(t3_id))),
+        threading.Thread(target=lambda: results.update(start4=run.start_test(t4_id))),
+    ]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(15)
+    # Count committed reserved VUsers against limit 30 and assert pool concurrency + pool max_vusers limits hold strictly.
+    ok_20_count = sum(1 for k in ("scale1", "scale2") if results[k][0] == 200)
+    ramp_409 = [k for k in ("scale1", "scale2") if results[k][0] == 409]
+    def _is_admitted(resp: tuple) -> bool:
+        code, body = resp
+        stat = str((body.get("status") if isinstance(body, dict) else "") or "").lower()
+        t_stat = str((((body.get("test") or {}).get("status")) if isinstance(body, dict) else "") or "").upper()
+        return (code in (200, 202)) and (stat != "pending" and t_stat != "PENDING")
+    start3_admitted = _is_admitted(results["start3"])
+    start4_admitted = _is_admitted(results["start4"])
+    committed = 20 + ok_20_count * 10 + (10 if start3_admitted else 0)
+    st_over, b_over = run.api("PATCH", f"/api/v1/tests/{t1_id}/vusers", {"group": "g1", "target_vusers": 25}, timeout=10)
+    run.notes["s23_quota_race"] = {
+        "results": {k: v[0] for k, v in results.items()},
+        "start3_admitted": start3_admitted,
+        "start4_admitted": start4_admitted,
+        "committed_vusers": committed,
+        "pool_over_cap_status": st_over,
+    }
+    if ramp_409:
+        run.failures.append(f"scale-up calls hit 409 unexpectedly: {ramp_409} ({results})")
+    if committed != 30 or (ok_20_count + (1 if start3_admitted else 0)) != 1:
+        run.failures.append(f"project max_vusers=30 race invariant failed: ok_20={ok_20_count} start3_admitted={start3_admitted} committed={committed} results={results}")
+    if start4_admitted:
+        run.failures.append(f"pool max_concurrent_tests=1 failed to hold for p1: start4={results['start4']}")
+    if st_over != 400:
+        run.failures.append(f"pool max_vusers=20 allowed or failed unexpectedly on target_vusers=25: HTTP {st_over} {str(b_over)[:200]}")
+    if not start3_admitted:
+        run.api("POST", f"/api/v1/tests/{t3_id}/stop", {}, timeout=10)
+        run.api("DELETE", f"/api/v1/tests/{t3_id}", timeout=10)
+        if t3_id in run.extra_tests:
+            run.extra_tests.remove(t3_id)
+    if not start4_admitted:
+        run.api("POST", f"/api/v1/tests/{t4_id}/stop", {}, timeout=10)
+        run.api("DELETE", f"/api/v1/tests/{t4_id}", timeout=10)
+        if t4_id in run.extra_tests:
+            run.extra_tests.remove(t4_id)
+    run.wait_terminal(90, t1_id)
+    run.wait_terminal(90, t2_id)
+    if start3_admitted:
+        run.wait_terminal(90, t3_id)
+    if start4_admitted:
+        run.wait_terminal(90, t4_id)
+    _assert_combined_archives(run, [t1_id, t2_id] + ([t3_id] if start3_admitted else []))
+
+
+register(Scenario(
+    "S23", "Concurrent scale-ups across two slots + third start: project max_vusers holds strictly",
+    s23_concurrent_quota_race, policies=("continue",), reps=1, needs_run=False,
+    prepare=prepare_scaleout(max_slots=3, standbys=0, controllers=3, generators=SCALEOUT_3SLOT_GENS),
+    load={"duration": 45, "fault_at": 8, "quiet": 8},
+    expect={"scaleout": True, "generator_slots": SCALEOUT_3SLOT_GEN_SLOTS,
+            "terminal": ["COMPLETE", "COMPLETED"], "load": "continuous", "leader_loss": False,
+            "watched_slot": 1},
+))
+
+
+# S24: Delete, move/edit, and annotate a finished test whose slot has been retired.
+def s24_retired_slot_post_mutations(run) -> None:
+    _wait_slot_holders(run, (0, 1))
+    run.script_id = run.seed_script()
+    p1 = _create_slot_pool(run, "s24-slot1", 1, [("halab-generator-3", "slot-1-a:19011"), ("halab-generator-4", "slot-1-b:19012")])
+    t1_id = _start_pinned_run(run, "s24-retire-target", 1, p1, duration=15, groups=1, vusers=2)
+    run.t0 = time.time()
+    if run.wait_terminal(60, t1_id) not in ("COMPLETE", "COMPLETED"):
+        raise LabError("s24 worker test did not complete")
+    run.api("POST", "/api/v1/system/controllers/slots/1/drain", {}, timeout=10)
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if not any(r["slot"] == 1 and r["expires_in"] > 0 for r in lab.slot_leases()):
+            break
+        time.sleep(0.5)
+    if any(r["slot"] == 1 and r["expires_in"] > 0 for r in lab.slot_leases()):
+        raise LabError("slot 1 did not retire in S24")
+    # Annotate, move, and delete the finished slot-1 run AFTER slot 1 is retired!
+    st_note, b_note = run.api("POST", f"/api/v1/tests/{t1_id}/notes", {"body": "post-retirement note"}, timeout=10)
+    st_folder, b_folder = run.api("POST", "/api/v1/projects/unassigned/folders", {"name": f"s24-folder-{run.seed}", "category": "results"}, timeout=10)
+    folder_id = (b_folder.get("id") if isinstance(b_folder, dict) else "") or ""
+    if st_folder not in (200, 201) or not folder_id:
+        st_patch, b_patch = st_folder, b_folder
+    else:
+        st_patch, b_patch = run.api("PATCH", f"/api/v1/tests/{t1_id}/move", {"folder_id": folder_id}, timeout=10)
+    st_del, b_del = run.api("DELETE", f"/api/v1/tests/{t1_id}", timeout=10)
+    run.notes["s24_mutations"] = {"note": st_note, "move": st_patch, "delete": st_del}
+    if st_note not in (200, 201) or st_patch != 200 or st_del not in (200, 204):
+        run.failures.append(f"post-retirement mutations failed: note={st_note}({str(b_note)[:120]}) move={st_patch}({str(b_patch)[:120]}) del={st_del}({str(b_del)[:120]})")
+
+
+register(Scenario(
+    "S24", "Annotate, move, and delete a finished test whose worker slot has retired",
+    s24_retired_slot_post_mutations, policies=("continue",), reps=1, needs_run=False, watch_quiet=False, settle=2,
+    prepare=prepare_scaleout(max_slots=2, controllers=3),
+    expect={"scaleout": True, "leader_loss": False, "skip": ["I2"]},
+))

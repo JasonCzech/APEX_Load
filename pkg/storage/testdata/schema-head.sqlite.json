@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 114,
-  "fingerprint": "9915d6094046c739595ccdb0c1af081dd5677085b4fbdcccd13aa38a20b4340b",
+  "version": 115,
+  "fingerprint": "dc3ceb8321c88a6deb94a90197fb5215bdcf5e0bc2d6cffe31c171ff8ad38096",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -2333,6 +2333,11 @@
         {"name":"idx_live_tables_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_live_tables_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_live_tables_2","columns":["test_id","run_incarnation","alias"],"unique":true,"origin":"unique_constraint"}
+      ],
+      "triggers": [
+        {"name":"apexload_live_tables_slot_guard_delete","definition":"CREATE TRIGGER apexload_live_tables_slot_guard_delete BEFORE DELETE ON live_tables WHEN OLD.owner_lease_name GLOB 'controller-execution-slot-*' BEGIN SELECT RAISE(ABORT, 'worker-slot live tables require PostgreSQL'); END"},
+        {"name":"apexload_live_tables_slot_guard_insert","definition":"CREATE TRIGGER apexload_live_tables_slot_guard_insert BEFORE INSERT ON live_tables WHEN NEW.owner_lease_name GLOB 'controller-execution-slot-*' BEGIN SELECT RAISE(ABORT, 'worker-slot live tables require PostgreSQL'); END"},
+        {"name":"apexload_live_tables_slot_guard_update","definition":"CREATE TRIGGER apexload_live_tables_slot_guard_update BEFORE UPDATE ON live_tables WHEN NEW.owner_lease_name GLOB 'controller-execution-slot-*' OR OLD.owner_lease_name GLOB 'controller-execution-slot-*' BEGIN SELECT RAISE(ABORT, 'worker-slot live tables require PostgreSQL'); END"}
       ]
     },
     {

@@ -3502,7 +3502,7 @@ export default function SettingsPage({
     selectDestination(entry.destinationId, { preserveDraft: true, jumpControl: `configured-jump:${entry.id}` })
   }
 
-  const rightRailAccessText = currentDestination.id === 'database' || currentDestination.id === 'controllers'
+  const rightRailAccessText = currentDestination.id === 'database'
     ? (canManageSystem ? 'Read only (system admin)' : 'System administrators only')
     : currentDestination.scope === 'browser'
     ? 'Saved per user in this browser'
@@ -3559,7 +3559,7 @@ export default function SettingsPage({
     : currentDestination.id === 'database'
       ? 'Nothing here changes data: the browser only reads, and every table view is audited.'
     : currentDestination.id === 'controllers'
-      ? 'Read-only live view of registered controller instances, execution slots, and load scores.'
+      ? 'Manage registered controller execution slots, manual drains, and autoscaling thresholds in the panel below.'
     : currentDestination.id === 'entitlements'
       ? 'Entitlements reflect the active license and usage headroom for this deployment.'
     : persistenceMode === 'readonly'

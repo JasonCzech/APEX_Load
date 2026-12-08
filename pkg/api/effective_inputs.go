@@ -263,7 +263,9 @@ func (tr *TestRunner) EvaluateEffectiveInputs(req EffectiveInputsRequest, poolSt
 
 	var scenario *StoredScenario
 	projectID := ""
+	tr.refreshScriptsForHARead(true)
 	if scenarioID := strings.TrimSpace(req.ScenarioID); scenarioID != "" {
+		tr.refreshScenariosForHARead(true)
 		loaded, ok := tr.GetScenario(scenarioID)
 		if !ok || loaded == nil {
 			return nil, &effectiveInputsNotFoundError{message: fmt.Sprintf("scenario %q not found", scenarioID)}

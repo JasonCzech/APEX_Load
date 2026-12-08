@@ -41,7 +41,6 @@ import (
 	"github.com/jasonczech/apexload/pkg/importartifact"
 	"github.com/jasonczech/apexload/pkg/importsession"
 	"github.com/jasonczech/apexload/pkg/internal/archiveingest"
-	"github.com/jasonczech/apexload/pkg/keywrap"
 	"github.com/jasonczech/apexload/pkg/secretstore"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -4521,29 +4520,13 @@ func (s *Server) brunoArtifactStorePresent() (bool, error) {
 	if s == nil {
 		return false, nil
 	}
-	if s.brunoArtifactWrapper != nil || strings.TrimSpace(s.brunoArtifactDir) != "" || s.desktopMode {
+	if s.brunoProspectiveKeyCustody() == brunoKeyCustodyOperator {
 		return true, nil
 	}
-	if strings.TrimSpace(os.Getenv(keywrap.MasterKeyEnvVar)) != "" || strings.TrimSpace(os.Getenv(keywrap.KeyVaultKeyIDEnvVar)) != "" {
-		return true, nil
-	}
-	if s.brunoProspectiveKeyCustody() == brunoKeyCustodyLocal {
-		// Only Bruno's own local key is available. An artifact directory left
-		// by a Bruno import under that key is not an operator-managed
-		// protected store, and treating it as one previously also meant the
-		// shared paths opened a store they had no key for.
-		return false, nil
-	}
-	if s.brunoArtifacts != nil {
-		return true, nil
-	}
-	defaultRoot := filepath.Join(s.importAssetDir, ".bruno-artifacts")
-	if _, err := os.Stat(defaultRoot); errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	} else if err != nil {
-		return false, fmt.Errorf("inspect Bruno artifact root: %w", err)
-	}
-	return true, nil
+	s.brunoArtifactMu.Lock()
+	openedAsOperator := s.brunoArtifacts != nil && s.brunoArtifactKeyCustody == brunoKeyCustodyOperator
+	s.brunoArtifactMu.Unlock()
+	return openedAsOperator, nil
 }
 
 func (s *Server) pruneExpiredBrunoImportSessions(now time.Time) error {

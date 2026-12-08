@@ -832,6 +832,7 @@ func (s *Server) ciAuthMiddleware(fallback func(http.Handler) http.Handler) func
 				writeError(w, http.StatusUnauthorized, "CI authentication required")
 				return
 			}
+			grantLargeUploadWindow(w, r)
 			resolution := authResolution{
 				User:           &AuthenticatedUser{Subject: "github-actions:" + claims.RepositoryID, DisplayName: firstNonEmpty(claims.Actor, claims.Repository), GlobalRoles: map[string]struct{}{}, ProjectRoles: map[string]map[string]struct{}{normalizeProjectID(claims.ProjectID): {RoleCIRunner: {}}}, DomainRoles: map[string]map[string]struct{}{}, RepositoryRoles: map[string]map[string]struct{}{}},
 				ServiceAccount: &AuthenticatedServiceAccount{ID: "github-actions:" + claims.RepositoryID + ":" + claims.RunID, Name: "GitHub Actions " + claims.Repository, Description: "OIDC-exchanged project CI identity", Scopes: append([]string(nil), claims.Scopes...)},

@@ -361,7 +361,7 @@ func (s *SQLiteStore) CheckWorkerSlotEmptinessContext(ctx context.Context, slot 
 		Scan(&result.ExecutionTargets); err != nil {
 		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d execution targets: %w", slot, err)
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM provisioning_requests WHERE execution_slot = ?`, slot).
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM provisioning_requests WHERE execution_slot = ? AND LOWER(TRIM(COALESCE(status, ''))) NOT IN `+sqlLiteralIn(provisioningRequestFinishedStatuses), slot).
 		Scan(&result.ProvisioningReqs); err != nil {
 		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d provisioning requests: %w", slot, err)
 	}
@@ -376,4 +376,86 @@ func (s *SQLiteStore) CheckWorkerSlotEmptinessContext(ctx context.Context, slot 
 		return WorkerSlotEmptiness{}, fmt.Errorf("count worker slot %d open live tables: %w", slot, err)
 	}
 	return result, nil
+}
+
+// HighestActiveWorkerSlotContext returns the highest worker slot (>= 1) that
+// still owns non-empty durable state across active/orphaned runs, grants, quota
+// reservations, provisioning, capacity intents, replay sessions, or live tables.
+func (s *SQLiteStore) HighestActiveWorkerSlotContext(ctx context.Context) (int, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("storage is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	now, err := preciseDatabaseTimeContext(ctx, tx, s.db.dialect)
+	if err != nil {
+		return 0, fmt.Errorf("read database clock: %w", err)
+	}
+	terminalIn := sqlLiteralIn(runcontract.TerminalRunStatuses)
+	maxSlot := 0
+	scanMax := func(q string, args ...any) error {
+		var slot sql.NullInt64
+		if err := tx.QueryRowContext(ctx, q, args...).Scan(&slot); err != nil {
+			return err
+		}
+		if slot.Valid && int(slot.Int64) > maxSlot {
+			maxSlot = int(slot.Int64)
+		}
+		return nil
+	}
+	if err := scanMax(`SELECT MAX(execution_slot) FROM tests WHERE execution_slot >= 1 AND (placement_state = 'in_window' OR status IS NULL OR status NOT IN ` + terminalIn + `)`); err != nil {
+		return 0, err
+	}
+	if err := scanMax(`SELECT MAX(grant_slot) FROM tests WHERE grant_slot >= 1 AND placement_state = 'granted'`); err != nil {
+		return 0, err
+	}
+	if err := scanMax(`SELECT MAX(t.execution_slot) FROM tests t
+		WHERE t.execution_slot >= 1
+		  AND (
+			EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = t.id AND COALESCE(j.refresh_token, '') = '')
+			OR EXISTS (
+				SELECT 1 FROM run_archive_collection_intents c
+				WHERE c.test_id = t.id
+				  AND c.project_id = t.project_id
+				  AND c.test_start_time = t.start_time
+				  AND c.resolved = 0
+				  AND c.exhausted = 0
+			)
+		  )`); err != nil {
+		return 0, err
+	}
+	if err := scanMax(`SELECT MAX(execution_slot) FROM test_quota_reservations WHERE execution_slot >= 1`); err != nil {
+		return 0, err
+	}
+	if err := scanMax(`SELECT MAX(execution_slot) FROM provisioning_requests WHERE execution_slot >= 1 AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ` + sqlLiteralIn(provisioningRequestFinishedStatuses)); err != nil {
+		return 0, err
+	}
+	if err := scanMax(`SELECT MAX(execution_slot) FROM capacity_instance_intents WHERE execution_slot >= 1 AND state <> ?`, CapacityIntentTerminated); err != nil {
+		return 0, err
+	}
+	if err := scanMax(`SELECT MAX(execution_slot) FROM replay_session_leases WHERE execution_slot >= 1 AND state = 'active' AND expires_at > ?`, now); err != nil {
+		return 0, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT owner_lease_name FROM live_tables WHERE state <> 'closed' AND owner_lease_name LIKE ?`, WorkerExecutionLeasePrefix+"%")
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var leaseName string
+		if scanErr := rows.Scan(&leaseName); scanErr != nil {
+			return 0, scanErr
+		}
+		if slot, ok := ExecutionSlotForLeaseName(leaseName); ok && slot > maxSlot {
+			maxSlot = slot
+		}
+	}
+	return maxSlot, rows.Err()
 }

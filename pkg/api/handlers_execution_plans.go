@@ -8,6 +8,7 @@ package api
 // starting N+1) is a follow-up tracked under the execution_planning dimension.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -658,7 +659,10 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 			// stops the loop here. A lease that could not be read while the
 			// entry failed for its own reason does not hide that reason:
 			// the entry fails as usual.
-			if errors.Is(err, errNotExecutionLeader) || tr.executionLeaseTermEnded(leaseTerm) {
+			if errors.Is(err, errNotExecutionLeader) || errors.Is(err, errStartAdmissionEvidenceStale) || tr.executionLeaseTermEnded(leaseTerm) {
+				if errors.Is(err, errStartAdmissionEvidenceStale) {
+					return giveUp(err)
+				}
 				return giveUp(errNotExecutionLeader)
 			}
 			if test != nil {
@@ -694,6 +698,12 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 	runStatus := "completed"
 	if failed > 0 {
 		runStatus = "failed"
+	} else {
+		for i := range runEntries {
+			if runEntries[i].Status == "created" && runEntries[i].Detail == "" {
+				runEntries[i].Detail = executionPlanEntryAwaitingGenerator
+			}
+		}
 	}
 	finalRun := &storage.ExecutionPlanRun{
 		ID:          runID,
@@ -778,7 +788,12 @@ func (tr *TestRunner) resumeParallelExecutionPlanRunsAwaitingGenerator(leaseTerm
 	runIDs := make(map[string]struct{})
 	tr.mu.RLock()
 	for _, test := range tr.tests {
-		if test == nil || test.Status != "QUEUED" || test.ExecutionPlan == nil {
+		if test == nil || test.ExecutionPlan == nil {
+			continue
+		}
+		status := strings.ToUpper(strings.TrimSpace(test.Status))
+		unstartedShakeout := (status == "SHAKEOUT" || status == "INITIALIZING") && test.StartedAt == nil
+		if status != "QUEUED" && status != "SHAKEOUT_REVIEW" && status != "FAILED" && status != "ABORTED" && !unstartedShakeout {
 			continue
 		}
 		if runID := strings.TrimSpace(test.ExecutionPlan.PlanRunID); runID != "" {
@@ -804,7 +819,7 @@ func (tr *TestRunner) resumeParallelExecutionPlanRunsAwaitingGenerator(leaseTerm
 			continue
 		}
 		for _, entry := range run.Entries {
-			if entry.Status == "created" && entry.Detail == executionPlanEntryAwaitingGenerator {
+			if entry.Status == "created" && !entry.Stopped && (entry.Detail == executionPlanEntryAwaitingGenerator || tr.parallelPlanEntryNeedsTakeoverHandoff(entry.TestID)) {
 				// Through the per-run retry worker, so this never races a
 				// handoff of the same run already retrying under this term.
 				tr.enqueueParallelExecutionPlanPromotionRetryWithTerm(run.ID, leaseTerm)
@@ -813,6 +828,30 @@ func (tr *TestRunner) resumeParallelExecutionPlanRunsAwaitingGenerator(leaseTerm
 		}
 	}
 	return loadErr
+}
+
+func (tr *TestRunner) parallelPlanEntryNeedsTakeoverHandoff(testID string) bool {
+	if tr == nil || strings.TrimSpace(testID) == "" {
+		return false
+	}
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	t := tr.tests[strings.TrimSpace(testID)]
+	if t == nil || t.StartedAt != nil {
+		return false
+	}
+	status := strings.ToUpper(strings.TrimSpace(t.Status))
+	ps := managedTestEffectivePlacementState(t)
+	switch status {
+	case "QUEUED":
+		return ps == "granted" || ps == "in_window" || ps == "bound_idle"
+	case "SHAKEOUT", "SHAKEOUT_REVIEW", "FAILED", "ABORTED":
+		return true
+	case "INITIALIZING":
+		return tr.scaleOutEnabled && t.executionSlot >= 1 && ps == "in_window"
+	default:
+		return false
+	}
 }
 
 // handoffParallelExecutionPlanTestsWithTerm moves a durably materialized
@@ -898,15 +937,29 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			continue
 		}
 		waiting := entry.Detail == executionPlanEntryAwaitingGenerator
+		ownSlot := tr.runnerExecutionSlot()
+		tr.mu.RLock()
+		cur := tr.tests[testID]
+		needForeignRefresh := (tr.leadership != nil || tr.scaleOutEnabled) && tr.testStore != nil && cur != nil &&
+			(managedTestEffectiveOwnerSlot(cur) != ownSlot ||
+				cur.executionSlot != ownSlot ||
+				(managedTestEffectivePlacementState(cur) == "granted" && cur.grantSlot != ownSlot && cur.grantOwnerID != "" && cur.grantGeneration > 0))
+		tr.mu.RUnlock()
+		if needForeignRefresh {
+			tr.refreshTestProjectionFromStore(testID)
+		}
 		tr.mu.RLock()
 		test := tr.tests[testID]
 		status, detail, ran := "", "", false
 		ps, grantSlot, grantID := "", 0, ""
+		execSlot, workerExecGen := 0, uint64(0)
 		if test != nil {
 			status, detail, ran = test.Status, strings.TrimSpace(test.Error), test.StartedAt != nil
 			ps = managedTestEffectivePlacementState(test)
 			grantSlot = test.grantSlot
 			grantID = test.grantID
+			execSlot = test.executionSlot
+			workerExecGen = effectiveRemoteWorkerExecutionGeneration(test)
 		}
 		tr.mu.RUnlock()
 		row := executionPlanTestRowAwaitsStart
@@ -946,6 +999,40 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		case ran:
 			// It ran (started here or by hand): its outcome is its own.
 			clearWaiting(i, status)
+		case status == "SHAKEOUT_REVIEW":
+			msg := firstNonEmpty(detail, "script shakeout evidence failed; full load test has not started")
+			if waiting {
+				failEntry(i, msg)
+			} else {
+				neverRan = append(neverRan, neverRanEntry{index: i, detail: msg})
+			}
+		case status == "SHAKEOUT" || status == "INITIALIZING":
+			if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && execSlot >= 1 && ps == "in_window" {
+				active, leaseErr := tr.remoteWorkerInWindowLeaseActiveState(context.Background(), execSlot, workerExecGen)
+				if leaseErr != nil {
+					return errors.Join(errStartAdmissionEvidenceStale, leaseErr)
+				}
+				if !active {
+					causeMsg := "worker controller lost slot lease during " + strings.ToLower(strings.TrimSpace(status))
+					if failErr := tr.failExecutionPlanStagedTestWithTerm(testID, causeMsg, leaseTerm, entry.MaterializationKey); failErr != nil && !errors.Is(failErr, errExecutionPlanTestOwnership) {
+						return errors.Join(errors.New(causeMsg), failErr)
+					}
+					if waiting {
+						failEntry(i, causeMsg)
+					} else {
+						neverRan = append(neverRan, neverRanEntry{index: i, detail: causeMsg})
+					}
+					continue
+				}
+			}
+			if status == "SHAKEOUT" || waiting || (tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && execSlot >= 1 && ps == "in_window") {
+				inFlightGrants = append(inFlightGrants, i)
+				if grantUnavailableErr == nil {
+					grantUnavailableErr = &remoteGrantAdmissionUnavailableError{
+						message: fmt.Sprintf("parallel execution-plan test %s is in %s; awaiting outcome", testID, status),
+					}
+				}
+			}
 		case waiting && isTerminalTestStatus(status):
 			// Aborted (or otherwise ended) while it waited, without running:
 			// only this entry fails.
@@ -1016,6 +1103,9 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			deferred = append(deferred, outcome)
 			continue
 		}
+		if errors.Is(outcome.err, errStartAdmissionEvidenceStale) {
+			return outcome.err
+		}
 		if outcome.err != nil {
 			switch {
 			case !outcome.exists:
@@ -1037,7 +1127,7 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		collected = append(collected, outcome)
 	}
 	for _, outcome := range collected {
-		if outcome.err != nil || outcome.status == "FAILED" || outcome.status == "ABORTED" {
+		if outcome.err != nil || outcome.status == "FAILED" || outcome.status == "ABORTED" || outcome.status == "SHAKEOUT_REVIEW" {
 			changed = true
 		}
 	}
@@ -1088,7 +1178,7 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		switch outcome.status {
 		case "PENDING":
 			hasPending = true
-		case "FAILED", "ABORTED":
+		case "FAILED", "ABORTED", "SHAKEOUT_REVIEW":
 			tr.mu.RLock()
 			current := tr.tests[outcome.testID]
 			detail := ""
@@ -1097,7 +1187,11 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			}
 			tr.mu.RUnlock()
 			reconciled.Entries[outcome.index].Status = "failed"
-			reconciled.Entries[outcome.index].Detail = firstNonEmpty(detail, "materialized test failed before execution admission")
+			fallback := "materialized test failed before execution admission"
+			if outcome.status == "SHAKEOUT_REVIEW" {
+				fallback = "script shakeout evidence failed; full load test has not started"
+			}
+			reconciled.Entries[outcome.index].Detail = firstNonEmpty(detail, fallback)
 			continue
 		}
 		if outcome.waiting {

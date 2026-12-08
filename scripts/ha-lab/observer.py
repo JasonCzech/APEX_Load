@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import signal
 import subprocess
@@ -44,10 +45,11 @@ import halab
 # 400 (it looks the run up and fails), every other replica must refuse with 503
 # before looking anything up.
 WRITE_PROBE_ID = "00000000-0000-4000-8000-0000000a1ab0"
-METRIC_PATTERN = re.compile(r"^(apexload_[a-z0-9_]*(demand|leader|lease|fleet|keda)[a-z0-9_]*)(\{[^}]*\})? (\S+)$")
+METRIC_PATTERN = re.compile(r"^(apexload_[a-z0-9_]*(demand|leader|lease|fleet|keda|autoscaling)[a-z0-9_]*)(\{[^}]*\})? (\S+)$")
 LAB_SERVICES = (
-    list(halab.CONTROLLERS) + list(halab.GENERATORS)
+    list(halab.active_controllers()) + list(halab.GENERATORS)
     + ["postgres", "redis", "edge", "target", "sinks", "toxiproxy-1", "toxiproxy-2", "toxiproxy-3"]
+    + (["toxiproxy-4"] if "controller-4" in halab.active_controllers() else [])
 )
 LEASE_SQL = (
     "SELECT 'L', owner_id, generation, extract(epoch from expires_at), extract(epoch from updated_at), "
@@ -55,6 +57,35 @@ LEASE_SQL = (
     "FROM scheduler_leases WHERE name='controller-execution-leader' "
     "UNION ALL SELECT 'N', '', 0, 0, 0, 0, extract(epoch from clock_timestamp()) "
     "WHERE NOT EXISTS (SELECT 1 FROM scheduler_leases WHERE name='controller-execution-leader')"
+)
+SCALEOUT_SQL = (
+    "SELECT 'S', json_build_object("
+    "'slot_leases', COALESCE((SELECT json_agg(json_build_object("
+    "'name', name, "
+    "'slot', CASE WHEN name = 'controller-execution-leader' THEN 0 ELSE split_part(name, '-', 4)::int END, "
+    "'owner', owner_id, "
+    "'owner_id', owner_id, "
+    "'holder', split_part(owner_id, '/', 1), "
+    "'generation', generation, "
+    "'expires_in', round((extract(epoch from expires_at - clock_timestamp()))::numeric, 3), "
+    "'renewed_ago', round((extract(epoch from clock_timestamp() - updated_at))::numeric, 3)"
+    ") ORDER BY name) FROM scheduler_leases WHERE name = 'controller-execution-leader' OR name LIKE 'controller-execution-slot-%'), '[]'::json), "
+    "'instances', COALESCE((SELECT json_agg(json_build_object("
+    "'id', id, 'slot', execution_slot, 'state', state, 'load_score_milli', load_score_milli, "
+    "'wrapping_key_status', wrapping_key_status"
+    ") ORDER BY id) FROM controller_instances WHERE expires_at > clock_timestamp()), '[]'::json), "
+    "'scale_state', (SELECT json_build_object("
+    "'desired_slots', desired_slots, 'draining_slots', draining_slots_json, "
+    "'manual_drain_slots', manual_drain_slots_json, 'retired_slots', retired_slots_json, "
+    "'retiring_instance_id', retiring_instance_id, 'held_desired_replicas', held_desired_replicas"
+    ") FROM controller_scale_state WHERE id = 1), "
+    "'quota_reservations', (SELECT count(*) FROM test_quota_reservations), "
+    "'tests', COALESCE((SELECT json_agg(json_build_object("
+    "'id', id, 'status', status, 'slot', execution_slot, 'placement_state', placement_state, "
+    "'grant_slot', grant_slot, 'execution_generation', execution_generation"
+    ") ORDER BY id) FROM tests WHERE status NOT IN ('COMPLETE','COMPLETED','FAILED','ABORTED','STOPPED','CANCELLED')), '[]'::json), "
+    "'db_now', extract(epoch from clock_timestamp())"
+    ")::text"
 )
 
 
@@ -152,6 +183,31 @@ def generator_stream(service: str) -> Stream:
     return Stream(["docker", "exec", halab.container(service), "sh", "-c",
                    "while :; do cat /data/state/*.execution-epoch.json 2>/dev/null; echo; sleep 1; done"],
                   accept=lambda line: line.lstrip().startswith("{"))
+
+
+def scaleout_stream() -> Stream:
+    return Stream(
+        ["docker", "exec", "-i", halab.container("postgres"), "sh", "-c",
+         'PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=3 psql -h 127.0.0.1 -U apexload -d apexload -qAt -F "\t"'],
+        stdin_text=SCALEOUT_SQL + " \\watch 1\n",
+        accept=lambda line: line.startswith("S\t"),
+    )
+
+
+def read_scaleout(stream: Stream | None) -> dict | None:
+    if stream is None:
+        return None
+    got = stream.read(max_age=3.5)
+    if got is None:
+        return {"error": "no scaleout snapshot read from PostgreSQL in the last 3.5 s"}
+    line, received = got
+    try:
+        _, raw_json = line.split("\t", 1)
+        data = json.loads(raw_json)
+    except ValueError:
+        return {"error": "unparseable scaleout snapshot"}
+    data["at"] = round(received, 3)
+    return data
 
 
 def read_lease(stream: Stream) -> dict:
@@ -306,16 +362,20 @@ class TargetReader:
 def observe(out: Path, test_id_source, duration: float, stop: threading.Event) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     lease = lease_stream()
+    scaleout_enabled = os.environ.get("HALAB_SCALE_OUT", "").lower() == "true"
+    so_stream = scaleout_stream() if scaleout_enabled else None
     generators = {name: generator_stream(name) for name in halab.GENERATORS}
     target = TargetReader()
     pollers: dict[str, Poller] = {"containers": Poller(poll_containers), "edge": Poller(poll_edge), "target": Poller(target.poll)}
-    for name in halab.CONTROLLERS:
+    for name in halab.active_controllers():
         base = halab.controller_url(name)
         # Same timeout as the Kubernetes livenessProbe (timeoutSeconds: 3).
         pollers[f"{name}.health"] = Poller(poll_status(base + "/api/v1/system/health", 3.0))
         pollers[f"{name}.readiness"] = Poller(poll_readiness(base))
         pollers[f"{name}.execution"] = Poller(poll_execution(base))
         pollers[f"{name}.write_probe"] = Poller(poll_status(f"{base}/api/v1/tests/{WRITE_PROBE_ID}/start", 1.5, "POST", {}))
+        if scaleout_enabled:
+            pollers[f"{name}.internal_probe"] = Poller(poll_status(f"{base}/internal/v1/commands/ping", 1.5, "POST", {}))
         pollers[f"{name}.test"] = Poller(poll_test(name, test_id_source))
         pollers[f"{name}.metrics"] = Poller(poll_metrics(name), interval=5.0)
     started = time.time()
@@ -328,10 +388,12 @@ def observe(out: Path, test_id_source, duration: float, stop: threading.Event) -
                             "generators": {name: read_generator(stream) for name, stream in generators.items()},
                             "containers": pollers["containers"].read(), "edge": pollers["edge"].read(),
                             "target": target.drain(pollers["target"].read()), "controllers": {}, "tests": {}}
-            for name in halab.CONTROLLERS:
+            if so_stream is not None:
+                record["scaleout"] = read_scaleout(so_stream)
+            for name in halab.active_controllers():
                 health, ready = pollers[f"{name}.health"].read(), pollers[f"{name}.readiness"].read()
                 execution, probe = pollers[f"{name}.execution"].read(), pollers[f"{name}.write_probe"].read()
-                record["controllers"][name] = {
+                ctrl_rec = {
                     "health": health.get("status"), "health_at": health.get("at"),
                     "readiness": ready.get("status"), "readiness_at": ready.get("at"),
                     "not_ready_checks": ready.get("not_ready_checks", []),
@@ -340,6 +402,11 @@ def observe(out: Path, test_id_source, duration: float, stop: threading.Event) -
                     "recovery_failed_attempts": execution.get("recovery_failed_attempts"),
                     "write_probe": probe.get("status"), "write_probe_at": probe.get("at"),
                 }
+                if scaleout_enabled:
+                    int_probe = pollers[f"{name}.internal_probe"].read()
+                    ctrl_rec["internal_probe"] = int_probe.get("status")
+                    ctrl_rec["internal_probe_at"] = int_probe.get("at")
+                record["controllers"][name] = ctrl_rec
                 view = pollers[f"{name}.test"].read()
                 if view.get("http") is not None:
                     record["tests"][name] = view
@@ -353,6 +420,8 @@ def observe(out: Path, test_id_source, duration: float, stop: threading.Event) -
         poller.stop()
     for stream in (lease, *generators.values()):
         stream.stop()
+    if so_stream is not None:
+        so_stream.stop()
 
 
 def main() -> None:

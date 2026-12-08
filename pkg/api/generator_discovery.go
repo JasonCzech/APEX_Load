@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -112,10 +114,12 @@ type generatorDiscovery struct {
 	shouldRun  func() bool
 	wake       chan struct{}
 
-	mu           sync.Mutex
-	lastApplied  string
-	lastComplete bool
-	lastResolved int
+	mu             sync.Mutex
+	generation     uint64
+	configuredOnce bool
+	lastApplied    string
+	lastComplete   bool
+	lastResolved   int
 }
 
 func newGeneratorDiscovery(static []string, specs []generatorDiscoverySpec, backend *distributedExecutionBackend) *generatorDiscovery {
@@ -139,22 +143,108 @@ func (d *generatorDiscovery) trigger() {
 	}
 }
 
-func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generatorDiscoverySpec, disallowed map[string]struct{}) {
+func (d *generatorDiscovery) isConfiguredOnce() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.configuredOnce
+}
+
+func (d *generatorDiscovery) invalidateApplied() {
 	if d == nil {
 		return
+	}
+	d.mu.Lock()
+	d.generation++
+	d.configuredOnce = false
+	d.lastApplied = ""
+	d.lastComplete = false
+	d.lastResolved = 0
+	d.mu.Unlock()
+}
+
+func (d *generatorDiscovery) reconfigureForSlot(static []string, specs []generatorDiscoverySpec, disallowed map[string]struct{}) bool {
+	if d == nil {
+		return false
 	}
 	clonedDisallowed := make(map[string]struct{}, len(disallowed))
 	for k := range disallowed {
 		clonedDisallowed[k] = struct{}{}
 	}
 	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.configuredOnce && slices.Equal(d.static, static) && slices.Equal(d.specs, specs) && maps.Equal(d.disallowed, clonedDisallowed) {
+		return false
+	}
+	sameSpecsWithRemoteKnowledge := d.configuredOnce && len(specs) > 0 && slices.Equal(d.specs, specs)
+	var preservedResolved []string
+	if sameSpecsWithRemoteKnowledge && d.lastApplied != "" {
+		oldStaticSet := make(map[string]struct{}, len(d.static))
+		for _, s := range d.static {
+			if addr := strings.TrimSpace(strings.SplitN(s, "|", 2)[0]); addr != "" {
+				oldStaticSet[canonicalGeneratorTargetKey(addr)] = struct{}{}
+			}
+		}
+		for _, line := range strings.Split(d.lastApplied, "\n") {
+			if line == "" {
+				continue
+			}
+			addr := strings.TrimSpace(strings.SplitN(line, "|", 2)[0])
+			if addr == "" {
+				continue
+			}
+			key := canonicalGeneratorTargetKey(addr)
+			if _, wasOldStatic := oldStaticSet[key]; wasOldStatic {
+				continue
+			}
+			if _, blocked := clonedDisallowed[key]; blocked {
+				continue
+			}
+			preservedResolved = append(preservedResolved, line)
+		}
+	}
+	d.generation++
+	d.configuredOnce = true
 	d.static = append([]string(nil), static...)
 	d.specs = append([]generatorDiscoverySpec(nil), specs...)
 	d.disallowed = clonedDisallowed
-	d.lastApplied = ""
 	d.lastComplete = false
 	d.lastResolved = 0
-	d.mu.Unlock()
+	if sameSpecsWithRemoteKnowledge {
+		merged := make([]string, 0, len(static)+len(preservedResolved))
+		seen := make(map[string]struct{})
+		appendTarget := func(entry string) {
+			addr := strings.TrimSpace(strings.SplitN(entry, "|", 2)[0])
+			if addr == "" {
+				return
+			}
+			key := canonicalGeneratorTargetKey(addr)
+			if _, blocked := clonedDisallowed[key]; blocked {
+				return
+			}
+			if _, dup := seen[key]; dup {
+				return
+			}
+			seen[key] = struct{}{}
+			merged = append(merged, entry)
+		}
+		for _, entry := range static {
+			appendTarget(entry)
+		}
+		for _, entry := range preservedResolved {
+			appendTarget(entry)
+		}
+		d.lastApplied = strings.Join(merged, "\n")
+		d.lastResolved = len(merged)
+		if d.backend != nil {
+			d.backend.SetTargets(merged)
+		}
+	} else {
+		d.lastApplied = ""
+	}
+	return true
 }
 
 func (d *generatorDiscovery) clearForStandby() {
@@ -162,13 +252,15 @@ func (d *generatorDiscovery) clearForStandby() {
 		return
 	}
 	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.generation++
+	d.configuredOnce = false
 	d.static = nil
 	d.specs = nil
 	d.disallowed = nil
 	d.lastApplied = ""
 	d.lastComplete = false
 	d.lastResolved = 0
-	d.mu.Unlock()
 	if d.backend != nil {
 		d.backend.SetTargets(nil)
 	}
@@ -183,11 +275,26 @@ func (d *generatorDiscovery) scaledToZeroReadinessAllowed() bool {
 	return len(d.static) == 0 && len(d.specs) > 0 && d.lastComplete && d.lastResolved == 0
 }
 
+func (d *generatorDiscovery) hasDiscoverySpecs() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.specs) > 0
+}
+
 // resolveTargets resolves every dns:// spec and merges the results with the
 // static entries, deduplicated by address with static entries first. The
 // second return value reports whether every lookup succeeded.
 func (d *generatorDiscovery) resolveTargets(ctx context.Context) ([]string, bool) {
+	targets, complete, _ := d.resolveTargetsWithGeneration(ctx)
+	return targets, complete
+}
+
+func (d *generatorDiscovery) resolveTargetsWithGeneration(ctx context.Context) ([]string, bool, uint64) {
 	d.mu.Lock()
+	gen := d.generation
 	staticCopy := append([]string(nil), d.static...)
 	specsCopy := append([]generatorDiscoverySpec(nil), d.specs...)
 	disallowedCopy := d.disallowed
@@ -205,10 +312,10 @@ func (d *generatorDiscovery) resolveTargets(ctx context.Context) ([]string, bool
 			slog.Warn("ignoring generator discovery target assigned to another controller slot", "target", address)
 			return
 		}
-		if _, dup := seen[address]; dup {
+		if _, dup := seen[key]; dup {
 			return
 		}
-		seen[address] = struct{}{}
+		seen[key] = struct{}{}
 		targets = append(targets, entry)
 	}
 	for _, entry := range staticCopy {
@@ -230,7 +337,7 @@ func (d *generatorDiscovery) resolveTargets(ctx context.Context) ([]string, bool
 			appendTarget(net.JoinHostPort(addr, spec.Port) + spec.MetaSuffix)
 		}
 	}
-	return targets, complete
+	return targets, complete, gen
 }
 
 // runOnce performs a single discovery pass. Incomplete rounds (any lookup
@@ -240,11 +347,14 @@ func (d *generatorDiscovery) runOnce(ctx context.Context) {
 	if d.shouldRun != nil && !d.shouldRun() {
 		return
 	}
-	targets, complete := d.resolveTargets(ctx)
+	targets, complete, gen := d.resolveTargetsWithGeneration(ctx)
 	applied := strings.Join(targets, "\n")
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if gen != d.generation || (d.shouldRun != nil && !d.shouldRun()) {
+		return
+	}
 	if !complete && d.lastApplied != "" {
 		return
 	}

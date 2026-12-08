@@ -30,7 +30,7 @@ func (s *Server) versionResponse() VersionResponse {
 }
 
 func (s *Server) deploymentIdentity(info buildinfo.Info) DeploymentIdentity {
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	bindScope := strings.TrimSpace(s.bindScope)
 	if bindScope == "" && s.httpServer != nil {
 		bindScope = config.ClassifyBindScope(s.httpServer.Addr)

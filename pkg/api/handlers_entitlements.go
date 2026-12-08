@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Server) handleGetEntitlements(w http.ResponseWriter, r *http.Request) {
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	bundles := protocolBundleEntitlements()
 	bundleViews := make([]map[string]any, 0, len(bundles))
 	for _, b := range bundles {
@@ -37,7 +37,7 @@ func (s *Server) handleGetEntitlements(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetEntitlementsUsage(w http.ResponseWriter, r *http.Request) {
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	activeTests := 0
 	for _, test := range s.runner.listOperationalTestSnapshots() {
 		if test == nil {

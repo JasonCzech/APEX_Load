@@ -321,13 +321,26 @@ func (b *distributedExecutionBackend) prepareDistributedTestRunWithLifecycle(tr 
 }
 
 func persistFreshDistributedScheduledStart(tr *TestRunner, test *ManagedTest, rpcTimeout time.Duration) (time.Time, error) {
+	return persistFreshDistributedScheduledStartWithMaxLead(tr, test, rpcTimeout, coordinatedStartLeadBound)
+}
+
+func persistFreshDistributedScheduledStartWithMaxLead(tr *TestRunner, test *ManagedTest, rpcTimeout, maxAllowedLead time.Duration) (time.Time, error) {
 	if tr == nil || test == nil {
 		return time.Time{}, fmt.Errorf("coordinated start is unavailable")
 	}
 	ackWindow := distributedCommitAckTimeout(rpcTimeout)
-	const maxBarrierPersistenceAttempts = 3
+	baseLead := distributedCommitStartLead(rpcTimeout)
+	maxLead := max(baseLead, maxAllowedLead)
+	const maxBarrierPersistenceAttempts = 4
+	var lastSaveElapsed time.Duration
 	for attempt := 1; attempt <= maxBarrierPersistenceAttempts; attempt++ {
-		startAt := atMicrosecond(time.Now().Add(distributedCommitStartLead(rpcTimeout)))
+		lead := baseLead
+		if attempt > 1 {
+			extra := max(lastSaveElapsed*2, time.Duration(attempt-1)*time.Second)
+			lead = min(baseLead+extra, maxLead)
+		}
+		attemptBegan := time.Now()
+		startAt := atMicrosecond(attemptBegan.Add(lead))
 		tr.mu.Lock()
 		if tr.tests[test.ID] != test || test.Status != "RUNNING" || test.remoteFinalizing || test.executionCtx == nil || test.executionCtx.Err() != nil {
 			tr.mu.Unlock()
@@ -340,6 +353,7 @@ func persistFreshDistributedScheduledStart(tr *TestRunner, test *ManagedTest, rp
 		if err != nil {
 			return time.Time{}, err
 		}
+		lastSaveElapsed = time.Since(attemptBegan)
 		// Leave a small dispatch margin beyond the complete ACK deadline. If a
 		// slow save consumed it, persist a new exact barrier before fanout.
 		if time.Until(startAt) > ackWindow+250*time.Millisecond {
@@ -1548,6 +1562,8 @@ func (tr *TestRunner) scaleDistributedGoalVUsersNow(test *ManagedTest, groupName
 	if tr == nil || test == nil {
 		return fmt.Errorf("%w: managed test is unavailable", errStaleDistributedGoalScale)
 	}
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(test.ID)
+	defer unlockRuntimeAdj()
 	return tr.scaleVUsersNowWithAdmissionGuard(test.ID, groupName, target, false, func(current *ManagedTest) error {
 		if current != test ||
 			!tr.isExecutionLeader() ||

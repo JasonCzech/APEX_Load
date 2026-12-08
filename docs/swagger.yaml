@@ -52335,6 +52335,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal Server Error
           content:
@@ -77745,7 +77751,38 @@ paths:
           content:
             application/json:
               schema:
-                description: Operation-specific JSON response.
+                type: object
+                properties:
+                  cordoned:
+                    type: boolean
+                  created_at:
+                    type: string
+                    format: date-time
+                  fleet_pool_id:
+                    type: string
+                    nullable: true
+                  generator_id:
+                    type: string
+                  provider_id:
+                    type: string
+                  provider_status:
+                    type: string
+                  region:
+                    type: string
+                  tags:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  target:
+                    type: string
+                  updated_at:
+                    type: string
+                    format: date-time
+                required:
+                  - created_at
+                  - generator_id
+                  - updated_at
+                nullable: true
         "400":
           description: Bad Request
           content:
@@ -123978,6 +124015,36 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              blocking_conflicts:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: LaunchConflict'
+                                  additionalProperties: true
+                              cancel_available:
+                                type: boolean
+                              capacity_advisory:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -133282,6 +133349,36 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              blocking_conflicts:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: LaunchConflict'
+                                  additionalProperties: true
+                              cancel_available:
+                                type: boolean
+                              capacity_advisory:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -142581,6 +142678,36 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              blocking_conflicts:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: LaunchConflict'
+                                  additionalProperties: true
+                              cancel_available:
+                                type: boolean
+                              capacity_advisory:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -151892,6 +152019,36 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              blocking_conflicts:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: LaunchConflict'
+                                  additionalProperties: true
+                              cancel_available:
+                                type: boolean
+                              capacity_advisory:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -161203,6 +161360,36 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              blocking_conflicts:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: LaunchConflict'
+                                  additionalProperties: true
+                              cancel_available:
+                                type: boolean
+                              capacity_advisory:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -170514,6 +170701,36 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              blocking_conflicts:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: LaunchConflict'
+                                  additionalProperties: true
+                              cancel_available:
+                                type: boolean
+                              capacity_advisory:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -179825,6 +180042,36 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              blocking_conflicts:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: LaunchConflict'
+                                  additionalProperties: true
+                              cancel_available:
+                                type: boolean
+                              capacity_advisory:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:
@@ -345770,6 +346017,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
@@ -472706,10 +472959,23 @@ paths:
             application/json:
               schema:
                 description: Operation-specific JSON response.
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: Public (no authentication required)
       security: []
+      parameters:
+        - name: slot
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
       tags:
         - System
       x-handler: handleExecutionReadiness
@@ -507162,6 +507428,169 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      last_grant_outcome:
+                        type: object
+                        properties:
+                          blocking_conflicts:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                available_generators:
+                                  type: integer
+                                  format: int64
+                                code:
+                                  type: string
+                                ends_at:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                message:
+                                  type: string
+                                required_generators:
+                                  type: integer
+                                  format: int64
+                                resource_id:
+                                  type: string
+                                severity:
+                                  type: string
+                                source:
+                                  type: string
+                                starts_at:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                              required:
+                                - code
+                                - message
+                                - severity
+                          cancel_available:
+                            type: boolean
+                          capacity_advisory:
+                            type: object
+                            properties:
+                              availability_source:
+                                type: string
+                              available_generators:
+                                type: integer
+                                format: int64
+                              baseline_window_enabled:
+                                type: boolean
+                              bottleneck:
+                                type: string
+                              browser_benchmark_evidence:
+                                type: string
+                              browser_benchmark_evidence_attached:
+                                type: boolean
+                              browser_benchmark_evidence_required:
+                                type: boolean
+                              browser_claim_policy:
+                                type: string
+                              browser_density_override_requested:
+                                type: boolean
+                              browser_density_override_required:
+                                type: boolean
+                              browser_density_release_gate:
+                                type: string
+                              browser_density_tier:
+                                type: string
+                              browser_vusers:
+                                type: integer
+                                format: int64
+                              complexity_score:
+                                type: number
+                                format: double
+                              configured_available_generators:
+                                type: integer
+                                format: int64
+                              dimension_recommendations:
+                                type: object
+                                additionalProperties: true
+                              duration_seconds:
+                                type: integer
+                                format: int64
+                              estimated_per_vuser:
+                                type: object
+                                additionalProperties: true
+                              estimated_total:
+                                type: object
+                                additionalProperties: true
+                              headroom_pct:
+                                type: number
+                                format: double
+                              live_available_generators:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max_browser_canary_vusers_per_generator:
+                                type: integer
+                                format: int64
+                              max_browser_vusers_per_generator:
+                                type: integer
+                                format: int64
+                              protocol_densities:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: ProtocolDensityEnvelope'
+                                  additionalProperties: true
+                              recommended_generators:
+                                type: integer
+                                format: int64
+                              requires_override:
+                                type: boolean
+                              reservation_project_id:
+                                type: string
+                              reserved_generators:
+                                type: integer
+                                format: int64
+                              shared_available_generators:
+                                type: integer
+                                format: int64
+                              shortfall_generators:
+                                type: integer
+                                format: int64
+                              total_vusers:
+                                type: integer
+                                format: int64
+                              usable_per_generator:
+                                type: object
+                                additionalProperties: true
+                              warnings:
+                                type: array
+                                items:
+                                  type: string
+                              workload_class:
+                                type: string
+                            required:
+                              - available_generators
+                              - baseline_window_enabled
+                              - bottleneck
+                              - complexity_score
+                              - dimension_recommendations
+                              - duration_seconds
+                              - estimated_per_vuser
+                              - estimated_total
+                              - headroom_pct
+                              - recommended_generators
+                              - total_vusers
+                              - usable_per_generator
+                            nullable: true
+                          defer_to_pending_reason:
+                            type: string
+                          error_code:
+                            type: string
+                          error_message:
+                            type: string
+                          grant_id:
+                            type: string
+                          outcome_status:
+                            type: string
+                          override_available:
+                            type: boolean
+                        nullable: true
+                      pending_reason:
+                        type: string
                       script_shakeout:
                         type: object
                         properties:
@@ -531113,6 +531542,169 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      last_grant_outcome:
+                        type: object
+                        properties:
+                          blocking_conflicts:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                available_generators:
+                                  type: integer
+                                  format: int64
+                                code:
+                                  type: string
+                                ends_at:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                message:
+                                  type: string
+                                required_generators:
+                                  type: integer
+                                  format: int64
+                                resource_id:
+                                  type: string
+                                severity:
+                                  type: string
+                                source:
+                                  type: string
+                                starts_at:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                              required:
+                                - code
+                                - message
+                                - severity
+                          cancel_available:
+                            type: boolean
+                          capacity_advisory:
+                            type: object
+                            properties:
+                              availability_source:
+                                type: string
+                              available_generators:
+                                type: integer
+                                format: int64
+                              baseline_window_enabled:
+                                type: boolean
+                              bottleneck:
+                                type: string
+                              browser_benchmark_evidence:
+                                type: string
+                              browser_benchmark_evidence_attached:
+                                type: boolean
+                              browser_benchmark_evidence_required:
+                                type: boolean
+                              browser_claim_policy:
+                                type: string
+                              browser_density_override_requested:
+                                type: boolean
+                              browser_density_override_required:
+                                type: boolean
+                              browser_density_release_gate:
+                                type: string
+                              browser_density_tier:
+                                type: string
+                              browser_vusers:
+                                type: integer
+                                format: int64
+                              complexity_score:
+                                type: number
+                                format: double
+                              configured_available_generators:
+                                type: integer
+                                format: int64
+                              dimension_recommendations:
+                                type: object
+                                additionalProperties: true
+                              duration_seconds:
+                                type: integer
+                                format: int64
+                              estimated_per_vuser:
+                                type: object
+                                additionalProperties: true
+                              estimated_total:
+                                type: object
+                                additionalProperties: true
+                              headroom_pct:
+                                type: number
+                                format: double
+                              live_available_generators:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max_browser_canary_vusers_per_generator:
+                                type: integer
+                                format: int64
+                              max_browser_vusers_per_generator:
+                                type: integer
+                                format: int64
+                              protocol_densities:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: ProtocolDensityEnvelope'
+                                  additionalProperties: true
+                              recommended_generators:
+                                type: integer
+                                format: int64
+                              requires_override:
+                                type: boolean
+                              reservation_project_id:
+                                type: string
+                              reserved_generators:
+                                type: integer
+                                format: int64
+                              shared_available_generators:
+                                type: integer
+                                format: int64
+                              shortfall_generators:
+                                type: integer
+                                format: int64
+                              total_vusers:
+                                type: integer
+                                format: int64
+                              usable_per_generator:
+                                type: object
+                                additionalProperties: true
+                              warnings:
+                                type: array
+                                items:
+                                  type: string
+                              workload_class:
+                                type: string
+                            required:
+                              - available_generators
+                              - baseline_window_enabled
+                              - bottleneck
+                              - complexity_score
+                              - dimension_recommendations
+                              - duration_seconds
+                              - estimated_per_vuser
+                              - estimated_total
+                              - headroom_pct
+                              - recommended_generators
+                              - total_vusers
+                              - usable_per_generator
+                            nullable: true
+                          defer_to_pending_reason:
+                            type: string
+                          error_code:
+                            type: string
+                          error_message:
+                            type: string
+                          grant_id:
+                            type: string
+                          outcome_status:
+                            type: string
+                          override_available:
+                            type: boolean
+                        nullable: true
+                      pending_reason:
+                        type: string
                       script_shakeout:
                         type: object
                         properties:
@@ -616511,6 +617103,169 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      last_grant_outcome:
+                        type: object
+                        properties:
+                          blocking_conflicts:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                available_generators:
+                                  type: integer
+                                  format: int64
+                                code:
+                                  type: string
+                                ends_at:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                message:
+                                  type: string
+                                required_generators:
+                                  type: integer
+                                  format: int64
+                                resource_id:
+                                  type: string
+                                severity:
+                                  type: string
+                                source:
+                                  type: string
+                                starts_at:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                              required:
+                                - code
+                                - message
+                                - severity
+                          cancel_available:
+                            type: boolean
+                          capacity_advisory:
+                            type: object
+                            properties:
+                              availability_source:
+                                type: string
+                              available_generators:
+                                type: integer
+                                format: int64
+                              baseline_window_enabled:
+                                type: boolean
+                              bottleneck:
+                                type: string
+                              browser_benchmark_evidence:
+                                type: string
+                              browser_benchmark_evidence_attached:
+                                type: boolean
+                              browser_benchmark_evidence_required:
+                                type: boolean
+                              browser_claim_policy:
+                                type: string
+                              browser_density_override_requested:
+                                type: boolean
+                              browser_density_override_required:
+                                type: boolean
+                              browser_density_release_gate:
+                                type: string
+                              browser_density_tier:
+                                type: string
+                              browser_vusers:
+                                type: integer
+                                format: int64
+                              complexity_score:
+                                type: number
+                                format: double
+                              configured_available_generators:
+                                type: integer
+                                format: int64
+                              dimension_recommendations:
+                                type: object
+                                additionalProperties: true
+                              duration_seconds:
+                                type: integer
+                                format: int64
+                              estimated_per_vuser:
+                                type: object
+                                additionalProperties: true
+                              estimated_total:
+                                type: object
+                                additionalProperties: true
+                              headroom_pct:
+                                type: number
+                                format: double
+                              live_available_generators:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max_browser_canary_vusers_per_generator:
+                                type: integer
+                                format: int64
+                              max_browser_vusers_per_generator:
+                                type: integer
+                                format: int64
+                              protocol_densities:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: ProtocolDensityEnvelope'
+                                  additionalProperties: true
+                              recommended_generators:
+                                type: integer
+                                format: int64
+                              requires_override:
+                                type: boolean
+                              reservation_project_id:
+                                type: string
+                              reserved_generators:
+                                type: integer
+                                format: int64
+                              shared_available_generators:
+                                type: integer
+                                format: int64
+                              shortfall_generators:
+                                type: integer
+                                format: int64
+                              total_vusers:
+                                type: integer
+                                format: int64
+                              usable_per_generator:
+                                type: object
+                                additionalProperties: true
+                              warnings:
+                                type: array
+                                items:
+                                  type: string
+                              workload_class:
+                                type: string
+                            required:
+                              - available_generators
+                              - baseline_window_enabled
+                              - bottleneck
+                              - complexity_score
+                              - dimension_recommendations
+                              - duration_seconds
+                              - estimated_per_vuser
+                              - estimated_total
+                              - headroom_pct
+                              - recommended_generators
+                              - total_vusers
+                              - usable_per_generator
+                            nullable: true
+                          defer_to_pending_reason:
+                            type: string
+                          error_code:
+                            type: string
+                          error_message:
+                            type: string
+                          grant_id:
+                            type: string
+                          outcome_status:
+                            type: string
+                          override_available:
+                            type: boolean
+                        nullable: true
+                      pending_reason:
+                        type: string
                       script_shakeout:
                         type: object
                         properties:
@@ -640301,6 +641056,169 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      last_grant_outcome:
+                        type: object
+                        properties:
+                          blocking_conflicts:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                available_generators:
+                                  type: integer
+                                  format: int64
+                                code:
+                                  type: string
+                                ends_at:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                message:
+                                  type: string
+                                required_generators:
+                                  type: integer
+                                  format: int64
+                                resource_id:
+                                  type: string
+                                severity:
+                                  type: string
+                                source:
+                                  type: string
+                                starts_at:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                              required:
+                                - code
+                                - message
+                                - severity
+                          cancel_available:
+                            type: boolean
+                          capacity_advisory:
+                            type: object
+                            properties:
+                              availability_source:
+                                type: string
+                              available_generators:
+                                type: integer
+                                format: int64
+                              baseline_window_enabled:
+                                type: boolean
+                              bottleneck:
+                                type: string
+                              browser_benchmark_evidence:
+                                type: string
+                              browser_benchmark_evidence_attached:
+                                type: boolean
+                              browser_benchmark_evidence_required:
+                                type: boolean
+                              browser_claim_policy:
+                                type: string
+                              browser_density_override_requested:
+                                type: boolean
+                              browser_density_override_required:
+                                type: boolean
+                              browser_density_release_gate:
+                                type: string
+                              browser_density_tier:
+                                type: string
+                              browser_vusers:
+                                type: integer
+                                format: int64
+                              complexity_score:
+                                type: number
+                                format: double
+                              configured_available_generators:
+                                type: integer
+                                format: int64
+                              dimension_recommendations:
+                                type: object
+                                additionalProperties: true
+                              duration_seconds:
+                                type: integer
+                                format: int64
+                              estimated_per_vuser:
+                                type: object
+                                additionalProperties: true
+                              estimated_total:
+                                type: object
+                                additionalProperties: true
+                              headroom_pct:
+                                type: number
+                                format: double
+                              live_available_generators:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max_browser_canary_vusers_per_generator:
+                                type: integer
+                                format: int64
+                              max_browser_vusers_per_generator:
+                                type: integer
+                                format: int64
+                              protocol_densities:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: ProtocolDensityEnvelope'
+                                  additionalProperties: true
+                              recommended_generators:
+                                type: integer
+                                format: int64
+                              requires_override:
+                                type: boolean
+                              reservation_project_id:
+                                type: string
+                              reserved_generators:
+                                type: integer
+                                format: int64
+                              shared_available_generators:
+                                type: integer
+                                format: int64
+                              shortfall_generators:
+                                type: integer
+                                format: int64
+                              total_vusers:
+                                type: integer
+                                format: int64
+                              usable_per_generator:
+                                type: object
+                                additionalProperties: true
+                              warnings:
+                                type: array
+                                items:
+                                  type: string
+                              workload_class:
+                                type: string
+                            required:
+                              - available_generators
+                              - baseline_window_enabled
+                              - bottleneck
+                              - complexity_score
+                              - dimension_recommendations
+                              - duration_seconds
+                              - estimated_per_vuser
+                              - estimated_total
+                              - headroom_pct
+                              - recommended_generators
+                              - total_vusers
+                              - usable_per_generator
+                            nullable: true
+                          defer_to_pending_reason:
+                            type: string
+                          error_code:
+                            type: string
+                          error_message:
+                            type: string
+                          grant_id:
+                            type: string
+                          outcome_status:
+                            type: string
+                          override_available:
+                            type: boolean
+                        nullable: true
+                      pending_reason:
+                        type: string
                       script_shakeout:
                         type: object
                         properties:
@@ -673471,6 +674389,169 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      last_grant_outcome:
+                        type: object
+                        properties:
+                          blocking_conflicts:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                available_generators:
+                                  type: integer
+                                  format: int64
+                                code:
+                                  type: string
+                                ends_at:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                message:
+                                  type: string
+                                required_generators:
+                                  type: integer
+                                  format: int64
+                                resource_id:
+                                  type: string
+                                severity:
+                                  type: string
+                                source:
+                                  type: string
+                                starts_at:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                              required:
+                                - code
+                                - message
+                                - severity
+                          cancel_available:
+                            type: boolean
+                          capacity_advisory:
+                            type: object
+                            properties:
+                              availability_source:
+                                type: string
+                              available_generators:
+                                type: integer
+                                format: int64
+                              baseline_window_enabled:
+                                type: boolean
+                              bottleneck:
+                                type: string
+                              browser_benchmark_evidence:
+                                type: string
+                              browser_benchmark_evidence_attached:
+                                type: boolean
+                              browser_benchmark_evidence_required:
+                                type: boolean
+                              browser_claim_policy:
+                                type: string
+                              browser_density_override_requested:
+                                type: boolean
+                              browser_density_override_required:
+                                type: boolean
+                              browser_density_release_gate:
+                                type: string
+                              browser_density_tier:
+                                type: string
+                              browser_vusers:
+                                type: integer
+                                format: int64
+                              complexity_score:
+                                type: number
+                                format: double
+                              configured_available_generators:
+                                type: integer
+                                format: int64
+                              dimension_recommendations:
+                                type: object
+                                additionalProperties: true
+                              duration_seconds:
+                                type: integer
+                                format: int64
+                              estimated_per_vuser:
+                                type: object
+                                additionalProperties: true
+                              estimated_total:
+                                type: object
+                                additionalProperties: true
+                              headroom_pct:
+                                type: number
+                                format: double
+                              live_available_generators:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              max_browser_canary_vusers_per_generator:
+                                type: integer
+                                format: int64
+                              max_browser_vusers_per_generator:
+                                type: integer
+                                format: int64
+                              protocol_densities:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: ProtocolDensityEnvelope'
+                                  additionalProperties: true
+                              recommended_generators:
+                                type: integer
+                                format: int64
+                              requires_override:
+                                type: boolean
+                              reservation_project_id:
+                                type: string
+                              reserved_generators:
+                                type: integer
+                                format: int64
+                              shared_available_generators:
+                                type: integer
+                                format: int64
+                              shortfall_generators:
+                                type: integer
+                                format: int64
+                              total_vusers:
+                                type: integer
+                                format: int64
+                              usable_per_generator:
+                                type: object
+                                additionalProperties: true
+                              warnings:
+                                type: array
+                                items:
+                                  type: string
+                              workload_class:
+                                type: string
+                            required:
+                              - available_generators
+                              - baseline_window_enabled
+                              - bottleneck
+                              - complexity_score
+                              - dimension_recommendations
+                              - duration_seconds
+                              - estimated_per_vuser
+                              - estimated_total
+                              - headroom_pct
+                              - recommended_generators
+                              - total_vusers
+                              - usable_per_generator
+                            nullable: true
+                          defer_to_pending_reason:
+                            type: string
+                          error_code:
+                            type: string
+                          error_message:
+                            type: string
+                          grant_id:
+                            type: string
+                          outcome_status:
+                            type: string
+                          override_available:
+                            type: boolean
+                        nullable: true
+                      pending_reason:
+                        type: string
                       script_shakeout:
                         type: object
                         properties:
@@ -721724,6 +722805,36 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              blocking_conflicts:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: LaunchConflict'
+                                  additionalProperties: true
+                              cancel_available:
+                                type: boolean
+                              capacity_advisory:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
+                          pending_reason:
+                            type: string
                           script_shakeout:
                             type: object
                             properties:

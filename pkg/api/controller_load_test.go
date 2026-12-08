@@ -703,3 +703,25 @@ func TestControllerLoadSnapshotHasSlotAligned(t *testing.T) {
 		t.Fatalf("expected single-active fallback HasSlot=true state=accepting, got %+v", fbSnap)
 	}
 }
+
+func TestReadProcessCPUSecondsExcludesIdleWallTime(t *testing.T) {
+	sampler := newControllerLoadSampler()
+	settings := defaultControllerScalingSettings()
+	base := time.Now().UTC()
+
+	cpu1, ok1 := readProcessCPUSeconds()
+	if !ok1 {
+		t.Fatal("expected readProcessCPUSeconds to report ok=true")
+	}
+	_ = sampler.advance(controllerLoadInputs{HasSlot: true}, settings, 500, runtime.MemStats{}, cpu1, ok1, base)
+
+	time.Sleep(80 * time.Millisecond)
+	cpu2, ok2 := readProcessCPUSeconds()
+	if !ok2 {
+		t.Fatal("expected second readProcessCPUSeconds to report ok=true")
+	}
+	snap := sampler.advance(controllerLoadInputs{HasSlot: true}, settings, 500, runtime.MemStats{}, cpu2, ok2, base.Add(80*time.Millisecond))
+	if snap.CPUUtilizationRatio >= 0.75 {
+		t.Fatalf("idle sleep should not report saturated CPUUtilizationRatio (got %v, deltaCPU=%v)", snap.CPUUtilizationRatio, cpu2-cpu1)
+	}
+}

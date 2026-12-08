@@ -202,8 +202,11 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 			deadlineElapsed = true
 		}
 		if final && ctx.Err() == nil && !deadlineElapsed {
-			_, err := store.ExhaustRunArchiveCollection(intent.TestID, intent.IntentToken, intent.Attempts, lease, owner)
+			exhausted, err := store.ExhaustRunArchiveCollection(intent.TestID, intent.IntentToken, intent.Attempts, lease, owner)
 			attemptErr = errors.Join(attemptErr, err)
+			if err == nil && exhausted {
+				tr.closeTerminalArchivePlacementWindowIfResolved(intent.TestID)
+			}
 		}
 	}()
 	if err := ctx.Err(); err != nil {

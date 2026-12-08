@@ -182,6 +182,9 @@ func postgresExpectedTriggersUpTo(maxVersion int) map[string][2]string {
 	if hasRegisteredSchemaMigration(controllerScaleStateMigrationName, maxVersion) {
 		expected[postgresControllerScaleStateSlotGuardTriggerName] = [2]string{"controller_scale_state", postgresControllerScaleStateSlotGuardFunctionName}
 	}
+	if hasRegisteredSchemaMigration(scaleoutPhase5HardeningMigrationName, maxVersion) {
+		expected[postgresLiveTablesSlotGuardTriggerName] = [2]string{"live_tables", postgresLiveTablesSlotGuardFunctionName}
+	}
 	return expected
 }
 

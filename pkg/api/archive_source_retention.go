@@ -458,14 +458,26 @@ func (tr *TestRunner) slotLeaseIdleOrExpiredForCleanup(slot int) bool {
 	if tr == nil || tr.leadership == nil || tr.leadership.store == nil || slot <= 0 {
 		return true
 	}
+	leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
+	if err != nil || leaseName == "" {
+		return false
+	}
+	if stateReader, ok := tr.leadership.store.(interface {
+		SchedulerLeaseStateContext(context.Context, string) (storage.SchedulerLeaseState, bool, error)
+	}); ok && stateReader != nil {
+		state, found, err := stateReader.SchedulerLeaseStateContext(context.Background(), leaseName)
+		if err != nil {
+			return false
+		}
+		if !found {
+			return true
+		}
+		return strings.TrimSpace(state.OwnerID) == "" || state.Expired
+	}
 	reader, ok := tr.leadership.store.(interface {
 		GetSchedulerLease(string) (*storage.SchedulerLease, error)
 	})
 	if !ok {
-		return false
-	}
-	leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
-	if err != nil || leaseName == "" {
 		return false
 	}
 	lease, err := reader.GetSchedulerLease(leaseName)

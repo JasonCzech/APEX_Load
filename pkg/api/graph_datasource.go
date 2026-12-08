@@ -121,7 +121,7 @@ func (p *promGraphDataSource) QueryRange(ctx context.Context, q graphRangeQuery)
 // graphDataSource returns the configured backend for imported-dashboard panels.
 // Enabling Grafana explicitly selects its proxy; otherwise panels query Prometheus.
 func (s *Server) graphDataSource() graphDataSource {
-	return configuredGraphDataSource(s.runner.GetSystemSettings())
+	return configuredGraphDataSource(s.runner.GetSystemSettingsDurable())
 }
 
 func configuredGraphDataSource(settings SystemSettings) graphDataSource {

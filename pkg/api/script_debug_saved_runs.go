@@ -1397,6 +1397,9 @@ func (s *Server) handleSaveScriptDebugSession(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, storedFound := s.runner.GetScript(snap.Session.ScriptID)
 	if !storedFound || stored == nil || stored.Script == nil {
 		writeError(w, http.StatusConflict, "save the script to keep runs; export is available")
@@ -1629,6 +1632,9 @@ func (s *Server) resolveAuthorizedSavedDebugScript(w http.ResponseWriter, r *htt
 	if !ok {
 		writeError(w, http.StatusServiceUnavailable, "saved debug runs store is not available")
 		return nil, nil, false
+	}
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
 	}
 	stored, found := s.runner.GetScript(r.PathValue("id"))
 	if !found || stored == nil || stored.Script == nil {

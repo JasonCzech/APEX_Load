@@ -177,8 +177,14 @@ func TestOwnershipSafeguardsPostgres(t *testing.T) {
 		if err := s.ReservePodCapacity([]PodCapacityReservation{claim0}, "controller-execution-slot-1", term1.OwnerID, term1.Generation); err == nil {
 			t.Fatal("slot-1 reserved pod capacity for slot-0 test")
 		}
-		if err := s.TransitionPodCapacity("gen-slot1:9091", "missing-test-for-worker", "pod-1", "res-1", "released", "controller-execution-slot-1", term1.OwnerID, term1.Generation); err == nil || !strings.Contains(err.Error(), "slot fenced") {
-			t.Fatalf("slot-1 transitioned pod capacity for missing test row = %v, want slot fenced error", err)
+		if err := s.TransitionPodCapacity("gen-slot1:9091", "missing-test-for-worker", "pod-1", "res-1", "committed", "controller-execution-slot-1", term1.OwnerID, term1.Generation); err == nil || !strings.Contains(err.Error(), "slot fenced") {
+			t.Fatalf("slot-1 committed pod capacity for missing test row = %v, want slot fenced error", err)
+		}
+		if err := s.TransitionPodCapacity("gen-slot0:9091", slot0Test.ID, "pod-1", "res-0", "released", "controller-execution-slot-1", term1.OwnerID, term1.Generation); err == nil || !strings.Contains(err.Error(), "slot fenced") {
+			t.Fatalf("slot-1 released pod capacity for slot-0 test row = %v, want slot fenced error", err)
+		}
+		if err := s.TransitionPodCapacity("gen-slot1:9091", "missing-test-for-worker", "pod-1", "res-1", "released", "controller-execution-slot-1", term1.OwnerID, term1.Generation); err != nil {
+			t.Fatalf("slot-1 idempotent release for missing test row = %v, want nil", err)
 		}
 
 		// Monitor batch on slot-0 run cannot be accepted under slot-1 lease.
@@ -245,6 +251,12 @@ func TestOwnershipSafeguardsPostgres(t *testing.T) {
 		}
 		if err := s.ClaimLiveTable(ctx, rec1.ID, liveTerm1); err != nil {
 			t.Fatalf("slot-1 ClaimLiveTable(own slot) = %v, want nil", err)
+		}
+		if err := s.CloseLiveTable(ctx, rec1.ID, 0, liveTerm0); !errors.Is(err, ErrLiveTableFenced) {
+			t.Fatalf("slot-0 CloseLiveTable(slot-1 table) = %v, want ErrLiveTableFenced", err)
+		}
+		if err := s.CloseLiveTable(ctx, rec1.ID, 0, liveTerm1); err != nil {
+			t.Fatalf("slot-1 CloseLiveTable(own slot) = %v, want nil", err)
 		}
 
 		rdvWrong := RendezvousRecord{RunID: slot0Test.ID, Group: "g1", ProjectID: DefaultProjectID, Snapshot: []byte(`{"r":0}`)}

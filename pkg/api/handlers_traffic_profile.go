@@ -214,7 +214,7 @@ func validateCSVDrivenDeriveRequest(request trafficProfileDeriveRequest) error {
 }
 
 func (s *Server) handleTrafficProfileSources(w http.ResponseWriter, r *http.Request) {
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	prom := newPromGraphDataSource(normalizePrometheusSettings(settings.Prometheus))
 	promEnabled, promConfigured := prom.Available()
 	openSearch := newOpenSearchTrafficProfileSource(settings.OpenSearch)
@@ -251,7 +251,7 @@ func (s *Server) handleAnalyzeTrafficProfile(w http.ResponseWriter, r *http.Requ
 			writeError(w, http.StatusBadRequest, "source.prometheus is required")
 			return
 		}
-		dataSource := newPromGraphDataSource(normalizePrometheusSettings(s.runner.GetSystemSettings().Prometheus))
+		dataSource := newPromGraphDataSource(normalizePrometheusSettings(s.runner.GetSystemSettingsDurable().Prometheus))
 		enabled, configured := dataSource.Available()
 		if !enabled || !configured {
 			writeError(w, http.StatusServiceUnavailable, "Prometheus is not enabled and configured")
@@ -275,7 +275,7 @@ func (s *Server) handleAnalyzeTrafficProfile(w http.ResponseWriter, r *http.Requ
 			writeError(w, http.StatusBadRequest, "source.opensearch is required")
 			return
 		}
-		dataSource := newOpenSearchTrafficProfileSource(s.runner.GetSystemSettings().OpenSearch)
+		dataSource := newOpenSearchTrafficProfileSource(s.runner.GetSystemSettingsDurable().OpenSearch)
 		enabled, configured := dataSource.available()
 		if !enabled || !configured {
 			writeError(w, http.StatusServiceUnavailable, "OpenSearch is not enabled and configured")

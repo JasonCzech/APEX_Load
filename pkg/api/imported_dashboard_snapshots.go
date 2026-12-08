@@ -45,7 +45,7 @@ func (tr *TestRunner) captureImportedDashboardSnapshotAttempt(ctx context.Contex
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	settings := tr.GetSystemSettings()
+	settings := tr.GetSystemSettingsDurable()
 	ds := configuredGraphDataSource(settings)
 	enabled, configured := ds.Available()
 	start := test.CreatedAt

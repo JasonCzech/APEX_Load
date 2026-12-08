@@ -120,7 +120,7 @@ type GeneratorDrainRequest struct {
 }
 
 func (s *Server) handleGetFleetAlerts(w http.ResponseWriter, r *http.Request) {
-	alerts := buildFleetAlerts(s.clusterSystemInventory(r.Context()), s.runner.GetSystemSettings().Thresholds)
+	alerts := buildFleetAlerts(s.clusterSystemInventory(r.Context()), s.runner.GetSystemSettingsDurable().Thresholds)
 	s.applyFleetAlertAcknowledgements(alerts)
 	// A follower or worker may serve the read, but only the primary controller
 	// owns external notification side effects.
@@ -156,7 +156,7 @@ func (s *Server) handleAckFleetAlert(w http.ResponseWriter, r *http.Request) {
 	if req.Acknowledged != nil {
 		acknowledged = *req.Acknowledged
 	}
-	alerts := buildFleetAlerts(s.clusterSystemInventory(r.Context()), s.runner.GetSystemSettings().Thresholds)
+	alerts := buildFleetAlerts(s.clusterSystemInventory(r.Context()), s.runner.GetSystemSettingsDurable().Thresholds)
 	var current *FleetAlert
 	for i := range alerts {
 		if alerts[i].ID == alertID {
@@ -227,7 +227,7 @@ func (s *Server) handleGetFleetCapacity(w http.ResponseWriter, r *http.Request) 
 	projectID = authorizedProjectOr(r, projectID)
 	region := strings.TrimSpace(r.URL.Query().Get("region"))
 	protocolName := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("protocol")))
-	capacity := buildFleetCapacity(s.clusterSystemInventory(r.Context()), s.runner.GetSystemSettings(), s.runner.listOperationalTestSnapshots(), projectID, region, protocolName)
+	capacity := buildFleetCapacity(s.clusterSystemInventory(r.Context()), s.runner.GetSystemSettingsDurable(), s.runner.listOperationalTestSnapshots(), projectID, region, protocolName)
 	if authorizedProjectID, scoped := authorizedProjectFromRequest(r); scoped {
 		capacity.ProjectSlots = fleetProjectSlotsForProject(capacity.ProjectSlots, authorizedProjectID)
 	}

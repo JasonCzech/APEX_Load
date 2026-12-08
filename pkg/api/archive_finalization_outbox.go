@@ -612,12 +612,14 @@ func (tr *TestRunner) cancelArchiveFinalizationJob(testID string) error {
 			if !deleted && !tr.holdsExecutionLeadership() {
 				return errNotExecutionLeader
 			}
+			tr.closeTerminalArchivePlacementWindowIfResolved(testID)
 			return nil
 		}
 	}
 	if err := outbox.DeleteArchiveFinalizationJob(testID); err != nil {
 		return fmt.Errorf("cancel archive finalization for deleted test: %w", err)
 	}
+	tr.closeTerminalArchivePlacementWindowIfResolved(testID)
 	return nil
 }
 
@@ -667,6 +669,7 @@ func (tr *TestRunner) attachFinalizedRunArchive(testID string, record *storage.R
 	tr.mu.Unlock()
 
 	tr.cacheRunSnapshot(snapshot)
+	tr.closeTerminalArchivePlacementWindowIfResolved(testID)
 }
 
 // notifyArchiveAttached runs the archive-attached hook for a run whose

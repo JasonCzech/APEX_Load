@@ -1,0 +1,63 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "dual_loss": true,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 0,
+   "generator-3": 1,
+   "generator-4": 1
+  },
+  "leader_loss": true,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 0
+ },
+ "extra_tests": [
+  "874ddbff-8ab6-49fd-a50e-631a64205ab5"
+ ],
+ "finished_utc": "2026-12-06T23:26:27.438+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-06T23:20:18.635749419Z",
+   "id": "sha256:d91b5d4e2c413f3bd3e89f1627649929667ab9de8ebbb12421d7d40e1b12b547",
+   "tag": "apexload-halab-controller:1743cd489"
+  },
+  "generator": {
+   "created": "2026-12-06T23:20:59.405494341Z",
+   "id": "sha256:fae71cbbae7e137bd65b17fba367c55779ab8856a030dbcc8ec73bafaf48bb89",
+   "tag": "apexload-halab-generator:1743cd489"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 75,
+  "fault_at": 12,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "combined_archive_fidelity": {
+   "archived": 4623,
+   "received": 4623
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S03",
+ "seed": 20261127,
+ "started_utc": "2026-12-06T23:24:37.379+00:00",
+ "t0": 1796599492.232786,
+ "test_id": "8082121b-faf8-42d9-8abf-d94cfcbbe776",
+ "title": "Primary and worker killed with 1 standby: slot 0 first, replacement recovers slot 1",
+ "tooling_commit": "1743cd489",
+ "tooling_dirty": false,
+ "tooling_sha256": "34a1c61c7badb243"
+}

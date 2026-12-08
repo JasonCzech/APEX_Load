@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -330,7 +331,7 @@ func (b *InstancesBackend) cloneContainers(template containerGroupResponse, requ
 }
 
 func (b *InstancesBackend) launchEnvironment(request compute.CapacityRequest, intent compute.LaunchIntent) []map[string]any {
-	return []map[string]any{
+	env := []map[string]any{
 		{"name": "APEXLOAD_GENERATOR_ID", "value": intent.GeneratorID},
 		{"name": "APEXLOAD_LAUNCH_NONCE", "value": intent.LaunchNonce},
 		{"name": "APEXLOAD_EXECUTION_TARGET_ID", "value": request.ExecutionTargetID},
@@ -341,6 +342,10 @@ func (b *InstancesBackend) launchEnvironment(request compute.CapacityRequest, in
 		{"name": "APEXLOAD_GENERATOR_LIFECYCLE", "value": "burst"},
 		{"name": "APEXLOAD_GENERATOR_CONNECTIVITY_MODE", "value": b.Target.ConnectivityMode},
 	}
+	if b.Target.ExecutionSlot > 0 {
+		env = append(env, map[string]any{"name": "APEXLOAD_EXECUTION_SLOT", "value": strconv.Itoa(b.Target.ExecutionSlot)})
+	}
+	return env
 }
 
 // mergeEnvironment overlays the run's variables on the template's, replacing by

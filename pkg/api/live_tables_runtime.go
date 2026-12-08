@@ -875,12 +875,16 @@ func (tr *TestRunner) finalizeLiveTables(ctx context.Context, test *ManagedTest,
 // later lookup by run ID finds: tables another term restored for the run in
 // the meantime are not the caller's.
 func (tr *TestRunner) finalizeRunLiveTables(ctx context.Context, test *ManagedTest, run *runLiveTables, terminalStatuses ...string) error {
-	terminalStatus := test.Status
-	if len(terminalStatuses) > 0 {
-		terminalStatus = terminalStatuses[0]
-	}
 	if run == nil {
 		return nil
+	}
+	terminalStatus := ""
+	if len(terminalStatuses) > 0 {
+		terminalStatus = terminalStatuses[0]
+	} else if test != nil {
+		tr.mu.RLock()
+		terminalStatus = test.Status
+		tr.mu.RUnlock()
 	}
 	run.mu.Lock()
 	defer run.mu.Unlock()
@@ -1088,18 +1092,25 @@ func (tr *TestRunner) liveTablesFinalizableBy(run *runLiveTables, test *ManagedT
 }
 
 func (tr *TestRunner) finishLiveTables(test *ManagedTest, finalStatus string) {
-	run := tr.liveRun(test.ID)
+	if test == nil {
+		return
+	}
+	tr.mu.RLock()
+	testID := test.ID
+	snap := cloneManagedTestFieldsLocked(test)
+	tr.mu.RUnlock()
+	run := tr.liveRun(testID)
 	if run == nil || !tr.liveTablesFinalizableBy(run, test) {
 		// No tables of this writer's term are in memory: a term this process
 		// lost left its own, or this term never restored the run's.
 		tr.finishUnrestoredLiveTables(test, run, finalStatus)
 		return
 	}
-	finish := tr.liveTableFinalizer(test, run, finalStatus)
+	finish := tr.liveTableFinalizer(snap, run, finalStatus)
 	if err := finish(); err != nil {
 		// Finalization status remains separately visible and retryable. A pool
 		// conflict must not discard the run's performance evidence.
-		tr.enqueueTerminalRetry(liveTableRetryKey(test.ID, run), "live table finalization", finish)
+		tr.enqueueTerminalRetry(liveTableRetryKey(testID, run), "live table finalization", finish)
 	}
 }
 

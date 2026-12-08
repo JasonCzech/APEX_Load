@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/fileasset"
+	"gocloud.dev/gcerrors"
 )
 
 type importAssetUploadResponse struct {
@@ -30,13 +32,18 @@ type importAssetUploadResponse struct {
 }
 
 func resolveImportAssetDir(cfg ServerConfig) string {
-	if dir := strings.TrimSpace(cfg.ImportAssetDir); dir != "" {
-		return dir
+	dir := strings.TrimSpace(cfg.ImportAssetDir)
+	if dir == "" {
+		if appDir := strings.TrimSpace(cfg.DesktopAppDataPath); appDir != "" {
+			dir = filepath.Join(appDir, "import-assets")
+		} else {
+			dir = fileasset.DefaultImportAssetDir()
+		}
 	}
-	if dir := strings.TrimSpace(cfg.DesktopAppDataPath); dir != "" {
-		return filepath.Join(dir, "import-assets")
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
 	}
-	return fileasset.DefaultImportAssetDir()
+	return filepath.Clean(dir)
 }
 
 func (s *Server) handleUploadImportAsset(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +110,11 @@ func (s *Server) handleUploadImportAsset(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusInternalServerError, "failed to store uploaded asset: "+storeErr.Error())
 			return
 		}
+		if mirrorErr := s.mirrorImportAssetCapability(projectID, path, data); mirrorErr != nil {
+			_ = os.Remove(path)
+			writeError(w, http.StatusInternalServerError, "failed to mirror uploaded asset: "+mirrorErr.Error())
+			return
+		}
 		storageRef = (&url.URL{Scheme: "file", Path: path}).String()
 	}
 	sourceType := "file"
@@ -164,6 +176,170 @@ func storeImportAssetCapability(root, projectID, importID, digest string, data [
 	}
 	written = true
 	return path, nil
+}
+
+func (s *Server) mirrorImportAssetCapability(projectID, storedPath string, data []byte) error {
+	backend := currentArchiveBackend()
+	if s == nil || backend.Backend != archiveBackendFilesystem || strings.TrimSpace(backend.LocalRoot) == "" {
+		return nil
+	}
+	projectDir, err := fileasset.ProjectAssetDir(s.importAssetDir, normalizeProjectID(projectID))
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(projectDir, filepath.Clean(storedPath))
+	if err != nil || filepath.IsAbs(rel) || strings.HasPrefix(rel, "..") {
+		return fmt.Errorf("invalid import asset path")
+	}
+	namespace, err := fileasset.ProjectAssetNamespace(normalizeProjectID(projectID))
+	if err != nil {
+		return err
+	}
+	mirrorPath := filepath.Join(backend.LocalRoot, "_import_assets", namespace, rel)
+	return writeAtomicFileBytes(mirrorPath, data, 0o600)
+}
+
+func isLowerHexLen(s string, wantLen int) bool {
+	if len(s) != wantLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) resolveMissingImportAssetFile(rawPath string) (string, error) {
+	if s == nil || strings.TrimSpace(s.importAssetDir) == "" {
+		return "", nil
+	}
+	slash := filepath.ToSlash(filepath.Clean(strings.TrimSpace(rawPath)))
+	idx := strings.LastIndex(slash, "/projects/")
+	if idx < 0 {
+		return "", nil
+	}
+	parts := strings.Split(strings.TrimPrefix(slash[idx+len("/projects/"):], "/"), "/")
+	// Expected relative layout: <namespace>/<importID>/<digest[:2]>/<capabilityHex64>/<digest64>
+	if len(parts) != 5 {
+		return "", nil
+	}
+	namespace, importID, prefix, capHex, digest := parts[0], parts[1], parts[2], parts[3], parts[4]
+	if !isLowerHexLen(namespace, 64) ||
+		importID == "" || safeImportAssetSegment(importID) != importID ||
+		!isLowerHexLen(digest, 64) || prefix != digest[:2] || !isLowerHexLen(capHex, 64) {
+		return "", nil
+	}
+	assetDir := strings.TrimSpace(s.importAssetDir)
+	if absDir, absErr := filepath.Abs(assetDir); absErr == nil {
+		assetDir = absDir
+	}
+	localPath := filepath.Join(assetDir, "projects", namespace, importID, prefix, capHex, digest)
+	if info, statErr := os.Stat(localPath); statErr == nil && info.Mode().IsRegular() {
+		_ = fileasset.RegisterProjectRoot(assetDir)
+		return localPath, nil
+	}
+	backend := currentArchiveBackend()
+	relSlash := strings.Join([]string{importID, prefix, capHex, digest}, "/")
+	if backend.Backend != archiveBackendFilesystem {
+		timeout := max(5*time.Minute, configuredArchiveMaterializationTimeout())
+		opCtx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		bucket, openErr := backend.openBucket(opCtx)
+		if openErr != nil {
+			return "", nil
+		}
+		defer bucket.Close()
+		jarKey := joinArchiveURI(backend.Prefix, "import-assets", "v1", namespace, "java-classpath", relSlash)
+		br, readErr := bucket.NewReader(opCtx, jarKey, nil)
+		if readErr != nil {
+			return "", nil
+		}
+		defer br.Close()
+		if br.Size() >= 0 && br.Size() > fileasset.MaxJarBytes {
+			return "", nil
+		}
+		var provData []byte
+		if pr, provErr := bucket.NewReader(opCtx, jarKey+javaCompileProvenanceSuffix, nil); provErr != nil {
+			if gcerrors.Code(provErr) != gcerrors.NotFound {
+				return "", nil
+			}
+		} else {
+			rawProv, provReadErr := io.ReadAll(io.LimitReader(pr, 1025))
+			_ = pr.Close()
+			if provReadErr != nil || len(rawProv) == 0 || len(rawProv) > 1024 {
+				return "", nil
+			}
+			provData = rawProv
+		}
+		if regErr := fileasset.RegisterProjectRoot(assetDir); regErr != nil {
+			return "", regErr
+		}
+		if _, err := materializeVerifiedFileAndSidecarFromReader(localPath, digest, fileasset.MaxJarBytes, br, javaCompileProvenanceSuffix, provData); err != nil {
+			return "", nil
+		}
+		return localPath, nil
+	}
+	if strings.TrimSpace(backend.LocalRoot) == "" {
+		return "", nil
+	}
+	type mirrorCandidate struct {
+		path          string
+		maxBytes      int64
+		sidecarSuffix string
+	}
+	candidates := []mirrorCandidate{
+		{
+			path:     filepath.Join(backend.LocalRoot, "_import_assets", namespace, importID, prefix, capHex, digest),
+			maxBytes: fileasset.MaxBytes,
+		},
+		{
+			path:          filepath.Join(backend.LocalRoot, "_import_java_classpath", namespace, importID, prefix, capHex, digest),
+			maxBytes:      fileasset.MaxJarBytes,
+			sidecarSuffix: javaCompileProvenanceSuffix,
+		},
+	}
+	for _, cand := range candidates {
+		f, err := os.Open(cand.path)
+		if err != nil {
+			continue
+		}
+		info, statErr := f.Stat()
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > cand.maxBytes {
+			_ = f.Close()
+			continue
+		}
+		var provData []byte
+		if cand.sidecarSuffix != "" {
+			if pf, provErr := os.Open(cand.path + cand.sidecarSuffix); provErr != nil {
+				if !os.IsNotExist(provErr) {
+					_ = f.Close()
+					return "", nil
+				}
+			} else {
+				rawProv, provReadErr := io.ReadAll(io.LimitReader(pf, 1025))
+				_ = pf.Close()
+				if provReadErr != nil || len(rawProv) == 0 || len(rawProv) > 1024 {
+					_ = f.Close()
+					return "", nil
+				}
+				provData = rawProv
+			}
+		}
+		if regErr := fileasset.RegisterProjectRoot(assetDir); regErr != nil {
+			_ = f.Close()
+			return "", regErr
+		}
+		_, matErr := materializeVerifiedFileAndSidecarFromReader(localPath, digest, cand.maxBytes, io.LimitReader(f, info.Size()), cand.sidecarSuffix, provData)
+		_ = f.Close()
+		if matErr != nil {
+			return "", nil
+		}
+		return localPath, nil
+	}
+	return "", nil
 }
 
 func safeImportAssetSegment(value string) string {

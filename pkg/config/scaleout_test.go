@@ -136,3 +136,28 @@ func TestValidateStartupPrerequisitesAndPeerKeyRing(t *testing.T) {
 		t.Fatal("expected short peer key file to fail")
 	}
 }
+
+func TestControllerScaleOutPeerTLSServerName(t *testing.T) {
+	cfg, err := LoadControllerScaleOutConfig(func(k string) string {
+		if k == "APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME" {
+			return " apexload-controller.prod.svc.cluster.local "
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("valid PeerTLSServerName returned error: %v", err)
+	}
+	if cfg.PeerTLSServerName != "apexload-controller.prod.svc.cluster.local" {
+		t.Fatalf("PeerTLSServerName = %q, want trimmed hostname", cfg.PeerTLSServerName)
+	}
+	for _, bad := range []string{"https://ctrl.local", "ctrl.local:8080", "bad name", "ctrl/path"} {
+		if _, err := LoadControllerScaleOutConfig(func(k string) string {
+			if k == "APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME" {
+				return bad
+			}
+			return ""
+		}); err == nil {
+			t.Fatalf("expected invalid APEXLOAD_CONTROLLER_PEER_TLS_SERVER_NAME=%q to fail", bad)
+		}
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/config"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/recordbridge"
@@ -158,6 +159,9 @@ func bindDraftReplayRequestScript(w http.ResponseWriter, script *dsl.Script, pro
 
 func (s *Server) loadAuthorizedReplayStoredScript(w http.ResponseWriter, r *http.Request) (*StoredScript, bool) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -387,7 +391,7 @@ func (s *Server) prepareReplayOrDebugExecution(
 	// Debug and replay HAR captures go to the controller-managed directory,
 	// as a run's do: no script value may point HAR output elsewhere. The
 	// prepared script is this session's own copy.
-	script.Config.Browser.HARArtifactDir = strings.TrimSpace(s.runner.GetSystemSettings().ArchiveRetention.HARArtifactDir)
+	script.Config.Browser.HARArtifactDir = strings.TrimSpace(s.runner.GetSystemSettingsDurable().ArchiveRetention.HARArtifactDir)
 	if opts.ExtraWarnings != nil {
 		warnings = append(warnings, opts.ExtraWarnings(script)...)
 	}
@@ -693,6 +697,11 @@ func (s *Server) prepareClassicReplayScriptWithDigest(
 	if !prepared {
 		return nil, nil, nil, "", nil, false
 	}
+	if strings.EqualFold(strings.TrimSpace(preparedScript.Protocol), "java_vuser") && config.JavaClasspathUploadEnabled() {
+		for i := range preparedScript.Config.JavaVuser.ClasspathAssets {
+			s.materializeJavaClasspathCapabilityIfMissing(preparedScript.ProjectID, &preparedScript.Config.JavaVuser.ClasspathAssets[i])
+		}
+	}
 	// Linked data pools become rows here, so classic replay, debug sessions
 	// and browser replay all read the same bounded sample. This runs after the
 	// author-input checks above: the rows are controller-supplied data, not
@@ -952,12 +961,14 @@ func (s *Server) activatePendingReplaySessionID(executionCtx context.Context, se
 			return fail(errReplaySessionLeaseUnavailable)
 		}
 		executionSlot := 0
-		if s.runner != nil {
+		executionLeaseOwner := ""
+		if s.leadership != nil {
+			executionSlot, _, executionLeaseOwner, _ = s.leadership.executionLeaseSlotAndTermWithName()
+		} else if s.runner != nil {
 			executionSlot = s.runner.runnerExecutionSlot()
 		}
-		executionLeaseOwner := ""
-		if s.haExecution && s.leadership != nil {
-			_, executionLeaseOwner, _ = s.leadership.executionLeaseTermWithName()
+		if !s.haExecution {
+			executionLeaseOwner = ""
 		}
 		ctx, cancel := context.WithTimeout(leadershipCtx, replaySessionLeaseOperationTimeout(ttl))
 		var (

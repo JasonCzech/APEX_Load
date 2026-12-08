@@ -296,6 +296,100 @@ func (m *multiSlotMemoryLeaseStore) GetSchedulerLease(name string) (*storage.Sch
 	return &copyLease, nil
 }
 
+func (m *multiSlotMemoryLeaseStore) workerLeaseTermHeldLocked(leaseName, ownerID string, generation uint64) bool {
+	row, ok := m.leases[leaseName]
+	if !ok {
+		return false
+	}
+	return row.OwnerID == strings.TrimSpace(ownerID) && row.Generation == generation && row.ExpiresAt.After(time.Now().UTC())
+}
+
+func (m *multiSlotMemoryLeaseStore) MaxExecutionLeaseGenerationContext(ctx context.Context) (uint64, error) {
+	maxGen, err := m.SQLiteStore.MaxExecutionLeaseGenerationContext(ctx)
+	if err != nil {
+		return 0, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, row := range m.leases {
+		if row.Generation > maxGen {
+			maxGen = row.Generation
+		}
+	}
+	return maxGen, nil
+}
+
+func (m *multiSlotMemoryLeaseStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner string, generation uint64, newOwner string, ttl time.Duration, permittedActiveTestIDs []string) (bool, *storage.SchedulerLease, error) {
+	return m.RotateSchedulerLeaseTermAtLeast(ctx, name, owner, generation, newOwner, ttl, permittedActiveTestIDs, 0)
+}
+
+func (m *multiSlotMemoryLeaseStore) RotateSchedulerLeaseTermAtLeast(ctx context.Context, name, owner string, generation uint64, newOwner string, ttl time.Duration, permittedActiveTestIDs []string, minNewGeneration uint64) (bool, *storage.SchedulerLease, error) {
+	if name == storage.ExecutionLeaseName {
+		return m.SQLiteStore.RotateSchedulerLeaseTermAtLeast(ctx, name, owner, generation, newOwner, ttl, permittedActiveTestIDs, minNewGeneration)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.workerLeaseTermHeldLocked(name, owner, generation) {
+		return false, nil, nil
+	}
+	row := m.leases[name]
+	nextGen := row.Generation + 1
+	if minNewGeneration > nextGen {
+		nextGen = minNewGeneration
+	}
+	now := time.Now().UTC()
+	row.PreviousOwnerID = row.OwnerID
+	row.PreviousOwnerKnown = true
+	row.OwnerID = strings.TrimSpace(newOwner)
+	row.Generation = nextGen
+	row.UpdatedAt = now
+	row.ExpiresAt = now.Add(ttl)
+	m.leases[name] = row
+	copyLease := row
+	return true, &copyLease, nil
+}
+
+func (m *multiSlotMemoryLeaseStore) PatchGeneratorMetadataIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, generatorID string, patch storage.GeneratorMetadataPatch) (bool, *storage.GeneratorMetadata, error) {
+	if leaseName == storage.ExecutionLeaseName {
+		return m.SQLiteStore.PatchGeneratorMetadataIfLeaseTermHeld(ctx, leaseName, ownerID, generation, generatorID, patch)
+	}
+	m.mu.Lock()
+	held := m.workerLeaseTermHeldLocked(leaseName, ownerID, generation)
+	m.mu.Unlock()
+	if !held {
+		return false, nil, nil
+	}
+	meta, err := m.SQLiteStore.PatchGeneratorMetadata(generatorID, patch)
+	return err == nil, meta, err
+}
+
+func (m *multiSlotMemoryLeaseStore) DeleteGeneratorMetadataIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, generatorID string) (bool, error) {
+	if leaseName == storage.ExecutionLeaseName {
+		return m.SQLiteStore.DeleteGeneratorMetadataIfLeaseTermHeld(ctx, leaseName, ownerID, generation, generatorID)
+	}
+	m.mu.Lock()
+	held := m.workerLeaseTermHeldLocked(leaseName, ownerID, generation)
+	m.mu.Unlock()
+	if !held {
+		return false, nil
+	}
+	return true, m.SQLiteStore.DeleteGeneratorMetadata(generatorID)
+}
+
+func (m *multiSlotMemoryLeaseStore) CreateProvisioningRequestIfAbsentIfLeaseTermHeld(ctx context.Context, leaseName, ownerID string, generation uint64, req *storage.ProvisioningRequest) (bool, bool, error) {
+	if leaseName == storage.ExecutionLeaseName {
+		return m.SQLiteStore.CreateProvisioningRequestIfAbsentIfLeaseTermHeld(ctx, leaseName, ownerID, generation, req)
+	}
+	m.mu.Lock()
+	held := m.workerLeaseTermHeldLocked(leaseName, ownerID, generation)
+	m.mu.Unlock()
+	if !held {
+		return false, false, nil
+	}
+	created, err := m.SQLiteStore.CreateProvisioningRequestIfAbsent(req)
+	return true, created, err
+}
+
 func TestWP22ClassificationCoversAllLeaseAndPredicateFiles(t *testing.T) {
 	docPath := filepath.Join("..", "..", "docs", "plans", "multi-controller-scale-out", "wp2-2-lease-and-predicate-classification.md")
 	docRaw, err := os.ReadFile(docPath)

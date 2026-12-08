@@ -294,8 +294,8 @@ func TestScaleOutPhase3Round1InlineShakeoutRollbackAndTargetPoolRebindAndDrain(t
 		t.Fatalf("expected inline shakeout persistence failure response, got %+v", resp)
 	}
 	wTest, ok := worker.srv.runner.GetTest(testShake.ID)
-	if !ok || wTest.Status != "QUEUED" || wTest.placementState != "bound_idle" || wTest.reservedVUsers != 0 || wTest.passiveOperationToken != "" {
-		t.Fatalf("Finding 4/6: expected clean exit to QUEUED/bound_idle/reservedVUsers=0 with empty passiveOperationToken, got status=%q placement=%q reserved=%d token=%q",
+	if !ok || wTest.Status != "QUEUED" || wTest.placementState != "unbound" || wTest.reservedVUsers != 0 || wTest.passiveOperationToken != "" {
+		t.Fatalf("Finding 4/6: expected clean exit to QUEUED/unbound/reservedVUsers=0 with empty passiveOperationToken, got status=%q placement=%q reserved=%d token=%q",
 			wTest.Status, wTest.placementState, wTest.reservedVUsers, wTest.passiveOperationToken)
 	}
 	if _, qErr := store.GetTestQuotaReservation(context.Background(), testShake.ID); !errors.Is(qErr, storage.ErrTestQuotaReservationNotFound) {
@@ -2264,8 +2264,11 @@ func TestScaleOutPhase3Round7Regressions(t *testing.T) {
 		workerDur.srv.runner.mu.Lock()
 		managedDur.CapacityWindowEndAt = &trimmedWin
 		workerDur.srv.runner.mu.Unlock()
+		workerDur.srv.runner.terminalRetryMu.Lock()
+		curRaiseSeq := workerDur.srv.runner.quotaRaiseSeq[runDur]
+		workerDur.srv.runner.terminalRetryMu.Unlock()
 		if err := workerDur.srv.runner.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), runtimeQuotaAdjustment{
-			applied: true, testID: runDur, previousReserved: 5, usedPrimaryRPC: true,
+			applied: true, testID: runDur, previousReserved: 5, usedPrimaryRPC: true, raiseSeq: curRaiseSeq,
 		}, 10, false); err != nil {
 			t.Fatalf("releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock: %v", err)
 		}

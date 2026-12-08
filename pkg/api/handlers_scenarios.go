@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -150,6 +151,9 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	s.recordAuditEvent(r, "scenario.create", "success", "scenario", scenario.ID, scenario.ProjectID, map[string]any{"name": scenario.Name, "duration": scenario.Duration})
 	markAuthoringReceiptVersion(w, receipt)
 	response := maskStoredScenarioForEditor(scenario)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	response.IgnoredRuntimeFields = ignoredRuntimeFields
 	// The created baseline and its strong tag let an editor save next without
@@ -218,11 +222,11 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 		s.writeScenarioAuthoringView(w, r, views)
 		return
 	}
+	if s.runner != nil {
+		s.runner.refreshScenariosForHARead(true)
+	}
 	scenario, ok := s.runner.GetScenario(r.PathValue("id"))
 	if !ok {
-		// A copy this replica holds that another controller has since saved
-		// fails read revalidation; refresh once rather than report it
-		// missing. Unknown ids never trigger a refresh.
 		if cached, known := s.runner.getScenarioForMutation(r.PathValue("id")); known && cached != nil {
 			s.runner.refreshScenariosAfterDurableMismatch()
 			if refreshed, found := s.runner.GetScenario(cached.ID); found && normalizeProjectID(refreshed.ProjectID) == normalizeProjectID(cached.ProjectID) {
@@ -248,12 +252,21 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 					scenario = refreshed
 				}
 			}
+		} else if errors.Is(readErr, sql.ErrNoRows) || errors.Is(readErr, storage.ErrScenarioAuthoringNotFound) {
+			s.runner.refreshScenariosAfterDurableMismatch()
+			if _, still := s.runner.GetScenario(scenario.ID); !still {
+				writeError(w, http.StatusNotFound, "scenario not found")
+				return
+			}
 		}
 	}
 	if !s.scenarioLibraryAssignments(w, []*StoredScenario{scenario}) {
 		return
 	}
 	response := maskStoredScenarioForEditor(scenario)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	if snapshot != nil {
 		attachScenarioAuthoringValidator(w, response, scenario, snapshot)
@@ -398,6 +411,9 @@ func (s *Server) handleUpdateScenario(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := maskStoredScenarioForEditor(scenario)
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	response.InputWarnings = s.scenarioInputWarnings(scenario)
 	response.IgnoredRuntimeFields = ignoredRuntimeFields
 	if committed != nil {
@@ -420,6 +436,9 @@ func (s *Server) scenarioRequestProjectID(req CreateScenarioRequest) (string, er
 	hasExplicitProject := projectID != ""
 	if projectID != "" {
 		projectID = normalizeProjectID(projectID)
+	}
+	if s.runner != nil && len(req.Groups) > 0 {
+		s.runner.refreshScriptsForHARead(true)
 	}
 	for _, group := range req.Groups {
 		script, ok := s.runner.GetScript(strings.TrimSpace(group.ScriptID))
@@ -444,6 +463,9 @@ func (s *Server) resolveScenarioValidationContextProjectID(r *http.Request, req 
 	}
 	if strings.TrimSpace(req.ProjectID) != "" {
 		return normalizeProjectID(req.ProjectID)
+	}
+	if s.runner != nil && len(req.Groups) > 0 {
+		s.runner.refreshScriptsForHARead(true)
 	}
 	for _, group := range req.Groups {
 		if script, ok := s.runner.GetScript(strings.TrimSpace(group.ScriptID)); ok && script != nil {
@@ -516,6 +538,7 @@ func (s *Server) handleSizeScenarioFromGoal(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if baselineID != "" {
+		clearArchiveWriteDeadline(w)
 		if _, ok := s.runner.GetTest(baselineID); !ok {
 			writeError(w, http.StatusNotFound, "baseline test not found")
 			return
@@ -564,6 +587,9 @@ func goalSizingNeedsBaseline(req GoalSizingRequest) bool {
 
 func (s *Server) handleDeleteScenario(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScenariosForHARead(true)
+	}
 	scenario, ok := s.runner.GetScenario(id)
 	if !ok {
 		// Ownership is resolved before any condition is parsed, as on PUT.

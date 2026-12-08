@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -283,7 +284,7 @@ func (b *Backend) Reconcile(ctx context.Context, request compute.CapacityRequest
 		if _, covered := coveredNonces[intent.LaunchNonce]; covered {
 			continue
 		}
-		container := map[string]any{"name": "generator", "env": []any{
+		envVars := []any{
 			map[string]string{"name": "APEXLOAD_GENERATOR_ID", "value": intent.GeneratorID},
 			map[string]string{"name": "APEXLOAD_LAUNCH_NONCE", "value": intent.LaunchNonce},
 			map[string]string{"name": "APEXLOAD_EXECUTION_TARGET_ID", "value": request.ExecutionTargetID},
@@ -294,7 +295,11 @@ func (b *Backend) Reconcile(ctx context.Context, request compute.CapacityRequest
 			map[string]string{"name": "APEXLOAD_GENERATOR_LIFECYCLE", "value": "burst"},
 			map[string]string{"name": "APEXLOAD_GENERATOR_CONNECTIVITY_MODE", "value": b.Target.ConnectivityMode},
 			map[string]string{"name": "APEXLOAD_RUNTIME_PROFILE_ID", "value": request.RuntimeProfileID},
-		}}
+		}
+		if b.Target.ExecutionSlot > 0 {
+			envVars = append(envVars, map[string]string{"name": "APEXLOAD_EXECUTION_SLOT", "value": strconv.Itoa(b.Target.ExecutionSlot)})
+		}
+		container := map[string]any{"name": "generator", "env": envVars}
 		if profile != nil {
 			resources := map[string]any{}
 			if profile.CPUMillis > 0 {

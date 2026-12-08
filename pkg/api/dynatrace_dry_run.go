@@ -183,7 +183,7 @@ func (s *Server) dynatraceDryRunWebhook(req DynatraceDryRunRequest) (Notificatio
 	var settings SystemSettings
 	endpointFromSettings := false
 	if strings.TrimSpace(webhook.URL) == "" || strings.TrimSpace(webhook.EntitySelector) == "" || webhook.TimeoutMinutes == 0 {
-		settings = s.runner.GetSystemSettings()
+		settings = s.runner.GetSystemSettingsDurable()
 		if configured, ok := firstConfiguredDynatraceWebhook(settings); ok {
 			if strings.TrimSpace(webhook.URL) == "" {
 				webhook.URL = configured.URL

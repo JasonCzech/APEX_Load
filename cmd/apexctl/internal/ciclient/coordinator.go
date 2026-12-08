@@ -181,7 +181,8 @@ func (c *Coordinator[T]) Abort(parent context.Context, testID, reason string) er
 			}
 		}
 		failure := c.failure(err)
-		if !AbortRetryable(err, failure) {
+		retryClientTimeout := ctx.Err() == nil && isHTTPClientTimeoutError(err)
+		if !AbortRetryable(err, failure) && !retryClientTimeout {
 			return err
 		}
 		if err := c.wait(ctx, c.Retry.Delay(attempt, failure)); err != nil {

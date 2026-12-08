@@ -532,7 +532,7 @@ func TestScheduledTerminalPersistenceRetryDoesNotFailReplacementIncarnation(t *t
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		runner.terminalRetryMu.Lock()
-		_, retrying := runner.terminalRetrying[original.ID]
+		_, retrying := runner.terminalRetrying[scheduledFailureTerminalRetryKey(original, nil)]
 		runner.terminalRetryMu.Unlock()
 		if !retrying {
 			break

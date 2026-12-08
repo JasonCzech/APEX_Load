@@ -103,7 +103,7 @@ func (s *Server) buildValidationContext(ctx context.Context, projectID string, s
 		policy.Authoring, policy.Features = project.Settings.Authoring, project.Settings.Features
 	}
 	if s.runner != nil {
-		policy.ScriptImports = s.runner.GetSystemSettings().ScriptImports
+		policy.ScriptImports = s.runner.GetSystemSettingsDurable().ScriptImports
 	}
 
 	// Approvals: whether the script needs a Java Vuser authoring approval
@@ -409,13 +409,15 @@ func (s *Server) buildScenarioValidationContext(ctx context.Context, projectID s
 		var stored *StoredScript
 		if s.runner != nil {
 			durable, found, readErr := s.runner.GetScriptAuthoringDurable(rawID)
-			if readErr != nil && !errors.Is(readErr, sql.ErrNoRows) && !errors.Is(readErr, storage.ErrScriptAuthoringNotFound) {
+			if errors.Is(readErr, errScriptAuthoringUnsupported) {
+				s.runner.refreshScriptsForHARead(true)
+				if cached, ok := s.runner.GetScript(rawID); ok && cached != nil {
+					stored = cached
+				}
+			} else if readErr != nil && !errors.Is(readErr, sql.ErrNoRows) && !errors.Is(readErr, storage.ErrScriptAuthoringNotFound) {
 				return nil, fmt.Errorf("read constituent script %q: %w", rawID, readErr)
-			}
-			if found && durable != nil {
+			} else if found && durable != nil {
 				stored = durable
-			} else if cached, ok := s.runner.GetScript(rawID); ok && cached != nil {
-				stored = cached
 			}
 		}
 		if stored == nil || stored.Script == nil || normalizeProjectID(stored.ProjectID) != projectID {
@@ -588,7 +590,7 @@ func (s *Server) buildScenarioValidationContext(ctx context.Context, projectID s
 		policy.Features = project.Settings.Features
 	}
 	if s.runner != nil {
-		policy.ScriptImports = s.runner.GetSystemSettings().ScriptImports
+		policy.ScriptImports = s.runner.GetSystemSettingsDurable().ScriptImports
 	}
 
 	components := []struct {

@@ -1,0 +1,73 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "generator_slots": {
+   "generator-1": 0,
+   "generator-2": 1,
+   "generator-3": 2
+  },
+  "leader_loss": false,
+  "load": "continuous",
+  "scaleout": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ],
+  "watched_slot": 1
+ },
+ "extra_tests": [
+  "f13c476b-4c79-4d90-a586-14b0bf334842"
+ ],
+ "finished_utc": "2026-12-08T03:45:05.434+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-08T03:34:30.398128176Z",
+   "id": "sha256:75dabb41d5074d1c5938b27ff9ff99d7724a2553ae7364f7b6e50f68e41a6671",
+   "tag": "apexload-halab-controller:f3add335d"
+  },
+  "generator": {
+   "created": "2026-12-08T03:37:07.87635168Z",
+   "id": "sha256:2b23aaa6f92c8a0bb698bd9d99d71c8c6b0e93af46dc6d294bb472faedd1349d",
+   "tag": "apexload-halab-generator:f3add335d"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 45,
+  "fault_at": 8,
+  "groups": 4,
+  "quiet": 8,
+  "vusers": 5
+ },
+ "notes": {
+  "combined_archive_fidelity": {
+   "archived": 5360,
+   "received": 5360
+  },
+  "s23_quota_race": {
+   "committed_vusers": 30,
+   "pool_over_cap_status": 400,
+   "results": {
+    "scale1": 200,
+    "scale2": 400,
+    "start3": 200,
+    "start4": 200
+   },
+   "start3_admitted": false,
+   "start4_admitted": false
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "S23",
+ "seed": 20261127,
+ "started_utc": "2026-12-08T03:43:48.984+00:00",
+ "t0": 1796701443.9849339,
+ "test_id": "e3c0eb38-0347-4ed6-a753-5be98de90d85",
+ "title": "Concurrent scale-ups across two slots + third start: project max_vusers holds strictly",
+ "tooling_commit": "f3add335d",
+ "tooling_dirty": false,
+ "tooling_sha256": "27f20bf5fca33d29"
+}

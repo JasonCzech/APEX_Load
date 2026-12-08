@@ -809,6 +809,12 @@ func (tr *TestRunner) managedTestBuildSnapshotLocked(req CreateTestRequest) (*Te
 // from buildManagedTestLocked off the live runner mutex, then fences the result
 // with the captured content revision before a caller consumes or installs it.
 func (tr *TestRunner) buildManagedTestFromSnapshot(req CreateTestRequest, id, status string) (*ManagedTest, *TestRunner, managedTestBuildFence, error) {
+	// Ensure HA/scale-out controllers observe scripts and scenarios committed on
+	// sibling replicas before snapshotting in-memory catalogs for compilation.
+	if tr.leadership != nil {
+		tr.refreshScenariosForHARead(true)
+		tr.refreshScriptsForHARead(true)
+	}
 	tr.mu.RLock()
 	snapshot, req, revision := tr.managedTestBuildSnapshotLocked(req)
 	tr.mu.RUnlock()
@@ -1159,26 +1165,37 @@ func (tr *TestRunner) createTestWithIDAndTermAttempt(req CreateTestRequest, broa
 		slog.Warn("runtime credential provisioning journal cleanup deferred", "test_id", test.ID, "error", err)
 		tr.scheduleRuntimeOverrideSecretAttempt(runtimeSecretAttempt.ID, runtimeSecretAttempt.LeaseExpiresAt)
 	}
-	// The atomic create has committed. A lease loss from this point forward must
-	// not hide the newly allocated identity from an ordinary caller: return the
-	// exact committed snapshot, but leave installation/reconciliation to the new
-	// leader so this stale replica cannot resurrect state deleted by its successor.
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	// The atomic create has committed. Only an ended lease term skips local
+	// cache installation so a transient lease-read failure while local leadership
+	// still holds cannot hide the committed test from sequential/parallel plans.
+	if tr.executionLeaseTermEnded(leaseTerm) {
 		return cloneManagedTestForReadLocked(test), nil
 	}
 
 	tr.mu.Lock()
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	if tr.executionLeaseTermEnded(leaseTerm) {
 		tr.mu.Unlock()
 		return cloneManagedTestForReadLocked(test), nil
 	}
 	if existing := tr.tests[id]; existing != nil {
-		if materializationKey == "" || !sameManagedTestMaterialization(existing, id, materializationKey, req.ProjectID) {
+		sameCommitted := false
+		if materializationKey != "" {
+			sameCommitted = sameManagedTestMaterialization(existing, id, materializationKey, req.ProjectID)
+		} else {
+			sameCommitted = sameCommittedManagedTestWithoutMaterialization(existing, test)
+		}
+		if !sameCommitted {
 			tr.mu.Unlock()
 			return nil, fmt.Errorf("%w: test %s", errTestIdentityCollision, id)
 		}
+		tr.indexRefKeyLocked(existing.RefKey, existing.ID)
+		if materializationKey == "" && broadcast && !test.creationAdopted {
+			tr.broadcastEvent("test_created", cloneManagedTestLifecycleEvent(existing))
+		}
 		adopted := cloneManagedTestForReadLocked(existing)
-		adopted.creationAdopted = true
+		if materializationKey != "" || test.creationAdopted {
+			adopted.creationAdopted = true
+		}
 		tr.mu.Unlock()
 		return adopted, nil
 	}
@@ -1245,6 +1262,20 @@ func sameManagedTestMaterialization(existing *ManagedTest, id, materializationKe
 	}
 	projectID = strings.TrimSpace(projectID)
 	return projectID == "" || normalizeProjectID(existing.ProjectID) == normalizeProjectID(projectID)
+}
+
+func sameCommittedManagedTestWithoutMaterialization(existing, committed *ManagedTest) bool {
+	if existing == nil || committed == nil || strings.TrimSpace(existing.ID) == "" || strings.TrimSpace(existing.ID) != strings.TrimSpace(committed.ID) {
+		return false
+	}
+	if strings.TrimSpace(existing.MaterializationKey) != "" || strings.TrimSpace(committed.MaterializationKey) != "" {
+		return false
+	}
+	if normalizeProjectID(existing.ProjectID) != normalizeProjectID(committed.ProjectID) {
+		return false
+	}
+	refKey := strings.TrimSpace(committed.RefKey)
+	return refKey != "" && strings.TrimSpace(existing.RefKey) == refKey
 }
 
 func ceilToNextQuarterHour(value time.Time) time.Time {

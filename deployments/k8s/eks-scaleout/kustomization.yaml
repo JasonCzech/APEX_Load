@@ -7,6 +7,7 @@ resources:
   - ../eks-ha
   - slot-controller-endpoints.yaml
   - slot-generators.yaml
+  - slot-generator-pdbs.yaml
   - slot-keda-scaledobjects.yaml
 patches:
   - target:
@@ -31,7 +32,7 @@ patches:
         path: /spec/template/spec/containers/0/env/-
         value:
           name: APEXLOAD_CONTROLLER_MAX_SLOTS
-          value: "8"
+          value: "2"
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
@@ -54,7 +55,7 @@ patches:
           name: controller-peer-key
           secret:
             secretName: apexload-controller-peer
-            defaultMode: 256
+            defaultMode: 288
             items:
               - key: peer.key
                 path: peer.key
@@ -184,3 +185,7 @@ patches:
       - op: add
         path: /spec/maxUnavailable
         value: 1
+images:
+  - name: apexload-generator
+    newName: changeme.dkr.ecr.changeme-region.amazonaws.com/apexload-generator
+    newTag: 0.1.0

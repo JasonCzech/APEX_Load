@@ -223,6 +223,7 @@ type TestRunner struct {
 	metricSLALiveCache *metricSLALiveCache
 	// telemetrySegmentMu serializes telemetry policy changes (TEL-B).
 	telemetrySegmentMu sync.Mutex
+	grantStateSeq      atomic.Uint64
 	// Run drivers register under mu before dispatch and stay owned through terminal finalization.
 	executionWorkerMu      sync.Mutex
 	executionWorkers       int
@@ -260,60 +261,68 @@ type TestRunner struct {
 	retiredRuntimeSecrets retiredRuntimeSecretLog
 	// secretReferenceMutations is shared with Server so every durable script
 	// mutation path fences the usage snapshots used by secret create/rotation.
-	secretReferenceMutations  *projectMutationCoordinator
-	shuttingDown              bool
-	mu                        sync.RWMutex
-	scriptMutationMu          contentmutation.Coordinator
-	scenarioMutationMu        contentmutation.Coordinator
-	compatCreateMu            sync.Mutex
-	reservedLaunchCreateMu    sync.Mutex
-	podCapacityMutationMu     sync.Mutex
-	archiveSourceIntentMu     sync.Mutex // serializes a run's archive source read-modify-writes; see extendRunArchiveSources
-	contentRevision           uint64
-	contentReloadMu           sync.Mutex
-	scriptReloadInstalls      uint64 // full script snapshot installs, guarded by mu; see reloadStoredScriptsApplied
-	scenarioReloadInstalls    uint64 // full scenario snapshot installs, guarded by mu
-	haScriptRefresh           haRefreshCoalescer
-	haScriptContent           haContentToken
-	testReloadMu              sync.Mutex
-	runChangeSync             runChangeCursor // follower's run change log position; guarded by testReloadMu
-	haTestRefresh             haRefreshCoalescer
-	capacityBindingRefresh    haRefreshCoalescer
-	haScenarioRefreshMu       sync.Mutex
-	haScenarioRefreshAt       time.Time
-	haScenarioContent         haContentToken
-	schedulerContentMu        sync.Mutex
-	schedulerContentToken     string
-	schedulerContentKnown     bool
-	schedulerContentStale     atomic.Bool // set under mu when the cache diverged from the sweep's token; see invalidateScenarioContentTokensLocked
-	activeStopMu              sync.Mutex
-	runtimeAdjustmentGatesMu  sync.Mutex
-	runtimeAdjustmentGates    map[string]*runtimeAdjustmentGate
-	scaleQuotaLocksMu         sync.Mutex
-	scaleQuotaLocks           map[string]*scaleQuotaLockGate
-	remoteControlMu           sync.Mutex
-	remoteControlGates        map[string]*distributedControlGate
-	hub                       *Hub
-	maxTests                  int
-	defaultMaxTests           int
-	settings                  SystemSettings
-	settingsRefreshMu         sync.Mutex
-	settingsWriteMu           sync.Mutex
-	settingsAuthRefreshAt     time.Time
-	settingsRefreshInFlight   chan struct{}
-	systemSettingsRaw         string
-	settingsRevision          uint64
-	scaleOutEnabled           bool
-	scaleOutMaxSlots          int
-	slotPlacementMu           sync.Mutex
-	generatorWaitBackoffUntil map[int]time.Time
-	grantFirstSeenAt          map[string]time.Time
-	wokenGrantIDs             map[string]struct{}
-	refusedWorkerGrants       map[string]executeStartGrantResponse
-	inFlightGrants            map[string]struct{}
-	slotCandidateProvider     func(ctx context.Context) ([]slotPlacementCandidate, int, error)
-	scaleOutDemandHook        func(reason string)
-	peerCommandCaller         func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
+	secretReferenceMutations         *projectMutationCoordinator
+	shuttingDown                     bool
+	shutdownOnce                     sync.Once
+	shutdownCh                       chan struct{}
+	mu                               sync.RWMutex
+	scriptMutationMu                 contentmutation.Coordinator
+	scenarioMutationMu               contentmutation.Coordinator
+	compatCreateMu                   sync.Mutex
+	reservedLaunchCreateMu           sync.Mutex
+	podCapacityMutationMu            sync.Mutex
+	archiveSourceIntentMu            sync.Mutex // serializes a run's archive source read-modify-writes; see extendRunArchiveSources
+	contentRevision                  uint64
+	contentReloadMu                  sync.Mutex
+	scriptReloadInstalls             uint64 // full script snapshot installs, guarded by mu; see reloadStoredScriptsApplied
+	scenarioReloadInstalls           uint64 // full scenario snapshot installs, guarded by mu
+	haScriptRefresh                  haRefreshCoalescer
+	haScriptContent                  haContentToken
+	testReloadMu                     sync.Mutex
+	runChangeSync                    runChangeCursor // follower's run change log position; guarded by testReloadMu
+	haTestRefresh                    haRefreshCoalescer
+	capacityBindingRefresh           haRefreshCoalescer
+	haScenarioRefreshMu              sync.Mutex
+	haScenarioRefreshAt              time.Time
+	haScenarioContent                haContentToken
+	schedulerContentMu               sync.Mutex
+	schedulerContentToken            string
+	schedulerContentKnown            bool
+	schedulerContentStale            atomic.Bool // set under mu when the cache diverged from the sweep's token; see invalidateScenarioContentTokensLocked
+	activeStopMu                     sync.Mutex
+	runtimeAdjustmentGatesMu         sync.Mutex
+	runtimeAdjustmentGates           map[string]*runtimeAdjustmentGate
+	scaleQuotaLocksMu                sync.Mutex
+	scaleQuotaLocks                  map[string]*scaleQuotaLockGate
+	remoteControlMu                  sync.Mutex
+	remoteControlGates               map[string]*distributedControlGate
+	hub                              *Hub
+	maxTests                         int
+	defaultMaxTests                  int
+	settings                         SystemSettings
+	settingsRefreshMu                sync.Mutex
+	settingsWriteMu                  sync.Mutex
+	settingsAuthRefreshAt            time.Time
+	settingsRefreshInFlight          chan struct{}
+	systemSettingsRaw                string
+	settingsRevision                 uint64
+	scaleOutEnabled                  bool
+	scaleOutMaxSlots                 int
+	slotPlacementMu                  sync.Mutex
+	generatorWaitBackoffUntil        map[int]time.Time
+	generatorWaitBackoffCapacityOnly map[int]bool
+	grantFirstSeenAt                 map[string]time.Time
+	wokenGrantIDs                    map[string]struct{}
+	refusedWorkerGrants              map[string]cachedWorkerGrantOutcome
+	refusedWorkerGrantOrder          []string
+	completedWorkerGrants            map[string]cachedWorkerGrantOutcome
+	completedWorkerGrantOrder        []string
+	inFlightGrants                   map[string]int
+	slotCandidateProvider            func(ctx context.Context) ([]slotPlacementCandidate, int, error)
+	boundSlotCandidateProvider       func(ctx context.Context, boundSlot int) ([]slotPlacementCandidate, int, error)
+	scaleOutDemandHook               func(reason string)
+	rawGeneratorTargetsFn            func() []string
+	peerCommandCaller                func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
 	// allowRetainedCredentialTransportEdits mirrors
 	// settings.ScriptImports.AllowRetainedCredentialTransportEdits for writers
 	// that already hold mu, where reading the settings snapshot would deadlock.
@@ -436,6 +445,11 @@ type TestRunner struct {
 	scriptShakeoutFingerprintKey [32]byte
 	terminalRetryMu              sync.Mutex
 	terminalRetrying             map[string]struct{}
+	pendingQuotaReleases         map[string]pendingQuotaReleaseRetry
+	quotaRaiseSeq                map[string]uint64
+	quotaKnownUpdatedAtUnixNano  map[string]int64
+	primaryQuotaRaiseSeq         map[string]uint64
+	fanoutStateChanged           func()
 	// stopTeardownRetries records the strongest pending teardown intent per
 	// test. Versioning lets the deduplicated worker detect a force-abort upgrade
 	// that arrives while a graceful attempt is in flight before it retires.
@@ -495,9 +509,11 @@ type TestRunner struct {
 	// Production leaves it nil.
 	beforeLiveTableRestoreRegistration func()
 	// runAdoptionDoneGeneration is the durable execution generation whose
-	// acquire-time run adoption (Phase A) has finished. The generator epoch
-	// keeper waits for it instead of for the whole reconcile.
+	// acquire-time run adoption (Phase A) has finished for the active slot.
+	// The generator epoch keeper waits for it instead of for the whole reconcile.
 	runAdoptionDoneGeneration       atomic.Uint64
+	runAdoptionDoneMu               sync.Mutex
+	runAdoptionDoneBySlot           map[int]uint64
 	runAdoptionKeeperWaitOverrideNs atomic.Int64
 	// runAdoptionHolds are Phase A holds whose write failed and is retried
 	// (run_adoption_hold_retry.go), one per run; runAdoptionHoldWG counts
@@ -847,7 +863,12 @@ type ManagedTest struct {
 	grantOwnerID                   string
 	grantGeneration                uint64
 	grantID                        string
+	lastGrantID                    string
+	grantHistory                   []string
+	uncommittedGrantIDs            []string
+	grantStateSeq                  uint64
 	reservedVUsers                 int
+	inFlightGrantToken             string
 	inFlightGrantReservationVUsers int
 	pendingGrantAcceptance         *storage.TestStartGrantAcceptance
 	pendingInlineShakeoutLaunch    *storage.TestStartInlineShakeoutLaunch
@@ -2507,6 +2528,7 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 		deletingProjects:             make(map[string]struct{}),
 		projectDeletionUnlock:        make(map[string]func()),
 		secretReferenceMutations:     &projectMutationCoordinator{},
+		shutdownCh:                   make(chan struct{}),
 		hub:                          hub,
 		maxTests:                     maxTests,
 		defaultMaxTests:              maxTests,
@@ -2537,6 +2559,9 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 		dynatraceOAuthTokens:         make(map[string]dynatraceOAuthToken),
 		scriptShakeoutFingerprintKey: newScriptShakeoutFingerprintKey(),
 		terminalRetrying:             make(map[string]struct{}),
+		pendingQuotaReleases:         make(map[string]pendingQuotaReleaseRetry),
+		quotaRaiseSeq:                make(map[string]uint64),
+		quotaKnownUpdatedAtUnixNano:  make(map[string]int64),
 		stopTeardownRetries:          make(map[string]stopTeardownRetryIntent),
 		fleetStore:                   store,
 		execution:                    localExecutionBackend{},
@@ -2805,8 +2830,27 @@ func (tr *TestRunner) durableExecutionLeaseStillHeld(leaseName, expectedOwnerID 
 	if expectedOwnerID == "" || leaseName == "" {
 		return false
 	}
+	type schedulerLeaseStateReader interface {
+		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)
+	}
 	type schedulerLeaseReader interface {
 		GetSchedulerLease(name string) (*storage.SchedulerLease, error)
+	}
+	if tr.leadership != nil {
+		if stateReader, ok := tr.leadership.store.(schedulerLeaseStateReader); ok && stateReader != nil {
+			state, found, err := stateReader.SchedulerLeaseStateContext(context.Background(), leaseName)
+			if err != nil || !found {
+				return false
+			}
+			return strings.TrimSpace(state.OwnerID) == expectedOwnerID && !state.Expired
+		}
+	}
+	if stateReader, ok := tr.testStore.(schedulerLeaseStateReader); ok && stateReader != nil {
+		state, found, err := stateReader.SchedulerLeaseStateContext(context.Background(), leaseName)
+		if err != nil || !found {
+			return false
+		}
+		return strings.TrimSpace(state.OwnerID) == expectedOwnerID && !state.Expired
 	}
 	var reader schedulerLeaseReader
 	if tr.leadership != nil {
@@ -2823,6 +2867,30 @@ func (tr *TestRunner) durableExecutionLeaseStillHeld(leaseName, expectedOwnerID 
 		return false
 	}
 	return strings.TrimSpace(lease.OwnerID) == expectedOwnerID && lease.ExpiresAt.After(time.Now().UTC())
+}
+
+func effectiveRemoteWorkerExecutionGeneration(test *ManagedTest) uint64 {
+	if test == nil {
+		return 0
+	}
+	if test.durableExecutionGeneration > 0 {
+		return test.durableExecutionGeneration
+	}
+	return test.executionGeneration
+}
+
+func (tr *TestRunner) canPrimaryReclaimOrphanedWorkerPreExecutionLocked(test *ManagedTest) bool {
+	if tr == nil || !tr.scaleOutEnabled || tr.runnerExecutionSlot() != 0 || test == nil {
+		return false
+	}
+	if test.executionSlot < 1 || managedTestEffectivePlacementState(test) != "in_window" {
+		return false
+	}
+	if test.StartedAt != nil || test.cancel != nil || test.executionCtx != nil {
+		return false
+	}
+	status := strings.ToUpper(strings.TrimSpace(test.Status))
+	return status == "SHAKEOUT" || status == "INITIALIZING"
 }
 
 func effectiveOwnerSlotForPlacement(placementState, status string, executionSlot int) int {
@@ -2867,7 +2935,8 @@ func managedTestExclusivelyOwnedBySlot(test *ManagedTest, ownSlot int) bool {
 	if managedTestEffectiveOwnerSlot(test) != ownSlot {
 		return false
 	}
-	if ownSlot == 0 && managedTestEffectivePlacementState(test) == "granted" && test.grantSlot != 0 {
+	effPS := managedTestEffectivePlacementState(test)
+	if ownSlot == 0 && (test.executionSlot != 0 || effPS == "bound_idle" || (effPS == "granted" && test.grantSlot != 0)) {
 		return false
 	}
 	return true
@@ -2880,7 +2949,8 @@ func recordExclusivelyOwnedBySlot(record *storage.TestRecord, ownSlot int) bool 
 	if recordEffectiveOwnerSlot(record) != ownSlot {
 		return false
 	}
-	if ownSlot == 0 && recordEffectivePlacementState(record) == "granted" && record.GrantSlot != 0 {
+	effPS := recordEffectivePlacementState(record)
+	if ownSlot == 0 && (record.ExecutionSlot != 0 || effPS == "bound_idle" || (effPS == "granted" && record.GrantSlot != 0)) {
 		return false
 	}
 	return true
@@ -3037,13 +3107,38 @@ func activeAndRampFloorVUsersLocked(test *ManagedTest) int {
 	return floor
 }
 
+// refreshForeignSlotProjectionIfNeeded syncs tr.tests[id] from durable
+// storage when the cached entry is missing or belongs to another controller slot,
+// preventing stale Primary mirrors from triggering wrong-slot or live checks on
+// runs that already completed on a worker.
+func (tr *TestRunner) refreshForeignSlotProjectionIfNeeded(id string) string {
+	if tr == nil {
+		return id
+	}
+	tr.mu.RLock()
+	resolvedID := tr.resolveRefKeyLocked(id)
+	cur := tr.tests[resolvedID]
+	ownSlot := tr.runnerExecutionSlot()
+	needRefresh := tr.leadership != nil && tr.testStore != nil &&
+		(cur == nil ||
+			managedTestEffectiveOwnerSlot(cur) != ownSlot ||
+			cur.executionSlot != ownSlot ||
+			(managedTestEffectivePlacementState(cur) == "granted" && cur.grantSlot != ownSlot && cur.grantOwnerID != "" && cur.grantGeneration > 0))
+	tr.mu.RUnlock()
+	if needRefresh {
+		tr.refreshTestProjectionFromStore(resolvedID)
+	}
+	return resolvedID
+}
+
 func (tr *TestRunner) checkTestExecutionSlot(id string) error {
 	if tr == nil || tr.leadership == nil {
 		return nil
 	}
+	resolvedID := tr.refreshForeignSlotProjectionIfNeeded(id)
 	ownSlot := tr.runnerExecutionSlot()
 	tr.mu.RLock()
-	resolvedID := tr.resolveRefKeyLocked(id)
+	resolvedID = tr.resolveRefKeyLocked(resolvedID)
 	test := tr.tests[resolvedID]
 	if test != nil {
 		slot := managedTestEffectiveOwnerSlot(test)
@@ -3097,8 +3192,11 @@ func (tr *TestRunner) claimTestExecutionFence(test *ManagedTest) error {
 // term happens to be current after a same-process leadership reacquisition.
 // Callers that use this for a start transition must hold tr.mu.
 func (tr *TestRunner) claimTestExecutionFenceWithTerm(test *ManagedTest, term executionLeaseTerm) error {
-	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
-		return err
+	reclaimingWorker := tr.canPrimaryReclaimOrphanedWorkerPreExecutionLocked(test)
+	if !reclaimingWorker {
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			return err
+		}
 	}
 	if tr == nil || test == nil || !tr.durableExecutionFence {
 		return nil
@@ -3106,7 +3204,7 @@ func (tr *TestRunner) claimTestExecutionFenceWithTerm(test *ManagedTest, term ex
 	if !tr.executionLeaseTermLocallyCurrent(term) {
 		return errNotExecutionLeader
 	}
-	if test.executionFence != "" && test.executionFence != term.ownerID {
+	if test.executionFence != "" && test.executionFence != term.ownerID && !reclaimingWorker {
 		return errNotExecutionLeader
 	}
 	test.executionFence = term.ownerID
@@ -3495,6 +3593,7 @@ type StartTestOptions struct {
 	OverrideCapacityShortfall    bool `json:"override_capacity_shortfall,omitempty"`
 	OverrideScriptShakeoutError  bool `json:"override_script_shakeout_failure,omitempty"`
 	SkipLaunchWindowPreflight    bool `json:"-"`
+	excludeScheduleID            string
 	// deferPostShakeoutRecoveryEnqueue lets recurring schedules durably publish
 	// their occurrence and parent-schedule projections before the shared
 	// recovery coordinator is allowed to launch the prepared run.
@@ -3524,11 +3623,25 @@ type GrantStartOptionsSnapshot struct {
 	SkipLaunchWindowPreflight   bool   `json:"skip_launch_window_preflight,omitempty"`
 }
 
+type LastGrantOutcomeSnapshot struct {
+	GrantID              string            `json:"grant_id,omitempty"`
+	OutcomeStatus        string            `json:"outcome_status,omitempty"`
+	ErrorCode            string            `json:"error_code,omitempty"`
+	ErrorMessage         string            `json:"error_message,omitempty"`
+	DeferToPendingReason string            `json:"defer_to_pending_reason,omitempty"`
+	BlockingConflicts    []LaunchConflict  `json:"blocking_conflicts,omitempty"`
+	CapacityAdvisory     *CapacityAdvisory `json:"capacity_advisory,omitempty"`
+	OverrideAvailable    bool              `json:"override_available,omitempty"`
+	CancelAvailable      bool              `json:"cancel_available,omitempty"`
+}
+
 type QueuedStartAuthorization struct {
 	CapacityShortfall  *CapacityShortfallStartAuthorization `json:"capacity_shortfall,omitempty"`
 	ScriptShakeout     *ScriptShakeoutStartAuthorization    `json:"script_shakeout,omitempty"`
 	ScriptShakeoutPass *ScriptShakeoutPassEvidence          `json:"script_shakeout_pass,omitempty"`
 	GrantStartOptions  *GrantStartOptionsSnapshot           `json:"grant_start_options,omitempty"`
+	LastGrantOutcome   *LastGrantOutcomeSnapshot            `json:"last_grant_outcome,omitempty"`
+	PendingReason      string                               `json:"pending_reason,omitempty"`
 }
 
 type CapacityShortfallStartAuthorization struct {
@@ -3616,6 +3729,8 @@ type pendingScriptShakeoutOutcome struct {
 	PassStatus            string
 	PendingSince          *time.Time
 	PendingReason         string
+	LastGrantOutcome      *LastGrantOutcomeSnapshot
+	ReleaseSlotPlacement  bool
 	// VerificationPending means the externally visible one-shot actions have
 	// completed successfully, but the controller could not re-read the exact
 	// executable-input fingerprint after those actions. The outcome remains

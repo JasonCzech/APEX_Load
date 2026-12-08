@@ -19,6 +19,117 @@ const DEFAULT_CONTROLLER_SCALING: DashboardControllerScalingSettings = {
   scale_in_cooldown_seconds: 300,
 }
 
+const MAX_CONTROLLER_CAPACITY_UNIT = 1_000_000
+
+interface ScalingFormDraft {
+  maxSlots: string
+  standbys: string
+  placementThreshold: string
+  scaleOutThreshold: string
+  releaseHysteresis: string
+  maxStreamsPerSlot: string
+  maxSessionsPerSlot: string
+  scaleOutCooldownSeconds: string
+  scaleInCooldownSeconds: string
+}
+
+function scalingDraftFromSettings(cs?: DashboardControllerScalingSettings): ScalingFormDraft {
+  const merged = { ...DEFAULT_CONTROLLER_SCALING, ...cs }
+  return {
+    maxSlots: merged.max_slots ? String(merged.max_slots) : '',
+    standbys: merged.standbys !== undefined && merged.standbys !== null ? String(merged.standbys) : '',
+    placementThreshold: String(merged.placement_threshold),
+    scaleOutThreshold: String(merged.scale_out_threshold),
+    releaseHysteresis: String(merged.release_hysteresis),
+    maxStreamsPerSlot: String(merged.max_active_metric_streams_per_slot),
+    maxSessionsPerSlot: String(merged.max_hosted_sessions_per_slot),
+    scaleOutCooldownSeconds: String(merged.scale_out_cooldown_seconds),
+    scaleInCooldownSeconds: String(merged.scale_in_cooldown_seconds),
+  }
+}
+
+function parseFiniteNumber(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (trimmed === '') return null
+  const value = Number(trimmed)
+  return Number.isFinite(value) ? value : null
+}
+
+function validateAndBuildScalingPayload(draft: ScalingFormDraft): { payload?: DashboardControllerScalingSettings; error?: string } {
+  const placementThreshold = parseFiniteNumber(draft.placementThreshold)
+  if (placementThreshold === null || !(placementThreshold > 0 && placementThreshold <= 1)) {
+    return { error: 'Placement threshold must be > 0 and <= 1.' }
+  }
+  const scaleOutThreshold = parseFiniteNumber(draft.scaleOutThreshold)
+  if (scaleOutThreshold === null || !(scaleOutThreshold >= placementThreshold && scaleOutThreshold <= 1)) {
+    return { error: 'Scale-out threshold must be >= placement threshold and <= 1.' }
+  }
+  const releaseHysteresis = parseFiniteNumber(draft.releaseHysteresis)
+  if (releaseHysteresis === null || !(releaseHysteresis >= 0.01 && releaseHysteresis < placementThreshold)) {
+    return { error: 'Release hysteresis must be >= 0.01 and < placement threshold.' }
+  }
+  const maxStreamsPerSlot = parseFiniteNumber(draft.maxStreamsPerSlot)
+  if (
+    maxStreamsPerSlot === null ||
+    !Number.isInteger(maxStreamsPerSlot) ||
+    maxStreamsPerSlot < 1 ||
+    maxStreamsPerSlot > MAX_CONTROLLER_CAPACITY_UNIT
+  ) {
+    return { error: `Max metric streams per slot must be an integer between 1 and ${MAX_CONTROLLER_CAPACITY_UNIT}.` }
+  }
+  const maxSessionsPerSlot = parseFiniteNumber(draft.maxSessionsPerSlot)
+  if (
+    maxSessionsPerSlot === null ||
+    !Number.isInteger(maxSessionsPerSlot) ||
+    maxSessionsPerSlot < 1 ||
+    maxSessionsPerSlot > MAX_CONTROLLER_CAPACITY_UNIT
+  ) {
+    return { error: `Max hosted sessions per slot must be an integer between 1 and ${MAX_CONTROLLER_CAPACITY_UNIT}.` }
+  }
+  const scaleOutCooldownSeconds = parseFiniteNumber(draft.scaleOutCooldownSeconds)
+  if (
+    scaleOutCooldownSeconds === null ||
+    !Number.isInteger(scaleOutCooldownSeconds) ||
+    scaleOutCooldownSeconds < 0 ||
+    scaleOutCooldownSeconds > 86400
+  ) {
+    return { error: 'Scale-out cooldown must be an integer between 0 and 86400 seconds.' }
+  }
+  const scaleInCooldownSeconds = parseFiniteNumber(draft.scaleInCooldownSeconds)
+  if (
+    scaleInCooldownSeconds === null ||
+    !Number.isInteger(scaleInCooldownSeconds) ||
+    scaleInCooldownSeconds < 0 ||
+    scaleInCooldownSeconds > 86400
+  ) {
+    return { error: 'Scale-in cooldown must be an integer between 0 and 86400 seconds.' }
+  }
+  const payload: DashboardControllerScalingSettings = {
+    placement_threshold: placementThreshold,
+    scale_out_threshold: scaleOutThreshold,
+    release_hysteresis: releaseHysteresis,
+    max_active_metric_streams_per_slot: maxStreamsPerSlot,
+    max_hosted_sessions_per_slot: maxSessionsPerSlot,
+    scale_out_cooldown_seconds: scaleOutCooldownSeconds,
+    scale_in_cooldown_seconds: scaleInCooldownSeconds,
+  }
+  if (draft.maxSlots.trim() !== '') {
+    const maxSlots = parseFiniteNumber(draft.maxSlots)
+    if (maxSlots === null || !Number.isInteger(maxSlots) || maxSlots < 1 || maxSlots > 64) {
+      return { error: 'Max slots must be an integer between 1 and 64.' }
+    }
+    payload.max_slots = maxSlots
+  }
+  if (draft.standbys.trim() !== '') {
+    const standbys = parseFiniteNumber(draft.standbys)
+    if (standbys === null || !Number.isInteger(standbys) || standbys < 0 || standbys > 64) {
+      return { error: 'Standbys must be an integer between 0 and 64.' }
+    }
+    payload.standbys = standbys
+  }
+  return { payload }
+}
+
 interface ControllersPageProps {
   /** System administrators only; the controller enforces this as well. */
   canManage: boolean
@@ -71,9 +182,8 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
   const [slotActionNotice, setSlotActionNotice] = useState('')
   const [slotActionError, setSlotActionError] = useState('')
   const [loadedSettings, setLoadedSettings] = useState<DashboardSystemSettings | null>(null)
-  const [scalingForm, setScalingForm] = useState<DashboardControllerScalingSettings | null>(null)
-  const [maxSlotsInput, setMaxSlotsInput] = useState('')
-  const [standbysInput, setStandbysInput] = useState('')
+  const [scalingDraft, setScalingDraft] = useState<ScalingFormDraft | null>(null)
+  const [scalingLoadError, setScalingLoadError] = useState('')
   const [savingScaling, setSavingScaling] = useState(false)
   const [scalingNotice, setScalingNotice] = useState('')
   const [scalingError, setScalingError] = useState('')
@@ -84,6 +194,7 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
     const seq = ++requestSeq.current
     setLoading(true)
     setLoadError('')
+    setScalingLoadError('')
     try {
       const response = await getControllerInstances()
       if (seq !== requestSeq.current) return
@@ -94,13 +205,11 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
           if (seq !== requestSeq.current) return
           if (settings) {
             setLoadedSettings(settings)
-            const cs = settings.controller_scaling ?? DEFAULT_CONTROLLER_SCALING
-            setScalingForm({ ...DEFAULT_CONTROLLER_SCALING, ...cs })
-            setMaxSlotsInput(cs.max_slots ? String(cs.max_slots) : '')
-            setStandbysInput(cs.standbys !== undefined && cs.standbys !== null ? String(cs.standbys) : '')
+            setScalingDraft(scalingDraftFromSettings(settings.controller_scaling))
           }
-        } catch {
-          // Optional settings panel does not block live controller table.
+        } catch (error) {
+          if (seq !== requestSeq.current) return
+          setScalingLoadError(errorMessage(error))
         }
       }
     } catch (error) {
@@ -158,27 +267,23 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
 
   const handleSaveScaling = useCallback(async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!scalingForm || !loadedSettings || typeof updateSystemSettings !== 'function') return
+    if (!scalingDraft || !loadedSettings || typeof updateSystemSettings !== 'function') return
+    const { payload, error: validationError } = validateAndBuildScalingPayload(scalingDraft)
+    if (!payload) {
+      setScalingNotice('')
+      setScalingError(validationError ?? 'Invalid controller scaling configuration.')
+      return
+    }
     setSavingScaling(true)
     setScalingNotice('')
     setScalingError('')
     try {
-      const payload: DashboardControllerScalingSettings = { ...scalingForm }
-      if (maxSlotsInput.trim() !== '') {
-        payload.max_slots = Number(maxSlotsInput)
-      } else {
-        delete payload.max_slots
-      }
-      if (standbysInput.trim() !== '') {
-        payload.standbys = Number(standbysInput)
-      } else {
-        delete payload.standbys
-      }
       const saved = await updateSystemSettings({ ...loadedSettings, controller_scaling: payload })
       if (saved) {
         setLoadedSettings(saved)
-        const nextCS = saved.controller_scaling ?? payload
-        setScalingForm({ ...DEFAULT_CONTROLLER_SCALING, ...nextCS })
+        setScalingDraft(scalingDraftFromSettings(saved.controller_scaling ?? payload))
+      } else {
+        setScalingDraft(scalingDraftFromSettings(payload))
       }
       setScalingNotice('Controller scaling policy saved.')
       await refresh()
@@ -187,7 +292,7 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
     } finally {
       setSavingScaling(false)
     }
-  }, [loadedSettings, maxSlotsInput, refresh, scalingForm, standbysInput, updateSystemSettings])
+  }, [loadedSettings, refresh, scalingDraft, updateSystemSettings])
 
   if (!canManage) {
     return (
@@ -300,8 +405,8 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
               {controllers.map(inst => {
                 const slot = inst.execution_slot
                 const isWorker = slot !== null && slot !== undefined && slot >= 1
-                const isDrainingSlot = isWorker && Boolean(
-                  scaleState?.manual_drain_slots?.includes(slot) ||
+                const isManualDraining = isWorker && Boolean(scaleState?.manual_drain_slots?.includes(slot))
+                const isAutoDraining = isWorker && !isManualDraining && Boolean(
                   scaleState?.draining_slots?.includes(slot) ||
                   inst.state === 'draining',
                 )
@@ -318,16 +423,18 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
                     <td>{inst.build_version || '—'}{inst.build_commit ? ` (${inst.build_commit.slice(0, 7)})` : ''}</td>
                     <td>{inst.heartbeat_at ? formatDateTime(inst.heartbeat_at) : '—'}</td>
                     <td>
-                      {isWorker && typeof drainControllerSlot === 'function' && typeof resumeControllerSlot === 'function' ? (
+                      {isWorker && isAutoDraining ? (
+                        <span className="setting-desc">Auto-draining</span>
+                      ) : isWorker && typeof drainControllerSlot === 'function' && typeof resumeControllerSlot === 'function' ? (
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
                           disabled={slotActionBusy === slot}
-                          onClick={() => void handleDrainOrResume(slot, isDrainingSlot)}
+                          onClick={() => void handleDrainOrResume(slot, isManualDraining)}
                         >
                           {slotActionBusy === slot
-                            ? (isDrainingSlot ? 'Resuming…' : 'Draining…')
-                            : (isDrainingSlot ? `Resume slot ${slot}` : `Drain slot ${slot}`)}
+                            ? (isManualDraining ? 'Resuming…' : 'Draining…')
+                            : (isManualDraining ? `Resume slot ${slot}` : `Drain slot ${slot}`)}
                         </button>
                       ) : '—'}
                     </td>
@@ -339,8 +446,14 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
         </div>
       )}
 
-      {scalingForm && typeof updateSystemSettings === 'function' && (
-        <form onSubmit={event => void handleSaveScaling(event)} className="settings-subsection" style={{ marginTop: '1.25rem' }}>
+      {scalingLoadError && (
+        <p className="settings-error-inline" role="alert" style={{ marginTop: '0.75rem' }}>
+          Could not load controller scaling settings: {scalingLoadError}
+        </p>
+      )}
+
+      {scalingDraft && typeof updateSystemSettings === 'function' && (
+        <form noValidate onSubmit={event => void handleSaveScaling(event)} className="settings-subsection" style={{ marginTop: '1.25rem' }}>
           <h3 style={{ marginTop: 0, marginBottom: '0.5rem', fontSize: '0.95rem' }}>Controller autoscaling &amp; capacity thresholds</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.75rem' }}>
             <label className="setting-field">
@@ -350,8 +463,8 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
                 min={1}
                 max={64}
                 placeholder="Default (env)"
-                value={maxSlotsInput}
-                onChange={e => setMaxSlotsInput(e.target.value)}
+                value={scalingDraft.maxSlots}
+                onChange={e => setScalingDraft({ ...scalingDraft, maxSlots: e.target.value })}
               />
             </label>
             <label className="setting-field">
@@ -361,8 +474,8 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
                 min={0}
                 max={64}
                 placeholder="Default (env)"
-                value={standbysInput}
-                onChange={e => setStandbysInput(e.target.value)}
+                value={scalingDraft.standbys}
+                onChange={e => setScalingDraft({ ...scalingDraft, standbys: e.target.value })}
               />
             </label>
             <label className="setting-field">
@@ -372,8 +485,8 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
                 step="0.01"
                 min={0.01}
                 max={1}
-                value={scalingForm.placement_threshold}
-                onChange={e => setScalingForm({ ...scalingForm, placement_threshold: Number(e.target.value) })}
+                value={scalingDraft.placementThreshold}
+                onChange={e => setScalingDraft({ ...scalingDraft, placementThreshold: e.target.value })}
               />
             </label>
             <label className="setting-field">
@@ -383,8 +496,8 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
                 step="0.01"
                 min={0.01}
                 max={1}
-                value={scalingForm.scale_out_threshold}
-                onChange={e => setScalingForm({ ...scalingForm, scale_out_threshold: Number(e.target.value) })}
+                value={scalingDraft.scaleOutThreshold}
+                onChange={e => setScalingDraft({ ...scalingDraft, scaleOutThreshold: e.target.value })}
               />
             </label>
             <label className="setting-field">
@@ -394,8 +507,28 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
                 step="0.01"
                 min={0.01}
                 max={0.99}
-                value={scalingForm.release_hysteresis}
-                onChange={e => setScalingForm({ ...scalingForm, release_hysteresis: Number(e.target.value) })}
+                value={scalingDraft.releaseHysteresis}
+                onChange={e => setScalingDraft({ ...scalingDraft, releaseHysteresis: e.target.value })}
+              />
+            </label>
+            <label className="setting-field">
+              <span>Max metric streams / slot</span>
+              <input
+                type="number"
+                min={1}
+                max={MAX_CONTROLLER_CAPACITY_UNIT}
+                value={scalingDraft.maxStreamsPerSlot}
+                onChange={e => setScalingDraft({ ...scalingDraft, maxStreamsPerSlot: e.target.value })}
+              />
+            </label>
+            <label className="setting-field">
+              <span>Max hosted sessions / slot</span>
+              <input
+                type="number"
+                min={1}
+                max={MAX_CONTROLLER_CAPACITY_UNIT}
+                value={scalingDraft.maxSessionsPerSlot}
+                onChange={e => setScalingDraft({ ...scalingDraft, maxSessionsPerSlot: e.target.value })}
               />
             </label>
             <label className="setting-field">
@@ -404,8 +537,8 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
                 type="number"
                 min={0}
                 max={86400}
-                value={scalingForm.scale_out_cooldown_seconds}
-                onChange={e => setScalingForm({ ...scalingForm, scale_out_cooldown_seconds: Number(e.target.value) })}
+                value={scalingDraft.scaleOutCooldownSeconds}
+                onChange={e => setScalingDraft({ ...scalingDraft, scaleOutCooldownSeconds: e.target.value })}
               />
             </label>
             <label className="setting-field">
@@ -414,8 +547,8 @@ export default function ControllersPage({ canManage }: ControllersPageProps) {
                 type="number"
                 min={0}
                 max={86400}
-                value={scalingForm.scale_in_cooldown_seconds}
-                onChange={e => setScalingForm({ ...scalingForm, scale_in_cooldown_seconds: Number(e.target.value) })}
+                value={scalingDraft.scaleInCooldownSeconds}
+                onChange={e => setScalingDraft({ ...scalingDraft, scaleInCooldownSeconds: e.target.value })}
               />
             </label>
           </div>

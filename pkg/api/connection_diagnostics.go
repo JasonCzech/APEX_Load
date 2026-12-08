@@ -20,7 +20,7 @@ func (s *Server) handleConnectionTest(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &input) {
 		return
 	}
-	settings := s.runner.GetSystemSettings()
+	settings := s.runner.GetSystemSettingsDurable()
 	if input.ExpectedRevision == "" || input.ExpectedRevision != systemSettingsRevision(settings) {
 		writeError(w, 409, "Reload and review the saved connection before testing")
 		return

@@ -799,6 +799,8 @@ func writeStopError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errRunAdoptionHoldStopRetry):
 		writeRunStopRecordRetry(w, "", err)
+	case errors.Is(err, errStartAdmissionEvidenceStale):
+		writeScaleOutUnavailable(w, true, "test_lifecycle_transition_in_progress", 1, err.Error())
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
 	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):
@@ -1513,6 +1515,9 @@ func (s *Server) handleGetScript(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleValidateScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	script, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -1522,31 +1527,37 @@ func (s *Server) handleValidateScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate the durable revision when the store keeps one, and name it, so
-	// the result binds to the exact stored document it describes.
-	// Without one (no revision store, a failed read, a moved script) the
-	// response names no revision and the editor validates its baseline as a
-	// draft instead.
+	// Validate the durable revision when the store keeps one, and fail closed if
+	// the script was deleted or reassigned across projects after the cache read.
 	durable, found, err := s.runner.GetScriptAuthoringDurable(id)
-	if err != nil {
-		slog.Warn("durable script read for validation failed", "script_id", id, "error", err)
-	}
-	if err == nil && found && durable != nil && durable.Script != nil &&
-		durable.ID == script.ID && durable.ProjectID == script.ProjectID && durable.ContentRevision != "" {
-		binding := s.runner.secretBindingForScript(durable.Script)
+	if errors.Is(err, errScriptAuthoringUnsupported) {
+		binding := s.runner.secretBindingForScript(script.Script)
 		resolver := s.runner.secretResolverForBinding(binding)
-		response := buildScriptValidationResponse(id, durable.Script, resolver)
-		response.ValidatedContentRevision = durable.ContentRevision
-		s.applyLinkedDataPoolReplayReadiness(&response, durable.Script)
-		s.attachValidationContext(r, &response, durable.ProjectID, durable.Script, binding, resolver)
+		response := buildScriptValidationResponse(id, script.Script, resolver)
+		s.applyLinkedDataPoolReplayReadiness(&response, script.Script)
+		s.attachValidationContext(r, &response, script.ProjectID, script.Script, binding, resolver)
 		writeJSON(w, http.StatusOK, response)
 		return
 	}
-	binding := s.runner.secretBindingForScript(script.Script)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, storage.ErrScriptAuthoringNotFound) {
+			writeError(w, http.StatusNotFound, "script not found")
+			return
+		}
+		slog.Warn("durable script read for validation failed", "script_id", id, "error", err)
+		writeError(w, http.StatusServiceUnavailable, "script is temporarily unavailable")
+		return
+	}
+	if !found || durable == nil || durable.Script == nil || durable.ID != script.ID || normalizeProjectID(durable.ProjectID) != normalizeProjectID(script.ProjectID) {
+		writeError(w, http.StatusNotFound, "script not found")
+		return
+	}
+	binding := s.runner.secretBindingForScript(durable.Script)
 	resolver := s.runner.secretResolverForBinding(binding)
-	response := buildScriptValidationResponse(id, script.Script, resolver)
-	s.applyLinkedDataPoolReplayReadiness(&response, script.Script)
-	s.attachValidationContext(r, &response, script.ProjectID, script.Script, binding, resolver)
+	response := buildScriptValidationResponse(id, durable.Script, resolver)
+	response.ValidatedContentRevision = durable.ContentRevision
+	s.applyLinkedDataPoolReplayReadiness(&response, durable.Script)
+	s.attachValidationContext(r, &response, durable.ProjectID, durable.Script, binding, resolver)
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -1720,6 +1731,7 @@ func (s *Server) storedImportDraftForValidation(r *http.Request, scoped *dsl.Scr
 	if id == "" || s.runner == nil {
 		return nil, false
 	}
+	s.runner.refreshScriptsForHARead(true)
 	stored, ok := s.runner.GetScript(id)
 	if !ok || stored == nil || stored.Script == nil || !isCredentialPreservingImport(stored.Script) ||
 		normalizeProjectID(stored.ProjectID) != normalizeProjectID(scoped.ProjectID) ||
@@ -1808,6 +1820,9 @@ func (s *Server) draftForSecretBinding(script *dsl.Script) (*dsl.Script, error) 
 
 func (s *Server) handleMoveScript(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.runner != nil {
+		s.runner.refreshScriptsForHARead(true)
+	}
 	stored, ok := s.runner.GetScript(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "script not found")
@@ -2484,14 +2499,13 @@ func writeSystemSettingsResponse(w http.ResponseWriter, status int, settings Sys
 	writeJSON(w, status, response)
 }
 
-func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+func (s *Server) prepareScopedWSAuth(w http.ResponseWriter, r *http.Request, projectID string) (func(context.Context, string, bool, bool) bool, bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), defaultCacheWriteTimeout)
 	defer cancel()
 	release, err := s.acquireDebugWSAuth(ctx)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "websocket authorization unavailable")
-		return
+		return nil, false
 	}
 	bounded := s.websocketSupportsBoundedAuth()
 	var authorize func(context.Context, string, bool, bool) bool
@@ -2510,7 +2524,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case authorize = <-result:
 		case <-ctx.Done():
 			writeError(w, http.StatusServiceUnavailable, "websocket authorization unavailable")
-			return
+			return nil, false
 		}
 	}
 	// Refuse the upgrade if the provider or project grant changed since the
@@ -2521,13 +2535,28 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	if ctx.Err() != nil {
 		writeError(w, http.StatusServiceUnavailable, "websocket authorization unavailable")
-		return
+		return nil, false
 	}
 	if !allowed {
 		writeError(w, http.StatusForbidden, "websocket authorization changed")
+		return nil, false
+	}
+	return authorize, true
+}
+
+func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	authorize, ok := s.prepareScopedWSAuth(w, r, projectID)
+	if !ok {
 		return
 	}
-	s.hub.serveProjectWS(w, r, projectID, func() bool { return authorize(context.Background(), projectID, false, false) }, nil, s.websocketDeliveryAuthorizer(r, projectID, authorize))
+	fanoutBacked := s.scaleOutEnabled || (s.haExecution && !s.runner.holdsExecutionLeadership())
+	if fanoutBacked && s.remoteFanoutConfigured() && !s.fanoutSubscribed.Load() {
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusServiceUnavailable, "live event fan-out is temporarily unavailable")
+		return
+	}
+	s.hub.serveProjectWSWithFanout(w, r, projectID, fanoutBacked, func() bool { return authorize(context.Background(), projectID, false, false) }, nil, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }
 
 func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
@@ -2538,8 +2567,25 @@ func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := normalizeProjectID(test.ProjectID)
-	authorize := s.websocketBoundedScopedAuthorizer(r)
-	s.hub.serveTestWS(w, r, id, projectID, func() bool {
+	authorize, ok := s.prepareScopedWSAuth(w, r, projectID)
+	if !ok {
+		return
+	}
+	fanoutBacked := (s.scaleOutEnabled && (!s.runner.holdsExecutionLeadership() || managedTestEffectiveOwnerSlot(test) != s.runner.runnerExecutionSlot())) ||
+		(s.haExecution && !s.runner.holdsExecutionLeadership())
+	if fanoutBacked && s.remoteFanoutConfigured() && !s.fanoutSubscribed.Load() {
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusServiceUnavailable, "live event fan-out is temporarily unavailable")
+		return
+	}
+	var fanoutNeeded func() bool
+	if s.scaleOutEnabled {
+		testID := test.ID
+		fanoutNeeded = func() bool {
+			return s.runner.testStreamRequiresFanout(testID)
+		}
+	}
+	s.hub.serveTestWSWithDynamicFanout(w, r, test.ID, projectID, fanoutBacked, fanoutNeeded, func() bool {
 		return authorize(context.Background(), projectID, false, false)
 	}, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }
@@ -2779,7 +2825,7 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 		if isTerminalTestStatus(test.Status) {
 			// A finished run is answered from its archive; drop any
 			// provisional evaluation held for it.
-			s.runner.metricSLALive().evict(id)
+			s.runner.metricSLALive().evict(test.ID)
 			manifest, err := s.runner.GetRunArchiveManifest(id)
 			if err == nil {
 				s.writeArchivedSLAReport(w, id, manifest)
@@ -2789,7 +2835,7 @@ func (s *Server) handleGetTestSLAStatus(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 		}
-		metricSLAs, frozen := metricSLAStatusForTest(test, s.runner.GetSystemSettings())
+		metricSLAs, frozen := metricSLAStatusForTest(test, s.runner.GetSystemSettingsDurable())
 		var metricResults []analysis.MetricSLAResult
 		var provisional *runcontract.MetricSLAProvisional
 		if frozen && !isTerminalTestStatus(test.Status) {

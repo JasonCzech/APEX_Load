@@ -139,7 +139,7 @@
           "additionalProperties": false,
           "properties": {
             "enabled": { "type": "boolean" },
-            "maxSlots": { "type": "integer", "minimum": 1, "maximum": 64 },
+            "maxSlots": { "type": ["integer", "null"], "minimum": 1, "maximum": 64 },
             "standbys": { "type": "integer", "minimum": 0, "maximum": 64 },
             "autoscaling": {
               "type": "object",
@@ -165,7 +165,28 @@
               "maxLength": 253,
               "pattern": "^[A-Za-z0-9._-]+$"
             },
-            "peerScheme": { "enum": ["", "http", "https"] }
+            "peerScheme": { "enum": ["", "http", "https"] },
+            "peerCASecretName": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$"
+            },
+            "peerCASecretKey": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253,
+              "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            "peerTLSSecretName": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$"
+            },
+            "peerTLSServerName": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[^\\s\\x00-\\x1F\\x7F:/\\\\@]+$"
+            }
           }
         }
       }

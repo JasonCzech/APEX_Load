@@ -48,6 +48,9 @@ func (s *Server) activitySnapshot(kind, id string) (activitySnapshot, bool) {
 	var object any
 	switch kind {
 	case "script":
+		if s.runner != nil {
+			s.runner.refreshScriptsForHARead(true)
+		}
 		obj, ok := s.runner.GetScript(id)
 		if !ok {
 			return v, false
@@ -58,6 +61,9 @@ func (s *Server) activitySnapshot(kind, id string) (activitySnapshot, bool) {
 		v.incarnation = obj.CreatedAt
 		object = obj.Script
 	case "scenario":
+		if s.runner != nil {
+			s.runner.refreshScenariosForHARead(true)
+		}
 		obj, ok := s.runner.GetScenario(id)
 		if !ok {
 			return v, false

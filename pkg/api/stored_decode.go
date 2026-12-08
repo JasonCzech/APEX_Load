@@ -317,8 +317,18 @@ func decodeStoredInitialProvenance(value any) *RunArchiveProvenance {
 	return &masked
 }
 
+func isEmptyQueuedStartAuthorization(authorization *QueuedStartAuthorization) bool {
+	return authorization == nil ||
+		(authorization.CapacityShortfall == nil &&
+			authorization.ScriptShakeout == nil &&
+			authorization.ScriptShakeoutPass == nil &&
+			authorization.GrantStartOptions == nil &&
+			authorization.LastGrantOutcome == nil &&
+			strings.TrimSpace(authorization.PendingReason) == "")
+}
+
 func startAuthorizationForStorage(authorization *QueuedStartAuthorization) any {
-	if authorization == nil {
+	if isEmptyQueuedStartAuthorization(authorization) {
 		return nil
 	}
 	return cloneQueuedStartAuthorization(authorization)
@@ -336,7 +346,7 @@ func decodeStoredStartAuthorization(value any) *QueuedStartAuthorization {
 	if err := json.Unmarshal(data, &authorization); err != nil {
 		return nil
 	}
-	if authorization.CapacityShortfall == nil && authorization.ScriptShakeout == nil && authorization.ScriptShakeoutPass == nil {
+	if isEmptyQueuedStartAuthorization(&authorization) {
 		return nil
 	}
 	return cloneQueuedStartAuthorization(&authorization)
@@ -362,6 +372,12 @@ func cloneQueuedStartAuthorization(authorization *QueuedStartAuthorization) *Que
 	if authorization.GrantStartOptions != nil {
 		grantOpts := *authorization.GrantStartOptions
 		cloned.GrantStartOptions = &grantOpts
+	}
+	if authorization.LastGrantOutcome != nil {
+		lastOutcome := *authorization.LastGrantOutcome
+		lastOutcome.BlockingConflicts = append([]LaunchConflict(nil), authorization.LastGrantOutcome.BlockingConflicts...)
+		lastOutcome.CapacityAdvisory = cloneCapacityAdvisory(authorization.LastGrantOutcome.CapacityAdvisory)
+		cloned.LastGrantOutcome = &lastOutcome
 	}
 	return &cloned
 }

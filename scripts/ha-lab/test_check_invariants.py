@@ -769,6 +769,349 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual([i["id"] for i in result["invariants"][:2]], ["ENV", "RUN"])
         self.assertEqual(result["result"], "FAIL")
 
+    # --- Scale-out (S1..S10, slot-aware I2/I3/I13) -------------------------------
+    @staticmethod
+    def scaleout_sample(t, slot0_leader=1, slot0_gen=1, slot1_leader=2, slot1_gen=1, *,
+                        internal_probe=None, tests=None, scale_state=None, metrics=None,
+                        generators=None, slot_leases_override=None):
+        rec = sample(t, slot0_leader, slot0_gen, metrics=metrics)
+        for name, c in rec["controllers"].items():
+            idx = int(name.rsplit("-", 1)[1])
+            c["internal_probe"] = (internal_probe or {}).get(idx, 401)
+            c["internal_probe_at"] = t
+        if generators is not None:
+            rec["generators"] = generators
+        else:
+            rec["generators"] = {
+                "generator-1": {"generation": slot0_gen, "owner": OWNER[slot0_leader], "holder": f"controller-{slot0_leader}"},
+                "generator-2": {"generation": slot1_gen, "owner": OWNER[slot1_leader], "holder": f"controller-{slot1_leader}"},
+            }
+        slot_leases = slot_leases_override if slot_leases_override is not None else [
+            {"name": "controller-execution-leader", "slot": 0, "owner": OWNER[slot0_leader], "holder": f"controller-{slot0_leader}", "generation": slot0_gen, "expires_in": 25.0},
+            {"name": "controller-execution-slot-1", "slot": 1, "owner": OWNER[slot1_leader], "holder": f"controller-{slot1_leader}", "generation": slot1_gen, "expires_in": 25.0},
+        ]
+        rec["scaleout"] = {
+            "at": t,
+            "slot_leases": slot_leases,
+            "scale_state": scale_state or {"desired_slots": 2, "draining_slots": "[]", "retired_slots": "[]", "retiring_instance_id": ""},
+            "tests": tests or [],
+        }
+        return rec
+
+    def test_scaleout_healthy_multi_slot_passes(self):
+        timeline = [
+            self.scaleout_sample(T0 + s, tests=[{"id": "run-worker-1", "slot": 1, "placement_state": "in_window", "status": "RUNNING"}])
+            for s in range(0, 30)
+        ]
+        db = {
+            "tests": [["run-worker-1", "COMPLETE", "1", "0"]],
+            "tests_scaleout": [["run-worker-1", "1", "in_window", "1", OWNER[2], "1", "1", "COMPLETE", "1"]],
+            "test_quota_reservations": [["0"]],
+            "pod_capacity_reservations": [["0"]],
+            "replay_session_leases": [["0"]],
+        }
+        verdicts, result = self.verdicts(
+            timeline=timeline,
+            expect={"scaleout": True, "terminal": ["COMPLETE"], "watched_slot": 1, "generator_slots": {"generator-1": 0, "generator-2": 1}},
+            target=load_series(80, 0, 30),
+            final_test={"status": "COMPLETE", "execution_slot": 1},
+            report=self.REPORT.format(count=2400, extra=""),
+            database=db,
+        )
+        self.assertEqual(result["result"], "PASS")
+        for sid in ("S1", "S2", "S3", "S4", "S5", "S7", "S8", "S10", "I2", "I3"):
+            self.assertEqual(verdicts[sid]["status"], "PASS", f"{sid}: {verdicts[sid]}")
+
+    def test_scaleout_slot_flip_and_dual_slot_generator_fail(self):
+        timeline = [
+            self.scaleout_sample(T0 + s, tests=[{"id": "run-1", "slot": 1, "placement_state": "in_window", "status": "RUNNING"}])
+            for s in range(0, 10)
+        ] + [
+            self.scaleout_sample(
+                T0 + 10,
+                tests=[{"id": "run-1", "slot": 2, "placement_state": "in_window", "status": "RUNNING"}],
+                generators={
+                    "generator-1": {"generation": 1, "owner": OWNER[1], "holder": "controller-1"},
+                    "generator-2": {"generation": 1, "owner": OWNER[1], "holder": "controller-1"},
+                },
+            )
+        ]
+        verdicts, result = self.verdicts(
+            timeline=timeline,
+            expect={"scaleout": True, "terminal": ["COMPLETE"]},
+            final_test={"status": "COMPLETE", "execution_slot": 1},
+            database={"tests": [["run-1", "COMPLETE", "1", "0"]]},
+        )
+        self.assertEqual(result["result"], "FAIL")
+        self.assertEqual(verdicts["S2"]["status"], "FAIL")
+        self.assertEqual(verdicts["S3"]["status"], "FAIL")
+
+    def test_scaleout_retiring_holding_slot_and_unauthenticated_internal_fail(self):
+        timeline = [
+            self.scaleout_sample(
+                T0 + s,
+                internal_probe={2: 200},
+                scale_state={"desired_slots": 1, "draining_slots": "[]", "retired_slots": "[1]", "retiring_instance_id": "controller-2"},
+                tests=[{"id": "run-retired", "slot": 1, "placement_state": "in_window", "status": "RUNNING"}],
+            )
+            for s in range(0, 5)
+        ]
+        verdicts, _ = self.verdicts(timeline=timeline, expect={"scaleout": True, "forbidden_slot0_controller": "controller-3"})
+        self.assertEqual(verdicts["S7"]["status"], "FAIL")
+        self.assertEqual(verdicts["S8"]["status"], "FAIL")
+        self.assertEqual(verdicts["I3"]["status"], "FAIL")
+
+        self.dir = self.dir.with_name("rep-2")
+        bad_legacy = [
+            self.scaleout_sample(
+                T0 + s,
+                slot0_leader=3,
+                slot0_gen=2,
+            )
+            for s in range(0, 5)
+        ]
+        verdicts2, _ = self.verdicts(timeline=bad_legacy, expect={"scaleout": True, "forbidden_slot0_controller": "controller-3"})
+        self.assertEqual(verdicts2["S10"]["status"], "FAIL")
+
+    def test_phased_controller_liveness_and_legacy_404_internal_probe(self):
+        # Before controller-3 container exists in Docker, its absent health poll is ignored by I11;
+        # once present in containers, failing health for >= 10s fails I11.
+        before_created = []
+        for s in range(0, 15):
+            rec = self.scaleout_sample(T0 + s)
+            rec["controllers"]["controller-3"]["health"] = 0
+            rec["controllers"]["controller-3"]["internal_probe"] = 404
+            del rec["containers"]["controller-3"]
+            before_created.append(rec)
+        after_created = [self.scaleout_sample(T0 + s, internal_probe={3: 404}) for s in range(15, 25)]
+        verdicts_ok, _ = self.verdicts(timeline=before_created + after_created, expect={"scaleout": True, "forbidden_slot0_controller": "controller-3"})
+        self.assertEqual(verdicts_ok["I11"]["status"], "PASS")
+        self.assertEqual(verdicts_ok["I3"]["status"], "PASS")
+
+        self.dir = self.dir.with_name("rep-phased-fail")
+        failed_after = [sample(T0 + s, 1, 1, health={3: 0}) for s in range(0, 12)]
+        verdicts_fail, _ = self.verdicts(timeline=failed_after)
+        self.assertEqual(verdicts_fail["I11"]["status"], "FAIL")
+
+    def test_phase5_retiring_uuid_s12_s23_s5_s6_s9_and_worker_takeover(self):
+        # Rev4-H3: retiring_instance_id with <pod>/<uuid> suffix still matches PostgreSQL holder/owner.
+        timeline_h3 = [
+            self.scaleout_sample(
+                T0 + s,
+                scale_state={"desired_slots": 1, "draining_slots": "[]", "retired_slots": "[]",
+                             "retiring_instance_id": f"{OWNER[2]}"},
+            )
+            for s in range(0, 5)
+        ]
+        verdicts_h3, _ = self.verdicts(timeline=timeline_h3, expect={"scaleout": True})
+        self.assertEqual(verdicts_h3["S7"]["status"], "FAIL")
+
+        # Rev4-C1: S12 slot0_lease_with_legacy_running must have expires_in <= 0.
+        self.dir = self.dir.with_name("rep-s12-unexpired")
+        rep_c1 = write_rep(
+            self.dir,
+            timeline=[self.scaleout_sample(T0 + s) for s in range(0, 5)],
+            expect={"scaleout": True, "forbidden_slot0_controller": "controller-3"},
+        )
+        meta_c1 = json.loads((rep_c1 / "meta.json").read_text())
+        meta_c1["notes"] = {"slot0_lease_with_legacy_running": {"owner": OWNER[1], "expires_in": 6.5}}
+        (rep_c1 / "meta.json").write_text(json.dumps(meta_c1))
+        verdicts_c1 = {v["id"]: v for v in ci.check_rep(rep_c1)["invariants"]}
+        self.assertEqual(verdicts_c1["S10"]["status"], "FAIL")
+
+        meta_c1["notes"] = {"slot0_lease_with_legacy_running": {"owner": OWNER[1], "expires_in": -2.5}}
+        (rep_c1 / "meta.json").write_text(json.dumps(meta_c1))
+        verdicts_c1_ok = {v["id"]: v for v in ci.check_rep(rep_c1)["invariants"]}
+        self.assertEqual(verdicts_c1_ok["S10"]["status"], "PASS")
+
+        # Rev4-C2: S23 scale* returning 409 fails S4; valid concurrent resolution passes S4.
+        self.dir = self.dir.with_name("rep-s23-409")
+        rep_c2 = write_rep(self.dir, timeline=[self.scaleout_sample(T0 + s) for s in range(0, 5)], expect={"scaleout": True})
+        meta_c2 = json.loads((rep_c2 / "meta.json").read_text())
+        meta_c2["notes"] = {"s23_quota_race": {"results": {"scale1": 409, "scale2": 409, "start3": 200}, "committed_vusers": 20}}
+        (rep_c2 / "meta.json").write_text(json.dumps(meta_c2))
+        verdicts_c2 = {v["id"]: v for v in ci.check_rep(rep_c2)["invariants"]}
+        self.assertEqual(verdicts_c2["S4"]["status"], "FAIL")
+
+        meta_c2["notes"] = {"s23_quota_race": {"results": {"scale1": 200, "scale2": 400, "start3": 200}, "committed_vusers": 30}}
+        (rep_c2 / "meta.json").write_text(json.dumps(meta_c2))
+        verdicts_c2_ok = {v["id"]: v for v in ci.check_rep(rep_c2)["invariants"]}
+        self.assertEqual(verdicts_c2_ok["S4"]["status"], "PASS")
+
+        # Rev4-H4: S5 detects execution_generation regression; S6 detects disturbed healthy-slot extra test; S9 checks S15 disable cycle.
+        self.dir = self.dir.with_name("rep-s5-s6-s9")
+        tl_h4 = [
+            self.scaleout_sample(T0 + 0, tests=[{"id": "run-1", "slot": 1, "placement_state": "in_window", "execution_generation": 4}]),
+            self.scaleout_sample(T0 + 1, tests=[{"id": "run-1", "slot": 1, "placement_state": "in_window", "execution_generation": 2}]),
+        ]
+        rep_h4 = write_rep(
+            self.dir,
+            timeline=tl_h4,
+            expect={"scaleout": True, "leader_loss": True, "watched_slot": 1, "s9_baseline_verified": True},
+        )
+        (rep_h4 / "raw" / "test-healthy-0.json").write_text(json.dumps({"id": "healthy-0", "execution_slot": 0, "status": "FAILED"}))
+        verdicts_h4 = {v["id"]: v for v in ci.check_rep(rep_h4)["invariants"]}
+        self.assertEqual(verdicts_h4["S5"]["status"], "FAIL")
+        self.assertEqual(verdicts_h4["S6"]["status"], "FAIL")
+        self.assertEqual(verdicts_h4["S9"]["status"], "FAIL")
+
+        # Rev4-M11 & M12: worker observed_takeover is non-negative and multi-test I6 sums report + report-<extra>.
+        self.dir = self.dir.with_name("rep-m11-m12")
+        tl_m11 = [self.scaleout_sample(T0 + s, slot1_leader=2, slot1_gen=1) for s in range(0, 12)] + [
+            self.scaleout_sample(T0 + 12 + s, slot1_leader=3, slot1_gen=2) for s in range(0, 18)
+        ]
+        for s in range(12, 30):
+            tl_m11[s]["scaleout"]["instances"] = [{"id": OWNER[3], "slot": 1, "state": "accepting"}]
+        rep_m = write_rep(
+            self.dir,
+            timeline=tl_m11,
+            events=[{"kind": "mark", "name": "leader_loss", "t": T0 + 10.0, "controller": "controller-2", "slot": 1}],
+            expect={"scaleout": True, "terminal": ["COMPLETE"], "load": "continuous", "leader_loss": True,
+                    "watched_slot": 1, "failover_slots": [0, 1]},
+            target=load_series(80, 0, 30),
+            final_test={"id": "watched-1", "status": "COMPLETE", "execution_slot": 1,
+                        "continuity": {"failovers": [{"generation": 2, "gap_seconds": 2.0, "last_observed_at": "2026-04-20T00:00:10Z"}]}},
+            report=self.REPORT.format(count=1200, extra="controller_failover,0,generation,2\n"),
+        )
+        (rep_m / "raw" / "test-extra-0.json").write_text(json.dumps({
+            "id": "extra-0", "execution_slot": 0, "status": "COMPLETE", "continuity": {"failovers": []},
+        }))
+        (rep_m / "raw" / "report-extra-0.csv").write_text(self.REPORT.format(count=1200, extra=""))
+        res_m = ci.check_rep(rep_m)
+        verdicts_m = {v["id"]: v for v in res_m["invariants"]}
+        self.assertGreaterEqual(res_m["measurements"]["lease_takeover_seconds"], 0.0)
+        self.assertGreaterEqual(res_m["measurements"]["takeover_seconds"], 0.0)
+        self.assertEqual(res_m["measurements"]["successor"], "controller-3")
+        self.assertEqual(verdicts_m["I6"]["status"], "PASS")
+        self.assertEqual(verdicts_m["I7"]["status"], "FAIL")  # extra-0 missing failover despite failover_slots=[0,1]
+
+    def test_s15_expired_slot1_holder_reused_as_slot0_passes_s3_and_i2(self):
+        # Simulate S15 restart: controller-3 held slot 1 in scale-out phase, then
+        # became slot 0 holder on single-slot restart while the expired slot-1
+        # lease row still records holder="controller-3". Generators 3 & 4 keep
+        # slot 1's exact owner and must resolve to slot 1 rather than matching
+        # slot 0 via holder prefix first.
+        slot0_before = "controller-2/old-id/abc/1"
+        slot1_owner = "controller-3/old-slot1/def/2"
+        slot0_after = "controller-3/new-slot0/ghi/1"
+        tl = [
+            {
+                "utc": "2026-12-06T21:06:15Z",
+                "t": T0,
+                "scaleout": {
+                    "at": T0,
+                    "instances": [
+                        {"id": "controller-2/old-id", "slot": 0, "state": "accepting"},
+                        {"id": "controller-3/old-slot1", "slot": 1, "state": "accepting"},
+                    ],
+                    "slot_leases": [
+                        {"slot": 0, "generation": 1, "holder": "controller-2", "owner": slot0_before, "expires_in": 25.0},
+                        {"slot": 1, "generation": 2, "holder": "controller-3", "owner": slot1_owner, "expires_in": 25.0},
+                    ],
+                    "tests": [],
+                },
+                "generators": {
+                    "generator-1": {"generation": 1, "owner": slot0_before},
+                    "generator-3": {"generation": 2, "owner": slot1_owner},
+                },
+            },
+            {
+                "utc": "2026-12-06T21:06:22Z",
+                "t": T0 + 7,
+                "scaleout": {
+                    "at": T0 + 7,
+                    "instances": [
+                        {"id": "controller-3/new-slot0", "slot": 0, "state": "accepting"},
+                    ],
+                    "slot_leases": [
+                        {"slot": 0, "generation": 2, "holder": "controller-3", "owner": slot0_after, "expires_in": 29.0},
+                        {"slot": 1, "generation": 2, "holder": "controller-3", "owner": slot1_owner, "expires_in": -10.8},
+                    ],
+                    "tests": [],
+                },
+                "generators": {
+                    "generator-1": {"generation": 2, "owner": slot0_after},
+                    "generator-3": {"generation": 2, "owner": slot1_owner},
+                },
+            },
+        ]
+        verdicts, _ = self.verdicts(
+            timeline=tl,
+            expect={"scaleout": True, "load": "any", "terminal": ["COMPLETE"]},
+            final_test={"status": "COMPLETE", "execution_slot": 0},
+        )
+        self.assertEqual(verdicts["I2"]["status"], "PASS", verdicts["I2"])
+        self.assertEqual(verdicts["S3"]["status"], "PASS", verdicts["S3"])
+        self.assertEqual(verdicts["S3"]["metrics"]["generator_slots"]["generator-3"], 1)
+
+    def _s15_disable_timeline(self):
+        slot0_before = "controller-1/old-0/aaa/1"
+        slot1_before = "controller-2/old-1/bbb/2"
+        slot0_after = "controller-1/new-0/ccc/2"
+        return [
+            {
+                "utc": "2026-12-06T23:43:17Z",
+                "t": T0,
+                "scaleout": {
+                    "at": T0,
+                    "instances": [
+                        {"id": "controller-1/old-0", "slot": 0, "state": "accepting"},
+                        {"id": "controller-2/old-1", "slot": 1, "state": "accepting"},
+                    ],
+                    "slot_leases": [
+                        {"slot": 0, "generation": 1, "holder": "controller-1", "owner": slot0_before, "expires_in": 29.0},
+                        {"slot": 1, "generation": 2, "holder": "controller-2", "owner": slot1_before, "expires_in": 29.0},
+                    ],
+                    "tests": [],
+                },
+                "generators": {
+                    "generator-1": {"generation": 1, "owner": slot0_before},
+                    "generator-3": {"generation": 2, "owner": slot1_before},
+                },
+            },
+        ] + [
+            {
+                "utc": f"2026-12-06T23:43:{25 + i:02d}Z",
+                "t": T0 + 8 + i,
+                "scaleout": {
+                    "at": T0 + 8 + i,
+                    "instances": [
+                        {"id": "controller-1/new-0", "slot": 0, "state": "accepting"},
+                        {"id": "controller-2/new-sby", "slot": None, "state": "standby"},
+                    ],
+                    "slot_leases": [
+                        {"slot": 0, "generation": 3, "holder": "controller-1", "owner": slot0_after, "expires_in": 29.0 - i},
+                        {"slot": 1, "generation": 2, "holder": "controller-2", "owner": slot1_before, "expires_in": -8.0 - i},
+                    ],
+                    "tests": [],
+                },
+                "generators": {
+                    "generator-1": {"generation": 3, "owner": slot0_after},
+                    "generator-3": {"generation": 3, "owner": slot0_after},
+                },
+            }
+            for i in range(4)
+        ]
+
+    def test_s15_scaleout_disable_reattaches_slot1_generator_to_slot0(self):
+        verdicts_ok, _ = self.verdicts(
+            timeline=self._s15_disable_timeline(),
+            expect={"scaleout": True, "load": "any", "terminal": ["COMPLETE"], "allow_scaleout_disable": True},
+            final_test={"status": "COMPLETE", "execution_slot": 0},
+        )
+        self.assertEqual(verdicts_ok["I2"]["status"], "PASS", verdicts_ok["I2"])
+        self.assertEqual(verdicts_ok["S3"]["status"], "PASS", verdicts_ok["S3"])
+        self.assertEqual(verdicts_ok["S3"]["metrics"]["generator_slots"]["generator-3"], 0)
+
+    def test_s15_scaleout_disable_switch_without_flag_still_fails(self):
+        verdicts_strict, _ = self.verdicts(
+            timeline=self._s15_disable_timeline(),
+            expect={"scaleout": True, "load": "any", "terminal": ["COMPLETE"]},
+            final_test={"status": "COMPLETE", "execution_slot": 0},
+        )
+        self.assertEqual(verdicts_strict["I2"]["status"], "FAIL")
+        self.assertEqual(verdicts_strict["S3"]["status"], "FAIL")
+
 
 if __name__ == "__main__":
     unittest.main()

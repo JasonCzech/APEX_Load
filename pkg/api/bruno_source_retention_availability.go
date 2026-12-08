@@ -34,14 +34,14 @@ const (
 // condition — and it is the whole point of the response: without it the import
 // UI can offer a complete, enabled workflow that dead-ends at inspection.
 const brunoSourceRetentionUnavailableMessage = "Bruno import requires protected source retention, which needs an operator-managed envelope key in a production deployment. " +
-	"Set " + keywrap.MasterKeyEnvVar + " (32 bytes, or base64-encoded 32 bytes) or configure " +
-	keywrap.KeyVaultKeyIDEnvVar + ", then restart the controller."
+	"Set " + keywrap.MasterKeyEnvVar + " (32 bytes, or base64-encoded 32 bytes), " +
+	keywrap.KeyVaultKeyIDEnvVar + ", or " + keywrap.KMSKeyIDEnvVar + ", then restart the controller."
 
 // brunoLocalKeyAdvisory explains the degraded default. Import works with no
 // configuration at all; the cost is key custody, not confidentiality of the
 // stored bytes, and the advisory says so rather than implying managed custody.
 const brunoLocalKeyAdvisory = "Bruno source is encrypted with a local key this controller generated for itself, stored beside the data. " +
-	"Set " + keywrap.MasterKeyEnvVar + " or " + keywrap.KeyVaultKeyIDEnvVar + " for operator-managed key custody. " +
+	"Set " + keywrap.MasterKeyEnvVar + ", " + keywrap.KeyVaultKeyIDEnvVar + ", or " + keywrap.KMSKeyIDEnvVar + " for operator-managed key custody. " +
 	"Sources imported under the local key cannot be read after switching keys."
 
 const brunoLocalArtifactKeyFile = ".bruno-artifact-key"
@@ -88,7 +88,8 @@ func (s *Server) brunoProspectiveKeyCustody() string {
 		return brunoKeyCustodyOperator
 	}
 	if strings.TrimSpace(os.Getenv(keywrap.MasterKeyEnvVar)) != "" ||
-		strings.TrimSpace(os.Getenv(keywrap.KeyVaultKeyIDEnvVar)) != "" {
+		strings.TrimSpace(os.Getenv(keywrap.KeyVaultKeyIDEnvVar)) != "" ||
+		strings.TrimSpace(os.Getenv(keywrap.KMSKeyIDEnvVar)) != "" {
 		return brunoKeyCustodyOperator
 	}
 	if productionMode() {
@@ -138,7 +139,7 @@ func (s *Server) brunoArtifactKeyWrapper(root string) (keywrap.KeyWrapper, strin
 	brunoLocalKeyWarnOnce.Do(func() {
 		slog.Warn("Bruno source retention is using a locally provisioned envelope key",
 			"key_file", brunoLocalArtifactKeyPath(root),
-			"remedy", "set "+keywrap.MasterKeyEnvVar+" or "+keywrap.KeyVaultKeyIDEnvVar+" for operator-managed key custody")
+			"remedy", "set "+keywrap.MasterKeyEnvVar+", "+keywrap.KeyVaultKeyIDEnvVar+", or "+keywrap.KMSKeyIDEnvVar+" for operator-managed key custody")
 	})
 	return local, brunoKeyCustodyLocal, nil
 }

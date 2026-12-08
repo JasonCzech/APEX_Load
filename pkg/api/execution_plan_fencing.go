@@ -84,6 +84,20 @@ func (tr *TestRunner) executionLeaseTermEnded(term executionLeaseTerm) bool {
 	return known && !current
 }
 
+// requireExecutionLeaseTermCurrent distinguishes an ended lease term
+// (errNotExecutionLeader) from a transient scheduler-lease read failure while
+// local leadership still holds (retryable errStartAdmissionEvidenceStale).
+func (tr *TestRunner) requireExecutionLeaseTermCurrent(term executionLeaseTerm) error {
+	current, known := tr.executionLeaseTermState(term)
+	if current {
+		return nil
+	}
+	if !known {
+		return fmt.Errorf("%w: transient scheduler lease verification error", errStartAdmissionEvidenceStale)
+	}
+	return errNotExecutionLeader
+}
+
 // executionLeaseTermLocallyCurrent is the non-blocking half of the term check.
 // It is safe while tr.mu is held because it consults only leadership's local
 // epoch snapshot. Callers must perform executionLeaseTermCurrent immediately
@@ -411,20 +425,24 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 	if testID == "" {
 		return nil
 	}
-	if !tr.executionLeaseTermCurrent(term) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	expectedKey := ""
 	if len(expectedMaterializationKeys) > 0 {
 		expectedKey = strings.TrimSpace(expectedMaterializationKeys[0])
 	}
-	if expectedKey == "" {
-		tr.mu.RLock()
-		if current := tr.tests[testID]; current != nil {
+	tr.mu.RLock()
+	if current := tr.tests[testID]; current != nil {
+		if strings.TrimSpace(current.inFlightGrantToken) != "" {
+			tr.mu.RUnlock()
+			return errStartAdmissionEvidenceStale
+		}
+		if expectedKey == "" {
 			expectedKey = strings.TrimSpace(current.MaterializationKey)
 		}
-		tr.mu.RUnlock()
 	}
+	tr.mu.RUnlock()
 	if expectedKey == "" {
 		return fmt.Errorf("%w: missing ownership marker for test %s", errExecutionPlanTestOwnership, testID)
 	}
@@ -544,8 +562,8 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 			if isTerminalTestStatus(current.Status) {
 				return nil
 			}
-			if !tr.executionLeaseTermCurrent(term) {
-				return errNotExecutionLeader
+			if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+				return err
 			}
 			return fmt.Errorf("%w: test %s has a newer state", errStoredTestTransitionFenced, testID)
 		}
@@ -565,25 +583,33 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 			owed = executionPlanStagedRunAbortedEvent(durable, abortOrigin)
 		}
 	}
-	if !tr.executionLeaseTermCurrent(term) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	tr.mu.Lock()
 	slotID := ""
+	ownerSlotChanged := false
+	keepInWindow := false
 	if test := tr.tests[testID]; test != nil {
 		ownedCache := strings.TrimSpace(test.MaterializationKey) == expectedKey && (durable == nil || sameStoredTestIdentity(test, durable))
 		if durable == nil && !ownedCache {
 			tr.mu.Unlock()
 			return fmt.Errorf("%w: cached test %s is not owned by this plan entry", errExecutionPlanTestOwnership, testID)
 		}
+		reclaimingOrphanedWorker := durable != nil && isTerminalTestStatus(durable.Status) &&
+			(tr.canPrimaryReclaimOrphanedWorkerPreExecutionLocked(test) || (tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && test.executionSlot >= 1))
 		if !ownedCache {
 			// A follower/previous epoch may still retain a stale object for this ID.
 			// The durable owned row is already terminal; never cancel or rewrite the
 			// unrelated local handle while it awaits cache reconciliation.
-		} else if test.executionFence != "" && test.executionFence != term.ownerID {
+		} else if test.executionFence != "" && test.executionFence != term.ownerID && !reclaimingOrphanedWorker {
 			tr.mu.Unlock()
 			return errNotExecutionLeader
 		} else {
+			if reclaimingOrphanedWorker && tr.durableExecutionFence {
+				test.executionFence = term.ownerID
+				test.executionGeneration = term.generation
+			}
 			if test.cancel != nil {
 				test.cancel()
 			}
@@ -602,12 +628,15 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 				transitioned = false
 				owed = nil
 			}
+			prevStatus := test.Status
 			test.Status = terminalStatus
 			test.Error = detail
 			test.EndedAt = &now
 			test.PendingSince = nil
 			test.PendingReason = ""
 			test.QueuePosition = 0
+			keepInWindow = durable != nil && recordEffectivePlacementState(durable) == "in_window"
+			ownerSlotChanged = tr.applyTerminalPlacementCleanupWithSeqFromStatusLocked(test, prevStatus, keepInWindow)
 			if terminalStatus == "ABORTED" && transitioned {
 				if test.abortOrigin == "" {
 					test.abortOrigin = abortOrigin
@@ -623,7 +652,16 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 		}
 	}
 	tr.mu.Unlock()
+	if keepInWindow {
+		tr.closeTerminalArchivePlacementWindowIfResolved(testID)
+	}
+	if ownerSlotChanged {
+		tr.notifyFanoutStateChanged()
+	}
 	sendOwed()
+	if transitioned {
+		tr.promotePendingTests()
+	}
 	if slotID == "" && durable != nil && durable.TimeslotID != nil {
 		slotID = strings.TrimSpace(*durable.TimeslotID)
 	}
@@ -665,8 +703,8 @@ func executionPlanStagedRunAbortedEvent(record *storage.TestRecord, abortOrigin 
 }
 
 func (tr *TestRunner) startExecutionPlanTestWithTerm(testID string, term executionLeaseTerm) error {
-	if !tr.executionLeaseTermCurrent(term) {
-		return errNotExecutionLeader
+	if err := tr.requireExecutionLeaseTermCurrent(term); err != nil {
+		return err
 	}
 	if tr.beforeExecutionPlanStartMutation != nil {
 		tr.beforeExecutionPlanStartMutation()
@@ -687,8 +725,11 @@ func (tr *TestRunner) startExecutionPlanTestWithTerm(testID string, term executi
 	if err := tr.startTestUnlessNoUsableGenerator(testID, opts, &term); err != nil {
 		return err
 	}
-	if !tr.executionLeaseTermCurrent(term) {
-		return errNotExecutionLeader
+	// The run has already started cleanly on this term: only hand off to recovery
+	// when the lease term has genuinely ended; a transient lease-read error while
+	// local leadership still holds must not discard seqPlanRuns/seqPlanByTest.
+	if err := tr.requireExecutionLeaseTermCurrent(term); errors.Is(err, errNotExecutionLeader) {
+		return err
 	}
 	return nil
 }

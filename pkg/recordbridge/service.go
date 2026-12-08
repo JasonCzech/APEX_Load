@@ -4,6 +4,7 @@
 package recordbridge
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -11,29 +12,43 @@ import (
 	"github.com/jasonczech/apexload/pkg/recorder"
 )
 
+// BrowserStorageStateReplicatedEntry describes a saved Playwright login state
+// stored in shared archive storage or on a peer controller replica.
+type BrowserStorageStateReplicatedEntry struct {
+	FileName string    `json:"file_name"`
+	SavedAt  time.Time `json:"saved_at"`
+}
+
 // Service is a request-facing view of long-lived recording managers. Controller
 // adapters supply project, audit and response policies; the local bridge supplies
 // its paired-session policies. Constructing this view does not start goroutines.
 type Service struct {
-	RetainedReplay        RetainedReplayReader
-	Conversion            ConversionPorts
-	Library               *MemoryScriptLibrary
-	Recording             *BrowserRecordingManager
-	Replay                *BrowserReplayManager
-	Recorder              *recorder.Recorder
-	Install               *InstallState
-	Device                *DeviceCapture
-	Retention             time.Duration
-	Availability          func() BrowserRecordingAvailability
-	AuthorizedProject     func(*http.Request, string) string
-	CanExportRaw          func(*http.Request, string) bool
-	Audit                 func(*http.Request, string, string, string, string, string, map[string]any)
-	RecordReplayRedaction func(sessionID string, secrets []string, scripts ...*dsl.Script)
-	WriteError            func(http.ResponseWriter, int, string)
-	DecodeJSON            func(http.ResponseWriter, *http.Request, any) bool
-	DecodeOptionalJSON    func(http.ResponseWriter, *http.Request, any) bool
-	LogServerError        func(http.ResponseWriter, int, error, ...any) string
-	ExtendWriteDeadline   func(http.ResponseWriter)
+	RetainedReplay                  RetainedReplayReader
+	Conversion                      ConversionPorts
+	Library                         *MemoryScriptLibrary
+	Recording                       *BrowserRecordingManager
+	ListPeerBrowserRecordings       func(ctx context.Context, projectID string) []*BrowserRecordingSession
+	BrowserHARArtifactDir           func() string
+	ReplicateBrowserStorageState    func(ctx context.Context, projectDir, stateFile string, raw []byte, savedAt time.Time) (bool, error)
+	ListSharedBrowserStorageStates  func(ctx context.Context, projectDir string, retention time.Duration) ([]BrowserStorageStateReplicatedEntry, error)
+	MaterializeBrowserStorageState  func(ctx context.Context, projectDir, stateFile, destPath string, retention time.Duration) error
+	StartPeerBrowserRecorderInstall func(ctx context.Context)
+	AggregateBrowserRecorderInstall func(ctx context.Context, local InstallSnapshot) InstallSnapshot
+	Replay                          *BrowserReplayManager
+	Recorder                        *recorder.Recorder
+	Install                         *InstallState
+	Device                          *DeviceCapture
+	Retention                       time.Duration
+	Availability                    func() BrowserRecordingAvailability
+	AuthorizedProject               func(*http.Request, string) string
+	CanExportRaw                    func(*http.Request, string) bool
+	Audit                           func(*http.Request, string, string, string, string, string, map[string]any)
+	RecordReplayRedaction           func(sessionID string, secrets []string, scripts ...*dsl.Script)
+	WriteError                      func(http.ResponseWriter, int, string)
+	DecodeJSON                      func(http.ResponseWriter, *http.Request, any) bool
+	DecodeOptionalJSON              func(http.ResponseWriter, *http.Request, any) bool
+	LogServerError                  func(http.ResponseWriter, int, error, ...any) string
+	ExtendWriteDeadline             func(http.ResponseWriter)
 }
 
 func (s *Service) availability() BrowserRecordingAvailability {

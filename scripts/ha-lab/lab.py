@@ -69,6 +69,11 @@ def images_under_test() -> dict:
 def init(force: bool = False) -> None:
     halab.STATE_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(halab.STATE_DIR, 0o700)
+    peer_key = halab.STATE_DIR / "peer.key"
+    if not peer_key.exists() or force:
+        peer_key.write_text(secrets.token_hex(32) + "\n", encoding="utf-8")
+        # Readable inside rootless UID 65532 controller containers via Compose secret mount.
+        os.chmod(peer_key, 0o644)
     if halab.ENV_FILE.exists() and not force:
         print(f"secrets already present: {halab.ENV_FILE}")
         return
@@ -121,6 +126,30 @@ def lease_row() -> dict | None:
             "renewed_ago": round(float(now) - float(updated), 3), "db_now": float(now)}
 
 
+def slot_leases() -> list[dict]:
+    try:
+        raw = halab.psql(
+            "SELECT name, owner_id, generation, extract(epoch from expires_at), extract(epoch from updated_at), "
+            "extract(epoch from clock_timestamp()) FROM scheduler_leases "
+            "WHERE name='controller-execution-leader' OR name LIKE 'controller-execution-slot-%' ORDER BY name")
+    except LabError:
+        return []
+    out: list[dict] = []
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        name, owner, generation, expires, updated, now = line.split("\t")
+        slot = 0 if name == "controller-execution-leader" else int(name.rsplit("-", 1)[-1])
+        out.append({
+            "name": name, "slot": slot, "owner": owner, "holder": owner.split("/", 1)[0],
+            "generation": int(generation),
+            "expires_in": round(float(expires) - float(now), 3),
+            "renewed_ago": round(float(now) - float(updated), 3),
+            "db_now": float(now),
+        })
+    return out
+
+
 def controller_view(service: str) -> dict:
     base = halab.controller_url(service)
     health, _, _ = halab.http("GET", base + "/api/v1/system/health", timeout=2)
@@ -133,7 +162,7 @@ def controller_view(service: str) -> dict:
 
 
 def admitted_leaders() -> list[str]:
-    return [name for name in halab.CONTROLLERS if controller_view(name).get("execution") == 200]
+    return [name for name in halab.active_controllers() if controller_view(name).get("execution") == 200]
 
 
 def wait_for_leader(timeout: float = 180) -> str:
@@ -162,7 +191,7 @@ def up(services: list[str] | None = None, wait: bool = True) -> str | None:
 
 
 def down() -> None:
-    result = halab.compose("down", "-v", "--remove-orphans", "--timeout", "5", timeout=300, check=False)
+    result = halab.compose("--profile", "scaleout-4", "down", "-v", "--remove-orphans", "--timeout", "5", timeout=300, check=False)
     # One-shot tools containers carry the project label but are not compose services.
     stray = halab.run(["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={halab.PROJECT}"]).stdout.split()
     if stray:
@@ -187,7 +216,11 @@ def leftovers(quiet: bool = False) -> list[str]:
 
 
 def status() -> None:
-    print(json.dumps({"lease": lease_row(), "controllers": {name: controller_view(name) for name in halab.CONTROLLERS}}, indent=2))
+    print(json.dumps({
+        "lease": lease_row(),
+        "slot_leases": slot_leases(),
+        "controllers": {name: controller_view(name) for name in halab.active_controllers()},
+    }, indent=2))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -352,7 +352,7 @@ func (c *ApiClient) CreateCIRun(ctx context.Context, request CIRunRequest, idemp
 		headers.Set("X-APEXLoad-Deployment-Lease-Token", leaseToken)
 	}
 	var out CIRunResponse
-	if err := c.ciJSON(ctx, http.MethodPost, "/api/v1/ci/runs", request, headers, http.StatusAccepted, &out); err != nil {
+	if err := c.ciJSONWithTimeout(ctx, http.MethodPost, "/api/v1/ci/runs", request, headers, http.StatusAccepted, &out, longSyncRequestTimeout); err != nil {
 		return nil, err
 	}
 	if err := validateCIRunAPIResponse(&out, ""); err != nil {
@@ -450,6 +450,10 @@ func validateCIAbortAPIResponse(response *CIAbortResponse, expectedTestID string
 }
 
 func (c *ApiClient) ciJSON(ctx context.Context, method, path string, payload any, headers http.Header, wantStatus int, out any) error {
+	return c.ciJSONWithTimeout(ctx, method, path, payload, headers, wantStatus, out, 0)
+}
+
+func (c *ApiClient) ciJSONWithTimeout(ctx context.Context, method, path string, payload any, headers http.Header, wantStatus int, out any, minTimeout time.Duration) error {
 	var body io.Reader
 	if payload != nil {
 		encoded, err := json.Marshal(payload)
@@ -462,7 +466,7 @@ func (c *ApiClient) ciJSON(ctx context.Context, method, path string, payload any
 	if payload != nil {
 		contentType = "application/json"
 	}
-	response, err := c.doContextWithHeaders(ctx, method, path, body, contentType, headers)
+	response, err := c.doContextWithHeadersAndTimeout(ctx, method, path, body, contentType, headers, minTimeout)
 	if err != nil {
 		return err
 	}
