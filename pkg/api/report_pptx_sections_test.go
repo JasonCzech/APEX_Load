@@ -685,12 +685,14 @@ func TestPPTXReleaseTrendRecords(t *testing.T) {
 		points = append(points, pptxPointText(point))
 	}
 	joined := strings.Join(points, "|")
-	for _, want := range []string{"Release ID — rel-1", "Run count — 4", "Regressed — No", "Metric population — Named transaction attempts", "Error rate trend (pts) — 0"} {
+	// The release is named once (its name, not its ID beside it), and the
+	// trajectory facts say they span the release, not the prior run.
+	for _, want := range []string{"Release name — Spring", "Run count — 4", "Regressed — No", "Metric population — Named transaction attempts", "Error rate trend across the release (pts) — 0", "Average response trend across the release (%) — 2.5"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("points lack %q: %s", want, joined)
 		}
 	}
-	if strings.Contains(joined, "Run ·") || strings.Contains(joined, "Delta") || strings.Contains(joined, "Summary ·") {
+	if strings.Contains(joined, "Release ID") || strings.Contains(joined, "Run ·") || strings.Contains(joined, "Delta") || strings.Contains(joined, "Summary ·") {
 		t.Errorf("points = %s", joined)
 	}
 	// No baseline: the slide says what the HTML and PDF say (the release,
@@ -734,7 +736,7 @@ func TestPPTXReleaseTrendRecords(t *testing.T) {
 	if len(slides) != 1 || slides[0].Lines[0] != pptxReleaseTrendNoBaselineNote || len(slides[0].Lines) != 4 {
 		t.Fatalf("no-baseline slides = %+v", slides)
 	}
-	if label := pptxMeasureLabel("error_pct_trend"); label != "Error rate trend (pts)" {
+	if label := pptxMeasureLabel("error_pct_trend"); label != "Error rate trend across the release (pts)" {
 		t.Errorf("error_pct_trend label = %q", label)
 	}
 	// A legacy population reads as the PDF's.
@@ -1001,8 +1003,8 @@ func TestPPTXRound6Details(t *testing.T) {
 	// items say whose sentence each is.
 	block = pptxBlock{Server: true}
 	pptxShapeServerRows(&block, pptxTestRows("metric_populations", "transaction", "count", "31972"), time.UTC)
-	if joined := points(block); !strings.Contains(joined, "Named transactions · Count — 31,972") {
-		t.Fatalf("lone population = %s", joined)
+	if len(block.Facts) != 1 || block.Facts[0].Label != "Count" || block.Facts[0].Value != "31,972" || block.FactsCaption != "Named transactions" {
+		t.Fatalf("lone population = %+v (caption %q, points %s)", block.Facts, block.FactsCaption, points(block))
 	}
 	long := strings.Repeat("a long finding sentence ", 3)
 	block = pptxBlock{Server: true}
@@ -1020,5 +1022,78 @@ func TestPPTXRound6Details(t *testing.T) {
 	changes, _ := pptxDeltaChanges(pivot, delta, time.UTC)
 	if changes["error_pct"] != "Unknown" || changes["p95"] != "+10%" || changes["p99_ms"] != "+10%" {
 		t.Fatalf("changes = %q", changes)
+	}
+}
+
+// TestPPTXRound7Details: the release trend always states its population
+// and names the release once; relative changes of a plain count map; a
+// lone named item can be stat cards (a key-named record cannot); a long
+// single-measure point names its group.
+func TestPPTXRound7Details(t *testing.T) {
+	points := func(block pptxBlock) string {
+		var out []string
+		for _, point := range block.Points {
+			out = append(out, pptxPointText(point))
+		}
+		return strings.Join(out, "|")
+	}
+	// L5: no metric_population row (the CSV omits a legacy point's) reads
+	// as the HTML and PDF, after the release's name, with or without a
+	// prior run.
+	for _, baseline := range []string{"true", "false"} {
+		block := pptxBlock{Server: true}
+		pptxShapeServerRows(&block, pptxTestRows("release_trend",
+			"", "release_id", "rel-1",
+			"", "release_name", "Spring",
+			"", "run_count", "2",
+			"", "has_baseline", baseline), time.UTC)
+		joined := points(block)
+		if !strings.HasPrefix(joined, "Release name — Spring|Metric population — Unknown (legacy archive records)|Run count — 2") || strings.Contains(joined, "Release ID") {
+			t.Errorf("has_baseline %s: points = %s", baseline, joined)
+		}
+	}
+	// L6: an unnamed release keeps its ID.
+	block := pptxBlock{Server: true}
+	pptxShapeServerRows(&block, pptxTestRows("release_trend", "", "release_id", "rel-1", "", "metric_population", "transaction", "", "has_baseline", "true"), time.UTC)
+	if joined := points(block); !strings.Contains(joined, "Release ID — rel-1") {
+		t.Errorf("unnamed release = %s", joined)
+	}
+	// L8: a relative change of a plain count maps; of an error count it
+	// does not (it reads as the change of the error rate).
+	pivot := &pptxRowGroup{Name: "t", Keys: []string{"a", "b"}, Items: map[string]*pptxRowItem{
+		"a": {Key: "a", Metrics: []string{"requests", "errors"}, Values: map[string]string{"requests": "100", "errors": "1"}},
+		"b": {Key: "b", Metrics: []string{"requests", "errors"}, Values: map[string]string{"requests": "110", "errors": "2"}},
+	}}
+	delta := &pptxRowItem{Key: "delta", Metrics: []string{"requests_pct_delta", "errors_pct_delta"}, Values: map[string]string{"requests_pct_delta": "10", "errors_pct_delta": "100"}}
+	changes, placed := pptxDeltaChanges(pivot, delta, time.UTC)
+	if changes["requests"] != "+10%" || changes["errors"] != "" || !placed["requests_pct_delta"] || placed["errors_pct_delta"] {
+		t.Fatalf("count changes = %q placed %v", changes, placed)
+	}
+	// L9: one transaction's SLA is stat cards captioned with its name, as
+	// the HTML's one-row table; its other facts stay KEY POINTS.
+	block = pptxBlock{Server: true}
+	pptxShapeServerRows(&block, pptxTestRows("sla", "Checkout", "status", "Pass", "Checkout", "p95_ms", "420", "Checkout", "threshold_ms", "500"), time.UTC)
+	if len(block.Facts) != 2 || block.FactsCaption != "Checkout" || points(block) != "Threshold (ms) — 500" {
+		t.Fatalf("lone SLA = %+v (caption %q, points %s)", block.Facts, block.FactsCaption, points(block))
+	}
+	// With no headline measure its facts are KEY POINTS named by it.
+	block = pptxBlock{Server: true}
+	pptxShapeServerRows(&block, pptxTestRows("sla", "Checkout", "threshold_ms", "500"), time.UTC)
+	if len(block.Facts) != 0 || points(block) != "Checkout · Threshold (ms) — 500" {
+		t.Fatalf("lone SLA without cards = %+v (points %s)", block.Facts, points(block))
+	}
+	// A key-named record ("current") alone is still never stat cards.
+	block = pptxBlock{Server: true}
+	pptxShapeServerRows(&block, pptxTestRows("release_trend", "current", "error_pct", "0.5", "current", "peak_tps", "41.9"), time.UTC)
+	if len(block.Facts) != 0 || block.FactsCaption != "" || !strings.Contains(points(block), "This run · Error (%) — 0.5") {
+		t.Fatalf("lone current = %+v (caption %q, points %s)", block.Facts, block.FactsCaption, points(block))
+	}
+	// L10: a long single-measure point names its group beside another.
+	long := strings.Repeat("a long finding sentence ", 3)
+	block = pptxBlock{Server: true}
+	rows := append(pptxTestRows("checks", "first", "detail", long+"1", "second", "detail", long+"2"), pptxTestRows("overview", "", "status", "Pass")...)
+	pptxShapeServerRows(&block, rows, time.UTC)
+	if joined := points(block); !strings.Contains(joined, "Checks · First — "+long+"1") || !strings.Contains(joined, "Checks · Second — "+long+"2") {
+		t.Fatalf("grouped long single measure = %s", joined)
 	}
 }

@@ -59,18 +59,6 @@ function verdictUnedited(commentary: ReportCommentary, loaded: ReportAnnotations
 }
 
 /**
- * The commentary content of a stored revision without the shared verdict: a
- * verdict saved from any audience (or the drawer) rewrites this row's
- * revision while its commentary stays as it was.
- */
-function commentaryContent(annotations: ReportAnnotations): string {
-  return JSON.stringify([
-    commentarySnapshot({ ...commentaryFromAnnotations(annotations), verdict_override: '', verdict_explanation: '' }),
-    annotations.narrative_population || '',
-  ])
-}
-
-/**
  * The analyst commentary of one audience, loaded from and saved through the
  * annotations routes the composer used (EX6.2). A viewer reads it; only an
  * editor of the run's project saves it. Nothing loads while `profile` is null.
@@ -90,7 +78,7 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
   const [sections, setSections] = useState<ReportCommentarySection[]>([])
   const [loadError, setLoadError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [conflict, setConflict] = useState(false)
+  const [conflict, setConflictState] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [notes, setNotes] = useState<TestNote[]>([])
@@ -110,6 +98,12 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
   const savedSnapshotRef = useRef<string | null>(null)
   const inflight = useRef<{ key: string; promise: Promise<boolean> } | null>(null)
   const saveRef = useRef<() => Promise<boolean>>(() => Promise.resolve(false))
+  // Read by save, outside renders: a conflict refuses every save until a reload.
+  const conflictRef = useRef(false)
+  const setConflict = useCallback((next: boolean) => {
+    conflictRef.current = next
+    setConflictState(next)
+  }, [])
 
   const apply = useCallback((annotations: ReportAnnotations, key: string) => {
     const next = commentaryFromAnnotations(annotations)
@@ -149,7 +143,7 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
       forget()
       setLoadError(getErrorMessage(reason, 'The report commentary could not be loaded.'))
     }
-  }, [api, apply, forget, profile, testId])
+  }, [api, apply, forget, profile, setConflict, testId])
 
   useEffect(() => {
     forget()
@@ -179,6 +173,11 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     if (inflight.current) return inflight.current.key === key ? inflight.current.promise : inflight.current.promise.then(() => saveRef.current(), () => saveRef.current())
     const loaded = loadedRef.current
     if (!canSave || !profile) return Promise.resolve(false)
+    // A save refused as a conflict stays refused until the latest revision is
+    // reloaded: sending again against the revision loaded cannot succeed, and
+    // after a commentary saved without its verdict it would resend the
+    // refused verdict. The conflict's error (which says to reload) stays.
+    if (conflictRef.current) return Promise.resolve(false)
     // Never send one audience's commentary as another's. A save chained
     // behind another audience's can run before this audience has loaded:
     // say it was not sent rather than fail silently.
@@ -213,9 +212,10 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
         } catch (reason) {
           // A verdict set elsewhere refuses a save that did not touch it (a
           // user without sign-off cannot): resend once against the latest
-          // verdict, keeping the commentary edits. Setting the verdict also
-          // moves this audience's revision, so the commentary content
-          // decides: a commentary also changed elsewhere stays a conflict.
+          // verdict, keeping the commentary edits, when this audience's
+          // commentary is still at the revision loaded. A verdict-only save
+          // leaves that revision alone (the server keeps the row), so a moved
+          // revision means the commentary changed: that stays a conflict.
           if (!isCurrent() || !isVerdictConflict(reason) || isVerdictConflictCommentarySaved(reason) || !verdictUnedited(valueRef.current, loaded)) throw reason
           let latest: ReportAnnotations
           try {
@@ -223,14 +223,15 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
           } catch {
             throw reason
           }
-          if (!isCurrent() || commentaryContent(latest) !== commentaryContent(loaded)) {
+          if (!isCurrent() || latest.updated_at !== loaded.updated_at) {
             // Not resent; the page still learns the verdict the server holds.
             onSavedRef.current?.(latest, requestProfile)
             throw reason
           }
           const verdict = { verdict_override: latest.verdict_override || '', verdict_explanation: latest.verdict_explanation || '' }
           sent = { ...valueRef.current, ...verdict }
-          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(sent, { ...loaded, ...verdict, updated_at: latest.updated_at, verdict_updated_at: latest.verdict_updated_at }, populationRef.current))
+          // The same commentary revision: the row is unchanged since it loaded.
+          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(sent, { ...loaded, ...verdict, verdict_updated_at: latest.verdict_updated_at }, populationRef.current))
           saved(response.annotations, 'Commentary saved. The analyst assessment was changed elsewhere; the latest is shown.')
           if (isCurrent() && response.sections) setSections(response.sections)
           return true
@@ -252,9 +253,10 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
             setError('The commentary was saved, but the analyst assessment was changed elsewhere at the same time and yours was not. The latest assessment is shown; set it again if it still applies.')
           } catch {
             if (!isCurrent()) return false
-            // What was sent is saved: closing the builder must not resend it
-            // against the revision it replaced.
-            const snapshot = commentarySnapshot(sent)
+            // The commentary sent is saved, the verdict sent is not: the
+            // verdict stays unsaved (the builder still shows it as an edit),
+            // and the conflict refuses any save against the revision replaced.
+            const snapshot = commentarySnapshot({ ...sent, verdict_override: loaded.verdict_override || '', verdict_explanation: loaded.verdict_explanation || '' })
             savedSnapshotRef.current = snapshot
             setSavedSnapshot(snapshot)
             setConflict(true)
@@ -279,7 +281,7 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     })()
     inflight.current = { key, promise: run }
     return run
-  }, [api, apply, canSave, profile, testId])
+  }, [api, apply, canSave, profile, setConflict, testId])
   saveRef.current = save
 
   const settle = useCallback(async (): Promise<boolean> => {

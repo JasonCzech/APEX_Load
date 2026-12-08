@@ -769,22 +769,46 @@ func (layout pptxLinesLayout) Fits(lines []string) bool {
 	return len(layout.Shown) == len(lines) && !layout.Cut
 }
 
+// whole counts the lines shown unshortened.
+func (layout pptxLinesLayout) whole(lines []string) int {
+	count := 0
+	for index, shown := range layout.Shown {
+		if shown == lines[index] {
+			count++
+		}
+	}
+	return count
+}
+
 // pptxLayoutLines lays lines out in a linesCard of w by h: the column
 // choice, the type size and the lines shown. The deck sizes a text slide's
-// card with it before drawing (pptxLinesCardFits).
+// card with it before drawing (pptxLinesCardFits). More than seven lines
+// try both one and two columns and keep the layout that shows more lines
+// whole (two columns on a tie when every line is short), so one long line
+// does not halve the card.
 func pptxLayoutLines(heading string, lines []string, w, h float64) pptxLinesLayout {
-	layout := pptxLinesLayout{TextTop: 16, Columns: 1}
-	if heading != "" {
-		layout.TextTop = 40
+	one := pptxLayoutLinesIn(heading, lines, w, h, 1)
+	if len(lines) <= 7 {
+		return one
 	}
-	layout.TextH = h - 14 - layout.TextTop
+	two := pptxLayoutLinesIn(heading, lines, w, h, 2)
 	longest := 0.0
 	for _, line := range lines {
 		longest = math.Max(longest, pptxTextUnits(line, pptxProseEm))
 	}
-	if len(lines) > 7 && longest <= 60 {
-		layout.Columns = 2
+	oneWhole, twoWhole := one.whole(lines), two.whole(lines)
+	if twoWhole > oneWhole || (twoWhole == oneWhole && longest <= 60) {
+		return two
 	}
+	return one
+}
+
+func pptxLayoutLinesIn(heading string, lines []string, w, h float64, columns int) pptxLinesLayout {
+	layout := pptxLinesLayout{TextTop: 16, Columns: columns}
+	if heading != "" {
+		layout.TextTop = 40
+	}
+	layout.TextH = h - 14 - layout.TextTop
 	layout.ColumnW = (w - 36 - float64(layout.Columns-1)*24) / float64(layout.Columns)
 	layout.PerColumn = max(1, (len(lines)+layout.Columns-1)/layout.Columns)
 	for _, candidate := range []float64{14, 13, 12, 11, 10} {

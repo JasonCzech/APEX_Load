@@ -322,6 +322,58 @@ func saveReportAnnotationsIfUnchanged(store storage.Store, ann *ReportAnnotation
 	return records.CompareAndSwapRunReportAnnotations(record, currentRaw)
 }
 
+// reportAnnotationsRevisionMatches reports whether the stored commentary
+// (nil when none is stored) is at the expected revision, by the rule
+// saveReportAnnotationsIfUnchanged applies before it writes.
+func reportAnnotationsRevisionMatches(current *ReportAnnotations, expectedUpdatedAt time.Time) bool {
+	if current == nil {
+		return expectedUpdatedAt.IsZero()
+	}
+	return !expectedUpdatedAt.IsZero() && current.UpdatedAt.Equal(expectedUpdatedAt)
+}
+
+// reportCommentaryEqual reports whether two stored commentary documents say
+// the same thing, apart from the revision, its author and the verdict (which
+// is stored once per run and overlaid on every read). nil is the empty
+// document a read seeds with generated text. An empty section comment is the
+// same as an absent one: a read seeds both with generated text.
+func reportCommentaryEqual(a, b *ReportAnnotations) bool {
+	return reportCommentaryContentKey(a) == reportCommentaryContentKey(b)
+}
+
+func reportCommentaryContentKey(ann *ReportAnnotations) string {
+	if ann == nil {
+		ann = &ReportAnnotations{}
+	}
+	comments := make(map[string]string, len(ann.SectionComments))
+	for id, text := range ann.SectionComments {
+		if strings.TrimSpace(text) != "" {
+			comments[id] = text
+		}
+	}
+	findings := ann.Findings
+	if len(findings) == 0 {
+		findings = nil
+	}
+	data, err := json.Marshal(struct {
+		Title                      string
+		PreparedBy                 string
+		ExecutiveNarrative         string
+		NarrativePopulation        string
+		NarrativePopulationVersion int
+		SectionComments            map[string]string
+		Findings                   []ReportFinding
+	}{
+		strings.TrimSpace(ann.Title), strings.TrimSpace(ann.PreparedBy), strings.TrimSpace(ann.ExecutiveNarrative),
+		ann.NarrativePopulation, ann.NarrativePopulationVersion, comments, findings,
+	})
+	if err != nil {
+		// Never equal: the caller writes, as it did before this check.
+		return fmt.Sprintf("unencodable:%p", ann)
+	}
+	return string(data)
+}
+
 func marshalReportAnnotations(ann *ReportAnnotations) ([]byte, error) {
 	data, err := json.Marshal(storedReportAnnotations{SchemaVersion: reportAnnotationsSchemaVersion, ReportAnnotations: ann})
 	if err != nil {
@@ -550,6 +602,21 @@ func isGeneratedSectionComment(id, text string, generated []*ReportAnnotations) 
 	}
 	for _, g := range generated {
 		if strings.TrimSpace(g.SectionComments[id]) == text {
+			return true
+		}
+	}
+	return false
+}
+
+// isGeneratedReportTitle reports whether a title is the generated title,
+// unedited.
+func isGeneratedReportTitle(title string, generated []*ReportAnnotations) bool {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return false
+	}
+	for _, g := range generated {
+		if strings.TrimSpace(g.Title) == title {
 			return true
 		}
 	}

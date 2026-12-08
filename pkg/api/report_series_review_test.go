@@ -201,8 +201,28 @@ func TestLatencySectionSelectsSeveralTransactions(t *testing.T) {
 	report := seriesSectionsReport()
 	report.ServerSeries.LatencyNames = series.LatencyNames
 	html, _, _ := renderSeriesBlock(t, report, "card.latency_distribution", reportSectionLatencyDistribution, &ReportBlockView{Transactions: []string{"Login", "Search"}})
-	if !strings.Contains(html, "Population: transaction, Login, Search.") || strings.Contains(html, "whole population") {
+	if !strings.Contains(html, "Population: Named transactions, Login, Search.") || strings.Contains(html, "whole population") {
 		t.Fatalf("population line: %s", html)
+	}
+	// The population is named, never its route token: as the KPI tiles
+	// name the set when the report collapses transactions, else by the
+	// shared names.
+	collapsible := &RunArchiveReport{MetricPopulations: map[string]ArchiveMetricPopulation{reportKPIPopulationTransaction: {ScriptOnly: &ArchiveScriptOnlyPopulation{}}}}
+	for _, tc := range []struct {
+		report      *RunArchiveReport
+		token, want string
+	}{
+		{nil, "script", "Transactions"},
+		{nil, "transaction", "Named transactions"},
+		{nil, "request", "Requests / actions"},
+		{nil, "", ""},
+		{collapsible, "script", "Transactions"},
+		{collapsible, "action", "Requests"},
+		{collapsible, "transaction", "All recorded rows"},
+	} {
+		if got := reportLatencyPopulationLabel(tc.report, tc.token); got != tc.want {
+			t.Errorf("reportLatencyPopulationLabel(%q) = %q, want %q", tc.token, got, tc.want)
+		}
 	}
 	tooMany := make([]string, maxScopeExactNames+1)
 	for index := range tooMany {

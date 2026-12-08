@@ -141,7 +141,9 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	newComment := func(id, text string) bool {
 		return strings.TrimSpace(text) != "" && (previous == nil || previous.SectionComments[id] != text)
 	}
-	needsReport := narrative != "" && !unchangedNarrative
+	title := strings.TrimSpace(req.Title)
+	newTitle := title != "" && (previous == nil || previous.Title != title)
+	needsReport := narrative != "" && !unchangedNarrative || newTitle
 	for id, text := range req.SectionComments {
 		needsReport = needsReport || newComment(id, text)
 	}
@@ -178,12 +180,17 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		}
 		storedComments[id] = text
 	}
+	storedTitle := title
+	if newTitle && isGeneratedReportTitle(title, generated) {
+		storedTitle = ""
+	}
 
 	_, actorSubject, actorDisplay := s.resolveAuditActor(r)
+	now, actor := time.Now().UTC(), firstNonEmpty(actorDisplay, actorSubject)
 	ann := &ReportAnnotations{
 		TestID:              testID,
 		Profile:             profile,
-		Title:               strings.TrimSpace(req.Title),
+		Title:               storedTitle,
 		PreparedBy:          strings.TrimSpace(req.PreparedBy),
 		ExecutiveNarrative:  storedNarrative,
 		NarrativePopulation: narrativePopulation,
@@ -191,8 +198,8 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		VerdictOverride:     verdictOverride,
 		VerdictExplanation:  verdictExplanation,
 		Findings:            normalizeReportFindings(req.Findings),
-		UpdatedAt:           time.Now().UTC(),
-		UpdatedBy:           firstNonEmpty(actorDisplay, actorSubject),
+		UpdatedAt:           now,
+		UpdatedBy:           actor,
 	}
 	// The population is recorded under EX5's meaning; an unchanged narrative
 	// keeps the meaning it was saved under.
@@ -211,7 +218,22 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "failed to encode report commentary: "+err.Error())
 		return
 	}
-	updated, err := saveReportAnnotationsIfUnchanged(s.store, ann, req.ExpectedUpdatedAt)
+	// A save whose commentary, as it would be stored, is what is stored (a
+	// verdict set from a page that resends the commentary as loaded) leaves
+	// the row and its revision alone: the revision another editor of this
+	// audience holds stays current. The revision check still applies.
+	commentaryChanged := !reportCommentaryEqual(ann, previous)
+	var updated bool
+	if commentaryChanged {
+		updated, err = saveReportAnnotationsIfUnchanged(s.store, ann, req.ExpectedUpdatedAt)
+	} else {
+		updated = reportAnnotationsRevisionMatches(previous, req.ExpectedUpdatedAt)
+		if previous != nil {
+			ann.UpdatedAt, ann.UpdatedBy = previous.UpdatedAt, previous.UpdatedBy
+		} else {
+			ann.UpdatedAt, ann.UpdatedBy = time.Time{}, ""
+		}
+	}
 	if err != nil {
 		// The commentary row references the stored run: a run deleted (or
 		// never stored) since the lookup above is not found.
@@ -236,14 +258,15 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		ann.ExecutiveNarrative, ann.NarrativePopulation = narrative, generatedNarrative.NarrativePopulation
 	}
 	ann.SectionComments = req.SectionComments
+	ann.Title = title
 
 	if verdictChanged {
 		currentVerdict = &runReportVerdict{
 			VerdictOverride:    verdictOverride,
 			VerdictExplanation: verdictExplanation,
 			Profile:            profile,
-			UpdatedAt:          ann.UpdatedAt,
-			UpdatedBy:          ann.UpdatedBy,
+			UpdatedAt:          now,
+			UpdatedBy:          actor,
 		}
 		saved, err := saveRunReportVerdictIfUnchanged(s.store, testID, *currentVerdict, currentVerdictRaw)
 		if errors.Is(err, storage.ErrRunReportRunMissing) {
@@ -266,8 +289,9 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 
 	projectID, _, _ := resolveTestProjectID(r, s.store)
 	s.recordAuditEvent(r, "report.annotations.update", "success", "test", testID, projectID, map[string]any{
-		"profile":         profile,
-		"verdict_changed": verdictChanged,
+		"profile":            profile,
+		"verdict_changed":    verdictChanged,
+		"commentary_changed": commentaryChanged,
 	})
 
 	writeJSON(w, http.StatusOK, reportAnnotationsResponse{

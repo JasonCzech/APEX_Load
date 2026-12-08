@@ -360,6 +360,29 @@ func reportLatencyPopulation(report *RunArchiveReport) string {
 	}
 }
 
+// reportLatencyPopulationLabel names the distribution's population, never
+// as its raw route token: as the KPI tiles name the same set when the
+// report collapses transactions (reportKPIPopulationLabel), else by the
+// shared population names ("script", the script's transactions, reads
+// "Transactions"; "request" is an alias of "action"). An empty token stays
+// empty.
+func reportLatencyPopulationLabel(report *RunArchiveReport, token string) string {
+	token = strings.TrimSpace(token)
+	switch token {
+	case "":
+		return ""
+	case latencyPopulationRequest:
+		token = latencyPopulationAction
+	}
+	if reportKPICollapsible(report) {
+		return reportKPIPopulationLabel(report, token)
+	}
+	if token == latencyPopulationScript {
+		return "Transactions"
+	}
+	return reportPopulationLabel(token)
+}
+
 // ---- shared section view -----------------------------------------------------
 
 // reportSeriesSectionView is what one of the sections renders, in every
@@ -1397,7 +1420,7 @@ func buildLatencyDistributionView(d *runArchiveHTMLReportData) reportSeriesSecti
 		view.Absent = "No samples were recorded" + reportWindowSuffix(window) + "."
 		return view
 	}
-	scope := "Population: " + latency.Population
+	scope := "Population: " + reportLatencyPopulationLabel(d.Report, latency.Population)
 	switch {
 	case len(series.LatencyNames) > 0:
 		scope += ", " + strings.Join(series.LatencyNames, ", ")

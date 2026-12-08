@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -380,8 +381,13 @@ func TestPPTXCaveatsAreNeverDropped(t *testing.T) {
 		t.Fatalf("with a figure: %d slides, caveats %q", len(withFigure), got)
 	}
 	only := pptxSlidesForBlock(pptxBlock{Title: "Notes", Server: true, Lines: lines})
-	if got := collect(only); got != want || len(only) != 2 || len(only[0].Lines) != pptxMaxLines {
+	if got := collect(only); got != want || len(only) == 0 {
 		t.Fatalf("only caveats: %d slides, caveats %q", len(only), got)
+	}
+	for _, slide := range only {
+		if !pptxLinesCardFits("NOTES", slide.Lines) {
+			t.Fatalf("a NOTES slide drops caveats: %q", slide.Lines)
+		}
 	}
 	mixed := pptxSlidesForBlock(pptxBlock{Title: "Mixed", Server: true, Points: []pptxPoint{{Label: "A", Text: "1"}}, Lines: lines})
 	if got := collect(mixed); got != want || mixed[0].LinesHeading != "KEY POINTS" || mixed[0].Lines[0] != "A — 1" {
@@ -409,6 +415,85 @@ func TestPPTXCaveatsAreNeverDropped(t *testing.T) {
 	}
 	if layout := pptxLayoutLines("KEY POINTS", short[0].Lines, pptxFullW, pptxContentBotPt-pptxContentTopPt); layout.Columns != 2 || !layout.Fits(short[0].Lines) {
 		t.Fatalf("short layout = %+v", layout)
+	}
+}
+
+// TestPPTXRound7Layout: NOTES slides are paged by measured fit; a card
+// keeps the column count that shows more lines whole; only an over-long
+// point leaves the card; points in the speaker notes are under a heading.
+func TestPPTXRound7Layout(t *testing.T) {
+	// L1: long caveats are paged so each NOTES slide shows all of its
+	// own whole (fourteen of ~500 runes would not fit one card).
+	var long []string
+	for index := range 12 {
+		long = append(long, "Caveat "+strconv.Itoa(index)+": "+strings.Repeat("the archived intervals are read without the selection. ", 9))
+	}
+	slides := pptxSlidesForBlock(pptxBlock{Title: "Notes", Server: true, Lines: long})
+	var shown []string
+	for _, slide := range slides {
+		if slide.LinesHeading != "NOTES" || !pptxLinesCardFits("NOTES", slide.Lines) {
+			t.Fatalf("NOTES slide does not show its caveats whole: %q", slide.Lines)
+		}
+		shown = append(shown, slide.Lines...)
+	}
+	if strings.Join(shown, "|") != strings.Join(long, "|") || len(slides) < 2 {
+		t.Fatalf("%d NOTES slides, caveats %q", len(slides), shown)
+	}
+	// A caveat too long for a card alone is drawn shortened on its own
+	// slide and kept whole in that slide's speaker notes.
+	huge := strings.Repeat("x ", 400)
+	slides = pptxSlidesForBlock(pptxBlock{Title: "Notes", Server: true, Lines: []string{"Short caveat.", huge}})
+	last := slides[len(slides)-1]
+	if len(last.Lines) != 1 || last.Lines[0] != huge || !slices.Contains(last.Notes, huge) {
+		t.Fatalf("huge caveat slides = %+v", slides)
+	}
+	// L2: one line over sixty units (the default release-trend note) does
+	// not halve the card: the layout keeps whichever column count shows
+	// more lines whole.
+	lines := []string{pptxReleaseTrendNoBaselineNote}
+	for index := range 30 {
+		lines = append(lines, "Point "+strconv.Itoa(index))
+	}
+	h := pptxContentBotPt - pptxContentTopPt
+	one, two := pptxLayoutLinesIn("KEY POINTS", lines, pptxFullW, h, 1), pptxLayoutLinesIn("KEY POINTS", lines, pptxFullW, h, 2)
+	layout := pptxLayoutLines("KEY POINTS", lines, pptxFullW, h)
+	if two.whole(lines) <= one.whole(lines) || layout.Columns != 2 || layout.whole(lines) != two.whole(lines) {
+		t.Fatalf("layout (%d columns) shows %d whole; one column %d, two %d", layout.Columns, layout.whole(lines), one.whole(lines), two.whole(lines))
+	}
+	// When every line fits one column whole, the long line is not cut to
+	// fit two.
+	if layout := pptxLayoutLines("KEY POINTS", lines[:9], pptxFullW, h); layout.Columns != 1 || !layout.Fits(lines[:9]) {
+		t.Fatalf("nine lines = %+v", layout)
+	}
+	// The card is sized with the same layout it is drawn with.
+	block := pptxBlock{Title: "Trend", Server: true, Lines: []string{pptxReleaseTrendNoBaselineNote}}
+	for index := range 30 {
+		block.Points = append(block.Points, pptxPoint{Text: "Point " + strconv.Itoa(index)})
+	}
+	slides = pptxSlidesForBlock(block)
+	if len(slides) != 1 || slides[0].Lines[0] != pptxReleaseTrendNoBaselineNote || !pptxLinesCardFits("KEY POINTS", slides[0].Lines) {
+		t.Fatalf("trend card = %+v", slides)
+	}
+	// L3 and L4: only the over-long point goes to the speaker notes, under
+	// a heading after the section's own notes; the later points stay.
+	block = pptxBlock{Title: "Points", Server: true, Notes: []string{"Full names in Checks:", "A = Alpha"}, Points: []pptxPoint{{Text: "First"}, {Text: strings.Repeat("y ", 400)}, {Text: "Third"}}}
+	slides = pptxSlidesForBlock(block)
+	card := strings.Join(slides[0].Lines, "|")
+	if card != "First|Third|1 more key point is in the speaker notes." {
+		t.Fatalf("card = %q", card)
+	}
+	if notes := slides[0].Notes; len(notes) != 4 || notes[2] != pptxOverflowHeading || notes[3] != strings.Repeat("y ", 400) {
+		t.Fatalf("notes = %q", notes)
+	}
+	// A server section's points past its KEY POINTS card are headed too.
+	var many []pptxPoint
+	for index := range 40 {
+		many = append(many, pptxPoint{Label: "Measure " + strconv.Itoa(index), Text: "value"})
+	}
+	figure := reportDocumentChart{ID: "a", Width: 10, Height: 5, PNG: []byte("x")}
+	slides = pptxSlidesForBlock(pptxBlock{Title: "Graphs", Server: true, Notes: []string{"Run measures:"}, Figures: []reportDocumentChart{figure}, Points: many})
+	if notes := slides[0].Notes; slides[0].PointsMore == 0 || len(notes) < 3 || notes[1] != pptxOverflowHeading || notes[len(notes)-1] != "Measure 39 — value" {
+		t.Fatalf("server notes = %q (more %d)", notes, slides[0].PointsMore)
 	}
 }
 

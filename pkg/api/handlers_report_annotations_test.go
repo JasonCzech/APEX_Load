@@ -683,3 +683,154 @@ func TestReportAnnotationsVerdictConflictCodes(t *testing.T) {
 		t.Fatalf("raced save = title %q verdict %q, want the commentary saved without the verdict", got.Title, got.VerdictOverride)
 	}
 }
+
+// decodeReportAnnotationsPut decodes a successful annotations PUT.
+func decodeReportAnnotationsPut(t *testing.T, resp *httptest.ResponseRecorder) *ReportAnnotations {
+	t.Helper()
+	if resp.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d (body=%s)", resp.Code, resp.Body.String())
+	}
+	var out reportAnnotationsResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode PUT: %v", err)
+	}
+	return out.Annotations
+}
+
+// resendWithVerdict is the request a page that resends the commentary as
+// loaded (the run page's verdict drawer) sends to set the verdict.
+func resendWithVerdict(loaded *ReportAnnotations, verdict, explanation string) reportAnnotationsRequest {
+	return reportAnnotationsRequest{
+		ExpectedUpdatedAt:        loaded.UpdatedAt,
+		Title:                    loaded.Title,
+		PreparedBy:               loaded.PreparedBy,
+		ExecutiveNarrative:       loaded.ExecutiveNarrative,
+		SectionComments:          loaded.SectionComments,
+		VerdictOverride:          verdict,
+		VerdictExplanation:       explanation,
+		ExpectedVerdictUpdatedAt: loaded.VerdictUpdatedAt,
+		Findings:                 loaded.Findings,
+		NarrativePopulation:      loaded.NarrativePopulation,
+	}
+}
+
+// A save that changes only the verdict leaves the audience's commentary row
+// and its revision alone, so another editor holding that revision can still
+// save; a commentary change still moves it, and the revision check still
+// refuses a stale one.
+func TestVerdictOnlySaveKeepsCommentaryRevision(t *testing.T) {
+	server, testID := newReportAnnotationsTestServer(t)
+	first := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "executive", reportAnnotationsRequest{
+		Title: "Exec", PreparedBy: "Ana", ExecutiveNarrative: "Narrative.", SectionComments: map[string]string{"decision": "Ship it."},
+		Findings: []ReportFinding{{Title: "Curated", Severity: "minor"}},
+	}))
+	records, err := reportRecordStore(server.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBefore, err := records.GetRunReportAnnotations(testID, "executive")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A -> B -> A: every verdict save leaves the commentary revision as it was.
+	for _, verdict := range []string{"Pass", "Fail", "Pass"} {
+		loaded := getReportAnnotations(t, server, testID, "executive")
+		saved := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "executive", resendWithVerdict(loaded, verdict, "why "+verdict)))
+		if !saved.UpdatedAt.Equal(first.UpdatedAt) || saved.UpdatedBy != first.UpdatedBy {
+			t.Fatalf("verdict %s save moved the commentary revision: %v/%q, want %v/%q", verdict, saved.UpdatedAt, saved.UpdatedBy, first.UpdatedAt, first.UpdatedBy)
+		}
+		if saved.VerdictOverride != verdict || saved.VerdictExplanation != "why "+verdict || saved.VerdictUpdatedAt == nil {
+			t.Fatalf("verdict %s save response = %+v", verdict, saved)
+		}
+		if saved.Title != "Exec" || saved.ExecutiveNarrative != "Narrative." || saved.SectionComments["decision"] != "Ship it." {
+			t.Fatalf("verdict %s save response commentary = %+v", verdict, saved)
+		}
+		got := getReportAnnotations(t, server, testID, "executive")
+		if !got.UpdatedAt.Equal(first.UpdatedAt) || got.VerdictOverride != verdict {
+			t.Fatalf("after verdict %s: updated_at %v verdict %q", verdict, got.UpdatedAt, got.VerdictOverride)
+		}
+	}
+	if rawAfter, err := records.GetRunReportAnnotations(testID, "executive"); err != nil || rawAfter != rawBefore {
+		t.Fatalf("verdict-only saves rewrote the commentary row (%v):\n%s\n%s", err, rawBefore, rawAfter)
+	}
+
+	// The revision check still applies to a save that changes nothing stored.
+	staleReq := resendWithVerdict(getReportAnnotations(t, server, testID, "executive"), "Pass", "why Pass")
+	staleReq.ExpectedUpdatedAt = first.UpdatedAt.Add(-time.Minute)
+	if resp := putReportAnnotations(t, server, testID, "executive", staleReq); resp.Code != http.StatusConflict {
+		t.Fatalf("stale unchanged PUT = %d, want 409 (%s)", resp.Code, resp.Body.String())
+	}
+
+	// An editor holding the first revision still saves a commentary change,
+	// and that moves the revision.
+	loaded := getReportAnnotations(t, server, testID, "executive")
+	edit := resendWithVerdict(loaded, loaded.VerdictOverride, loaded.VerdictExplanation)
+	edit.ExpectedUpdatedAt = first.UpdatedAt
+	edit.ExecutiveNarrative = "Narrative, revised."
+	edited := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "executive", edit))
+	if !edited.UpdatedAt.After(first.UpdatedAt) {
+		t.Fatalf("commentary change kept revision %v (first %v)", edited.UpdatedAt, first.UpdatedAt)
+	}
+	if got := getReportAnnotations(t, server, testID, "executive"); got.ExecutiveNarrative != "Narrative, revised." || !got.UpdatedAt.Equal(edited.UpdatedAt) || got.VerdictOverride != "Pass" {
+		t.Fatalf("after commentary change: %+v", got)
+	}
+}
+
+// Generated text a read seeds into a cleared field (or an audience never
+// saved) and that is sent back unedited is not a commentary change: a
+// verdict set from it keeps the revision and the stored row.
+func TestVerdictOnlySaveOfGeneratedTextKeepsCommentaryRevision(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	query := "profile=engineer&population=transaction"
+
+	// An audience never saved: no row is created, the revision stays zero.
+	_, fresh, _ := getNarrative(t, server, query)
+	if fresh.Title == "" || fresh.SectionComments["performance"] == "" || fresh.ExecutiveNarrative == "" {
+		t.Fatalf("fixture defaults %+v", fresh)
+	}
+	saved := saveNarrative(t, server, "engineer", resendWithVerdict(fresh, "Pass", "fresh"))
+	if !saved.UpdatedAt.IsZero() || saved.VerdictOverride != "Pass" {
+		t.Fatalf("verdict on an unsaved audience = %+v", saved)
+	}
+	if stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer"); err != nil || stored != nil {
+		t.Fatalf("verdict on an unsaved audience stored commentary %+v %v", stored, err)
+	}
+
+	// The analyst clears the title, the narrative and a starter comment, and
+	// writes one comment of their own.
+	_, loaded, _ := getNarrative(t, server, query)
+	cleared := saveNarrative(t, server, "engineer", reportAnnotationsRequest{
+		ExpectedUpdatedAt: loaded.UpdatedAt, ExpectedVerdictUpdatedAt: loaded.VerdictUpdatedAt,
+		VerdictOverride: loaded.VerdictOverride, VerdictExplanation: loaded.VerdictExplanation,
+		SectionComments: map[string]string{"performance": "", "overview": "Hand-written overview."},
+	})
+	if cleared.UpdatedAt.IsZero() {
+		t.Fatal("commentary save kept the zero revision")
+	}
+	// A read seeds them again; the drawer sends them back with a verdict.
+	_, seeded, _ := getNarrative(t, server, query)
+	if seeded.Title == "" || seeded.ExecutiveNarrative == "" || seeded.SectionComments["performance"] == "" {
+		t.Fatalf("read did not seed the cleared fields: %+v", seeded)
+	}
+	verdict := saveNarrative(t, server, "engineer", resendWithVerdict(seeded, "Fail", "seeded"))
+	if !verdict.UpdatedAt.Equal(cleared.UpdatedAt) || verdict.VerdictOverride != "Fail" {
+		t.Fatalf("verdict over seeded text moved the revision: %v (want %v) %+v", verdict.UpdatedAt, cleared.UpdatedAt, verdict)
+	}
+	stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer")
+	if err != nil || stored.Title != "" || stored.ExecutiveNarrative != "" || stored.SectionComments["performance"] != "" || stored.SectionComments["overview"] != "Hand-written overview." || !stored.UpdatedAt.Equal(cleared.UpdatedAt) {
+		t.Fatalf("stored commentary %+v %v", stored, err)
+	}
+
+	// The generated title sent back as new text is stored empty too.
+	retitled := saveNarrative(t, server, "engineer", reportAnnotationsRequest{
+		ExpectedUpdatedAt: cleared.UpdatedAt, Title: seeded.Title, ExecutiveNarrative: "Own narrative.", NarrativePopulation: "transaction",
+		VerdictOverride: verdict.VerdictOverride, VerdictExplanation: verdict.VerdictExplanation, ExpectedVerdictUpdatedAt: verdict.VerdictUpdatedAt,
+	})
+	if retitled.Title != seeded.Title {
+		t.Fatalf("response title %q, want the text sent", retitled.Title)
+	}
+	if stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer"); err != nil || stored.Title != "" || stored.ExecutiveNarrative != "Own narrative." {
+		t.Fatalf("stored after retitle %+v %v", stored, err)
+	}
+}

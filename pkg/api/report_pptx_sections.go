@@ -792,15 +792,22 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 		if len(groups) > 1 {
 			// A constant column's point names its table when the section
 			// has several ("Metric populations · Errors — 0 (every row)").
+			// An unnamed sentence (the group's own) is named by its table.
 			caption := pptxMeasureLabel(group.Name)
 			for index := range points {
 				if points[index].Label != "" {
 					points[index].Label = caption + " · " + points[index].Label
+				} else {
+					points[index].Label = caption
 				}
 			}
 		}
 		block.Points = append(block.Points, points...)
 	}
+	// loneNames are the names of the lone named items whose facts are
+	// unprefixed (by group): the stat cards' caption, or their KEY POINTS'
+	// name when they are not cards.
+	loneNames := map[string]string{}
 	tables := 0
 	for _, group := range groups {
 		// One naming for the group's table rows and record prefixes, so two
@@ -824,9 +831,24 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 		}
 		pivotGroup := func() {
 			if len(group.Keys) <= 1 {
-				// A lone item of a group whose items are named (one metric
-				// population) keeps its name.
-				itemFacts(group.Keys[0], pptxItemHeaders[group.Name] != "", nil)
+				key := group.Keys[0]
+				itemKey := strings.TrimSpace(group.Items[key].Key)
+				if _, machine := pptxItemKeyLabels[group.Name][itemKey]; machine {
+					// A machine key ("current") is a record: its facts are
+					// KEY POINTS named by it, never stat cards.
+					itemFacts(key, true, nil)
+					return
+				}
+				if pptxItemHeaders[group.Name] != "" && itemKey != "" {
+					// A lone item of a group whose items are named (one
+					// transaction's SLA, one metric population) can be stat
+					// cards, as the HTML's one-row table: its facts stay
+					// unprefixed and its name is their caption (or names
+					// its KEY POINTS when they are not cards).
+					loneNames[group.Name] = names[key]
+					shown[key] = true
+				}
+				itemFacts(key, false, nil)
 				return
 			}
 			shared, isolated := pptxSplitByOverlap(group)
@@ -863,6 +885,7 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 					for _, key := range isolated {
 						itemFacts(key, true, nil)
 					}
+					var points []pptxPoint
 					for _, key := range pivot.Keys {
 						if value := strings.TrimSpace(pivot.Items[key].Values[metrics[0]]); value != "" {
 							// Each sentence says whose it is.
@@ -871,9 +894,11 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 								point.Label = names[key]
 								shown[key] = true
 							}
-							block.Points = append(block.Points, point)
+							points = append(points, point)
 						}
 					}
+					// Named by the group too when the section has several.
+					addPivotPoints(group, points)
 					return
 				}
 			}
@@ -989,7 +1014,14 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 				break
 			}
 		}
+		// A lone named item's cards are captioned with its name.
+		if name := loneNames[cardGroup]; name != "" && len(cards) > 0 {
+			block.FactsCaption = strings.TrimSuffix(name+" · "+block.FactsCaption, " · ")
+		}
 	}
+	// A lone named item's facts that are not under its captioned cards are
+	// KEY POINTS named by it.
+	captioned := cardGroup != "" && len(cards) > 0 && loneNames[cardGroup] != ""
 	// KEY POINTS: the card group's other facts first, then the other
 	// groups', each named by its group when there are several.
 	factGroups := map[string]bool{}
@@ -1004,6 +1036,9 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 				continue
 			}
 			label := fact.Fact.Label
+			if name := loneNames[fact.Group]; name != "" && !(captioned && fact.Group == cardGroup) {
+				label = name + " · " + label
+			}
 			if prefixed {
 				groupLabel := pptxFactGroupLabel(fact.Group, facts)
 				if groupLabel == "Archive records" && fact.Metric == "population" {
@@ -1025,15 +1060,19 @@ func pptxShapeServerRows(block *pptxBlock, rows []pptxCSVRow, location *time.Loc
 // with no prior run, when the trend carries no note of its own.
 const pptxReleaseTrendNoBaselineNote = "First archived run for this release; no prior run to compare against."
 
-// pptxReleaseTrendRows reads a release trend with no prior run
-// (has_baseline false) as the HTML and PDF do: the release (its name, else
-// its ID), the metric population, the run count and the note. A trend, a
-// regression flag or "has baseline" measured against no prior run would
-// read as a flat trend or a passed comparison, so they are dropped; the
-// run's own measures, which those formats do not show, are the speaker
-// notes. Any other rows are returned as they are.
+// pptxReleaseTrendRows reads a release trend as the HTML and PDF do. The
+// release is named by its name, else its ID (never both), and its metric
+// population is always stated: a trend with no population (legacy points,
+// which the CSV omits) reads "Unknown (legacy archive records)". With no
+// prior run (has_baseline false) it is the release, the metric
+// population, the run count and the note: a trend, a regression flag or
+// "has baseline" measured against no prior run would read as a flat trend
+// or a passed comparison, so they are dropped; the run's own measures,
+// which those formats do not show, are the speaker notes. With a prior run
+// the trajectory facts keep their labels, which say they span the release
+// (pptxMeasureLabels). Any other rows are returned as they are.
 func pptxReleaseTrendRows(block *pptxBlock, rows []pptxCSVRow, location *time.Location) []pptxCSVRow {
-	noBaseline, named, noted := false, false, false
+	noBaseline, named, populated := false, false, false
 	for _, row := range rows {
 		if row.Group != "release_trend" || strings.TrimSpace(row.Key) != "" {
 			continue
@@ -1043,21 +1082,23 @@ func pptxReleaseTrendRows(block *pptxBlock, rows []pptxCSVRow, location *time.Lo
 			noBaseline = strings.TrimSpace(row.Value) == "false"
 		case "release_name":
 			named = strings.TrimSpace(row.Value) != ""
-		case "note":
-			noted = strings.TrimSpace(row.Value) != ""
+		case "metric_population":
+			populated = strings.TrimSpace(row.Value) != ""
 		}
 	}
-	if !noBaseline {
-		return rows
-	}
-	kept := make([]pptxCSVRow, 0, len(rows))
+	kept := make([]pptxCSVRow, 0, len(rows)+1)
 	var measures []string
+	release, placed := false, populated
 	for _, row := range rows {
 		if row.Group != "release_trend" {
 			kept = append(kept, row)
 			continue
 		}
 		if key := strings.TrimSpace(row.Key); key != "" {
+			if !noBaseline {
+				kept = append(kept, row)
+				continue
+			}
 			value := strings.TrimSpace(row.Value)
 			if value == "" || pptxNoiseMetrics[row.Metric] {
 				continue
@@ -1069,17 +1110,34 @@ func pptxReleaseTrendRows(block *pptxBlock, rows []pptxCSVRow, location *time.Lo
 			measures = append(measures, pptxPointText(pptxPoint{Label: name + " · " + pptxMeasureLabel(row.Metric), Text: pptxDisplayValue(value, location)}))
 			continue
 		}
+		release = true
 		switch row.Metric {
-		case "has_baseline", "regressed", "regressions", "avg_response_trend_pct", "error_pct_trend":
-			continue
 		case "release_id":
 			if named {
 				continue
 			}
+		case "release_name":
+		case "metric_population":
+			if !populated {
+				continue
+			}
+		case "has_baseline", "regressed", "regressions", "avg_response_trend_pct", "error_pct_trend":
+			if noBaseline {
+				continue
+			}
+		}
+		if !placed && row.Metric != "release_id" && row.Metric != "release_name" {
+			// The population follows the release's name, as the PDF's.
+			kept = append(kept, pptxCSVRow{Group: "release_trend", Metric: "metric_population", Value: pptxReleaseTrendPopulationLabel("")})
+			placed = true
 		}
 		kept = append(kept, row)
 	}
-	if !noted && len(block.Lines) == 0 {
+	if release && !placed {
+		kept = append(kept, pptxCSVRow{Group: "release_trend", Metric: "metric_population", Value: pptxReleaseTrendPopulationLabel("")})
+	}
+	if noBaseline && len(block.Lines) == 0 {
+		// The section's note rows are already its lines (pptxBlockForSection).
 		block.Lines = append(block.Lines, pptxReleaseTrendNoBaselineNote)
 	}
 	if len(measures) > 0 {
@@ -1126,6 +1184,11 @@ var pptxDeltaUnits = []string{"_pct", "_ms"}
 // pptxCountStems are stems a bare delta never maps through a unit: an
 // error_delta is a change in a count of errors, not in error_pct.
 var pptxCountStems = map[string]bool{"error": true, "errors": true, "count": true, "transactions": true, "requests": true, "failures": true, "samples": true}
+
+// pptxErrorStems are the count stems a relative "<x>_pct_delta" is
+// ambiguous for: beside an error count it reads as the change of the
+// error rate <x>_pct.
+var pptxErrorStems = map[string]bool{"error": true, "errors": true}
 
 // pptxDeltaChanges reads a record of "<x>_delta" measures as a pivot's
 // changes: "<x>_delta" is the change of measure <x> (or of the one measure
@@ -1187,10 +1250,12 @@ func pptxDeltaChanges(pivot *pptxRowGroup, item *pptxRowItem, location *time.Loc
 		}
 		// The relative change of <x> itself ("p95_ms_pct_delta" of
 		// p95_ms, "p95_pct_delta" of a bare p95), else of the one measure
-		// <x>_ms or <x>_pct. A count stem never maps: "error_pct_delta"
-		// is the change of an error rate, not a relative change of errors.
+		// <x>_ms or <x>_pct. An error stem never maps to itself:
+		// "error_pct_delta" is the change of an error rate, not a relative
+		// change of errors. Another count's ("requests_pct_delta" beside
+		// requests) is plainly relative.
 		target := ""
-		if present[stem] && !pptxCountStems[stem] {
+		if present[stem] && !pptxErrorStems[stem] {
 			target = stem
 		} else {
 			target = withUnit(stem)
