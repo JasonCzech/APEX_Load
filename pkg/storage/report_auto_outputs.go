@@ -1,0 +1,252 @@
+package storage
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Report auto-output queue (export track EX6.4). A project template whose
+// definition sets auto.on_run_end produces its report when a run's archive is
+// first committed: the archive-save transaction inserts one row per template
+// and format (and one "confluence" row when the template publishes a page),
+// and the execution leader at slot 0 drains the queue. A row never changes
+// the run's recorded outcome.
+const (
+	ReportAutoOutputQueued     = "queued"
+	ReportAutoOutputGenerating = "generating"
+	ReportAutoOutputComplete   = "complete"
+	ReportAutoOutputFailed     = "failed"
+	ReportAutoOutputAbandoned  = "abandoned"
+
+	// ReportAutoOutputMaxAttempts bounds the attempts on one row; a row that
+	// fails this many times stays failed.
+	ReportAutoOutputMaxAttempts = 3
+	// ReportAutoOutputFormatConfluence is the row of the Confluence page a
+	// template publishes (auto.confluence).
+	ReportAutoOutputFormatConfluence = "confluence"
+	// reportAutoOutputStaleClaim is how long a generating row is held before
+	// another sweep may take it over (a controller that died mid-render).
+	reportAutoOutputStaleClaim       = 15 * time.Minute
+	reportAutoOutputMaxErrorBytes    = 2 << 10
+	reportAutoOutputMaxArtifactBytes = 4 << 10
+)
+
+// ReportAutoOutput is one queued run-end report.
+type ReportAutoOutput struct {
+	TestID       string    `json:"test_id"`
+	DefinitionID string    `json:"definition_id"`
+	Format       string    `json:"format"`
+	Status       string    `json:"status"`
+	Attempts     int       `json:"attempts"`
+	Error        string    `json:"error,omitempty"`
+	Artifact     string    `json:"artifact,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// ReportAutoOutputStore is the queue's store.
+type ReportAutoOutputStore interface {
+	// ListReportAutoOutputs lists a run's rows by template and format.
+	ListReportAutoOutputs(testID string) ([]ReportAutoOutput, error)
+	// ListPendingReportAutoOutputs lists rows a sweep may claim: queued, a
+	// failed row last tried at least retryAfter ago, or a generating row
+	// whose claim went stale, each with attempts left. A stale claim with no
+	// attempt left is marked failed first.
+	ListPendingReportAutoOutputs(limit int, retryAfter time.Duration) ([]ReportAutoOutput, error)
+	// ClaimReportAutoOutput marks a pending row generating and counts the
+	// attempt; false (no error) is a row another sweep holds, one that is
+	// finished, or one with no attempt left.
+	ClaimReportAutoOutput(testID, definitionID, format string, retryAfter time.Duration) (*ReportAutoOutput, bool, error)
+	// FinishReportAutoOutput records an attempt's end: complete with its
+	// artifact, or failed with the error.
+	FinishReportAutoOutput(testID, definitionID, format, status, artifact, message string) error
+	// GiveUpReportAutoOutput ends a row that will never succeed: abandoned
+	// (its template is gone) or failed with no attempt left. A complete row
+	// is kept.
+	GiveUpReportAutoOutput(testID, definitionID, format, status, message string) error
+}
+
+const reportAutoOutputColumns = `test_id, definition_id, format, status, attempts, error, artifact, created_at, updated_at`
+
+func scanReportAutoOutput(row capacityRowScanner) (ReportAutoOutput, error) {
+	var out ReportAutoOutput
+	err := row.Scan(&out.TestID, &out.DefinitionID, &out.Format, &out.Status, &out.Attempts, &out.Error, &out.Artifact, &out.CreatedAt, &out.UpdatedAt)
+	return out, err
+}
+
+func collectReportAutoOutputs(rows *sql.Rows, err error) ([]ReportAutoOutput, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ReportAutoOutput{}
+	for rows.Next() {
+		item, err := scanReportAutoOutput(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLiteStore) ListReportAutoOutputs(testID string) ([]ReportAutoOutput, error) {
+	return collectReportAutoOutputs(s.db.Query(`SELECT `+reportAutoOutputColumns+` FROM report_auto_outputs WHERE test_id = ? ORDER BY definition_id, format`, strings.TrimSpace(testID)))
+}
+
+// reportAutoOutputPendingCondition is the claimable rows: attempts left and
+// queued, a failed row past its retry delay, or a stale generating claim.
+const reportAutoOutputPendingCondition = `attempts < ? AND (status = 'queued' OR (status = 'failed' AND updated_at <= ?) OR (status = 'generating' AND updated_at < ?))`
+
+func (s *SQLiteStore) ListPendingReportAutoOutputs(limit int, retryAfter time.Duration) ([]ReportAutoOutput, error) {
+	if limit < 1 || limit > 100 {
+		limit = 100
+	}
+	now := time.Now().UTC()
+	stale := now.Add(-reportAutoOutputStaleClaim)
+	// A claim that went stale on its last attempt can never be retried: it
+	// failed, and says so.
+	if _, err := s.db.Exec(`UPDATE report_auto_outputs SET status = 'failed', error = ?, updated_at = ? WHERE status = 'generating' AND attempts >= ? AND updated_at < ?`,
+		"the report was not finished: the controller generating it stopped", now, ReportAutoOutputMaxAttempts, stale); err != nil {
+		return nil, err
+	}
+	return collectReportAutoOutputs(s.db.Query(`SELECT `+reportAutoOutputColumns+` FROM report_auto_outputs WHERE `+reportAutoOutputPendingCondition+` ORDER BY updated_at, test_id, definition_id, format LIMIT ?`,
+		ReportAutoOutputMaxAttempts, now.Add(-retryAfter), stale, limit))
+}
+
+func (s *SQLiteStore) ClaimReportAutoOutput(testID, definitionID, format string, retryAfter time.Duration) (*ReportAutoOutput, bool, error) {
+	now := time.Now().UTC()
+	claimed, err := execAffectedOne(s.db.Exec(`UPDATE report_auto_outputs SET status = 'generating', attempts = attempts + 1, error = '', updated_at = ? WHERE test_id = ? AND definition_id = ? AND format = ? AND `+reportAutoOutputPendingCondition,
+		now, testID, definitionID, format, ReportAutoOutputMaxAttempts, now.Add(-retryAfter), now.Add(-reportAutoOutputStaleClaim)))
+	if err != nil {
+		return nil, false, err
+	}
+	item, err := scanReportAutoOutput(s.db.QueryRow(`SELECT `+reportAutoOutputColumns+` FROM report_auto_outputs WHERE test_id = ? AND definition_id = ? AND format = ?`, testID, definitionID, format))
+	if err != nil {
+		return nil, false, err
+	}
+	return &item, claimed, nil
+}
+
+func (s *SQLiteStore) FinishReportAutoOutput(testID, definitionID, format, status, artifact, message string) error {
+	if status != ReportAutoOutputComplete && status != ReportAutoOutputFailed {
+		return errors.New("invalid report auto-output status")
+	}
+	if status == ReportAutoOutputComplete {
+		message = ""
+	}
+	r, err := s.db.Exec(`UPDATE report_auto_outputs SET status = ?, artifact = ?, error = ?, updated_at = ? WHERE test_id = ? AND definition_id = ? AND format = ?`,
+		status, truncateReportAutoOutputText(artifact, reportAutoOutputMaxArtifactBytes), truncateReportAutoOutputText(message, reportAutoOutputMaxErrorBytes), time.Now().UTC(), testID, definitionID, format)
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (s *SQLiteStore) GiveUpReportAutoOutput(testID, definitionID, format, status, message string) error {
+	if status != ReportAutoOutputAbandoned && status != ReportAutoOutputFailed {
+		return errors.New("invalid report auto-output status")
+	}
+	_, err := s.db.Exec(`UPDATE report_auto_outputs SET status = ?, error = ?, attempts = CASE WHEN attempts < ? THEN ? ELSE attempts END, updated_at = ? WHERE test_id = ? AND definition_id = ? AND format = ? AND status <> 'complete'`,
+		status, truncateReportAutoOutputText(message, reportAutoOutputMaxErrorBytes), ReportAutoOutputMaxAttempts, ReportAutoOutputMaxAttempts, time.Now().UTC(), testID, definitionID, format)
+	return err
+}
+
+func truncateReportAutoOutputText(value string, limit int) string {
+	value = strings.TrimSpace(value)
+	if len(value) <= limit {
+		return value
+	}
+	cut := limit
+	for cut > 0 && !utf8RuneStart(value[cut]) {
+		cut--
+	}
+	return value[:cut]
+}
+
+func utf8RuneStart(b byte) bool { return b&0xC0 != 0x80 }
+
+// reportAutoOutputFormatToken is a stored format the queue accepts; the API
+// decides which it can render and fails the rest visibly.
+var reportAutoOutputFormatToken = regexp.MustCompile(`^[a-z][a-z0-9_]{0,15}$`)
+
+// storedReportDefinitionAuto is the part of a stored template the enqueue
+// reads. The API validated the definition when it was saved.
+type storedReportDefinitionAuto struct {
+	Auto *struct {
+		OnRunEnd   bool     `json:"on_run_end"`
+		Formats    []string `json:"formats"`
+		Confluence bool     `json:"confluence"`
+	} `json:"auto"`
+}
+
+// reportAutoOutputFormatsFor is the rows a stored template queues for a run:
+// its formats, deduplicated, then "confluence" when it publishes a page.
+// nil when the template does not generate at run end.
+func reportAutoOutputFormatsFor(definitionJSON string) []string {
+	var def storedReportDefinitionAuto
+	if err := json.Unmarshal([]byte(definitionJSON), &def); err != nil || def.Auto == nil || !def.Auto.OnRunEnd {
+		return nil
+	}
+	formats := []string{}
+	seen := map[string]bool{}
+	for _, format := range def.Auto.Formats {
+		format = strings.ToLower(strings.TrimSpace(format))
+		if !reportAutoOutputFormatToken.MatchString(format) || format == ReportAutoOutputFormatConfluence || seen[format] {
+			continue
+		}
+		seen[format] = true
+		formats = append(formats, format)
+	}
+	if def.Auto.Confluence {
+		formats = append(formats, ReportAutoOutputFormatConfluence)
+	}
+	return formats
+}
+
+// enqueueReportAutoOutputsTx queues, inside the archive-save transaction, a
+// row per template of the run's project that generates at run end, and per
+// format. A row already queued for the run is kept as it is, so a re-save
+// queues nothing twice.
+func enqueueReportAutoOutputsTx(tx *storeTx, testID, projectID string) error {
+	rows, err := tx.Query(`SELECT id, definition_json FROM report_definitions WHERE project_id = ? ORDER BY id`, normalizeProjectID(projectID))
+	if err != nil {
+		return err
+	}
+	type queued struct{ definitionID, format string }
+	var pending []queued
+	for rows.Next() {
+		var id, definitionJSON string
+		if err := rows.Scan(&id, &definitionJSON); err != nil {
+			rows.Close()
+			return err
+		}
+		for _, format := range reportAutoOutputFormatsFor(definitionJSON) {
+			pending = append(pending, queued{definitionID: id, format: format})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for _, item := range pending {
+		if _, err := tx.Exec(`INSERT INTO report_auto_outputs (`+reportAutoOutputColumns+`) VALUES (?, ?, ?, 'queued', 0, '', '', ?, ?) ON CONFLICT(test_id, definition_id, format) DO NOTHING`,
+			testID, item.definitionID, item.format, now, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}

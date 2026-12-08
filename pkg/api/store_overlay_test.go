@@ -914,6 +914,15 @@ func (o *sqliteStoreOverlay) ClaimReplayArtifactCleanupAfter(a0 context.Context,
 	return o.base().ClaimReplayArtifactCleanupAfter(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) ClaimReportAutoOutput(a0 string, a1 string, a2 string, a3 time.Duration) (*storage.ReportAutoOutput, bool, error) {
+	if fake, ok := o.fake.(interface {
+		ClaimReportAutoOutput(string, string, string, time.Duration) (*storage.ReportAutoOutput, bool, error)
+	}); ok {
+		return fake.ClaimReportAutoOutput(a0, a1, a2, a3)
+	}
+	return o.base().ClaimReportAutoOutput(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) ClaimReverseGeneratorIdentity(a0 string, a1 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		ClaimReverseGeneratorIdentity(string, string) (bool, error)
@@ -3379,6 +3388,15 @@ func (o *sqliteStoreOverlay) FinishReplayArtifactCleanup(a0 context.Context, a1 
 	return o.base().FinishReplayArtifactCleanup(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) FinishReportAutoOutput(a0 string, a1 string, a2 string, a3 string, a4 string, a5 string) error {
+	if fake, ok := o.fake.(interface {
+		FinishReportAutoOutput(string, string, string, string, string, string) error
+	}); ok {
+		return fake.FinishReportAutoOutput(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().FinishReportAutoOutput(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) FinishTelemetryNotificationDelivery(a0 context.Context, a1 storage.TelemetryNotificationDelivery, a2 string, a3 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		FinishTelemetryNotificationDelivery(context.Context, storage.TelemetryNotificationDelivery, string, time.Time) (bool, error)
@@ -4740,6 +4758,15 @@ func (o *sqliteStoreOverlay) GetUserBySubjectContext(a0 context.Context, a1 stri
 	return o.base().GetUserBySubjectContext(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) GiveUpReportAutoOutput(a0 string, a1 string, a2 string, a3 string, a4 string) error {
+	if fake, ok := o.fake.(interface {
+		GiveUpReportAutoOutput(string, string, string, string, string) error
+	}); ok {
+		return fake.GiveUpReportAutoOutput(a0, a1, a2, a3, a4)
+	}
+	return o.base().GiveUpReportAutoOutput(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) HasPendingRunArchiveReplicaHolds(a0 string) (bool, error) {
 	if fake, ok := o.fake.(interface{ HasPendingRunArchiveReplicaHolds(string) (bool, error) }); ok {
 		return fake.HasPendingRunArchiveReplicaHolds(a0)
@@ -5850,6 +5877,15 @@ func (o *sqliteStoreOverlay) ListPendingGitHubCheckIntents(a0 int) ([]*storage.G
 	return o.base().ListPendingGitHubCheckIntents(a0)
 }
 
+func (o *sqliteStoreOverlay) ListPendingReportAutoOutputs(a0 int, a1 time.Duration) ([]storage.ReportAutoOutput, error) {
+	if fake, ok := o.fake.(interface {
+		ListPendingReportAutoOutputs(int, time.Duration) ([]storage.ReportAutoOutput, error)
+	}); ok {
+		return fake.ListPendingReportAutoOutputs(a0, a1)
+	}
+	return o.base().ListPendingReportAutoOutputs(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListPodCapacityReservations() ([]storage.PodCapacityReservation, error) {
 	if fake, ok := o.fake.(interface {
 		ListPodCapacityReservations() ([]storage.PodCapacityReservation, error)
@@ -6073,6 +6109,15 @@ func (o *sqliteStoreOverlay) ListReleasesByProject(a0 string, a1 bool) ([]*stora
 		return fake.ListReleasesByProject(a0, a1)
 	}
 	return o.base().ListReleasesByProject(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ListReportAutoOutputs(a0 string) ([]storage.ReportAutoOutput, error) {
+	if fake, ok := o.fake.(interface {
+		ListReportAutoOutputs(string) ([]storage.ReportAutoOutput, error)
+	}); ok {
+		return fake.ListReportAutoOutputs(a0)
+	}
+	return o.base().ListReportAutoOutputs(a0)
 }
 
 func (o *sqliteStoreOverlay) ListReportDefinitions(a0 string) ([]storage.StoredReportDefinition, error) {

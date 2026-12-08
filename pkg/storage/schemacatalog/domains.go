@@ -62,11 +62,11 @@ var Domains = []Domain{
 	},
 	{
 		Title:   "Runs & results",
-		Summary: "A run is a row in tests. It references its scenario, release and application, and also keeps a copy of the groups, pools, goals and plan it started with, so later edits to the scenario do not change its history. Interval summaries are the per-interval metrics written while the run is live. Telemetry policy segments record each policy change made while a run is live, in order, without rewriting earlier ones. Triggers on tests append a run_change_log row, stamped with the run_change_revision counter, for every insert, delete and change other than a telemetry checkpoint; HA followers read it to refresh only the runs that changed. Its test_id has no constraint because a delete entry outlives the run. A run's report commentary, verdict and working report draft live in run_report_annotations and run_report_verdicts; report_definitions holds a project's saved report templates.",
+		Summary: "A run is a row in tests. It references its scenario, release and application, and also keeps a copy of the groups, pools, goals and plan it started with, so later edits to the scenario do not change its history. Interval summaries are the per-interval metrics written while the run is live. Telemetry policy segments record each policy change made while a run is live, in order, without rewriting earlier ones. Triggers on tests append a run_change_log row, stamped with the run_change_revision counter, for every insert, delete and change other than a telemetry checkpoint; HA followers read it to refresh only the runs that changed. Its test_id has no constraint because a delete entry outlives the run. A run's report commentary, verdict and working report draft live in run_report_annotations and run_report_verdicts; report_definitions holds a project's saved report templates. report_auto_outputs queues the reports those templates generate when a run's archive is first committed, one row per run, template and format, and records each row's attempts, last error and archive file; its definition_id has no constraint because a row outlives a deleted template (it is then abandoned).",
 		Tables: []string{"tests", "test_history", "test_interval_summaries", "test_notes", "run_annotations", "preparations",
 			"run_rendezvous", "threshold_evaluations", "threshold_incidents", "baseline_comparison_snapshots",
 			"usage_accounting_snapshots", "test_telemetry_policy_segments", "run_report_annotations", "run_report_verdicts",
-			"report_definitions", "run_change_revision", "run_change_log", "test_quota_reservations"},
+			"report_definitions", "report_auto_outputs", "run_change_revision", "run_change_log", "test_quota_reservations"},
 	},
 	{
 		Title:   "Run analysis & live state",
@@ -152,6 +152,7 @@ var LogicalRefs = map[ColumnRef]string{
 	{"capacity_instance_intents", "generator_id"}:            "generator_metadata",
 	{"capacity_reservations", "scenario_id"}:                 "scenarios",
 	{"confluence_publications", "connection_id"}:             "confluence_connections",
+	{"report_auto_outputs", "definition_id"}:                 "report_definitions",
 	{"direct_import_receipts", "scenario_id"}:                "scenarios",
 	{"execution_plan_approvals", "run_id"}:                   "execution_plan_runs",
 	{"execution_plan_runs", "plan_id"}:                       "execution_plans",

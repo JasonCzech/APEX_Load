@@ -1091,7 +1091,7 @@ func (s *Server) startArchiveFinalizationRetry() {
 			defer sweepCancel()
 			retryErrs := []error{s.retryArchiveFinalizationJobs(sweepCtx), s.retryArchiveRefreshJobs(sweepCtx)}
 			if s.runner.runnerExecutionSlot() == 0 {
-				retryErrs = append(retryErrs, s.retryConfluencePublications(sweepCtx))
+				retryErrs = append(retryErrs, s.retryConfluencePublications(sweepCtx), s.retryReportAutoOutputs(sweepCtx))
 			}
 			err := errors.Join(retryErrs...)
 			if err != nil && ctx.Err() == nil {

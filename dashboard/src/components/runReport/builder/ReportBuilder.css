@@ -199,6 +199,109 @@
   background: #ffffff;
 }
 
+.rb-error {
+  margin: 0;
+  color: var(--danger-text);
+}
+
+/* The analyst commentary (EX6.2): the report's own, and each block's beside it. */
+.rb-commentary-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-card);
+}
+
+.rb-commentary-header h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.rb-commentary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 6px 0 0;
+  padding: 6px 0 0;
+  border: 0;
+  border-top: 1px dashed var(--border);
+  font-size: 12px;
+}
+
+.rb-commentary--report {
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+
+.rb-commentary legend {
+  padding: 0;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.rb-commentary label,
+.rb-notes label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rb-commentary-label {
+  font-weight: 600;
+}
+
+.rb-commentary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rb-findings,
+.rb-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rb-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.rb-finding-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rb-finding-head input {
+  flex: 1;
+  min-width: 0;
+}
+
+.rb-finding-id {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.rb-note-preview {
+  max-height: 8em;
+  margin: 0;
+  overflow: auto;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
 @media (max-width: 760px) {
   .rb-body {
     grid-template-columns: 1fr;

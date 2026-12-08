@@ -25,6 +25,13 @@ type reportDefinitionPlan struct {
 	// added to the chart set the PDF and Word writers embed.
 	Captured map[string]reportSectionRenderer
 	Charts   []reportDocumentChart
+	// CapturedSlides holds, by captured section id, the captured blocks'
+	// content for the PowerPoint writer (EX6.3).
+	CapturedSlides map[string]pptxCapturedContent
+	// Views holds, by registry id, the view of the first visible card that
+	// placed a section whose server rendering honours it (its window, graphs,
+	// transactions or mode; report_view_window.go).
+	Views map[string]*ReportBlockView
 	// Notice is a line stated on the text PDF's first page (a composed PDF
 	// printed without Chromium).
 	Notice string
@@ -137,6 +144,12 @@ func reportProfileForComposition(def ReportDefinition, captured map[string]captu
 				}
 				plan.Captured[id] = block.Renderer
 				plan.Charts = append(plan.Charts, block.Charts...)
+				if block.Slide != nil {
+					if plan.CapturedSlides == nil {
+						plan.CapturedSlides = map[string]pptxCapturedContent{}
+					}
+					plan.CapturedSlides[id] = *block.Slide
+				}
 			}
 			continue
 		}
@@ -162,6 +175,15 @@ func reportProfileForComposition(def ReportDefinition, captured map[string]captu
 			}
 			if index > 0 {
 				continue
+			}
+			if ref.View != nil && reportSectionsHonouringViews[id] {
+				if _, set := plan.Views[id]; !set {
+					if plan.Views == nil {
+						plan.Views = map[string]*ReportBlockView{}
+					}
+					view := *ref.View
+					plan.Views[id] = &view
+				}
 			}
 			if spec.Caveat != nil {
 				if _, set := plan.Caveats[id]; !set {
@@ -189,7 +211,7 @@ func reportProfileForComposition(def ReportDefinition, captured map[string]captu
 	if name := strings.TrimSpace(def.Name); name != "" {
 		profile.Label = name
 	}
-	if len(plan.Overrides) > 0 || len(plan.NotCaptured) > 0 || len(plan.Caveats) > 0 || len(plan.Captured) > 0 {
+	if len(plan.Overrides) > 0 || len(plan.NotCaptured) > 0 || len(plan.Caveats) > 0 || len(plan.Captured) > 0 || len(plan.Views) > 0 {
 		profile.definition = plan
 	}
 	return profile, nil
@@ -199,6 +221,9 @@ func reportProfileForComposition(def ReportDefinition, captured map[string]captu
 func (plan *reportDefinitionPlan) decorate(section reportSectionRenderer) reportSectionRenderer {
 	if plan == nil {
 		return section
+	}
+	if view, ok := plan.Views[section.ID]; ok {
+		section = plan.withView(section, view)
 	}
 	override, ok := plan.Overrides[section.ID]
 	if !ok {

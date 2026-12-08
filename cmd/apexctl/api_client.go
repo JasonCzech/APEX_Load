@@ -1382,6 +1382,106 @@ func sanitizeDatasetCLIFileSegment(raw string) string {
 	return out
 }
 
+// ReportDefinitionSummary is the part of a report definition the CLI reads
+// from GET /api/v1/reports/definitions.
+type ReportDefinitionSummary struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	BaseProfile string `json:"base_profile"`
+	Blocks      []struct {
+		Block  string `json:"block"`
+		Hidden bool   `json:"hidden,omitempty"`
+	} `json:"blocks"`
+}
+
+// reportDefinitionList is the definitions route's response.
+type reportDefinitionList struct {
+	Definitions    []ReportDefinitionSummary `json:"definitions"`
+	CatalogVersion string                    `json:"catalog_version"`
+}
+
+// ListReportDefinitions lists a project's report definitions: the built-ins
+// and the project's templates.
+func (c *ApiClient) ListReportDefinitions(ctx context.Context, projectID string) (*reportDefinitionList, error) {
+	path := "/api/v1/reports/definitions?" + url.Values{"project_id": {projectID}}.Encode()
+	resp, err := c.doContext(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, &controllerHTTPStatusError{operation: "list report definitions", status: resp.Status, statusCode: resp.StatusCode, detail: string(detail)}
+	}
+	var list reportDefinitionList
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&list); err != nil {
+		return nil, fmt.Errorf("controller returned unreadable report definitions: %w", err)
+	}
+	return &list, nil
+}
+
+// reportExportMaxBytes bounds a downloaded report (the controller's own
+// response cap).
+const reportExportMaxBytes = 64 << 20
+
+// reportExportResult is a downloaded report.
+type reportExportResult struct {
+	Body []byte
+	// Filename is the controller's attachment name, if it sent one.
+	Filename string
+	// NotCaptured names the blocks the document lists as not captured;
+	// NotCapturedKnown is false when the controller sent no
+	// X-Report-Not-Captured header (a render without a definition, or an
+	// older controller).
+	NotCaptured      []string
+	NotCapturedKnown bool
+}
+
+// ExportReport downloads a rendered report from path (a GET report route
+// with its query).
+func (c *ApiClient) ExportReport(ctx context.Context, path string) (*reportExportResult, error) {
+	resp, err := c.doStreamContext(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, &controllerHTTPStatusError{operation: "export report", status: resp.Status, statusCode: resp.StatusCode, detail: string(detail)}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, reportExportMaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("download report: %w", err)
+	}
+	if len(body) > reportExportMaxBytes {
+		return nil, errors.New("the report exceeds 64 MiB")
+	}
+	result := &reportExportResult{Body: body, Filename: parseAttachmentFilename(resp.Header.Get("Content-Disposition"))}
+	if values, ok := resp.Header[http.CanonicalHeaderKey("X-Report-Not-Captured")]; ok {
+		result.NotCapturedKnown = true
+		result.NotCaptured = decodeReportNotCaptured(strings.Join(values, ","))
+	}
+	return result, nil
+}
+
+// decodeReportNotCaptured reads the X-Report-Not-Captured header: a
+// comma-separated list of percent-encoded labels.
+func decodeReportNotCaptured(value string) []string {
+	var labels []string
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		label, err := url.QueryUnescape(part)
+		if err != nil {
+			label = part
+		}
+		labels = append(labels, label)
+	}
+	return labels
+}
+
 // now is the client's clock; tests replace it through nowFunc.
 func (c *ApiClient) now() time.Time {
 	if c.nowFunc != nil {

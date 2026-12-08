@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../hooks/apiClient'
 import type { RunArchiveReport, RunArchiveSLARow } from '../types'
+import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import ReportBuilder from './ReportBuilder'
 import { clearReportDraftsForTest, DRAFT_SAVE_DELAY_MS, readReportDraft, type ReportDraft } from './runReport/blocks/draftStore'
 import { kpiScorecardBlock } from './runReport/blocks/kpiScorecard'
@@ -28,6 +29,14 @@ vi.mock('../hooks/apiClient', async importOriginal => ({
 }))
 
 vi.mock('./ux/confirmAction', () => ({ confirmAction: api.confirm }))
+
+/** The annotations routes behind useApi (the commentary, EX6.2). */
+const annotationsApi = vi.hoisted(() => ({
+  getTestReportAnnotations: vi.fn(),
+  saveTestReportAnnotations: vi.fn(),
+  listTestNotes: vi.fn(),
+}))
+vi.mock('../hooks/useApi', () => ({ useApi: () => annotationsApi }))
 
 const files = vi.hoisted(() => ({ saved: [] as string[] }))
 vi.mock('../utils/fileUtils', async importOriginal => ({
@@ -166,6 +175,8 @@ describe('ReportBuilder', () => {
     api.request.mockImplementation(fakeRequest)
     api.apiFetch.mockImplementation(fakeApiFetch)
     api.confirm.mockResolvedValue(true)
+    annotationsApi.getTestReportAnnotations.mockImplementation(async (_id: string, profile: string) => ({ sections: [], annotations: { test_id: 'run-1', profile, title: '', prepared_by: '', executive_narrative: '', section_comments: {}, findings: [], updated_at: '', updated_by: '' } }))
+    annotationsApi.listTestNotes.mockResolvedValue({ test_id: 'run-1', notes: [] })
   })
 
   afterEach(async () => {
@@ -176,6 +187,9 @@ describe('ReportBuilder', () => {
     vi.restoreAllMocks()
     api.apiFetch.mockReset()
     api.request.mockReset()
+    annotationsApi.getTestReportAnnotations.mockReset()
+    annotationsApi.saveTestReportAnnotations.mockReset()
+    annotationsApi.listTestNotes.mockReset()
   })
 
   const open = async (options: { canSave?: boolean; live?: typeof liveBlocks; getContext?: () => BlockContext } = {}) => {
@@ -215,7 +229,8 @@ describe('ReportBuilder', () => {
     expect(body.snapshots?.map(snapshot => snapshot.ref)).toEqual(['b2'])
     expect(body.snapshots?.[0].scope).toMatch(/^Fail only/)
     expect(dialog().querySelector('iframe')?.getAttribute('srcdoc')).toContain('composed')
-    expect(dialog().querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-same-origin')
+    // Print needs modals; the composed document never runs scripts.
+    expect(dialog().querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-same-origin allow-modals')
   })
 
   it('replaces the blocks with a template only after confirmation', async () => {
@@ -228,8 +243,9 @@ describe('ReportBuilder', () => {
     await act(async () => setValue(select, 'builtin:executive'))
     expect(trayNames()).toEqual(['Executive summary', 'Acceptance assessment'])
     expect(readReportDraft('run-1')?.base_profile).toBe('executive')
-    // A server-only block takes no title or note.
-    expect(dialog().querySelectorAll('.rb-tray-item')[1].querySelector('textarea')).toBeNull()
+    // A server-only block takes no title or note (its commentary is edited beside it, EX6.2).
+    expect(dialog().querySelectorAll('.rb-tray-item')[1].querySelector('.rb-tray-text')).toBeNull()
+    expect(dialog().querySelectorAll('.rb-tray-item')[1].querySelector('.rb-tray-fixed')).not.toBeNull()
   })
 
   it('flags a block that fails to capture and composes it from its server section', async () => {
@@ -425,6 +441,271 @@ describe('ReportBuilder', () => {
     expect(draftPuts()).toHaveLength(0)
     expect(api.request.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'PUT')).toBe(false)
     await preview()
+    expect(annotationsApi.saveTestReportAnnotations).not.toHaveBeenCalled()
     expect(lastCompose().url).toBe('/tests/run-1/report/compose?format=html&comparison_id=cmp-1')
+  })
+
+  it('offers every export the composer did, and PowerPoint, from one request shape', async () => {
+    await open()
+    await act(async () => buttonNamed('Download PowerPoint').click())
+    await tick()
+    expect(lastCompose().url).toBe('/tests/run-1/report/compose?format=pptx&comparison_id=cmp-1')
+    await act(async () => buttonNamed('Download HTML').click())
+    await tick()
+    expect(lastCompose().url).toBe('/tests/run-1/report/compose?format=html&comparison_id=cmp-1')
+    expect(files.saved).toHaveLength(2)
+    // The HTML file downloads; it does not replace the preview.
+    expect(dialog().querySelector('iframe')).toBeNull()
+    expect(buttonNamed('Print').disabled).toBe(true)
+    await preview()
+    const frame = dialog().querySelector<HTMLIFrameElement>('iframe')!
+    const print = vi.fn()
+    Object.defineProperty(frame, 'contentWindow', { configurable: true, value: { print } })
+    await act(async () => buttonNamed('Print').click())
+    expect(print).toHaveBeenCalledOnce()
+  })
+})
+
+/** The stored annotations of an audience, as the annotations route answers. */
+function storedAnnotations(profile: string, overrides: Record<string, unknown> = {}) {
+  return {
+    sections: profile === 'executive'
+      ? [{ id: 'decision', label: 'Decision Context' }, { id: 'business_impact', label: 'Business Impact' }, { id: 'sla', label: 'SLA / Release Gate' }, { id: 'risks', label: 'Top Risks' }, { id: 'recommendations', label: 'Recommendation & Sign-Off' }]
+      : [{ id: 'overview', label: 'Technical Overview' }, { id: 'errors', label: 'Errors & Stability' }],
+    annotations: {
+      test_id: 'run-1',
+      profile,
+      title: 'Initial report',
+      prepared_by: '',
+      executive_narrative: 'Generated summary',
+      narrative_population: 'action',
+      section_comments: { decision: 'Existing decision' },
+      verdict_override: '',
+      verdict_explanation: '',
+      findings: [],
+      updated_at: '2026-12-06T12:00:00Z',
+      updated_by: 'Ava',
+      verdict_updated_at: '2026-12-06T11:00:00Z',
+      ...overrides,
+    },
+  }
+}
+
+// EX6.2: the commentary the composer edited is edited in the builder, beside
+// the block that prints it, and saved through the same annotations route.
+describe('ReportBuilder commentary', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    // A stored Executive draft whose server sections print the commentary.
+    server.draft = {
+      definition: { name: 'Release review', base_profile: 'executive', blocks: [
+        { id: 'b1', block: 'section.executive_overview' },
+        { id: 'b2', block: 'section.verdict' },
+        { id: 'b3', block: 'section.risk_summary' },
+        { id: 'b4', block: 'section.recommendations' },
+      ] },
+      revision: 2,
+    }
+    server.templates = []
+    server.draftConflict = false
+    server.templateConflict = false
+    api.request.mockImplementation(fakeRequest)
+    api.apiFetch.mockImplementation(fakeApiFetch)
+    api.confirm.mockResolvedValue(true)
+    annotationsApi.getTestReportAnnotations.mockImplementation(async (_id: string, profile: string) => storedAnnotations(profile))
+    annotationsApi.saveTestReportAnnotations.mockImplementation(async (_id: string, profile: string, input: Record<string, unknown>) => ({
+      sections: storedAnnotations(profile).sections,
+      annotations: { ...storedAnnotations(profile).annotations, ...input, updated_at: '2026-12-06T12:10:00Z', updated_by: 'Ava' },
+    }))
+    annotationsApi.listTestNotes.mockResolvedValue({
+      test_id: 'run-1',
+      notes: [{ id: 'note-1', test_id: 'run-1', body: '# Analyst note\n\nObserved a spike during checkout.', created_at: '2026-12-06T12:00:00Z', updated_at: '2026-12-06T12:05:00Z' }],
+    })
+  })
+
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    container.remove()
+    clearReportDraftsForTest()
+    files.saved = []
+    vi.restoreAllMocks()
+    api.apiFetch.mockReset()
+    api.request.mockReset()
+    annotationsApi.getTestReportAnnotations.mockReset()
+    annotationsApi.saveTestReportAnnotations.mockReset()
+    annotationsApi.listTestNotes.mockReset()
+  })
+
+  const onSaved = vi.fn()
+  const onClose = vi.fn()
+  const open = async (options: { canSave?: boolean } = {}) => {
+    await act(async () => root.render(
+      <NavigationGuardProvider>
+        <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" sectionLabel="Performance" liveBlocks={liveBlocks} getContext={context} canSave={options.canSave ?? true} onAnnotationsSaved={onSaved} onClose={onClose} />
+      </NavigationGuardProvider>,
+    ))
+    await tick()
+    await tick()
+  }
+  const dialog = () => document.querySelector<HTMLElement>('[data-testid="report-builder"]')!
+  const buttonNamed = (name: string) => [...document.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === name || button.textContent === name)
+  const header = () => dialog().querySelector<HTMLElement>('[data-testid="report-commentary"]')!
+  const block = (id: string) => dialog().querySelector<HTMLElement>(`li[data-block-id="${id}"]`)!
+  /** A field by its visible label within a part of the builder. */
+  const field = <T extends HTMLElement>(scope: HTMLElement, label: string): T => {
+    const match = [...scope.querySelectorAll('label')].find(item => item.firstChild?.textContent?.trim() === label)
+    const control = match?.querySelector('input, textarea, select') ?? scope.querySelector(`[aria-label="${label}"]`)
+    if (!control) throw new Error(`field not found: ${label}`)
+    return control as T
+  }
+  const click = async (name: string) => {
+    const button = buttonNamed(name)
+    if (!button) throw new Error(`button not found: ${name}`)
+    await act(async () => button.click())
+    await tick()
+  }
+
+  it('edits each field beside the block that prints it and saves through the annotations route', async () => {
+    onSaved.mockClear()
+    await open()
+    expect(annotationsApi.getTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', { population: 'transaction' })
+    expect(header().querySelector('h3')?.textContent).toBe('Executive commentary')
+    // Title and author belong to the report; the rest sits beside its block.
+    await act(async () => setValue(field(header(), 'Report title'), '  Checkout release review  '))
+    await act(async () => setValue(field(header(), 'Prepared by'), 'Jordan'))
+    expect(field<HTMLTextAreaElement>(block('b1'), 'Executive summary').value).toBe('Generated summary')
+    await act(async () => setValue(field(block('b1'), 'Executive summary'), 'Checkout held its target under peak load.'))
+    await act(async () => setValue(field(block('b1'), 'Decision Context'), 'Ship on Friday.'))
+    await act(async () => setValue(field(block('b2'), 'Analyst assessment'), 'Conditional Pass'))
+    await act(async () => setValue(field(block('b2'), 'Verdict explanation'), 'One retry storm to watch.'))
+    await click('Add finding')
+    await act(async () => setValue(field(block('b3'), 'Finding 1 title'), 'Retry storm'))
+    await act(async () => setValue(field(block('b3'), 'Finding 1 severity'), 'major'))
+    await act(async () => setValue(field(block('b3'), 'Top Risks'), 'Retries amplify load.'))
+    await act(async () => setValue(field(block('b4'), 'Recommendation & Sign-Off'), 'Cap retries at two.'))
+    // A commentary section no shown block prints stays with the report's own commentary.
+    await act(async () => setValue(field(header(), 'SLA / Release Gate'), 'Gate met.'))
+    // An empty finding row never replaces the derived list.
+    await click('Add finding')
+    expect(header().textContent).toContain('Unsaved commentary')
+
+    await click('Save commentary')
+    expect(annotationsApi.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+    const [id, profile, input] = annotationsApi.saveTestReportAnnotations.mock.calls[0]
+    expect([id, profile]).toEqual(['run-1', 'executive'])
+    expect(input).toEqual({
+      expected_updated_at: '2026-12-06T12:00:00Z',
+      expected_verdict_updated_at: '2026-12-06T11:00:00Z',
+      title: 'Checkout release review',
+      prepared_by: 'Jordan',
+      executive_narrative: 'Checkout held its target under peak load.',
+      // An edited narrative was written for the population the page shows.
+      narrative_population: 'transaction',
+      section_comments: { decision: 'Ship on Friday.', risks: 'Retries amplify load.', recommendations: 'Cap retries at two.', sla: 'Gate met.' },
+      verdict_override: 'Conditional Pass',
+      verdict_explanation: 'One retry storm to watch.',
+      findings: [{ id: '', title: 'Retry storm', severity: 'major' }],
+    })
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ title: 'Checkout release review' }), 'executive')
+    expect(header().textContent).toContain('Commentary saved.')
+    expect((buttonNamed('Save commentary') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('keeps an unchanged narrative\'s population when saving', async () => {
+    await open()
+    await act(async () => setValue(field(header(), 'Prepared by'), 'Jordan'))
+    await click('Save commentary')
+    expect(annotationsApi.saveTestReportAnnotations.mock.calls[0][2]).toMatchObject({ executive_narrative: 'Generated summary', narrative_population: 'action' })
+  })
+
+  it('saves edited commentary before composing, and composes nothing when the save fails', async () => {
+    await open()
+    await act(async () => setValue(field(header(), 'Report title'), 'Release review'))
+    await act(async () => buttonNamed('Preview')!.click())
+    await tick()
+    expect(annotationsApi.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+    expect(composeCalls()).toHaveLength(1)
+    expect(annotationsApi.saveTestReportAnnotations.mock.invocationCallOrder[0]).toBeLessThan(api.apiFetch.mock.invocationCallOrder[api.apiFetch.mock.calls.findIndex(([url]) => String(url).includes('/report/compose'))])
+
+    annotationsApi.saveTestReportAnnotations.mockRejectedValueOnce(new ApiError('report commentary is too large', 413))
+    await act(async () => setValue(field(header(), 'Report title'), 'Release review, final'))
+    await act(async () => buttonNamed('Download PDF')!.click())
+    await tick()
+    expect(composeCalls()).toHaveLength(1)
+    const alerts = [...dialog().querySelectorAll('[role="alert"]')].map(node => node.textContent)
+    expect(alerts).toContain('The commentary was not saved: report commentary is too large.')
+    expect(alerts).toContain('The commentary could not be saved, so nothing was composed. See the commentary above the outline.')
+  })
+
+  it('reports a commentary changed elsewhere and reloads it on request', async () => {
+    await open()
+    annotationsApi.saveTestReportAnnotations.mockRejectedValueOnce(new ApiError('the analyst verdict was changed from another report audience since it was loaded; reload the latest revision before saving', 409))
+    await act(async () => setValue(field(block('b2'), 'Analyst assessment'), 'Fail'))
+    await click('Save commentary')
+    expect(header().querySelector('[role="alert"]')?.textContent).toMatch(/^The commentary was changed elsewhere since it was loaded \(the analyst verdict was changed/)
+    annotationsApi.getTestReportAnnotations.mockResolvedValueOnce(storedAnnotations('executive', { verdict_override: 'Pass', verdict_explanation: 'Signed off by QA.', updated_at: '2026-12-06T12:30:00Z' }))
+    await click('Reload commentary')
+    expect(field<HTMLSelectElement>(block('b2'), 'Analyst assessment').value).toBe('Pass')
+    expect(field<HTMLTextAreaElement>(block('b2'), 'Verdict explanation').value).toBe('Signed off by QA.')
+    expect(header().querySelector('[role="alert"]')).toBeNull()
+    expect(buttonNamed('Reload commentary')).toBeUndefined()
+  })
+
+  it('inserts test notes into the summary, a commentary section and an info finding', async () => {
+    await open()
+    expect(annotationsApi.listTestNotes).toHaveBeenCalledWith('run-1')
+    await click('Append to Executive summary')
+    expect(field<HTMLTextAreaElement>(block('b1'), 'Executive summary').value).toBe('Generated summary\n\n# Analyst note\n\nObserved a spike during checkout.')
+    await click('Append to section')
+    expect(field<HTMLTextAreaElement>(block('b1'), 'Decision Context').value).toBe('Existing decision\n\n# Analyst note\n\nObserved a spike during checkout.')
+    await click('Convert to info finding')
+    expect(field<HTMLInputElement>(block('b3'), 'Finding 1 title').value).toBe('Analyst note')
+    await click('Save commentary')
+    const input = annotationsApi.saveTestReportAnnotations.mock.calls[0][2]
+    expect(input.findings).toEqual([{ id: '', title: 'Analyst note', severity: 'info', observed: '# Analyst note\n\nObserved a spike during checkout.' }])
+    expect(input.section_comments.decision).toContain('Observed a spike')
+  })
+
+  it('lets a viewer read the commentary without changing or saving it', async () => {
+    await open({ canSave: false })
+    const fieldsets = [...dialog().querySelectorAll<HTMLFieldSetElement>('fieldset.rb-commentary')]
+    expect(fieldsets.length).toBeGreaterThan(1)
+    expect(fieldsets.every(item => item.disabled)).toBe(true)
+    expect(header().textContent).toContain('Only editors of this project change the commentary.')
+    expect(buttonNamed('Save commentary')).toBeUndefined()
+    expect(annotationsApi.listTestNotes).not.toHaveBeenCalled()
+    await act(async () => buttonNamed('Preview')!.click())
+    await tick()
+    expect(annotationsApi.saveTestReportAnnotations).not.toHaveBeenCalled()
+    expect(composeCalls()).toHaveLength(1)
+  })
+
+  it('asks before closing with unsaved commentary', async () => {
+    onClose.mockClear()
+    await open()
+    await act(async () => setValue(field(header(), 'Report title'), 'Changed title'))
+    await click('Close')
+    expect(onClose).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('Unsaved changes')
+    await click('Discard changes')
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(annotationsApi.saveTestReportAnnotations).not.toHaveBeenCalled()
+  })
+
+  it('saves this audience\'s commentary before switching to another audience', async () => {
+    server.templates = [savedTemplate({ schema_version: 1, id: 'tmpl-eng', name: 'Engineering', base_profile: 'engineer', population: '', blocks: [{ id: 'b1', block: 'section.technical_overview' }] })]
+    await open()
+    await act(async () => setValue(field(header(), 'Prepared by'), 'Jordan'))
+    await act(async () => setValue(dialog().querySelector<HTMLSelectElement>('select')!, 'tmpl-eng'))
+    await tick()
+    expect(annotationsApi.saveTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({ prepared_by: 'Jordan' }))
+    expect(annotationsApi.getTestReportAnnotations).toHaveBeenLastCalledWith('run-1', 'engineer', { population: 'transaction' })
+    expect(header().querySelector('h3')?.textContent).toBe('Engineer commentary')
+    expect(field(block('b1'), 'Technical Overview')).toBeTruthy()
   })
 })

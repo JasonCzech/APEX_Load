@@ -93,9 +93,9 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		format = "html"
 	}
 	switch format {
-	case "html", "pdf", "docx":
+	case "html", "pdf", "docx", "pptx":
 	default:
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("format %q is not html, pdf or docx", truncateComposeText(format)))
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("format %q is not html, pdf, docx or pptx", truncateComposeText(format)))
 		return
 	}
 	// The body is read (bounded by the route's 8 MiB cap) before a slot is
@@ -161,7 +161,7 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if format != "html" && !runArchiveReportProfileSupportsFormat(profile, format) {
+	if format != "html" && !runArchiveReportProfileSupportsFormat(profile, reportDocumentFormat(format)) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("report profile %q does not support %s export", profile.ID, format))
 		return
 	}
@@ -191,6 +191,9 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		selectedPopulation = definition.populationFor(report)
 	}
 	report.SelectedPopulation = selectedPopulation
+	// The dashboard-only cards' server sections read their archive series
+	// (EX6); a profile that places none reads nothing.
+	s.attachReportServerSeries(r.Context(), record, report, profile)
 	// A composed export states times in the viewer's zone (EX5.4).
 	report.TimeLocation = location
 	if !s.attachSelectedBaselineComparison(w, r, report, r.URL.Query().Get("comparison_id")) {
@@ -206,17 +209,21 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	manifest := s.reportTestManifest(testID)
 	filename := "apexload-archive-report-" + sanitizeFilename(testID) + "-" + profile.ID
 
-	// The HTML is the source of every format: it is rendered once and
-	// bounded before any conversion; the documents are bounded as they are
-	// written.
-	htmlReport, err := renderRunArchiveHTMLReportForProfile(report, profile, annotations, manifest)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to render report: "+err.Error())
-		return
-	}
-	if len(htmlReport) > reportComposeMaxHTMLBytes {
-		writeError(w, http.StatusRequestEntityTooLarge, "the composed report is too large to convert")
-		return
+	// The HTML is the source of every format but the deck: it is rendered
+	// once and bounded before any conversion; the documents are bounded as
+	// they are written. The deck is laid out from the same sections and
+	// snapshots (report_pptx.go).
+	var htmlReport []byte
+	if format != "pptx" {
+		htmlReport, err = renderRunArchiveHTMLReportForProfile(report, profile, annotations, manifest)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to render report: "+err.Error())
+			return
+		}
+		if len(htmlReport) > reportComposeMaxHTMLBytes {
+			writeError(w, http.StatusRequestEntityTooLarge, "the composed report is too large to convert")
+			return
+		}
 	}
 	document := &composeLimitWriter{limit: int(maxArchiveReportBatchBytes)}
 	contentType := ""
@@ -257,6 +264,12 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	case "docx":
 		writeErr = writeReportDOCXFromHTML(report, document, profile, htmlReport)
 		contentType = docxContentType
+	case "pptx":
+		if r.Context().Err() != nil {
+			return
+		}
+		writeErr = writeReportPPTX(report, document, profile, annotations, manifest)
+		contentType = pptxContentType
 	}
 	if errors.Is(writeErr, errComposeOutputTooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, writeErr.Error())
@@ -266,6 +279,7 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to write the composed report: "+writeErr.Error())
 		return
 	}
+	setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest, true))
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", "attachment; filename=\""+filename+"."+format+"\"")
 	w.Header().Set("Content-Length", strconv.Itoa(document.buf.Len()))

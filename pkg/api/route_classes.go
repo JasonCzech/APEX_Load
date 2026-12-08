@@ -646,6 +646,7 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/tests/{id}/publish/powerbi":                                                                true,
 	"GET /api/v1/tests/{id}/report":                                                                         true,
 	"GET /api/v1/tests/{id}/report/annotations":                                                             true,
+	"GET /api/v1/tests/{id}/report/auto-outputs":                                                            true,
 	"GET /api/v1/tests/{id}/report/draft":                                                                   true,
 	"GET /api/v1/tests/{id}/sla-status":                                                                     true,
 	"GET /api/v1/tests/{id}/telemetry-policy-segments":                                                      true,

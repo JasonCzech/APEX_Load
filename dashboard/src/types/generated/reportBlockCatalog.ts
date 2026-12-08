@@ -25,7 +25,7 @@ export interface ReportBlockCatalogEntry {
   accepts: readonly ReportSnapshotPart[]
 }
 
-export const REPORT_BLOCK_CATALOG_VERSION = "bbf46d8a50d9"
+export const REPORT_BLOCK_CATALOG_VERSION = "199ac9eb5cee"
 
 export const REPORT_BLOCK_CATALOG = [
   {"id":"section.actions","label":"Action summary","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
@@ -45,12 +45,16 @@ export const REPORT_BLOCK_CATALOG = [
   {"id":"section.generator_manifest","label":"Generator assignment manifest","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.governance","label":"Governance and provenance","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.graphs","label":"Performance analysis","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
+  {"id":"section.infrastructure_timeline","label":"Infrastructure over time","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.insights","label":"Insights","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.interaction_map","label":"Interaction patterns and heatmaps","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.journey_risk","label":"Journey risk","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
+  {"id":"section.latency_distribution","label":"Latency distribution","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.llm_performance","label":"LLM inference performance","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
+  {"id":"section.load_impact","label":"Load impact","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.network_phases","label":"Network phase breakdown","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.official_outcome","label":"Acceptance assessment","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
+  {"id":"section.phases_timeline","label":"Network phases over time","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.protocol_diagnostics","label":"Protocol diagnostics","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.provenance","label":"Run configuration and provenance","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.raw_exports","label":"Data sources and glossary","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
@@ -95,20 +99,20 @@ export const REPORT_BLOCK_CATALOG = [
   {"id":"card.imported_dashboards","label":"Imported dashboards","kind":"card","serverOnly":false,"sectionFallback":["dashboard_panels"],"viewKeys":[],"accepts":["facts","tables","figures"]},
   {"id":"card.planned_observed_load","label":"Planned and observed load","kind":"card","serverOnly":false,"sectionFallback":["test_setup"],"viewKeys":[],"accepts":["facts","tables","figures"]},
   {"id":"card.setup","label":"Test setup","kind":"card","serverOnly":false,"sectionFallback":["test_setup"],"viewKeys":[],"accepts":["facts","tables"]},
-  {"id":"card.load_impact","label":"Load impact","kind":"card","serverOnly":false,"sectionFallback":[],"viewKeys":["window"],"accepts":["facts","tables","figures"]},
+  {"id":"card.load_impact","label":"Load impact","kind":"card","serverOnly":false,"sectionFallback":["load_impact"],"viewKeys":["window"],"accepts":["facts","tables","figures"]},
   {"id":"card.exemplars","label":"Trace exemplars","kind":"card","serverOnly":false,"sectionFallback":[],"viewKeys":["filter","transactions"],"accepts":["facts","tables"]},
   {"id":"card.iteration_replay","label":"Iteration replay","kind":"card","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":["facts","tables","figures"]},
   {"id":"card.sla_margin","label":"SLA margin","kind":"card","serverOnly":false,"sectionFallback":["sla_detail"],"viewKeys":["transactions","sort"],"accepts":["facts","tables","figures"]},
   {"id":"card.run_shape","label":"Run shape","kind":"card","serverOnly":false,"sectionFallback":["graphs"],"viewKeys":["window"],"accepts":["facts","tables","figures"]},
   {"id":"card.scalability","label":"Scalability curve","kind":"card","serverOnly":false,"sectionFallback":["scalability"],"viewKeys":["mode"],"modes":["chart","table"],"accepts":["facts","tables","figures"]},
-  {"id":"card.latency_distribution","label":"Latency distribution","kind":"card","serverOnly":false,"sectionFallback":[],"viewKeys":["mode","window","transactions"],"modes":["histogram","curve","heatmap"],"accepts":["facts","tables","figures"]},
+  {"id":"card.latency_distribution","label":"Latency distribution","kind":"card","serverOnly":false,"sectionFallback":["latency_distribution"],"viewKeys":["mode","window","transactions"],"modes":["histogram","curve","heatmap"],"accepts":["facts","tables","figures"]},
   {"id":"card.anatomy_stack","label":"Stacked time anatomy","kind":"card","serverOnly":false,"sectionFallback":["time_anatomy"],"viewKeys":["transactions"],"accepts":["facts","tables","figures"]},
   {"id":"card.connection","label":"Connections","kind":"card","serverOnly":false,"sectionFallback":["network_phases"],"viewKeys":[],"accepts":["facts","tables","figures"]},
   {"id":"card.payload","label":"Payload","kind":"card","serverOnly":false,"sectionFallback":["soap"],"viewKeys":[],"accepts":["facts","tables","figures"]},
   {"id":"card.exemplar_scatter","label":"Exemplar scatter","kind":"card","serverOnly":false,"sectionFallback":[],"viewKeys":["window","transactions","filter"],"accepts":["facts","tables","figures"]},
-  {"id":"card.phases_timeline","label":"Network phases over time","kind":"card","serverOnly":false,"sectionFallback":[],"viewKeys":["window","transactions"],"accepts":["facts","tables","figures"]},
+  {"id":"card.phases_timeline","label":"Network phases over time","kind":"card","serverOnly":false,"sectionFallback":["phases_timeline"],"viewKeys":["window","transactions"],"accepts":["facts","tables","figures"]},
   {"id":"card.errors_timeline","label":"Errors over time","kind":"card","serverOnly":false,"sectionFallback":["graphs"],"viewKeys":["window"],"accepts":["facts","tables","figures"]},
-  {"id":"card.infrastructure_timeline","label":"Infrastructure over time","kind":"card","serverOnly":false,"sectionFallback":[],"viewKeys":["window","graphs"],"accepts":["facts","tables","figures"]},
+  {"id":"card.infrastructure_timeline","label":"Infrastructure over time","kind":"card","serverOnly":false,"sectionFallback":["infrastructure_timeline"],"viewKeys":["window","graphs"],"accepts":["facts","tables","figures"]},
   {"id":"card.errors_state","label":"Errors","kind":"card","serverOnly":false,"sectionFallback":["errors"],"viewKeys":[],"accepts":["facts"]},
   {"id":"card.system_under_test","label":"System under test","kind":"card","serverOnly":false,"sectionFallback":["dashboard_panels"],"viewKeys":[],"caveat":true,"accepts":["facts","tables","figures"]},
   {"id":"card.targets","label":"Targets","kind":"card","serverOnly":false,"sectionFallback":["targets"],"viewKeys":[],"accepts":["facts","tables"]},

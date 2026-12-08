@@ -27,6 +27,11 @@ var reportsAPIRouteCatalog = apiRouteCatalog{Domain: "reports", Routes: []apiRou
 	newAuthenticatedAPIRoute(http.MethodPut, "/api/v1/tests/{id}/report/draft", "handleSaveReportDraft", editorProjectAccessWithBodyLimit(resolveTestProjectID, reportDraftMaxRequestBytes), func(s *Server) http.Handler {
 		return http.HandlerFunc(s.handleSaveReportDraft)
 	}),
+	// The run-end reports project templates generate (EX6.4), with their
+	// state and last error: read as the run's report is read.
+	newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/report/auto-outputs", "handleListReportAutoOutputs", viewerProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
+		return http.HandlerFunc(s.handleListReportAutoOutputs)
+	}),
 	// Compose only reads (EX2.4): a viewer-level POST, like the batch
 	// archive reports route, with the §1.5 body cap.
 	newAuthenticatedAPIRoute(http.MethodPost, "/api/v1/tests/{id}/report/compose", "handleComposeTestReport", viewerProjectAccessWithBodyLimit(resolveTestProjectID, reportComposeMaxBodyBytes), func(s *Server) http.Handler {

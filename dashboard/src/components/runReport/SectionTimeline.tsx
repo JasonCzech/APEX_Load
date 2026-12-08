@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import SynchronizedTimeline from './SynchronizedTimeline'
 import type { ReportViewState } from './reportViewState'
 
@@ -12,6 +12,8 @@ interface Props extends Omit<TimelineProps, 'viewState' | 'onViewStateChange' | 
   /** The report's view state: the zoom window and transaction scope are shared with Performance. */
   viewState: ReportViewState
   onViewStateChange: (change: ReportViewState) => void
+  /** Told the lanes a reader picks on this section (undefined: its defaults), so the page can add the card with them. */
+  onGraphsChange?: (graphs: string[] | undefined) => void
 }
 
 /**
@@ -22,9 +24,14 @@ interface Props extends Omit<TimelineProps, 'viewState' | 'onViewStateChange' | 
  * `graphs` choice is Performance's and is not passed here; lanes a reader
  * adds or removes on this section stay on it and out of the address.
  */
-export default function SectionTimeline({ section, lanes, viewState, onViewStateChange, runId, ...timeline }: Props) {
+export default function SectionTimeline({ section, lanes, viewState, onViewStateChange, onGraphsChange, runId, ...timeline }: Props) {
   const [graphs, setGraphs] = useState<string[] | undefined>(undefined)
   useEffect(() => setGraphs(undefined), [runId])
+  const reportGraphs = useRef(onGraphsChange)
+  useEffect(() => {
+    reportGraphs.current = onGraphsChange
+  })
+  useEffect(() => reportGraphs.current?.(graphs), [graphs])
   const sectionView = useMemo<ReportViewState>(() => {
     const { graphs: _performanceGraphs, ...shared } = viewState
     void _performanceGraphs

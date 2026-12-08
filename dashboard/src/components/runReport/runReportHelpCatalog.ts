@@ -11,6 +11,7 @@ export type RunReportAreaKey =
   | 'setup'
 
 const RESULTS_GUIDE = '#/docs?guide=user-guide&article=results'
+const REPORT_BUILDER_GUIDE = '#/docs?guide=user-guide&article=report-builder'
 
 const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
   verdict: {
@@ -188,8 +189,94 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'The Verdict section shows the saved analyst sign-off ("Pass", "Conditional pass", or "Fail") and its rationale read-only beside the computed verdict. Editors record it under Review & sign-off in the header.',
     points: [
       'Analyst sign-off is shared across Executive, Engineer, and Audit report exports and never erases the computed verdict.',
-      'Review & sign-off also holds the audience commentary and the run timeline annotations; closing it with unsaved edits asks first.',
+      'Review & sign-off also holds the run timeline annotations; Edit commentary & findings opens the report builder, where the commentary is edited beside the block that prints it. Closing with unsaved edits asks first.',
     ],
+    docsHref: REPORT_BUILDER_GUIDE,
+    docsLabel: 'Open report builder guide',
+  },
+  'report-builder': {
+    id: 'report-builder',
+    eyebrow: 'Reports',
+    title: 'Report builder',
+    summary:
+      'Build a report from the cards you looked at, with the views you set, beside the server’s own sections and your commentary. Open it from Export report › Build a report; Preview shows exactly what every download contains.',
+    points: [
+      'Start from Exactly what I see (the cards with data in this section), a built-in Executive, Engineer or Audit report, or one of this project’s templates.',
+      'Reorder, hide, retitle and annotate blocks in the outline; a block’s note prints under it. A report holds at most 40 blocks.',
+      'Commentary (narrative, section comments, analyst assessment, findings) is edited beside the block that prints it and saved with the audience’s commentary. Only project editors change it.',
+      'Viewers can build, preview and download; saving the draft or a template needs the project editor role.',
+    ],
+    docsHref: REPORT_BUILDER_GUIDE,
+    docsLabel: 'Open report builder guide',
+  },
+  'add-to-report': {
+    id: 'add-to-report',
+    eyebrow: 'Reports',
+    title: 'Add to report',
+    summary:
+      'Adds the card, with its current time window, transactions, graphs, sort and filter, to this run’s report draft. Open the builder from Export report › Build a report to arrange it.',
+    points: [
+      'Each run has one draft shared by its editors, saved automatically; if someone else saved first, the builder offers Reload draft or Overwrite with mine.',
+      'A draft keeps a zoomed time window exactly; a template keeps the full run or steady state only.',
+      'On the Audit base every card is drawn from its server section, so the control is not offered.',
+    ],
+    docsHref: REPORT_BUILDER_GUIDE,
+    docsLabel: 'Open report builder guide',
+  },
+  'report-blocks': {
+    id: 'report-blocks',
+    eyebrow: 'Reports',
+    title: 'Captured and server-rendered blocks',
+    summary:
+      'A card in the builder is captured from the page as facts, tables and chart images, with a line saying who captured it, when and with what scope. Server sections always render from the run’s archive.',
+    points: [
+      'Verdict, SLA rollup, sign-off, recommendations, baseline comparison, release trend, the evidence and Audit sections, insights, scalability and targets are always computed by the server; they take no capture, title or note.',
+      'Without a browser (apexctl, run-end reports, the API), a card renders from its server section, or is named under Not captured for this run when it has none (trace exemplars, exemplar scatter, iteration replay, the group breakdown by load stage).',
+      'A card whose capture fails falls back to its server section and is flagged in the outline.',
+    ],
+    docsHref: REPORT_BUILDER_GUIDE,
+    docsLabel: 'Open report builder guide',
+  },
+  'report-templates': {
+    id: 'report-templates',
+    eyebrow: 'Reports',
+    title: 'Report templates and drafts',
+    summary:
+      'Save the builder’s outline as a project template to reuse it on any run of the project; each run keeps one shared working draft.',
+    points: [
+      'A project keeps up to 50 templates with unique names; Update template fails if someone changed it since you loaded it.',
+      'Templates keep relative windows only: a zoomed window is saved as the full run, because another run’s times differ.',
+      'Built-in Executive, Engineer and Audit definitions are read-only.',
+    ],
+    docsHref: REPORT_BUILDER_GUIDE,
+    docsLabel: 'Open report builder guide',
+  },
+  'report-exports': {
+    id: 'report-exports',
+    eyebrow: 'Reports',
+    title: 'HTML, PDF, Word and PowerPoint',
+    summary:
+      'Every download from the builder sends the same request as the preview. Times are stated in your time zone and named; reports rendered on the server alone (apexctl, run-end reports) state UTC.',
+    points: [
+      'PowerPoint has a title slide, then each block in order: one slide per chart, tables at 12 rows a slide, the block’s note as speaker notes, and a closing slide naming what was not captured.',
+      'PDF is printed from the same HTML; without Chromium on the controller a text PDF with the chart images is produced and says so.',
+      'A controller composes two reports at once and one per user; when busy, Try again becomes available after a short wait.',
+    ],
+    docsHref: REPORT_BUILDER_GUIDE,
+    docsLabel: 'Open report builder guide',
+  },
+  'report-auto-outputs': {
+    id: 'report-auto-outputs',
+    eyebrow: 'Reports',
+    title: 'Reports generated at run end',
+    summary:
+      'A project template can generate its report in HTML, PDF, Word or PowerPoint, and publish it to Confluence, when a run’s archive is committed. The files are stored in the run’s archive as report-<template id>.<format>.',
+    points: [
+      'Generation is set in the template’s auto settings through the report definitions API (the builder does not edit it yet). Each output gets three attempts, and a deleted template abandons its pending outputs.',
+      'Run-end reports render on the server in UTC; cards without a server rendering are named as not captured.',
+    ],
+    docsHref: REPORT_BUILDER_GUIDE,
+    docsLabel: 'Open report builder guide',
   },
   'group-breakdown': {
     id: 'group-breakdown',

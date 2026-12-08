@@ -28,9 +28,14 @@ export interface LatencyDistributionProps {
   slaMs?: number
   /** Epoch ms of the run start: the heatmap's time axis reads as elapsed time from it (else from its first column). */
   runStartMs?: number
+  /** Controlled view (a report block's `mode`); omitted, the card keeps its own. One this scope cannot draw falls back as the card's own choice does. */
+  mode?: LatencyDistributionView
+  /** Called when the reader picks another view. */
+  onModeChange?: (mode: LatencyDistributionView) => void
 }
 
-type View = 'histogram' | 'curve' | 'heatmap'
+export type LatencyDistributionView = 'histogram' | 'curve' | 'heatmap'
+type View = LatencyDistributionView
 type LoadState = { key: string; data?: ArchiveLatencyDistribution; notFound?: boolean; error?: string }
 
 const TITLE = 'Latency distribution'
@@ -62,11 +67,16 @@ const HEATMAP_COLUMNS: ChartExportColumn<HeatmapCell>[] = [
  * percentile curve; and a time × latency heatmap with the P95 line. An archive
  * that kept only scalar percentiles draws the curve alone.
  */
-export default function LatencyDistribution({ testId, population, name, group, from, to, slaMs, runStartMs }: LatencyDistributionProps) {
+export default function LatencyDistribution({ testId, population, name, group, from, to, slaMs, runStartMs, mode, onModeChange }: LatencyDistributionProps) {
   const { getTestArchiveLatencyDistribution } = useApi()
   const key = [testId, population, name ?? '', group ?? '', from ?? '', to ?? ''].join('\u0000')
   const [state, setState] = useState<LoadState>({ key: '' })
-  const [chosen, setChosen] = useState<View>('histogram')
+  const [localChosen, setLocalChosen] = useState<View>('histogram')
+  const chosen = mode ?? localChosen
+  const setChosen = (next: View) => {
+    if (!mode) setLocalChosen(next)
+    onModeChange?.(next)
+  }
   const [asTable, setAsTable] = useState(false)
   const [wrapRef, width] = useChartWidth()
 

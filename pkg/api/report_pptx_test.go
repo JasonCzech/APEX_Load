@@ -1,0 +1,337 @@
+package api
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/xml"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// pptxParts unzips a deck into its parts.
+func pptxParts(t *testing.T, deck []byte) map[string][]byte {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(deck), int64(len(deck)))
+	if err != nil {
+		t.Fatalf("not a zip: %v", err)
+	}
+	parts := map[string][]byte{}
+	for _, file := range reader.File {
+		handle, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(handle)
+		_ = handle.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts[file.Name] = body
+	}
+	return parts
+}
+
+// pptxSlideCount counts the deck's slides.
+func pptxSlideCount(parts map[string][]byte) int {
+	count := 0
+	for name := range parts {
+		if strings.HasPrefix(name, "ppt/slides/slide") && strings.HasSuffix(name, ".xml") {
+			count++
+		}
+	}
+	return count
+}
+
+// pptxTestDeck renders a deck from a composed definition.
+func pptxTestDeck(t *testing.T, def ReportDefinition, snaps []BlockSnapshot) []byte {
+	t.Helper()
+	profile := composeProfileForTest(t, def, snaps, testComposeProvenance())
+	var out bytes.Buffer
+	if err := writeReportPPTX(consistencyMatrixReport(), &out, profile, &ReportAnnotations{PreparedBy: "Ada Analyst"}, consistencyMatrixManifest()); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func pptxTestDefinition(t *testing.T) ReportDefinition {
+	t.Helper()
+	def, err := resolveComposeDefinition(ReportDefinition{Name: "Deck", BaseProfile: "engineer", Blocks: []ReportBlockRef{
+		{ID: "b1", Block: "card.timeline", Title: "Timeline", Note: "Look at the ramp."},
+		{ID: "b2", Block: "card.kpi_scorecard"},
+		{ID: "b3", Block: "section.verdict"},
+		{ID: "b4", Block: "card.sla_scoreboard", Hidden: true},
+		{ID: "b5", Block: "card.exemplars"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return def
+}
+
+func pptxTestSnapshots(t *testing.T) []BlockSnapshot {
+	return []BlockSnapshot{
+		{Ref: "b1", Scope: "steady state", Figures: []SnapshotFigure{composeTestFigure(t)}},
+		{Ref: "b2", Facts: []SnapshotFact{{Label: "P95", Value: "120 ms", Tone: "good"}, {Label: "Errors", Value: "4.8%", Tone: "bad"}}},
+	}
+}
+
+// TestPPTXPackageIsWellFormed: every required part is present, every part
+// parses as XML, every relationship resolves to a part, and every slide and
+// notes slide has its content type.
+func TestPPTXPackageIsWellFormed(t *testing.T) {
+	pinReportGeneratedAt(t)
+	parts := pptxParts(t, pptxTestDeck(t, pptxTestDefinition(t), pptxTestSnapshots(t)))
+	for _, required := range []string{"[Content_Types].xml", "_rels/.rels", "docProps/core.xml", "docProps/app.xml", "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels",
+		"ppt/slideMasters/slideMaster1.xml", "ppt/slideLayouts/slideLayout1.xml", "ppt/theme/theme1.xml", "ppt/notesMasters/notesMaster1.xml", "ppt/slides/slide1.xml"} {
+		if _, ok := parts[required]; !ok {
+			t.Errorf("missing part %s", required)
+		}
+	}
+	targetPattern := regexp.MustCompile(`Target="([^"]+)"`)
+	for name, body := range parts {
+		if !strings.HasSuffix(name, ".xml") && !strings.HasSuffix(name, ".rels") {
+			continue
+		}
+		decoder := xml.NewDecoder(bytes.NewReader(body))
+		for {
+			if _, err := decoder.Token(); err == io.EOF {
+				break
+			} else if err != nil {
+				t.Fatalf("%s is not well-formed XML: %v", name, err)
+			}
+		}
+		if !strings.HasSuffix(name, ".rels") {
+			continue
+		}
+		// _rels/x.xml.rels resolves against x.xml's directory.
+		base := path.Dir(path.Dir(name))
+		for _, match := range targetPattern.FindAllStringSubmatch(string(body), -1) {
+			target := path.Clean(path.Join(base, match[1]))
+			if name == "_rels/.rels" {
+				target = match[1]
+			}
+			if _, ok := parts[target]; !ok {
+				t.Errorf("%s: relationship target %s (%s) is missing", name, match[1], target)
+			}
+		}
+	}
+	types := string(parts["[Content_Types].xml"])
+	for name := range parts {
+		if (strings.HasPrefix(name, "ppt/slides/slide") || strings.HasPrefix(name, "ppt/notesSlides/notesSlide")) && strings.HasSuffix(name, ".xml") {
+			if !strings.Contains(types, `PartName="/`+name+`"`) {
+				t.Errorf("%s has no content type", name)
+			}
+		}
+	}
+	presentation := string(parts["ppt/presentation.xml"])
+	if strings.Count(presentation, "<p:sldId ") != pptxSlideCount(parts) {
+		t.Fatal("the slide list and the slide parts disagree")
+	}
+	if !bytes.HasPrefix(parts["ppt/media/image1.png"], pngSignature) {
+		t.Fatal("the captured figure is not embedded as a PNG")
+	}
+}
+
+// TestPPTXOneSlidePerBlock: a title slide, one slide per visible block that
+// fits on one, and a closing slide naming the block not captured.
+func TestPPTXOneSlidePerBlock(t *testing.T) {
+	pinReportGeneratedAt(t)
+	profile := composeProfileForTest(t, pptxTestDefinition(t), pptxTestSnapshots(t), testComposeProvenance())
+	slides, err := buildPPTXSlides(consistencyMatrixReport(), profile, &ReportAnnotations{PreparedBy: "Ada Analyst"}, consistencyMatrixManifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, slide := range slides {
+		titles = append(titles, slide.Title)
+	}
+	// b2 is a captured card: its slide carries the card's own title.
+	want := []string{reportRunName(consistencyMatrixReport()), "Timeline", "KPI scorecard", reportSectionTitle("verdict"), "Not captured for this run"}
+	if strings.Join(titles, "|") != strings.Join(want, "|") {
+		t.Fatalf("slides %q\nwant %q", titles, want)
+	}
+	lead := strings.Join(slides[0].Lead, "\n")
+	for _, line := range []string{"Deck report", "Verdict: ", "Prepared by: Ada Analyst", "Generated Dec 6, 2026, 12:00:00 PM UTC"} {
+		if !strings.Contains(lead, line) {
+			t.Errorf("title slide lacks %q:\n%s", line, lead)
+		}
+	}
+	if slides[1].Figure == nil || !strings.Contains(slides[1].Scope, "Dashboard view captured by Ada Analyst") || len(slides[1].Notes) != 1 || slides[1].Notes[0] != "Look at the ramp." {
+		t.Fatalf("captured figure slide = %+v", slides[1])
+	}
+	if len(slides[2].Facts) != 2 || slides[2].Facts[1].Tone != "bad" {
+		t.Fatalf("facts slide = %+v", slides[2])
+	}
+	if slides[3].Table == nil || len(slides[3].Table.Rows) == 0 {
+		t.Fatalf("server section slide = %+v", slides[3])
+	}
+	if strings.Join(slides[4].Lines, "|") != "Trace exemplars" {
+		t.Fatalf("not captured = %q", slides[4].Lines)
+	}
+	parts := pptxParts(t, pptxTestDeck(t, pptxTestDefinition(t), pptxTestSnapshots(t)))
+	if pptxSlideCount(parts) != len(want) || !strings.Contains(string(parts["ppt/notesSlides/notesSlide2.xml"]), "Look at the ramp.") {
+		t.Fatalf("%d slide parts; notes %s", pptxSlideCount(parts), parts["ppt/notesSlides/notesSlide2.xml"])
+	}
+	if !strings.Contains(string(parts["ppt/slides/slide3.xml"]), `prst="roundRect"`) {
+		t.Fatal("facts are not a tile grid")
+	}
+}
+
+func TestPPTXSplitsLongTables(t *testing.T) {
+	rows := func(count int) [][]string {
+		out := make([][]string, count)
+		for index := range out {
+			out[index] = []string{"row", "1"}
+		}
+		return out
+	}
+	block := pptxBlock{Title: "Actions", Scope: "scope", Notes: []string{"note"}, Tables: []pptxTable{{Columns: []string{"Name", "Count"}, Rows: rows(30)}}}
+	slides := pptxSlidesForBlock(block)
+	if len(slides) != 3 || len(slides[0].Table.Rows) != 12 || len(slides[1].Table.Rows) != 12 || len(slides[2].Table.Rows) != 6 {
+		t.Fatalf("split = %d slides", len(slides))
+	}
+	if slides[0].Title != "Actions" || slides[1].Title != "Actions (continued)" || len(slides[0].Notes) != 1 || slides[1].Notes != nil {
+		t.Fatalf("titles/notes: %q %q %v %v", slides[0].Title, slides[1].Title, slides[0].Notes, slides[1].Notes)
+	}
+	// A very long table stops at the slide cap and says where the rest is.
+	block.Tables[0].Rows = rows(200)
+	slides = pptxSlidesForBlock(block)
+	if len(slides) != pptxMaxTableSlidesPerBlock || !strings.Contains(slides[len(slides)-1].Scope, "104 more rows are in the CSV export.") {
+		t.Fatalf("capped: %d slides, last scope %q", len(slides), slides[len(slides)-1].Scope)
+	}
+	// Figures come first, one slide each, then the table.
+	block.Tables[0].Rows = rows(3)
+	block.Figures = []reportDocumentChart{{ID: "a", Width: 10, Height: 5, PNG: []byte("x")}, {ID: "b", Width: 10, Height: 5, PNG: []byte("x")}}
+	if slides = pptxSlidesForBlock(block); len(slides) != 3 || slides[0].Figure == nil || slides[2].Table == nil {
+		t.Fatalf("figures then table: %+v", slides)
+	}
+}
+
+func TestPPTXEscapesText(t *testing.T) {
+	pinReportGeneratedAt(t)
+	hostile := `<b>&"bold"</b> ]]> ` + "\u202e"
+	def, err := resolveComposeDefinition(ReportDefinition{Name: "Deck", BaseProfile: "engineer", Blocks: []ReportBlockRef{
+		{ID: "b1", Block: "card.kpi_scorecard", Title: "KPIs <script>", Note: "a & b"},
+		{ID: "b2", Block: "card.sla_scoreboard"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps := []BlockSnapshot{
+		{Ref: "b1", Facts: []SnapshotFact{{Label: "P95 <ms>", Value: "1 & 2"}}},
+		{Ref: "b2", Tables: []SnapshotTable{{Caption: "Cap'tion", Columns: []SnapshotColumn{{Label: "Name"}}, Rows: [][]string{{"x<y"}}}}},
+	}
+	parts := pptxParts(t, pptxTestDeck(t, def, snaps))
+	all := ""
+	for name, body := range parts {
+		if strings.HasSuffix(name, ".xml") {
+			all += string(body)
+		}
+	}
+	for _, want := range []string{"KPIs &lt;script&gt;", "P95 &lt;ms&gt;", "1 &amp; 2", "x&lt;y", "Cap&#39;tion", "a &amp; b"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("deck lacks %q", want)
+		}
+	}
+	for _, raw := range []string{"<script>", "<ms>", "x<y"} {
+		if strings.Contains(all, raw) {
+			t.Errorf("deck holds raw %q", raw)
+		}
+	}
+	if got := pptxText(hostile + "\x01\x1e\n"); strings.ContainsAny(got, "<>\x01\x1e\n") || !strings.Contains(got, "&lt;b&gt;&amp;&#34;bold&#34;") {
+		t.Fatalf("pptxText = %q", got)
+	}
+}
+
+// TestPPTXRoutes: the GET report route and the compose route serve a deck,
+// the GET route names the not-captured blocks, and a deck waits for a
+// compose slot like any composition.
+func TestPPTXRoutes(t *testing.T) {
+	pinReportGeneratedAt(t)
+	disableChromiumForTest(t)
+	server, store := baselineTestServer(t)
+	comparisonArchiveFixture(t, server, store, "native", 100, 100)
+	reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format=pptx&definition=builtin:engineer", nil)
+	if reply.Code != http.StatusOK || reply.Header().Get("Content-Type") != pptxContentType || !strings.Contains(reply.Header().Get("Content-Disposition"), ".pptx") {
+		t.Fatalf("GET pptx: %d %v %s", reply.Code, reply.Header(), reply.Body.String())
+	}
+	if _, ok := reply.Header()[http.CanonicalHeaderKey(reportNotCapturedHeader)]; !ok {
+		t.Fatal("a definition render does not name its not-captured blocks")
+	}
+	if parts := pptxParts(t, reply.Body.Bytes()); pptxSlideCount(parts) < 2 {
+		t.Fatal("the deck has no block slides")
+	}
+	// A profile render sends no header; the deck is offered wherever Word is.
+	if reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format=pptx&profile=executive", nil); reply.Code != http.StatusOK || reply.Header().Get(reportNotCapturedHeader) != "" {
+		t.Fatalf("profile pptx: %d %v", reply.Code, reply.Header())
+	}
+	// The other document formats name them too, CSV only its unrendered blocks.
+	def := url.QueryEscape("builtin:engineer")
+	for _, format := range []string{"csv", "docx", "pdf"} {
+		reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format="+format+"&definition="+def, nil)
+		if _, ok := reply.Header()[http.CanonicalHeaderKey(reportNotCapturedHeader)]; reply.Code != http.StatusOK || !ok {
+			t.Fatalf("%s: %d %v", format, reply.Code, reply.Header())
+		}
+	}
+	if reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/report?definition="+def, nil); reply.Header().Get(reportNotCapturedHeader) == "" && !strings.Contains(reply.Body.String(), "Not captured") {
+		if _, ok := reply.Header()[http.CanonicalHeaderKey(reportNotCapturedHeader)]; !ok {
+			t.Fatal("the HTML route sends no header")
+		}
+	}
+	// Compose.
+	request := ComposeRequest{Definition: pptxTestDefinition(t), Snapshots: pptxTestSnapshots(t)}
+	request.Definition.ID = ""
+	composed := composeHTTP(t, server, "/api/v1/tests/native/report/compose?format=pptx", composeRequestBody(t, request), nil)
+	if composed.Code != http.StatusOK || composed.Header().Get("Content-Type") != pptxContentType {
+		t.Fatalf("compose pptx: %d %s", composed.Code, composed.Body.String())
+	}
+	if got := composed.Header().Get(reportNotCapturedHeader); got != url.QueryEscape("Trace exemplars") {
+		t.Fatalf("compose not captured = %q", got)
+	}
+	parts := pptxParts(t, composed.Body.Bytes())
+	names := make([]string, 0, len(parts))
+	for name := range parts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	if _, ok := parts["ppt/media/image1.png"]; !ok {
+		t.Fatalf("the captured figure is missing: %v", names)
+	}
+	// With every compose slot taken, the deck is refused with 429.
+	for range reportComposeMaxInFlight {
+		reportComposeSlots <- struct{}{}
+	}
+	busy := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/native/archive/report?format=pptx&definition=builtin:engineer", nil)
+	for range reportComposeMaxInFlight {
+		<-reportComposeSlots
+	}
+	if busy.Code != http.StatusTooManyRequests || busy.Header().Get("Retry-After") == "" {
+		t.Fatalf("busy: %d", busy.Code)
+	}
+	if dir := os.Getenv("APEXLOAD_PPTX_SAMPLE_DIR"); dir != "" {
+		if err := os.WriteFile(path.Join(dir, "sample.pptx"), composed.Body.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReportNotCapturedHeaderEncoding(t *testing.T) {
+	if got := encodeReportNotCaptured([]string{"Trace exemplars", "A, b"}); got != "Trace+exemplars,A%2C+b" {
+		t.Fatalf("encoded %q", got)
+	}
+	long := make([]string, 400)
+	for index := range long {
+		long[index] = strings.Repeat("x", 30)
+	}
+	got := encodeReportNotCaptured(long)
+	if len(got) > reportNotCapturedHeaderMaxBytes || !strings.HasSuffix(got, url.QueryEscape("more")) {
+		t.Fatalf("cut header: %d bytes, ends %q", len(got), got[len(got)-20:])
+	}
+}

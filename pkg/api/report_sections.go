@@ -587,6 +587,11 @@ var reportSectionLabels = map[string]string{
 	"insights":             "Insights",
 	"scalability":          "Scalability",
 	"targets":              "Targets",
+	// The dashboard-only cards' server renderings (report_sections_series.go).
+	"phases_timeline":         "Network phases over time",
+	"infrastructure_timeline": "Infrastructure over time",
+	"load_impact":             "Load impact",
+	"latency_distribution":    "Latency distribution",
 }
 
 // reportSectionTitle is a section's name, falling back to its id.
@@ -1214,21 +1219,25 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 
 	// --- Actions -----------------------------------------------------------
 	add(reportSectionRenderer{ID: "actions", Label: "Action Summary",
+		// PDF and CSV list the same population's rows as the HTML and the
+		// page's group breakdown (reportPopulationActions, EX5.1).
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
-			if len(d.Report.ByAction) == 0 {
+			actions, _ := reportPopulationActions(d.Report)
+			if len(actions) == 0 {
 				pdfHeading(lines, reportSectionTitle("actions"))
 				*lines = append(*lines, "No action-level archive data was recorded.", "")
 				return
 			}
-			appendPDFStatsSection(lines, "Top actions", d.Report.ByAction, 12)
+			appendPDFStatsSection(lines, "Top actions", actions, 12)
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
-			names := sortedArchiveReportStatKeys(d.Report.ByAction)
+			actions, _ := reportPopulationActions(d.Report)
+			names := sortedArchiveReportStatKeys(actions)
 			if len(names) == 0 {
 				return csvNote(write, "action", "No action-level archive data was recorded.")
 			}
 			for _, action := range names {
-				if err := writeArchiveReportStatsCSVRows(write, "action", action, d.Report.ByAction[action]); err != nil {
+				if err := writeArchiveReportStatsCSVRows(write, "action", action, actions[action]); err != nil {
 					return err
 				}
 			}
@@ -1250,6 +1259,12 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 	add(reportSectionRenderer{ID: reportSectionInsights, PDF: insightsPDF, CSV: insightsCSV})
 	add(reportSectionRenderer{ID: reportSectionScalability, PDF: scalabilityPDF, CSV: scalabilityCSV})
 	add(reportSectionRenderer{ID: reportSectionTargets, PDF: targetsPDF, CSV: targetsCSV})
+	// The dashboard-only cards' server renderings (owner decision
+	// 2026-12-07): like the computed sections, no built-in profile declares
+	// them; report definitions place them through the cards' fallbacks.
+	for _, section := range reportSeriesSections() {
+		reg[section.ID] = section
+	}
 
 	// --- Network phases ----------------------------------------------------
 	add(reportSectionRenderer{ID: "network_phases", Label: "Network Phase Breakdown",
@@ -1351,7 +1366,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			*lines = append(*lines,
 				fmt.Sprintf("CPU process: %.1f%%", peaks.CPUProcessPct),
 				fmt.Sprintf("Memory process: %.1f MB", peaks.MemProcessMB),
-				fmt.Sprintf("Network sent/received: %.1f / %.1f Kbps", peaks.NetSentKbps, peaks.NetRecvKbps),
+				fmt.Sprintf("Network sent/received peak: %.1f / %.1f KB/s", peaks.NetSentKbps, peaks.NetRecvKbps),
 				"")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {

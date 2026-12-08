@@ -2,7 +2,8 @@ import { apiFetch } from '../../../hooks/apiClient'
 import { downloadFilenameFromDisposition } from '../../../utils/fileUtils'
 import type { ComposeRequest } from '../blocks/types'
 
-export type ComposeFormat = 'html' | 'pdf' | 'docx'
+/** The compose route's formats (`format=` on POST …/report/compose). */
+export type ComposeFormat = 'html' | 'pdf' | 'docx' | 'pptx'
 
 /** The compose route refused because another compose is in flight (429). */
 export class ComposeBusyError extends Error {
@@ -15,8 +16,8 @@ export class ComposeBusyError extends Error {
 }
 
 /**
- * Composes a report: the HTML preview, or the PDF or Word file, from one
- * request shape (EX2.4), so the file is the preview.
+ * Composes a report: the HTML preview, or the PDF, Word or PowerPoint file,
+ * from one request shape (EX2.4), so the file is the preview.
  */
 export async function composeReport(testId: string, format: ComposeFormat, body: ComposeRequest, options: { comparisonId?: string; signal?: AbortSignal } = {}): Promise<{ blob: Blob; filename: string }> {
   const query = new URLSearchParams({ format })

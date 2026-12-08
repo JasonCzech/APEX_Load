@@ -19348,6 +19348,24 @@ paths:
                           type: string
                         provider_lookups_truncated:
                           type: boolean
+                        report_auto_outputs:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              definition_id:
+                                type: string
+                              definition_name:
+                                type: string
+                              format:
+                                type: string
+                              generated_at:
+                                type: string
+                                format: date-time
+                              name:
+                                type: string
+                              sha256:
+                                type: string
                         resource_sample_count:
                           type: integer
                           format: int64
@@ -545261,6 +545279,29 @@ paths:
                     type: string
                   provider_lookups_truncated:
                     type: boolean
+                  report_auto_outputs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        definition_id:
+                          type: string
+                        definition_name:
+                          type: string
+                        format:
+                          type: string
+                        generated_at:
+                          type: string
+                          format: date-time
+                        name:
+                          type: string
+                        sha256:
+                          type: string
+                      required:
+                        - definition_id
+                        - format
+                        - generated_at
+                        - name
                   resource_sample_count:
                     type: integer
                     format: int64
@@ -569661,6 +569702,29 @@ paths:
                         type: string
                       provider_lookups_truncated:
                         type: boolean
+                      report_auto_outputs:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            definition_id:
+                              type: string
+                            definition_name:
+                              type: string
+                            format:
+                              type: string
+                            generated_at:
+                              type: string
+                              format: date-time
+                            name:
+                              type: string
+                            sha256:
+                              type: string
+                          required:
+                            - definition_id
+                            - format
+                            - generated_at
+                            - name
                       resource_sample_count:
                         type: integer
                         format: int64
@@ -576998,6 +577062,12 @@ paths:
                 error: Insufficient permissions for this operation.
         "413":
           description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
           content:
             application/json:
               schema:
@@ -704426,6 +704496,107 @@ paths:
       tags:
         - Tests
       x-handler: handleSaveReportAnnotations
+  /api/v1/tests/{id}/report/auto-outputs:
+    get:
+      summary: List Report Auto Outputs
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read'
+      operationId: handleListReportAutoOutputs
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 'The run-end reports the run''s project templates generate (EX6.4): one row per template and format (confluence for a template''s Confluence page), with status queued, generating, complete, failed or abandoned, attempts out of max_attempts, the last error, and the archive download URL of a complete file.'
+                properties:
+                  outputs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        artifact:
+                          type: string
+                        attempts:
+                          type: integer
+                          format: int64
+                        created_at:
+                          type: string
+                          format: date-time
+                        definition_id:
+                          type: string
+                        definition_name:
+                          type: string
+                        download_url:
+                          type: string
+                        error:
+                          type: string
+                        final:
+                          type: boolean
+                        format:
+                          type: string
+                        max_attempts:
+                          type: integer
+                          format: int64
+                        status:
+                          type: string
+                        test_id:
+                          type: string
+                        updated_at:
+                          type: string
+                          format: date-time
+                      required:
+                        - attempts
+                        - created_at
+                        - definition_id
+                        - final
+                        - format
+                        - max_attempts
+                        - status
+                        - test_id
+                        - updated_at
+                required:
+                  - outputs
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleListReportAutoOutputs
   /api/v1/tests/{id}/report/compose:
     post:
       summary: Compose Test Report

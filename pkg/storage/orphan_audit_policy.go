@@ -157,6 +157,7 @@ var orphanRepairPolicies = map[schemacatalog.ColumnRef]orphanRepairPolicy{
 	orphanRef("elastic_inspections", "connection_id"):          orphanReportOnly(orphanReasonInspection),
 	orphanRef("capacity_reservations", "scenario_id"):          orphanReportOnly(orphanReasonPointerMeaning),
 	orphanRef("confluence_publications", "connection_id"):      orphanReportOnly(orphanReasonExternalEffect),
+	orphanRef("report_auto_outputs", "definition_id"):          orphanReportOnly("a run-end report outlives its deleted template: the row is abandoned and stays visible on the run"),
 	orphanRef("direct_import_receipts", "scenario_id"):         orphanReportOnly(orphanReasonGovernance),
 	orphanRef("execution_plan_approvals", "run_id"):            orphanReportOnly(orphanReasonGovernance),
 	orphanRef("execution_plan_runs", "plan_id"):                orphanReportOnly(orphanReasonRunHistory),

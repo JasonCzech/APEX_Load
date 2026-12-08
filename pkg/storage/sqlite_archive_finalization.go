@@ -774,11 +774,16 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 		return false, nil
 	}
 	var superseded *RunArchiveRecord
+	// Run-end reports are queued by the run's first archive commit only; an
+	// adjunct refresh replaces a catalogued archive and queues nothing.
+	firstPublication := false
 	if current, err := getRunArchiveTx(tx, testID); err == nil {
 		if archivePublicationPointer(current) != "" && archivePublicationPointer(current) != archivePublicationPointer(record) {
 			superseded = current
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	} else if errors.Is(err, sql.ErrNoRows) {
+		firstPublication = true
+	} else {
 		return false, err
 	}
 	// Acquiring the test/job locks may have waited past the lease deadline.
@@ -867,6 +872,11 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 	}
 	if err := enqueueConfluencePublicationTx(tx, testID, durableProjectID); err != nil {
 		return false, err
+	}
+	if firstPublication {
+		if err := enqueueReportAutoOutputsTx(tx, testID, durableProjectID); err != nil {
+			return false, err
+		}
 	}
 	if err := closeTestPlacementWindowIfArchiveDoneTx(tx, testID); err != nil {
 		return false, err

@@ -180,7 +180,7 @@ async function metricSlaResults(request: APIRequestContext, testId: string): Pro
   return ((await response.json()) as { metric_sla_results?: SlaStatusMetricResult[] }).metric_sla_results ?? []
 }
 
-test('metric SLAs are judged when a run ends and shown in the scoreboard, the right rail and the composer', async ({ request, page, seedLiveRun }) => {
+test('metric SLAs are judged when a run ends and shown in the scoreboard, the right rail and the composed report', async ({ request, page, seedLiveRun }) => {
   test.setTimeout(TEST_TIMEOUT_MS + 60_000)
   await enableRunReport(page)
 
@@ -260,27 +260,23 @@ test('metric SLAs are judged when a run ends and shown in the scoreboard, the ri
     await expect(details).toContainText('System default')
   })
 
-  await test.step('report composer preview', async () => {
+  await test.step('report builder preview', async () => {
+    // EX6.2 retired the composer's own layout: the builder's preview is the
+    // composed export, from the built-in Engineer report.
     await page.getByRole('button', { name: 'Export report', exact: true }).click()
-    await page.getByRole('button', { name: 'Preview / edit commentary' }).click()
-    const preview = page.locator('.report-composer-overlay')
-    // The rendered export lists the same SLAs...
-    const exported = preview.locator('iframe[title="Report preview"]').contentFrame().getByRole('table', { name: /^Metric SLAs/ })
+    await page.getByRole('button', { name: 'Build a report', exact: true }).click()
+    const builder = page.getByRole('dialog', { name: 'Report builder' })
+    await expect(builder).toBeVisible({ timeout: 30_000 })
+    await builder.getByLabel('Start from').selectOption({ value: 'builtin:engineer' })
+    const replace = page.getByRole('button', { name: 'Replace blocks', exact: true })
+    if (await replace.isVisible().catch(() => false)) await replace.click()
+    await builder.getByRole('button', { name: 'Preview', exact: true }).click()
+    // The rendered export lists the same SLAs.
+    const exported = builder.locator('iframe[title="Report preview"]').contentFrame().getByRole('table', { name: /^Metric SLAs/ })
     await expect(exported).toBeVisible({ timeout: 30_000 })
     await expect(exported).toContainText(WARN_SENTENCE)
     await expect(exported).toContainText(PASS_SENTENCE)
-    // ...and so does the composer's own table, placed after the transaction SLA content.
-    await preview.getByRole('button', { name: 'Edit commentary' }).click()
-    const section = preview.locator('.report-section').filter({ has: page.getByRole('heading', { name: 'Metric SLAs', exact: true }) })
-    await expect(section).toBeVisible()
-    const composerRows = section.locator('tbody tr')
-    await expect(composerRows).toHaveCount(2)
-    await expect(composerRows.nth(0)).toContainText(WARN_SENTENCE)
-    // The Result cell itself: the same row's Severity cell also reads "Warning only".
-    await expect(composerRows.nth(0).locator('td').first()).toHaveText(STATUS_LABEL.warning)
-    await expect(composerRows.nth(1)).toContainText(PASS_SENTENCE)
-    await expect(composerRows.nth(1)).toContainText('5000 ms')
-    await preview.getByRole('button', { name: 'Close', exact: true }).click()
+    await builder.getByRole('button', { name: 'Close', exact: true }).click()
   })
 })
 
@@ -425,12 +421,16 @@ test('[U16] a finished run produces a report and stays findable in results', asy
   const bundlePath = await bundle.path()
   expect(bundlePath).not.toBeNull()
   expect((await stat(bundlePath!)).size).toBeGreaterThan(0)
-  await page.getByRole('button', { name: 'Preview / edit commentary' }).click()
-  const preview = page.locator('.report-composer-overlay')
-  await expect(preview.locator('iframe[title="Report preview"]').contentFrame().getByRole('heading', { name: 'Review summary' })).toBeVisible()
-  await preview.getByRole('button', { name: 'Edit commentary' }).click()
-  await expect(preview.getByLabel('Report title')).toBeEnabled()
-  await preview.getByRole('button', { name: 'Close', exact: true }).click()
+  // The commentary is edited in the report builder (EX6.2), whose preview is the composed export.
+  await page.getByRole('button', { name: 'Build a report', exact: true }).click()
+  const builder = page.getByRole('dialog', { name: 'Report builder' })
+  await builder.getByLabel('Start from').selectOption({ value: 'builtin:executive' })
+  const replace = page.getByRole('button', { name: 'Replace blocks', exact: true })
+  if (await replace.isVisible().catch(() => false)) await replace.click()
+  await expect(builder.getByTestId('report-commentary').getByLabel('Report title', { exact: true })).toBeEnabled({ timeout: 15_000 })
+  await builder.getByRole('button', { name: 'Preview', exact: true }).click()
+  await expect(builder.locator('iframe[title="Report preview"]').contentFrame().getByRole('heading', { name: 'Review summary' })).toBeVisible({ timeout: 30_000 })
+  await builder.getByRole('button', { name: 'Close', exact: true }).click()
 
   const exportedHTML = await page.context().newPage()
   await exportedHTML.goto(`/api/v1/tests/${run.testId}/report?profile=executive`)

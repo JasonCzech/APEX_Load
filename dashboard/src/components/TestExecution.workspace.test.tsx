@@ -24,7 +24,6 @@ vi.mock('./TestExecutionCharts', () => ({ default: () => <div>Diagnostics Graphs
 vi.mock('./TestExecutionStatusPanels', () => ({ default: () => <div>Telemetry Capacity Content</div> }))
 vi.mock('./TestExecutionScenarioEditor', () => ({ default: () => null }))
 vi.mock('./TestNotesDialog', () => ({ default: () => null }))
-vi.mock('./ReportComposer', () => ({ default: () => null }))
 vi.mock('./ConfirmRunActionModal', () => ({ default: () => null }))
 vi.mock('./RunOutcomeSummary', () => ({ default: () => null }))
 vi.mock('./TestExecutionScenarioOverview', () => ({ default: () => null }))

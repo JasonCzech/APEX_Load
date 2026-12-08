@@ -36,15 +36,14 @@ describe('app shell layout', () => {
 
 describe('printing', () => {
   // File > Print… prints the page showing, in any theme: it uses the light
-  // theme's colors (chart series included), and the report composer hides the
-  // page behind it only while it is open.
-  it('prints in the light palette and leaves pages alone outside the composer', async () => {
+  // theme's colors (chart series included). The report builder prints its
+  // preview frame itself (EX6.2 retired the composer's print stylesheet).
+  it('prints in the light palette', async () => {
     // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
     const { readFileSync } = await import('node:fs')
     const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
     const read = (path: string) => readFileSync(`${cwd}/${path}`, 'utf8') as string
     const appCss = read('src/App.css')
-    const composerCss = read('src/components/ReportComposer.css')
 
     const light = cssTokens(cssRule(read('src/index.css'), ":root[data-theme='light']"))
     const printed = cssTokens(cssRule(appCss.slice(appCss.indexOf('@media print {')), ':root[data-theme]'))
@@ -52,12 +51,6 @@ describe('printing', () => {
     for (const name of [...colors, ...[1, 2, 3, 4, 5, 6, 7, 8].map(slot => `--chart-${slot}`)]) {
       expect(printed[name], name).toBe(light[name])
     }
-
-    const composerPrint = composerCss.slice(composerCss.indexOf('@media print {'))
-    expect(composerPrint).not.toMatch(/^\s*body \* \{/m)
-    expect(composerPrint).toContain('body:has(> .report-composer-dialog-layer) > :not(.report-composer-dialog-layer) {')
-    expect(composerPrint).toContain('.ux-dialog-layer.report-composer-dialog-layer {')
-    expect(composerPrint).toContain('.ux-dialog-layer.report-composer-dialog-layer .report-composer-overlay,')
   })
 })
 

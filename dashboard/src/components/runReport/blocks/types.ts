@@ -5,7 +5,12 @@ import type { ReportBlockId, ReportBlockViewKey } from '../../../types/generated
 import type { TransactionSlaPolicyMap } from '../../testExecutionChartModel'
 import type { TimelineCountBasis } from '../metricVocabulary'
 import type { MetricPopulation } from '../reportPresentation'
-import type { ReportKpi } from '../runReportModel'
+import type { ApiServices } from '../../../hooks/ApiProvider'
+import type { ReportKpi, TimelineBreachWindow } from '../runReportModel'
+import type { BrowserBlockContext } from './contextBrowser'
+import type { SetupBlockContext } from './contextSetup'
+import type { TimeErrorsBlockContext } from './contextTimeErrors'
+import type { VerdictPerformanceBlockContext } from './contextVerdictPerformance'
 import type { TransactionCollapse } from '../transactionCollapseModel'
 import type { ScoreboardGroup } from '../charts/scoreboardGroupsModel'
 
@@ -135,8 +140,21 @@ export const REPORT_LIMITS = Object.freeze({
  * the same report, history, KPIs and scoreboard inputs the cards draw, so a
  * captured block says what the page says.
  */
-export interface BlockContext {
+export interface BlockContext extends VerdictPerformanceBlockContext, TimeErrorsBlockContext, SetupBlockContext, BrowserBlockContext {
   testId: string
+  /**
+   * The page's API services: a block whose card fetches its own data (the
+   * latency distribution, the exemplars) asks through the same calls.
+   */
+  api?: Partial<ApiServices>
+  /** The run start, epoch ms (the page's runStartMs); undefined when not recorded. */
+  runStartMs?: number
+  /** The collapse the page's charts apply (one row per script transaction), unless the reader asked for every recorded row. */
+  chartCollapse?: TransactionCollapse
+  /** The report's sustained breach periods, epoch ms (the run-shape strip's bands). */
+  sustainedBreachWindows?: readonly TimelineBreachWindow<number>[]
+  /** The recorded history before the population is applied (load impact, planned and observed load, root cause). */
+  recordedHistory?: MetricsHistoryPoint[]
   report: RunArchiveReport | null
   /** The merged summary and resource history the timeline draws. */
   history: MetricsHistoryPoint[]

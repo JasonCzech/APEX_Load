@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApi } from '../../hooks/useApi'
 import type { RunArchiveReport } from '../../types'
 import type { LinkedExemplar } from '../../types/rca'
@@ -59,6 +59,11 @@ interface Props {
   archivedEvents: ReactNode
   /** The timeline's zoom window, applied to both sources. */
   timeWindow?: EventTimeWindow
+  /**
+   * Told the card's own filters whenever they change, so the page can add the
+   * card to a report with the view it shows. Omitted, nothing is reported.
+   */
+  onViewChange?: (view: { name: string; reason: string; sort: ExemplarSort }) => void
 }
 
 /**
@@ -78,11 +83,19 @@ export default function ArchiveExemplarBrowser({
   onSourceChange,
   archivedEvents,
   timeWindow,
+  onViewChange,
 }: Props) {
   const { getTestArchiveExemplars } = useApi()
   const [nameFilter, setNameFilter] = useState(initialName)
   const [reasonFilter, setReasonFilter] = useState<string>('')
   const [sort, setSort] = useState<ExemplarSort>('duration_desc')
+  const onViewChangeRef = useRef(onViewChange)
+  useEffect(() => {
+    onViewChangeRef.current = onViewChange
+  })
+  useEffect(() => {
+    onViewChangeRef.current?.({ name: nameFilter, reason: reasonFilter, sort })
+  }, [nameFilter, reasonFilter, sort])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [copiedTrace, setCopiedTrace] = useState('')

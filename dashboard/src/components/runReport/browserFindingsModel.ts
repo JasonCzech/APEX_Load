@@ -106,6 +106,28 @@ export function browserCohortLabel(cohort?: BrowserFindingCohort): string {
   return cohort ? `${cohort.engine} · ${cohort.device_profile}` : 'Run'
 }
 
+/** What the panel says of a run with no evaluation result (queued, failed or not evaluated). */
+export function browserFindingsStatusText(state: Pick<RunBrowserFindings, 'status' | 'failure'>, context: { browserPolicyPinned?: boolean; provisional?: boolean; evaluable?: boolean }): string {
+  if (state.status === 'pending') return 'A browser evaluation is queued or running.'
+  if (state.status === 'failed') return `The browser evaluation failed: ${state.failure || 'no reason recorded'}.`
+  if (context.browserPolicyPinned === false) return 'This run has no browser evaluation. It pinned no browser policy, so the run report cannot evaluate it. An evaluation under a named policy revision (API or apexctl) is read from that evaluation and does not appear here.'
+  if (context.provisional) return 'Provisional live browser findings are enabled for this active run; findings will appear once the run pins a browser policy and reports page observations.'
+  return `This run has no browser evaluation. A run that pins a browser policy and captures page timings and Web Vitals (Runtime settings › Errors, logging & diagnostics) is queued for evaluation when its archive is finalized${context.evaluable ? '; evaluate it here if none was queued' : ''}.`
+}
+
+/** A finding's heading: its metric and cohort, or the collection-health rule. */
+export function browserFindingTitle(finding: BrowserFinding): string {
+  if (finding.metric) return `${finding.metric.toUpperCase()} · ${browserCohortLabel(finding.cohort)}`
+  return finding.rule_id === 'collection.absent' ? 'Document evidence absent' : 'Document evidence incomplete'
+}
+
+const findingStateOrder: Record<string, number> = { active: 0, unscored: 1, suppressed: 2 }
+
+/** Findings as the panel lists them: active, then unscored, then suppressed, each by summary. */
+export function sortBrowserFindings(findings?: readonly BrowserFinding[]): BrowserFinding[] {
+  return [...(findings || [])].sort((a, b) => (findingStateOrder[a.state] ?? 3) - (findingStateOrder[b.state] ?? 3) || a.summary.localeCompare(b.summary))
+}
+
 export function browserFindingBaselineLabel(baseline?: BrowserFindingBaseline): string {
   if (!baseline || baseline.status === 'not_applicable') return ''
   if (baseline.status === 'not_evaluated_live') {

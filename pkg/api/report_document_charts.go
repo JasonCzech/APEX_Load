@@ -110,11 +110,10 @@ func buildReportDocumentCharts(report *RunArchiveReport) ([]reportDocumentChart,
 func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunArchiveReportProfile) ([]reportDocumentChart, error) {
 	included := reportSectionSet(profile.IncludedSections)
 	var specs []reportDocumentChartSpec
-	if _, ok := included["graphs"]; ok {
-		specs = append(specs, reportDocumentChartSpecs(report)...)
-	}
-	if _, ok := included["time_anatomy"]; ok {
-		specs = append(specs, reportTimeAnatomyChartSpecs(report)...)
+	for _, id := range reportChartSectionOrder {
+		if _, ok := included[id]; ok {
+			specs = append(specs, reportSectionChartSpecs(id, report, profile.definition)...)
+		}
 	}
 	charts, err := rasterizeReportCharts(specs)
 	if err != nil {
@@ -126,6 +125,24 @@ func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunAr
 		charts = append(charts, captured...)
 	}
 	return charts, nil
+}
+
+// reportChartSectionOrder is the order the sections' charts join a
+// document's chart set: the performance graphs, the time anatomy, then the
+// dashboard-only cards' server renderings.
+var reportChartSectionOrder = append([]string{"graphs", "time_anatomy"}, reportSeriesSectionIDs...)
+
+// reportSectionChartSpecs are the charts one section draws: the graphs over
+// the placing card's window, the time anatomy's stacked bars, or a
+// dashboard-only card's server charts. Other sections draw none.
+func reportSectionChartSpecs(id string, report *RunArchiveReport, plan *reportDefinitionPlan) []reportDocumentChartSpec {
+	switch id {
+	case "graphs":
+		return reportDocumentChartSpecs(plan.reportForGraphs(report))
+	case "time_anatomy":
+		return reportTimeAnatomyChartSpecs(report)
+	}
+	return reportSeriesSectionChartSpecs(id, report, plan)
 }
 
 func rasterizeReportCharts(specs []reportDocumentChartSpec) ([]reportDocumentChart, error) {
@@ -254,10 +271,7 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 		if len(series.Values) < 2 {
 			continue
 		}
-		paint := chartTeal
-		if series.Color == reportChartAccent2 {
-			paint = chartAmber
-		}
+		paint := reportChartPaint(series.Color)
 		for index := 1; index < len(series.Values); index++ {
 			previous, current := series.Values[index-1], series.Values[index]
 			if math.IsNaN(previous) || math.IsNaN(current) || math.IsInf(previous, 0) || math.IsInf(current, 0) {
@@ -270,12 +284,44 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 			chartLine(img, x1, y1, x2, y2, paint)
 		}
 	}
-	if len(spec.Series) > 1 {
+	switch {
+	case len(spec.Series) == 2:
 		chartFillRect(img, right-232, 30, right-218, 36, chartTeal)
 		chartText(img, regular, right-209, 40, chartMuted, spec.Series[0].Label, false)
 		chartFillRect(img, right-103, 30, right-89, 36, chartAmber)
 		chartText(img, regular, right-80, 40, chartMuted, spec.Series[1].Label, false)
+	case len(spec.Series) > 2:
+		// More series (the network phases): one legend row, right-aligned,
+		// in each series' own colour.
+		drawer := font.Drawer{Face: regular}
+		x := right
+		for index := len(spec.Series) - 1; index >= 0; index-- {
+			label := spec.Series[index].Label
+			x -= drawer.MeasureString(label).Ceil()
+			chartText(img, regular, x, 40, chartMuted, label, false)
+			x -= 23
+			chartFillRect(img, x, 30, x+14, 36, reportChartPaint(spec.Series[index].Color))
+			x -= 18
+		}
 	}
+}
+
+// reportChartPaint is a series colour for the raster: the two report accents
+// as before, any other "#rrggbb" as given, teal otherwise.
+func reportChartPaint(hex string) color.RGBA {
+	switch hex {
+	case reportChartAccent:
+		return chartTeal
+	case reportChartAccent2:
+		return chartAmber
+	}
+	var r, g, b uint8
+	if len(hex) == 7 && hex[0] == '#' {
+		if _, err := fmt.Sscanf(hex[1:], "%02x%02x%02x", &r, &g, &b); err == nil {
+			return color.RGBA{r, g, b, 255}
+		}
+	}
+	return chartTeal
 }
 
 func drawReportBarChart(img *image.RGBA, spec reportDocumentChartSpec, regular font.Face) {

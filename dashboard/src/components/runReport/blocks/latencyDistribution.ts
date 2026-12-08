@@ -1,0 +1,171 @@
+import type { ArchiveLatencyDistribution, ArchiveLatencyDistributionQuery } from '../../../types/latencyDistribution'
+import type { LatencyDistributionView } from '../charts/LatencyDistribution'
+import { coverageText, heatmapColumns, LATENCY_MARKED_PERCENTILES, latencyViews, percentileAt } from '../charts/latencyDistributionModel'
+import { formatElapsed, formatMetric } from '../metricVocabulary'
+import { captureStageFigures, finishSnapshot, snapshotFact, snapshotTable, truncationNote, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
+import { throwIfAborted } from './stageWait'
+import type { BlockContext, BlockSnapshot, ReportBlock, ReportBlockView, SnapshotTable } from './types'
+import { pickWindowView, resolveWindow, windowFromDefinition, windowToDefinition, type WindowView } from './verdictPerformanceWindow'
+
+/**
+ * The latency distribution block (card.latency_distribution). Its view is
+ * the card's chosen `mode` (histogram, percentile curve or over time), the
+ * page's zoom `window`, and the one transaction the timeline is scoped to
+ * (`transactions`; the transaction population only, as on the page).
+ */
+export interface LatencyDistributionBlockView extends WindowView {
+  mode?: LatencyDistributionView
+  /** The one transaction (the page's distributionTransaction). */
+  tx?: string
+}
+
+const MODES: readonly LatencyDistributionView[] = ['histogram', 'curve', 'heatmap']
+const TITLE = 'Latency distribution'
+const ms = (value: number | undefined) => formatMetric('p95', value)
+
+export function pickLatencyDistributionView(raw: object | undefined): LatencyDistributionBlockView {
+  const source = (raw ?? {}) as Record<string, unknown>
+  const view: LatencyDistributionBlockView = pickWindowView(raw)
+  if (MODES.includes(source.mode as LatencyDistributionView)) view.mode = source.mode as LatencyDistributionView
+  // As the page: the distribution follows the timeline's scope only when it names exactly one transaction.
+  const tx = Array.isArray(source.tx) ? [...new Set(source.tx.filter((name): name is string => typeof name === 'string' && name !== ''))] : []
+  if (tx.length === 1) view.tx = tx[0]
+  return view
+}
+
+export function latencyDistributionViewToDefinition(view: LatencyDistributionBlockView, ctx?: BlockContext): ReportBlockView | undefined {
+  const out: ReportBlockView = {}
+  if (view.mode) out.mode = view.mode
+  const window = windowToDefinition(view, ctx?.history, ctx?.startedAt)
+  if (window) out.window = window
+  if (view.tx) out.transactions = [view.tx]
+  return Object.keys(out).length ? out : undefined
+}
+
+export function latencyDistributionViewFromDefinition(view: ReportBlockView | undefined): LatencyDistributionBlockView {
+  const out: LatencyDistributionBlockView = windowFromDefinition(view)
+  if (MODES.includes(view?.mode as LatencyDistributionView)) out.mode = view!.mode as LatencyDistributionView
+  const tx = (view?.transactions ?? []).filter(name => typeof name === 'string' && name !== '')
+  if (tx.length === 1) out.tx = tx[0]
+  return out
+}
+
+export interface LatencyDistributionScope {
+  population: string
+  name?: string
+  from?: string
+  to?: string
+  /** "Latency distribution for: Checkout". */
+  subject: string
+  windowLabel: string
+  notes: string[]
+}
+
+/** The scope the card is drawn for: the page's population, transaction and window (eventWindow: ms from the run start as RFC 3339). */
+export function latencyDistributionScope(ctx: BlockContext, view: LatencyDistributionBlockView): LatencyDistributionScope {
+  const window = resolveWindow(view, ctx.history, ctx.startedAt)
+  const notes = [...window.notes]
+  const scopeApplies = ctx.population === 'transaction'
+  const name = scopeApplies ? view.tx : undefined
+  if (view.tx && !scopeApplies) notes.push('The timeline\'s transaction scope applies to transactions only; the distribution covers every row of this population.')
+  const iso = (offset: number | undefined) => window.origin !== undefined && offset !== undefined ? new Date(window.origin + offset).toISOString() : undefined
+  return {
+    population: ctx.distributionPopulation ?? ctx.population,
+    name,
+    from: iso(window.from),
+    to: iso(window.to),
+    subject: `Latency distribution for: ${name ?? (ctx.population === 'action' ? 'All requests' : 'All transactions')}`,
+    windowLabel: window.label,
+    notes,
+  }
+}
+
+/** The card's query for a scope (LatencyDistribution's). */
+export function latencyDistributionQuery(scope: LatencyDistributionScope): ArchiveLatencyDistributionQuery {
+  return { population: scope.population === 'unknown' ? undefined : scope.population, name: scope.name || undefined, from: scope.from || undefined, to: scope.to || undefined }
+}
+
+/** The card's table for a view, in its labels. */
+function viewTable(data: ArchiveLatencyDistribution, view: LatencyDistributionView, origin: number | undefined): { table?: SnapshotTable; truncated: number; total: number } {
+  if (view === 'histogram' && data.histogram) {
+    const { edges_ms: edges, counts } = data.histogram
+    const rows = counts.map((count, index) => [`${ms(edges[index])}–${ms(edges[index + 1])}`, count.toLocaleString('en-US')])
+    return { ...snapshotTable([{ label: 'Response time' }, { label: 'Samples', numeric: true }], rows, { caption: `${TITLE}: histogram` }), total: rows.length }
+  }
+  if (view === 'heatmap' && data.heatmap) {
+    const columns = heatmapColumns(data.heatmap)
+    const zero = origin ?? Date.parse(data.heatmap.time_edges[0])
+    const rows = columns.map(column => [formatElapsed(Date.parse(column.timeStart) - zero), formatElapsed(Date.parse(column.timeEnd) - zero), column.count.toLocaleString('en-US'), ms(column.p95Ms)])
+    return { ...snapshotTable([{ label: 'From' }, { label: 'To' }, { label: 'Samples', numeric: true }, { label: 'P95', numeric: true }], rows, { caption: `${TITLE} over time, one row per time column` }), total: rows.length }
+  }
+  const curve = (data.percentile_curve ?? []).filter(point => Number.isFinite(point.ms) && point.ms >= 0)
+  const rows = curve.map(point => [`P${point.p}`, ms(point.ms)])
+  return { ...snapshotTable([{ label: 'Percentile' }, { label: 'Response time', numeric: true }], rows, { caption: `${TITLE}: percentile curve` }), total: rows.length }
+}
+
+export async function snapshotLatencyDistribution(ctx: BlockContext, view: LatencyDistributionBlockView, host: HTMLElement | null, options: StageSnapshotOptions = {}): Promise<Omit<BlockSnapshot, 'ref'>> {
+  const fetch = ctx.api?.getTestArchiveLatencyDistribution
+  if (!fetch) throw new Error('The latency distribution needs the page\'s API.')
+  const scope = latencyDistributionScope(ctx, view)
+  const notes = [...scope.notes]
+  const baseScope = `${scope.subject} · ${scope.windowLabel}`
+  let data: ArchiveLatencyDistribution
+  try {
+    data = await fetch(ctx.testId, latencyDistributionQuery(scope), { signal: options.signal })
+  } catch (error) {
+    throwIfAborted(options.signal)
+    // The card's own empty state for a run that kept no distributions.
+    if ((error as { status?: number } | null)?.status === 404) return finishSnapshot({ scope: baseScope, notes: ['Latency distributions were not captured for this run.', ...notes] })
+    throw error
+  }
+  throwIfAborted(options.signal)
+  if (data.unavailable_reason) return finishSnapshot({ scope: baseScope, notes: [`The distribution of script transactions is not available for this run: ${data.unavailable_reason}.`, ...notes] })
+  const views = latencyViews(data)
+  if (!views.length || data.count === 0) return finishSnapshot({ scope: baseScope, notes: ['No samples were recorded in this scope and window.', ...notes] })
+  const chosen = view.mode ?? 'histogram'
+  const drawn: LatencyDistributionView = views.includes(chosen) ? chosen : views[0]
+  if (drawn !== chosen) notes.push(`This scope has no ${chosen === 'heatmap' ? 'over-time view' : chosen === 'curve' ? 'percentile curve' : 'histogram'}; the ${drawn === 'curve' ? 'percentile curve' : drawn === 'heatmap' ? 'over-time view' : 'histogram'} is shown, as on the page.`)
+
+  const slaMs = ctx.goalConfig?.p95_latency_ms
+  const hasLimit = typeof slaMs === 'number' && slaMs > 0
+  const curve = (data.percentile_curve ?? []).filter(point => Number.isFinite(point.ms) && point.ms >= 0)
+  const marks = LATENCY_MARKED_PERCENTILES.flatMap(p => { const value = percentileAt(curve, p); return value === undefined ? [] : [{ p, value }] })
+  const sampleText = `${data.count.toLocaleString('en-US')} sample${data.count === 1 ? '' : 's'}`
+  // The card's captions: the coverage line belongs with the scope, so a reader sees what the percentiles cover.
+  const coverage = coverageText(data) ?? (data.incomplete ? 'Some intervals were incomplete or kept only scalar percentiles; the distribution leaves them out.' : '')
+  if (data.quality === 'scalar') notes.push('Only the P50, P90, P95 and P99 were recorded for this scope, so the curve is drawn through them and there is no histogram or heatmap.')
+
+  const origin = typeof ctx.runStartMs === 'number' && Number.isFinite(ctx.runStartMs) ? ctx.runStartMs : undefined
+  const { table, truncated, total } = viewTable(data, drawn, origin)
+  if (truncated) notes.push(truncationNote(total - truncated, truncated))
+
+  if (!host) throw new Error('The latency distribution is captured from its stage.')
+  const [svg] = await waitForStageCharts(host, 'svg.rr-chart-svg', { ...options, empty: 'section[aria-busy="false"] .rr-chart-empty' })
+  const title = drawn === 'heatmap' ? `${TITLE} over time` : TITLE
+  const captured = svg
+    ? await captureStageFigures([{ svg, id: `latency-${drawn}`, title, alt: `${svg.getAttribute('aria-label') || title}. ${scope.subject}, ${scope.windowLabel.toLowerCase()}.` }], options)
+    : { figures: [], notes: ['The chart did not draw; its data is in the table.'] }
+  return finishSnapshot({
+    scope: [baseScope, sampleText, coverage].filter(Boolean).join(' · '),
+    facts: [
+      snapshotFact('Samples', data.count.toLocaleString('en-US')),
+      ...marks.map(mark => snapshotFact(`P${mark.p}`, ms(mark.value), hasLimit && mark.p === 95 ? (mark.value > slaMs! ? 'bad' : 'good') : 'neutral')),
+      ...(hasLimit ? [snapshotFact('Limit', ms(slaMs))] : []),
+    ],
+    figures: captured.figures,
+    tables: [table],
+    notes: [...captured.notes, ...notes],
+  })
+}
+
+export const latencyDistributionBlock: ReportBlock<LatencyDistributionBlockView> = {
+  id: 'card.latency_distribution',
+  defaultView: {},
+  pickView: pickLatencyDistributionView,
+  toDefinitionView: latencyDistributionViewToDefinition,
+  fromDefinitionView: latencyDistributionViewFromDefinition,
+  // The page mounts the card once the report is in; the data is the card's own request.
+  available: ctx => Boolean(ctx.report) && typeof ctx.api?.getTestArchiveLatencyDistribution === 'function',
+  snapshot: (ctx, view, host, options) => snapshotLatencyDistribution(ctx, view, host, options),
+  loadStage: () => import('./LatencyDistributionStage'),
+}

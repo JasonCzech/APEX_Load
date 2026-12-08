@@ -82,3 +82,13 @@ export function scalabilityMarks(scalability: RunArchiveScalability): Scalabilit
   if (finite(crossed)) marks.push({ kind: 'sla', vusers: crossed, label: `SLA crossed at ${crossed.toLocaleString()} VUsers` })
   return marks
 }
+
+/** The card's note under the curve: the throughput basis, partial and ramp-down stages, and P95 gaps. */
+export function scalabilityNote(points: readonly ScalabilityPoint[], basis: string | undefined): string | undefined {
+  const parts: string[] = []
+  if (basis === THROUGHPUT_BASIS_ALL_ROWS) parts.push('Throughput counts all recorded rows: script transactions could not be told apart per group.')
+  if (points.some(point => point.partial)) parts.push('Hollow markers are partial stages: they did not run their full duration and do not count toward the knee.')
+  if (points.some(point => point.rampDown)) parts.push('Ramp-down stages are drawn as a separate dotted series and do not count toward the knee or the SLA crossing.')
+  if (points.some(point => point.p95 === null)) parts.push('Stages with no percentile leave a gap in the P95 line.')
+  return parts.length ? parts.join(' ') : undefined
+}

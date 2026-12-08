@@ -38,6 +38,7 @@ const sources = import.meta.glob<string>([
   '../../docs/DSL_ACTION_REFERENCE.md',
   '../../docs/RUNTIME_SETTINGS_PARITY.md',
   '../../docs/SCRIPT_DEBUGGER_GUIDE.md',
+  '../../docs/REPORT_BUILDER_GUIDE.md',
   '../../docs/LIVE_DATA_TABLES_RUNTIME.md',
   '../../docs/PROJECT_LIVE_TABLES.md',
   '../../docs/NATIVE_SCRIPT_DATA_SERVICES.md',

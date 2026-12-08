@@ -129,7 +129,9 @@ func reportCardBlocks() []reportBlockSpec {
 	groups.Modes = []string{"groups", "stages"}
 	scalability := card("scalability", "Scalability curve", sections(reportSectionScalability), []string{reportViewMode}, all)
 	scalability.Modes = []string{"chart", "table"}
-	distribution := card("latency_distribution", "Latency distribution", nil, []string{reportViewMode, reportViewWindow, reportViewTransactions}, all)
+	// The dashboard-only cards with a server rendering (owner decision
+	// 2026-12-07, open decision 4): report_sections_series.go.
+	distribution := card("latency_distribution", "Latency distribution", sections(reportSectionLatencyDistribution), []string{reportViewMode, reportViewWindow, reportViewTransactions}, all)
 	distribution.Modes = []string{"histogram", "curve", "heatmap"}
 	sut := card("system_under_test", "System under test", sections("dashboard_panels"), nil, all)
 	sut.Caveat = reportSystemUnderTestCaveat
@@ -156,7 +158,7 @@ func reportCardBlocks() []reportBlockSpec {
 		card("imported_dashboards", "Imported dashboards", sections("dashboard_panels"), nil, all),
 		card("planned_observed_load", "Planned and observed load", sections("test_setup"), nil, all),
 		card("setup", "Test setup", sections("test_setup"), nil, tabular),
-		card("load_impact", "Load impact", nil, []string{reportViewWindow}, all),
+		card("load_impact", "Load impact", sections(reportSectionLoadImpact), []string{reportViewWindow}, all),
 		card("exemplars", "Trace exemplars", nil, []string{reportViewFilter, reportViewTransactions}, tabular),
 		card("iteration_replay", "Iteration replay", nil, nil, all),
 		card("sla_margin", "SLA margin", sections("sla_detail"), []string{reportViewTransactions, reportViewSort}, all),
@@ -167,11 +169,12 @@ func reportCardBlocks() []reportBlockSpec {
 		card("connection", "Connections", sections("network_phases"), nil, all),
 		card("payload", "Payload", sections("soap"), nil, all),
 		card("exemplar_scatter", "Exemplar scatter", nil, []string{reportViewWindow, reportViewTransactions, reportViewFilter}, all),
-		// Section timelines: the server's graphs draw the error-rate lane, not
-		// the phase or infrastructure lanes.
-		card("phases_timeline", "Network phases over time", nil, []string{reportViewWindow, reportViewTransactions}, all),
+		// Section timelines: the server's graphs draw the error-rate lane; the
+		// phase and infrastructure lanes have their own server sections. Each
+		// honours the card's window.
+		card("phases_timeline", "Network phases over time", sections(reportSectionPhasesTimeline), []string{reportViewWindow, reportViewTransactions}, all),
 		card("errors_timeline", "Errors over time", sections("graphs"), []string{reportViewWindow}, all),
-		card("infrastructure_timeline", "Infrastructure over time", nil, []string{reportViewWindow, reportViewGraphs}, all),
+		card("infrastructure_timeline", "Infrastructure over time", sections(reportSectionInfrastructure), []string{reportViewWindow, reportViewGraphs}, all),
 		card("errors_state", "Errors", sections("errors"), nil, []string{reportSnapshotFacts}),
 		sut,
 		card("targets", "Targets", sections(reportSectionTargets), nil, tabular),

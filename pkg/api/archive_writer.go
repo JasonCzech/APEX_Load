@@ -1115,6 +1115,9 @@ func updateRunArchiveArtifactIntegrity(root string, manifest *RunArchiveManifest
 			descriptors = append(descriptors, RunArchiveArtifact{Name: export.FileName, Kind: "csv_export", Format: "csv", RecordType: "action_results", Count: export.Rows})
 		}
 	}
+	for _, output := range manifest.ReportAutoOutputs {
+		descriptors = append(descriptors, reportAutoOutputArtifactDescriptor(output))
+	}
 	manifest.BrowserDocumentsSHA256 = ""
 	manifest.BrowserDocumentsParquetSHA256 = ""
 	artifacts := make([]RunArchiveArtifact, 0, len(descriptors))

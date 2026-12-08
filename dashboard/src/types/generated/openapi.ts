@@ -7020,6 +7020,14 @@ export interface operations {
               "provider_lookup_count"?: number;
               "provider_lookups_file"?: string;
               "provider_lookups_truncated"?: boolean;
+              "report_auto_outputs"?: Array<{
+                "definition_id"?: string;
+                "definition_name"?: string;
+                "format"?: string;
+                "generated_at"?: string;
+                "name"?: string;
+                "sha256"?: string;
+              }>;
               "resource_sample_count"?: number;
               "resource_samples_file"?: string;
               "resource_samples_parquet_file"?: string;
@@ -102112,6 +102120,14 @@ export interface operations {
             "provider_lookup_count"?: number;
             "provider_lookups_file"?: string;
             "provider_lookups_truncated"?: boolean;
+            "report_auto_outputs"?: Array<{
+              "definition_id": string;
+              "definition_name"?: string;
+              "format": string;
+              "generated_at": string;
+              "name": string;
+              "sha256"?: string;
+            }>;
             "resource_sample_count": number;
             "resource_samples_file": string;
             "resource_samples_parquet_file"?: string;
@@ -109205,6 +109221,14 @@ export interface operations {
               "provider_lookup_count"?: number;
               "provider_lookups_file"?: string;
               "provider_lookups_truncated"?: boolean;
+              "report_auto_outputs"?: Array<{
+                "definition_id": string;
+                "definition_name"?: string;
+                "format": string;
+                "generated_at": string;
+                "name": string;
+                "sha256"?: string;
+              }>;
               "resource_sample_count": number;
               "resource_samples_file": string;
               "resource_samples_parquet_file"?: string;
@@ -111439,6 +111463,11 @@ export interface operations {
         };
       };
       "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -142469,6 +142498,60 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListReportAutoOutputs": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "outputs": Array<{
+              "artifact"?: string;
+              "attempts": number;
+              "created_at": string;
+              "definition_id": string;
+              "definition_name"?: string;
+              "download_url"?: string;
+              "error"?: string;
+              "final": boolean;
+              "format": string;
+              "max_attempts": number;
+              "status": string;
+              "test_id": string;
+              "updated_at": string;
+            }>;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -266744,6 +266827,9 @@ export interface paths {
   "/api/v1/tests/{id}/report/annotations": {
     "get": operations["handleGetReportAnnotations"];
     "put": operations["handleSaveReportAnnotations"];
+  };
+  "/api/v1/tests/{id}/report/auto-outputs": {
+    "get": operations["handleListReportAutoOutputs"];
   };
   "/api/v1/tests/{id}/report/compose": {
     "post": operations["handleComposeTestReport"];

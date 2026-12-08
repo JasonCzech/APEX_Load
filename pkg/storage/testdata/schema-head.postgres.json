@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 113,
-  "fingerprint": "f4d0319dbba25d6a4f4906acf9a5cd23366eda9f7c1bf008e14a1e260cb4de08",
+  "version": 114,
+  "fingerprint": "71e649a1a2b62dc2a15707aea3cfd05e681b575e0de6a33b4361e81d8eb34996",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3145,6 +3145,32 @@
       ],
       "triggers": [
         {"name":"apexload_replay_session_leases_slot_guard","definition":"CREATE TRIGGER apexload_replay_session_leases_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON replay_session_leases FOR EACH ROW EXECUTE FUNCTION apexload_guard_replay_session_leases_slot()"}
+      ]
+    },
+    {
+      "name": "report_auto_outputs",
+      "primary_key": ["test_id","definition_id","format"],
+      "columns": [
+        {"name":"artifact","type":"text","not_null":true,"default":"''::text"},
+        {"name":"attempts","type":"bigint","not_null":true,"default":"0"},
+        {"name":"created_at","type":"timestamp with time zone","not_null":true},
+        {"name":"definition_id","type":"text","not_null":true},
+        {"name":"error","type":"text","not_null":true,"default":"''::text"},
+        {"name":"format","type":"text","not_null":true},
+        {"name":"status","type":"text","not_null":true,"default":"'queued'::text"},
+        {"name":"test_id","type":"text","not_null":true},
+        {"name":"updated_at","type":"timestamp with time zone","not_null":true}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_report_auto_outputs_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_report_auto_outputs_status_updated_at","columns":["status","updated_at"],"origin":"index","definition":"USING btree (status, updated_at)"},
+        {"name":"report_auto_outputs_pkey","columns":["test_id","definition_id","format"],"unique":true,"origin":"primary_key","definition":"USING btree (test_id, definition_id, format)"}
+      ],
+      "checks": [
+        "report_auto_outputs_attempts_nonnegative CHECK ((attempts >= 0))",
+        "report_auto_outputs_status_known CHECK ((status = ANY (ARRAY['queued'::text, 'generating'::text, 'complete'::text, 'failed'::text, 'abandoned'::text])))"
       ]
     },
     {
