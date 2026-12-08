@@ -203,6 +203,7 @@ func (tr *TestRunner) PreviewRuntimeAdjustment(id string, req RuntimeAdjustmentR
 	if !tr.isExecutionLeader() {
 		return nil, errNotExecutionLeader
 	}
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
 	now := time.Now().UTC()
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)

@@ -724,7 +724,7 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("attestation must be %q: confirm every generator process that could run this test is stopped or fenced", interruptedRunResolutionAttestation))
 		return
 	}
-	id := r.PathValue("id")
+	id := s.runner.refreshForeignSlotProjectionIfNeeded(r.PathValue("id"))
 	slot := s.runner.runnerExecutionSlot()
 	s.runner.mu.RLock()
 	id = s.runner.resolveRefKeyLocked(id)
@@ -735,16 +735,20 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 	eligible := evacuation || interruptedDistributedRunLocked(test)
 	projectID := ""
 	testStatus := ""
+	effPS := ""
+	testExecSlot := 0
 	if test != nil {
 		projectID = test.ProjectID
 		testStatus = test.Status
+		effPS = managedTestEffectivePlacementState(test)
+		testExecSlot = test.executionSlot
 	}
 	s.runner.mu.RUnlock()
 	if test == nil {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
-	if wrongSlot {
+	if wrongSlot && !(slot == 0 && isTerminalTestStatus(testStatus) && (effPS != "in_window" || !s.slotHasLiveHolderFresh(testExecSlot))) {
 		if slotMismatchShouldStampHeader(s.runner, testStatus) {
 			writeOwnerSlotMismatchConflict(w, "test belongs to another controller execution slot")
 		} else {

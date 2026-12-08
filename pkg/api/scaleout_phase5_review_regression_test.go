@@ -13471,3 +13471,356 @@ func TestPhase5Round33ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestPhase5Round34ReviewRegressions(t *testing.T) {
+	t.Run("foreign_slot_refresh_prevents_stale_503_live_render_and_wrong_slot_409", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r34-foreign-refresh.db"))
+		keyPath, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+		acquireAndAwaitWP24Slot(t, worker, 1)
+		if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+			t.Fatalf("register worker: %v", err)
+		}
+		primary.srv.invalidateSlotPeerCache(1)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		routingStore := &r33RoutingInfoStore{wp32LaunchSlotStore: store}
+		primary.srv.store = routingStore
+		primary.srv.runner.testStore = routingStore
+
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		completedID := "t-r34-completed-w1"
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: completedID, RefKey: "ref-" + completedID, ProjectID: storage.DefaultProjectID,
+			Name: completedID, Status: "FAILED", TotalVUsers: 2, Duration: 60,
+			StartTime: now, StartedAt: &now, EndTime: &now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		store.qmu.Lock()
+		store.placements[completedID] = wp32PlacementOverlay{
+			ExecutionSlot: 1, ExecutionGeneration: 2, PlacementState: "completed",
+		}
+		store.qmu.Unlock()
+
+		// Seed stale non-terminal STOPPING mirror on Primary tr.tests for completed worker run,
+		// then take worker 1 offline so /interrupted-stop/resolve falls back to Primary.
+		seedStalePrimaryMirror := func(status string) {
+			primary.srv.runner.mu.Lock()
+			primary.srv.runner.tests[completedID] = &ManagedTest{
+				ID: completedID, RefKey: "ref-" + completedID, ProjectID: storage.DefaultProjectID,
+				Name: completedID, Status: status, CreatedAt: now, StartedAt: &now,
+				executionSlot: 1, durableExecutionGeneration: 2, placementState: "in_window",
+			}
+			primary.srv.runner.mu.Unlock()
+		}
+		seedStalePrimaryMirror("STOPPING")
+		worker.srv.leadership.relinquish()
+		primary.srv.invalidateSlotPeerCache(1)
+
+		// 1) /interrupted-stop/resolve refreshes Primary projection -> 409 errInterruptedRunNotEligible, no Owner-Mismatch, never 503.
+		resRec := httptest.NewRecorder()
+		resReq := httptest.NewRequest(http.MethodPost, "/api/v1/tests/"+completedID+"/interrupted-stop/resolve", strings.NewReader(`{"attestation":"all-generator-processes-stopped"}`))
+		resReq.SetPathValue("id", completedID)
+		primary.srv.withOwnerRouting("POST /api/v1/tests/{id}/interrupted-stop/resolve", http.HandlerFunc(primary.srv.handleResolveInterruptedRun)).ServeHTTP(resRec, resReq)
+		if resRec.Code != http.StatusConflict || resRec.Header().Get(ownerMismatchHeader) != "" {
+			t.Fatalf("expected 409 without mismatch header on completed worker run, got code=%d header=%q body=%s",
+				resRec.Code, resRec.Header().Get(ownerMismatchHeader), resRec.Body.String())
+		}
+
+		// 2) /telemetry/client-render must reject completed (and non-owned) runs instead of accepting into stale Primary recorder.
+		seedStalePrimaryMirror("RUNNING")
+		renderBody := fmt.Sprintf(`{"client_id":"tab-r34","samples":[{"receive_to_render_ms":5,"state":"visible","observed_at":%q,"publication":{"epoch":"e","sequence":1}}]}`, now.Format(time.RFC3339Nano))
+		renRec := httptest.NewRecorder()
+		renReq := httptest.NewRequest(http.MethodPost, "/api/v1/tests/"+completedID+"/telemetry/client-render", strings.NewReader(renderBody))
+		renReq.SetPathValue("id", completedID)
+		primary.srv.withOwnerRouting("POST /api/v1/tests/{id}/telemetry/client-render", http.HandlerFunc(primary.srv.handleReportClientRender)).ServeHTTP(renRec, renReq)
+		if renRec.Code != http.StatusConflict {
+			t.Fatalf("expected 409 conflict on /telemetry/client-render for completed worker run, got %d %s", renRec.Code, renRec.Body.String())
+		}
+
+		// 3) Active-run controls & checkTestExecutionSlot refresh stale Primary mirror and report terminal lifecycle errors, not errWrongExecutionSlot.
+		seedStalePrimaryMirror("RUNNING")
+		if err := primary.srv.runner.checkTestExecutionSlot(completedID); err != nil {
+			t.Fatalf("checkTestExecutionSlot on completed worker run = %v, want nil", err)
+		}
+		seedStalePrimaryMirror("RUNNING")
+		if err := primary.srv.runner.PauseTest(completedID); err == nil || errors.Is(err, errWrongExecutionSlot) {
+			t.Fatalf("PauseTest on completed worker run = %v, want non-wrong-slot terminal error", err)
+		}
+		seedStalePrimaryMirror("RUNNING")
+		if err := primary.srv.runner.ScaleVUsersWithOptions(completedID, "default", 3, ScaleVUsersOptions{}); err == nil || errors.Is(err, errWrongExecutionSlot) {
+			t.Fatalf("ScaleVUsersWithOptions on completed worker run = %v, want non-wrong-slot terminal error", err)
+		}
+		seedStalePrimaryMirror("RUNNING")
+		if _, err := primary.srv.runner.PreviewRuntimeAdjustment(completedID, RuntimeAdjustmentRequest{}); err == nil || errors.Is(err, errWrongExecutionSlot) {
+			t.Fatalf("PreviewRuntimeAdjustment on completed worker run = %v, want non-wrong-slot terminal error", err)
+		}
+	})
+
+	t.Run("dispatchRemoteStartGrantWithFallback_keeps_inwindow_SHAKEOUT_in_flight", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r34-shakeout-inflight.db"))
+		_, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel)
+
+		tr := primary.srv.runner
+		term, err := tr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		mt := &ManagedTest{
+			ID: "t-r34-shake-inflight", RefKey: "ref-r34-shake-inflight", ProjectID: storage.DefaultProjectID,
+			Name: "R34 Shake InFlight", Status: "SHAKEOUT", CreatedAt: now,
+			executionSlot: 1, placementState: "in_window",
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name,
+			Status: "SHAKEOUT", TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.tests[mt.ID] = mt
+		tr.mu.Unlock()
+
+		for _, tc := range []struct {
+			code       string
+			wantBackoff bool
+		}{
+			{"start_rejected", false},
+			{"no_usable_generator", true},
+		} {
+			tr.clearSlotGeneratorWaitBackoff(1)
+			fallbackCalled := false
+			tr.peerCommandCaller = func(_ context.Context, _ int, cmd string, _ any, out any, _ int64) (int, error) {
+				if cmd == "execute-start-grant" {
+					ptr := out.(*executeStartGrantResponse)
+					*ptr = executeStartGrantResponse{
+						CommittedInWindow: true,
+						Accepted:          false,
+						OutcomeStatus:     "SHAKEOUT",
+						ErrorCode:         tc.code,
+						ErrorMessage:      "transient shakeout exit pending retry",
+					}
+				}
+				return http.StatusOK, nil
+			}
+			retryOther, dErr := tr.dispatchRemoteStartGrantWithFallback(context.Background(), &executeStartGrantRequest{
+				TestID: mt.ID, GrantSlot: 1, GrantID: "g-r34-" + tc.code,
+			}, term, func(int) bool {
+				fallbackCalled = true
+				return true
+			})
+			var grantUnavail *remoteGrantAdmissionUnavailableError
+			if retryOther || fallbackCalled || !errors.As(dErr, &grantUnavail) {
+				t.Fatalf("code=%s: retryOther=%v fallback=%v err=%v, want retryOther=false fallback=false *remoteGrantAdmissionUnavailableError",
+					tc.code, retryOther, fallbackCalled, dErr)
+			}
+			if gotBackoff := tr.isSlotInGeneratorWaitBackoff(1, time.Now().UTC()); gotBackoff != tc.wantBackoff {
+				t.Fatalf("code=%s: isSlotInGeneratorWaitBackoff=%v, want %v", tc.code, gotBackoff, tc.wantBackoff)
+			}
+		}
+	})
+
+	t.Run("promotePendingTestsWithTerm_advances_sequential_plan_on_resumed_failed_shakeout", func(t *testing.T) {
+		st := newMultiSlotMemoryLeaseStore(t, "r34-seq-resumed-shakeout.db")
+		t.Cleanup(func() { _ = st.Close() })
+		seqTr := NewTestRunner(4, NewHub(), st)
+		seqTr.scaleOutEnabled = false
+		seqTr.execPlanRunStore = st
+		seqTr.execPlanScheduleStore = st
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		seqSc := &storage.Scenario{ID: "sc-r34-seq", ProjectID: storage.DefaultProjectID, Name: "R34 Seq", Duration: "1m", CreatedAt: now, UpdatedAt: now}
+		if err := st.SaveScenario(seqSc, nil); err != nil {
+			t.Fatal(err)
+		}
+		seqPlan := &storage.ExecutionPlan{
+			ID: "ep-r34-seq", ProjectID: storage.DefaultProjectID, Name: "R34 Seq Plan", RunMode: "sequential",
+			CreatedAt: now, UpdatedAt: now,
+			Entries:   []storage.ExecutionPlanEntry{{Order: 1, ScenarioID: seqSc.ID, FailurePolicy: "halt"}},
+		}
+		if err := st.SaveExecutionPlan(seqPlan); err != nil {
+			t.Fatal(err)
+		}
+		matKey := "mat-r34-seq"
+		mt := &ManagedTest{
+			ID: "t-r34-seq-shake", RefKey: "RUN-3401", ProjectID: storage.DefaultProjectID,
+			Name: "R34 Seq Shakeout", Status: "SHAKEOUT", CreatedAt: now, TotalVUsers: 1, Duration: time.Minute,
+			MaterializationKey: matKey,
+			ExecutionPlan:      &TestExecutionPlanLink{PlanID: seqPlan.ID, PlanRunID: "epr-r34-seq"},
+			pendingScriptShakeoutOutcome: &pendingScriptShakeoutOutcome{
+				Report: ScriptShakeoutReport{Passed: false, Summary: "shakeout step failed"},
+			},
+		}
+		if err := st.SaveTest(&storage.TestRecord{
+			ID: mt.ID, RefKey: mt.RefKey, ProjectID: mt.ProjectID, Name: mt.Name,
+			Status: "SHAKEOUT", TotalVUsers: 1, Duration: 60, StartTime: now, Groups: []any{}, MaterializationKey: matKey,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		seqRun := &storage.ExecutionPlanRun{
+			ID: "epr-r34-seq", PlanID: seqPlan.ID, ProjectID: storage.DefaultProjectID, RunMode: "sequential",
+			Status: "running", Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Entries: []storage.ExecutionPlanRunEntry{{
+				Order: 1, ScenarioID: seqSc.ID, ScenarioName: seqSc.Name, RunName: seqPlan.Name,
+				FailurePolicy: "halt", Status: "running", TestID: mt.ID, MaterializationKey: matKey,
+			}},
+		}
+		if err := st.SaveExecutionPlanRun(seqRun); err != nil {
+			t.Fatal(err)
+		}
+		term, err := seqTr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		seqTr.mu.Lock()
+		seqTr.tests[mt.ID] = mt
+		seqTr.mu.Unlock()
+		seqTr.seqMu.Lock()
+		seqTr.seqPlanRuns[seqRun.ID] = &seqPlanRunState{
+			runID: seqRun.ID, planID: seqPlan.ID, planName: seqPlan.Name, projectID: storage.DefaultProjectID,
+			status: "running", revision: 1, cursor: 0, entries: seqPlan.Entries,
+			statuses: append([]storage.ExecutionPlanRunEntry(nil), seqRun.Entries...), createdAt: now, leaseTerm: term,
+		}
+		seqTr.seqPlanByTest[mt.ID] = seqRun.ID
+		seqTr.seqMu.Unlock()
+
+		if err := seqTr.promotePendingTestsWithTerm(term); err != nil {
+			t.Fatalf("promotePendingTestsWithTerm: %v", err)
+		}
+		gotRun, err := st.GetExecutionPlanRun(seqRun.ID)
+		if err != nil || gotRun == nil || gotRun.Status != "halted" {
+			t.Fatalf("expected resumed failed shakeout in promotePendingTestsWithTerm to halt sequential plan, got (%+v, %v)", gotRun, err)
+		}
+	})
+
+	t.Run("failTestBeforeRun_cancelled_evicts_or_refreshes_and_gates_non_retryable_retries", func(t *testing.T) {
+		store := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "r34-prerun-fail.db"))
+		_, _, _, primary, standby := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &standby.srv.testMirrorCancel)
+
+		tr := NewTestRunner(2, NewHub(), store.SQLiteStore)
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// 1) errStoredTestMissing clears tokens and evicts deleted entry.
+		mtMiss := &ManagedTest{
+			ID: "t-r34-prerun-miss", RefKey: "ref-r34-prerun-miss", ProjectID: storage.DefaultProjectID,
+			Name: "R34 PreRun Miss", Status: "INITIALIZING", CreatedAt: now,
+			passiveOperationToken: "tok-miss", executionFence: "fence-miss",
+		}
+		tr.mu.Lock()
+		tr.tests[mtMiss.ID] = mtMiss
+		tr.mu.Unlock()
+		if err := tr.failTestBeforeRun(mtMiss, "startup error"); err != nil {
+			t.Fatalf("failTestBeforeRun(missing) = %v, want nil", err)
+		}
+		tr.mu.RLock()
+		_, exists := tr.tests[mtMiss.ID]
+		tr.mu.RUnlock()
+		if exists || mtMiss.passiveOperationToken != "" || mtMiss.executionFence != "" {
+			t.Fatalf("expected evicted missing pre-run failure with cleared tokens, exists=%v tok=%q fence=%q",
+				exists, mtMiss.passiveOperationToken, mtMiss.executionFence)
+		}
+
+		// 2) errStoredTestTransitionFenced clears tokens and refreshes projection from store.
+		mtFenced := &ManagedTest{
+			ID: "t-r34-prerun-fenced", RefKey: "ref-r34-prerun-fenced", ProjectID: storage.DefaultProjectID,
+			Name: "R34 PreRun Fenced", Status: "INITIALIZING", CreatedAt: now,
+			passiveOperationToken: "tok-fenced",
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mtFenced.ID, RefKey: mtFenced.RefKey, ProjectID: mtFenced.ProjectID, Name: mtFenced.Name,
+			Status: "ABORTED", TotalVUsers: 2, Duration: 60, StartTime: now, EndTime: &now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		tr.tests[mtFenced.ID] = mtFenced
+		tr.mu.Unlock()
+		if err := tr.failTestBeforeRun(mtFenced, "startup error"); err != nil {
+			t.Fatalf("failTestBeforeRun(fenced) = %v, want nil", err)
+		}
+		tr.mu.RLock()
+		refreshed := tr.tests[mtFenced.ID]
+		gotStatus := ""
+		if refreshed != nil {
+			gotStatus = refreshed.Status
+		}
+		tr.mu.RUnlock()
+		if gotStatus != "ABORTED" {
+			t.Fatalf("expected fenced failTestBeforeRun to refresh status to ABORTED, got %q", gotStatus)
+		}
+
+		// 3) Non-retryable sql.ErrConnDone clears tokens and does NOT enqueue background retry.
+		mtNonRetry := &ManagedTest{
+			ID: "t-r34-prerun-conn-done", RefKey: "ref-r34-prerun-conn-done", ProjectID: storage.DefaultProjectID,
+			Name: "R34 PreRun ConnDone", Status: "INITIALIZING", CreatedAt: now,
+			passiveOperationToken: "tok-conn", executionFence: "fence-conn",
+		}
+		tr.testStore = &r31FailTerminalPersistStore{wp32LaunchSlotStore: store}
+		tr.mu.Lock()
+		tr.tests[mtNonRetry.ID] = mtNonRetry
+		tr.mu.Unlock()
+		if err := tr.failTestBeforeRun(mtNonRetry, "startup error"); !errors.Is(err, sql.ErrConnDone) {
+			t.Fatalf("expected sql.ErrConnDone from failTestBeforeRun, got %v", err)
+		}
+		tr.terminalRetryMu.Lock()
+		queuedCount := len(tr.terminalRetrying)
+		tr.terminalRetryMu.Unlock()
+		if queuedCount != 0 || mtNonRetry.passiveOperationToken != "" || mtNonRetry.executionFence != "" {
+			t.Fatalf("expected 0 queued retries and cleared tokens on sql.ErrConnDone, queued=%d tok=%q fence=%q",
+				queuedCount, mtNonRetry.passiveOperationToken, mtNonRetry.executionFence)
+		}
+
+		// 4) Retryable error binds lease term and cleans up tokens when leadership drops.
+		pTr := primary.srv.runner
+		pTerm, err := pTr.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mtRetry := &ManagedTest{
+			ID: "t-r34-prerun-retry", RefKey: "ref-r34-prerun-retry", ProjectID: storage.DefaultProjectID,
+			Name: "R34 PreRun Retry", Status: "INITIALIZING", CreatedAt: now,
+			passiveOperationToken: "tok-retry", executionFence: pTerm.ownerID, executionGeneration: pTerm.generation,
+		}
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: mtRetry.ID, RefKey: mtRetry.RefKey, ProjectID: mtRetry.ProjectID, Name: mtRetry.Name,
+			Status: "INITIALIZING", TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		origPrimaryStore := pTr.testStore
+		pTr.testStore = &r33AlwaysBusyStatusStore{wp32LaunchSlotStore: store}
+		pTr.mu.Lock()
+		pTr.tests[mtRetry.ID] = mtRetry
+		pTr.mu.Unlock()
+		_ = pTr.failTestBeforeRun(mtRetry, "startup error")
+		retryKey := preRunFailureTerminalRetryKey(mtRetry, []executionLeaseTerm{pTerm})
+		pTr.terminalRetryMu.Lock()
+		_, hasRetry := pTr.terminalRetrying[retryKey]
+		pTr.terminalRetryMu.Unlock()
+		if !hasRetry {
+			t.Fatalf("expected pointer+term retry key %q to be enqueued", retryKey)
+		}
+		primary.srv.leadership.relinquish()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			pTr.mu.RLock()
+			tok, fence := mtRetry.passiveOperationToken, mtRetry.executionFence
+			pTr.mu.RUnlock()
+			if tok == "" && fence == "" {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		pTr.testStore = origPrimaryStore
+		pTr.mu.RLock()
+		tokAfter, fenceAfter := mtRetry.passiveOperationToken, mtRetry.executionFence
+		pTr.mu.RUnlock()
+		if tokAfter != "" || fenceAfter != "" {
+			t.Fatalf("expected term-bound pre-run failure retry cleanup on lease loss, tok=%q fence=%q", tokAfter, fenceAfter)
+		}
+	})
+}

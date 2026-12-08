@@ -161,6 +161,10 @@ func (tr *TestRunner) enqueueTestCompletionRetryWithPendingPromotionForTerms(tes
 		if cur := tr.tests[test.ID]; cur == test && !isTerminalTestStatus(cur.Status) {
 			releasePassiveOperationTokenLocked(cur)
 			releasePassiveExecutionFenceLocked(cur)
+			if cur.StartedAt == nil {
+				cur.executionFence = ""
+				cur.executionGeneration = 0
+			}
 		}
 		tr.mu.Unlock()
 	}
@@ -178,6 +182,57 @@ func (tr *TestRunner) enqueueTestCompletionRetryWithPendingPromotionForTerms(tes
 	retryKey := completionTerminalRetryKey(test, leaseTerms)
 	tr.enqueueTerminalRetryForTermsWithOnStop(retryKey, finalStatus, func() error {
 		return tr.completeTestRunWithPendingPromotion(test, finalStatus, endTime, finalError, archiveRecord, promotePending)
+	}, leaseTerms, cleanup)
+}
+
+func preRunFailureTerminalRetryKey(test *ManagedTest, leaseTerms []executionLeaseTerm) string {
+	if test == nil {
+		return ""
+	}
+	if len(leaseTerms) > 0 {
+		return fmt.Sprintf("pre-run-fail:%s:%p:%s:%d", test.ID, test, leaseTerms[0].ownerID, leaseTerms[0].generation)
+	}
+	return fmt.Sprintf("pre-run-fail:%s:%p", test.ID, test)
+}
+
+func (tr *TestRunner) enqueuePreRunFailureRetryForTerms(test *ManagedTest, message string, leaseTerms []executionLeaseTerm) {
+	if test == nil {
+		return
+	}
+	cleanup := func() {
+		if tr == nil {
+			return
+		}
+		tr.mu.Lock()
+		if cur := tr.tests[test.ID]; cur == test && !isTerminalTestStatus(cur.Status) {
+			if cur.cancel != nil {
+				cur.cancel()
+				cur.cancel = nil
+			}
+			cur.executionCtx = nil
+			releasePassiveOperationTokenLocked(cur)
+			releasePassiveExecutionFenceLocked(cur)
+			if cur.StartedAt == nil {
+				cur.executionFence = ""
+				cur.executionGeneration = 0
+			}
+		}
+		tr.mu.Unlock()
+	}
+	if tr == nil {
+		return
+	}
+	if len(leaseTerms) == 0 {
+		terms, ok := tr.optionalCurrentLeaseTerms()
+		if !ok {
+			cleanup()
+			return
+		}
+		leaseTerms = terms
+	}
+	retryKey := preRunFailureTerminalRetryKey(test, leaseTerms)
+	tr.enqueueTerminalRetryForTermsWithOnStop(retryKey, "FAILED before run", func() error {
+		return tr.failTestBeforeRun(test, message)
 	}, leaseTerms, cleanup)
 }
 

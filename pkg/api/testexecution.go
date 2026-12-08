@@ -3786,6 +3786,7 @@ func (tr *TestRunner) ScaleVUsers(id string, groupName string, targetVUsers int)
 }
 
 func (tr *TestRunner) ScaleVUsersWithOptions(id string, groupName string, targetVUsers int, opts ScaleVUsersOptions) error {
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
 	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
 	defer unlockRuntimeAdj()
 	if err := tr.rejectIterationControl(id); err != nil {
@@ -3811,6 +3812,7 @@ func (tr *TestRunner) scaleVUsersForRuntimeAdjustment(id string, groupName strin
 }
 
 func (tr *TestRunner) UpdateGoalTargetTPS(id string, groupName string, targetTPS float64) (*GoalTargetUpdate, error) {
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
 	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
 	defer unlockRuntimeAdj()
 	return tr.updateGoalTargetTPS(id, groupName, targetTPS, false)
@@ -5616,6 +5618,10 @@ func (tr *TestRunner) rollbackDurationReservation(test *ManagedTest, appliedDura
 }
 
 func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error {
+	if !tr.isExecutionLeader() {
+		return errNotExecutionLeader
+	}
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
 	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
 	defer unlockRuntimeAdj()
 	return tr.adjustDurationInternal(id, newDuration)
@@ -5928,6 +5934,7 @@ func (tr *TestRunner) PauseTest(id string) error {
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
@@ -6050,6 +6057,10 @@ func (tr *TestRunner) PauseTest(id string) error {
 }
 
 func (tr *TestRunner) ResumeTest(id string) error {
+	if !tr.isExecutionLeader() {
+		return errNotExecutionLeader
+	}
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
 	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
 	defer unlockRuntimeAdj()
 	if !tr.isExecutionLeader() {
@@ -7300,17 +7311,58 @@ func (tr *TestRunner) failTestBeforeRun(test *ManagedTest, message string) error
 		return nil
 	}
 	if err := tr.persistStoredTerminalTestStatus(test, "FAILED", &now, message); err != nil {
-		tr.mu.Unlock()
 		if isStoredTestTransitionCancelled(err) {
-			// A successor deleted the durable row while this stale startup path was
-			// finishing. Do not recreate local terminal side effects or retry it.
+			// A successor deleted or fenced the durable row while this stale startup
+			// path was finishing. Clear process-local claims and either evict the deleted
+			// tombstone or converge from the durable store.
+			if test.cancel != nil {
+				test.cancel()
+			}
+			test.cancel = nil
+			test.executionCtx = nil
+			releasePassiveOperationTokenLocked(test)
+			releasePassiveExecutionFenceLocked(test)
+			if test.StartedAt == nil {
+				test.executionFence = ""
+				test.executionGeneration = 0
+			}
+			if errors.Is(err, errStoredTestMissing) {
+				tr.evictMissingManagedTestIdentityLocked(test.ID, test)
+				tr.mu.Unlock()
+				return nil
+			}
+			testID := test.ID
+			tr.mu.Unlock()
+			tr.refreshTestProjectionFromStore(testID)
 			return nil
 		}
+		shouldRetry := durableBackgroundRetryable(err)
+		var retryTerms []executionLeaseTerm
+		if shouldRetry && tr.durableExecutionFence && test.executionFence != "" && test.executionGeneration > 0 {
+			retryTerms = []executionLeaseTerm{{
+				ownerID:    test.executionFence,
+				generation: test.executionGeneration,
+			}}
+		}
+		if !shouldRetry {
+			if test.cancel != nil {
+				test.cancel()
+			}
+			test.cancel = nil
+			test.executionCtx = nil
+			releasePassiveOperationTokenLocked(test)
+			releasePassiveExecutionFenceLocked(test)
+			if test.StartedAt == nil {
+				test.executionFence = ""
+				test.executionGeneration = 0
+			}
+		}
+		tr.mu.Unlock()
 		retryErr := fmt.Errorf("persist pre-run test failure: %w", err)
 		slog.Error("failed to persist pre-run test failure; terminal side effects deferred", "test_id", test.ID, "error", retryErr)
-		tr.enqueueTerminalRetry("pre-run-fail:"+test.ID, "FAILED before run", func() error {
-			return tr.failTestBeforeRun(test, message)
-		})
+		if shouldRetry {
+			tr.enqueuePreRunFailureRetryForTerms(test, message, retryTerms)
+		}
 		return retryErr
 	}
 	test.Status = "FAILED"
@@ -7404,6 +7456,10 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 			// claim and either evict the deleted tombstone or refresh from the durable store.
 			releasePassiveOperationTokenLocked(test)
 			releasePassiveExecutionFenceLocked(test)
+			if test.StartedAt == nil {
+				test.executionFence = ""
+				test.executionGeneration = 0
+			}
 			if errors.Is(err, errStoredTestMissing) {
 				tr.evictMissingManagedTestIdentityLocked(test.ID, test)
 				tr.mu.Unlock()
@@ -7425,6 +7481,10 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 		if !shouldRetry {
 			releasePassiveOperationTokenLocked(test)
 			releasePassiveExecutionFenceLocked(test)
+			if test.StartedAt == nil {
+				test.executionFence = ""
+				test.executionGeneration = 0
+			}
 		}
 		tr.mu.Unlock()
 		retryErr := fmt.Errorf("persist terminal test state: %w", err)
@@ -7785,6 +7845,19 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				var gateErr *ScriptShakeoutGateError
 				if !errors.As(err, &gateErr) {
 					return err
+				}
+				evidence := err.Error()
+				tr.mu.RLock()
+				pCur := tr.tests[pendingOutcomeID]
+				tr.mu.RUnlock()
+				if gateErr.Report != nil {
+					evidence = formatScriptShakeoutEvidence(*gateErr.Report)
+					if pCur != nil {
+						tr.recordSystemTestAudit("test.script_shakeout.review", "blocked", pCur, map[string]any{"report": *gateErr.Report})
+					}
+				}
+				if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pendingOutcomeID, evidence, leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+					slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed after resumed pending shakeout", "test_id", pendingOutcomeID, "error", advErr)
 				}
 			}
 			continue

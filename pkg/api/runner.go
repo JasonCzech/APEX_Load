@@ -3103,13 +3103,35 @@ func activeAndRampFloorVUsersLocked(test *ManagedTest) int {
 	return floor
 }
 
+// refreshForeignSlotProjectionIfNeeded syncs tr.tests[id] from durable
+// storage when the cached entry is missing or belongs to another controller slot,
+// preventing stale Primary mirrors from triggering wrong-slot or live checks on
+// runs that already completed on a worker.
+func (tr *TestRunner) refreshForeignSlotProjectionIfNeeded(id string) string {
+	if tr == nil {
+		return id
+	}
+	tr.mu.RLock()
+	resolvedID := tr.resolveRefKeyLocked(id)
+	cur := tr.tests[resolvedID]
+	ownSlot := tr.runnerExecutionSlot()
+	needRefresh := tr.leadership != nil && tr.testStore != nil &&
+		(cur == nil || managedTestEffectiveOwnerSlot(cur) != ownSlot || cur.executionSlot != ownSlot)
+	tr.mu.RUnlock()
+	if needRefresh {
+		tr.refreshTestProjectionFromStore(resolvedID)
+	}
+	return resolvedID
+}
+
 func (tr *TestRunner) checkTestExecutionSlot(id string) error {
 	if tr == nil || tr.leadership == nil {
 		return nil
 	}
+	resolvedID := tr.refreshForeignSlotProjectionIfNeeded(id)
 	ownSlot := tr.runnerExecutionSlot()
 	tr.mu.RLock()
-	resolvedID := tr.resolveRefKeyLocked(id)
+	resolvedID = tr.resolveRefKeyLocked(resolvedID)
 	test := tr.tests[resolvedID]
 	if test != nil {
 		slot := managedTestEffectiveOwnerSlot(test)

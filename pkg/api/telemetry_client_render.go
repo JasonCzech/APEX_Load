@@ -207,7 +207,7 @@ func (s *Server) handleReportClientRender(w http.ResponseWriter, r *http.Request
 	if !live {
 		if summary, ok := s.runner.GetTestSummary(id); !ok || summary == nil {
 			writeError(w, http.StatusNotFound, "test not found")
-		} else if !isTerminalTestStatus(summary.Status) && s.runner.leadership != nil && summary.executionSlot != s.runner.runnerExecutionSlot() {
+		} else if !isTerminalTestStatus(summary.Status) && s.runner.leadership != nil && managedTestEffectiveOwnerSlot(summary) != s.runner.runnerExecutionSlot() {
 			writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
 		} else {
 			writeError(w, http.StatusConflict, "client render evidence is accepted only while a run is live")

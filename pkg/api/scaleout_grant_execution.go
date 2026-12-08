@@ -1130,6 +1130,14 @@ func (tr *TestRunner) dispatchRemoteStartGrantWithFallback(
 		tr.setTestIntendedSlotBestEffort(context.Background(), req.TestID, intendedSlot, primaryTerm)
 		return false, nil
 	}
+	if !resp.Accepted && strings.EqualFold(strings.TrimSpace(resp.OutcomeStatus), "SHAKEOUT") {
+		if resp.ErrorCode == "no_usable_generator" {
+			tr.setSlotGeneratorWaitBackoff(req.GrantSlot)
+		}
+		return false, &remoteGrantAdmissionUnavailableError{
+			message: firstNonEmpty(strings.TrimSpace(resp.ErrorMessage), fmt.Sprintf("worker slot %d is finalizing post-shakeout transition for grant %s", req.GrantSlot, req.GrantID)),
+		}
+	}
 	if !resp.Accepted && resp.ErrorCode != "" {
 		if resp.ErrorCode == "execution_term_ended" {
 			return false, &remoteGrantAdmissionUnavailableError{
@@ -2629,6 +2637,9 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			}
 			schedulePendingShakeoutOutcomeRetry(pendingOutcome, true, wasPending, releasePreExecSlot, waitKind, terminalWakeErr, pendingReason)
 			resp.OutcomeStatus = "SHAKEOUT"
+			if latest, ok := tr.GetTest(req.TestID); ok {
+				resp.Test = maskManagedTest(latest)
+			}
 			encodeStartErrorForGrantResponse(failureErr, &resp)
 		} else {
 			tr.clearNonRunningShakeoutOutcomeOnError(req.TestID)
@@ -2728,6 +2739,9 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				if shakeoutOutcomePersistRetryable(outcomeErr) {
 					schedulePendingShakeoutOutcomeRetry(pendingOutcome, true, true, releasePreExecSlot, "pod", "", podReason)
 					resp.OutcomeStatus = "SHAKEOUT"
+					if latest, ok := tr.GetTest(req.TestID); ok {
+						resp.Test = maskManagedTest(latest)
+					}
 				} else {
 					tr.clearNonRunningShakeoutOutcomeOnError(req.TestID)
 					if latest, ok := tr.GetTest(req.TestID); ok {

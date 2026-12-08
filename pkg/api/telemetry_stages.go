@@ -603,10 +603,14 @@ func stageRecorderLocked(test *ManagedTest) *telemetryStageRecorder {
 // snapshot, whose recorder would be lost) while it is live, with its ID,
 // project and start time.
 func (tr *TestRunner) liveStageRecorder(ref string) (recorder *telemetryStageRecorder, id, projectID string, started time.Time, live bool) {
+	ref = tr.refreshForeignSlotProjectionIfNeeded(ref)
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	test := tr.tests[tr.resolveRefKeyLocked(ref)]
 	if test == nil {
+		return nil, "", "", time.Time{}, false
+	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
 		return nil, "", "", time.Time{}, false
 	}
 	switch test.Status {
