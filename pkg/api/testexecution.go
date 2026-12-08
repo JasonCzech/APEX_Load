@@ -2065,6 +2065,7 @@ func (tr *TestRunner) persistManagedTestStartOutsideLockLocked(test *ManagedTest
 	if tr.durableExecutionFence {
 		test.durableExecutionGeneration = snapshot.record.ExecutionGeneration
 	}
+	test.reservedVUsers = snapshot.record.ReservedVUsers
 	test.Status = durableStatus
 	if test.durableExecutionGeneration > 0 && !isTerminalTestStatus(test.Status) {
 		test.grantStateSeq = tr.grantStateSeq.Add(1)
@@ -3140,10 +3141,10 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActor(ctx context.Context
 }
 
 func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorMode(ctx context.Context, id string, requireLeadership bool, abortReason string, actor testCreationActor, forceAbort bool) error {
-	return tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, id, requireLeadership, abortReason, actor, forceAbort, false)
+	return tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, id, requireLeadership, abortReason, actor, forceAbort, false, false)
 }
 
-func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx context.Context, id string, requireLeadership bool, abortReason string, actor testCreationActor, forceAbort bool, retryAttempt bool) error {
+func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx context.Context, id string, requireLeadership bool, abortReason string, actor testCreationActor, forceAbort bool, retryAttempt bool, primaryFallbackRetried bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -3266,6 +3267,8 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		tr.mu.Unlock()
 		return fmt.Errorf("test is %s and cannot be %s", status, controlResult)
 	}
+	previousExecutionFence := test.executionFence
+	previousExecutionGeneration := test.executionGeneration
 	if requireLeadership {
 		if err := tr.claimTestExecutionFence(test); err != nil {
 			tr.mu.Unlock()
@@ -3338,6 +3341,8 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			test.grantGeneration = previousGrantGeneration
 			test.grantID = previousGrantID
 			test.reservedVUsers = previousReservedVUsers
+			test.executionFence = previousExecutionFence
+			test.executionGeneration = previousExecutionGeneration
 			if actorChanged {
 				restoreTestStoppedByActor(test, actorSnapshot)
 			}
@@ -3355,7 +3360,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 					!refreshed.remoteFinalizing &&
 					!interruptedDistributedRunLocked(refreshed) &&
 					!interruptedEvacuationAwaitingProofLocked(refreshed)
-				revertedToPrimaryPreExec := !retryAttempt &&
+				revertedToPrimaryPreExec := !primaryFallbackRetried &&
 					(errors.Is(err, errNotExecutionLeader) ||
 						isStoredTestTransitionCancelled(err) ||
 						previousPlacementState == "granted" ||
@@ -3372,7 +3377,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 				}
 				if revertedToPrimaryPreExec {
 					releaseControlOnce()
-					return tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, id, requireLeadership, abortReason, actor, forceAbort, true)
+					return tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, id, requireLeadership, abortReason, actor, forceAbort, retryAttempt, true)
 				}
 			}
 			return fmt.Errorf("persist aborted test state: %w", err)
@@ -3684,7 +3689,7 @@ func (tr *TestRunner) runStopTeardownRetryWorker(testID, retryKey string) {
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), stopTeardownRetryTimeout)
-		err := tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, testID, true, "", testCreationActor{}, intent.force, true)
+		err := tr.stopTestWithContextAndCIReasonAndActorModeAttempt(ctx, testID, true, "", testCreationActor{}, intent.force, true, false)
 		cancel()
 		tr.terminalRetryMu.Lock()
 		latest, stillPending := tr.stopTeardownRetries[testID]

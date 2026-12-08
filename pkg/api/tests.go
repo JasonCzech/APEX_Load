@@ -420,7 +420,7 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 			deleteGroupMetricsHistoryCache(managed.ID)
 		} else {
 			managed.lastGrantID = strings.TrimSpace(managed.grantID)
-			recordObservedGrantIDLocked(managed, managed.grantID)
+			recordPreWindowGrantIDLocked(managed, managed.grantID)
 		}
 		tr.bumpGrantStateSeqIfGenerationTrackedLocked(managed, prevStatus, prevSlot, prevDurGen, prevPS, prevGrantID)
 		if tr.storedHistoryCache != nil {
@@ -1418,6 +1418,7 @@ func cloneManagedTestFieldsLocked(test *ManagedTest) *ManagedTest {
 	cloned.EvacuationQuarantine = runEvacuationQuarantineStatusLocked(test)
 	cloned.continuityFailovers = append([]RunFailover(nil), test.continuityFailovers...)
 	cloned.grantHistory = append([]string(nil), test.grantHistory...)
+	cloned.uncommittedGrantIDs = append([]string(nil), test.uncommittedGrantIDs...)
 	cloned.http3Preflight = cloneHTTP3Preflight(test.http3Preflight)
 	cloned.TrafficProfile = cloneTrafficProfile(test.TrafficProfile)
 	cloned.RuntimeSettings = cloneRuntimeSettings(test.RuntimeSettings)

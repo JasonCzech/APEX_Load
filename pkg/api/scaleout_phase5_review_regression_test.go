@@ -14771,7 +14771,7 @@ func TestPhase5Round37ReviewRegressions(t *testing.T) {
 		if !resp.CommittedInWindow || resp.OutcomeStatus != "SHAKEOUT" || shakeoutExecs.Load() != 1 {
 			t.Fatalf("expected Exit Path 1 SHAKEOUT after 1 execution, got resp=%+v execs=%d", resp, shakeoutExecs.Load())
 		}
-		// M3: Exit Path 1 for wasPending=true must prefix PendingReason with pendingSecretRequirementsReasonPrefix.
+		// R38 Finding 2: Exit Path 1 retains retryable_secret_requirement on immediate resp, while scheduling clean post-recovery reason ("awaiting capacity after script shakeout").
 		worker.srv.runner.mu.RLock()
 		mtWorker := worker.srv.runner.tests[rec.ID]
 		var pendingOutcomeCopy *pendingScriptShakeoutOutcome
@@ -14784,8 +14784,11 @@ func TestPhase5Round37ReviewRegressions(t *testing.T) {
 			}
 		}
 		worker.srv.runner.mu.RUnlock()
-		if pendingOutcomeCopy == nil || !strings.HasPrefix(pendingOutcomeCopy.PendingReason, pendingSecretRequirementsReasonPrefix) {
-			t.Fatalf("expected Exit Path 1 PendingReason prefix %q, got outcome=%+v status=%q resp=%+v", pendingSecretRequirementsReasonPrefix, pendingOutcomeCopy, mtStatus, resp)
+		if resp.ErrorCode != "retryable_secret_requirement" {
+			t.Fatalf("expected immediate Exit Path 1 resp ErrorCode=retryable_secret_requirement, got %+v", resp)
+		}
+		if pendingOutcomeCopy == nil || pendingOutcomeCopy.PendingReason != "awaiting capacity after script shakeout" {
+			t.Fatalf("expected Exit Path 1 PendingReason %q, got outcome=%+v status=%q resp=%+v", "awaiting capacity after script shakeout", pendingOutcomeCopy, mtStatus, resp)
 		}
 
 		// Clear transient secret error and rotate secret value so retry verification detects fingerprint change -> SHAKEOUT_REVIEW!
@@ -14814,5 +14817,452 @@ func TestPhase5Round37ReviewRegressions(t *testing.T) {
 		if err != nil || afterRec == nil || afterRec.Status != "SHAKEOUT_REVIEW" {
 			t.Fatalf("expected durable status SHAKEOUT_REVIEW, got (%+v, %v)", afterRec, err)
 		}
+	})
+}
+
+type r38StopFailBackend struct {
+	mu      sync.Mutex
+	stopErr error
+}
+
+func (b *r38StopFailBackend) Run(*TestRunner, *ManagedTest) {}
+
+func (b *r38StopFailBackend) StopTestContext(context.Context, *TestRunner, *ManagedTest) error {
+	b.mu.Lock()
+	err := b.stopErr
+	b.mu.Unlock()
+	return err
+}
+
+func (b *r38StopFailBackend) AbortTestContext(context.Context, *TestRunner, *ManagedTest) error {
+	b.mu.Lock()
+	err := b.stopErr
+	b.mu.Unlock()
+	return err
+}
+
+func TestPhase5Round38ReviewRegressions(t *testing.T) {
+	t.Run("shakeout_commit_and_inline_launch_preserve_reserved_vusers_for_quota_and_shrink", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		protoName := registerRunnerTestProtocol(t, "r38-f1-shake", func() protocol.Protocol {
+			return &shakeoutActionProtocol{
+				name:    "r38-f1-shake",
+				execute: func(context.Context) error { return nil },
+			}
+		})
+		script := &dsl.Script{
+			ID: "script-r38-f1", Name: "R38 F1 Script", Version: "1", Protocol: protoName,
+			ProjectID: storage.DefaultProjectID,
+			Config:    dsl.ScriptConfig{BaseURL: "http://127.0.0.1:1"},
+			Actions: []dsl.Action{{
+				Name:   "hit",
+				Type:   "request",
+				Method: http.MethodGet,
+				Target: "/health",
+			}},
+		}
+		if _, err := primary.srv.runner.StoreScriptDurable(script); err != nil {
+			t.Fatal(err)
+		}
+		created, err := primary.srv.runner.CreateTest(CreateTestRequest{
+			Name: "R38 F1 Reserved", ScriptID: script.ID, VUsers: 5, Duration: "30s", ScriptShakeout: true,
+		})
+		if err != nil {
+			t.Fatalf("CreateTest: %v", err)
+		}
+		grantID := "g-r38-f1-shake"
+		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: created.ID, RefKey: created.RefKey, ProjectID: storage.DefaultProjectID, StartTime: created.CreatedAt,
+			TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			GrantID: grantID, ReservedVUsers: 5, WindowStartAt: now,
+		}); gErr != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+		}
+		backend := newWP32BlockingBackend()
+		t.Cleanup(func() {
+			select {
+			case <-backend.release:
+			default:
+				close(backend.release)
+			}
+		})
+		worker.srv.runner.setExecutionBackend(backend)
+
+		resp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: created.ID, GrantID: grantID, GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, AsyncDispatch: true,
+		})
+		if !resp.Accepted || !resp.CommittedInWindow {
+			t.Fatalf("expected inline shakeout acceptance, got %+v", resp)
+		}
+		select {
+		case <-backend.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for backend.entered")
+		}
+
+		worker.srv.runner.mu.RLock()
+		mt := worker.srv.runner.tests[created.ID]
+		reserved := 0
+		withinQuota := false
+		if mt != nil {
+			reserved = mt.reservedVUsers
+			withinQuota = workerWithinReservedQuotaWindowLocked(mt, &ManagedTest{TotalVUsers: 4, Duration: mt.Duration, Assignment: mt.Assignment}, time.Now().UTC())
+		}
+		worker.srv.runner.mu.RUnlock()
+		if reserved != 5 || !withinQuota {
+			t.Fatalf("expected worker reservedVUsers=5 and withinQuota=true during RUNNING, got reserved=%d withinQuota=%v", reserved, withinQuota)
+		}
+		close(backend.release)
+	})
+
+	t.Run("exit_path_1_secret_recovery_does_not_poison_pending_reason_or_last_grant_outcome", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		secretStore := &versionedShakeoutSecretStore{
+			value: "v1",
+			metadata: secretstore.Metadata{
+				ProjectID: storage.DefaultProjectID,
+				Name:      "SESSION_TOKEN",
+				Provider:  "versioned-test",
+				UpdatedAt: now,
+			},
+		}
+		primary.srv.runner.projectSecretStore = secretStore
+		worker.srv.runner.projectSecretStore = secretStore
+
+		protoName := registerRunnerTestProtocol(t, "r38-f2-secret", func() protocol.Protocol {
+			return &shakeoutActionProtocol{
+				name: "r38-f2-secret",
+				execute: func(context.Context) error {
+					secretStore.mu.Lock()
+					secretStore.err = errors.New("vault temporarily unavailable")
+					secretStore.mu.Unlock()
+					return nil
+				},
+			}
+		})
+		wakeCh := make(chan promotionWakeRequest, 8)
+		worker.srv.runner.peerCommandCaller = func(_ context.Context, targetSlot int, cmd string, reqBody any, _ any, _ int64) (int, error) {
+			if targetSlot == 0 && cmd == "promotion-wake" {
+				raw, _ := json.Marshal(reqBody)
+				var req promotionWakeRequest
+				if err := json.Unmarshal(raw, &req); err == nil {
+					select {
+					case wakeCh <- req:
+					default:
+					}
+				}
+			}
+			return http.StatusOK, nil
+		}
+		secScript := &dsl.Script{
+			ID: "script-r38-f2", Name: "R38 F2 Script", Version: "1", Protocol: protoName,
+			ProjectID: storage.DefaultProjectID,
+			Config:    dsl.ScriptConfig{BaseURL: "http://127.0.0.1:1"},
+			Actions: []dsl.Action{{
+				Name:    "hit",
+				Type:    "request",
+				Method:  http.MethodGet,
+				Target:  "/health",
+				Headers: map[string]string{"Authorization": "Bearer {{secret.SESSION_TOKEN}}"},
+			}},
+		}
+		if _, err := primary.srv.runner.StoreScriptDurable(secScript); err != nil {
+			t.Fatal(err)
+		}
+		created, err := primary.srv.runner.CreateTest(CreateTestRequest{
+			Name: "R38 F2 Recovery", ScriptID: secScript.ID, VUsers: 1, Duration: "30s", ScriptShakeout: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, err := store.GetTest(created.ID)
+		if err != nil || rec == nil {
+			t.Fatalf("GetTest: %v", err)
+		}
+		rec.Status = "PENDING"
+		rec.PendingSince = &now
+		if err := store.SQLiteStore.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		grantID := "g-r38-f2-recover"
+		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: rec.ID, RefKey: rec.RefKey, ProjectID: storage.DefaultProjectID, StartTime: rec.StartTime,
+			TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			GrantID: grantID, ReservedVUsers: 1, WindowStartAt: now,
+		}); gErr != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+		}
+
+		resp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: rec.ID, GrantID: grantID, GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, AsyncDispatch: true, FromPromotion: true,
+		})
+		if !resp.CommittedInWindow || resp.OutcomeStatus != "SHAKEOUT" || resp.ErrorCode != "retryable_secret_requirement" {
+			t.Fatalf("expected immediate retryable_secret_requirement while VerificationPending, got %+v", resp)
+		}
+
+		// Clear transient outage with matching fingerprint -> recovery succeeds and transitions SHAKEOUT -> PENDING cleanly!
+		secretStore.mu.Lock()
+		secretStore.err = nil
+		secretStore.mu.Unlock()
+
+		var gotWake *promotionWakeRequest
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			select {
+			case w := <-wakeCh:
+				gotWake = &w
+			case <-time.After(25 * time.Millisecond):
+			}
+			if gotWake != nil {
+				break
+			}
+		}
+		if gotWake == nil || gotWake.Reason != "post_shakeout_pending" || gotWake.PendingReason != "" {
+			t.Fatalf("expected post_shakeout_pending wake with empty PendingReason so Primary queue updates cleanly, got %+v", gotWake)
+		}
+
+		afterRec, err := store.GetTest(rec.ID)
+		if err != nil || afterRec == nil || afterRec.Status != "PENDING" {
+			t.Fatalf("expected durable PENDING after verification recovery, got (%+v, %v)", afterRec, err)
+		}
+		afterAuth := decodeStoredStartAuthorization(afterRec.StartAuthorization)
+		if afterAuth == nil || afterAuth.LastGrantOutcome == nil || afterAuth.LastGrantOutcome.ErrorCode != "start_admission_temporarily_unavailable" {
+			t.Fatalf("expected LastGrantOutcome.ErrorCode=start_admission_temporarily_unavailable (no secret error poison), got %+v", afterAuth)
+		}
+		worker.srv.runner.mu.RLock()
+		mtWorker := worker.srv.runner.tests[rec.ID]
+		secretRepairAwaited := worker.srv.runner.pendingSecretRepairAwaitedLocked()
+		pendingReason := ""
+		if mtWorker != nil {
+			pendingReason = mtWorker.PendingReason
+		}
+		worker.srv.runner.mu.RUnlock()
+		if pendingReason != "awaiting capacity after script shakeout" || secretRepairAwaited {
+			t.Fatalf("expected clean PendingReason='awaiting capacity after script shakeout' & secretRepairAwaited=false, got reason=%q awaited=%v", pendingReason, secretRepairAwaited)
+		}
+
+		replay := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: rec.ID, GrantID: grantID, GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+		})
+		if !replay.CommittedInWindow || replay.ErrorCode != "start_admission_temporarily_unavailable" || replay.DeferToPendingReason != "" {
+			t.Fatalf("expected clean delayed replay after verification recovery, got %+v", replay)
+		}
+	})
+
+	t.Run("delayed_replay_of_pre_window_refused_or_uncommitted_voided_grant_never_returns_committed_in_window", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// Case A: Pre-window refusal (`no_usable_generator`) on PENDING test -> pollPendingWorkerGrants runs -> Primary voids grant -> delayed replay!
+		scriptA := makeWP32LaunchScript(t, primary, worker, "http://127.0.0.1:1", "r38-f3-script")
+		createdA, err := primary.srv.runner.CreateTest(CreateTestRequest{
+			Name: "R38 F3 PreWindow Refusal", ScriptID: scriptA.ID, VUsers: 2, Duration: "30s",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recA, err := store.GetTest(createdA.ID)
+		if err != nil || recA == nil {
+			t.Fatal(err)
+		}
+		recA.Status = "PENDING"
+		recA.PendingSince = &now
+		recA.StartAuthorization = &QueuedStartAuthorization{PendingReason: "awaiting controller capacity"}
+		if err := store.SQLiteStore.SaveTest(recA); err != nil {
+			t.Fatal(err)
+		}
+		grantA := "g-r38-f3-refused"
+		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+			TestID: recA.ID, RefKey: recA.RefKey, ProjectID: storage.DefaultProjectID, StartTime: recA.StartTime,
+			TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			GrantID: grantA, ReservedVUsers: 2, WindowStartAt: now,
+		}); gErr != nil || !held {
+			t.Fatalf("IssueTestStartGrantIfLeaseHeld(A): held=%v err=%v", held, gErr)
+		}
+		// Force no_usable_generator pre-window refusal on worker.
+		worker.srv.runner.generatorAvailabilityOverride = func() error { return errNoUsableGenerator }
+		defer func() { worker.srv.runner.generatorAvailabilityOverride = nil }()
+
+		refResp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: recA.ID, GrantID: grantA, GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, FromPromotion: true,
+		})
+		if !refResp.RefusedPreWindow || refResp.CommittedInWindow || refResp.ErrorCode != "no_usable_generator" {
+			t.Fatalf("expected pre-window no_usable_generator refusal, got %+v", refResp)
+		}
+		// Simulate Primary voiding grantA back to PENDING/unbound, then pollPendingWorkerGrants running cleanly.
+		if _, _, vErr := store.VoidTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, recA.ID, grantA, true); vErr != nil {
+			t.Fatalf("VoidTestStartGrantIfLeaseHeld(A): %v", vErr)
+		}
+		worker.srv.runner.refreshTestProjectionFromStore(recA.ID)
+		worker.srv.pollPendingWorkerGrants(context.Background(), 1, false)
+
+		replayA := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: recA.ID, GrantID: grantA, GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, FromPromotion: true,
+		})
+		if !replayA.RefusedPreWindow || replayA.CommittedInWindow || replayA.ErrorCode != "no_usable_generator" {
+			t.Fatalf("expected delayed replay of pre-window refusal to stay RefusedPreWindow=true & CommittedInWindow=false, got %+v", replayA)
+		}
+
+		// Case B: Hydrated `granted` row voided on DB BEFORE executeWorkerStartGrant ever ran on worker -> must return RefusedPreWindow=true (never CommittedInWindow=true)!
+		recB := &storage.TestRecord{
+			ID: "t-r38-f3-voided-before-exec", RefKey: "ref-r38-f3-b", ProjectID: storage.DefaultProjectID,
+			Name: "R38 F3 Uncommitted Void", Status: "PENDING", ExecutionSlot: 0, PlacementState: "granted",
+			IntendedSlot: 1, GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			GrantID: "g-r38-f3-uncommitted", ReservedVUsers: 2, PendingSince: &now,
+			TotalVUsers: 2, Duration: 30, StartTime: now,
+			StartAuthorization: &QueuedStartAuthorization{PendingReason: "awaiting controller capacity"},
+		}
+		if err := store.SQLiteStore.SaveTest(recB); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.srv.ensureManagedTestHydratedForCommandWithGrant(recB.ID, "g-r38-f3-uncommitted"); err != nil {
+			t.Fatalf("hydrate B: %v", err)
+		}
+		// Void B in DB without executeWorkerStartGrant running.
+		recB.PlacementState = "unbound"
+		recB.GrantSlot = 0
+		recB.GrantOwnerID = ""
+		recB.GrantGeneration = 0
+		recB.GrantID = ""
+		recB.ReservedVUsers = 0
+		if err := store.SQLiteStore.SaveTest(recB); err != nil {
+			t.Fatal(err)
+		}
+		worker.srv.runner.refreshTestProjectionFromStore(recB.ID)
+
+		replayB := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: recB.ID, GrantID: "g-r38-f3-uncommitted", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, FromPromotion: true,
+		})
+		if !replayB.RefusedPreWindow || replayB.CommittedInWindow || replayB.ErrorCode != "execution_term_ended" {
+			t.Fatalf("expected voided uncommitted grant replay to return RefusedPreWindow=true & execution_term_ended, got %+v", replayB)
+		}
+	})
+
+	t.Run("stop_save_failure_rolls_back_execution_fence_and_primary_retry_keeps_teardown_retry_registration", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = worker
+		now := time.Now().UTC().Truncate(time.Microsecond)
+
+		// 4(a): Pre-exec save failure rolls back claimed executionFence/executionGeneration so subsequent Start/Pending succeeds.
+		testFenceID := "t-r38-f4-fence-rb"
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: testFenceID, RefKey: "ref-r38-f4-fence", ProjectID: storage.DefaultProjectID,
+			Name: "R38 F4 Fence Rollback", Status: "QUEUED", PlacementState: "unbound",
+			TotalVUsers: 1, Duration: 30, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[testFenceID] = &ManagedTest{
+			ID: testFenceID, RefKey: "ref-r38-f4-fence", ProjectID: storage.DefaultProjectID,
+			Name: "R38 F4 Fence Rollback", Status: "QUEUED", CreatedAt: now, placementState: "unbound",
+		}
+		primary.srv.runner.mu.Unlock()
+		failOnceStore := &r37ScriptedSaveErrStore{
+			wp32LaunchSlotStore: store,
+			failErr:             errors.New("transient sqlite busy"),
+			failCallsRemaining:  1,
+		}
+		primary.srv.runner.testStore = failOnceStore
+		if err := primary.srv.runner.AbortTestAsActor(testFenceID, testCreationActor{Type: "user", Subject: "ops"}); err == nil {
+			t.Fatal("expected AbortTestAsActor to return persistence error")
+		}
+		primary.srv.runner.mu.RLock()
+		mtFence := primary.srv.runner.tests[testFenceID]
+		gotFence, gotGen := mtFence.executionFence, mtFence.executionGeneration
+		primary.srv.runner.mu.RUnlock()
+		if gotFence != "" || gotGen != 0 {
+			t.Fatalf("expected executionFence/executionGeneration rolled back after save error, got fence=%q gen=%d", gotFence, gotGen)
+		}
+		primary.srv.runner.mu.Lock()
+		pendErr := primary.srv.runner.markTestPendingLockedWithExpectedTerm(mtFence, "awaiting capacity", &pTerm)
+		primary.srv.runner.mu.Unlock()
+		if pendErr != nil {
+			t.Fatalf("expected markTestPendingLockedWithExpectedTerm to succeed after fence rollback, got %v", pendErr)
+		}
+
+		// 4(b): revertedToPrimaryPreExec retry keeps retryAttempt=false so teardown retry is registered when test races to RUNNING & stop fails.
+		stopBackend := &r38StopFailBackend{stopErr: errors.New("transient generator stop timeout")}
+		primary.srv.runner.setExecutionBackend(stopBackend)
+		raceTestID := "t-r38-f4-teardown-retry"
+		execCtx, execCancel := context.WithCancel(context.Background())
+		t.Cleanup(execCancel)
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: raceTestID, RefKey: "ref-r38-f4-teardown", ProjectID: storage.DefaultProjectID,
+			Name: "R38 F4 Teardown Retry", Status: "RUNNING", ExecutionSlot: 0, PlacementState: "in_window",
+			ExecutionGeneration: pTerm.generation, TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[raceTestID] = &ManagedTest{
+			ID: raceTestID, RefKey: "ref-r38-f4-teardown", ProjectID: storage.DefaultProjectID,
+			Name: "R38 F4 Teardown Retry", Status: "RUNNING", CreatedAt: now,
+			executionSlot: 0, placementState: "in_window",
+			executionFence: pTerm.ownerID, executionGeneration: pTerm.generation, durableExecutionGeneration: pTerm.generation,
+			executionCtx: execCtx, cancel: execCancel, executionBackend: stopBackend,
+		}
+		primary.srv.runner.mu.Unlock()
+		primary.srv.runner.testStore = store
+		stopErr := primary.srv.runner.stopTestWithContextAndCIReasonAndActorModeAttempt(
+			context.Background(), raceTestID, true, "", testCreationActor{Type: "user", Subject: "ops"}, true, false, true,
+		)
+		if stopErr == nil {
+			t.Fatal("expected stopTest retry (primaryFallbackRetried=true, retryAttempt=false) to propagate transient stopBackend error")
+		}
+		primary.srv.runner.terminalRetryMu.Lock()
+		_, retryRegistered := primary.srv.runner.stopTeardownRetries[raceTestID]
+		primary.srv.runner.terminalRetryMu.Unlock()
+		if !retryRegistered {
+			t.Fatal("expected stopTeardownRetries to be registered when primaryFallbackRetried=true and retryAttempt=false")
+		}
+		// Clean up background teardown retry by allowing stopBackend to succeed before test cleanup runs.
+		stopBackend.mu.Lock()
+		stopBackend.stopErr = nil
+		stopBackend.mu.Unlock()
+		_ = store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: raceTestID, RefKey: "ref-r38-f4-teardown", ProjectID: storage.DefaultProjectID,
+			Name: "R38 F4 Teardown Retry", Status: "COMPLETE", ExecutionSlot: 0, PlacementState: "in_window",
+			ExecutionGeneration: pTerm.generation, TotalVUsers: 2, Duration: 60, StartTime: now, EndTime: &now,
+		})
 	})
 }

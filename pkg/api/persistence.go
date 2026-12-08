@@ -1306,7 +1306,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			}
 		} else {
 			managedTest.lastGrantID = strings.TrimSpace(managedTest.grantID)
-			recordObservedGrantIDLocked(managedTest, managedTest.grantID)
+			recordPreWindowGrantIDLocked(managedTest, managedTest.grantID)
 		}
 		tr.bumpGrantStateSeqIfGenerationTrackedLocked(managedTest, prevStatus, prevSlot, prevDurGen, prevPS, prevGrantID)
 		tr.tests[record.ID] = managedTest
@@ -1939,7 +1939,7 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	if len(current.grantHistory) == 0 && strings.TrimSpace(current.lastGrantID) != "" {
 		current.grantHistory = []string{strings.TrimSpace(current.lastGrantID)}
 	}
-	recordObservedGrantIDLocked(current, stored.grantID)
+	recordPreWindowGrantIDLocked(current, stored.grantID)
 	current.reservedVUsers = stored.reservedVUsers
 	current.durableExecutionGeneration = stored.durableExecutionGeneration
 	current.initialArchiveProvenance = decodeStoredInitialProvenance(stored.initialArchiveProvenance)
@@ -1977,6 +1977,43 @@ func recordObservedGrantIDLocked(test *ManagedTest, grantID string) {
 		test.grantHistory = append(test.grantHistory, trimmed)
 	}
 	test.lastGrantID = trimmed
+}
+
+func recordPreWindowGrantIDLocked(test *ManagedTest, grantID string) {
+	if test == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(grantID)
+	if trimmed == "" {
+		return
+	}
+	alreadyCommitted := (slices.Contains(test.grantHistory, trimmed) || strings.TrimSpace(test.lastGrantID) == trimmed) &&
+		!slices.Contains(test.uncommittedGrantIDs, trimmed)
+	recordObservedGrantIDLocked(test, trimmed)
+	if !alreadyCommitted && managedTestEffectivePlacementState(test) == "granted" && !slices.Contains(test.uncommittedGrantIDs, trimmed) {
+		if len(test.uncommittedGrantIDs) >= maxObservedGrantHistory {
+			copy(test.uncommittedGrantIDs, test.uncommittedGrantIDs[1:])
+			test.uncommittedGrantIDs[len(test.uncommittedGrantIDs)-1] = trimmed
+		} else {
+			test.uncommittedGrantIDs = append(test.uncommittedGrantIDs, trimmed)
+		}
+	}
+}
+
+func recordCommittedGrantIDLocked(test *ManagedTest, grantID string) {
+	if test == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(grantID)
+	if trimmed == "" {
+		return
+	}
+	recordObservedGrantIDLocked(test, trimmed)
+	for i := len(test.uncommittedGrantIDs) - 1; i >= 0; i-- {
+		if strings.TrimSpace(test.uncommittedGrantIDs[i]) == trimmed {
+			test.uncommittedGrantIDs = append(test.uncommittedGrantIDs[:i], test.uncommittedGrantIDs[i+1:]...)
+		}
+	}
 }
 
 func preserveLastGrantIDLocked(next, prev *ManagedTest, record *storage.TestRecord) {
@@ -2018,7 +2055,26 @@ func preserveLastGrantIDLocked(next, prev *ManagedTest, record *storage.TestReco
 		next.grantHistory = append([]string(nil), history...)
 		next.lastGrantID = history[len(history)-1]
 	}
-	recordObservedGrantIDLocked(next, record.GrantID)
+	var uncommitted []string
+	for _, gid := range prev.uncommittedGrantIDs {
+		if trimmed := strings.TrimSpace(gid); trimmed != "" && !slices.Contains(uncommitted, trimmed) {
+			uncommitted = append(uncommitted, trimmed)
+		}
+	}
+	if len(uncommitted) > maxObservedGrantHistory {
+		uncommitted = uncommitted[len(uncommitted)-maxObservedGrantHistory:]
+	}
+	next.uncommittedGrantIDs = uncommitted
+	recGrant := strings.TrimSpace(record.GrantID)
+	if recGrant != "" {
+		alreadyCommittedInPrev := (slices.Contains(prev.grantHistory, recGrant) || strings.TrimSpace(prev.lastGrantID) == recGrant) &&
+			!slices.Contains(prev.uncommittedGrantIDs, recGrant)
+		if alreadyCommittedInPrev {
+			recordObservedGrantIDLocked(next, recGrant)
+		} else {
+			recordPreWindowGrantIDLocked(next, recGrant)
+		}
+	}
 }
 
 func (tr *TestRunner) reconcileStoredActiveTest(test *ManagedTest) error {
@@ -2265,7 +2321,7 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 	managedTest.grantOwnerID = record.GrantOwnerID
 	managedTest.grantGeneration = record.GrantGeneration
 	managedTest.grantID = record.GrantID
-	recordObservedGrantIDLocked(managedTest, record.GrantID)
+	recordPreWindowGrantIDLocked(managedTest, record.GrantID)
 	managedTest.reservedVUsers = record.ReservedVUsers
 	managedTest.durableExecutionGeneration = record.ExecutionGeneration
 	managedTest.TelemetryAcceptancePolicyID = record.TelemetryAcceptancePolicyID

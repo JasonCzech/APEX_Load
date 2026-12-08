@@ -1863,10 +1863,45 @@ func (tr *TestRunner) recordCompletedWorkerGrantOutcome(grantID, testID string, 
 		createdAt: createdAt.UTC().Truncate(time.Microsecond),
 		resp:      cachedResp,
 	}
+	delete(tr.refusedWorkerGrants, trimmedGrantID)
 	for len(tr.completedWorkerGrantOrder) > maxCompletedWorkerGrantOutcomes {
 		evictID := tr.completedWorkerGrantOrder[0]
 		tr.completedWorkerGrantOrder = tr.completedWorkerGrantOrder[1:]
 		delete(tr.completedWorkerGrants, evictID)
+	}
+	tr.slotPlacementMu.Unlock()
+}
+
+func (tr *TestRunner) recordRefusedWorkerGrantOutcome(grantID, testID string, createdAt time.Time, resp executeStartGrantResponse) {
+	if tr == nil {
+		return
+	}
+	trimmedGrantID := strings.TrimSpace(grantID)
+	if trimmedGrantID == "" ||
+		!resp.RefusedPreWindow ||
+		resp.CommittedInWindow ||
+		resp.ErrorCode == "start_admission_temporarily_unavailable" ||
+		resp.ErrorCode == "execution_term_ended" {
+		return
+	}
+	cachedResp := resp
+	cachedResp.Test = nil
+	tr.slotPlacementMu.Lock()
+	if tr.refusedWorkerGrants == nil {
+		tr.refusedWorkerGrants = make(map[string]cachedWorkerGrantOutcome)
+	}
+	if _, exists := tr.refusedWorkerGrants[trimmedGrantID]; !exists {
+		tr.refusedWorkerGrantOrder = append(tr.refusedWorkerGrantOrder, trimmedGrantID)
+	}
+	tr.refusedWorkerGrants[trimmedGrantID] = cachedWorkerGrantOutcome{
+		testID:    testID,
+		createdAt: createdAt.UTC().Truncate(time.Microsecond),
+		resp:      cachedResp,
+	}
+	for len(tr.refusedWorkerGrantOrder) > maxCompletedWorkerGrantOutcomes {
+		evictID := tr.refusedWorkerGrantOrder[0]
+		tr.refusedWorkerGrantOrder = tr.refusedWorkerGrantOrder[1:]
+		delete(tr.refusedWorkerGrants, evictID)
 	}
 	tr.slotPlacementMu.Unlock()
 }
@@ -1926,25 +1961,6 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		resp.ErrorMessage = "worker slot is stepping down"
 		return resp
 	}
-	var observedTestCreatedAt time.Time
-	defer func() {
-		if req.GrantID == "" {
-			return
-		}
-		if resp.RefusedPreWindow && !resp.CommittedInWindow &&
-			resp.ErrorCode != "start_admission_temporarily_unavailable" &&
-			resp.ErrorCode != "execution_term_ended" {
-			tr.slotPlacementMu.Lock()
-			if tr.refusedWorkerGrants == nil {
-				tr.refusedWorkerGrants = make(map[string]executeStartGrantResponse)
-			}
-			tr.refusedWorkerGrants[req.GrantID] = resp
-			tr.slotPlacementMu.Unlock()
-			return
-		}
-		tr.recordCompletedWorkerGrantOutcome(req.GrantID, req.TestID, observedTestCreatedAt, resp)
-	}()
-
 	unlockControl, err := tr.lockTestLifecycleControl(ctx, req.TestID)
 	if err != nil {
 		resp.RefusedPreWindow = false
@@ -1954,6 +1970,19 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		return resp
 	}
 	defer unlockControl()
+	var observedTestCreatedAt time.Time
+	defer func() {
+		if req.GrantID == "" {
+			return
+		}
+		if resp.RefusedPreWindow && !resp.CommittedInWindow &&
+			resp.ErrorCode != "start_admission_temporarily_unavailable" &&
+			resp.ErrorCode != "execution_term_ended" {
+			tr.recordRefusedWorkerGrantOutcome(req.GrantID, req.TestID, observedTestCreatedAt, resp)
+			return
+		}
+		tr.recordCompletedWorkerGrantOutcome(req.GrantID, req.TestID, observedTestCreatedAt, resp)
+	}()
 
 	if err := s.ensureManagedTestHydratedForCommandWithGrant(req.TestID, req.GrantID); err != nil {
 		resp.ErrorCode = "start_admission_temporarily_unavailable"
@@ -2023,12 +2052,22 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			snap := *test.StartAuthorization.LastGrantOutcome
 			durableOutcome = &snap
 		}
-		matchedGrant := trimmedReqGrant != "" && (strings.TrimSpace(test.lastGrantID) == trimmedReqGrant || slices.Contains(test.grantHistory, trimmedReqGrant))
+		matchedGrant := trimmedReqGrant != "" &&
+			!slices.Contains(test.uncommittedGrantIDs, trimmedReqGrant) &&
+			(strings.TrimSpace(test.lastGrantID) == trimmedReqGrant || slices.Contains(test.grantHistory, trimmedReqGrant))
 		tr.mu.RUnlock()
 		if trimmedReqGrant != "" {
 			tr.slotPlacementMu.Lock()
+			refusedCached, okRefused := tr.refusedWorkerGrants[trimmedReqGrant]
 			cached, ok := tr.completedWorkerGrants[trimmedReqGrant]
 			tr.slotPlacementMu.Unlock()
+			if okRefused && refusedCached.testID == req.TestID && (refusedCached.createdAt.IsZero() || refusedCached.createdAt.Equal(curCreatedAt)) {
+				replayed := refusedCached.resp
+				if latest, ok := tr.GetTest(req.TestID); ok {
+					replayed.Test = maskManagedTest(latest)
+				}
+				return replayed
+			}
 			if ok && cached.testID == req.TestID && (cached.createdAt.IsZero() || cached.createdAt.Equal(curCreatedAt)) {
 				replayed := cached.resp
 				if latest, ok := tr.GetTest(req.TestID); ok {
@@ -2382,12 +2421,11 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				return resp
 			}
 			releasePassiveOperationTokenLocked(test)
-			recordObservedGrantIDLocked(test, req.GrantID)
+			recordCommittedGrantIDLocked(test, req.GrantID)
 			test.grantSlot = 0
 			test.grantOwnerID = ""
 			test.grantGeneration = 0
 			test.grantID = ""
-			test.reservedVUsers = 0
 			test.grantStateSeq = tr.grantStateSeq.Add(1)
 			tr.broadcastEvent("script_shakeout_started", cloneManagedTestLifecycleEvent(test))
 			shakeoutTest = test
@@ -2516,7 +2554,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			prevCancel()
 		}
 		releasePassiveOperationTokenLocked(test)
-		recordObservedGrantIDLocked(test, req.GrantID)
+		recordCommittedGrantIDLocked(test, req.GrantID)
 		tr.recordTestStartActivity(test, opts.actor)
 		prepared := test
 		tr.mu.Unlock()
@@ -2592,6 +2630,10 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 				finalResp.DeferToPendingReason = pendingReason
 			} else if failureErr != nil {
 				encodeStartErrorForGrantResponse(failureErr, &finalResp)
+			} else if status == "PENDING" || status == "QUEUED" {
+				finalResp.ErrorCode = "start_admission_temporarily_unavailable"
+				finalResp.ErrorMessage = firstNonEmpty(strings.TrimSpace(outcomeSeed.PendingReason), "awaiting re-admission after script shakeout")
+				finalResp.RetryAfterSeconds = 1
 			}
 			tr.recordCompletedWorkerGrantOutcome(grantIDCopy, testID, observedTestCreatedAt, finalResp)
 		}
@@ -2750,9 +2792,14 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 						ts := time.Now().UTC()
 						verifyPendingSince = &ts
 					}
-					verifyPendingReason = pendingSecretRequirementsReasonPrefix + " " + fingerprintErr.Error()
+					verifyPendingReason = "awaiting capacity after script shakeout"
 				}
-				verifyLastGrant := buildLastGrantOutcomeSnapshot(req.GrantID, verifyPassStatus, fingerprintErr, "")
+				verifyLastGrant := &LastGrantOutcomeSnapshot{
+					GrantID:       strings.TrimSpace(req.GrantID),
+					OutcomeStatus: verifyPassStatus,
+					ErrorCode:     "start_admission_temporarily_unavailable",
+					ErrorMessage:  firstNonEmpty(verifyPendingReason, "awaiting re-admission after script shakeout"),
+				}
 				err := tr.markScriptShakeoutVerificationPendingWithOutcome(
 					req.TestID, report, shakeoutInputFingerprint, verifyPassStatus, verifyPendingSince, verifyPendingReason, &workerTerm, fingerprintErr, false, verifyLastGrant, releasePreExecSlot,
 				)
@@ -2768,7 +2815,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 						ReleaseSlotPlacement:  releasePreExecSlot,
 						VerificationPending:   true,
 					}
-					schedulePendingShakeoutOutcomeRetry(pendingOutcome, fingerprintErr, true, wasPending, releasePreExecSlot, "retry", "", verifyPendingReason)
+					schedulePendingShakeoutOutcomeRetry(pendingOutcome, nil, true, wasPending, releasePreExecSlot, "retry", "", "")
 					resp.OutcomeStatus = "SHAKEOUT"
 				} else {
 					tr.clearNonRunningShakeoutOutcomeOnError(req.TestID)
@@ -3143,7 +3190,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			launchPrevCancel()
 		}
 		releasePassiveOperationTokenLocked(test)
-		recordObservedGrantIDLocked(test, req.GrantID)
+		recordCommittedGrantIDLocked(test, req.GrantID)
 		tr.broadcastEvent("script_shakeout_passed", cloneManagedTestLifecycleEvent(test))
 		tr.recordTestStartActivity(test, opts.actor)
 		prepared := test
@@ -3253,11 +3300,6 @@ func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immed
 			delete(s.runner.wokenGrantIDs, grantID)
 		}
 	}
-	for grantID := range s.runner.refusedWorkerGrants {
-		if _, ok := activeGrantSet[grantID]; !ok {
-			delete(s.runner.refusedWorkerGrants, grantID)
-		}
-	}
 	dueCandidates := make([]grantCandidate, 0, len(candidates))
 	for _, c := range candidates {
 		_, woken := s.runner.wokenGrantIDs[c.grantID]
@@ -3297,12 +3339,12 @@ func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immed
 		}
 		s.launchBackground(func() {
 			s.runner.slotPlacementMu.Lock()
-			cachedResp, hasCached := s.runner.refusedWorkerGrants[c.grantID]
+			cachedRefused, hasCached := s.runner.refusedWorkerGrants[c.grantID]
 			completed, hasCompleted := s.runner.completedWorkerGrants[c.grantID]
 			s.runner.slotPlacementMu.Unlock()
 			var resp executeStartGrantResponse
-			if hasCached {
-				resp = cachedResp
+			if hasCached && cachedRefused.testID == c.testID {
+				resp = cachedRefused.resp
 			} else if hasCompleted && completed.testID == c.testID {
 				resp = completed.resp
 			} else {

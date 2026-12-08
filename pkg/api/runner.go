@@ -313,7 +313,8 @@ type TestRunner struct {
 	generatorWaitBackoffCapacityOnly map[int]bool
 	grantFirstSeenAt               map[string]time.Time
 	wokenGrantIDs             map[string]struct{}
-	refusedWorkerGrants       map[string]executeStartGrantResponse
+	refusedWorkerGrants       map[string]cachedWorkerGrantOutcome
+	refusedWorkerGrantOrder   []string
 	completedWorkerGrants     map[string]cachedWorkerGrantOutcome
 	completedWorkerGrantOrder []string
 	inFlightGrants            map[string]int
@@ -864,6 +865,7 @@ type ManagedTest struct {
 	grantID                        string
 	lastGrantID                    string
 	grantHistory                   []string
+	uncommittedGrantIDs            []string
 	grantStateSeq                  uint64
 	reservedVUsers                 int
 	inFlightGrantToken             string
