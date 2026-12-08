@@ -617,11 +617,11 @@ func (s *pptxShapes) table(table *pptxTable, x, y, w, h float64) {
 	}
 	widths := pptxColumnWidths(table, columns, w, bodySize)
 	numeric := func(index int) bool { return index > 0 && index < len(table.Numeric) && table.Numeric[index] }
-	cell := func(text string, index int, size float64, lines int, bold bool, color, fill string) string {
+	cell := func(text string, index int, right bool, size float64, lines int, bold bool, color, fill string) string {
 		align := ""
 		// A numeric column's sentence (a verdict's explanation in a
 		// Measure/Value table) reads left-aligned like text.
-		if numeric(index) && utf8.RuneCountInString(text) <= 32 {
+		if right && utf8.RuneCountInString(text) <= 32 {
 			align = "r"
 		}
 		text = pptxTruncate(text, pptxMaxCellRunes)
@@ -644,7 +644,7 @@ func (s *pptxShapes) table(table *pptxTable, x, y, w, h float64) {
 		if index < len(table.Columns) {
 			label = table.Columns[index]
 		}
-		rows.WriteString(cell(label, index, headerSize, 2, true, pptxWhite, pptxInk))
+		rows.WriteString(cell(label, index, numeric(index), headerSize, 2, true, pptxWhite, pptxInk))
 	}
 	rows.WriteString(`</a:tr>`)
 	for rowIndex, row := range table.Rows {
@@ -671,7 +671,11 @@ func (s *pptxShapes) table(table *pptxTable, x, y, w, h float64) {
 			if tone != "" {
 				color, bold = pptxToneColor(tone), true
 			}
-			rows.WriteString(cell(text, index, bodySize, bodyLines, bold, color, fill))
+			right := numeric(index)
+			if rowIndex < len(table.NumericCells) && index < len(table.NumericCells[rowIndex]) {
+				right = index > 0 && table.NumericCells[rowIndex][index]
+			}
+			rows.WriteString(cell(text, index, right, bodySize, bodyLines, bold, color, fill))
 		}
 		rows.WriteString(`</a:tr>`)
 	}

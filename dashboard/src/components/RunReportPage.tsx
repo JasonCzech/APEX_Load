@@ -457,6 +457,9 @@ export default function RunReportPage({
   // elsewhere: the drawer offers to load the latest one.
   const [verdictConflict, setVerdictConflict] = useState(false)
   const [loadingLatestVerdict, setLoadingLatestVerdict] = useState(false)
+  // Which "Load latest assessment" request owns loadingLatestVerdict: a
+  // request outlived by a lens or run switch (or a newer one) leaves it alone.
+  const latestVerdictGenerationRef = useRef(0)
   const [verdictDraft, setVerdictDraft] = useState<VerdictDraft>({ status: 'Conditional Pass', explanation: '' })
   const [verdictBaseline, setVerdictBaseline] = useState<VerdictDraft>({ status: 'Conditional Pass', explanation: '' })
   const verdictDraftRef = useRef(verdictDraft)
@@ -526,6 +529,8 @@ export default function RunReportPage({
     setVerdictDraft(next)
     verdictDraftOriginRef.current = undefined
     setVerdictConflict(false)
+    latestVerdictGenerationRef.current += 1
+    setLoadingLatestVerdict(false)
   }, [activeLens, testId])
 
   useEffect(() => {
@@ -1379,11 +1384,15 @@ export default function RunReportPage({
     if (verdictDirtyRef.current && !(await confirmAction('Replace your unsaved assessment with the latest saved one?', { title: 'Load latest assessment', confirmLabel: 'Load latest', destructive: true }))) return
     const requestLens = activeLensRef.current
     const requestTestID = testIDRef.current
-    const isCurrent = () => activeLensRef.current === requestLens && testIDRef.current === requestTestID
+    const request = ++latestVerdictGenerationRef.current
+    // The draft as confirmed: an edit or discard after the prompt is not
+    // replaced (the drawer locks editing while this loads; this is the backstop).
+    const requestRevision = verdictRevisionRef.current
+    const isCurrent = () => request === latestVerdictGenerationRef.current && activeLensRef.current === requestLens && testIDRef.current === requestTestID
     setLoadingLatestVerdict(true)
     try {
       const latest = (await api.getTestReportAnnotations(requestTestID, requestLens, { population: annotationPopulation ?? undefined })).annotations
-      if (!isCurrent()) return
+      if (!isCurrent() || verdictRevisionRef.current !== requestRevision) return
       const next = verdictDraftFrom(archiveReportRef.current, latest)
       verdictRevisionRef.current += 1
       verdictDraftOriginRef.current = latest.verdict_updated_at
@@ -1395,7 +1404,7 @@ export default function RunReportPage({
     } catch (error: unknown) {
       if (isCurrent()) setAnnotationsError(getErrorMessage(error, 'Unable to load the latest assessment'))
     } finally {
-      setLoadingLatestVerdict(false)
+      if (request === latestVerdictGenerationRef.current) setLoadingLatestVerdict(false)
     }
   }, [annotationPopulation, api])
 
@@ -3079,7 +3088,7 @@ export default function RunReportPage({
               // May edit the commentary (in the builder) but not the assessment or the annotations.
               ? 'The analyst assessment and timeline annotations, to read. The commentary is edited in the report builder.'
               : 'The analyst assessment, commentary and timeline annotations, to read.'}
-          busy={savingAnnotations || annotationsBusy}
+          busy={savingAnnotations || annotationsBusy || loadingLatestVerdict}
           hasUnsavedChanges={verdictDirty || annotationDraftDirty}
           discardMessage="Discard the unsaved assessment or annotation and close?"
           widthPx={560}
@@ -3098,7 +3107,8 @@ export default function RunReportPage({
                 annotations={annotations}
                 status={verdictDraft.status}
                 explanation={verdictDraft.explanation}
-                saving={savingAnnotations || annotationsLoading}
+                // Loading the latest assessment replaces the draft: no edit or save meanwhile.
+                saving={savingAnnotations || annotationsLoading || loadingLatestVerdict}
                 disabled={!annotations}
                 onStatusChange={updateVerdictStatus}
                 onExplanationChange={updateVerdictExplanation}

@@ -14,14 +14,37 @@ export function expectedVerdictRevision(loaded: string | null | undefined): stri
   return loaded || ZERO_VERDICT_REVISION
 }
 
+/** The code of a save refused, with nothing saved, because the verdict changed since it was loaded. */
+export const VERDICT_CONFLICT_CODE = 'verdict_conflict'
+/** The code of a save whose commentary was saved but whose verdict was not: it changed at the same time. */
+export const VERDICT_CONFLICT_COMMENTARY_SAVED_CODE = 'verdict_conflict_commentary_saved'
+
+function conflictFields(error: unknown): { code?: unknown; message?: unknown } | null {
+  if (!error || typeof error !== 'object') return null
+  const { status, code, message } = error as { status?: unknown; code?: unknown; message?: unknown }
+  return status === 409 ? { code, message } : null
+}
+
 /**
  * A 409 refusing the verdict (another audience or tab changed it), not the
- * commentary revision. The route tells them apart only by message today
- * (pkg/api/handlers_report_annotations.go); either verdict refusal names
- * "the analyst verdict".
+ * commentary revision: either code of pkg/api/handlers_report_annotations.go.
+ * A server older than the codes is told apart by message: either verdict
+ * refusal names "the analyst verdict".
  */
 export function isVerdictConflict(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const { status, message } = error as { status?: unknown; message?: unknown }
-  return status === 409 && typeof message === 'string' && /analyst verdict/i.test(message)
+  const fields = conflictFields(error)
+  if (!fields) return false
+  if (fields.code === VERDICT_CONFLICT_CODE || fields.code === VERDICT_CONFLICT_COMMENTARY_SAVED_CODE) return true
+  return typeof fields.code !== 'string' && typeof fields.message === 'string' && /analyst verdict/i.test(fields.message)
+}
+
+/**
+ * The verdict conflict whose commentary was saved anyway: only the verdict
+ * needs reloading. Older servers say so only in the message.
+ */
+export function isVerdictConflictCommentarySaved(error: unknown): boolean {
+  const fields = conflictFields(error)
+  if (!fields) return false
+  if (typeof fields.code === 'string') return fields.code === VERDICT_CONFLICT_COMMENTARY_SAVED_CODE
+  return typeof fields.message === 'string' && /analyst verdict/i.test(fields.message) && /commentary was saved/i.test(fields.message)
 }

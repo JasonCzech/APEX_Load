@@ -61,6 +61,10 @@ type pptxTable struct {
 	Columns []string
 	Numeric []bool
 	Rows    [][]string
+	// NumericCells, when a row has them, align that row's cells by their
+	// own values (a transposed table's Run ID row beside numbers) in place
+	// of their columns' Numeric.
+	NumericCells [][]bool
 	// Captured marks a captured snapshot's table, whose rows are in no
 	// export; a server section's table rows are its CSV rows.
 	Captured bool
@@ -395,7 +399,7 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 		block.Scope += " " + window
 		block.Subtitle = window
 	}
-	pptxShapeServerRows(&block, rows, reportTimeLocation(report))
+	pptxShapeServerRowsFor(&block, rows, reportTimeLocation(report), reportKPICollapsible(report))
 	if isScopedReport(report) {
 		// The KPI set of a scoped report covers its window, as the PDF
 		// says ("Headline metrics: … · filtered window").

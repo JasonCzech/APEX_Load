@@ -5,6 +5,7 @@ import { useApi } from '../../../hooks/useApi'
 import type { ReportAnnotations, ReportCommentarySection, ReportFinding, TestNote } from '../../../types'
 import { getErrorMessage } from '../../../utils/errorUtils'
 import type { DraftBaseProfile } from '../blocks/draftStore'
+import { isVerdictConflict, isVerdictConflictCommentarySaved } from '../verdictRevision'
 import { appendText, commentaryFromAnnotations, commentaryInput, commentarySnapshot, firstNoteLine, type ReportCommentary } from './commentaryModel'
 
 export interface ReportCommentaryState {
@@ -49,6 +50,12 @@ function commentaryKey(testId: string, profile: DraftBaseProfile): string {
 /** A save the server refused because the commentary or the shared verdict changed since it was loaded. */
 function isConflict(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409
+}
+
+/** The commentary still holds the verdict it loaded: the user did not edit it (or cannot). */
+function verdictUnedited(commentary: ReportCommentary, loaded: ReportAnnotations): boolean {
+  return commentary.verdict_override === (loaded.verdict_override || '')
+    && commentary.verdict_explanation.trim() === (loaded.verdict_explanation || '').trim()
 }
 
 /**
@@ -172,20 +179,66 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     setSaving(true)
     setStatus('')
     setError('')
+    const isCurrent = () => request === generation.current
+    const saved = (annotations: ReportAnnotations, message: string) => {
+      onSavedRef.current?.(annotations, requestProfile)
+      // Another audience loaded meanwhile: the saved one is not shown.
+      if (!isCurrent()) return
+      apply(annotations, key)
+      setConflict(false)
+      setStatus(message)
+    }
+    const latestAnnotations = async () => (await api.getTestReportAnnotations(testId, requestProfile, { population: populationRef.current })).annotations
     const run = (async () => {
       try {
-        const response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(valueRef.current, loaded, populationRef.current))
-        onSavedRef.current?.(response.annotations, requestProfile)
-        // Another audience loaded meanwhile: the saved one is not shown.
-        if (request !== generation.current) return true
-        if (response.sections) setSections(response.sections)
-        apply(response.annotations, key)
-        setConflict(false)
-        setStatus('Commentary saved.')
+        let response: Awaited<ReturnType<typeof api.saveTestReportAnnotations>>
+        try {
+          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput(valueRef.current, loaded, populationRef.current))
+        } catch (reason) {
+          // A verdict set elsewhere refuses a save that did not touch it (a
+          // user without sign-off cannot): resend once against the latest
+          // verdict, keeping the commentary edits. A commentary also saved
+          // elsewhere stays a commentary conflict.
+          if (!isCurrent() || !isVerdictConflict(reason) || isVerdictConflictCommentarySaved(reason) || !verdictUnedited(valueRef.current, loaded)) throw reason
+          let latest: ReportAnnotations
+          try {
+            latest = await latestAnnotations()
+          } catch {
+            throw reason
+          }
+          if (!isCurrent() || (latest.updated_at || '') !== (loaded.updated_at || '')) throw reason
+          const verdict = { verdict_override: latest.verdict_override || '', verdict_explanation: latest.verdict_explanation || '' }
+          response = await api.saveTestReportAnnotations(testId, requestProfile, commentaryInput({ ...valueRef.current, ...verdict }, { ...loaded, ...verdict, verdict_updated_at: latest.verdict_updated_at }, populationRef.current))
+          saved(response.annotations, 'Commentary saved. The analyst assessment was changed elsewhere; the latest is shown.')
+          if (isCurrent() && response.sections) setSections(response.sections)
+          return true
+        }
+        if (isCurrent() && response.sections) setSections(response.sections)
+        saved(response.annotations, 'Commentary saved.')
         return true
       } catch (reason) {
-        if (request !== generation.current) return false
-        if (isConflict(reason)) {
+        if (!isCurrent()) return false
+        if (isVerdictConflictCommentarySaved(reason)) {
+          // The commentary is saved; only the verdict was refused. Reload so
+          // the page and the next save start from the saved revision.
+          try {
+            const latest = await latestAnnotations()
+            onSavedRef.current?.(latest, requestProfile)
+            if (!isCurrent()) return false
+            apply(latest, key)
+            setConflict(false)
+            setError('The commentary was saved, but the analyst assessment was changed elsewhere at the same time and yours was not. The latest assessment is shown; set it again if it still applies.')
+          } catch {
+            if (!isCurrent()) return false
+            setConflict(true)
+            setError('The commentary was saved, but the analyst assessment was changed elsewhere at the same time and yours was not. Reload to see the latest assessment.')
+          }
+          return false
+        }
+        if (isVerdictConflict(reason)) {
+          setConflict(true)
+          setError(`The analyst assessment was changed elsewhere since it was loaded (${getErrorMessage(reason, 'conflict').replace(/\.$/, '')}). Reload it to see the latest; your edits here are replaced.`)
+        } else if (isConflict(reason)) {
           setConflict(true)
           setError(`The commentary was changed elsewhere since it was loaded (${getErrorMessage(reason, 'conflict').replace(/\.$/, '')}). Reload it to see the latest; your edits here are replaced.`)
         } else {

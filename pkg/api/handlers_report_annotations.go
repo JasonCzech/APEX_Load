@@ -39,6 +39,18 @@ type reportAnnotationsRequest struct {
 	NarrativePopulation string `json:"narrative_population,omitempty"`
 }
 
+// The codes of the two verdict refusals of a commentary save, so a client
+// tells them from the commentary revision conflict (which has none) without
+// reading the message.
+const (
+	// reportVerdictConflictCode: nothing was saved; the verdict changed since
+	// the request's expected_verdict_updated_at.
+	reportVerdictConflictCode = "verdict_conflict"
+	// reportVerdictConflictCommentarySavedCode: the commentary was saved, but
+	// the verdict changed at the same time and was not.
+	reportVerdictConflictCommentarySavedCode = "verdict_conflict_commentary_saved"
+)
+
 // handleGetReportAnnotations returns the analyst commentary for a test+profile,
 // seeding generated defaults from the archived report when none are saved.
 // population selects the metric population a generated narrative states, with
@@ -107,7 +119,10 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	verdictChanged := currentVerdict == nil && (verdictOverride != "" || verdictExplanation != "") ||
 		currentVerdict != nil && (currentVerdict.VerdictOverride != verdictOverride || currentVerdict.VerdictExplanation != verdictExplanation)
 	if verdictChanged && currentVerdict != nil && req.ExpectedVerdictUpdatedAt != nil && !currentVerdict.UpdatedAt.Equal(*req.ExpectedVerdictUpdatedAt) {
-		writeError(w, http.StatusConflict, "the analyst verdict was changed from another report audience since it was loaded; reload the latest revision before saving")
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": "the analyst verdict was changed from another report audience since it was loaded; reload the latest revision before saving",
+			"code":  reportVerdictConflictCode,
+		})
 		return
 	}
 
@@ -240,7 +255,10 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if !saved {
-			writeError(w, http.StatusConflict, "report commentary was saved, but the analyst verdict changed from another report audience at the same time; reload and set the verdict again")
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": "report commentary was saved, but the analyst verdict changed from another report audience at the same time; reload and set the verdict again",
+				"code":  reportVerdictConflictCommentarySavedCode,
+			})
 			return
 		}
 	}

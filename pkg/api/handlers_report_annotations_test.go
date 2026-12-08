@@ -606,3 +606,80 @@ func TestUneditedGeneratedCommentaryKeepsRegenerating(t *testing.T) {
 		t.Fatalf("regenerated for action: (%s) %q / %q", ann.NarrativePopulation, ann.ExecutiveNarrative, ann.SectionComments["performance"])
 	}
 }
+
+// verdictRaceStore loses every verdict compare-and-swap, as when another
+// audience saves a verdict between the handler's read and its write.
+type verdictRaceStore struct {
+	*storage.SQLiteStore
+}
+
+func (verdictRaceStore) CompareAndSwapRunReportVerdict(storage.RunReportRecord, string) (bool, error) {
+	return false, nil
+}
+
+func reportAnnotationsErrorBody(t *testing.T, resp *httptest.ResponseRecorder) map[string]string {
+	t.Helper()
+	var body map[string]string
+	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode error body %q: %v", resp.Body.String(), err)
+	}
+	return body
+}
+
+// TestReportAnnotationsVerdictConflictCodes: the two verdict refusals carry
+// machine-readable codes; the commentary revision conflict carries none.
+func TestReportAnnotationsVerdictConflictCodes(t *testing.T) {
+	server, testID := newReportAnnotationsTestServer(t)
+	set := putReportAnnotations(t, server, testID, "executive", reportAnnotationsRequest{Title: "Exec", VerdictOverride: "Pass", VerdictExplanation: "first"})
+	if set.Code != http.StatusOK {
+		t.Fatalf("verdict PUT = %d (%s)", set.Code, set.Body.String())
+	}
+	loaded := getReportAnnotations(t, server, testID, "engineer")
+
+	// A verdict change against a stale verdict revision: verdict_conflict.
+	stale := loaded.VerdictUpdatedAt.Add(-time.Minute)
+	resp := putReportAnnotations(t, server, testID, "engineer", reportAnnotationsRequest{ExpectedUpdatedAt: loaded.UpdatedAt, Title: "Eng", VerdictOverride: "Fail", VerdictExplanation: "stale", ExpectedVerdictUpdatedAt: &stale})
+	if resp.Code != http.StatusConflict {
+		t.Fatalf("stale verdict PUT = %d, want 409 (%s)", resp.Code, resp.Body.String())
+	}
+	if body := reportAnnotationsErrorBody(t, resp); body["code"] != reportVerdictConflictCode || !strings.Contains(body["error"], "analyst verdict") {
+		t.Fatalf("stale verdict body = %#v, want code %q", body, reportVerdictConflictCode)
+	}
+
+	// A commentary revision conflict: no code.
+	if ok := putReportAnnotations(t, server, testID, "engineer", reportAnnotationsRequest{ExpectedUpdatedAt: loaded.UpdatedAt, Title: "Eng 1", VerdictOverride: loaded.VerdictOverride, VerdictExplanation: loaded.VerdictExplanation, ExpectedVerdictUpdatedAt: loaded.VerdictUpdatedAt}); ok.Code != http.StatusOK {
+		t.Fatalf("engineer PUT = %d (%s)", ok.Code, ok.Body.String())
+	}
+	resp = putReportAnnotations(t, server, testID, "engineer", reportAnnotationsRequest{ExpectedUpdatedAt: loaded.UpdatedAt, Title: "Eng 2", VerdictOverride: loaded.VerdictOverride, VerdictExplanation: loaded.VerdictExplanation, ExpectedVerdictUpdatedAt: loaded.VerdictUpdatedAt})
+	if resp.Code != http.StatusConflict {
+		t.Fatalf("stale commentary PUT = %d, want 409 (%s)", resp.Code, resp.Body.String())
+	}
+	if body := reportAnnotationsErrorBody(t, resp); body["code"] != "" {
+		t.Fatalf("commentary conflict carries code %q, want none", body["code"])
+	}
+
+	// The commentary saved, the verdict lost its race: verdict_conflict_commentary_saved.
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore returned error: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	raceID := "report-annotations-verdict-race"
+	if err := store.SaveTest(&storage.TestRecord{ID: raceID, ProjectID: storage.DefaultProjectID, Name: "Race Run", Status: "COMPLETE", StartTime: time.Now().UTC()}); err != nil {
+		t.Fatalf("SaveTest returned error: %v", err)
+	}
+	raceServer := NewServer(ServerConfig{Store: verdictRaceStore{store}})
+	raceServer.runner.mu.Lock()
+	raceServer.runner.tests[raceID] = &ManagedTest{ID: raceID, Name: "Race Run", Status: "COMPLETE"}
+	raceServer.runner.mu.Unlock()
+	resp = putReportAnnotations(t, raceServer, raceID, "executive", reportAnnotationsRequest{Title: "Exec", ExecutiveNarrative: "saved anyway", VerdictOverride: "Fail", VerdictExplanation: "raced"})
+	if resp.Code != http.StatusConflict {
+		t.Fatalf("raced verdict PUT = %d, want 409 (%s)", resp.Code, resp.Body.String())
+	}
+	if body := reportAnnotationsErrorBody(t, resp); body["code"] != reportVerdictConflictCommentarySavedCode || !strings.Contains(body["error"], "commentary was saved") {
+		t.Fatalf("raced verdict body = %#v, want code %q", body, reportVerdictConflictCommentarySavedCode)
+	}
+	if got := getReportAnnotations(t, raceServer, raceID, "executive"); got.Title != "Exec" || got.VerdictOverride != "" {
+		t.Fatalf("raced save = title %q verdict %q, want the commentary saved without the verdict", got.Title, got.VerdictOverride)
+	}
+}

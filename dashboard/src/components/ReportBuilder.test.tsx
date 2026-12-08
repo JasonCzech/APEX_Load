@@ -696,7 +696,7 @@ describe('ReportBuilder commentary', () => {
     annotationsApi.saveTestReportAnnotations.mockRejectedValueOnce(new ApiError('the analyst verdict was changed from another report audience since it was loaded; reload the latest revision before saving', 409))
     await act(async () => setValue(field(block('b2'), 'Analyst assessment'), 'Fail'))
     await click('Save commentary')
-    expect(header().querySelector('[role="alert"]')?.textContent).toMatch(/^The commentary was changed elsewhere since it was loaded \(the analyst verdict was changed/)
+    expect(header().querySelector('[role="alert"]')?.textContent).toMatch(/^The analyst assessment was changed elsewhere since it was loaded \(the analyst verdict was changed/)
     annotationsApi.getTestReportAnnotations.mockResolvedValueOnce(storedAnnotations('executive', { verdict_override: 'Pass', verdict_explanation: 'Signed off by QA.', updated_at: '2026-12-06T12:30:00Z' }))
     await click('Reload commentary')
     expect(field<HTMLSelectElement>(block('b2'), 'Analyst assessment').value).toBe('Pass')

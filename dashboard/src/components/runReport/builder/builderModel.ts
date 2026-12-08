@@ -234,6 +234,12 @@ function identity(value: object | null | undefined): number {
  * the SLA policies and the goals are keyed by object: the page memoizes them,
  * and a history that gains fields (resource history merged into its points)
  * is a new array of the same length.
+ *
+ * Not keyed: inputs the page cannot change while the builder is open, because
+ * the builder is a modal mounted per session (RunReportPage). They are the
+ * selected transaction, the event window filter, showBaseline, chartCollapse,
+ * distributionPopulation and hasBrowserEvidence. The timeline marks are keyed
+ * by count only. If the builder ever stays open beside the page, key these too.
  */
 export function snapshotCacheKey(
   block: DraftBlock,
