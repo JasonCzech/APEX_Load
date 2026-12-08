@@ -5,8 +5,8 @@ import { useApi } from '../../../hooks/useApi'
 import type { ReportAnnotations, ReportCommentarySection, ReportFinding, TestNote } from '../../../types'
 import { getErrorMessage } from '../../../utils/errorUtils'
 import type { DraftBaseProfile } from '../blocks/draftStore'
-import { isVerdictConflict, isVerdictConflictCommentarySaved } from '../verdictRevision'
-import { appendText, commentaryFromAnnotations, commentaryInput, commentarySnapshot, firstNoteLine, type ReportCommentary } from './commentaryModel'
+import { expectedVerdictRevision, isVerdictConflict, isVerdictConflictCommentarySaved, withSavedVerdict } from '../verdictRevision'
+import { appendText, commentaryFromAnnotations, commentaryInput, commentarySnapshot, firstNoteLine, onlyVerdictEdited, type ReportCommentary } from './commentaryModel'
 
 export interface ReportCommentaryState {
   /** The audience whose commentary is held, chosen apart from the draft's base; null until it is decided. */
@@ -210,6 +210,19 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     let sent = valueRef.current
     const run = (async () => {
       try {
+        // Only the assessment changed: it is saved alone. The commentary is
+        // not resent, so the save cannot conflict with its revision, store
+        // generated text or wait on the run's archive.
+        if (onlyVerdictEdited(valueRef.current, loaded, savedSnapshotRef.current)) {
+          sent = valueRef.current
+          const verdict = await api.saveTestReportVerdict(testId, requestProfile, {
+            verdict_override: sent.verdict_override,
+            verdict_explanation: sent.verdict_explanation.trim(),
+            expected_verdict_updated_at: expectedVerdictRevision(loaded.verdict_updated_at),
+          })
+          saved(withSavedVerdict(loaded, verdict.annotations), 'Analyst assessment saved.')
+          return true
+        }
         let response: Awaited<ReturnType<typeof api.saveTestReportAnnotations>>
         try {
           sent = valueRef.current
@@ -297,6 +310,15 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     return save()
   }, [canSave, save])
 
+  // A reload waits for a save in flight: read before that save's write, it
+  // would install the revision the save replaces, and the next save would
+  // conflict with the user's own change.
+  const reload = useCallback(async (): Promise<void> => {
+    const pending = inflight.current
+    if (pending) await pending.promise.catch(() => false)
+    await load()
+  }, [load])
+
   const update = useCallback((patch: Partial<ReportCommentary>) => setValue(current => ({ ...current, ...patch })), [])
   const setComment = useCallback((sectionId: string, text: string) => setValue(current => ({ ...current, section_comments: { ...current.section_comments, [sectionId]: text } })), [])
   const addFinding = useCallback((finding: Partial<ReportFinding> = {}) => setValue(current => ({ ...current, findings: [...current.findings, { id: '', title: '', severity: 'minor', ...finding }] })), [])
@@ -336,6 +358,6 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     noteToFinding,
     save,
     settle,
-    reload: load,
-  }), [addFinding, appendNote, conflict, dirty, error, load, loadError, loadedAnnotations, noteToFinding, notes, notesError, profile, removeFinding, save, saving, sections, setComment, settle, status, update, updateFinding, value])
+    reload,
+  }), [addFinding, appendNote, conflict, dirty, error, loadError, loadedAnnotations, noteToFinding, notes, notesError, profile, reload, removeFinding, save, saving, sections, setComment, settle, status, update, updateFinding, value])
 }

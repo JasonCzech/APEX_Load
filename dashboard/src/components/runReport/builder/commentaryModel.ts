@@ -81,6 +81,16 @@ export function commentarySnapshot(commentary: ReportCommentary): string {
 }
 
 /**
+ * Whether the analyst assessment is the only edit: the commentary, with the
+ * verdict it was loaded with, is the saved one. Such a save sends the verdict
+ * alone (verdict-only), so it never resends commentary.
+ */
+export function onlyVerdictEdited(commentary: ReportCommentary, loaded: ReportAnnotations, savedSnapshot: string | null): boolean {
+  if (savedSnapshot === null || commentarySnapshot(commentary) === savedSnapshot) return false
+  return commentarySnapshot({ ...commentary, verdict_override: loaded.verdict_override || '', verdict_explanation: loaded.verdict_explanation || '' }) === savedSnapshot
+}
+
+/**
  * The save request for the commentary, against the revisions it was loaded
  * at. Findings with no title are dropped (the server derives the list when
  * none is curated, and fills in missing F-0n ids). An unchanged narrative

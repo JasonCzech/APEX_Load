@@ -704639,6 +704639,8 @@ paths:
                   type: string
                 verdict_explanation:
                   type: string
+                verdict_only:
+                  type: boolean
                 verdict_override:
                   type: string
       responses:

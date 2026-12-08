@@ -98,7 +98,7 @@ import { defaultScriptTransaction } from './runReport/defaultTransactionModel'
 import { headerEnvironment } from './runReport/reportTargetsModel'
 import SlideOverDrawer from './ux/SlideOverDrawer'
 import { confirmAction } from './ux/confirmAction'
-import { expectedVerdictRevision as verdictRevisionToExpect, isVerdictConflict } from './runReport/verdictRevision'
+import { expectedVerdictRevision as verdictRevisionToExpect, isVerdictConflict, withSavedVerdict } from './runReport/verdictRevision'
 import { request } from '../hooks/apiClient'
 import MetricSlaScoreboard from './runReport/MetricSlaScoreboard'
 import { metricSlaResultsForReport } from './metricSlaModel'
@@ -247,12 +247,6 @@ function sharedVerdictFrom(current: ReportAnnotations, saved: ReportAnnotations)
 
 function reviewDrawerLabel(canEdit: boolean): string {
   return canEdit ? 'Review & sign-off' : 'Commentary & notes'
-}
-
-function httpStatus(error: unknown): number | undefined {
-  if (!error || typeof error !== 'object') return undefined
-  const status = (error as { status?: unknown }).status
-  return typeof status === 'number' ? status : undefined
 }
 
 export default function RunReportPage({
@@ -1296,38 +1290,21 @@ export default function RunReportPage({
     setVerdictConflict(false)
     const performSave = async (): Promise<boolean> => {
       try {
-        let latest = current
-        let response: Awaited<ReturnType<typeof api.saveTestReportAnnotations>> | null = null
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          try {
-            response = await api.saveTestReportAnnotations(requestTestID, requestLens, {
-              expected_updated_at: latest.updated_at,
-              title: latest.title,
-              prepared_by: latest.prepared_by,
-              executive_narrative: latest.executive_narrative,
-              section_comments: latest.section_comments || {},
-              verdict_override: status,
-              verdict_explanation: explanation,
-              // The verdict is shared by every audience; a change made from
-              // another audience since this one loaded must not be reverted.
-              expected_verdict_updated_at: expectedVerdictRevision,
-              findings: latest.findings || [],
-              // Resent as loaded: the narrative keeps the population it was written for.
-              narrative_population: latest.narrative_population,
-            })
-            break
-          } catch (error: unknown) {
-            // Only a commentary-revision conflict is retried (against the
-            // latest commentary); a verdict conflict stays one until the
-            // analyst loads the latest assessment, so retrying cannot help.
-            if (httpStatus(error) !== 409 || isVerdictConflict(error) || attempt === 2) throw error
-            latest = (await api.getTestReportAnnotations(requestTestID, requestLens, { population: annotationPopulation ?? undefined })).annotations
-          }
-        }
-        if (!response) return false
+        // A verdict-only save: the commentary is neither resent nor written,
+        // so it cannot conflict with a commentary revision or need the
+        // run's archive. The verdict is shared by every audience; a change
+        // made from another audience since this one loaded is refused
+        // (verdict_conflict) rather than reverted.
+        const response = await api.saveTestReportVerdict(requestTestID, requestLens, {
+          verdict_override: status,
+          verdict_explanation: explanation,
+          expected_verdict_updated_at: expectedVerdictRevision,
+        })
         if (requestIsCurrent()) {
-          const savedDraft = verdictDraftFrom(archiveModel.archiveReport, response.annotations)
-          setAnnotations(response.annotations)
+          // The page keeps its commentary; the response's is as stored.
+          const saved = withSavedVerdict(annotationsRef.current ?? current, response.annotations)
+          const savedDraft = verdictDraftFrom(archiveModel.archiveReport, saved)
+          setAnnotations(saved)
           setVerdictBaseline(savedDraft)
           // Edits typed during the save continue from the revision just saved.
           verdictDraftOriginRef.current = response.annotations.verdict_updated_at
@@ -1352,7 +1329,7 @@ export default function RunReportPage({
       if (activeVerdictSaveRef.current?.promise === savePromise) activeVerdictSaveRef.current = null
     })
     return savePromise
-  }, [activeLens, annotationPopulation, annotations, api, archiveModel.archiveReport, testId])
+  }, [activeLens, annotations, api, archiveModel.archiveReport, testId])
 
   // The first edit of a clean draft starts it from the verdict revision on the page.
   const startVerdictDraft = useCallback(() => {

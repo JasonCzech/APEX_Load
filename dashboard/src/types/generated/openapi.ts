@@ -209694,6 +209694,7 @@ export interface operations {
           "section_comments"?: Record<string, string>;
           "title"?: string;
           "verdict_explanation"?: string;
+          "verdict_only"?: boolean;
           "verdict_override"?: string;
         };
       };

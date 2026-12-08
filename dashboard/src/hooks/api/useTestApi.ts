@@ -15,6 +15,7 @@ import {
   LiveMetrics,
   ResourceSample,
   ReportAnnotationsInput,
+  ReportVerdictInput,
   ReportAnnotationsResponse,
   RemoteRunProxyResponse,
   RunAnalysisPolicySelections,
@@ -943,6 +944,16 @@ export function useTestApi() {
     [],
   )
 
+  // Sets the run's analyst verdict alone; the commentary is left as stored.
+  const saveTestReportVerdict = useCallback(
+    (id: string, profile: string, data: ReportVerdictInput, options?: ApiCallOptions) =>
+      request<ReportAnnotationsResponse>(`/tests/${id}/report/annotations${buildQuery({ profile })}`, withCallOptions({
+        method: 'PUT',
+        body: JSON.stringify({ ...data, verdict_only: true }),
+      }, options)),
+    [],
+  )
+
   const listTestNotes = useCallback((id: string, options?: ApiCallOptions) => request<TestNotesResponse>(`/tests/${id}/notes`, withCallOptions(undefined, options)), [])
 
   const createTestNote = useCallback(
@@ -1120,6 +1131,7 @@ export function useTestApi() {
       getTestArchiveReports,
       getTestReportAnnotations,
       saveTestReportAnnotations,
+      saveTestReportVerdict,
       getRootCauseAssessment,
       getRootCauseAnalysis,
       requestRootCauseAnalysis,
@@ -1229,6 +1241,7 @@ export function useTestApi() {
       getTestArchiveReports,
       getTestReportAnnotations,
       saveTestReportAnnotations,
+      saveTestReportVerdict,
       getRootCauseAssessment,
       getRootCauseAnalysis,
       requestRootCauseAnalysis,

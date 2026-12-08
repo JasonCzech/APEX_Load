@@ -2719,6 +2719,20 @@ export interface ReportAnnotationsInput {
   narrative_population?: string
 }
 
+/**
+ * A verdict-only annotations save (`verdict_only`): sets the run's analyst
+ * verdict and nothing else. The audience's commentary is neither sent nor
+ * written, so the save needs no archive and never conflicts with a
+ * commentary revision. Its response carries the commentary as stored (no
+ * generated text in empty fields): take only the verdict fields from it.
+ */
+export interface ReportVerdictInput {
+  verdict_override: string
+  verdict_explanation: string
+  /** Verdict revision the editor loaded; a stale verdict change is refused with 409 verdict_conflict. */
+  expected_verdict_updated_at?: string
+}
+
 export interface RunArchiveAnalysisStats {
   run_id: string
   run_name?: string

@@ -1,3 +1,5 @@
+import type { ReportAnnotations } from '../../types'
+
 /**
  * The verdict revision a save expects when no verdict was ever saved: the
  * zero time. The server skips its verdict check only when the request names
@@ -12,6 +14,25 @@ export const ZERO_VERDICT_REVISION = '0001-01-01T00:00:00Z'
  */
 export function expectedVerdictRevision(loaded: string | null | undefined): string {
   return loaded || ZERO_VERDICT_REVISION
+}
+
+type VerdictFields = Pick<ReportAnnotations, 'verdict_override' | 'verdict_explanation' | 'verdict_profile' | 'verdict_updated_at' | 'verdict_updated_by'>
+
+/**
+ * The annotations shown, with the verdict a verdict-only save returned. Only
+ * the verdict is taken: that response's commentary is as stored, without the
+ * generated text a read seeds into empty fields, and the commentary revision
+ * shown stays the one its text was loaded at.
+ */
+export function withSavedVerdict<T extends VerdictFields>(shown: T, saved: VerdictFields): T {
+  return {
+    ...shown,
+    verdict_override: saved.verdict_override,
+    verdict_explanation: saved.verdict_explanation,
+    verdict_profile: saved.verdict_profile,
+    verdict_updated_at: saved.verdict_updated_at,
+    verdict_updated_by: saved.verdict_updated_by,
+  }
 }
 
 /** The code of a save refused, with nothing saved, because the verdict changed since it was loaded. */

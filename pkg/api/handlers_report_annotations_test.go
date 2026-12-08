@@ -2,13 +2,17 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -683,12 +687,13 @@ func TestNoArchiveDefaultsRegenerateOnceArchiveReadable(t *testing.T) {
 	}
 }
 
-// A run whose archive exists but cannot be read during the save: new text
-// cannot be checked against the generated text, so the save is refused as
-// retryable rather than storing generated text as the analyst's. A save
-// with no new text does not need the archive and goes through.
-func TestSaveWithUnreadableArchiveIsRetryable(t *testing.T) {
-	server, _ := narrativeRouteServer(t)
+// A run whose archive record remains but whose files cannot be read is a run
+// without archive evidence, as a read shows it: a verdict-only save never
+// needs the archive, and a commentary save that resends the no-evidence text
+// the page showed stores it empty instead of being refused. Nothing waits
+// for a repair that may never come.
+func TestSaveWithUnreadableArchiveTreatsItAsNoArchive(t *testing.T) {
+	server, report := narrativeRouteServer(t)
 	_, shown, _ := getNarrative(t, server, "profile=engineer")
 	server.runner.mu.Lock()
 	record := server.runner.archives["narrative-run"]
@@ -699,28 +704,282 @@ func TestSaveWithUnreadableArchiveIsRetryable(t *testing.T) {
 	}
 	server.archiveReadCaches().reports.deleteTest("narrative-run")
 
-	resp := putReportAnnotations(t, server, "narrative-run", "engineer", resendWithVerdict(shown, "Pass", "unreadable"))
-	if resp.Code != http.StatusServiceUnavailable || reportAnnotationsErrorBody(t, resp)["code"] != reportArchiveUnavailableCode || !strings.Contains(resp.Body.String(), "try again") || resp.Header().Get("Retry-After") == "" {
-		t.Fatalf("PUT with an unreadable archive = %d %s, want 503", resp.Code, resp.Body.String())
+	verdict := saveNarrative(t, server, "engineer", reportAnnotationsRequest{VerdictOnly: true, VerdictOverride: "Pass", VerdictExplanation: "unreadable", ExpectedVerdictUpdatedAt: shown.VerdictUpdatedAt})
+	if verdict.VerdictOverride != "Pass" || verdict.VerdictUpdatedAt == nil {
+		t.Fatalf("verdict-only save with an unreadable archive = %+v", verdict)
+	}
+	if stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer"); err != nil || stored != nil {
+		t.Fatalf("verdict-only save stored commentary %+v %v", stored, err)
+	}
+
+	// The page now shows the no-evidence text; sent back with a comment of
+	// the analyst's, it is stored empty.
+	_, broken, _ := getNarrative(t, server, "profile=engineer")
+	noEvidence := defaultReportAnnotations(nil, "narrative-run", "engineer")
+	if broken.ExecutiveNarrative != noEvidence.ExecutiveNarrative || broken.Title != noEvidence.Title {
+		t.Fatalf("unreadable archive read = %q / %q", broken.Title, broken.ExecutiveNarrative)
+	}
+	sent := resendWithVerdict(broken, broken.VerdictOverride, broken.VerdictExplanation)
+	sent.SectionComments = map[string]string{"overview": "Hand-written overview."}
+	saveNarrative(t, server, "engineer", sent)
+	stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer")
+	if err != nil || stored == nil || stored.Title != "" || stored.ExecutiveNarrative != "" || stored.SectionComments["overview"] != "Hand-written overview." {
+		t.Fatalf("stored commentary %+v %v", stored, err)
+	}
+
+	// Readable again: the generated text returns.
+	if err := os.Rename(hidden, record.ManifestPath); err != nil {
+		t.Fatal(err)
+	}
+	want := defaultReportAnnotations(report, "narrative-run", "engineer")
+	if _, ann, _ := getNarrative(t, server, "profile=engineer"); ann.ExecutiveNarrative != want.ExecutiveNarrative || ann.Title != want.Title || ann.VerdictOverride != "Pass" {
+		t.Fatalf("readable archive read = %q / %q / %q", ann.Title, ann.ExecutiveNarrative, ann.VerdictOverride)
+	}
+}
+
+// failingArchiveStore fails every archive record read, as a shared store
+// that cannot be reached does.
+type failingArchiveStore struct{ archivePersistence }
+
+func (failingArchiveStore) GetRunArchive(string) (*storage.RunArchiveRecord, error) {
+	return nil, errors.New("archive store unreachable")
+}
+
+// In HA every save reads the archive record from shared storage. A read that
+// fails is a lookup failure, retried, not an absent archive: generated text
+// the page received earlier is not frozen as the analyst's. A verdict-only
+// save needs no archive and goes through.
+func TestHAArchiveLookupFailureIsRetryable(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	_, shown, _ := getNarrative(t, server, "profile=engineer")
+	server.runner.leadership = &executionLeadership{now: time.Now}
+	server.runner.archiveStore = failingArchiveStore{server.runner.archiveStore}
+	server.archiveReadCaches().reports.deleteTest("narrative-run")
+
+	if _, ok, err := server.runner.LookupRunArchiveContext(context.Background(), "narrative-run"); ok || err == nil || !isTransientArchiveError(err) {
+		t.Fatalf("lookup with a failing store = %v %v, want a transient error", ok, err)
+	}
+	sent := resendWithVerdict(shown, "", "")
+	sent.SectionComments = map[string]string{"overview": "Hand-written overview.", "performance": shown.SectionComments["performance"]}
+	resp := putReportAnnotations(t, server, "narrative-run", "engineer", sent)
+	if resp.Code != http.StatusServiceUnavailable || reportAnnotationsErrorBody(t, resp)["code"] != reportArchiveUnavailableCode || resp.Header().Get("Retry-After") == "" {
+		t.Fatalf("PUT with a failed archive lookup = %d %s, want 503", resp.Code, resp.Body.String())
 	}
 	if stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer"); err != nil || stored != nil {
 		t.Fatalf("refused save stored commentary %+v %v", stored, err)
 	}
-	if got := getReportAnnotations(t, server, "narrative-run", "engineer"); got.VerdictOverride != "" {
-		t.Fatalf("refused save stored the verdict %q", got.VerdictOverride)
+	verdict := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, "narrative-run", "engineer", reportAnnotationsRequest{VerdictOnly: true, VerdictOverride: "Fail", VerdictExplanation: "lookup down"}))
+	if verdict.VerdictOverride != "Fail" {
+		t.Fatalf("verdict-only save during a failed lookup = %+v", verdict)
 	}
-	if ok := putReportAnnotations(t, server, "narrative-run", "engineer", reportAnnotationsRequest{VerdictOverride: "Pass", VerdictExplanation: "no new text"}); ok.Code != http.StatusOK {
-		t.Fatalf("PUT without new text = %d %s", ok.Code, ok.Body.String())
-	}
+}
 
-	if err := os.Rename(hidden, record.ManifestPath); err != nil {
+func TestTransientArchiveErrorClassification(t *testing.T) {
+	transient := []error{
+		context.DeadlineExceeded,
+		context.Canceled,
+		fmt.Errorf("wait to materialize archive %q: %w", "run", context.DeadlineExceeded),
+		fmt.Errorf("admit archive %q reader: %w", "run", context.Canceled),
+		markRunArchiveLookupTransient(errors.New("database is locked")),
+		&net.OpError{Op: "dial", Err: errors.New("connection refused")},
+	}
+	for _, err := range transient {
+		if !isTransientArchiveError(err) {
+			t.Errorf("%v: want transient", err)
+		}
+	}
+	permanent := []error{
+		nil,
+		os.ErrNotExist,
+		fmt.Errorf("open manifest: %w", os.ErrNotExist),
+		fmt.Errorf("load manifest: %w", &os.PathError{Op: "open", Path: "manifest.json", Err: syscall.ENOENT}),
+		errors.New("archive backend is missing or unsupported"),
+		errors.New("archive materialization bound 10 exceeds active reader budget 5"),
+		fmt.Errorf("decode report evidence: %w", errors.New("unexpected EOF")),
+	}
+	for _, err := range permanent {
+		if isTransientArchiveError(err) {
+			t.Errorf("%v: want permanent", err)
+		}
+		if transientArchiveErrorOrNil(err) != nil {
+			t.Errorf("%v: permanent error not reported as no archive", err)
+		}
+	}
+}
+
+// reportAuditEvents lists the commentary update events recorded so far.
+func reportAuditEvents(t *testing.T, store storage.Store) []*storage.AuditEvent {
+	t.Helper()
+	events, err := store.ListAuditEvents(storage.AuditEventFilter{Action: "report.annotations.update", Limit: 100})
+	if err != nil {
 		t.Fatal(err)
 	}
-	retried := resendWithVerdict(shown, "Pass", "no new text")
-	retried.ExpectedVerdictUpdatedAt = nil
-	saveNarrative(t, server, "engineer", retried)
-	if stored, err := loadReportAnnotations(server.store, "narrative-run", "engineer"); err != nil || stored != nil {
-		t.Fatalf("retried save of generated text stored commentary %+v %v", stored, err)
+	return events
+}
+
+// A verdict-only save sets the run's verdict and nothing else: the
+// commentary row, its revision and the archive report are untouched, a
+// stale verdict revision is refused with verdict_conflict, and the change is
+// audited (an unchanged verdict is not).
+func TestVerdictOnlySaveLeavesCommentaryAlone(t *testing.T) {
+	server, _ := narrativeRouteServer(t)
+	first := saveNarrative(t, server, "engineer", reportAnnotationsRequest{Title: "Hand title", ExecutiveNarrative: "Hand narrative.", NarrativePopulation: "transaction", SectionComments: map[string]string{"overview": "Hand overview."}})
+	records, err := reportRecordStore(server.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBefore, err := records.GetRunReportAnnotations("narrative-run", "engineer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.archiveReadCaches().reports.deleteTest("narrative-run")
+	auditBefore := len(reportAuditEvents(t, server.store))
+
+	// The commentary fields and revision sent are ignored, however stale.
+	req := reportAnnotationsRequest{
+		VerdictOnly: true, VerdictOverride: "Conditional Pass", VerdictExplanation: " transient breach ",
+		ExpectedUpdatedAt: first.UpdatedAt.Add(-time.Hour), Title: "Not this", ExecutiveNarrative: "Nor this.",
+		SectionComments: map[string]string{"overview": "Nor this."},
+	}
+	saved := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, "narrative-run", "engineer", req))
+	if saved.VerdictOverride != "Conditional Pass" || saved.VerdictExplanation != "transient breach" || saved.VerdictUpdatedAt == nil || saved.VerdictProfile != "engineer" {
+		t.Fatalf("verdict-only response verdict = %+v", saved)
+	}
+	if !saved.UpdatedAt.Equal(first.UpdatedAt) || saved.Title != "Hand title" || saved.SectionComments["overview"] != "Hand overview." {
+		t.Fatalf("verdict-only response commentary = %+v, want the stored row", saved)
+	}
+	if rawAfter, err := records.GetRunReportAnnotations("narrative-run", "engineer"); err != nil || rawAfter != rawBefore {
+		t.Fatalf("verdict-only save rewrote the commentary row (%v)", err)
+	}
+	if built := cachedReportCount(server); built != 0 {
+		t.Fatalf("verdict-only save built %d archive reports", built)
+	}
+	events := reportAuditEvents(t, server.store)
+	if len(events) != auditBefore+1 || events[0].Details["verdict_changed"] != true || events[0].Details["commentary_changed"] != false || events[0].Details["verdict_only"] != true {
+		t.Fatalf("audit after a verdict-only save = %d events, latest %+v", len(events), events[0].Details)
+	}
+
+	// The same verdict again: nothing written, nothing audited.
+	req.ExpectedVerdictUpdatedAt = saved.VerdictUpdatedAt
+	again := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, "narrative-run", "engineer", req))
+	if !again.VerdictUpdatedAt.Equal(*saved.VerdictUpdatedAt) || len(reportAuditEvents(t, server.store)) != auditBefore+1 {
+		t.Fatalf("unchanged verdict-only save moved the verdict or was audited: %+v", again)
+	}
+
+	// A stale verdict revision: verdict_conflict, nothing saved.
+	stale := saved.VerdictUpdatedAt.Add(-time.Minute)
+	resp := putReportAnnotations(t, server, "narrative-run", "executive", reportAnnotationsRequest{VerdictOnly: true, VerdictOverride: "Fail", ExpectedVerdictUpdatedAt: &stale})
+	if resp.Code != http.StatusConflict || reportAnnotationsErrorBody(t, resp)["code"] != reportVerdictConflictCode {
+		t.Fatalf("stale verdict-only save = %d %s, want 409 verdict_conflict", resp.Code, resp.Body.String())
+	}
+	if got := getReportAnnotations(t, server, "narrative-run", "engineer"); got.VerdictOverride != "Conditional Pass" {
+		t.Fatalf("stale verdict-only save changed the verdict to %q", got.VerdictOverride)
+	}
+	if stored, err := loadReportAnnotations(server.store, "narrative-run", "executive"); err != nil || stored != nil {
+		t.Fatalf("verdict-only save created a commentary row %+v %v", stored, err)
+	}
+}
+
+// A verdict-only save that loses the compare-and-swap wrote nothing and
+// says so.
+func TestVerdictOnlySaveRaceIsVerdictConflict(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	raceID := "report-annotations-verdict-only-race"
+	if err := store.SaveTest(&storage.TestRecord{ID: raceID, ProjectID: storage.DefaultProjectID, Name: "Race Run", Status: "COMPLETE", StartTime: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	raceServer := NewServer(ServerConfig{Store: verdictRaceStore{store}})
+	raceServer.runner.mu.Lock()
+	raceServer.runner.tests[raceID] = &ManagedTest{ID: raceID, Name: "Race Run", Status: "COMPLETE"}
+	raceServer.runner.mu.Unlock()
+	resp := putReportAnnotations(t, raceServer, raceID, "engineer", reportAnnotationsRequest{VerdictOnly: true, VerdictOverride: "Fail"})
+	if body := reportAnnotationsErrorBody(t, resp); resp.Code != http.StatusConflict || body["code"] != reportVerdictConflictCode || strings.Contains(body["error"], "commentary was saved") {
+		t.Fatalf("raced verdict-only save = %d %#v", resp.Code, body)
+	}
+	if events := reportAuditEvents(t, store); len(events) != 0 {
+		t.Fatalf("raced verdict-only save recorded %d audit events", len(events))
+	}
+}
+
+// verdictWriteErrorStore fails every verdict write.
+type verdictWriteErrorStore struct {
+	*storage.SQLiteStore
+}
+
+func (verdictWriteErrorStore) CompareAndSwapRunReportVerdict(storage.RunReportRecord, string) (bool, error) {
+	return false, errors.New("verdict write failed")
+}
+
+// A verdict write that fails claims the commentary was saved only when it
+// was, and a commentary written ahead of a refused or failed verdict is
+// audited.
+func TestVerdictWriteFailureReportsWhatWasSaved(t *testing.T) {
+	newServer := func(wrap func(*storage.SQLiteStore) storage.Store) (*Server, *storage.SQLiteStore, string) {
+		store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		id := "report-annotations-verdict-write"
+		if err := store.SaveTest(&storage.TestRecord{ID: id, ProjectID: storage.DefaultProjectID, Name: "Run", Status: "COMPLETE", StartTime: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		server := NewServer(ServerConfig{Store: wrap(store)})
+		server.runner.mu.Lock()
+		server.runner.tests[id] = &ManagedTest{ID: id, Name: "Run", Status: "COMPLETE"}
+		server.runner.mu.Unlock()
+		return server, store, id
+	}
+
+	server, store, id := newServer(func(s *storage.SQLiteStore) storage.Store { return verdictWriteErrorStore{s} })
+	loaded := getReportAnnotations(t, server, id, "engineer")
+	resp := putReportAnnotations(t, server, id, "engineer", resendWithVerdict(loaded, "Fail", "unchanged commentary"))
+	if resp.Code != http.StatusInternalServerError || strings.Contains(resp.Body.String(), "commentary was saved") {
+		t.Fatalf("failed verdict write, nothing else = %d %s", resp.Code, resp.Body.String())
+	}
+	if events := reportAuditEvents(t, store); len(events) != 0 {
+		t.Fatalf("nothing saved, %d audit events", len(events))
+	}
+	resp = putReportAnnotations(t, server, id, "engineer", reportAnnotationsRequest{Title: "Edited", VerdictOverride: "Fail"})
+	if resp.Code != http.StatusInternalServerError {
+		t.Fatalf("failed verdict write after a commentary write = %d %s", resp.Code, resp.Body.String())
+	}
+	if stored, err := loadReportAnnotations(store, id, "engineer"); err != nil || stored == nil || stored.Title != "Edited" {
+		t.Fatalf("commentary ahead of a failed verdict write = %+v %v", stored, err)
+	}
+	if events := reportAuditEvents(t, store); len(events) != 1 || events[0].Details["commentary_changed"] != true || events[0].Details["verdict_changed"] != false {
+		t.Fatalf("commentary written ahead of a failed verdict: %d audit events", len(events))
+	}
+
+	race, raceStore, raceID := newServer(func(s *storage.SQLiteStore) storage.Store { return verdictRaceStore{s} })
+	resp = putReportAnnotations(t, race, raceID, "engineer", reportAnnotationsRequest{Title: "Edited", VerdictOverride: "Fail"})
+	if resp.Code != http.StatusConflict || reportAnnotationsErrorBody(t, resp)["code"] != reportVerdictConflictCommentarySavedCode {
+		t.Fatalf("raced verdict after a commentary write = %d %s", resp.Code, resp.Body.String())
+	}
+	if events := reportAuditEvents(t, raceStore); len(events) != 1 || events[0].Details["commentary_changed"] != true || events[0].Details["verdict_changed"] != false {
+		t.Fatalf("commentary written ahead of a raced verdict: %d audit events", len(events))
+	}
+}
+
+// The "Not provided" placeholder is an empty comment to a read: a save of it
+// is refused rather than reported saved.
+func TestReportAnnotationsRejectNotProvidedPlaceholder(t *testing.T) {
+	server, testID := newReportAnnotationsTestServer(t)
+	resp := putReportAnnotations(t, server, testID, "engineer", reportAnnotationsRequest{SectionComments: map[string]string{"overview": " Not provided "}})
+	if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "placeholder") {
+		t.Fatalf("placeholder comment = %d %s, want 400", resp.Code, resp.Body.String())
+	}
+	// Whitespace around a comment is trimmed in the response, as stored.
+	saved := decodeReportAnnotationsPut(t, putReportAnnotations(t, server, testID, "engineer", reportAnnotationsRequest{SectionComments: map[string]string{"overview": "  Hand overview.  "}}))
+	if saved.SectionComments["overview"] != "Hand overview." {
+		t.Fatalf("response comment %q, want it trimmed", saved.SectionComments["overview"])
+	}
+	if got := getReportAnnotations(t, server, testID, "engineer"); got.SectionComments["overview"] != "Hand overview." {
+		t.Fatalf("stored comment %q", got.SectionComments["overview"])
 	}
 }
 

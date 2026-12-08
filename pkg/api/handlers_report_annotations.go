@@ -37,6 +37,14 @@ type reportAnnotationsRequest struct {
 	// the analyst was reading while writing the narrative. Omitted by older
 	// clients, whose narrative was edited from the run's default population.
 	NarrativePopulation string `json:"narrative_population,omitempty"`
+	// VerdictOnly sets the run's analyst verdict (verdict_override,
+	// verdict_explanation, checked against expected_verdict_updated_at) and
+	// nothing else: the audience's commentary fields and expected_updated_at
+	// are ignored, the commentary row is left alone and the archive report is
+	// not built. The response's commentary is as stored, without generated
+	// text seeded into empty fields; a client keeps its own commentary and
+	// takes the verdict fields.
+	VerdictOnly bool `json:"verdict_only,omitempty"`
 }
 
 // The codes of the two verdict refusals of a commentary save, so a client
@@ -50,8 +58,9 @@ const (
 	// the verdict changed at the same time and was not.
 	reportVerdictConflictCommentarySavedCode = "verdict_conflict_commentary_saved"
 	// reportArchiveUnavailableCode (503): nothing was saved; the run's
-	// archive could not be read to tell generated text from the analyst's.
-	// Retryable.
+	// archive could not be read just now (a timeout, a wait or a failed store
+	// read) to tell generated text from the analyst's. Retryable. An archive
+	// that cannot be read at all counts as no archive and is no refusal.
 	reportArchiveUnavailableCode = "report_archive_unavailable"
 )
 
@@ -108,6 +117,10 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	if req.SectionComments == nil {
 		req.SectionComments = map[string]string{}
 	}
+	if req.VerdictOnly {
+		s.saveReportVerdictOnly(w, r, testID, profile, &req)
+		return
+	}
 	if err := validateReportAnnotationsRequest(profile, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -120,14 +133,18 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	}
 	verdictOverride := strings.TrimSpace(req.VerdictOverride)
 	verdictExplanation := strings.TrimSpace(req.VerdictExplanation)
-	verdictChanged := currentVerdict == nil && (verdictOverride != "" || verdictExplanation != "") ||
-		currentVerdict != nil && (currentVerdict.VerdictOverride != verdictOverride || currentVerdict.VerdictExplanation != verdictExplanation)
-	if verdictChanged && currentVerdict != nil && req.ExpectedVerdictUpdatedAt != nil && !currentVerdict.UpdatedAt.Equal(*req.ExpectedVerdictUpdatedAt) {
-		writeJSON(w, http.StatusConflict, map[string]string{
-			"error": "the analyst verdict was changed from another report audience since it was loaded; reload the latest revision before saving",
-			"code":  reportVerdictConflictCode,
-		})
+	verdictChanged := reportVerdictChanged(currentVerdict, verdictOverride, verdictExplanation)
+	if verdictChanged && reportVerdictStale(currentVerdict, req.ExpectedVerdictUpdatedAt) {
+		writeReportVerdictConflict(w, "the analyst verdict was changed from another report audience since it was loaded; reload the latest revision before saving")
 		return
+	}
+	recordUpdate := func(verdictWritten, commentaryWritten bool) {
+		projectID, _, _ := resolveTestProjectID(r, s.store)
+		s.recordAuditEvent(r, "report.annotations.update", "success", "test", testID, projectID, map[string]any{
+			"profile":            profile,
+			"verdict_changed":    verdictWritten,
+			"commentary_changed": commentaryWritten,
+		})
 	}
 
 	previous, err := loadReportAnnotations(s.store, testID, profile)
@@ -138,9 +155,10 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	// Text already stored stays as stored. Text new to the row that is
 	// generated text sent back unedited is stored empty, so it keeps
 	// regenerating for whichever population a page later asks for. The
-	// archive report is built only when new text needs that comparison.
-	// The text a read seeds without archive evidence is generated text too,
-	// so it is never frozen into a row that later exports show.
+	// text a read seeds without archive evidence is generated text too, so
+	// it is never frozen into a row that later exports show; it is known
+	// without the archive. The archive report is built only when other new
+	// text needs the comparison.
 	narrative := strings.TrimSpace(req.ExecutiveNarrative)
 	unchangedNarrative := previous != nil && narrative != "" && strings.TrimSpace(previous.ExecutiveNarrative) == narrative
 	newComment := func(id, text string) bool {
@@ -149,30 +167,32 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	}
 	title := strings.TrimSpace(req.Title)
 	newTitle := title != "" && (previous == nil || strings.TrimSpace(previous.Title) != title)
-	needsReport := narrative != "" && !unchangedNarrative || newTitle
+	generated := []*ReportAnnotations{defaultReportAnnotations(nil, testID, profile)}
+	needsReport := narrative != "" && !unchangedNarrative && matchGeneratedNarrative(narrative, generated) == nil ||
+		newTitle && !isGeneratedReportTitle(title, generated)
 	for id, text := range req.SectionComments {
-		needsReport = needsReport || newComment(id, text)
+		needsReport = needsReport || newComment(id, text) && !isGeneratedSectionComment(id, text, generated)
 	}
 	var report *RunArchiveReport
-	generated := []*ReportAnnotations{defaultReportAnnotations(nil, testID, profile)}
 	if needsReport {
-		var hasArchive bool
-		report, hasArchive = s.loadRunArchiveReport(r.Context(), testID)
-		switch {
-		case report != nil:
-			generated = append(generated, generatedReportAnnotations(report, testID, profile)...)
-		case hasArchive:
-			// The run has an archive that could not be read just now. The
-			// text sent may be its generated text, which must not be stored
-			// as the analyst's, so nothing is saved and the save can be
-			// retried. The message is fixed text (no internal detail), so it
-			// is sent as is rather than through writeError's 5xx redaction.
+		report, err = s.loadRunArchiveReport(r.Context(), testID)
+		if err != nil {
+			// The run's archive could not be read just now. The text sent
+			// may be its generated text, which must not be stored as the
+			// analyst's, so nothing is saved and the save can be retried. An
+			// archive that cannot be read at all is no archive (nil error):
+			// the page showed the no-evidence text, matched above. The
+			// message is fixed text (no internal detail), so it is sent as
+			// is rather than through writeError's 5xx redaction.
 			w.Header().Set("Retry-After", "5")
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 				"error": "the run's archived report could not be read to check the commentary against its generated text; nothing was saved, try again shortly",
 				"code":  reportArchiveUnavailableCode,
 			})
 			return
+		}
+		if report != nil {
+			generated = append(generated, generatedReportAnnotations(report, testID, profile)...)
 		}
 	}
 	var generatedNarrative *ReportAnnotations
@@ -194,8 +214,12 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 		// generated for the run's default population.
 		narrativePopulation = firstNonEmpty(strings.TrimSpace(req.NarrativePopulation), reportDefaultPopulation(report))
 	}
+	// Comments are stored and shown trimmed, as a read compares them.
 	storedComments := make(map[string]string, len(req.SectionComments))
+	shownComments := make(map[string]string, len(req.SectionComments))
 	for id, text := range req.SectionComments {
+		text = strings.TrimSpace(text)
+		shownComments[id] = text
 		if newComment(id, text) && isGeneratedSectionComment(id, text, generated) {
 			text = ""
 		}
@@ -278,7 +302,7 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	if generatedNarrative != nil {
 		ann.ExecutiveNarrative, ann.NarrativePopulation = narrative, generatedNarrative.NarrativePopulation
 	}
-	ann.SectionComments = req.SectionComments
+	ann.SectionComments = shownComments
 	ann.Title = title
 
 	if verdictChanged {
@@ -295,18 +319,22 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "report commentary was saved but the analyst verdict was not: "+err.Error())
+			if commentaryChanged {
+				// The commentary written stays written: that is an update.
+				recordUpdate(false, true)
+				writeError(w, http.StatusInternalServerError, "report commentary was saved but the analyst verdict was not: "+err.Error())
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to save the analyst verdict; nothing was saved: "+err.Error())
 			return
 		}
 		if !saved && !commentaryChanged {
 			// Nothing was written: the commentary was already as sent.
-			writeJSON(w, http.StatusConflict, map[string]string{
-				"error": "the analyst verdict was changed from another report audience at the same time; nothing was saved, reload the latest revision before saving",
-				"code":  reportVerdictConflictCode,
-			})
+			writeReportVerdictConflict(w, "the analyst verdict was changed from another report audience at the same time; nothing was saved, reload the latest revision before saving")
 			return
 		}
 		if !saved {
+			recordUpdate(false, true)
 			writeJSON(w, http.StatusConflict, map[string]string{
 				"error": "report commentary was saved, but the analyst verdict changed from another report audience at the same time; reload and set the verdict again",
 				"code":  reportVerdictConflictCommentarySavedCode,
@@ -319,17 +347,103 @@ func (s *Server) handleSaveReportAnnotations(w http.ResponseWriter, r *http.Requ
 	// A save that changed nothing (the editor resent what is stored) is not
 	// an update and records no event.
 	if verdictChanged || commentaryChanged {
-		projectID, _, _ := resolveTestProjectID(r, s.store)
-		s.recordAuditEvent(r, "report.annotations.update", "success", "test", testID, projectID, map[string]any{
-			"profile":            profile,
-			"verdict_changed":    verdictChanged,
-			"commentary_changed": commentaryChanged,
-		})
+		recordUpdate(verdictChanged, commentaryChanged)
 	}
 
 	writeJSON(w, http.StatusOK, reportAnnotationsResponse{
 		Annotations: ann,
 		Sections:    reportCommentarySectionOrder(profile),
+	})
+}
+
+// saveReportVerdictOnly sets the run's analyst verdict alone (verdict_only):
+// it never compares, writes or rebuilds the audience's commentary, so it
+// needs no archive and cannot conflict with a commentary revision. The
+// verdict is checked against expected_verdict_updated_at and written by
+// compare-and-swap, as in a combined save.
+func (s *Server) saveReportVerdictOnly(w http.ResponseWriter, r *http.Request, testID, profile string, req *reportAnnotationsRequest) {
+	if err := validateReportVerdict(req.VerdictOverride, req.VerdictExplanation); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	current, currentRaw, err := loadRunReportVerdictRecord(s.store, testID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load report verdict: "+err.Error())
+		return
+	}
+	override, explanation := strings.TrimSpace(req.VerdictOverride), strings.TrimSpace(req.VerdictExplanation)
+	if reportVerdictChanged(current, override, explanation) {
+		if reportVerdictStale(current, req.ExpectedVerdictUpdatedAt) {
+			writeReportVerdictConflict(w, "the analyst verdict was changed from another report audience since it was loaded; reload the latest revision before saving")
+			return
+		}
+		_, actorSubject, actorDisplay := s.resolveAuditActor(r)
+		next := runReportVerdict{
+			VerdictOverride:    override,
+			VerdictExplanation: explanation,
+			Profile:            profile,
+			UpdatedAt:          time.Now().UTC(),
+			UpdatedBy:          firstNonEmpty(actorDisplay, actorSubject),
+		}
+		saved, err := saveRunReportVerdictIfUnchanged(s.store, testID, next, currentRaw)
+		if errors.Is(err, storage.ErrRunReportRunMissing) {
+			writeError(w, http.StatusNotFound, "test not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to save the analyst verdict: "+err.Error())
+			return
+		}
+		if !saved {
+			writeReportVerdictConflict(w, "the analyst verdict was changed from another report audience at the same time; nothing was saved, reload the latest revision before saving")
+			return
+		}
+		current = &next
+		projectID, _, _ := resolveTestProjectID(r, s.store)
+		s.recordAuditEvent(r, "report.annotations.update", "success", "test", testID, projectID, map[string]any{
+			"profile":            profile,
+			"verdict_changed":    true,
+			"commentary_changed": false,
+			"verdict_only":       true,
+		})
+	}
+	// The response carries the audience's commentary as stored, in the shape
+	// clients read. The verdict is what this request is about, so a
+	// commentary row that cannot be read does not fail it.
+	ann, err := loadReportAnnotations(s.store, testID, profile)
+	if err != nil || ann == nil {
+		ann = &ReportAnnotations{SectionComments: map[string]string{}}
+	}
+	ann.TestID, ann.Profile = testID, profile
+	applyRunReportVerdict(ann, current)
+	writeJSON(w, http.StatusOK, reportAnnotationsResponse{
+		Annotations: ann,
+		Sections:    reportCommentarySectionOrder(profile),
+	})
+}
+
+// reportVerdictChanged reports whether a (trimmed) verdict differs from the
+// run's stored one; nil is no verdict.
+func reportVerdictChanged(current *runReportVerdict, override, explanation string) bool {
+	if current == nil {
+		return override != "" || explanation != ""
+	}
+	return current.VerdictOverride != override || current.VerdictExplanation != explanation
+}
+
+// reportVerdictStale reports whether the stored verdict moved past the
+// revision a request expects. A request that names none is not checked here
+// (the compare-and-swap still is).
+func reportVerdictStale(current *runReportVerdict, expected *time.Time) bool {
+	return current != nil && expected != nil && !current.UpdatedAt.Equal(*expected)
+}
+
+// writeReportVerdictConflict refuses a save, with nothing written, because
+// the run's verdict changed.
+func writeReportVerdictConflict(w http.ResponseWriter, message string) {
+	writeJSON(w, http.StatusConflict, map[string]string{
+		"error": message,
+		"code":  reportVerdictConflictCode,
 	})
 }
 
@@ -341,23 +455,25 @@ func (s *Server) tryBuildRunArchiveReport(ctx context.Context, testID string) *R
 	return report
 }
 
-// loadRunArchiveReport returns the archived report for a test (nil when it
-// cannot be built) and whether the run has an archive record that is
-// available: a nil report for such a run is a failure to build it, worth
-// retrying, not an absent archive.
-func (s *Server) loadRunArchiveReport(ctx context.Context, testID string) (*RunArchiveReport, bool) {
-	record, ok := s.runner.GetRunArchiveContext(ctx, testID)
-	if !ok {
-		return nil, false
+// loadRunArchiveReport returns the archived report for a test. A run with no
+// archive, or one whose archive cannot be read at all (files missing or
+// corrupt, an unsupported backend, over the materialization budget, evidence
+// that does not decode), has no report and no error, as a read shows it. An
+// error is a failure that may pass when retried (isTransientArchiveError):
+// a timeout, a wait to reserve or admit the archive, or a failed store read.
+func (s *Server) loadRunArchiveReport(ctx context.Context, testID string) (*RunArchiveReport, error) {
+	record, ok, err := s.runner.LookupRunArchiveContext(ctx, testID)
+	if err != nil || !ok {
+		return nil, transientArchiveErrorOrNil(err)
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {
-		return nil, true
+		return nil, transientArchiveErrorOrNil(err)
 	}
 	defer lease.Release()
 	report, err := s.archiveReadCaches().cachedRunArchiveReport(record)
 	if err != nil {
-		return nil, true
+		return nil, transientArchiveErrorOrNil(err)
 	}
-	return report, true
+	return report, nil
 }

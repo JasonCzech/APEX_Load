@@ -31,6 +31,7 @@ const stored = (profile: string, title: string) => ({
 const api = vi.hoisted(() => ({
   getTestReportAnnotations: vi.fn(),
   saveTestReportAnnotations: vi.fn(),
+  saveTestReportVerdict: vi.fn(),
   listTestNotes: vi.fn(),
 }))
 vi.mock('../../../hooks/useApi', () => ({ useApi: () => api }))
@@ -64,6 +65,11 @@ describe('useReportCommentary', () => {
     root = createRoot(container)
     api.getTestReportAnnotations.mockReset().mockImplementation(async (_id: string, profile: string) => stored(profile, `${profile} title`))
     api.saveTestReportAnnotations.mockReset().mockImplementation(async (_id: string, profile: string, input: { title: string }) => ({ ...stored(profile, input.title), sections: undefined }))
+    // A verdict-only save answers with the commentary as stored (an empty title here) and the new verdict.
+    api.saveTestReportVerdict.mockReset().mockImplementation(async (_id: string, profile: string, input: { verdict_override: string; verdict_explanation: string }) => {
+      const base = stored(profile, '')
+      return { ...base, annotations: { ...base.annotations, verdict_override: input.verdict_override, verdict_explanation: input.verdict_explanation, verdict_updated_at: 'verdict-rev-2' } }
+    })
     api.listTestNotes.mockReset().mockResolvedValue({ notes: [] })
     onSwitchSave.mockReset()
     onSaved.mockReset()
@@ -405,5 +411,77 @@ describe('useReportCommentary', () => {
       expect(api.saveTestReportAnnotations).toHaveBeenCalledTimes(2)
       expect(api.saveTestReportAnnotations.mock.calls[1][2]).toMatchObject({ expected_updated_at: 'executive-rev-2' })
     })
+  })
+
+  describe('a save that changes only the assessment', () => {
+    it('sends the verdict alone and keeps the commentary as loaded', async () => {
+      await render('executive')
+      await act(async () => state.update({ verdict_override: 'Pass', verdict_explanation: ' Signed off. ' }))
+      let result!: Promise<boolean>
+      await act(async () => { result = state.save() })
+      await tick()
+      await expect(result).resolves.toBe(true)
+      expect(api.saveTestReportAnnotations).not.toHaveBeenCalled()
+      expect(api.saveTestReportVerdict).toHaveBeenCalledWith('run-1', 'executive', { verdict_override: 'Pass', verdict_explanation: 'Signed off.', expected_verdict_updated_at: 'verdict-rev-1' })
+      expect(state.value).toMatchObject({ title: 'executive title', verdict_override: 'Pass', verdict_explanation: 'Signed off.' })
+      expect(onSaved.mock.calls[0][0]).toMatchObject({ title: 'executive title', updated_at: 'executive-rev-1', verdict_updated_at: 'verdict-rev-2' })
+      expect(state.dirty).toBe(false)
+      expect(state.status).toBe('Analyst assessment saved.')
+
+      // The next commentary save expects the verdict revision just saved and the commentary revision loaded.
+      await act(async () => state.update({ title: 'Executive edits' }))
+      await act(async () => { await state.save() })
+      expect(api.saveTestReportAnnotations.mock.calls[0][2]).toMatchObject({ title: 'Executive edits', verdict_override: 'Pass', expected_updated_at: 'executive-rev-1', expected_verdict_updated_at: 'verdict-rev-2' })
+    })
+
+    it('sends the combined save when the commentary changed too', async () => {
+      await render('executive')
+      await act(async () => state.update({ title: 'Executive edits', verdict_override: 'Fail' }))
+      await act(async () => { await state.save() })
+      expect(api.saveTestReportVerdict).not.toHaveBeenCalled()
+      expect(api.saveTestReportAnnotations.mock.calls[0][2]).toMatchObject({ title: 'Executive edits', verdict_override: 'Fail' })
+    })
+
+    it('reports a verdict changed elsewhere as a conflict, keeping the edit', async () => {
+      await render('executive')
+      await act(async () => state.update({ verdict_override: 'Fail' }))
+      const message = 'the analyst verdict was changed from another report audience since it was loaded; reload the latest revision before saving'
+      api.saveTestReportVerdict.mockRejectedValueOnce(new ApiError(message, 409, { error: message, code: 'verdict_conflict' }))
+      let result!: Promise<boolean>
+      await act(async () => { result = state.save() })
+      await tick()
+      await expect(result).resolves.toBe(false)
+      expect(api.saveTestReportVerdict).toHaveBeenCalledTimes(1)
+      expect(api.getTestReportAnnotations).toHaveBeenCalledTimes(1)
+      expect(state.conflict).toBe(true)
+      expect(state.error).toContain('analyst assessment was changed elsewhere')
+      expect(state.value.verdict_override).toBe('Fail')
+    })
+  })
+
+  it('reloads only after a save in flight lands, so the reload shows the revision that save wrote', async () => {
+    let finish: () => void = () => undefined
+    api.saveTestReportAnnotations.mockImplementationOnce((_id: string, profile: string, input: { title: string }) => new Promise(resolve => {
+      finish = () => resolve({ ...stored(profile, input.title), annotations: { ...stored(profile, input.title).annotations, updated_at: `${profile}-rev-2` } })
+    }))
+    await render('executive')
+    await act(async () => state.update({ title: 'Executive edits' }))
+    let saving!: Promise<boolean>
+    await act(async () => { saving = state.save() })
+    let reloading!: Promise<void>
+    await act(async () => { reloading = state.reload() })
+    // Not read while the save is in flight: that read could predate the save's write.
+    expect(api.getTestReportAnnotations).toHaveBeenCalledTimes(1)
+    api.getTestReportAnnotations.mockResolvedValueOnce({ ...stored('executive', 'Executive edits'), annotations: { ...stored('executive', 'Executive edits').annotations, updated_at: 'executive-rev-2' } })
+    await act(async () => {
+      finish()
+      await saving
+      await reloading
+    })
+    expect(api.getTestReportAnnotations).toHaveBeenCalledTimes(2)
+    expect(state.conflict).toBe(false)
+    await act(async () => state.update({ title: 'Executive edits, again' }))
+    await act(async () => { await expect(state.save()).resolves.toBe(true) })
+    expect(api.saveTestReportAnnotations.mock.calls[1][2]).toMatchObject({ expected_updated_at: 'executive-rev-2' })
   })
 })

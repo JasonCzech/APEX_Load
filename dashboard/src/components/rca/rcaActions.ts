@@ -43,6 +43,9 @@ export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment
 // finding names its hypothesis and analysis in its root cause.
 const sameFinding = (a: ReportFinding, b: ReportFinding) => a.title === b.title && a.root_cause === b.root_cause
 
+/** What a finding save refused with 503 (report_archive_unavailable) says. */
+export const REPORT_ARCHIVE_UNAVAILABLE_MESSAGE = 'The finding was not added: the run\'s archived report could not be read just now. Try again shortly.'
+
 // appendReportFinding adds a finding to a report audience's annotations,
 // keeping every other annotation as it stands; a concurrent save is read
 // again and retried, at most three times. A save the server kept before it
@@ -70,6 +73,9 @@ export async function appendReportFinding(testId: string, lens: string, finding:
       return (await request<ReportAnnotationsResponse>(path, { method: 'PUT', body: JSON.stringify(body) })).annotations
     } catch (error: unknown) {
       const status = (error as { status?: number })?.status
+      // The run's archive could not be read just now to tell the report's
+      // generated text from the analyst's: nothing was saved.
+      if (status === 503) throw new Error(REPORT_ARCHIVE_UNAVAILABLE_MESSAGE)
       if (status !== 409 || attempt >= 2) throw error
       latest = (await request<ReportAnnotationsResponse>(path)).annotations
     }

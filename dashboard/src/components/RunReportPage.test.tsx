@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => ({
     getTestArchiveReport: vi.fn(),
     getTestArchiveAnalysis: vi.fn(),
     saveTestReportAnnotations: vi.fn(),
+    saveTestReportVerdict: vi.fn(),
     pinComparisonBaseline: vi.fn(),
     downloadTestReport: vi.fn(),
     downloadTestReportFormat: vi.fn(),
@@ -268,7 +269,7 @@ describe('RunReportPage', () => {
       },
       sections: [],
     })
-    mocks.api.saveTestReportAnnotations.mockResolvedValue({
+    mocks.api.saveTestReportVerdict.mockResolvedValue({
       annotations: {
         test_id: 'run-1',
         profile: 'executive',
@@ -1182,7 +1183,7 @@ describe('RunReportPage', () => {
 
     expect(buttonByText(document.body, 'Save verdict')?.disabled).toBe(true)
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('annotations unavailable')
-    expect(mocks.api.saveTestReportAnnotations).not.toHaveBeenCalled()
+    expect(mocks.api.saveTestReportVerdict).not.toHaveBeenCalled()
   })
 
   it('preserves a verdict draft across a slow annotation load and guards lens changes', async () => {
@@ -1288,8 +1289,8 @@ describe('RunReportPage', () => {
       },
       sections: [],
     }))
-    let resolveSave: ((value: Awaited<ReturnType<typeof mocks.api.saveTestReportAnnotations>>) => void) | undefined
-    mocks.api.saveTestReportAnnotations.mockReturnValue(new Promise(resolve => { resolveSave = resolve }))
+    let resolveSave: ((value: Awaited<ReturnType<typeof mocks.api.saveTestReportVerdict>>) => void) | undefined
+    mocks.api.saveTestReportVerdict.mockReturnValue(new Promise(resolve => { resolveSave = resolve }))
     const render = (initialLens: 'executive' | 'engineer') => (
       <NavigationGuardProvider>
         <RunReportPage
@@ -1341,8 +1342,8 @@ describe('RunReportPage', () => {
     mocks.archiveModel.archiveReport = {
       verdict: { status: 'Pass', failed: false, conditional: false, explanation: 'Automated verdict' },
     } as RunArchiveReport
-    let resolveSave: ((value: Awaited<ReturnType<typeof mocks.api.saveTestReportAnnotations>>) => void) | undefined
-    mocks.api.saveTestReportAnnotations.mockReturnValue(new Promise(resolve => { resolveSave = resolve }))
+    let resolveSave: ((value: Awaited<ReturnType<typeof mocks.api.saveTestReportVerdict>>) => void) | undefined
+    mocks.api.saveTestReportVerdict.mockReturnValue(new Promise(resolve => { resolveSave = resolve }))
 
     await act(async () => {
       root.render(
@@ -1361,14 +1362,14 @@ describe('RunReportPage', () => {
     await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'One durable draft')
     await act(async () => buttonByText(document.body, 'Save verdict')?.click())
 
-    expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+    expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledTimes(1)
     expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.disabled).toBe(true)
 
     await act(async () => buttonByText(container, 'Export report')?.click())
     await act(async () => buttonByText(document.body, 'Engineer lens')?.click())
     expect(document.body.textContent).toContain('Unsaved changes')
     await act(async () => buttonByText(document.body, 'Save changes')?.click())
-    expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+    expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledTimes(1)
 
     await act(async () => {
       resolveSave?.({
@@ -1393,35 +1394,27 @@ describe('RunReportPage', () => {
     expect(onNavigateReport).toHaveBeenCalledWith({ lens: 'engineer', compare: undefined, section: 'verdict' })
   })
 
-  it('reloads and merges the latest commentary after a verdict revision conflict', async () => {
+  it('saves the verdict alone, keeping the commentary the page shows and its revision', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = {
       verdict: { status: 'Pass', failed: false, conditional: false, explanation: 'Automated verdict' },
     } as RunArchiveReport
-    mocks.api.getTestReportAnnotations
-      .mockResolvedValueOnce({
-        annotations: {
-          test_id: 'run-1', profile: 'executive', title: 'Initial', prepared_by: '', executive_narrative: 'old narrative',
-          section_comments: {}, verdict_override: '', verdict_explanation: '', findings: [], updated_at: 'rev-1', updated_by: '', verdict_updated_at: 'verdict-rev-1',
-        },
-        sections: [],
-      })
-      .mockResolvedValueOnce({
-        annotations: {
-          test_id: 'run-1', profile: 'executive', title: 'Composer title', prepared_by: 'Other analyst', executive_narrative: 'newer narrative',
-          section_comments: { decision: 'preserve me' }, verdict_override: '', verdict_explanation: '', findings: [], updated_at: 'rev-2', updated_by: 'Other analyst', verdict_updated_at: 'verdict-rev-2',
-        },
-        sections: [],
-      })
-    mocks.api.saveTestReportAnnotations
-      .mockRejectedValueOnce(Object.assign(new Error('revision conflict'), { status: 409 }))
-      .mockResolvedValueOnce({
-        annotations: {
-          test_id: 'run-1', profile: 'executive', title: 'Composer title', prepared_by: 'Other analyst', executive_narrative: 'newer narrative',
-          section_comments: { decision: 'preserve me' }, verdict_override: 'Fail', verdict_explanation: 'Analyst verdict', findings: [], updated_at: 'rev-3', updated_by: 'analyst',
-        },
-        sections: [],
-      })
+    mocks.api.getTestReportAnnotations.mockResolvedValue({
+      annotations: {
+        test_id: 'run-1', profile: 'executive', title: 'Generated title', prepared_by: '', executive_narrative: 'Generated narrative',
+        section_comments: { decision: 'Generated decision' }, verdict_override: '', verdict_explanation: '', findings: [], updated_at: 'rev-1', updated_by: '', verdict_updated_at: 'verdict-rev-1',
+      },
+      sections: [],
+    })
+    // The verdict-only response carries the commentary as stored: empty, generated text unseeded.
+    mocks.api.saveTestReportVerdict.mockResolvedValue({
+      annotations: {
+        test_id: 'run-1', profile: 'executive', title: '', prepared_by: '', executive_narrative: '',
+        section_comments: {}, verdict_override: 'Fail', verdict_explanation: 'Analyst verdict', findings: [], updated_at: 'rev-1', updated_by: '',
+        verdict_updated_at: 'verdict-rev-2', verdict_updated_by: 'analyst', verdict_profile: 'executive',
+      },
+      sections: [],
+    })
 
     await act(async () => {
       root.render(
@@ -1437,18 +1430,24 @@ describe('RunReportPage', () => {
     await openReview(container)
     await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Analyst verdict')
     await act(async () => buttonByText(document.body, 'Save verdict')?.click())
-    await vi.waitFor(() => expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(2))
+    await flush()
 
-    expect(mocks.api.saveTestReportAnnotations.mock.calls[1][2]).toMatchObject({
-      expected_updated_at: 'rev-2',
-      title: 'Composer title',
-      prepared_by: 'Other analyst',
-      executive_narrative: 'newer narrative',
-      section_comments: { decision: 'preserve me' },
+    // One request, carrying the verdict and nothing of the commentary.
+    expect(mocks.api.saveTestReportAnnotations).not.toHaveBeenCalled()
+    expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledTimes(1)
+    expect(mocks.api.saveTestReportVerdict.mock.calls[0][2]).toEqual({
+      verdict_override: '',
       verdict_explanation: 'Analyst verdict',
-      // A commentary retry must not adopt a verdict revision the analyst never saw.
       expected_verdict_updated_at: 'verdict-rev-1',
     })
+    // The page keeps the commentary it showed, not the response's stored (empty) fields.
+    expect(document.body.textContent).toContain('Generated narrative')
+    expect(document.body.textContent).not.toContain('No commentary yet.')
+    // The next save expects the verdict revision just saved.
+    await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Analyst verdict, revised')
+    await act(async () => buttonByText(document.body, 'Save verdict')?.click())
+    await flush()
+    expect(mocks.api.saveTestReportVerdict.mock.calls[1][2]).toMatchObject({ expected_verdict_updated_at: 'verdict-rev-2' })
   })
 
   it('lists timeline annotations in Review & sign-off without double-nested disclosures and keeps Raw evidence downloads always open on Setup', async () => {
@@ -2170,7 +2169,7 @@ describe('RunReportPage', () => {
       }
     })
 
-    it('a verdict save under a non-default population sends the narrative with that population', async () => {
+    it('a verdict save under a non-default population sends no narrative to relabel', async () => {
       mocks.polling.test = buildTest('COMPLETE')
       mocks.archiveModel.archiveReport = coverageReport()
       mocks.api.getTestReportAnnotations.mockResolvedValue({
@@ -2186,10 +2185,12 @@ describe('RunReportPage', () => {
       await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Accepted for release')
       await act(async () => buttonByText(document.body, 'Save verdict')?.click())
       await flush()
-      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
-        executive_narrative: 'Requests held 83.8 per second.',
-        narrative_population: 'action',
-      }))
+      expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({ verdict_explanation: 'Accepted for release' }))
+      const sent = mocks.api.saveTestReportVerdict.mock.calls[0][2]
+      expect(sent).not.toHaveProperty('executive_narrative')
+      expect(sent).not.toHaveProperty('narrative_population')
+      // The narrative shown keeps the population it was written for.
+      expect(document.body.textContent).toContain('Requests held 83.8 per second.')
     })
 
     it('keeps the contextual help open when only the audience changes', async () => {
@@ -2349,7 +2350,7 @@ describe('RunReportPage', () => {
       // Reopened, it shows what is saved.
       await openReview(container)
       expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('')
-      expect(mocks.api.saveTestReportAnnotations).not.toHaveBeenCalled()
+      expect(mocks.api.saveTestReportVerdict).not.toHaveBeenCalled()
     })
 
     it('offers the commentary editor in the read-only drawer to a reader who may edit the commentary, and says so', async () => {
@@ -2405,16 +2406,16 @@ describe('RunReportPage', () => {
       await openReview(container)
       expect(document.body.querySelector<HTMLInputElement>('input[aria-label="Verdict status"]')?.value).toBe('Fail')
       expect(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('Checkout broke under peak.')
-      // A drawer save expects the new verdict revision (no 409), and keeps the Executive commentary's own revision.
+      // A drawer save expects the new verdict revision (no 409), and sends no commentary revision.
       await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Checkout broke under peak; fixed in 2.1.')
       await act(async () => buttonByText(document.body, 'Save verdict')!.click())
       await flush()
-      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
-      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
-        expected_updated_at: 'exec-rev-1',
+      expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledTimes(1)
+      expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
         expected_verdict_updated_at: 'verdict-rev-2',
         verdict_override: 'Fail',
       }))
+      expect(mocks.api.saveTestReportVerdict.mock.calls[0][2]).not.toHaveProperty('expected_updated_at')
       expect(mocks.api.getTestReportAnnotations).toHaveBeenCalledTimes(1)
     })
 
@@ -2428,7 +2429,7 @@ describe('RunReportPage', () => {
       }
       mocks.api.getTestReportAnnotations.mockResolvedValue({ annotations: executive, sections: [] })
       const stale = 'the analyst verdict was changed from another report audience'
-      mocks.api.saveTestReportAnnotations.mockRejectedValue(new ApiError(stale, 409, { error: stale, code: 'verdict_conflict' }))
+      mocks.api.saveTestReportVerdict.mockRejectedValue(new ApiError(stale, 409, { error: stale, code: 'verdict_conflict' }))
       const { request } = await import('../hooks/apiClient')
       const baseRequest = (request as Mock).getMockImplementation()!
       ;(request as Mock).mockImplementation(async (path: string, ...rest: unknown[]) => path.includes('/auth/effective-access')
@@ -2466,12 +2467,12 @@ describe('RunReportPage', () => {
       // The stale draft expects the revision it started from, so the server refuses it instead of overwriting the builder's save.
       await act(async () => buttonByText(document.body, 'Save verdict')!.click())
       await vi.waitFor(() => expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('changed from another report audience'))
-      expect(mocks.api.saveTestReportAnnotations.mock.calls[0][2]).toMatchObject({
+      expect(mocks.api.saveTestReportVerdict.mock.calls[0][2]).toMatchObject({
         verdict_explanation: 'Stale drawer draft.',
         expected_verdict_updated_at: 'verdict-rev-1',
       })
       // A verdict conflict is not retried (a retry expects the same revision and is refused again).
-      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+      expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledTimes(1)
       // The drawer offers the latest assessment instead; loading it replaces the draft after the prompt.
       const loadsBefore = mocks.api.getTestReportAnnotations.mock.calls.length
       mocks.api.getTestReportAnnotations.mockResolvedValueOnce({ annotations: {
@@ -2488,7 +2489,7 @@ describe('RunReportPage', () => {
       await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Checkout broke under peak; fixed in 2.1.')
       await act(async () => buttonByText(document.body, 'Save verdict')!.click())
       await flush()
-      expect(mocks.api.saveTestReportAnnotations.mock.calls[1][2]).toMatchObject({ expected_verdict_updated_at: 'verdict-rev-2' })
+      expect(mocks.api.saveTestReportVerdict.mock.calls[1][2]).toMatchObject({ expected_verdict_updated_at: 'verdict-rev-2' })
     })
 
     it('a commentary-saved verdict refusal is not retried, and loading the latest assessment locks the drawer until it lands', async () => {
@@ -2501,7 +2502,7 @@ describe('RunReportPage', () => {
       mocks.api.getTestReportAnnotations.mockResolvedValue({ annotations: executive, sections: [] })
       // The server's second verdict refusal: the commentary was saved, the verdict was not.
       const savedAnyway = 'report commentary was saved, but the analyst verdict changed from another report audience at the same time; reload and set the verdict again'
-      mocks.api.saveTestReportAnnotations.mockRejectedValue(new ApiError(savedAnyway, 409, { error: savedAnyway, code: 'verdict_conflict_commentary_saved' }))
+      mocks.api.saveTestReportVerdict.mockRejectedValue(new ApiError(savedAnyway, 409, { error: savedAnyway, code: 'verdict_conflict_commentary_saved' }))
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
       onTestFinished(() => { confirm.mockRestore() })
       await act(async () => root.render(<RunReportPage testId="run-1" initialSection="verdict" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
@@ -2512,7 +2513,7 @@ describe('RunReportPage', () => {
       await changeTextarea(explanation(), 'My assessment.')
       await act(async () => buttonByText(document.body, 'Save verdict')!.click())
       await vi.waitFor(() => expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('report commentary was saved'))
-      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+      expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledTimes(1)
       // While the latest assessment loads, nothing can edit, save or close the drawer.
       let resolveLatest: (value: unknown) => void = () => undefined
       mocks.api.getTestReportAnnotations.mockImplementationOnce(() => new Promise(resolve => { resolveLatest = resolve }))
@@ -2549,7 +2550,7 @@ describe('RunReportPage', () => {
         mocks.polling.test = buildTest('COMPLETE')
         mocks.archiveModel.archiveReport = failingReport()
         mocks.api.getTestReportAnnotations.mockImplementation(async (_id: string, lens: string) => ({ annotations: { ...executive, profile: lens, updated_at: `${lens}-rev-1`, verdict_explanation: `${lens} saved` }, sections: [] }))
-        mocks.api.saveTestReportAnnotations.mockRejectedValue(new ApiError(savedAnyway, 409, { error: savedAnyway, code: 'verdict_conflict_commentary_saved' }))
+        mocks.api.saveTestReportVerdict.mockRejectedValue(new ApiError(savedAnyway, 409, { error: savedAnyway, code: 'verdict_conflict_commentary_saved' }))
         const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
         onTestFinished(() => { confirm.mockRestore() })
         await act(async () => root.render(page('executive')))
@@ -2586,11 +2587,11 @@ describe('RunReportPage', () => {
         expect(document.body.textContent).toContain('Unsaved changes')
         await act(async () => buttonByText(document.body, 'Save changes')?.click())
         await flush()
-        expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+        expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledTimes(1)
         expect(onNavigateReport).not.toHaveBeenCalledWith(expect.objectContaining({ lens: 'engineer' }))
         await act(async () => resolveLatest('Checkout broke under peak.'))
         await flush()
-        expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+        expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledTimes(1)
       })
     })
 
@@ -2607,7 +2608,7 @@ describe('RunReportPage', () => {
       await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'First assessment.')
       await act(async () => buttonByText(document.body, 'Save verdict')!.click())
       await flush()
-      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
+      expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
         verdict_explanation: 'First assessment.',
         expected_verdict_updated_at: '0001-01-01T00:00:00Z',
       }))
@@ -2644,9 +2645,8 @@ describe('RunReportPage', () => {
       await changeTextarea(document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]'), 'Checkout broke under peak; fixed in 2.1.')
       await act(async () => buttonByText(document.body, 'Save verdict')!.click())
       await flush()
-      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
-      expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
-        expected_updated_at: 'exec-rev-2',
+      expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledTimes(1)
+      expect(mocks.api.saveTestReportVerdict).toHaveBeenCalledWith('run-1', 'executive', expect.objectContaining({
         expected_verdict_updated_at: 'verdict-rev-2',
       }))
     })

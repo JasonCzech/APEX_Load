@@ -151,6 +151,13 @@ printed by the standard export of that audience. Commentary is saved through
 the run's annotations, one document per audience, the same commentary the
 standard exports print; the preview and downloads save unsaved commentary
 first. Only project editors change it; for everyone else it prints as saved.
+A save that changes only the assessment, from the builder or the review
+drawer, sends the verdict alone (`verdict_only` on
+`PUT /api/v1/tests/{id}/report/annotations`): the audience's commentary is
+left as stored, so the save never conflicts with another editor's commentary
+and does not wait for the run's archive. A commentary save answers 503
+(`report_archive_unavailable`, nothing saved) only while the run's archive
+cannot be read for a moment; try it again shortly.
 
 ## Exports
 

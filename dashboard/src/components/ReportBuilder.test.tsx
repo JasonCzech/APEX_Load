@@ -34,6 +34,7 @@ vi.mock('./ux/confirmAction', () => ({ confirmAction: api.confirm }))
 const annotationsApi = vi.hoisted(() => ({
   getTestReportAnnotations: vi.fn(),
   saveTestReportAnnotations: vi.fn(),
+  saveTestReportVerdict: vi.fn(),
   listTestNotes: vi.fn(),
 }))
 vi.mock('../hooks/useApi', () => ({ useApi: () => annotationsApi }))
@@ -189,6 +190,7 @@ describe('ReportBuilder', () => {
     api.request.mockReset()
     annotationsApi.getTestReportAnnotations.mockReset()
     annotationsApi.saveTestReportAnnotations.mockReset()
+    annotationsApi.saveTestReportVerdict.mockReset()
     annotationsApi.listTestNotes.mockReset()
   })
 
@@ -544,6 +546,15 @@ describe('ReportBuilder commentary', () => {
       sections: storedAnnotations(profile).sections,
       annotations: { ...storedAnnotations(profile).annotations, ...input, updated_at: '2026-12-06T12:10:00Z', updated_by: 'Ava' },
     }))
+    // A verdict-only save answers with the commentary as stored: here, its empty fields.
+    annotationsApi.saveTestReportVerdict.mockImplementation(async (_id: string, profile: string, input: Record<string, unknown>) => ({
+      sections: storedAnnotations(profile).sections,
+      annotations: {
+        ...storedAnnotations(profile).annotations, title: '', executive_narrative: '', section_comments: {},
+        verdict_override: input.verdict_override, verdict_explanation: input.verdict_explanation,
+        verdict_profile: profile, verdict_updated_at: '2026-12-06T12:20:00Z', verdict_updated_by: 'Ava',
+      },
+    }))
     annotationsApi.listTestNotes.mockResolvedValue({
       test_id: 'run-1',
       notes: [{ id: 'note-1', test_id: 'run-1', body: '# Analyst note\n\nObserved a spike during checkout.', created_at: '2026-12-06T12:00:00Z', updated_at: '2026-12-06T12:05:00Z' }],
@@ -691,9 +702,43 @@ describe('ReportBuilder commentary', () => {
     expect([...block('b2').querySelectorAll('label')].some(label => label.textContent?.startsWith('Verdict explanation'))).toBe(false)
   })
 
+  it('saves an assessment changed alone as a verdict-only save, keeping the commentary shown', async () => {
+    await open()
+    await act(async () => setValue(field(block('b2'), 'Analyst assessment'), 'Fail'))
+    await act(async () => setValue(field(block('b2'), 'Verdict explanation'), '  Checkout broke under peak.  '))
+    await click('Save commentary')
+    expect(annotationsApi.saveTestReportAnnotations).not.toHaveBeenCalled()
+    expect(annotationsApi.saveTestReportVerdict).toHaveBeenCalledTimes(1)
+    expect(annotationsApi.saveTestReportVerdict.mock.calls[0]).toEqual(['run-1', 'executive', {
+      verdict_override: 'Fail',
+      verdict_explanation: 'Checkout broke under peak.',
+      expected_verdict_updated_at: '2026-12-06T11:00:00Z',
+    }])
+    expect(header().textContent).toContain('Analyst assessment saved.')
+    // The commentary shown stays as loaded, not the response's stored (empty) fields.
+    expect(field<HTMLInputElement>(header(), 'Report title').value).toBe('Initial report')
+    expect(field<HTMLTextAreaElement>(block('b1'), 'Executive summary').value).toBe('Generated summary')
+    expect(field<HTMLTextAreaElement>(block('b1'), 'Decision Context').value).toBe('Existing decision')
+    expect(onSaved).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Initial report', verdict_override: 'Fail', verdict_updated_at: '2026-12-06T12:20:00Z', updated_at: '2026-12-06T12:00:00Z' }), 'executive')
+    expect((buttonNamed('Save commentary') as HTMLButtonElement).getAttribute('aria-disabled')).toBe('true')
+
+    // The assessment and the commentary changed together: one combined save, against the verdict revision just saved.
+    await act(async () => setValue(field(block('b2'), 'Analyst assessment'), 'Pass'))
+    await act(async () => setValue(field(header(), 'Prepared by'), 'Jordan'))
+    await click('Save commentary')
+    expect(annotationsApi.saveTestReportVerdict).toHaveBeenCalledTimes(1)
+    expect(annotationsApi.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
+    expect(annotationsApi.saveTestReportAnnotations.mock.calls[0][2]).toMatchObject({
+      prepared_by: 'Jordan',
+      verdict_override: 'Pass',
+      expected_updated_at: '2026-12-06T12:00:00Z',
+      expected_verdict_updated_at: '2026-12-06T12:20:00Z',
+    })
+  })
+
   it('reports a commentary changed elsewhere and reloads it on request', async () => {
     await open()
-    annotationsApi.saveTestReportAnnotations.mockRejectedValueOnce(new ApiError('the analyst verdict was changed from another report audience since it was loaded; reload the latest revision before saving', 409))
+    annotationsApi.saveTestReportVerdict.mockRejectedValueOnce(new ApiError('the analyst verdict was changed from another report audience since it was loaded; reload the latest revision before saving', 409))
     await act(async () => setValue(field(block('b2'), 'Analyst assessment'), 'Fail'))
     await click('Save commentary')
     expect(header().querySelector('[role="alert"]')?.textContent).toMatch(/^The analyst assessment was changed elsewhere since it was loaded \(the analyst verdict was changed/)

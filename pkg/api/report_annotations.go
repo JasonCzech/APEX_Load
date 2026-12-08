@@ -236,6 +236,12 @@ func validateReportAnnotationsRequest(profile string, req *reportAnnotationsRequ
 		if len(value) > reportAnnotationsMaxComment {
 			return fmt.Errorf("section %q exceeds %d bytes", key, reportAnnotationsMaxComment)
 		}
+		// The placeholder is how older defaults marked an empty comment, and
+		// a read treats it as one: saved, it would show the generated text
+		// instead, so it is refused rather than reported saved.
+		if strings.TrimSpace(value) == reportNotProvided {
+			return fmt.Errorf("section %q: %q is the placeholder for an empty comment; leave the comment empty or write the comment", key, reportNotProvided)
+		}
 	}
 	if population := strings.TrimSpace(req.NarrativePopulation); population != "" && !validReportPopulation(population) {
 		return fmt.Errorf("invalid narrative_population")
@@ -259,6 +265,18 @@ func validateReportAnnotationsRequest(profile string, req *reportAnnotationsRequ
 				return fmt.Errorf("findings[%d].%s exceeds %d bytes", index, label, limit)
 			}
 		}
+	}
+	return nil
+}
+
+// validateReportVerdict checks the verdict fields alone, by the limits a
+// full commentary save applies to them.
+func validateReportVerdict(override, explanation string) error {
+	if len(override) > reportAnnotationsMaxNameBytes {
+		return fmt.Errorf("verdict_override exceeds %d bytes", reportAnnotationsMaxNameBytes)
+	}
+	if len(explanation) > reportAnnotationsMaxFindingText {
+		return fmt.Errorf("verdict_explanation exceeds %d bytes", reportAnnotationsMaxFindingText)
 	}
 	return nil
 }
