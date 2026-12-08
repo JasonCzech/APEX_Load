@@ -1154,10 +1154,12 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 				return nil, fmt.Errorf("reconcile stored active test %s: %w", managedTest.ID, err)
 			}
 		}
+		reconciledTerminal := !isTerminalTestStatus(record.Status) && isTerminalTestStatus(managedTest.Status)
+		terminalSummary := managedTest.storedTerminalSummary
 		// Rich history and archive materialization can be large and may touch
 		// object storage. Hydrate them only for a genuinely new/reused identity;
 		// unchanged replicas retain their already-loaded immutable snapshots.
-		if !reuseReplicaState || decision.newlyTerminal {
+		if !reuseReplicaState || decision.newlyTerminal || reconciledTerminal {
 			if isTerminalTestStatus(managedTest.Status) {
 				tr.loadStoredTerminalTestSummary(managedTest)
 			} else if !reuseReplicaState {
@@ -1259,7 +1261,8 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 				// follower now promoted) serves the summary the finishing
 				// controller stored, not the window it last saw.
 				if !isTerminalTestStatus(status) {
-					applyStoredTerminalRunSummary(current, managedTest.storedTerminalSummary)
+					applyStoredTerminalRunSummary(current, terminalSummary)
+					current.storedTerminalSummary = ""
 					if managedTest.Archive != nil {
 						current.Archive = managedTest.Archive
 						if tr.archives == nil {

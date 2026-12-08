@@ -2597,7 +2597,7 @@ func (s *Server) BrowserURL() string {
 		addr = "127.0.0.1:" + strings.TrimPrefix(addr, "0.0.0.0:")
 	}
 	scheme := "http"
-	if strings.TrimSpace(s.tlsCertFile) != "" {
+	if s != nil && strings.TrimSpace(s.tlsCertFile) != "" {
 		scheme = "https"
 	}
 	return scheme + "://" + addr
