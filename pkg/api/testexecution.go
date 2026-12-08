@@ -1553,6 +1553,7 @@ func clearScriptShakeoutAuthorizations(test *ManagedTest) {
 		authorization := cloneQueuedStartAuthorization(test.StartAuthorization)
 		authorization.ScriptShakeout = nil
 		authorization.ScriptShakeoutPass = nil
+		authorization.LastGrantOutcome = nil
 		if isEmptyQueuedStartAuthorization(authorization) {
 			test.StartAuthorization = nil
 		} else {
@@ -2328,16 +2329,40 @@ func (tr *TestRunner) markScriptShakeoutVerificationPendingWithExpectedTerm(
 	enqueueRecovery bool,
 	releaseSlotPlacement ...bool,
 ) error {
+	return tr.markScriptShakeoutVerificationPendingWithOutcome(
+		id, report, fingerprint, passStatus, pendingSince, pendingReason, expectedTerm, verificationErr, enqueueRecovery, nil, releaseSlotPlacement...,
+	)
+}
+
+func (tr *TestRunner) markScriptShakeoutVerificationPendingWithOutcome(
+	id string,
+	report ScriptShakeoutReport,
+	fingerprint scriptShakeoutInputFingerprint,
+	passStatus string,
+	pendingSince *time.Time,
+	pendingReason string,
+	expectedTerm *executionLeaseTerm,
+	verificationErr error,
+	enqueueRecovery bool,
+	lastGrantOutcome *LastGrantOutcomeSnapshot,
+	releaseSlotPlacement ...bool,
+) error {
 	if verificationErr == nil {
 		verificationErr = errors.New("post-action executable input evidence is unavailable")
 	}
 	releaseSlot := len(releaseSlotPlacement) > 0 && releaseSlotPlacement[0]
+	var outcomeSnap *LastGrantOutcomeSnapshot
+	if lastGrantOutcome != nil {
+		copied := *lastGrantOutcome
+		outcomeSnap = &copied
+	}
 	outcome := pendingScriptShakeoutOutcome{
 		Report:                cloneScriptShakeoutReport(report),
 		ExecutableFingerprint: fingerprint,
 		PassStatus:            passStatus,
 		PendingSince:          cloneTimePtr(pendingSince),
 		PendingReason:         pendingReason,
+		LastGrantOutcome:      outcomeSnap,
 		ReleaseSlotPlacement:  releaseSlot,
 		VerificationPending:   true,
 	}
@@ -2546,6 +2571,16 @@ func (tr *TestRunner) resumePendingScriptShakeoutOutcomeForIdentity(id string, e
 		outcome.ReleaseSlotPlacement = outcome.ReleaseSlotPlacement && currentFingerprint.ReusableAfterRestart
 	} else {
 		outcome.ReleaseSlotPlacement = false
+		if outcome.LastGrantOutcome != nil && strings.TrimSpace(outcome.LastGrantOutcome.GrantID) != "" {
+			outcome.LastGrantOutcome = &LastGrantOutcomeSnapshot{
+				GrantID:           strings.TrimSpace(outcome.LastGrantOutcome.GrantID),
+				OutcomeStatus:     "SHAKEOUT_REVIEW",
+				ErrorCode:         "script_shakeout_failed",
+				ErrorMessage:      formatScriptShakeoutEvidence(report),
+				OverrideAvailable: true,
+				CancelAvailable:   true,
+			}
+		}
 	}
 	return tr.persistPendingScriptShakeoutOutcomeLocked(test)
 }
@@ -2589,6 +2624,7 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 			persistedPending = strings.TrimSpace(outcome.PendingReason)
 		}
 		setQueuedStartAuthorizationPendingReason(test, persistedPending)
+		setQueuedStartAuthorizationLastGrantOutcome(test, outcome.LastGrantOutcome)
 		test.QueuePosition = 0
 		test.Error = ""
 		applyScriptShakeoutPass(test, outcome.ExecutableFingerprint, outcome.Report, outcome.ExecutionTerm)
@@ -2597,6 +2633,7 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 		test.PendingSince = nil
 		test.PendingReason = ""
 		setQueuedStartAuthorizationPendingReason(test, "")
+		setQueuedStartAuthorizationLastGrantOutcome(test, outcome.LastGrantOutcome)
 		test.QueuePosition = 0
 		test.Error = formatScriptShakeoutEvidence(outcome.Report)
 	}
@@ -3128,6 +3165,22 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.peerCommandCaller != nil {
 			if relayed, relayErr := tr.tryRelayRemoteStopFromPrimary(ctx, id, abortReason, actor, forceAbort); relayed {
 				return relayErr
+			}
+		}
+		if tr.runnerExecutionSlot() == 0 {
+			resolved := tr.refreshForeignSlotProjectionIfNeeded(id)
+			tr.mu.RLock()
+			cur := tr.tests[tr.resolveRefKeyLocked(resolved)]
+			primaryTerminalFallback := cur != nil &&
+				isTerminalTestStatus(cur.Status) &&
+				cur.passiveOperationToken == "" &&
+				cur.inFlightGrantToken == "" &&
+				!cur.remoteFinalizing &&
+				!interruptedDistributedRunLocked(cur) &&
+				!interruptedEvacuationAwaitingProofLocked(cur)
+			tr.mu.RUnlock()
+			if primaryTerminalFallback {
+				return nil
 			}
 		}
 		if err := tr.checkTestExecutionSlot(id); err != nil {
@@ -7664,6 +7717,28 @@ func setQueuedStartAuthorizationPendingReason(test *ManagedTest, reason string) 
 		test.StartAuthorization = &QueuedStartAuthorization{}
 	}
 	test.StartAuthorization.PendingReason = trimmed
+}
+
+func setQueuedStartAuthorizationLastGrantOutcome(test *ManagedTest, snap *LastGrantOutcomeSnapshot) {
+	if test == nil {
+		return
+	}
+	if snap == nil || strings.TrimSpace(snap.GrantID) == "" {
+		if test.StartAuthorization == nil {
+			return
+		}
+		test.StartAuthorization.LastGrantOutcome = nil
+		if isEmptyQueuedStartAuthorization(test.StartAuthorization) {
+			test.StartAuthorization = nil
+		}
+		return
+	}
+	if test.StartAuthorization == nil {
+		test.StartAuthorization = &QueuedStartAuthorization{}
+	}
+	copied := *snap
+	copied.GrantID = strings.TrimSpace(copied.GrantID)
+	test.StartAuthorization.LastGrantOutcome = &copied
 }
 
 func pendingReasonsRequireSequentialShakeoutManualReview(rec *storage.TestRecord, localPendingReason, localAuthPendingReason string) (bool, string) {

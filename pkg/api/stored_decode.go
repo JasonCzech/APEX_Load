@@ -323,6 +323,7 @@ func isEmptyQueuedStartAuthorization(authorization *QueuedStartAuthorization) bo
 			authorization.ScriptShakeout == nil &&
 			authorization.ScriptShakeoutPass == nil &&
 			authorization.GrantStartOptions == nil &&
+			authorization.LastGrantOutcome == nil &&
 			strings.TrimSpace(authorization.PendingReason) == "")
 }
 
@@ -371,6 +372,10 @@ func cloneQueuedStartAuthorization(authorization *QueuedStartAuthorization) *Que
 	if authorization.GrantStartOptions != nil {
 		grantOpts := *authorization.GrantStartOptions
 		cloned.GrantStartOptions = &grantOpts
+	}
+	if authorization.LastGrantOutcome != nil {
+		lastOutcome := *authorization.LastGrantOutcome
+		cloned.LastGrantOutcome = &lastOutcome
 	}
 	return &cloned
 }

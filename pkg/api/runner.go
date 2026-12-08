@@ -3621,11 +3621,22 @@ type GrantStartOptionsSnapshot struct {
 	SkipLaunchWindowPreflight   bool   `json:"skip_launch_window_preflight,omitempty"`
 }
 
+type LastGrantOutcomeSnapshot struct {
+	GrantID              string `json:"grant_id,omitempty"`
+	OutcomeStatus        string `json:"outcome_status,omitempty"`
+	ErrorCode            string `json:"error_code,omitempty"`
+	ErrorMessage         string `json:"error_message,omitempty"`
+	DeferToPendingReason string `json:"defer_to_pending_reason,omitempty"`
+	OverrideAvailable    bool   `json:"override_available,omitempty"`
+	CancelAvailable      bool   `json:"cancel_available,omitempty"`
+}
+
 type QueuedStartAuthorization struct {
 	CapacityShortfall  *CapacityShortfallStartAuthorization `json:"capacity_shortfall,omitempty"`
 	ScriptShakeout     *ScriptShakeoutStartAuthorization    `json:"script_shakeout,omitempty"`
 	ScriptShakeoutPass *ScriptShakeoutPassEvidence          `json:"script_shakeout_pass,omitempty"`
 	GrantStartOptions  *GrantStartOptionsSnapshot           `json:"grant_start_options,omitempty"`
+	LastGrantOutcome   *LastGrantOutcomeSnapshot            `json:"last_grant_outcome,omitempty"`
 	PendingReason      string                               `json:"pending_reason,omitempty"`
 }
 
@@ -3714,6 +3725,7 @@ type pendingScriptShakeoutOutcome struct {
 	PassStatus            string
 	PendingSince          *time.Time
 	PendingReason         string
+	LastGrantOutcome      *LastGrantOutcomeSnapshot
 	ReleaseSlotPlacement  bool
 	// VerificationPending means the externally visible one-shot actions have
 	// completed successfully, but the controller could not re-read the exact

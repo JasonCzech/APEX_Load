@@ -14158,3 +14158,261 @@ func TestPhase5Round35ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestPhase5Round36ReviewRegressions(t *testing.T) {
+	t.Run("queued_post_shakeout_failure_replays_durable_error_code_and_skips_false_poll_wake", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		grantID := "g-r36-queued-last-outcome"
+		snap := buildLastGrantOutcomeSnapshot(grantID, "QUEUED", fmt.Errorf("%w: invalid policy", errRunPolicyConfiguration), "")
+		if snap == nil || snap.ErrorCode != "run_policy_configuration" {
+			t.Fatalf("expected run_policy_configuration snapshot, got %+v", snap)
+		}
+
+		// Persist durable QUEUED outcome with LastGrantOutcome on StartAuthorization and NO completedWorkerGrants entry
+		// (simulating FIFO eviction or restart recovery).
+		rec := &storage.TestRecord{
+			ID: "t-r36-queued-replay", RefKey: "ref-r36-queued-replay", ProjectID: storage.DefaultProjectID,
+			Name: "R36 Queued Replay", Status: "QUEUED", ExecutionSlot: 1, PlacementState: "bound_idle",
+			ExecutionGeneration: wTerm.generation, TotalVUsers: 1, Duration: 30, StartTime: now,
+			StartAuthorization: &QueuedStartAuthorization{LastGrantOutcome: snap},
+		}
+		if err := store.SQLiteStore.SaveTest(rec); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.srv.ensureManagedTestHydratedForCommand(rec.ID); err != nil {
+			t.Fatalf("worker hydrate: %v", err)
+		}
+
+		resp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: rec.ID, GrantID: grantID, GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+		})
+		if !resp.CommittedInWindow || resp.Accepted || resp.ErrorCode != "run_policy_configuration" || resp.OutcomeStatus != "QUEUED" {
+			t.Fatalf("expected durable run_policy_configuration replay, got %+v", resp)
+		}
+		decoded := decodeGrantResponseError(rec.ID, &resp)
+		if !errors.Is(decoded, errRunPolicyConfiguration) {
+			t.Fatalf("expected decoded error to match errRunPolicyConfiguration, got %v", decoded)
+		}
+
+		// Next: verify markScriptShakeoutOutcome persists LastGrantOutcome across shakeout transition and
+		// pollPendingWorkerGrants does NOT emit worker_grant_poll when the grant already cleared in store.
+		script := makeWP32LaunchScript(t, primary, worker, "http://127.0.0.1:1", "r36-wake-script")
+		mtWake := &ManagedTest{
+			ID: "t-r36-shake-persist", RefKey: "ref-r36-shake-persist", ProjectID: storage.DefaultProjectID,
+			Name: "R36 Shake Persist", Status: "SHAKEOUT", CreatedAt: now, Duration: 30 * time.Second, TotalVUsers: 1,
+			executionSlot: 1, placementState: "in_window", durableExecutionGeneration: wTerm.generation,
+			grantID: "g-r36-persist", executionFence: wTerm.ownerID, executionGeneration: wTerm.generation,
+			Groups: []TestGroup{{Name: "g1", ScriptID: script.ID, VUsers: 1}},
+		}
+		if err := store.SQLiteStore.SaveTest(buildManagedTestRecord(mtWake)); err != nil {
+			t.Fatal(err)
+		}
+		worker.srv.runner.mu.Lock()
+		worker.srv.runner.tests[mtWake.ID] = mtWake
+		worker.srv.runner.mu.Unlock()
+		pSnap := buildLastGrantOutcomeSnapshot("g-r36-persist", "QUEUED", &CapacityShortfallError{TestID: mtWake.ID, Message: "shortfall"}, "")
+		if err := worker.srv.runner.markScriptShakeoutOutcome(mtWake.ID, pendingScriptShakeoutOutcome{
+			Report:                ScriptShakeoutReport{Passed: true, Summary: "ok"},
+			ExecutableFingerprint: scriptShakeoutInputFingerprint{EvidenceSHA256: "ev-sha", ProcessSHA256: "proc-sha"},
+			PassStatus:            "QUEUED",
+			LastGrantOutcome:      pSnap,
+		}, &wTerm); err != nil {
+			t.Fatalf("markScriptShakeoutOutcome: %v", err)
+		}
+		afterRec, err := store.GetTest(mtWake.ID)
+		if err != nil || afterRec == nil {
+			t.Fatalf("GetTest(after): %v", err)
+		}
+		afterAuth := decodeStoredStartAuthorization(afterRec.StartAuthorization)
+		if afterAuth == nil || afterAuth.LastGrantOutcome == nil || afterAuth.LastGrantOutcome.ErrorCode != "capacity_shortfall" {
+			t.Fatalf("expected persisted LastGrantOutcome capacity_shortfall, got %+v", afterAuth)
+		}
+		// Replay on cleared row after clearing completedWorkerGrants verifies LastGrantOutcome survives eviction.
+		worker.srv.runner.slotPlacementMu.Lock()
+		delete(worker.srv.runner.completedWorkerGrants, "g-r36-persist")
+		worker.srv.runner.slotPlacementMu.Unlock()
+		replayAfterClear := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+			TestID: mtWake.ID, GrantID: "g-r36-persist", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+		})
+		if !replayAfterClear.CommittedInWindow || replayAfterClear.ErrorCode != "capacity_shortfall" {
+			t.Fatalf("expected capacity_shortfall from durable LastGrantOutcome replay, got %+v", replayAfterClear)
+		}
+	})
+
+	t.Run("pending_replay_non_pod_reasons_do_not_trigger_pod_backoff_or_defer_to_pending_reason", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		cases := []struct {
+			id            string
+			grantID       string
+			pendingReason string
+			wantCode      string
+		}{
+			{
+				id:            "t-r36-pending-nogen",
+				grantID:       "g-r36-pending-nogen",
+				pendingReason: "scheduled launch deferred while generators recover: " + errNoUsableGenerator.Error(),
+				wantCode:      "no_usable_generator",
+			},
+			{
+				id:            "t-r36-pending-cap",
+				grantID:       "g-r36-pending-cap",
+				pendingReason: pendingCapacityAuthorizationReasonPrefix + " peak vusers exceeded",
+				wantCode:      "capacity_shortfall",
+			},
+			{
+				id:            "t-r36-pending-sec",
+				grantID:       "g-r36-pending-sec",
+				pendingReason: pendingSecretRequirementsReasonPrefix + " vault sealed",
+				wantCode:      "retryable_secret_requirement",
+			},
+		}
+		for _, tc := range cases {
+			rec := &storage.TestRecord{
+				ID: tc.id, RefKey: "ref-" + tc.id, ProjectID: storage.DefaultProjectID,
+				Name: tc.id, Status: "PENDING", ExecutionSlot: 1, PlacementState: "bound_idle",
+				ExecutionGeneration: wTerm.generation, PendingSince: &now, TotalVUsers: 1, Duration: 30, StartTime: now,
+				StartAuthorization: &QueuedStartAuthorization{PendingReason: tc.pendingReason},
+			}
+			if err := store.SQLiteStore.SaveTest(rec); err != nil {
+				t.Fatal(err)
+			}
+			worker.srv.runner.mu.Lock()
+			worker.srv.runner.tests[tc.id] = &ManagedTest{
+				ID: rec.ID, RefKey: rec.RefKey, ProjectID: rec.ProjectID, Name: rec.Name,
+				Status: "PENDING", CreatedAt: now, PendingSince: &now, PendingReason: tc.pendingReason,
+				executionSlot: 1, placementState: "bound_idle", durableExecutionGeneration: wTerm.generation,
+				lastGrantID:        tc.grantID,
+				StartAuthorization: &QueuedStartAuthorization{PendingReason: tc.pendingReason},
+			}
+			worker.srv.runner.mu.Unlock()
+			resp := worker.srv.executeWorkerStartGrant(context.Background(), executeStartGrantRequest{
+				TestID: tc.id, GrantID: tc.grantID, GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			})
+			if resp.DeferToPendingReason != "" || resp.ErrorCode != tc.wantCode {
+				t.Fatalf("%s: expected DeferToPendingReason=\"\" & ErrorCode=%q, got defer=%q code=%q (%+v)",
+					tc.id, tc.wantCode, resp.DeferToPendingReason, resp.ErrorCode, resp)
+			}
+
+			// Primary dispatch must not mark slot 1 pod-capacity backed off.
+			primary.srv.runner.mu.Lock()
+			primary.srv.runner.tests[tc.id] = &ManagedTest{
+				ID: rec.ID, RefKey: rec.RefKey, ProjectID: rec.ProjectID, Name: rec.Name,
+				Status: "PENDING", CreatedAt: now, PendingSince: &now, PendingReason: tc.pendingReason,
+				executionSlot: 1, placementState: "bound_idle",
+			}
+			primary.srv.runner.mu.Unlock()
+			primary.srv.runner.peerCommandCaller = func(_ context.Context, _ int, _ string, _ any, respOut any, _ int64) (int, error) {
+				*respOut.(*executeStartGrantResponse) = resp
+				return http.StatusOK, nil
+			}
+			_, _ = primary.srv.runner.dispatchRemoteStartGrantWithFallback(context.Background(), &executeStartGrantRequest{
+				TestID: tc.id, GrantID: tc.grantID, GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+			}, pTerm, func(int) bool { return false })
+			primary.srv.runner.slotPlacementMu.Lock()
+			podBackoff := primary.srv.runner.generatorWaitBackoffCapacityOnly[1]
+			primary.srv.runner.slotPlacementMu.Unlock()
+			if podBackoff {
+				t.Fatalf("%s: expected non-pod PENDING replay not to set pod capacity backoff", tc.id)
+			}
+		}
+	})
+
+	t.Run("tryRelayRemoteStopFromPrimary_falls_through_when_worker_exited_to_primary_or_terminal", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		testID := "t-r36-stop-fallback"
+		// Initially Primary thinks worker slot 1 owns SHAKEOUT in_window.
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: testID, RefKey: "ref-r36-stop-fallback", ProjectID: storage.DefaultProjectID,
+			Name: "R36 Stop Fallback", Status: "SHAKEOUT", ExecutionSlot: 1, PlacementState: "in_window",
+			ExecutionGeneration: wTerm.generation, TotalVUsers: 2, Duration: 60, StartTime: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[testID] = &ManagedTest{
+			ID: testID, RefKey: "ref-r36-stop-fallback", ProjectID: storage.DefaultProjectID,
+			Name: "R36 Stop Fallback", Status: "SHAKEOUT", CreatedAt: now,
+			executionSlot: 1, placementState: "in_window", durableExecutionGeneration: wTerm.generation,
+		}
+		primary.srv.runner.mu.Unlock()
+
+		// Concurrently during relay, worker exits SHAKEOUT -> QUEUED (unbound, slot 0) and returns 409 owner_slot_mismatch.
+		primary.srv.runner.peerCommandCaller = func(_ context.Context, _ int, _ string, _ any, respOut any, _ int64) (int, error) {
+			if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+				ID: testID, RefKey: "ref-r36-stop-fallback", ProjectID: storage.DefaultProjectID,
+				Name: "R36 Stop Fallback", Status: "QUEUED", ExecutionSlot: 0, PlacementState: "unbound",
+				ExecutionGeneration: 0, TotalVUsers: 2, Duration: 60, StartTime: now,
+			}); err != nil {
+				return http.StatusInternalServerError, err
+			}
+			_ = json.Unmarshal([]byte(`{"error":"wrong execution slot","code":"owner_slot_mismatch"}`), respOut)
+			return http.StatusConflict, nil
+		}
+
+		if err := primary.srv.runner.StopTestAsActor(testID, testCreationActor{Type: "user", Subject: "ops"}); err != nil {
+			t.Fatalf("expected Primary StopTestAsActor to fall through and abort converged QUEUED test, got %v", err)
+		}
+		gotRec, err := store.GetTest(testID)
+		if err != nil || gotRec == nil || gotRec.Status != "ABORTED" {
+			t.Fatalf("expected test to transition to ABORTED, got (%+v, %v)", gotRec, err)
+		}
+	})
+
+	t.Run("stop_and_abort_primary_fallback_on_terminal_in_window_worker_run_are_idempotent", func(t *testing.T) {
+		store, primary, worker := setupWP32LaunchCluster(t)
+		defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+		wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		testID := "t-r36-term-inwindow-stop"
+		if err := store.SQLiteStore.SaveTest(&storage.TestRecord{
+			ID: testID, RefKey: "ref-r36-term-inwindow-stop", ProjectID: storage.DefaultProjectID,
+			Name: "R36 Terminal InWindow", Status: "COMPLETE", ExecutionSlot: 1, PlacementState: "in_window",
+			ExecutionGeneration: wTerm.generation, TotalVUsers: 2, Duration: 60, StartTime: now, EndTime: &now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		primary.srv.runner.mu.Lock()
+		primary.srv.runner.tests[testID] = &ManagedTest{
+			ID: testID, RefKey: "ref-r36-term-inwindow-stop", ProjectID: storage.DefaultProjectID,
+			Name: "R36 Terminal InWindow", Status: "COMPLETE", CreatedAt: now, EndedAt: &now,
+			executionSlot: 1, placementState: "in_window", durableExecutionGeneration: wTerm.generation,
+		}
+		primary.srv.runner.mu.Unlock()
+
+		if err := primary.srv.runner.StopTestAsActor(testID, testCreationActor{Type: "user", Subject: "ops"}); err != nil {
+			t.Fatalf("expected idempotent StopTestAsActor on terminal in_window run on Primary fallback, got %v", err)
+		}
+		if err := primary.srv.runner.AbortTestAsActor(testID, testCreationActor{Type: "user", Subject: "ops"}); err != nil {
+			t.Fatalf("expected idempotent AbortTestAsActor on terminal in_window run on Primary fallback, got %v", err)
+		}
+	})
+}

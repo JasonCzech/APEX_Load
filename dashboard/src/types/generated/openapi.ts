@@ -51243,6 +51243,15 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "last_grant_outcome"?: ({
+                  "cancel_available"?: boolean;
+                  "defer_to_pending_reason"?: string;
+                  "error_code"?: string;
+                  "error_message"?: string;
+                  "grant_id"?: string;
+                  "outcome_status"?: string;
+                  "override_available"?: boolean;
+                }) | null;
                 "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -65690,6 +65699,15 @@ export interface operations {
                 "override_capacity_shortfall"?: boolean;
                 "override_script_shakeout_error"?: boolean;
                 "skip_launch_window_preflight"?: boolean;
+              }) | null;
+              "last_grant_outcome"?: ({
+                "cancel_available"?: boolean;
+                "defer_to_pending_reason"?: string;
+                "error_code"?: string;
+                "error_message"?: string;
+                "grant_id"?: string;
+                "outcome_status"?: string;
+                "override_available"?: boolean;
               }) | null;
               "pending_reason"?: string;
               "script_shakeout"?: ({
@@ -97580,6 +97598,15 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "last_grant_outcome"?: ({
+                  "cancel_available"?: boolean;
+                  "defer_to_pending_reason"?: string;
+                  "error_code"?: string;
+                  "error_message"?: string;
+                  "grant_id"?: string;
+                  "outcome_status"?: string;
+                  "override_available"?: boolean;
+                }) | null;
                 "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -125859,6 +125886,15 @@ export interface operations {
                 "override_script_shakeout_error"?: boolean;
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
+              "last_grant_outcome"?: ({
+                "cancel_available"?: boolean;
+                "defer_to_pending_reason"?: string;
+                "error_code"?: string;
+                "error_message"?: string;
+                "grant_id"?: string;
+                "outcome_status"?: string;
+                "override_available"?: boolean;
+              }) | null;
               "pending_reason"?: string;
               "script_shakeout"?: ({
                 "approved_at": string;
@@ -135859,6 +135895,15 @@ export interface operations {
                   "override_capacity_shortfall"?: boolean;
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
+                }) | null;
+                "last_grant_outcome"?: ({
+                  "cancel_available"?: boolean;
+                  "defer_to_pending_reason"?: string;
+                  "error_code"?: string;
+                  "error_message"?: string;
+                  "grant_id"?: string;
+                  "outcome_status"?: string;
+                  "override_available"?: boolean;
                 }) | null;
                 "pending_reason"?: string;
                 "script_shakeout"?: ({
@@ -159175,6 +159220,15 @@ export interface operations {
                 "override_script_shakeout_error"?: boolean;
                 "skip_launch_window_preflight"?: boolean;
               }) | null;
+              "last_grant_outcome"?: ({
+                "cancel_available"?: boolean;
+                "defer_to_pending_reason"?: string;
+                "error_code"?: string;
+                "error_message"?: string;
+                "grant_id"?: string;
+                "outcome_status"?: string;
+                "override_available"?: boolean;
+              }) | null;
               "pending_reason"?: string;
               "script_shakeout"?: ({
                 "approved_at": string;
@@ -178241,6 +178295,15 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "last_grant_outcome"?: ({
+                  "cancel_available"?: boolean;
+                  "defer_to_pending_reason"?: string;
+                  "error_code"?: string;
+                  "error_message"?: string;
+                  "grant_id"?: string;
+                  "outcome_status"?: string;
+                  "override_available"?: boolean;
+                }) | null;
                 "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -181204,6 +181267,15 @@ export interface operations {
                   "override_capacity_shortfall"?: boolean;
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
+                }) | null;
+                "last_grant_outcome"?: ({
+                  "cancel_available"?: boolean;
+                  "defer_to_pending_reason"?: string;
+                  "error_code"?: string;
+                  "error_message"?: string;
+                  "grant_id"?: string;
+                  "outcome_status"?: string;
+                  "override_available"?: boolean;
                 }) | null;
                 "pending_reason"?: string;
                 "script_shakeout"?: ({
@@ -184169,6 +184241,15 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "last_grant_outcome"?: ({
+                  "cancel_available"?: boolean;
+                  "defer_to_pending_reason"?: string;
+                  "error_code"?: string;
+                  "error_message"?: string;
+                  "grant_id"?: string;
+                  "outcome_status"?: string;
+                  "override_available"?: boolean;
+                }) | null;
                 "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -187133,6 +187214,15 @@ export interface operations {
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
                 }) | null;
+                "last_grant_outcome"?: ({
+                  "cancel_available"?: boolean;
+                  "defer_to_pending_reason"?: string;
+                  "error_code"?: string;
+                  "error_message"?: string;
+                  "grant_id"?: string;
+                  "outcome_status"?: string;
+                  "override_available"?: boolean;
+                }) | null;
                 "pending_reason"?: string;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -190096,6 +190186,15 @@ export interface operations {
                   "override_capacity_shortfall"?: boolean;
                   "override_script_shakeout_error"?: boolean;
                   "skip_launch_window_preflight"?: boolean;
+                }) | null;
+                "last_grant_outcome"?: ({
+                  "cancel_available"?: boolean;
+                  "defer_to_pending_reason"?: string;
+                  "error_code"?: string;
+                  "error_message"?: string;
+                  "grant_id"?: string;
+                  "outcome_status"?: string;
+                  "override_available"?: boolean;
                 }) | null;
                 "pending_reason"?: string;
                 "script_shakeout"?: ({
@@ -200514,6 +200613,15 @@ export interface operations {
                 "override_capacity_shortfall"?: boolean;
                 "override_script_shakeout_error"?: boolean;
                 "skip_launch_window_preflight"?: boolean;
+              }) | null;
+              "last_grant_outcome"?: ({
+                "cancel_available"?: boolean;
+                "defer_to_pending_reason"?: string;
+                "error_code"?: string;
+                "error_message"?: string;
+                "grant_id"?: string;
+                "outcome_status"?: string;
+                "override_available"?: boolean;
               }) | null;
               "pending_reason"?: string;
               "script_shakeout"?: ({
@@ -242143,6 +242251,15 @@ export interface operations {
                 "override_capacity_shortfall"?: boolean;
                 "override_script_shakeout_error"?: boolean;
                 "skip_launch_window_preflight"?: boolean;
+              }) | null;
+              "last_grant_outcome"?: ({
+                "cancel_available"?: boolean;
+                "defer_to_pending_reason"?: string;
+                "error_code"?: string;
+                "error_message"?: string;
+                "grant_id"?: string;
+                "outcome_status"?: string;
+                "override_available"?: boolean;
               }) | null;
               "pending_reason"?: string;
               "script_shakeout"?: ({

@@ -123906,6 +123906,24 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              cancel_available:
+                                type: boolean
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
                           pending_reason:
                             type: string
                           script_shakeout:
@@ -133212,6 +133230,24 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              cancel_available:
+                                type: boolean
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
                           pending_reason:
                             type: string
                           script_shakeout:
@@ -142511,6 +142547,24 @@ paths:
                               override_script_shakeout_error:
                                 type: boolean
                               skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              cancel_available:
+                                type: boolean
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
                                 type: boolean
                             nullable: true
                           pending_reason:
@@ -151826,6 +151880,24 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              cancel_available:
+                                type: boolean
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
                           pending_reason:
                             type: string
                           script_shakeout:
@@ -161137,6 +161209,24 @@ paths:
                               override_script_shakeout_error:
                                 type: boolean
                               skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              cancel_available:
+                                type: boolean
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
                                 type: boolean
                             nullable: true
                           pending_reason:
@@ -170452,6 +170542,24 @@ paths:
                               skip_launch_window_preflight:
                                 type: boolean
                             nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              cancel_available:
+                                type: boolean
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
+                                type: boolean
+                            nullable: true
                           pending_reason:
                             type: string
                           script_shakeout:
@@ -179763,6 +179871,24 @@ paths:
                               override_script_shakeout_error:
                                 type: boolean
                               skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              cancel_available:
+                                type: boolean
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
                                 type: boolean
                             nullable: true
                           pending_reason:
@@ -506460,6 +506586,24 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      last_grant_outcome:
+                        type: object
+                        properties:
+                          cancel_available:
+                            type: boolean
+                          defer_to_pending_reason:
+                            type: string
+                          error_code:
+                            type: string
+                          error_message:
+                            type: string
+                          grant_id:
+                            type: string
+                          outcome_status:
+                            type: string
+                          override_available:
+                            type: boolean
+                        nullable: true
                       pending_reason:
                         type: string
                       script_shakeout:
@@ -530411,6 +530555,24 @@ paths:
                           override_script_shakeout_error:
                             type: boolean
                           skip_launch_window_preflight:
+                            type: boolean
+                        nullable: true
+                      last_grant_outcome:
+                        type: object
+                        properties:
+                          cancel_available:
+                            type: boolean
+                          defer_to_pending_reason:
+                            type: string
+                          error_code:
+                            type: string
+                          error_message:
+                            type: string
+                          grant_id:
+                            type: string
+                          outcome_status:
+                            type: string
+                          override_available:
                             type: boolean
                         nullable: true
                       pending_reason:
@@ -615399,6 +615561,24 @@ paths:
                           skip_launch_window_preflight:
                             type: boolean
                         nullable: true
+                      last_grant_outcome:
+                        type: object
+                        properties:
+                          cancel_available:
+                            type: boolean
+                          defer_to_pending_reason:
+                            type: string
+                          error_code:
+                            type: string
+                          error_message:
+                            type: string
+                          grant_id:
+                            type: string
+                          outcome_status:
+                            type: string
+                          override_available:
+                            type: boolean
+                        nullable: true
                       pending_reason:
                         type: string
                       script_shakeout:
@@ -639189,6 +639369,24 @@ paths:
                           override_script_shakeout_error:
                             type: boolean
                           skip_launch_window_preflight:
+                            type: boolean
+                        nullable: true
+                      last_grant_outcome:
+                        type: object
+                        properties:
+                          cancel_available:
+                            type: boolean
+                          defer_to_pending_reason:
+                            type: string
+                          error_code:
+                            type: string
+                          error_message:
+                            type: string
+                          grant_id:
+                            type: string
+                          outcome_status:
+                            type: string
+                          override_available:
                             type: boolean
                         nullable: true
                       pending_reason:
@@ -672361,6 +672559,24 @@ paths:
                           override_script_shakeout_error:
                             type: boolean
                           skip_launch_window_preflight:
+                            type: boolean
+                        nullable: true
+                      last_grant_outcome:
+                        type: object
+                        properties:
+                          cancel_available:
+                            type: boolean
+                          defer_to_pending_reason:
+                            type: string
+                          error_code:
+                            type: string
+                          error_message:
+                            type: string
+                          grant_id:
+                            type: string
+                          outcome_status:
+                            type: string
+                          override_available:
                             type: boolean
                         nullable: true
                       pending_reason:
@@ -720181,6 +720397,24 @@ paths:
                               override_script_shakeout_error:
                                 type: boolean
                               skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
+                          last_grant_outcome:
+                            type: object
+                            properties:
+                              cancel_available:
+                                type: boolean
+                              defer_to_pending_reason:
+                                type: string
+                              error_code:
+                                type: string
+                              error_message:
+                                type: string
+                              grant_id:
+                                type: string
+                              outcome_status:
+                                type: string
+                              override_available:
                                 type: boolean
                             nullable: true
                           pending_reason:
