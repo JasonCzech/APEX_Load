@@ -2175,6 +2175,9 @@ func scenarioScheduleStartRetryableForSweep(test *ManagedTest, err error) bool {
 	if scenarioScheduleStartRetryableAfterOneShot(test, err) {
 		return true
 	}
+	if errors.Is(err, errRunPolicyStoreUnavailable) {
+		return false
+	}
 	if test == nil {
 		return false
 	}

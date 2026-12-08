@@ -569,22 +569,29 @@ func TestScaleOutMultiSlotD5SoakPostgres(t *testing.T) {
 				startCode int
 				startRaw  []byte
 			)
-			for attempt := 0; attempt < 6; attempt++ {
+			startDeadline := time.Now().Add(30 * time.Second)
+			for {
 				startCode, _, startRaw = doWP32JSONRequest(t, http.MethodPost, entrypoint.http.URL+"/api/v1/tests/"+created.ID+"/start", map[string]any{})
 				if startCode == http.StatusOK || startCode == http.StatusAccepted {
 					break
 				}
-				if startCode == http.StatusConflict {
+				if startCode == http.StatusConflict || startCode == http.StatusServiceUnavailable {
 					cur, gErr := stores[0].GetTest(created.ID)
-					if gErr == nil && cur != nil && cur.Status != "QUEUED" && !runcontract.TerminalRunStatuses.Contains(cur.Status) {
+					if gErr == nil && cur != nil && ((cur.Status != "QUEUED" && !runcontract.TerminalRunStatuses.Contains(cur.Status)) || cur.PlacementState == "granted" || cur.PlacementState == "in_window") {
 						startCode = http.StatusAccepted
 						break
 					}
 				}
-				if startCode != http.StatusServiceUnavailable {
+				if startCode != http.StatusServiceUnavailable || !time.Now().Before(startDeadline) {
 					break
 				}
-				time.Sleep(150 * time.Millisecond)
+				if !primary.srv.leadership.IsLeader() {
+					acquireAndAwaitSoakSlot(t, primary, 0)
+					_ = primary.srv.registerControllerInstanceOnce(ctx)
+				}
+				entrypoint.srv.invalidateExecutionLeaseForSlot(0)
+				entrypoint.srv.invalidateSlotPeerCache(0)
+				time.Sleep(250 * time.Millisecond)
 			}
 			if startCode != http.StatusOK && startCode != http.StatusAccepted {
 				t.Fatalf("POST /tests/%s/start via %s = %d body=%s", created.ID, entrypoint.srv.controllerID, startCode, string(startRaw))

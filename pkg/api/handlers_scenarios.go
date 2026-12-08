@@ -227,6 +227,14 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 	}
 	scenario, ok := s.runner.GetScenario(r.PathValue("id"))
 	if !ok {
+		if cached, known := s.runner.getScenarioForMutation(r.PathValue("id")); known && cached != nil {
+			s.runner.refreshScenariosAfterDurableMismatch()
+			if refreshed, found := s.runner.GetScenario(cached.ID); found && normalizeProjectID(refreshed.ProjectID) == normalizeProjectID(cached.ProjectID) {
+				scenario, ok = refreshed, true
+			}
+		}
+	}
+	if !ok {
 		writeError(w, http.StatusNotFound, "scenario not found")
 		return
 	}

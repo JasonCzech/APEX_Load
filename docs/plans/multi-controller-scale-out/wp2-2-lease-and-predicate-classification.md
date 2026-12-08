@@ -50,10 +50,12 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/generator_gateway.go` | `holdsExecutionLeadership` | `slot` | Reverse generator gateway validates `target.ExecutionSlot == ownSlot`, `pool.ExecutionSlot == ownSlot`, and `ClaimReverseGeneratorIdentityIfTargetExists` (`WP3.4`). |
 | `pkg/api/generator_pod_watcher.go` | `isPrimaryExecutionLeader` | `primary` | Pod termination watcher on slot 0 (slot-scoped in Phase 3). |
 | `pkg/api/handlers.go` | `isExecutionLeader`, `requireExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` / `slot` | `handleCreateTest` -> `primary`; per-run controls -> `slot` (`run` route class). |
+| `pkg/api/handlers_browser_recorder.go` | `isPrimaryExecutionLeader` | `primary` | Primary slot-0 cross-slot fan-out listing of live peer browser-recording sessions (`listPeerBrowserRecordings`). |
 | `pkg/api/handlers_browser_replay.go` | `requireExecutionLeader` | `session` | Browser replay session start/control allowed on accepting slot (`0` or `>= 1`). |
 | `pkg/api/handlers_cluster_connections.go` | `requirePrimaryExecutionLeader` | `primary` | Cluster connection CRUD/test/delete gated on slot 0 (`CreateClusterConnectionIfLeaseHeld`, `UpdateClusterConnectionIfUnchangedIfLeaseHeld`, `UpdateClusterConnectionHealthIfLeaseHeld`, `DeleteClusterConnectionIfLeaseHeld`, `WP3.3`). |
 | `pkg/api/handlers_compute_connections.go` | `requirePrimaryExecutionLeader` | `primary` | Cloud connection and execution target CRUD/test/delete gated on slot 0 (`WP3.3`). |
 | `pkg/api/handlers_compute_discovery.go` | `requirePrimaryExecutionLeader` | `primary` | Cloud connection test/health update gated on slot 0 (`UpdateCloudConnectionHealthIfLeaseHeld`). |
+| `pkg/api/handlers_deployment_lease.go` | `isPrimaryExecutionLeader` | `primary` | Deployment lease release wakes pending queue promotion locally on Primary slot 0 (or sends `promotion-wake` to slot 0). |
 | `pkg/api/handlers_domain_deployment_target.go` | `requirePrimaryExecutionLeader` | `primary` | Domain deployment target update/delete gated on slot 0 (`UpsertDomainDeploymentTargetIfUnchangedIfLeaseHeld`, `DeleteDomainDeploymentTargetIfLeaseHeld`). |
 | `pkg/api/handlers_database_orphans.go` | `isPrimaryExecutionLeader` | `primary` | Database orphan inspection/cleanup on slot 0. |
 | `pkg/api/handlers_execution_plan_approvals.go` | `requirePrimaryExecutionLeader` | `primary` | Execution plan approvals on slot 0. |
@@ -75,6 +77,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/handlers_test_group_settings.go` | `isExecutionLeader`, `requireExecutionLeader` | `slot` | Per-test group settings mutations on owning slot. |
 | `pkg/api/handlers_test_notes.go` | `executionLeaseName`, `holdsExecutionLeadership`, `requireExecutionLeader` | `slot` | Test note mutations fenced to active-window slot or slot 0 post-window (`WP3.3`). |
 | `pkg/api/handlers_timeslots.go` | `requirePrimaryExecutionLeader` | `primary` | Reserved timeslot CRUD on slot 0. |
+| `pkg/api/import_draft_attestation.go` | `isPrimaryExecutionLeader` | `primary` | Internal import-draft attestation attach/discard RPCs replicated to Primary slot 0 when no shared KeyWrapper is configured. |
 | `pkg/api/interrupted_run_resolution.go` | `isExecutionLeader`, `requireExecutionLeader` | `slot` | Interrupted run resolution gated by slot ownership. |
 | `pkg/api/interval_row_retention.go` | `isPrimaryExecutionLeader` | `primary` | Global interval metric row retention on slot 0. |
 | `pkg/api/leased_job_runner.go` | `executionLeaseName`, `isExecutionLeader`, `isPrimaryExecutionLeader` | `primary` | RCA v2 & Eval async job runners on slot 0. |
@@ -119,6 +122,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/telemetry_notification_runtime.go` | `isPrimaryExecutionLeader` | `primary` | Telemetry webhook notification worker on slot 0. |
 | `pkg/api/telemetry_policy_segments.go` | `executionLeaseName` | `slot` | Telemetry policy segment persistence fenced by owning slot. |
 | `pkg/api/telemetry_policy_segments_handlers.go` | `requireExecutionLeader` | `slot` | Telemetry policy segment mutation handler on owning slot. |
+| `pkg/api/terminal_retry.go` | `holdsExecutionLeadership` | `slot` | Slot-scoped background terminal and pre-run failure retry admissibility (`executionSlotRetryAdmissibleLockFree`). |
 | `pkg/api/test_notes.go` | `isExecutionLeader` | `slot` | Test notes annotation worker gated by leadership. |
 | `pkg/api/testcreation.go` | `holdsExecutionLeadership`, `isExecutionLeader` | `primary` / `slot` | Test creation & CI materialization on slot 0. |
 | `pkg/api/testexecution.go` | `ExecutionLeaseName`, `executionLeaseName`, `holdsExecutionLeadership`, `isExecutionLeader` | `slot` | Test start, queue promotion, ramp, reconciliation under owning slot. |
